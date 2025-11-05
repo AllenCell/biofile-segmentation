@@ -10,22 +10,22 @@
 
 ---
 
-## ✨ Key Features
+##  Key Features
 
-- 🔬 **Advanced Segmentation**: Cellpose 4 integration for state-of-the-art 3D nuclei segmentation
-- 🎯 **Intelligent Denoising**: Cellpose 3 denoising in isolated environment for optimal results
-- 📊 **GPU-Accelerated Processing**: CUDA-optimized tracking and feature extraction
-- 🖥️ **Dual Interface**: Streamlit GUI for interactive use + Python API for automation
-- 📈 **Comprehensive Tracking**: Nucleus tracking with mitosis detection and gap closing
-- 🧪 **Rich Feature Extraction**: 50+ morphological, intensity, and texture features
-- 🌐 **Multi-Format Support**: ND2, CZI, OME-TIFF, and standard TIFF files
-- ⚡ **Scalable**: Batch processing with parallel execution support
-- 📝 **Well-Documented**: 150+ parameters with detailed guides and examples
-- ✅ **Thoroughly Tested**: 151 tests with 92% coverage
+-  **Advanced Segmentation**: Cellpose 4 integration for state-of-the-art 3D nuclei segmentation
+-  **Intelligent Denoising**: Cellpose 3 denoising in isolated environment for optimal results
+-  **GPU-Accelerated Processing**: CUDA-optimized tracking and feature extraction
+-  **Dual Interface**: Streamlit GUI for interactive use + Python API for automation
+-  **Comprehensive Tracking**: Nucleus tracking with mitosis detection and gap closing
+-  **Rich Feature Extraction**: 50+ morphological, intensity, and texture features
+-  **Multi-Format Support**: ND2, CZI, OME-TIFF, and standard TIFF files
+-  **Scalable**: Batch processing with parallel execution support
+-  **Well-Documented**: 150+ parameters with detailed guides and examples
+-  **Thoroughly Tested**: 151 tests with 92% coverage
 
 ---
 
-## 🎯 Quick Start
+##  Quick Start
 
 ### Installation (Recommended: Conda)
 
@@ -51,7 +51,7 @@ conda activate bfs2
 streamlit run BFS.py
 ```
 
-📖 **See [Installation Guide](docs/installation.md) for detailed setup instructions**
+ **See [Installation Guide](docs/installation.md) for detailed setup instructions**
 
 ### Quick Python API Example
 
@@ -84,7 +84,7 @@ tracks = tracker.track(
 
 ---
 
-## 📋 System Requirements
+##  System Requirements
 
 ### Minimum Requirements
 - **OS**: Windows 10+, Ubuntu 20.04+, or macOS 11+
@@ -102,7 +102,7 @@ tracks = tracker.track(
 
 ---
 
-## 🚀 Features Overview
+##  Features Overview
 
 ### Preprocessing Pipeline
 
@@ -174,7 +174,7 @@ tracks = tracker.track(
 
 ---
 
-## 📚 Documentation
+##  Documentation
 
 - **[Full Documentation](https://YOUR-USERNAME.github.io/bfs2/)** - Complete guides and API reference
 - **[Parameter Guide](docs/BFS2_Parameter_Guide.md)** - All 150+ parameters explained
@@ -185,7 +185,7 @@ tracks = tracker.track(
 
 ---
 
-## 🔧 Usage
+##  Usage
 
 ### Streamlit GUI
 
@@ -223,7 +223,7 @@ bfs2 features --tracks results/tracks.json --output features.csv
 
 ---
 
-## 🧪 Example Workflows
+##  Example Workflows
 
 ### Basic Segmentation
 
@@ -280,7 +280,7 @@ print(f"Analyzed {results['num_tracks']} nuclei across {results['num_timepoints'
 
 ---
 
-## 🏗️ Project Structure
+##  Project Structure
 
 ```
 bfs2_refactor/
@@ -307,7 +307,7 @@ bfs2_refactor/
 
 ---
 
-## 🤝 Contributing
+##  Contributing
 
 We welcome contributions! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
 
@@ -340,7 +340,7 @@ pytest tests/ -v
 
 ---
 
-## 📊 Testing
+##  Testing
 
 BFS2 has comprehensive test coverage:
 
@@ -367,7 +367,7 @@ See [TESTING.md](TESTING.md) for detailed testing documentation.
 
 ---
 
-## 📄 Citation
+##  Citation
 
 If you use BFS2 in your research, please cite:
 
@@ -389,7 +389,7 @@ This software uses Cellpose 3 and 4. Please cite:
 
 ---
 
-## 📜 License
+##  License
 
 BFS2 is licensed under the **BSD 3-Clause License**. See [LICENSE](LICENSE) for details.
 
@@ -409,7 +409,7 @@ BFS2 is licensed under the **BSD 3-Clause License**. See [LICENSE](LICENSE) for 
 
 ---
 
-## 🙏 Acknowledgments
+##  Acknowledgments
 
 - **Cellpose Team**: For the excellent segmentation and denoising models
 - **Napari Team**: For the powerful visualization framework
@@ -419,30 +419,30 @@ BFS2 is licensed under the **BSD 3-Clause License**. See [LICENSE](LICENSE) for 
 
 ---
 
-## 🗺️ Roadmap
+##  Roadmap
 
 ### Current Version (v2.0.0)
-- ✅ Complete refactored architecture
-- ✅ Dual environment support (CP3 + CP4)
-- ✅ Comprehensive testing (92% coverage)
-- ✅ Full documentation
+-  Complete refactored architecture
+-  Dual environment support (CP3 + CP4)
+-  Comprehensive testing (92% coverage)
+-  Full documentation
 
 ### Planned Features (v2.1.0)
-- 🔄 CLI interface
-- 🔄 PyPI publishing
-- 🔄 Docker containers
-- 🔄 OME-Zarr native support
-- 🔄 Cloud processing integration
+-  CLI interface
+-  PyPI publishing
+-  Docker containers
+-  OME-Zarr native support
+-  Cloud processing integration
 
 ### Future Enhancements (v2.2.0+)
-- 📋 Multi-object segmentation (nuclei + cytoplasm)
-- 📋 Advanced visualization (3D rendering)
-- 📋 Machine learning model training UI
-- 📋 Integration with OMERO
+-  Multi-object segmentation (nuclei + cytoplasm)
+-  Advanced visualization (3D rendering)
+-  Machine learning model training UI
+-  Integration with OMERO
 
 ---
 
-## 📸 Screenshots
+##  Screenshots
 
 ### Streamlit GUI
 ![Streamlit Interface](docs/images/streamlit_gui.png)

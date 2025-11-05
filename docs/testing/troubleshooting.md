@@ -35,8 +35,8 @@ tests/crop_test.py       # Wrong: must start with 'test_'
 tests/my_tests.py        # Wrong: must start with 'test_'
 
 # Good naming (discovered)
-tests/test_crop.py       # ✅
-tests/test_my_feature.py # ✅
+tests/test_crop.py       # 
+tests/test_my_feature.py # 
 ```
 
 **2. Function naming issue**
@@ -46,8 +46,8 @@ def crop_test():          # Wrong: must start with 'test_'
 def verify_crop():        # Wrong: must start with 'test_'
 
 # Good naming (discovered)
-def test_crop():          # ✅
-def test_crop_coordinates():  # ✅
+def test_crop():          # 
+def test_crop_coordinates():  # 
 ```
 
 **3. Wrong directory**
@@ -292,9 +292,9 @@ grep "def synthetic_3d_volume" tests/conftest.py
 **2. Check conftest.py location**
 ```
 tests/
-├── conftest.py              # ✅ Found by all tests
+├── conftest.py              #  Found by all tests
 ├── test_preprocessing/
-│   ├── conftest.py          # ✅ Found by test_preprocessing tests
+│   ├── conftest.py          #  Found by test_preprocessing tests
 │   └── test_crop.py
 ```
 

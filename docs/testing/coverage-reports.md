@@ -5,20 +5,20 @@ Understanding and interpreting test coverage metrics for BFS2.
 ## What is Coverage?
 
 **Code coverage** measures which lines of code are executed during test runs. It helps identify:
-- ✅ Well-tested code
-- ⚠️ Partially tested code
-- ❌ Untested code
+-  Well-tested code
+-  Partially tested code
+-  Untested code
 
 ## Coverage Targets
 
 | Level | Target | Current | Status |
 |-------|--------|---------|--------|
-| **Overall Project** | 80% | 92% | ✅ Exceeds |
-| **New Code (PRs)** | 70% | - | ✅ Enforced |
-| **Preprocessing** | 90% | 94% | ✅ Exceeds |
-| **Segmentation** | 80% | 76% | 🔄 In Progress |
-| **Tracking** | 80% | 72% | 🔄 In Progress |
-| **Features** | 80% | 68% | ⚠️ Needs Work |
+| **Overall Project** | 80% | 92% |  Exceeds |
+| **New Code (PRs)** | 70% | - |  Enforced |
+| **Preprocessing** | 90% | 94% |  Exceeds |
+| **Segmentation** | 80% | 76% |  In Progress |
+| **Tracking** | 80% | 72% |  In Progress |
+| **Features** | 80% | 68% |  Needs Work |
 
 ## Generating Coverage Reports
 
@@ -122,9 +122,9 @@ bfs2/preprocessing/black_reference.py    201     18    91%   145-150, 287-295
 
 2. **Module List**
    - Each file with color coding:
-     - 🟢 Green (≥90%): Excellent coverage
-     - 🟡 Yellow (70-89%): Good coverage
-     - 🔴 Red (<70%): Needs attention
+     -  Green (≥90%): Excellent coverage
+     -  Yellow (70-89%): Good coverage
+     -  Red (<70%): Needs attention
 
 3. **Search**
    - Filter modules by name
@@ -137,9 +137,9 @@ Click any module to see line-by-line coverage:
 **[SCREENSHOT PLACEHOLDER: Detailed file coverage view]**
 
 **Color coding:**
-- 🟢 **Green lines**: Covered by tests
-- 🔴 **Red lines**: Not covered
-- 🟡 **Yellow lines**: Partially covered (branches)
+-  **Green lines**: Covered by tests
+-  **Red lines**: Not covered
+-  **Yellow lines**: Partially covered (branches)
 
 **Example:**
 ```python
@@ -158,9 +158,9 @@ bfs2/preprocessing/crop.py: 94%
 ```
 
 **What it means:**
-- ✅ Well-tested module
-- ✅ Most code paths covered
-- ✅ Low risk of bugs
+-  Well-tested module
+-  Most code paths covered
+-  Low risk of bugs
 
 **Action:** Maintain coverage in new changes
 
@@ -171,9 +171,9 @@ bfs2/segmentation/cellpose_wrapper.py: 81%
 ```
 
 **What it means:**
-- ⚠️ Some untested code
-- ⚠️ Risk of edge case bugs
-- ⚠️ May need more tests
+-  Some untested code
+-  Risk of edge case bugs
+-  May need more tests
 
 **Action:** Add tests for missing lines
 
@@ -184,9 +184,9 @@ bfs2/features/measurements.py: 65%
 ```
 
 **What it means:**
-- ❌ Significant untested code
-- ❌ High risk of bugs
-- ❌ Needs attention
+-  Significant untested code
+-  High risk of bugs
+-  Needs attention
 
 **Action:** Priority for new tests
 
@@ -220,7 +220,7 @@ Coverage: 86.2% (-0.3%) compared to main
 | bfs2/preprocessing/denoise.py | 92.1% (+2.1%) |
 | bfs2/segmentation/roi.py | 78.4% (-5.2%) |
 
-ℹ️ View full report at codecov.io
+ℹ View full report at codecov.io
 ```
 
 ### Coverage Diff
@@ -229,9 +229,9 @@ Shows which lines are covered/uncovered in your PR:
 
 **[SCREENSHOT PLACEHOLDER: Codecov diff view]**
 
-- 🟢 New covered lines
-- 🔴 New uncovered lines
-- ⚪ Unchanged lines
+-  New covered lines
+-  New uncovered lines
+-  Unchanged lines
 
 ## Branch Coverage
 
@@ -268,12 +268,12 @@ bfs2/preprocessing/crop.py    89      5     24      3    92%
 **Problem:**
 ```python
 def process(data, mode="auto"):
-    if mode == "auto":         # ✅ Tested
+    if mode == "auto":         #  Tested
         return auto_process()
-    elif mode == "manual":     # ❌ Not tested
+    elif mode == "manual":     #  Not tested
         return manual_process()
     else:
-        raise ValueError()     # ❌ Not tested
+        raise ValueError()     #  Not tested
 ```
 
 **Coverage:** 66% (2/3 branches)
@@ -333,17 +333,17 @@ def test_process_invalid():
 # Low coverage: 45%
 def load_image(path, validate=True):
     """Load image from file."""
-    # Lines 10-15: ✅ Covered (basic loading)
+    # Lines 10-15:  Covered (basic loading)
     img = imread(path)
 
-    # Lines 17-25: ❌ Not covered (validation)
+    # Lines 17-25:  Not covered (validation)
     if validate:
         if img.ndim != 3:
             raise ValueError("Expected 3D image")
         if img.dtype != np.uint16:
             raise ValueError("Expected uint16")
 
-    # Lines 27-30: ❌ Not covered (error handling)
+    # Lines 27-30:  Not covered (error handling)
     except FileNotFoundError:
         logger.error(f"File not found: {path}")
         raise
@@ -352,8 +352,8 @@ def load_image(path, validate=True):
 ```
 
 **Coverage gaps:**
-- ❌ Validation logic (lines 17-25)
-- ❌ Error handling (lines 27-30)
+-  Validation logic (lines 17-25)
+-  Error handling (lines 27-30)
 
 **Fix:** Add tests:
 ```python
@@ -440,19 +440,19 @@ def process(self):  # Excluded automatically
 
 ### DO
 
-✅ **Aim for 80%+ overall coverage**
-✅ **Focus on critical code paths**
-✅ **Test edge cases and errors**
-✅ **Use coverage to find gaps**
-✅ **Review coverage in PRs**
+ **Aim for 80%+ overall coverage**
+ **Focus on critical code paths**
+ **Test edge cases and errors**
+ **Use coverage to find gaps**
+ **Review coverage in PRs**
 
 ### DON'T
 
-❌ **Don't aim for 100% blindly**
-❌ **Don't test for test's sake**
-❌ **Don't ignore low-coverage warnings**
-❌ **Don't exclude large code blocks**
-❌ **Don't skip error handling tests**
+ **Don't aim for 100% blindly**
+ **Don't test for test's sake**
+ **Don't ignore low-coverage warnings**
+ **Don't exclude large code blocks**
+ **Don't skip error handling tests**
 
 ### Coverage ≠ Quality
 

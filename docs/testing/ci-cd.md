@@ -21,8 +21,8 @@ graph LR
     F --> H
     G --> H
 
-    H -->|Yes| I[✅ Merge OK]
-    H -->|No| J[❌ Fix Required]
+    H -->|Yes| I[ Merge OK]
+    H -->|No| J[ Fix Required]
 
     style I fill:#90EE90
     style J fill:#FFB6C1
@@ -49,10 +49,10 @@ on:
 ```
 
 **Triggers:**
-- ✅ Every push to `main` or `develop`
-- ✅ Every pull request to `main` or `develop`
-- ✅ Weekly scheduled run (catch external dependency issues)
-- ✅ Manual workflow dispatch
+-  Every push to `main` or `develop`
+-  Every pull request to `main` or `develop`
+-  Weekly scheduled run (catch external dependency issues)
+-  Manual workflow dispatch
 
 ---
 
@@ -68,9 +68,9 @@ strategy:
 ```
 
 **Runs 9 parallel jobs:**
-- 🐧 Ubuntu 22.04 × Python 3.10, 3.11, 3.12
-- 🪟 Windows Server 2022 × Python 3.10, 3.11, 3.12
-- 🍎 macOS 12 × Python 3.10, 3.11, 3.12
+-  Ubuntu 22.04 × Python 3.10, 3.11, 3.12
+-  Windows Server 2022 × Python 3.10, 3.11, 3.12
+-  macOS 12 × Python 3.10, 3.11, 3.12
 
 ### Why Matrix Testing?
 
@@ -159,8 +159,8 @@ gpu-tests:
 **Duration:** ~30 seconds
 
 **Fail Conditions:**
-- ❌ Ruff finds linting issues
-- ❌ Black finds formatting issues
+-  Ruff finds linting issues
+-  Black finds formatting issues
 
 ---
 
@@ -217,9 +217,9 @@ gpu-tests:
 ```
 
 **Coverage Targets:**
-- 🎯 Overall: 80%
-- 🎯 New code: 70%
-- 🎯 Critical paths: 100%
+-  Overall: 80%
+-  New code: 70%
+-  Critical paths: 100%
 
 ---
 
@@ -337,24 +337,24 @@ git push origin feature/your-feature
 ### 7. CI Runs Automatically
 
 GitHub Actions will:
-1. ✅ Run tests on all platforms
-2. ✅ Check linting and formatting
-3. ✅ Run type checking
-4. ✅ Build documentation
-5. ✅ Upload coverage report
+1.  Run tests on all platforms
+2.  Check linting and formatting
+3.  Run type checking
+4.  Build documentation
+5.  Upload coverage report
 
 ### 8. Review CI Results
 
 Check the "Checks" tab on your PR:
 
 ```
-✅ test (ubuntu-latest, 3.10)
-✅ test (ubuntu-latest, 3.11)
-✅ test (windows-latest, 3.10)
-✅ lint
-✅ type-check
-✅ docs-build
-⚠️ codecov/patch (Coverage decreased)
+ test (ubuntu-latest, 3.10)
+ test (ubuntu-latest, 3.11)
+ test (windows-latest, 3.10)
+ lint
+ type-check
+ docs-build
+ codecov/patch (Coverage decreased)
 ```
 
 ### 9. Fix Failures
@@ -381,7 +381,7 @@ git push
 Once all checks pass:
 - Request review from maintainers
 - Address review comments
-- Merge when approved ✅
+- Merge when approved 
 
 ---
 
@@ -402,9 +402,9 @@ Once all checks pass:
 - Common build tools
 
 **Test Characteristics:**
-- ⚡ Fastest runner (~3 min)
-- ✅ Best for unit/integration tests
-- ❌ No GPU support
+-  Fastest runner (~3 min)
+-  Best for unit/integration tests
+-  No GPU support
 
 ### Windows Runner
 
@@ -420,9 +420,9 @@ Once all checks pass:
 - Git for Windows
 
 **Test Characteristics:**
-- 🐌 Slower startup (~5 min)
-- ✅ Catches Windows-specific issues
-- ⚠️ Path handling differences
+-  Slower startup (~5 min)
+-  Catches Windows-specific issues
+-  Path handling differences
 
 ### macOS Runner
 
@@ -438,9 +438,9 @@ Once all checks pass:
 - Homebrew
 
 **Test Characteristics:**
-- 🐌 Slower than Ubuntu (~4 min)
-- ✅ Catches macOS-specific issues
-- ❌ No NVIDIA GPU support
+-  Slower than Ubuntu (~4 min)
+-  Catches macOS-specific issues
+-  No NVIDIA GPU support
 
 ---
 
@@ -650,10 +650,10 @@ Add badges to README.md:
 
 ### Why Self-Hosted?
 
-- ✅ GPU testing (GitHub-hosted runners have no GPU)
-- ✅ Large datasets (more disk space)
-- ✅ Custom software (pre-installed tools)
-- ✅ Faster builds (persistent caching)
+-  GPU testing (GitHub-hosted runners have no GPU)
+-  Large datasets (more disk space)
+-  Custom software (pre-installed tools)
+-  Faster builds (persistent caching)
 
 ### Setting Up GPU Runner
 
@@ -688,18 +688,18 @@ Add badges to README.md:
 
 ### DO:
 
-✅ **Run tests locally before pushing**
+ **Run tests locally before pushing**
 ```bash
 pytest -m "not gpu" -v
 ```
 
-✅ **Keep CI runs fast** (< 10 minutes)
+ **Keep CI runs fast** (< 10 minutes)
 ```yaml
 # Skip slow tests in CI
 pytest -m "not slow and not gpu"
 ```
 
-✅ **Use caching**
+ **Use caching**
 ```yaml
 - name: Cache pip
   uses: actions/cache@v3
@@ -708,7 +708,7 @@ pytest -m "not slow and not gpu"
     key: ${{ runner.os }}-pip-${{ hashFiles('requirements.txt') }}
 ```
 
-✅ **Fail fast** when appropriate
+ **Fail fast** when appropriate
 ```yaml
 strategy:
   fail-fast: true  # Stop all jobs if one fails
@@ -716,15 +716,15 @@ strategy:
 
 ### DON'T:
 
-❌ **Commit without running tests**
+ **Commit without running tests**
 
-❌ **Ignore CI failures**
+ **Ignore CI failures**
 "It works on my machine" is not acceptable
 
-❌ **Push repeatedly to fix CI**
+ **Push repeatedly to fix CI**
 Fix and test locally first
 
-❌ **Skip required checks**
+ **Skip required checks**
 All checks must pass before merge
 
 ---
