@@ -518,10 +518,10 @@ def run_black_reference(raw: str, project_root: Path, params: Dict[str, str]) ->
     if isinstance(blackref_auto_detect, str):
         blackref_auto_detect = blackref_auto_detect.lower() == "true"
 
-    st.info(f"🔍 Black Reference Subtraction: {Path(raw).name}")
+    st.info(f" Black Reference Subtraction: {Path(raw).name}")
 
     if blackref_auto_detect:
-        st.info("🔍 Auto-detecting BR files (ND2/CZI/TIF with '_BR' suffix)...")
+        st.info(" Auto-detecting BR files (ND2/CZI/TIF with '_BR' suffix)...")
         run_black_reference_subtraction(
             in_path=raw,
             out_path=str(out_dir),
@@ -546,7 +546,7 @@ def run_black_reference(raw: str, project_root: Path, params: Dict[str, str]) ->
         if not manual_paths:
             raise ValueError("Manual BR mode requires at least one channel path")
 
-        st.info(f"📂 Using manual BR paths: {list(manual_paths.keys())}")
+        st.info(f" Using manual BR paths: {list(manual_paths.keys())}")
         run_black_reference_subtraction(
             in_path=raw,
             out_path=str(out_dir),
@@ -561,7 +561,7 @@ def run_black_reference(raw: str, project_root: Path, params: Dict[str, str]) ->
             compress_level=int(get_param(params, "blackref_compresslevel", 6))
         )
 
-    st.success(f"✓ Black reference subtraction complete: {out_dir}")
+    st.success(f" Black reference subtraction complete: {out_dir}")
     return str(out_dir)
 
 
@@ -591,8 +591,8 @@ def run_z_attenuation(input_dir: str, project_root: Path, params: Dict[str, str]
     out_dir = project_root / f"{base_folder}{suffix}"
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    st.info(f"📊 Z-Attenuation Correction: {Path(input_dir).name}")
-    st.info("ℹ️ Diagnostics will be saved to QC_Diagnostics/ subfolder")
+    st.info(f" Z-Attenuation Correction: {Path(input_dir).name}")
+    st.info("ℹ Diagnostics will be saved to QC_Diagnostics/ subfolder")
 
     run_z_attenuation_correction(
         input_dir=input_dir,
@@ -620,7 +620,7 @@ def run_z_attenuation(input_dir: str, project_root: Path, params: Dict[str, str]
         save_z_fits=get_param(params, "zatt_save_z_fits", True)
     )
 
-    st.success(f"✓ Z-attenuation correction complete: {out_dir}")
+    st.success(f" Z-attenuation correction complete: {out_dir}")
     return str(out_dir)
 
 
@@ -1184,7 +1184,7 @@ with tabs[0]:
                     # Create display dataframe with status indicators
                     display_df = dataset_df.copy()
                     display_df['status'] = display_df['valid'].apply(
-                        lambda x: '✓ Valid' if x else '✗ Invalid'
+                        lambda x: ' Valid' if x else ' Invalid'
                     )
                     display_df = display_df[['path', 'status']]
 
@@ -1195,15 +1195,15 @@ with tabs[0]:
                     total_count = len(dataset_df)
 
                     if valid_count == total_count:
-                        st.success(f"✓ All {total_count} paths are valid")
+                        st.success(f" All {total_count} paths are valid")
                     else:
-                        st.warning(f"⚠ {valid_count}/{total_count} paths are valid. Invalid paths will be skipped.")
+                        st.warning(f" {valid_count}/{total_count} paths are valid. Invalid paths will be skipped.")
 
                 except Exception as e:
                     st.error(f"Failed to parse CSV: {e}")
                     st.session_state['dataset_paths'] = None
             else:
-                st.info("📁 Upload a CSV file with 'File Path' column to process multiple files")
+                st.info(" Upload a CSV file with 'File Path' column to process multiple files")
 
         # Global parameters (apply to all files in CSV mode)
         st.markdown("---")
@@ -1242,11 +1242,11 @@ with tabs[0]:
             key="cyto_ch_idx"
         )
 
-        st.caption("💡 These channel indices are 0-based and apply to all downstream steps (denoise, segmentation)")
+        st.caption(" These channel indices are 0-based and apply to all downstream steps (denoise, segmentation)")
 
         # ==================== TEST CROPPING ====================
         st.markdown("---")
-        st.markdown("### 🔬 Test Cropping")
+        st.markdown("###  Test Cropping")
         st.caption("Crop to small region for quick testing. Outputs saved to *_Crop folders (doesn't overwrite full FOV).")
 
         crop_enabled = st.checkbox(
@@ -1280,13 +1280,13 @@ with tabs[0]:
 
             # Show mode description
             if crop_xy_only:
-                st.info(f"📏 Mode: XY-only - will crop X/Y to {crop_percentage}%, keep full Z-range from ROI")
+                st.info(f" Mode: XY-only - will crop X/Y to {crop_percentage}%, keep full Z-range from ROI")
             else:
-                st.info(f"📏 Mode: All-dimensions - will crop Z, Y, X equally to {crop_percentage}%")
+                st.info(f" Mode: All-dimensions - will crop Z, Y, X equally to {crop_percentage}%")
 
             # Calculate crop coordinates button (only for single path mode)
             if input_mode == "Single Path" and raw_path:
-                if st.button("🔍 Calculate Crop Coordinates", key="calc_crop_coords"):
+                if st.button(" Calculate Crop Coordinates", key="calc_crop_coords"):
                     try:
                         from bfs2.preprocessing.crop import calculate_test_crop_coords
                         import tifffile
@@ -1334,7 +1334,7 @@ with tabs[0]:
                         st.session_state['crop_cropped_dims'] = crop_dims
 
                         # Display results
-                        st.success("✓ Crop coordinates calculated!")
+                        st.success(" Crop coordinates calculated!")
                         st.write(f"**Original:** {orig_dims[2]} × {orig_dims[1]} × {orig_dims[0]} (X × Y × Z)")
                         st.write(f"**Cropped:** {crop_dims[2]} × {crop_dims[1]} × {crop_dims[0]} (X × Y × Z)")
 
@@ -1355,7 +1355,7 @@ with tabs[0]:
                             "crop_x_max": str(crop_coords[5]),
                         }
                         params = update_params_csv(params_csv_path, updates, stage_hint="load_data")
-                        st.write("✓ Crop coordinates saved to processing_parameters.csv")
+                        st.write(" Crop coordinates saved to processing_parameters.csv")
 
                     except Exception as e:
                         st.error(f"Failed to calculate crop: {e}")
@@ -1366,7 +1366,7 @@ with tabs[0]:
             if st.session_state.get('crop_coords_calculated'):
                 orig = st.session_state.get('crop_original_dims')
                 crop = st.session_state.get('crop_cropped_dims')
-                st.caption(f"💾 Saved: {orig[2]}×{orig[1]}×{orig[0]} → {crop[2]}×{crop[1]}×{crop[0]}")
+                st.caption(f" Saved: {orig[2]}×{orig[1]}×{orig[0]} → {crop[2]}×{crop[1]}×{crop[0]}")
 
     with col2:
         # Metadata display (only for single path mode)
@@ -1391,7 +1391,7 @@ with tabs[0]:
                                 "voxel_z_um": str(meta["voxel_size_z_um"]),         # For Features step
                             }
                             params = update_params_csv(params_csv_path, pixel_updates, stage_hint="metadata")
-                            st.success(f"✓ Auto-saved pixel sizes: XY={meta['voxel_size_x_um']:.3f}µm, Z={meta['voxel_size_z_um']:.3f}µm, Anisotropy={meta['anisotropy_ratio']:.3f} (applied to Segment, Track & Features)")
+                            st.success(f" Auto-saved pixel sizes: XY={meta['voxel_size_x_um']:.3f}µm, Z={meta['voxel_size_z_um']:.3f}µm, Anisotropy={meta['anisotropy_ratio']:.3f} (applied to Segment, Track & Features)")
                     else:
                         st.caption("No metadata available")
         elif input_mode == "CSV File of Paths" and st.session_state['dataset_paths'] is not None:
@@ -1416,14 +1416,14 @@ with tabs[0]:
                 updates["raw"] = f"CSV: {st.session_state['csv_filepath']}"
 
         params = update_params_csv(params_csv_path, updates, stage_hint="io")
-        st.success("Data settings saved ✓")
+        st.success("Data settings saved ")
 
 # ==================== TAB: PREPROCESSING ====================
 
 with tabs[1]:
     st.subheader("Preprocessing")
     st.markdown("### Preprocessing Pipeline")
-    st.caption("⚙️ Steps run in order: **Black Ref → Attenuation → Denoise**")
+    st.caption(" Steps run in order: **Black Ref → Attenuation → Denoise**")
 
     # Save raw image checkbox (above all preprocessing)
     denoise_save_raw = st.checkbox(
@@ -1434,7 +1434,7 @@ with tabs[1]:
     )
 
     # ==================== BLACK REFERENCE SUBTRACTION ====================
-    with st.expander("🔲 Black Reference Subtraction", expanded=False):
+    with st.expander(" Black Reference Subtraction", expanded=False):
         blackref_enabled = st.checkbox(
             "Enable Black Reference Subtraction",
             value=get_param(params, "blackref_enabled", False),
@@ -1443,7 +1443,7 @@ with tabs[1]:
         )
 
         if blackref_enabled:
-            st.info("ℹ️ **Auto-detection**: Searches for files with '_BR' suffix, reads metadata for C0/C1/C2 channel matching")
+            st.info("ℹ **Auto-detection**: Searches for files with '_BR' suffix, reads metadata for C0/C1/C2 channel matching")
 
             blackref_auto_detect = st.checkbox(
                 "Auto-detect BR files",
@@ -1530,7 +1530,7 @@ with tabs[1]:
                 )
 
     # ==================== Z-ATTENUATION & PHOTOBLEACHING ====================
-    with st.expander("📉 Z-Attenuation & Photobleaching Correction", expanded=False):
+    with st.expander(" Z-Attenuation & Photobleaching Correction", expanded=False):
         zatt_enabled = st.checkbox(
             "Enable Z-Attenuation & Photobleach Correction",
             value=get_param(params, "zatt_enabled", False),
@@ -1539,7 +1539,7 @@ with tabs[1]:
         )
 
         if zatt_enabled:
-            st.info("ℹ️ **Single-pass correction**: Handles both Z-attenuation AND photobleaching. Diagnostics → QC_Diagnostics/")
+            st.info("ℹ **Single-pass correction**: Handles both Z-attenuation AND photobleaching. Diagnostics → QC_Diagnostics/")
 
             st.markdown("**Models & Strategy**")
             col_za1, col_za2 = st.columns(2)
@@ -1696,7 +1696,7 @@ with tabs[1]:
                 )
 
     # ==================== CELLPOSE 3 DENOISING ====================
-    with st.expander("🔇 Cellpose 3 Denoising", expanded=True):
+    with st.expander(" Cellpose 3 Denoising", expanded=True):
         denoise_enabled = st.checkbox(
             "Run Denoise",
             value=get_param(params, "denoise_enabled", True),
@@ -1706,14 +1706,14 @@ with tabs[1]:
 
         if denoise_enabled:
             denoise_skip_if_exists = st.checkbox(
-                "Skip Denoising if Output Already Exists ⏭️",
+                "Skip Denoising if Output Already Exists ",
                 value=get_param(params, "denoise_skip_if_exists", False),
                 key="denoise_skip_if_exists"
             )
 
             # BLACK OFFSET AUTO-OVERRIDE
             if blackref_enabled:
-                st.info("ℹ️ **Black offset automatically set to 0** (BR subtraction active)")
+                st.info("ℹ **Black offset automatically set to 0** (BR subtraction active)")
                 denoise_black_offset = 0
             else:
                 denoise_black_offset = st.number_input(
@@ -1828,7 +1828,7 @@ with tabs[1]:
                 )
 
     # ==================== SAVE PREPROCESSING SETTINGS ====================
-    if st.button("💾 Save Preprocessing Settings", use_container_width=True):
+    if st.button(" Save Preprocessing Settings", use_container_width=True):
         updates = {
             "denoise_save_raw": str(denoise_save_raw),
         }
@@ -1917,7 +1917,7 @@ with tabs[1]:
             updates["denoise_black_offset"] = "0"
 
         params = update_params_csv(params_csv_path, updates, stage_hint="preprocessing")
-        st.success("✅ Preprocessing parameters saved!")
+        st.success(" Preprocessing parameters saved!")
         st.rerun()
 
     # Run Denoise Button
@@ -1957,7 +1957,7 @@ with tabs[1]:
 
             # Validate: attenuation requires BR first
             if zatt_enabled and not blackref_enabled:
-                st.error("❌ Attenuation correction requires Black Reference Subtraction to be enabled first.\n\n"
+                st.error(" Attenuation correction requires Black Reference Subtraction to be enabled first.\n\n"
                         "Reason: Fixed pattern noise must be removed before applying gain corrections.")
                 st.stop()
 
@@ -2030,7 +2030,7 @@ with tabs[1]:
                     base_folder_name = "BlackRefSubtracted_AttenuationCorrected_Denoised"
 
                     if not input_dir.exists():
-                        st.error(f"❌ Attenuation-corrected directory not found: {input_dir}\n\n"
+                        st.error(f" Attenuation-corrected directory not found: {input_dir}\n\n"
                                 "Please run Black Reference Subtraction and Z-Attenuation Correction first.")
                         st.stop()
 
@@ -2041,7 +2041,7 @@ with tabs[1]:
                     base_folder_name = "BlackRefSubtracted_Denoised"
 
                     if not input_dir.exists():
-                        st.error(f"❌ Black Reference subtracted directory not found: {input_dir}\n\n"
+                        st.error(f" Black Reference subtracted directory not found: {input_dir}\n\n"
                                 "Please run Black Reference Subtraction first.")
                         st.stop()
                 else:
@@ -2112,7 +2112,7 @@ with tabs[2]:
     hint = input_hints[seg_input_source]
     if seg_use_cropped:
         hint += " (CROPPED)"
-    st.caption(f"📁 {hint}")
+    st.caption(f" {hint}")
 
     st.markdown("---")
 
@@ -2536,7 +2536,7 @@ with tabs[2]:
     col_run, col_info = st.columns([3, 1])
     with col_run:
         if st.button("▶ Run Segmentation", key="run_seg", use_container_width=True):
-            st.write("🔄 Auto-saving current settings...")
+            st.write(" Auto-saving current settings...")
 
             # Auto-save ALL current UI settings before running (same as "Save Segment Settings" button)
             updates = {
@@ -2644,9 +2644,9 @@ with tabs[2]:
                 "seg_debug_mode": str(st.session_state.get("seg_debug_mode", False)),
             }
             params = update_params_csv(params_csv_path, updates, stage_hint="segment")
-            st.write(f"✓ Saved {len(updates)} parameters")
+            st.write(f" Saved {len(updates)} parameters")
 
-            st.write("🔄 Starting segmentation...")
+            st.write(" Starting segmentation...")
 
             try:
                 # Get parameters (now with updated values from CSV)
@@ -2661,11 +2661,11 @@ with tabs[2]:
                 # Validation based on mode
                 if input_mode == "Single Path":
                     if not raw_path:
-                        st.error("❌ Please set raw image path in Load Data tab")
+                        st.error(" Please set raw image path in Load Data tab")
                         st.stop()
                 elif input_mode == "CSV File of Paths":
                     if dataset_paths is None or len(dataset_paths) == 0:
-                        st.error("❌ No dataset paths loaded. Please upload CSV in Load Data tab")
+                        st.error(" No dataset paths loaded. Please upload CSV in Load Data tab")
                         st.stop()
 
                 # Map seg_input_source dropdown to actual input directory
@@ -2674,7 +2674,7 @@ with tabs[2]:
 
                 # Validate: cropped volumes only available if crop was enabled
                 if seg_use_cropped_value and not get_param(params, "crop_enabled", False):
-                    st.warning("⚠️ Crop volumes not available. Crop was not enabled in Load Data tab. Using full FOV.")
+                    st.warning(" Crop volumes not available. Crop was not enabled in Load Data tab. Using full FOV.")
                     seg_use_cropped_value = False
 
                 # Determine base folder name based on selected preprocessing
@@ -2691,7 +2691,7 @@ with tabs[2]:
                 elif seg_input_source_value == "Black Ref + Attenuation + Denoised":
                     base_folder = "BlackRefSubtracted_AttenuationCorrected_Denoised"
                 else:
-                    st.error(f"❌ Unknown input source: {seg_input_source_value}")
+                    st.error(f" Unknown input source: {seg_input_source_value}")
                     st.stop()
 
                 # Apply crop suffix if checkbox enabled
@@ -2706,7 +2706,7 @@ with tabs[2]:
                 else:
                     seg_input_path = str(Path(project_root) / folder_name)
 
-                st.info(f"📂 Using input: {seg_input_path}")
+                st.info(f" Using input: {seg_input_path}")
 
                 # Force reload ALL segmentation modules to avoid cache issues
                 import sys
@@ -2785,7 +2785,7 @@ with tabs[2]:
                 st.code(traceback.format_exc())
 
     with col_info:
-        st.caption("💡 Auto-saves all settings before running")
+        st.caption(" Auto-saves all settings before running")
 
 # ==================== TAB: TRACK ====================
 
@@ -3120,7 +3120,7 @@ with tabs[3]:
     st.markdown("### Interval Optimization (Optional)")
     st.caption("Evaluate tracking quality at different frame sampling intervals to optimize acquisition parameters")
 
-    with st.expander("⚙️ Time Interval Evaluation"):
+    with st.expander(" Time Interval Evaluation"):
         st.markdown("""
         This feature tests tracking quality when using different frame skip intervals (e.g., every frame, every 2nd frame, etc.).
         It helps you determine the maximum time interval for acquisition while maintaining good tracking quality.
@@ -3152,12 +3152,12 @@ with tabs[3]:
                 help="Minimum acceptable quality for continuity and linked fraction"
             )
 
-        if st.button("🔬 Evaluate Intervals", key="eval_intervals"):
+        if st.button(" Evaluate Intervals", key="eval_intervals"):
             input_mode = st.session_state.get('input_mode', 'Single Path')
             raw_filepath = st.session_state.get('raw_filepath', '')
 
             if input_mode != "Single Path" or not raw_filepath:
-                st.error("❌ Interval evaluation only works with Single Path mode. Please select a file in Load Data tab.")
+                st.error(" Interval evaluation only works with Single Path mode. Please select a file in Load Data tab.")
             else:
                 try:
                     st.info("Running interval evaluation... This may take several minutes.")
@@ -3173,13 +3173,13 @@ with tabs[3]:
                     seg_output = project_root / "SEG"
 
                     if not seg_output.exists():
-                        st.error(f"❌ Segmentation output not found: {seg_output}")
+                        st.error(f" Segmentation output not found: {seg_output}")
                         st.stop()
 
                     # Find mask files
                     mask_files = sorted(seg_output.glob("*_mask_3d.tif*"))
                     if not mask_files:
-                        st.error(f"❌ No mask files found in {seg_output}")
+                        st.error(f" No mask files found in {seg_output}")
                         st.stop()
 
                     st.write(f"Found {len(mask_files)} mask files")
@@ -3216,7 +3216,7 @@ with tabs[3]:
                     status_text.text("Evaluation complete!")
 
                     # Display results
-                    st.success(f"✅ Evaluation complete!")
+                    st.success(f" Evaluation complete!")
                     st.write(f"**Optimal skip**: {results['optimal_skip']}")
                     st.write(f"**Optimal interval**: {results['optimal_interval_minutes']:.2f} minutes")
                     st.write(f"**Results saved to**: {results['csv_path']}")
@@ -3231,7 +3231,7 @@ with tabs[3]:
                     st.dataframe(results_df)
 
                 except Exception as e:
-                    st.error(f"❌ Interval evaluation failed: {e}")
+                    st.error(f" Interval evaluation failed: {e}")
                     import traceback
                     st.code(traceback.format_exc())
 
@@ -3252,7 +3252,7 @@ with tabs[3]:
         try:
             if input_mode == "CSV File of Paths":
                 if dataset_paths is None or len(dataset_paths) == 0:
-                    st.error("❌ No dataset paths loaded. Please upload CSV in Load Data tab")
+                    st.error(" No dataset paths loaded. Please upload CSV in Load Data tab")
                     st.stop()
 
                 # Batch mode - process all files
@@ -3298,7 +3298,7 @@ with tabs[3]:
                 # Single path mode - original behavior
                 seg_dir = str(project_root / "segment")
                 if not Path(seg_dir).exists():
-                    st.error("❌ Segmentation output directory not found. Please run segmentation first.")
+                    st.error(" Segmentation output directory not found. Please run segmentation first.")
                     st.stop()
 
                 track_output = run_tracking(seg_dir, project_root, params)
@@ -3376,7 +3376,7 @@ with tabs[4]:
             help="Auto-populated from Load Data metadata"
         )
 
-        st.caption("💡 Voxel sizes are used to calibrate gpu_volume measurements (µm³)")
+        st.caption(" Voxel sizes are used to calibrate gpu_volume measurements (µm³)")
 
     # Timepoint Range
     st.markdown("### Timepoint Range")
@@ -3410,7 +3410,7 @@ with tabs[4]:
         )
 
     # Performance & Parallelism Expander
-    with st.expander("⚙️ Performance & Parallelism Settings"):
+    with st.expander(" Performance & Parallelism Settings"):
         col5, col6 = st.columns(2)
 
         with col5:
@@ -3452,7 +3452,7 @@ with tabs[4]:
             )
 
     # GPU Configuration Expander
-    with st.expander("🎮 GPU Configuration"):
+    with st.expander(" GPU Configuration"):
         feat_gpu_mode = st.text_input(
             "GPU Mode",
             value=str(get_param(params, "feat_gpu_mode", "auto")),
@@ -3468,7 +3468,7 @@ with tabs[4]:
         )
 
     # Normalization Options Expander
-    with st.expander("📊 Normalization Options"):
+    with st.expander(" Normalization Options"):
         feat_norm = st.selectbox(
             "Normalization Method",
             options=["none", "minmax", "percentile"],
@@ -3480,7 +3480,7 @@ with tabs[4]:
         )
 
     # Output Options Expander
-    with st.expander("💾 Output Options"):
+    with st.expander(" Output Options"):
         feat_out_csv_name = st.text_input(
             "Output CSV Filename",
             value=str(get_param(params, "feat_out_csv_name", "features.csv")),
@@ -3515,7 +3515,7 @@ with tabs[4]:
             "feat_out_csv_name": feat_out_csv_name,
         }
         params = update_params_csv(params_csv_path, updates, stage_hint="features")
-        st.success("✓ Feature settings saved")
+        st.success(" Feature settings saved")
 
     # Run Features Button
     st.markdown("---")
@@ -3534,7 +3534,7 @@ with tabs[4]:
         try:
             if input_mode == "CSV File of Paths":
                 if dataset_paths is None or len(dataset_paths) == 0:
-                    st.error("❌ No dataset paths loaded. Please upload CSV in Load Data tab")
+                    st.error(" No dataset paths loaded. Please upload CSV in Load Data tab")
                     st.stop()
 
                 # Batch mode - process all files
@@ -3580,7 +3580,7 @@ with tabs[4]:
                 raw = get_param(params, "raw", "")
                 track_dir = str(project_root / "TRACK")
                 if not Path(track_dir).exists():
-                    st.error("❌ Tracking output directory not found. Please run tracking first.")
+                    st.error(" Tracking output directory not found. Please run tracking first.")
                     st.stop()
 
                 features_output = run_features(raw, track_dir, project_root, params)
@@ -3719,13 +3719,13 @@ with tabs[6]:
 
                 # Validate: attenuation requires BR first
                 if zatt_enabled and not blackref_enabled:
-                    st.error("❌ Attenuation correction requires Black Reference Subtraction to be enabled first.\n\n"
+                    st.error(" Attenuation correction requires Black Reference Subtraction to be enabled first.\n\n"
                             "Reason: Fixed pattern noise must be removed before applying gain corrections.")
                     st.stop()
 
                 if input_mode == "CSV File of Paths":
                     # Batch mode not yet implemented for full preprocessing chain
-                    st.warning("⚠️ Batch mode for full preprocessing chain not yet implemented. Use single file mode.")
+                    st.warning(" Batch mode for full preprocessing chain not yet implemented. Use single file mode.")
                     st.stop()
                 else:
                     # Single path mode - chain preprocessing steps

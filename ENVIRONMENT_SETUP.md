@@ -324,39 +324,39 @@ echo "=========================================="
 echo -e "\n1. Checking bfs2-cp3 environment..."
 conda activate bfs2-cp3 2>/dev/null
 if [ $? -eq 0 ]; then
-    echo "✓ bfs2-cp3 environment exists"
+    echo " bfs2-cp3 environment exists"
 
-    python -c "import cellpose; assert cellpose.__version__.startswith('3.'), 'Wrong version'; print(f'✓ Cellpose {cellpose.__version__}')" 2>/dev/null
+    python -c "import cellpose; assert cellpose.__version__.startswith('3.'), 'Wrong version'; print(f' Cellpose {cellpose.__version__}')" 2>/dev/null
     if [ $? -eq 0 ]; then
-        echo "✓ Cellpose 3 installed correctly"
+        echo " Cellpose 3 installed correctly"
     else
-        echo "✗ Cellpose 3 installation issue"
+        echo " Cellpose 3 installation issue"
     fi
 else
-    echo "✗ bfs2-cp3 environment not found"
+    echo " bfs2-cp3 environment not found"
 fi
 
 # Check main environment
 echo -e "\n2. Checking bfs2 environment..."
 conda activate bfs2 2>/dev/null
 if [ $? -eq 0 ]; then
-    echo "✓ bfs2 environment exists"
+    echo " bfs2 environment exists"
 
-    python -c "import cellpose; assert cellpose.__version__.startswith('4.'), 'Wrong version'; print(f'✓ Cellpose {cellpose.__version__}')" 2>/dev/null
+    python -c "import cellpose; assert cellpose.__version__.startswith('4.'), 'Wrong version'; print(f' Cellpose {cellpose.__version__}')" 2>/dev/null
     if [ $? -eq 0 ]; then
-        echo "✓ Cellpose 4 installed correctly"
+        echo " Cellpose 4 installed correctly"
     else
-        echo "✗ Cellpose 4 installation issue"
+        echo " Cellpose 4 installation issue"
     fi
 
     # Check GPU
-    python -c "import torch; print(f'✓ GPU available: {torch.cuda.is_available()}')" 2>/dev/null
+    python -c "import torch; print(f' GPU available: {torch.cuda.is_available()}')" 2>/dev/null
 
     # Check BFS2 imports
-    python -c "from bfs2.preprocessing import crop; print('✓ BFS2 preprocessing imports')" 2>/dev/null
-    python -c "import streamlit; print('✓ Streamlit installed')" 2>/dev/null
+    python -c "from bfs2.preprocessing import crop; print(' BFS2 preprocessing imports')" 2>/dev/null
+    python -c "import streamlit; print(' Streamlit installed')" 2>/dev/null
 else
-    echo "✗ bfs2 environment not found"
+    echo " bfs2 environment not found"
 fi
 
 echo -e "\n=========================================="
@@ -586,25 +586,25 @@ dependencies:
 
 ### DO:
 
-✅ **Keep environments separate**
+ **Keep environments separate**
 ```bash
 # Never install CP3 and CP4 in same environment!
 ```
 
-✅ **Use environment files**
+ **Use environment files**
 ```bash
 # Reproducible installations
 conda env create -f environment-bfs2.yml
 ```
 
-✅ **Verify before running**
+ **Verify before running**
 ```bash
 # Always check you're in correct environment
 conda env list
 which python
 ```
 
-✅ **Update regularly**
+ **Update regularly**
 ```bash
 # Keep environments up to date
 conda env update -f environment-bfs2.yml --prune
@@ -612,20 +612,20 @@ conda env update -f environment-bfs2.yml --prune
 
 ### DON'T:
 
-❌ **Mix Cellpose versions**
+ **Mix Cellpose versions**
 ```bash
 # This will break!
 pip install cellpose==3.0.11 cellpose==4.0.7
 ```
 
-❌ **Forget to switch environments**
+ **Forget to switch environments**
 ```bash
 # Wrong environment for operation
 conda activate bfs2-cp3
 streamlit run BFS.py  # Won't work!
 ```
 
-❌ **Modify environment files manually**
+ **Modify environment files manually**
 ```bash
 # Use conda/pip to manage dependencies
 conda install new-package
