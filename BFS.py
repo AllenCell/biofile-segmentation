@@ -1396,7 +1396,65 @@ with tabs[0]:
                         st.caption("No metadata available")
         elif input_mode == "CSV File of Paths" and st.session_state['dataset_paths'] is not None:
             # Show batch processing info
-            st.info(f"**Batch Mode Active**\n\n{len(st.session_state['dataset_paths'])} files queued for processing")
+            dataset_df = st.session_state['dataset_paths']
+            valid_paths = dataset_df[dataset_df['valid']]['path'].tolist()
+
+            st.info(f"**Batch Mode Active**\n\n{len(dataset_df)} files queued for processing")
+
+            # Path selector for metadata inspection
+            if valid_paths:
+                st.markdown("---")
+                st.markdown("**Inspect Path Metadata**")
+
+                # Initialize selected path index in session state
+                if 'selected_path_index' not in st.session_state:
+                    st.session_state['selected_path_index'] = 0
+
+                # Create display options with truncated paths for readability
+                path_options = []
+                for i, path in enumerate(valid_paths):
+                    # Truncate path if too long
+                    display_path = path if len(path) <= 60 else "..." + path[-57:]
+                    path_options.append(f"{i+1}. {display_path}")
+
+                selected_index = st.selectbox(
+                    "Select path to inspect",
+                    range(len(valid_paths)),
+                    format_func=lambda x: path_options[x],
+                    key="path_selector",
+                    help="Choose a file path to view its metadata"
+                )
+
+                st.session_state['selected_path_index'] = selected_index
+                selected_path = valid_paths[selected_index]
+
+                # Display the full path
+                st.caption("Full path:")
+                st.code(selected_path, language=None)
+
+                # Show metadata for selected path
+                if BIOIO_AVAILABLE:
+                    if st.checkbox("Show Metadata", key="show_metadata_csv"):
+                        meta = get_bio_metadata(selected_path)
+                        if meta:
+                            st.json(meta)
+
+                            # Auto-save pixel sizes and anisotropy to CSV if available
+                            if "voxel_size_x_um" in meta and "voxel_size_z_um" in meta:
+                                pixel_updates = {
+                                    "voxel_size_xy_um": str(meta["voxel_size_x_um"]),
+                                    "voxel_size_z_um": str(meta["voxel_size_z_um"]),
+                                    "anisotropy_ratio": str(meta["anisotropy_ratio"]),  # For Segment step
+                                    "track_z_scale": str(meta["anisotropy_ratio"]),     # For Track step
+                                    "voxel_xy_um": str(meta["voxel_size_x_um"]),        # For Features step
+                                    "voxel_z_um": str(meta["voxel_size_z_um"]),         # For Features step
+                                }
+                                params = update_params_csv(params_csv_path, pixel_updates, stage_hint="metadata")
+                                st.success(f" Auto-saved pixel sizes: XY={meta['voxel_size_x_um']:.3f}µm, Z={meta['voxel_size_z_um']:.3f}µm, Anisotropy={meta['anisotropy_ratio']:.3f} (applied to Segment, Track & Features)")
+                        else:
+                            st.caption("No metadata available")
+                else:
+                    st.warning("bioio not available - cannot display metadata")
 
     if st.button("Save Data Settings", key="save_data"):
         updates = {
