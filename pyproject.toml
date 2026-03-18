@@ -109,6 +109,11 @@ gui = [
     "webdriver-manager>=3.8.0",
 ]
 
+# Build standalone installer executable
+installer = [
+    "pyinstaller>=6.0",
+]
+
 # All optional dependencies
 all = [
     "bfs2[gpu,dev,docs,gui]",
