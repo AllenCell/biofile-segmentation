@@ -1,0 +1,1606 @@
+"""Tests for bfs2/postprocessing/omezarr_converter.py module.
+
+Tests the OME-Zarr conversion functionality including:
+- Helper function parsing (index lists, OME sizes)
+- TIFF to Dask array loading
+- Axes reordering and subsetting
+- Zarr creation and writing
+- Folder conversion with progress callbacks
+"""
+
+import shutil
+import tempfile
+from pathlib import Path
+from unittest.mock import MagicMock, Mock, patch
+
+import numpy as np
+import pytest
+
+# =============================================================================
+# Helper Function Tests
+# =============================================================================
+
+
+@pytest.mark.unit
+def test_parse_index_list_single():
+    """Test parsing single index."""
+    from bfs2.postprocessing.omezarr_converter import parse_index_list
+
+    result = parse_index_list("0")
+    assert result == [0]
+
+    result = parse_index_list("5")
+    assert result == [5]
+
+
+@pytest.mark.unit
+def test_parse_index_list_comma_separated():
+    """Test parsing comma-separated indices."""
+    from bfs2.postprocessing.omezarr_converter import parse_index_list
+
+    result = parse_index_list("0,2,5")
+    assert result == [0, 2, 5]
+
+    result = parse_index_list("1, 3, 7")
+    assert result == [1, 3, 7]
+
+
+@pytest.mark.unit
+def test_parse_index_list_range():
+    """Test parsing index range."""
+    from bfs2.postprocessing.omezarr_converter import parse_index_list
+
+    result = parse_index_list("0-3")
+    assert result == [0, 1, 2, 3]
+
+    result = parse_index_list("5-8")
+    assert result == [5, 6, 7, 8]
+
+
+@pytest.mark.unit
+def test_parse_index_list_mixed():
+    """Test parsing mixed indices and ranges."""
+    from bfs2.postprocessing.omezarr_converter import parse_index_list
+
+    result = parse_index_list("0,2-4,7")
+    assert result == [0, 2, 3, 4, 7]
+
+
+@pytest.mark.unit
+def test_parse_index_list_all():
+    """Test parsing 'all' returns None."""
+    from bfs2.postprocessing.omezarr_converter import parse_index_list
+
+    assert parse_index_list("all") is None
+    assert parse_index_list("ALL") is None
+    assert parse_index_list("") is None
+    assert parse_index_list(None) is None
+
+
+@pytest.mark.unit
+def test_parse_ome_sizes():
+    """Test parsing OME-XML metadata."""
+    from bfs2.postprocessing.omezarr_converter import parse_ome_sizes
+
+    ome_xml = """<OME>
+        <Image>
+            <Pixels SizeX="1024" SizeY="1024" SizeZ="50" SizeC="2" SizeT="10"
+                    DimensionOrder="XYZCT"/>
+        </Image>
+    </OME>"""
+
+    sx, sy, sz, sc, st, order = parse_ome_sizes(ome_xml)
+    assert sx == 1024
+    assert sy == 1024
+    assert sz == 50
+    assert sc == 2
+    assert st == 10
+    assert order == "XYZCT"
+
+
+@pytest.mark.unit
+def test_parse_ome_sizes_partial():
+    """Test parsing partial OME-XML."""
+    from bfs2.postprocessing.omezarr_converter import parse_ome_sizes
+
+    ome_xml = '<Pixels SizeX="512" SizeY="512" SizeZ="20"/>'
+    sx, sy, sz, sc, st, order = parse_ome_sizes(ome_xml)
+
+    assert sx == 512
+    assert sy == 512
+    assert sz == 20
+    assert sc is None
+    assert st is None
+    assert order is None
+
+
+@pytest.mark.unit
+def test_parse_ome_sizes_empty():
+    """Test parsing empty OME-XML."""
+    from bfs2.postprocessing.omezarr_converter import parse_ome_sizes
+
+    sx, sy, sz, sc, st, order = parse_ome_sizes("")
+    assert all(v is None for v in [sx, sy, sz, sc, st, order])
+
+
+# =============================================================================
+# Dask Array Tests
+# =============================================================================
+
+
+@pytest.mark.unit
+def test_ensure_axes_order_3d_to_5d():
+    """Test expanding 3D array to 5D."""
+    import dask.array as da
+
+    from bfs2.postprocessing.omezarr_converter import ensure_axes_order
+
+    arr = da.zeros((10, 100, 100))  # z, y, x
+    dims = ("z", "y", "x")
+
+    result = ensure_axes_order(arr, dims)
+
+    assert result.ndim == 5
+    assert result.shape == (1, 1, 10, 100, 100)  # t, c, z, y, x
+
+
+@pytest.mark.unit
+def test_ensure_axes_order_4d_to_5d():
+    """Test expanding 4D array to 5D."""
+    import dask.array as da
+
+    from bfs2.postprocessing.omezarr_converter import ensure_axes_order
+
+    arr = da.zeros((2, 10, 100, 100))  # c, z, y, x
+    dims = ("c", "z", "y", "x")
+
+    result = ensure_axes_order(arr, dims)
+
+    assert result.ndim == 5
+    assert result.shape == (1, 2, 10, 100, 100)
+
+
+@pytest.mark.unit
+def test_ensure_axes_order_already_5d():
+    """Test 5D array remains unchanged."""
+    import dask.array as da
+
+    from bfs2.postprocessing.omezarr_converter import ensure_axes_order
+
+    arr = da.zeros((5, 2, 10, 100, 100))  # t, c, z, y, x
+    dims = ("t", "c", "z", "y", "x")
+
+    result = ensure_axes_order(arr, dims)
+
+    assert result.ndim == 5
+    assert result.shape == (5, 2, 10, 100, 100)
+
+
+@pytest.mark.unit
+def test_subset_axes_channels():
+    """Test channel subsetting."""
+    import dask.array as da
+
+    from bfs2.postprocessing.omezarr_converter import subset_axes
+
+    arr = da.zeros((5, 3, 10, 100, 100))  # t, c, z, y, x
+    dims = ("t", "c", "z", "y", "x")
+
+    result = subset_axes(arr, dims, channels=[0, 2], times=None)
+
+    assert result.shape == (5, 2, 10, 100, 100)
+
+
+@pytest.mark.unit
+def test_subset_axes_times():
+    """Test time subsetting."""
+    import dask.array as da
+
+    from bfs2.postprocessing.omezarr_converter import subset_axes
+
+    arr = da.zeros((10, 2, 10, 100, 100))  # t, c, z, y, x
+    dims = ("t", "c", "z", "y", "x")
+
+    result = subset_axes(arr, dims, channels=None, times=[0, 5, 9])
+
+    assert result.shape == (3, 2, 10, 100, 100)
+
+
+@pytest.mark.unit
+def test_subset_axes_both():
+    """Test channel and time subsetting together."""
+    import dask.array as da
+
+    from bfs2.postprocessing.omezarr_converter import subset_axes
+
+    arr = da.zeros((10, 3, 10, 100, 100))
+    dims = ("t", "c", "z", "y", "x")
+
+    result = subset_axes(arr, dims, channels=[1], times=[0, 1, 2])
+
+    assert result.shape == (3, 1, 10, 100, 100)
+
+
+# =============================================================================
+# Zarr Creation Tests
+# =============================================================================
+
+
+@pytest.mark.unit
+def test_open_zarr_group_new(temp_output_dir):
+    """Test creating new zarr group."""
+    from bfs2.postprocessing.omezarr_converter import open_zarr_group
+
+    zarr_path = temp_output_dir / "test.zarr"
+    grp = open_zarr_group(str(zarr_path), overwrite=False, zarr_format=2)
+
+    assert grp is not None
+    assert zarr_path.exists()
+
+
+@pytest.mark.unit
+def test_open_zarr_group_overwrite(temp_output_dir):
+    """Test overwriting existing zarr group."""
+    from bfs2.postprocessing.omezarr_converter import open_zarr_group
+
+    zarr_path = temp_output_dir / "test.zarr"
+
+    # Create first
+    grp1 = open_zarr_group(str(zarr_path), overwrite=False, zarr_format=2)
+
+    # Create array in first group
+    import zarr
+
+    if hasattr(grp1, "create_dataset"):
+        grp1.create_dataset("test", shape=(10,), dtype="i4")
+    else:
+        grp1.create_array("test", shape=(10,), dtype="i4")
+
+    # Overwrite
+    grp2 = open_zarr_group(str(zarr_path), overwrite=True, zarr_format=2)
+
+    # Should be empty after overwrite
+    assert "test" not in grp2
+
+
+@pytest.mark.unit
+def test_create_zarr_array(temp_output_dir):
+    """Test creating compressed zarr array."""
+    import numpy as np
+
+    from bfs2.postprocessing.omezarr_converter import create_zarr_array, open_zarr_group
+
+    zarr_path = temp_output_dir / "test.zarr"
+    grp = open_zarr_group(str(zarr_path), overwrite=False, zarr_format=2)
+
+    arr = create_zarr_array(
+        grp,
+        "0",
+        shape=(1, 1, 10, 100, 100),
+        chunks=(1, 1, 10, 100, 100),
+        dtype=np.uint16,
+        clevel=1,
+    )
+
+    assert arr.shape == (1, 1, 10, 100, 100)
+    assert arr.dtype == np.uint16
+
+
+# =============================================================================
+# TIFF Loading Tests
+# =============================================================================
+
+
+@pytest.mark.unit
+def test_tiff_to_dask_3d(temp_output_dir, synthetic_3d_volume):
+    """Test loading 3D TIFF to dask array."""
+    import tifffile
+
+    # Write test TIFF
+    tiff_path = temp_output_dir / "test_3d.tif"
+    tifffile.imwrite(str(tiff_path), synthetic_3d_volume)
+
+    from bfs2.postprocessing.omezarr_converter import tiff_to_dask
+
+    darr, dims = tiff_to_dask(str(tiff_path))
+
+    assert darr.ndim == 3
+    assert dims == ("z", "y", "x")
+    assert darr.shape == synthetic_3d_volume.shape
+
+
+@pytest.mark.unit
+def test_tiff_to_dask_2d(temp_output_dir):
+    """Test loading 2D TIFF expands to 3D."""
+    import numpy as np
+    import tifffile
+
+    # Write 2D test TIFF
+    data_2d = np.random.randint(0, 1000, (100, 100), dtype=np.uint16)
+    tiff_path = temp_output_dir / "test_2d.tif"
+    tifffile.imwrite(str(tiff_path), data_2d)
+
+    from bfs2.postprocessing.omezarr_converter import tiff_to_dask
+
+    darr, dims = tiff_to_dask(str(tiff_path))
+
+    assert darr.ndim == 3
+    assert dims == ("z", "y", "x")
+    assert darr.shape == (1, 100, 100)
+
+
+# =============================================================================
+# Full Conversion Tests
+# =============================================================================
+
+
+@pytest.mark.unit
+def test_convert_single_file_basic(temp_output_dir, synthetic_3d_volume):
+    """Test basic single file conversion."""
+    import tifffile
+
+    # Create input TIFF
+    tiff_path = temp_output_dir / "input.tif"
+    tifffile.imwrite(str(tiff_path), synthetic_3d_volume)
+
+    from bfs2.postprocessing.omezarr_converter import convert_single_file
+
+    output_path = convert_single_file(
+        in_path=str(tiff_path),
+        out_dir=str(temp_output_dir),
+        xy_chunk=100,
+        z_chunk=20,
+        clevel=1,
+        threads=2,
+        overwrite=True,
+    )
+
+    assert output_path.exists()
+    assert output_path.suffix == ".zarr"
+
+    # Verify zarr structure
+    import zarr
+
+    z = zarr.open(str(output_path), mode="r")
+    assert "0" in z
+    assert z["0"].shape[0] >= 1  # Has time dimension
+
+
+@pytest.mark.unit
+def test_convert_single_file_with_channel_token(temp_output_dir, synthetic_3d_volume):
+    """Test conversion with channel label."""
+    import tifffile
+
+    tiff_path = temp_output_dir / "input.tif"
+    tifffile.imwrite(str(tiff_path), synthetic_3d_volume)
+
+    from bfs2.postprocessing.omezarr_converter import convert_single_file
+
+    output_path = convert_single_file(
+        in_path=str(tiff_path),
+        out_dir=str(temp_output_dir),
+        channel_token="DAPI",
+        overwrite=True,
+    )
+
+    assert "DAPI" in output_path.name
+
+
+@pytest.mark.unit
+def test_convert_folder_empty(temp_output_dir):
+    """Test convert_folder with no matching files."""
+    from bfs2.postprocessing.omezarr_converter import convert_folder
+
+    input_dir = temp_output_dir / "empty_input"
+    input_dir.mkdir()
+    output_dir = temp_output_dir / "output"
+
+    result = convert_folder(
+        input_dir=str(input_dir),
+        output_dir=str(output_dir),
+        patterns="*.tif",
+        preserve_structure=False,
+    )
+
+    assert result["status"] == "no_files"
+    assert result["total"] == 0
+
+
+@pytest.mark.unit
+def test_convert_folder_with_files(temp_output_dir, synthetic_3d_volume):
+    """Test convert_folder with TIFF files."""
+    import tifffile
+
+    input_dir = temp_output_dir / "input"
+    input_dir.mkdir()
+    output_dir = temp_output_dir / "output"
+
+    # Create test TIFFs
+    for i in range(3):
+        tiff_path = input_dir / f"test_{i:03d}.tif"
+        tifffile.imwrite(str(tiff_path), synthetic_3d_volume)
+
+    from bfs2.postprocessing.omezarr_converter import convert_folder
+
+    result = convert_folder(
+        input_dir=str(input_dir),
+        output_dir=str(output_dir),
+        patterns="*.tif",
+        workers=1,
+        overwrite=True,
+        combine_time=False,  # Disable time combining for simple test
+        preserve_structure=False,
+    )
+
+    assert result["status"] == "completed"
+    assert result["total"] == 3
+    assert result["success"] == 3
+    assert result["failed"] == 0
+
+
+@pytest.mark.unit
+def test_convert_folder_with_callbacks(temp_output_dir, synthetic_3d_volume):
+    """Test convert_folder with progress callbacks."""
+    import tifffile
+
+    input_dir = temp_output_dir / "input"
+    input_dir.mkdir()
+    output_dir = temp_output_dir / "output"
+
+    # Create test TIFF
+    tiff_path = input_dir / "test.tif"
+    tifffile.imwrite(str(tiff_path), synthetic_3d_volume)
+
+    progress_calls = []
+    output_calls = []
+
+    def progress_cb(current, total, message):
+        progress_calls.append((current, total, message))
+
+    def output_cb(message):
+        output_calls.append(message)
+
+    from bfs2.postprocessing.omezarr_converter import convert_folder
+
+    convert_folder(
+        input_dir=str(input_dir),
+        output_dir=str(output_dir),
+        progress_callback=progress_cb,
+        output_callback=output_cb,
+        workers=1,
+        preserve_structure=False,
+    )
+
+    assert len(progress_calls) > 0
+    assert len(output_calls) > 0
+    assert "Found" in output_calls[0]
+
+
+@pytest.mark.unit
+def test_convert_folder_parallel(temp_output_dir, synthetic_3d_volume):
+    """Test folder conversion with workers parameter.
+
+    Note: Uses workers=1 to avoid multiprocessing + coverage hangs on Linux/WSL.
+    The parallel code path (ProcessPoolExecutor) is tested in integration tests.
+    """
+    import tifffile
+
+    input_dir = temp_output_dir / "input"
+    input_dir.mkdir()
+    output_dir = temp_output_dir / "output"
+
+    # Create test TIFFs
+    for i in range(4):
+        tiff_path = input_dir / f"test_{i:03d}.tif"
+        tifffile.imwrite(str(tiff_path), synthetic_3d_volume)
+
+    from bfs2.postprocessing.omezarr_converter import convert_folder
+
+    result = convert_folder(
+        input_dir=str(input_dir),
+        output_dir=str(output_dir),
+        workers=1,
+        overwrite=True,
+        preserve_structure=False,
+    )
+
+    assert result["status"] == "completed"
+    assert result["success"] == 4
+
+
+# =============================================================================
+# File Collection Tests
+# =============================================================================
+
+
+@pytest.mark.unit
+def test_collect_files_patterns(temp_output_dir):
+    """Test file collection with multiple patterns."""
+    from bfs2.postprocessing.omezarr_converter import _collect_files
+
+    input_dir = temp_output_dir / "input"
+    input_dir.mkdir()
+
+    # Create test files
+    (input_dir / "test1.tif").touch()
+    (input_dir / "test2.tiff").touch()
+    (input_dir / "test3.txt").touch()
+
+    files = _collect_files(input_dir, "*.tif,*.tiff", recurse=False)
+
+    assert len(files) == 2
+    assert any("test1.tif" in f for f in files)
+    assert any("test2.tiff" in f for f in files)
+
+
+@pytest.mark.unit
+def test_collect_files_recursive(temp_output_dir):
+    """Test recursive file collection."""
+    from bfs2.postprocessing.omezarr_converter import _collect_files
+
+    input_dir = temp_output_dir / "input"
+    input_dir.mkdir()
+    subdir = input_dir / "subdir"
+    subdir.mkdir()
+
+    (input_dir / "test1.tif").touch()
+    (subdir / "test2.tif").touch()
+
+    # Non-recursive
+    files_flat = _collect_files(input_dir, "*.tif", recurse=False)
+    assert len(files_flat) == 1
+
+    # Recursive
+    files_recurse = _collect_files(input_dir, "*.tif", recurse=True)
+    assert len(files_recurse) == 2
+
+
+# =============================================================================
+# Timepoint Grouping Tests
+# =============================================================================
+
+
+@pytest.mark.unit
+def test_group_files_by_timepoint():
+    """Test grouping files by timepoint pattern."""
+    from bfs2.postprocessing.omezarr_converter import _group_files_by_timepoint
+
+    files = [
+        "/data/sample_C0_T001.tif",
+        "/data/sample_C0_T002.tif",
+        "/data/sample_C0_T003.tif",
+        "/data/other_C0_T001.tif",
+    ]
+
+    groups = _group_files_by_timepoint(files, r"_T(\d+)")
+
+    assert len(groups) == 2  # Two different base names
+    assert "sample_C0_" in groups or "sample_C0" in groups
+
+
+@pytest.mark.unit
+def test_extract_channel_token():
+    """Test channel token extraction from filename."""
+    import re
+
+    from bfs2.postprocessing.omezarr_converter import _extract_channel_token
+
+    regex = re.compile(r"_C(\d+)_")
+
+    token = _extract_channel_token("/path/test_C0_T001.tif", regex)
+    assert token == "0"
+
+    token = _extract_channel_token("/path/test_C2_T001.tif", regex)
+    assert token == "2"
+
+    token = _extract_channel_token("/path/no_channel.tif", regex)
+    assert token is None
+
+
+# =============================================================================
+# Error Handling Tests
+# =============================================================================
+
+
+@pytest.mark.unit
+def test_convert_single_file_missing_file(temp_output_dir):
+    """Test conversion with missing input file."""
+    from bfs2.postprocessing.omezarr_converter import convert_single_file
+
+    with pytest.raises((FileNotFoundError, OSError, ValueError)):
+        convert_single_file(
+            in_path="/nonexistent/file.tif",
+            out_dir=str(temp_output_dir),
+        )
+
+
+@pytest.mark.unit
+class TestDirectStoreCompressedCpuPath:
+    """Tests for _direct_store_compressed CPU path (HAVE_NVCOMP=False).
+
+    Covers lines 492-606 of the streaming compression pipeline.
+    """
+
+    def _make_zarr_array_mock(self, tmp_path):
+        """Return a zarr array mock with store.path set to tmp_path."""
+        from unittest.mock import MagicMock
+
+        zarr_array = MagicMock()
+        # _resolve_store_path reads zarr_array.store.path then zarr_array.path
+        zarr_array.store.path = str(tmp_path)
+        zarr_array.path = ""
+        # metadata.compressor raises AttributeError so clevel stays 1
+        zarr_array.metadata.compressor = MagicMock(spec=[])
+        # _is_zarr_v3 compares metadata.zarr_format >= 3 — must be an int
+        zarr_array.metadata.zarr_format = 2
+        zarr_array.chunks = (1, 1, 4, 8, 8)
+        return zarr_array
+
+    def test_cpu_path_runs_without_error(self, tmp_path):
+        """Test that CPU path completes without error when HAVE_NVCOMP=False."""
+        from unittest.mock import patch
+
+        import numpy as np
+
+        from bfs2.postprocessing.omezarr_converter import _direct_store_compressed
+
+        volume = np.zeros((4, 8, 8), dtype=np.uint16)
+        fake_file = str(tmp_path / "fake.tif")
+
+        zarr_array = self._make_zarr_array_mock(tmp_path)
+
+        organized = {(0, 0): fake_file}
+        shape_5d = (1, 1, 4, 8, 8)
+
+        with (
+            patch("bfs2.postprocessing.omezarr_converter.HAVE_NVCOMP", False),
+            patch("tifffile.imread", return_value=volume),
+        ):
+            _direct_store_compressed(
+                organized=organized,
+                zarr_array=zarr_array,
+                shape_5d=shape_5d,
+                dtype=np.uint16,
+                threads=1,
+            )
+
+    def test_cpu_path_multiple_files(self, tmp_path):
+        """Test that CPU path handles multiple (t, c) entries."""
+        from unittest.mock import patch
+
+        import numpy as np
+
+        from bfs2.postprocessing.omezarr_converter import _direct_store_compressed
+
+        volume = np.ones((4, 8, 8), dtype=np.uint16)
+        zarr_array = self._make_zarr_array_mock(tmp_path)
+
+        organized = {
+            (0, 0): str(tmp_path / "t0c0.tif"),
+            (0, 1): str(tmp_path / "t1c0.tif"),
+            (1, 0): str(tmp_path / "t0c1.tif"),
+        }
+        shape_5d = (2, 2, 4, 8, 8)
+
+        with (
+            patch("bfs2.postprocessing.omezarr_converter.HAVE_NVCOMP", False),
+            patch("tifffile.imread", return_value=volume),
+        ):
+            _direct_store_compressed(
+                organized=organized,
+                zarr_array=zarr_array,
+                shape_5d=shape_5d,
+                dtype=np.uint16,
+                threads=2,
+            )
+
+    def test_cpu_path_dtype_conversion(self, tmp_path):
+        """Test that volumes are converted to target dtype on CPU path."""
+        from unittest.mock import patch
+
+        import numpy as np
+
+        from bfs2.postprocessing.omezarr_converter import _direct_store_compressed
+
+        # Return float32 volume, target dtype is uint16 — triggers dtype conversion
+        volume_float = np.random.rand(4, 8, 8).astype(np.float32)
+        zarr_array = self._make_zarr_array_mock(tmp_path)
+
+        organized = {(0, 0): str(tmp_path / "fake.tif")}
+        shape_5d = (1, 1, 4, 8, 8)
+
+        with (
+            patch("bfs2.postprocessing.omezarr_converter.HAVE_NVCOMP", False),
+            patch("tifffile.imread", return_value=volume_float),
+        ):
+            _direct_store_compressed(
+                organized=organized,
+                zarr_array=zarr_array,
+                shape_5d=shape_5d,
+                dtype=np.uint16,
+                threads=1,
+            )
+
+    def test_cpu_path_fallback_to_zarr_write(self, tmp_path):
+        """Test that CPU path falls back to zarr_array write when store_path is None."""
+        from unittest.mock import MagicMock, patch
+
+        import numpy as np
+
+        from bfs2.postprocessing.omezarr_converter import _direct_store_compressed
+
+        volume = np.zeros((4, 8, 8), dtype=np.uint16)
+
+        # Mock zarr array with no store path to force zarr fallback
+        zarr_array = MagicMock()
+        zarr_array.store.path = None  # _resolve_store_path returns None when path is None
+        zarr_array.metadata.zarr_format = 2
+        zarr_array.chunks = (1, 1, 4, 8, 8)
+
+        organized = {(0, 0): str(tmp_path / "fake.tif")}
+        shape_5d = (1, 1, 4, 8, 8)
+
+        with (
+            patch("bfs2.postprocessing.omezarr_converter.HAVE_NVCOMP", False),
+            patch("tifffile.imread", return_value=volume),
+        ):
+            _direct_store_compressed(
+                organized=organized,
+                zarr_array=zarr_array,
+                shape_5d=shape_5d,
+                dtype=np.uint16,
+                threads=1,
+            )
+        # zarr_array fallback write should have been called
+        zarr_array.__setitem__.assert_called()
+
+    def test_cpu_path_write_failure_triggers_zarr_fallback(self, tmp_path):
+        """Test that write failure falls back to zarr assignment."""
+        from unittest.mock import MagicMock, patch
+
+        import numpy as np
+
+        from bfs2.postprocessing.omezarr_converter import _direct_store_compressed
+
+        volume = np.zeros((4, 8, 8), dtype=np.uint16)
+
+        # store.path returns valid path so direct write is attempted,
+        # but we make the chunk_file.write_bytes fail
+        zarr_array = self._make_zarr_array_mock(tmp_path)
+
+        organized = {(0, 0): str(tmp_path / "fake.tif")}
+        shape_5d = (1, 1, 4, 8, 8)
+
+        def _mock_imread(path):
+            return volume
+
+        with (
+            patch("bfs2.postprocessing.omezarr_converter.HAVE_NVCOMP", False),
+            patch("tifffile.imread", side_effect=_mock_imread),
+            patch("pathlib.Path.write_bytes", side_effect=OSError("disk full")),
+        ):
+            _direct_store_compressed(
+                organized=organized,
+                zarr_array=zarr_array,
+                shape_5d=shape_5d,
+                dtype=np.uint16,
+                threads=1,
+            )
+        # After write failure, zarr fallback should be called
+        zarr_array.__setitem__.assert_called()
+
+
+@pytest.mark.unit
+class TestDirectStoreCompressedGpuPath:
+    """Tests for _direct_store_compressed GPU/streaming path (HAVE_NVCOMP=True).
+
+    Covers lines 608-745 of the streaming compression pipeline.
+    """
+
+    def _make_zarr_array_mock(self, tmp_path):
+        from unittest.mock import MagicMock
+
+        zarr_array = MagicMock()
+        zarr_array.store.path = str(tmp_path)
+        zarr_array.path = ""
+        zarr_array.metadata.compressor = MagicMock(spec=[])
+        zarr_array.metadata.zarr_format = 2
+        zarr_array.chunks = (1, 1, 4, 8, 8)
+        return zarr_array
+
+    def test_gpu_path_cpu_fallback_when_encode_fails(self, tmp_path):
+        """Test GPU path runs with mocked nvcomp encode (covers lines 608-745)."""
+        from unittest.mock import patch
+
+        import numpy as np
+
+        from bfs2.postprocessing.omezarr_converter import _direct_store_compressed
+
+        volume = np.zeros((4, 8, 8), dtype=np.uint16)
+
+        zarr_array = self._make_zarr_array_mock(tmp_path)
+        organized = {(0, 0): str(tmp_path / "fake.tif")}
+        shape_5d = (1, 1, 4, 8, 8)
+
+        # Make encode_batch_on_gpu raise so _flush_batch falls back to encode_on_gpu
+        def _fake_encode_batch(bufs, device_id=0, level=1):
+            raise RuntimeError("nvcomp unavailable in test")
+
+        def _fake_encode(buf, device_id=0, level=1):
+            import numcodecs
+
+            return numcodecs.Zstd(level=1).encode(buf)
+
+        with (
+            patch("bfs2.postprocessing.omezarr_converter.HAVE_NVCOMP", True),
+            patch("tifffile.imread", return_value=volume),
+            patch("bfs2.postprocessing.omezarr_converter.encode_batch_on_gpu", side_effect=_fake_encode_batch),
+            patch("bfs2.postprocessing.omezarr_converter.encode_on_gpu", side_effect=_fake_encode),
+        ):
+            _direct_store_compressed(
+                organized=organized,
+                zarr_array=zarr_array,
+                shape_5d=shape_5d,
+                dtype=np.uint16,
+                threads=1,
+                nvcomp_device_ids=[0],
+                batch_size=2,
+            )
+
+    def test_gpu_path_successful_encode(self, tmp_path):
+        """Test GPU path with successful batch encode (happy path lines 677-701)."""
+        from unittest.mock import patch
+
+        import numpy as np
+
+        from bfs2.postprocessing.omezarr_converter import _direct_store_compressed
+
+        volume = np.zeros((4, 8, 8), dtype=np.uint16)
+
+        zarr_array = self._make_zarr_array_mock(tmp_path)
+        organized = {
+            (0, 0): str(tmp_path / "t0c0.tif"),
+            (0, 1): str(tmp_path / "t1c0.tif"),
+        }
+        shape_5d = (2, 1, 4, 8, 8)
+
+        def _fake_encode_batch(bufs, device_id=0, level=1):
+            import numcodecs
+
+            return [numcodecs.Zstd(level=1).encode(b) for b in bufs]
+
+        def _fake_encode(buf, device_id=0, level=1):
+            import numcodecs
+
+            return numcodecs.Zstd(level=1).encode(buf)
+
+        with (
+            patch("bfs2.postprocessing.omezarr_converter.HAVE_NVCOMP", True),
+            patch("tifffile.imread", return_value=volume),
+            patch("bfs2.postprocessing.omezarr_converter.encode_batch_on_gpu", side_effect=_fake_encode_batch),
+            patch("bfs2.postprocessing.omezarr_converter.encode_on_gpu", side_effect=_fake_encode),
+        ):
+            _direct_store_compressed(
+                organized=organized,
+                zarr_array=zarr_array,
+                shape_5d=shape_5d,
+                dtype=np.uint16,
+                threads=2,
+                nvcomp_device_ids=[0],
+                batch_size=4,
+            )
+
+    def test_gpu_path_batch_size_auto(self, tmp_path):
+        """Test that batch_size=0 triggers auto batch_size (line 507)."""
+        from unittest.mock import patch
+
+        import numpy as np
+
+        from bfs2.postprocessing.omezarr_converter import _direct_store_compressed
+
+        volume = np.zeros((4, 8, 8), dtype=np.uint16)
+        zarr_array = self._make_zarr_array_mock(tmp_path)
+        organized = {(0, 0): str(tmp_path / "fake.tif")}
+        shape_5d = (1, 1, 4, 8, 8)
+
+        def _fake_encode_batch(bufs, device_id=0, level=1):
+            import numcodecs
+
+            return [numcodecs.Zstd(level=1).encode(b) for b in bufs]
+
+        with (
+            patch("bfs2.postprocessing.omezarr_converter.HAVE_NVCOMP", True),
+            patch("tifffile.imread", return_value=volume),
+            patch("bfs2.postprocessing.omezarr_converter.encode_batch_on_gpu", side_effect=_fake_encode_batch),
+            patch("bfs2.postprocessing.omezarr_converter.encode_on_gpu", side_effect=_fake_encode_batch),
+        ):
+            _direct_store_compressed(
+                organized=organized,
+                zarr_array=zarr_array,
+                shape_5d=shape_5d,
+                dtype=np.uint16,
+                threads=1,
+                nvcomp_device_ids=[0],
+                batch_size=0,  # auto
+            )
+
+
+@pytest.mark.unit
+def test_convert_folder_invalid_pattern(temp_output_dir):
+    """Test convert_folder with pattern that matches nothing."""
+    from bfs2.postprocessing.omezarr_converter import convert_folder
+
+    input_dir = temp_output_dir / "input"
+    input_dir.mkdir()
+    (input_dir / "test.txt").touch()  # Wrong extension
+
+    result = convert_folder(
+        input_dir=str(input_dir),
+        output_dir=str(temp_output_dir / "output"),
+        patterns="*.tif",
+        preserve_structure=False,
+    )
+
+    assert result["status"] == "no_files"
+
+
+# =============================================================================
+# Pyramid / Downsample / Shard Tests
+# =============================================================================
+
+
+@pytest.mark.unit
+def test_compute_pyramid_levels_auto():
+    """Auto pyramid computes correct number of levels and halves spatial dims."""
+    from bfs2.postprocessing.omezarr_converter import compute_pyramid_levels
+
+    shape = (10, 2, 64, 2048, 2048)
+    levels = compute_pyramid_levels(shape)
+
+    assert levels[0] == shape
+    # 2048 -> 1024 -> 512 -> 256 (stop, next would be 128 < 256)
+    assert len(levels) == 4
+    for i in range(1, len(levels)):
+        prev = levels[i - 1]
+        curr = levels[i]
+        assert curr[0] == prev[0]  # T unchanged
+        assert curr[1] == prev[1]  # C unchanged
+        assert curr[2] == max(1, prev[2] // 2)
+        assert curr[3] == max(1, prev[3] // 2)
+        assert curr[4] == max(1, prev[4] // 2)
+
+
+@pytest.mark.unit
+def test_compute_pyramid_levels_specific():
+    """Specific level count limits pyramid depth."""
+    from bfs2.postprocessing.omezarr_converter import compute_pyramid_levels
+
+    shape = (10, 2, 64, 4096, 4096)
+    levels = compute_pyramid_levels(shape, max_levels=3)
+
+    assert len(levels) == 4  # level 0 + 3 additional
+    assert levels[3] == (10, 2, 8, 512, 512)
+
+
+@pytest.mark.unit
+def test_compute_pyramid_levels_small_volume():
+    """Small volumes produce no additional levels when Y/X already small."""
+    from bfs2.postprocessing.omezarr_converter import compute_pyramid_levels
+
+    shape = (1, 1, 4, 128, 128)
+    levels = compute_pyramid_levels(shape)
+
+    assert len(levels) == 1  # Only level 0 (128 < 256 min_yx)
+
+
+@pytest.mark.unit
+def test_downsample_volume_nearest_preserves_labels():
+    """Nearest-neighbor downsampling preserves integer label IDs."""
+    from bfs2.postprocessing.omezarr_converter import downsample_volume
+
+    vol = np.zeros((8, 16, 16), dtype=np.uint16)
+    vol[0:4, 0:8, 0:8] = 1
+    vol[4:8, 8:16, 8:16] = 2
+
+    result = downsample_volume(vol, factor=2, method="nearest")
+
+    assert result.shape == (4, 8, 8)
+    assert result.dtype == np.uint16
+    assert 1 in result
+    assert 2 in result
+    assert set(np.unique(result)) == {0, 1, 2}
+
+
+@pytest.mark.unit
+def test_downsample_volume_mean():
+    """Mean downsampling averages blocks correctly."""
+    from bfs2.postprocessing.omezarr_converter import downsample_volume
+
+    vol = np.ones((8, 16, 16), dtype=np.float32) * 100.0
+    result = downsample_volume(vol, factor=2, method="mean")
+
+    assert result.shape == (4, 8, 8)
+    np.testing.assert_allclose(result, 100.0)
+
+
+@pytest.mark.unit
+def test_downsample_volume_mean_4d():
+    """Mean downsampling works on 4D (C, Z, Y, X) arrays."""
+    from bfs2.postprocessing.omezarr_converter import downsample_volume
+
+    vol = np.ones((2, 8, 16, 16), dtype=np.float32) * 50.0
+    result = downsample_volume(vol, factor=2, method="mean")
+
+    assert result.shape == (2, 4, 8, 8)
+    np.testing.assert_allclose(result, 50.0)
+
+
+@pytest.mark.unit
+def test_downsample_volume_factor_1_noop():
+    """Factor 1 returns the original volume unchanged."""
+    from bfs2.postprocessing.omezarr_converter import downsample_volume
+
+    vol = np.random.rand(4, 8, 8).astype(np.float32)
+    result = downsample_volume(vol, factor=1, method="nearest")
+
+    np.testing.assert_array_equal(result, vol)
+
+
+@pytest.mark.unit
+def test_compute_shard_shape_full_z():
+    """Default shard covers full Z stack."""
+    from bfs2.postprocessing.omezarr_converter import compute_shard_shape
+
+    level_shape = (10, 2, 64, 512, 512)
+    chunk_shape = (1, 1, 16, 256, 256)
+
+    shard = compute_shard_shape(level_shape, chunk_shape)
+
+    assert shard[0] == 1  # 1 timepoint
+    assert shard[1] == 2  # all channels
+    assert shard[2] == 64  # full Z
+    assert shard[3] == 512  # full Y
+    assert shard[4] == 512  # full X
+
+
+@pytest.mark.unit
+def test_compute_shard_shape_z_blocks():
+    """Shard Z blocks limits Z extent."""
+    from bfs2.postprocessing.omezarr_converter import compute_shard_shape
+
+    level_shape = (10, 2, 64, 512, 512)
+    chunk_shape = (1, 1, 16, 256, 256)
+
+    shard = compute_shard_shape(level_shape, chunk_shape, shard_z_blocks=2)
+
+    assert shard[2] == 32  # 2 * 16 = 32
+
+
+@pytest.mark.unit
+def test_convert_position_with_pyramid(tmp_path):
+    """End-to-end: convert with explicit pyramid levels, verify levels and metadata."""
+    import tifffile
+    import zarr
+
+    from bfs2.postprocessing.omezarr_converter import _convert_position_to_zarr
+
+    # Use small data but force 2 explicit pyramid levels (bypasses min_yx check)
+    z, y, x = 16, 64, 64
+    vol = np.random.randint(0, 1000, (z, y, x), dtype=np.uint16)
+    tifffile.imwrite(str(tmp_path / "img_T000_C0_cp_masks.tif"), vol)
+
+    organized = {(0, 0): str(tmp_path / "img_T000_C0_cp_masks.tif")}
+    out_path = tmp_path / "pyramid.zarr"
+
+    _convert_position_to_zarr(
+        organized=organized,
+        out_path=out_path,
+        chunk_mode="fixed",
+        xy_chunk=64,
+        z_chunk=16,
+        clevel=1,
+        compression_backend="blosc",
+        threads=2,
+        pyramid_levels=2,
+        is_mask=True,
+        voxel_size_um=(2.0, 0.5, 0.5),
+    )
+
+    root = zarr.open_group(str(out_path), mode="r")
+    assert "0" in root
+    assert "1" in root
+    assert "2" in root
+
+    # Verify shapes halve correctly
+    assert root["0"].shape == (1, 1, 16, 64, 64)
+    assert root["1"].shape == (1, 1, 8, 32, 32)
+    assert root["2"].shape == (1, 1, 4, 16, 16)
+
+    # Verify multiscales metadata
+    try:
+        attrs = dict(root.attrs)
+    except Exception:
+        attrs = {}
+    multiscales = attrs.get("multiscales", attrs.get("ome", {}).get("multiscales", []))
+    assert len(multiscales) >= 1
+    datasets = multiscales[0]["datasets"]
+    assert len(datasets) == 3
+    assert datasets[0]["path"] == "0"
+    assert datasets[1]["path"] == "1"
+    assert datasets[2]["path"] == "2"
+
+    # Level 1 scale should be 2x level 0 in Z/Y/X
+    s0 = datasets[0]["coordinateTransformations"][0]["scale"]
+    s1 = datasets[1]["coordinateTransformations"][0]["scale"]
+    assert s1[2] == s0[2] * 2  # Z doubled
+    assert s1[3] == s0[3] * 2  # Y doubled
+    assert s1[4] == s0[4] * 2  # X doubled
+
+
+@pytest.mark.unit
+def test_convert_position_uint32_mask_downcast(tmp_path):
+    """uint32 masks downcast to uint16 and labels round-trip exactly."""
+    import tifffile
+    import zarr
+
+    from bfs2.postprocessing.omezarr_converter import _convert_position_to_zarr
+
+    z, y, x = 4, 32, 32
+    rng = np.random.default_rng(0)
+    vol = rng.integers(0, 660, size=(z, y, x), dtype=np.uint32)
+    tifffile.imwrite(str(tmp_path / "mask.tif"), vol)
+
+    organized = {(0, 0): str(tmp_path / "mask.tif")}
+    out_path = tmp_path / "mask.zarr"
+
+    _convert_position_to_zarr(
+        organized=organized,
+        out_path=out_path,
+        chunk_mode="fixed",
+        xy_chunk=32,
+        z_chunk=4,
+        clevel=0,  # uncompressed: avoid CI-only blosc/uint32 decompression quirks
+        compression_backend="blosc",
+        threads=1,
+        is_mask=True,
+    )
+
+    root = zarr.open_group(str(out_path), mode="r")
+    assert root["0"].dtype == np.uint16
+    stored = np.asarray(root["0"][0, 0])  # (z, y, x) after stripping (t, c)
+    assert stored.shape == vol.shape
+    np.testing.assert_array_equal(stored, vol.astype(np.uint16))
+
+
+@pytest.mark.unit
+def test_convert_position_uint32_preserved_when_labels_exceed_uint16(tmp_path):
+    """Genuinely large label counts (>65535) keep uint32 and round-trip exactly."""
+    import tifffile
+    import zarr
+
+    from bfs2.postprocessing.omezarr_converter import _convert_position_to_zarr
+
+    z, y, x = 2, 8, 8
+    vol = np.zeros((z, y, x), dtype=np.uint32)
+    vol[0, 0, 0] = 70_000  # exceeds uint16 max
+    vol[1, 4, 4] = 65_535  # boundary value
+    tifffile.imwrite(str(tmp_path / "mask.tif"), vol)
+
+    _convert_position_to_zarr(
+        organized={(0, 0): str(tmp_path / "mask.tif")},
+        out_path=tmp_path / "mask.zarr",
+        chunk_mode="fixed",
+        xy_chunk=8,
+        z_chunk=2,
+        clevel=0,  # uncompressed: avoid blosc/uint32 decompression issue on CI
+        compression_backend="blosc",
+        threads=1,
+        is_mask=True,
+    )
+
+    root = zarr.open_group(str(tmp_path / "mask.zarr"), mode="r")
+    assert root["0"].dtype == np.uint32
+    stored = np.asarray(root["0"][0, 0])
+    np.testing.assert_array_equal(stored, vol)
+
+
+@pytest.mark.unit
+def test_convert_position_mask_dtype_uses_global_max_not_first_file(tmp_path):
+    """Per-position dtype must reflect ALL files, not just the first one.
+
+    Regression for the case where file 0 fits in uint16 but a later
+    timepoint contains a label > 65535. Naively trusting the first file's
+    range would silently truncate the larger labels on write.
+    """
+    import tifffile
+    import zarr
+
+    from bfs2.postprocessing.omezarr_converter import _convert_position_to_zarr
+
+    # First timepoint: small labels (would naively allow uint16 downcast).
+    vol_t0 = np.zeros((2, 8, 8), dtype=np.uint32)
+    vol_t0[0, 0, 0] = 100
+    # Second timepoint: label exceeds uint16 — must keep uint32 globally.
+    vol_t1 = np.zeros((2, 8, 8), dtype=np.uint32)
+    vol_t1[0, 0, 0] = 70_000
+
+    p_t0 = tmp_path / "t0.tif"
+    p_t1 = tmp_path / "t1.tif"
+    tifffile.imwrite(str(p_t0), vol_t0)
+    tifffile.imwrite(str(p_t1), vol_t1)
+
+    _convert_position_to_zarr(
+        organized={(0, 0): str(p_t0), (0, 1): str(p_t1)},
+        out_path=tmp_path / "out.zarr",
+        chunk_mode="fixed",
+        xy_chunk=8,
+        z_chunk=2,
+        clevel=0,
+        compression_backend="blosc",
+        threads=1,
+        is_mask=True,
+    )
+
+    root = zarr.open_group(str(tmp_path / "out.zarr"), mode="r")
+    assert root["0"].dtype == np.uint32, "Global max exceeds uint16 — must not downcast"
+    arr = np.asarray(root["0"])  # (t, c, z, y, x)
+    assert int(arr[0, 0, 0, 0, 0]) == 100
+    assert int(arr[1, 0, 0, 0, 0]) == 70_000
+
+
+@pytest.mark.unit
+def test_generate_pyramid_levels_empty_when_single_level():
+    """_generate_pyramid_levels returns empty list when only level 0 exists."""
+    import zarr
+
+    from bfs2.postprocessing.omezarr_converter import _generate_pyramid_levels
+
+    root = zarr.group()
+    result = _generate_pyramid_levels(
+        root=root,
+        organized={},
+        level_shapes=[(1, 1, 8, 32, 32)],  # Only level 0
+        dtype=np.dtype("uint16"),
+        chunk_mode="fixed",
+        xy_chunk=32,
+        z_chunk=8,
+        clevel=1,
+        compression_backend="blosc",
+        is_mask=True,
+    )
+    assert result == []
+
+
+@pytest.mark.unit
+def test_convert_position_no_pyramid_when_disabled(tmp_path):
+    """When pyramid_levels=0, no extra levels are created."""
+    import tifffile
+    import zarr
+
+    from bfs2.postprocessing.omezarr_converter import _convert_position_to_zarr
+
+    z, y, x = 8, 32, 32
+    vol = np.random.randint(0, 500, (z, y, x), dtype=np.uint16)
+    tifffile.imwrite(str(tmp_path / "img_T000_C0_cp_masks.tif"), vol)
+
+    organized = {(0, 0): str(tmp_path / "img_T000_C0_cp_masks.tif")}
+    out_path = tmp_path / "nopyramid.zarr"
+
+    _convert_position_to_zarr(
+        organized=organized,
+        out_path=out_path,
+        chunk_mode="fixed",
+        xy_chunk=32,
+        z_chunk=8,
+        clevel=1,
+        compression_backend="blosc",
+        threads=2,
+        pyramid_levels=0,  # disabled
+    )
+
+    root = zarr.open_group(str(out_path), mode="r")
+    assert "0" in root
+    assert "1" not in root  # No pyramid levels
+
+
+# =============================================================================
+# OME-Zarr v0.5 metadata builder tests
+# =============================================================================
+
+
+@pytest.mark.unit
+def test_build_pyramid_metadata_intensity():
+    """Intensity pyramids use local-mean downsampling."""
+    from bfs2.postprocessing.omezarr_converter import build_pyramid_metadata
+
+    pyramid_type, metadata = build_pyramid_metadata(is_mask=False)
+    assert pyramid_type == "mean"
+    assert metadata["method"] == "bfs2.postprocessing.omezarr_converter.downsample_volume"
+    assert metadata["kwargs"] == {"method": "mean", "factor_per_level": 2}
+    assert "version" in metadata
+
+
+@pytest.mark.unit
+def test_build_pyramid_metadata_mask():
+    """Mask pyramids use nearest-neighbor downsampling."""
+    from bfs2.postprocessing.omezarr_converter import build_pyramid_metadata
+
+    pyramid_type, metadata = build_pyramid_metadata(is_mask=True)
+    assert pyramid_type == "nearest"
+    assert metadata["kwargs"] == {"method": "nearest", "factor_per_level": 2}
+
+
+@pytest.mark.unit
+def test_build_omero_channel_required_fields():
+    """Built channel dicts include all required OME-Zarr fields and a hex color."""
+    from bfs2.postprocessing.omezarr_converter import build_omero_channel
+
+    ch = build_omero_channel(label="488_GFP", dtype=np.dtype("uint16"), index=0)
+    assert ch["label"] == "488_GFP"
+    # Color is 6-char hex (required by spec)
+    assert isinstance(ch["color"], str) and len(ch["color"]) == 6
+    # Window has all four required keys
+    assert set(ch["window"].keys()) >= {"min", "max", "start", "end"}
+    assert ch["window"]["min"] == 0
+    assert ch["window"]["max"] == 65535
+    # SHOULD fields present
+    for field in ("active", "blending", "coefficient", "family", "inverted"):
+        assert field in ch
+
+
+@pytest.mark.unit
+def test_build_omero_channel_merges_extra():
+    """Extra channel metadata (excitation/emission/fluor) merges into the dict."""
+    from bfs2.postprocessing.omezarr_converter import build_omero_channel
+
+    extra = {
+        "fluor": "EGFP",
+        "excitation_wavelength": 488.0,
+        "emission_wavelength": 525.0,
+        "exposure_time_ms": 30.0,
+        "detector_gain": 700.0,
+        "laser_power": 0.25,
+        "pinhole_size_um": 1.0,
+    }
+    ch = build_omero_channel(label="C0", dtype=np.dtype("uint16"), index=0, extra=extra)
+    assert ch["fluor"] == "EGFP"
+    assert ch["excitation_wavelength"] == 488.0
+    assert ch["emission_wavelength"] == 525.0
+    assert ch["exposure_time_ms"] == 30.0
+    assert ch["detector_gain"] == 700.0
+    assert ch["laser_power"] == 0.25
+    assert ch["pinhole_size_um"] == 1.0
+
+
+@pytest.mark.unit
+def test_build_omero_channel_extra_does_not_override_label():
+    """Extra metadata cannot override the user-chosen label or color."""
+    from bfs2.postprocessing.omezarr_converter import build_omero_channel
+
+    ch = build_omero_channel(
+        label="my_layer",
+        dtype=np.dtype("uint16"),
+        index=0,
+        extra={"label": "NOT_USED", "color": "000000"},
+    )
+    assert ch["label"] == "my_layer"
+    # Color comes from wavelength mapping, not from extra
+    assert ch["color"] != "000000"
+
+
+@pytest.mark.unit
+def test_build_omero_channel_dtype_window_uint8():
+    """uint8 channels get a 0-255 window."""
+    from bfs2.postprocessing.omezarr_converter import build_omero_channel
+
+    ch = build_omero_channel(label="C0", dtype=np.dtype("uint8"))
+    assert ch["window"]["max"] == 255
+    assert ch["window"]["min"] == 0
+
+
+@pytest.mark.unit
+def test_build_bfs_provenance_minimal():
+    """Minimal provenance always has version + processing_date."""
+    from bfs2.postprocessing.omezarr_converter import build_bfs_provenance
+
+    bfs = build_bfs_provenance()
+    assert "version" in bfs
+    assert "processing_date" in bfs
+
+
+@pytest.mark.unit
+def test_build_bfs_provenance_full():
+    """Full provenance block propagates all supplied fields."""
+    from bfs2.postprocessing.omezarr_converter import build_bfs_provenance
+
+    bfs = build_bfs_provenance(
+        pipeline_steps=["BROffsetCorrection", "Denoising", "Cropping"],
+        source_file="/data/experiment_001.czi",
+        acquisition_date="2025-11-18T10:20:30Z",
+        instrument="Nikon1",
+        objective="Plan-Apo 40x/1.3 Oil",
+    )
+    assert bfs["pipeline_steps"] == ["BROffsetCorrection", "Denoising", "Cropping"]
+    assert bfs["source_file"] == "/data/experiment_001.czi"
+    assert bfs["acquisition_date"] == "2025-11-18T10:20:30Z"
+    assert bfs["instrument"] == "Nikon1"
+    assert bfs["objective"] == "Plan-Apo 40x/1.3 Oil"
+
+
+@pytest.mark.unit
+def test_build_bfs_provenance_drops_none():
+    """None values are omitted so the JSON stays compact."""
+    from bfs2.postprocessing.omezarr_converter import build_bfs_provenance
+
+    bfs = build_bfs_provenance(source_file=None, acquisition_date=None)
+    assert "source_file" not in bfs
+    assert "acquisition_date" not in bfs
+
+
+# =============================================================================
+# End-to-end OME-Zarr v0.5 metadata + validator tests
+# =============================================================================
+
+
+@pytest.mark.unit
+def test_convert_position_writes_full_ngff_metadata(tmp_path):
+    """End-to-end: produced zarr has ome.multiscales.type/metadata + rich channel data + bfs block."""
+    import tifffile
+    import zarr
+
+    from bfs2.postprocessing.omezarr_converter import _convert_position_to_zarr
+
+    z, y, x = 16, 64, 64
+    vol = np.random.randint(0, 1000, (z, y, x), dtype=np.uint16)
+    tifffile.imwrite(str(tmp_path / "img_T000_C0_cp_masks.tif"), vol)
+
+    channel_metadata = [
+        {
+            "label": "EGFP",
+            "fluor": "EGFP",
+            "excitation_wavelength": 488.0,
+            "emission_wavelength": 525.0,
+            "exposure_time_ms": 30.0,
+        }
+    ]
+    acquisition_metadata = {
+        "objective": "Plan-Apo 40x/1.3 Oil",
+        "instrument": "Nikon1",
+        "acquisition_date": "2025-11-18T10:20:30Z",
+    }
+
+    _convert_position_to_zarr(
+        organized={(0, 0): str(tmp_path / "img_T000_C0_cp_masks.tif")},
+        out_path=tmp_path / "enriched.zarr",
+        chunk_mode="fixed",
+        xy_chunk=64,
+        z_chunk=16,
+        clevel=1,
+        compression_backend="blosc",
+        threads=2,
+        pyramid_levels=1,
+        is_mask=False,
+        voxel_size_um=(2.0, 0.5, 0.5),
+        channel_labels=["488"],
+        source_image_path="/data/experiment_001.czi",
+        pipeline_steps=["BROffsetCorrection", "Denoising"],
+        channel_metadata=channel_metadata,
+        acquisition_metadata=acquisition_metadata,
+        zarr_format=3,
+    )
+
+    root = zarr.open_group(str(tmp_path / "enriched.zarr"), mode="r")
+    attrs = dict(root.attrs)
+
+    # Zarr v3 wraps under "ome"
+    ome = attrs.get("ome", {})
+    assert ome.get("version") == "0.5"
+
+    # Multiscales SHOULD fields populated
+    ms0 = ome["multiscales"][0]
+    assert ms0["name"] == "enriched"
+    assert ms0["type"] == "mean"  # intensity pyramid
+    assert ms0["metadata"]["kwargs"]["method"] == "mean"
+    assert "version" in ms0["metadata"]
+
+    # Axes and datasets preserved
+    assert [ax["name"] for ax in ms0["axes"]] == ["t", "c", "z", "y", "x"]
+    assert len(ms0["datasets"]) >= 2  # level 0 and level 1
+
+    # OMERO channel has rich provenance
+    channels = ome["omero"]["channels"]
+    assert len(channels) == 1
+    ch0 = channels[0]
+    assert len(ch0["color"]) == 6
+    assert ch0["fluor"] == "EGFP"
+    assert ch0["excitation_wavelength"] == 488.0
+    assert ch0["emission_wavelength"] == 525.0
+    assert ch0["exposure_time_ms"] == 30.0
+    assert set(ch0["window"].keys()) >= {"min", "max", "start", "end"}
+
+    # BFS provenance block
+    bfs = ome["bfs"]
+    assert bfs["pipeline_steps"] == ["BROffsetCorrection", "Denoising"]
+    assert bfs["source_file"] == "/data/experiment_001.czi"
+    assert bfs["objective"] == "Plan-Apo 40x/1.3 Oil"
+    assert bfs["instrument"] == "Nikon1"
+    assert "version" in bfs
+    assert "processing_date" in bfs
+
+
+@pytest.mark.unit
+def test_validate_ome_zarr_metadata_on_enriched_output(tmp_path):
+    """validate_ome_zarr_metadata reports no warnings on a fully-compliant output."""
+    import tifffile
+
+    from bfs2.postprocessing.omezarr_converter import (
+        _convert_position_to_zarr,
+        validate_ome_zarr_metadata,
+    )
+
+    z, y, x = 16, 64, 64
+    vol = np.random.randint(0, 1000, (z, y, x), dtype=np.uint16)
+    tifffile.imwrite(str(tmp_path / "img_T000_C0_cp_masks.tif"), vol)
+
+    _convert_position_to_zarr(
+        organized={(0, 0): str(tmp_path / "img_T000_C0_cp_masks.tif")},
+        out_path=tmp_path / "compliant.zarr",
+        chunk_mode="fixed",
+        xy_chunk=64,
+        z_chunk=16,
+        clevel=1,
+        compression_backend="blosc",
+        threads=2,
+        pyramid_levels=1,
+        is_mask=False,
+        voxel_size_um=(2.0, 0.5, 0.5),
+        channel_labels=["488"],
+        source_image_path="/data/test.czi",
+        pipeline_steps=["Preprocessing"],
+        zarr_format=3,
+    )
+
+    warnings = validate_ome_zarr_metadata(str(tmp_path / "compliant.zarr"))
+    assert warnings == [], f"Expected zero warnings, got: {warnings}"
+
+
+@pytest.mark.unit
+def test_validate_ome_zarr_metadata_flags_missing_path(tmp_path):
+    """validate_ome_zarr_metadata reports an error for a non-existent path."""
+    from bfs2.postprocessing.omezarr_converter import validate_ome_zarr_metadata
+
+    warnings = validate_ome_zarr_metadata(str(tmp_path / "nonexistent.zarr"))
+    assert warnings
+    assert "Could not open zarr group" in warnings[0]
+
+
+@pytest.mark.unit
+def test_convert_position_dimension_names_match_axes(tmp_path):
+    """Level arrays' zarr.json dimension_names match multiscales axes."""
+    import tifffile
+    import zarr
+
+    from bfs2.postprocessing.omezarr_converter import _convert_position_to_zarr
+
+    z, y, x = 8, 32, 32
+    vol = np.zeros((z, y, x), dtype=np.uint16)
+    tifffile.imwrite(str(tmp_path / "img_T000_C0.tif"), vol)
+
+    _convert_position_to_zarr(
+        organized={(0, 0): str(tmp_path / "img_T000_C0.tif")},
+        out_path=tmp_path / "dims.zarr",
+        chunk_mode="fixed",
+        xy_chunk=32,
+        z_chunk=8,
+        clevel=1,
+        compression_backend="blosc",
+        threads=1,
+        voxel_size_um=(1.0, 1.0, 1.0),
+        channel_labels=["488"],
+        zarr_format=3,
+    )
+
+    root = zarr.open_group(str(tmp_path / "dims.zarr"), mode="r")
+    dim_names = getattr(root["0"].metadata, "dimension_names", None)
+    assert dim_names is not None
+    assert list(dim_names) == ["t", "c", "z", "y", "x"]

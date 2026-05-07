@@ -1,0 +1,72 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(pytest:*)",
+      "Bash(python:*)",
+      "Bash(ruff check:*)",
+      "Bash(ruff format:*)",
+      "Bash(mypy:*)",
+      "Bash(streamlit run:*)",
+      "Bash(git add:*)",
+      "Bash(git commit:*)",
+      "Bash(git push:*)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(git checkout:*)",
+      "Bash(git restore:*)",
+      "Bash(git reset:*)",
+      "Bash(git config:*)",
+      "Bash(pkill:*)",
+      "Bash(ps:*)",
+      "Bash(pgrep:*)",
+      "Bash(kill:*)",
+      "Bash(sleep:*)",
+      "Bash(cat:*)",
+      "Bash(grep:*)",
+      "Bash(find:*)",
+      "Bash(echo:*)",
+      "Bash(pip install:*)",
+      "Bash(pip show:*)",
+      "Bash(cloc:*)",
+      "Bash(pyright:*)",
+      "Bash(vulture:*)",
+      "Bash(python3:*)",
+      "Bash(wc:*)",
+      "Bash(sort:*)",
+      "Bash(head:*)",
+      "Bash(tail:*)",
+      "Bash(xargs:*)",
+      "Bash(deadcode:*)",
+      "Skill(code-audit)",
+      "Skill(verify)",
+      "Skill(verify-app)",
+      "Skill(simplify)",
+      "Skill(commit-push-pr)",
+      "WebSearch",
+      "WebFetch(domain:github.com)",
+      "WebFetch(domain:cellpose.readthedocs.io)",
+      "WebFetch(domain:pypi.org)",
+      "mcp__plugin_github_github__get_me",
+      "mcp__plugin_github_github__search_repositories"
+    ],
+    "deny": [],
+    "ask": []
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ${CLAUDE_PROJECT_DIR}/.claude/hooks/auto_format.py",
+            "timeout": 5000
+          }
+        ]
+      }
+    ]
+  },
+  "enabledPlugins": {
+    "pyright@claude-code-lsps": true
+  }
+}

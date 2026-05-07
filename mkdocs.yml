@@ -1,0 +1,102 @@
+# MkDocs configuration for BFS2 Documentation
+site_name: BFS2 Documentation
+site_description: Comprehensive documentation for BFS2 bioimage analysis pipeline
+site_author: Derek Thirstrup
+site_url: https://allencell.github.io/biofile-segmentation/
+
+# Repository
+repo_name: BFS
+repo_url: https://github.com/AllenCell/biofile-segmentation
+edit_uri: edit/main/docs/
+
+# Plugins
+plugins:
+  - search
+
+# Theme configuration
+theme:
+  name: readthedocs
+  highlightjs: true
+  hljs_languages:
+    - yaml
+    - python
+    - bash
+  navigation_depth: 3
+  collapse_navigation: false
+  titles_only: false
+
+# Navigation structure
+nav:
+  - Home: index.md
+  - Getting Started:
+      - Installation: installation.md
+      - Quick Start: quickstart.md
+      - Troubleshooting: troubleshooting.md
+  - User Guide:
+      - Parameter Guide: BFS2_Parameter_Guide.md
+      - Nellie Structure Tuning: nellie_structure_tuning.md
+      - CLI Usage: cli.md
+      - Plugin System: PLUGINS.md
+  - Developer Guide:
+      - Testing:
+          - Overview: testing/index.md
+          - Running Tests: testing/running-tests.md
+          - Test Types: testing/test-types.md
+          - Coverage Reports: testing/coverage-reports.md
+          - GUI Testing: testing/gui-testing.md
+          - Writing Tests: testing/writing-tests.md
+          - Test Fixtures: testing/test-fixtures.md
+          - CI/CD Integration: testing/ci-cd.md
+          - Performance: testing/performance.md
+          - Troubleshooting: testing/troubleshooting.md
+          - Examples: testing/examples.md
+      - Environment Setup: environment-setup.md
+      - Contributing: contributing.md
+      - Deployment: DEPLOY.md
+      - Testing Reference: TESTING.md
+  - Reference:
+      - Changelog: CHANGELOG.md
+      - Code Review: PUBLIC_RELEASE_CODE_REVIEW.md
+      - State Audit: STATE_AUDIT.md
+  - About: about.md
+
+# Extensions
+markdown_extensions:
+  - toc:
+      permalink: true
+      toc_depth: 3
+  - tables
+  - fenced_code
+  - codehilite:
+      guess_lang: false
+  - admonition
+  - def_list
+  - abbr
+  - footnotes
+  - md_in_html
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.snippets
+
+# Extra configuration
+extra:
+  version: 2.8.6
+
+# Build directory
+site_dir: site
+
+# Documentation directory
+docs_dir: docs
+
+# Copyright
+copyright: Copyright &copy; 2025 Derek Thirstrup
+
+# Note: archive/ directory contains legacy refactoring docs (not published)

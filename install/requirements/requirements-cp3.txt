@@ -1,0 +1,29 @@
+# uv / pip requirements for BFS2 Cellpose 3 denoising env
+# Install into current uv-managed venv with:
+#   uv pip install -r requirements-cp3.txt
+#
+# NOTE: This environment uses Python 3.13 and Cellpose 3.x
+# because Cellpose 3 and 4 have conflicting dependencies.
+# Last updated: 2026-03-23
+
+--index-url https://download.pytorch.org/whl/cu130
+--extra-index-url https://pypi.org/simple
+
+# Core scientific stack
+numpy>=2.0
+scipy>=1.17
+scikit-image>=0.26
+tifffile>=2026.2
+tqdm>=4.67
+psutil>=7.2
+
+# PyTorch GPU (CUDA 13.x) from PyTorch index
+torch>=2.11
+torchvision>=0.26
+
+# Cellpose 3 denoising + BioIO readers
+cellpose>=3.1,<4.0
+bioio>=3.2
+bioio-nd2>=1.6
+bioio-czi>=2.6
+bioio-ome-tiff>=1.4

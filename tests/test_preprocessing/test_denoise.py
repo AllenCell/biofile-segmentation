@@ -1,0 +1,1070 @@
+"""Tests for bfs2/preprocessing/denoise.py module.
+
+Tests the Cellpose 3 denoising wrapper functionality including:
+- Command building for Dynamic and Constant rescaling modes
+- Parameter parsing (timepoints, channels)
+- Output file checking
+- Subprocess execution (mocked)
+"""
+
+from pathlib import Path
+from unittest.mock import MagicMock, Mock, patch
+
+import numpy as np
+import pandas as pd
+import pytest
+
+
+@pytest.mark.unit
+def test_parse_timepoint_range_single():
+    """Test parsing single timepoint."""
+    from bfs2.preprocessing.denoise import parse_timepoint_range
+
+    result = parse_timepoint_range("5")
+    assert result == (5, 5), "Single timepoint should return (tp, tp)"
+
+
+@pytest.mark.unit
+def test_parse_timepoint_range_range():
+    """Test parsing timepoint range."""
+    from bfs2.preprocessing.denoise import parse_timepoint_range
+
+    result = parse_timepoint_range("1-10")
+    assert result == (1, 10), "Range should return (start, end)"
+
+    result = parse_timepoint_range("5-20")
+    assert result == (5, 20)
+
+
+@pytest.mark.unit
+def test_parse_timepoint_range_list_inputs():
+    """Test parsing contiguous list-style timepoint selections."""
+    from bfs2.preprocessing.denoise import parse_timepoint_range
+
+    assert parse_timepoint_range([1, 2]) == (1, 2)
+    assert parse_timepoint_range((3, 4, 5)) == (3, 5)
+    assert parse_timepoint_range("[6, 7]") == (6, 7)
+
+
+@pytest.mark.unit
+def test_parse_timepoint_range_empty():
+    """Test parsing empty timepoint string."""
+    from bfs2.preprocessing.denoise import parse_timepoint_range
+
+    assert parse_timepoint_range("") is None
+    assert parse_timepoint_range(None) is None
+    assert parse_timepoint_range("   ") is None
+
+
+@pytest.mark.unit
+def test_parse_timepoint_range_invalid():
+    """Test invalid timepoint strings raise ValueError."""
+    from bfs2.preprocessing.denoise import parse_timepoint_range
+
+    # Invalid formats should raise ValueError
+    with pytest.raises(ValueError):
+        parse_timepoint_range("abc")
+
+    with pytest.raises(ValueError):
+        parse_timepoint_range("1-")
+
+    with pytest.raises(ValueError):
+        parse_timepoint_range("-5")
+
+    with pytest.raises(ValueError):
+        parse_timepoint_range("a-b")
+
+    with pytest.raises(ValueError):
+        parse_timepoint_range([1, 3])
+
+
+@pytest.mark.unit
+def test_parse_channel_selection_single():
+    """Test parsing single channel."""
+    from bfs2.preprocessing.denoise import parse_channel_selection
+
+    result = parse_channel_selection("0")
+    assert result == [0]
+
+    result = parse_channel_selection("1")
+    assert result == [1]
+
+
+@pytest.mark.unit
+def test_parse_channel_selection_multiple():
+    """Test parsing multiple channels."""
+    from bfs2.preprocessing.denoise import parse_channel_selection
+
+    result = parse_channel_selection("0,1")
+    assert result == [0, 1]
+
+    result = parse_channel_selection("0,1,2")
+    assert result == [0, 1, 2]
+
+    # With spaces
+    result = parse_channel_selection("0, 1, 2")
+    assert result == [0, 1, 2]
+
+
+@pytest.mark.unit
+def test_parse_channel_selection_all():
+    """Test parsing 'all' channels."""
+    from bfs2.preprocessing.denoise import parse_channel_selection
+
+    result = parse_channel_selection("all")
+    assert result == ["all"]
+
+    result = parse_channel_selection("ALL")
+    assert result == ["all"]
+
+
+@pytest.mark.unit
+def test_parse_channel_selection_empty():
+    """Test empty channel selection defaults to [0]."""
+    from bfs2.preprocessing.denoise import parse_channel_selection
+
+    result = parse_channel_selection("")
+    assert result == [0]
+
+    result = parse_channel_selection(None)
+    assert result == [0]
+
+
+@pytest.mark.unit
+def test_check_denoise_output_exists_no_dir(temp_output_dir):
+    """Test output check when directory doesn't exist."""
+    from bfs2.preprocessing.denoise import check_denoise_output_exists
+
+    nonexistent = temp_output_dir / "nonexistent"
+    result = check_denoise_output_exists(nonexistent, "0", None)
+    assert result is False
+
+
+@pytest.mark.unit
+def test_check_denoise_output_exists_empty_dir(temp_output_dir):
+    """Test output check with empty directory."""
+    from bfs2.preprocessing.denoise import check_denoise_output_exists
+
+    # Create empty Denoised directory
+    denoised_dir = temp_output_dir / "Denoised"
+    denoised_dir.mkdir(parents=True)
+
+    result = check_denoise_output_exists(temp_output_dir, "0", None)
+    assert result is False
+
+
+@pytest.mark.unit
+def test_check_denoise_output_exists_with_files(temp_output_dir):
+    """Test output check with existing denoised files."""
+    from bfs2.preprocessing.denoise import check_denoise_output_exists
+
+    # Create Denoised directory with files
+    denoised_dir = temp_output_dir / "Denoised"
+    denoised_dir.mkdir(parents=True)
+
+    # Create mock output file
+    (denoised_dir / "test_C0_T0001.tif").touch()
+
+    result = check_denoise_output_exists(temp_output_dir, "0", None)
+    assert result is True
+
+
+@pytest.mark.unit
+def test_check_denoise_output_exists_with_timepoint_range(temp_output_dir):
+    """Test output check with specific timepoint range."""
+    from bfs2.preprocessing.denoise import check_denoise_output_exists
+
+    denoised_dir = temp_output_dir / "Denoised"
+    denoised_dir.mkdir(parents=True)
+
+    # Create files for timepoints 1-3, channel 0
+    for tp in range(1, 4):
+        (denoised_dir / f"test_C0_T{tp:04d}.tif").touch()
+
+    # Check for complete range (should pass)
+    result = check_denoise_output_exists(temp_output_dir, "0", (1, 3))
+    assert result is True
+
+    # Check for incomplete range (should fail - missing T0004)
+    result = check_denoise_output_exists(temp_output_dir, "0", (1, 4))
+    assert result is False
+
+
+@pytest.mark.unit
+def test_check_denoise_output_exists_multichannel(temp_output_dir):
+    """Test output check with multiple channels."""
+    from bfs2.preprocessing.denoise import check_denoise_output_exists
+
+    denoised_dir = temp_output_dir / "Denoised"
+    denoised_dir.mkdir(parents=True)
+
+    # Create files for 2 channels, 2 timepoints
+    for ch in [0, 1]:
+        for tp in [1, 2]:
+            (denoised_dir / f"test_C{ch}_T{tp:04d}.tif").touch()
+
+    # Check for both channels (should pass)
+    result = check_denoise_output_exists(temp_output_dir, "0,1", (1, 2))
+    assert result is True
+
+    # Check with missing channel (should fail)
+    result = check_denoise_output_exists(temp_output_dir, "0,1,2", (1, 2))
+    assert result is False
+
+
+@pytest.mark.unit
+def test_build_denoise_command_dynamic_mode(temp_output_dir, tmp_path):
+    """Test command building for Dynamic rescaling mode."""
+    from bfs2.preprocessing.denoise import build_denoise_command
+
+    # Create a fake raw file
+    raw_file = tmp_path / "test.nd2"
+    raw_file.touch()
+
+    # Create fake runner script
+    runner_script = Path(__file__).parent.parent.parent / "original_scripts" / "denoise_cp3_runner.py"
+    runner_script.parent.mkdir(parents=True, exist_ok=True)
+    if not runner_script.exists():
+        runner_script.touch()
+
+    params = {
+        "denoise_method": "Dynamic Rescaling",
+        "denoise_norm": "percentile",
+        "denoise_p_low": 1.0,
+        "denoise_p_high": 99.0,
+        "denoise_channels": "0",
+        "gpu_workers": 4,
+        "io_workers": 2,
+        "denoise_black_offset": 100,
+        "denoise_eval_mode": "slice",
+        "cp3_env_type": "conda",
+        "save_raw": "False",
+    }
+
+    cmd = build_denoise_command(
+        raw_path=str(raw_file), output_dir=temp_output_dir, params=params, cp3_env_name="cellpose3"
+    )
+
+    assert cmd is not None
+    assert "conda" in cmd
+    assert "run" in cmd
+    assert "-n" in cmd
+    assert "cellpose3" in cmd
+    assert "--mode" in cmd
+    assert "dynamic" in cmd
+    assert "--norm" in cmd
+    assert "percentile" in cmd
+
+
+@pytest.mark.unit
+def test_build_denoise_command_constant_mode(temp_output_dir, tmp_path):
+    """Test command building for Constant rescaling mode."""
+    from bfs2.preprocessing.denoise import build_denoise_command
+
+    raw_file = tmp_path / "test.nd2"
+    raw_file.touch()
+
+    # Ensure runner script exists
+    runner_script = Path(__file__).parent.parent.parent / "original_scripts" / "denoise_cp3_runner.py"
+    runner_script.parent.mkdir(parents=True, exist_ok=True)
+    if not runner_script.exists():
+        runner_script.touch()
+
+    params = {
+        "denoise_method": "Constant Rescaling",
+        "denoise_channels": "0",
+        "gpu_workers": 4,
+        "io_workers": 2,
+        "denoise_black_offset": 100,
+        "denoise_eval_mode": "slice",
+        "save_raw": "False",
+        "const_ch0_raw_max": 2000,
+        "const_ch0_p99": 8000,
+        "const_ch0_out_min": 0,
+        "const_ch0_out_max": 65535,
+        "cp3_env_type": "conda",
+    }
+
+    cmd = build_denoise_command(
+        raw_path=str(raw_file), output_dir=temp_output_dir, params=params, cp3_env_name="cellpose3"
+    )
+
+    assert cmd is not None
+    assert "--mode" in cmd
+    assert "constant" in cmd
+    # Channel-specific flags (--ch0_raw_max instead of --raw_max)
+    assert "--ch0_raw_max" in cmd
+    assert "2000" in cmd
+    assert "--ch0_out_min" in cmd
+    assert "0" in cmd or "0.0" in cmd
+    assert "--ch0_out_max" in cmd
+    assert "65535" in cmd or "65535.0" in cmd
+
+
+@pytest.mark.unit
+def test_build_denoise_command_with_timepoint_range(temp_output_dir, tmp_path):
+    """Test command building with timepoint range."""
+    from bfs2.preprocessing.denoise import build_denoise_command
+
+    raw_file = tmp_path / "test.nd2"
+    raw_file.touch()
+
+    runner_script = Path(__file__).parent.parent.parent / "original_scripts" / "denoise_cp3_runner.py"
+    runner_script.parent.mkdir(parents=True, exist_ok=True)
+    if not runner_script.exists():
+        runner_script.touch()
+
+    params = {
+        "denoise_method": "Dynamic Rescaling",
+        "denoise_channels": "0",
+        "gpu_workers": 4,
+        "tp_range": "1-10",  # Timepoint range
+        "cp3_env_type": "conda",
+    }
+
+    cmd = build_denoise_command(
+        raw_path=str(raw_file), output_dir=temp_output_dir, params=params, cp3_env_name="cellpose3"
+    )
+
+    assert cmd is not None
+    assert "--tp_start" in cmd
+    assert "1" in cmd
+    assert "--tp_end" in cmd
+    assert "10" in cmd
+
+
+@pytest.mark.unit
+def test_build_denoise_command_with_scene(temp_output_dir, tmp_path):
+    """Test command building with scene index."""
+    from bfs2.preprocessing.denoise import build_denoise_command
+
+    raw_file = tmp_path / "test.nd2"
+    raw_file.touch()
+
+    runner_script = Path(__file__).parent.parent.parent / "original_scripts" / "denoise_cp3_runner.py"
+    runner_script.parent.mkdir(parents=True, exist_ok=True)
+    if not runner_script.exists():
+        runner_script.touch()
+
+    params = {
+        "denoise_method": "Dynamic Rescaling",
+        "denoise_channels": "0",
+        "gpu_workers": 4,
+        "cp3_env_type": "conda",
+    }
+
+    cmd = build_denoise_command(
+        raw_path=str(raw_file),
+        output_dir=temp_output_dir,
+        params=params,
+        scene_idx=2,  # Scene index
+        cp3_env_name="cellpose3",
+    )
+
+    assert cmd is not None
+    assert "--scene" in cmd
+    assert "2" in cmd
+
+
+@pytest.mark.unit
+def test_build_denoise_command_with_cp3_python(temp_output_dir, tmp_path):
+    """Test command building with explicit CP3 Python path."""
+    from bfs2.preprocessing.denoise import build_denoise_command
+
+    raw_file = tmp_path / "test.nd2"
+    raw_file.touch()
+
+    # Create fake python executable
+    fake_python = tmp_path / "python.exe"
+    fake_python.touch()
+
+    runner_script = Path(__file__).parent.parent.parent / "original_scripts" / "denoise_cp3_runner.py"
+    runner_script.parent.mkdir(parents=True, exist_ok=True)
+    if not runner_script.exists():
+        runner_script.touch()
+
+    params = {
+        "denoise_method": "Dynamic Rescaling",
+        "denoise_channels": "0",
+        "gpu_workers": 4,
+    }
+
+    cmd = build_denoise_command(
+        raw_path=str(raw_file), output_dir=temp_output_dir, params=params, cp3_python=str(fake_python)
+    )
+
+    assert cmd is not None
+    assert str(fake_python) in cmd
+    # Should NOT use conda run when explicit python provided
+    assert "conda" not in cmd
+
+
+@pytest.mark.unit
+@pytest.mark.skip(reason="Cannot test missing runner script without affecting other tests")
+def test_build_denoise_command_missing_runner_script(temp_output_dir, tmp_path):
+    """Test command building fails when runner script missing.
+
+    TODO: This test should verify that build_denoise_command returns None
+    or raises an error when the runner script doesn't exist. However,
+    testing this would require deleting/moving the script which could
+    affect other tests running in parallel.
+    """
+    pass
+
+
+@pytest.mark.unit
+def test_build_denoise_command_save_raw_flag(temp_output_dir, tmp_path):
+    """Test that save_raw is NOT passed to denoise command.
+
+    Note: save_raw is only used for Raw Extraction step, NOT denoise.
+    The denoise command should NOT include --save_raw flag.
+    """
+    from bfs2.preprocessing.denoise import build_denoise_command
+
+    raw_file = tmp_path / "test.nd2"
+    raw_file.touch()
+
+    runner_script = Path(__file__).parent.parent.parent / "original_scripts" / "denoise_cp3_runner.py"
+    runner_script.parent.mkdir(parents=True, exist_ok=True)
+    if not runner_script.exists():
+        runner_script.touch()
+
+    params = {
+        "denoise_method": "Dynamic Rescaling",
+        "denoise_channels": "0",
+        "save_raw": "True",  # This should NOT affect denoise command
+        "cp3_env_type": "conda",
+    }
+
+    cmd = build_denoise_command(
+        raw_path=str(raw_file), output_dir=temp_output_dir, params=params, cp3_env_name="cellpose3"
+    )
+
+    assert cmd is not None
+    # save_raw is NOT used by denoise - only for Raw Extraction
+    assert "--save_raw" not in cmd
+
+
+@pytest.mark.unit
+def test_run_denoise_subprocess_mock():
+    """Test subprocess execution with mocking."""
+    from bfs2.preprocessing.denoise import run_denoise_subprocess
+
+    # Mock subprocess to avoid actual execution
+    with patch("subprocess.Popen") as mock_popen:
+        # Setup mock process
+        mock_process = MagicMock()
+        mock_process.stdout = ["Line 1\n", "Line 2\n", "Line 3\n"]
+        mock_process.wait.return_value = 0
+        mock_popen.return_value = mock_process
+
+        cmd = ["python", "script.py", "--arg", "value"]
+        exit_code, output_lines = run_denoise_subprocess(cmd)
+
+        assert exit_code == 0
+        assert len(output_lines) == 3
+        assert output_lines[0] == "Line 1"
+        assert output_lines[1] == "Line 2"
+        assert output_lines[2] == "Line 3"
+
+
+@pytest.mark.unit
+def test_run_denoise_subprocess_with_callback():
+    """Test subprocess execution with output callback."""
+    from bfs2.preprocessing.denoise import run_denoise_subprocess
+
+    callback_lines = []
+
+    def mock_callback(line):
+        callback_lines.append(line)
+
+    with patch("subprocess.Popen") as mock_popen:
+        mock_process = MagicMock()
+        mock_process.stdout = ["Output line 1\n", "Output line 2\n"]
+        mock_process.wait.return_value = 0
+        mock_popen.return_value = mock_process
+
+        cmd = ["python", "test.py"]
+        exit_code, output_lines = run_denoise_subprocess(cmd, output_callback=mock_callback)
+
+        assert exit_code == 0
+        assert len(callback_lines) == 2
+        assert callback_lines[0] == "Output line 1"
+        assert callback_lines[1] == "Output line 2"
+
+
+@pytest.mark.unit
+def test_run_denoise_subprocess_error():
+    """Test subprocess execution error handling."""
+    from bfs2.preprocessing.denoise import run_denoise_subprocess
+
+    with patch("subprocess.Popen") as mock_popen:
+        # Simulate subprocess failure
+        mock_popen.side_effect = Exception("Subprocess failed")
+
+        cmd = ["invalid", "command"]
+        exit_code, output_lines = run_denoise_subprocess(cmd)
+
+        assert exit_code == 1
+        assert len(output_lines) == 1
+        assert "Subprocess error" in output_lines[0]
+
+
+@pytest.mark.unit
+def test_denoise_cp3_missing_input_file(temp_output_dir):
+    """Test denoise_cp3 with missing input file."""
+    from bfs2.preprocessing.denoise import denoise_cp3
+
+    params = {
+        "denoise_method": "Dynamic Rescaling",
+        "denoise_channels": "0",
+    }
+
+    with pytest.raises(FileNotFoundError):
+        denoise_cp3(raw_path="nonexistent.nd2", output_dir=temp_output_dir, params=params, cp3_env_name="cellpose3")
+
+
+@pytest.mark.unit
+def test_denoise_cp3_skip_if_exists(temp_output_dir, tmp_path):
+    """Test denoise_cp3 with skip_if_exists enabled."""
+    from bfs2.preprocessing.denoise import denoise_cp3
+
+    # Create fake input file
+    raw_file = tmp_path / "test.nd2"
+    raw_file.touch()
+
+    # Create existing output
+    denoised_dir = temp_output_dir / "Denoised"
+    denoised_dir.mkdir(parents=True)
+    (denoised_dir / "test_C0_T0001.tif").touch()
+
+    params = {
+        "denoise_method": "Dynamic Rescaling",
+        "denoise_channels": "0",
+        "denoise_skip_if_exists": "True",  # Skip if exists
+    }
+
+    # Should skip and return exit_code=0
+    exit_code, output_dir = denoise_cp3(
+        raw_path=str(raw_file), output_dir=temp_output_dir, params=params, cp3_env_name="cellpose3"
+    )
+
+    assert exit_code == 0
+    assert output_dir == temp_output_dir
+
+
+@pytest.mark.unit
+def test_denoise_cp3_skip_if_exists_passes_channel_count(temp_output_dir, tmp_path, monkeypatch):
+    """denoise_cp3 must pass params['channel_count'] through as expected_channel_count
+    so channels_spec='all' triggers the strict per-channel skip check."""
+    from bfs2.preprocessing import denoise as denoise_mod
+
+    raw_file = tmp_path / "test.nd2"
+    raw_file.touch()
+
+    captured: dict = {}
+
+    def fake_check(output_dir, channels_spec, tp_range, *, expected_channel_count=None):
+        captured["output_dir"] = output_dir
+        captured["channels_spec"] = channels_spec
+        captured["tp_range"] = tp_range
+        captured["expected_channel_count"] = expected_channel_count
+        # Return True so denoise_cp3 short-circuits after the skip check.
+        return True
+
+    monkeypatch.setattr(denoise_mod, "check_denoise_output_exists", fake_check)
+
+    params = {
+        "denoise_method": "Dynamic Rescaling",
+        "denoise_channels": "all",
+        "denoise_skip_if_exists": "True",
+        "channel_count": "3",
+    }
+
+    exit_code, _ = denoise_mod.denoise_cp3(
+        raw_path=str(raw_file), output_dir=temp_output_dir, params=params, cp3_env_name="cellpose3"
+    )
+
+    assert exit_code == 0
+    assert captured["expected_channel_count"] == 3
+    assert captured["channels_spec"] == "all"
+
+
+@pytest.mark.unit
+def test_denoise_cp3_invalid_command_config(temp_output_dir, tmp_path):
+    """Test denoise_cp3 with invalid command configuration."""
+    from bfs2.preprocessing.denoise import denoise_cp3
+
+    raw_file = tmp_path / "test.nd2"
+    raw_file.touch()
+
+    params = {
+        "denoise_method": "Dynamic Rescaling",
+        "denoise_channels": "0",
+    }
+
+    # No cp3_python or cp3_env_name provided: should raise a ValueError whose
+    # message includes the env-type/name/path context so users can diagnose.
+    with pytest.raises(ValueError, match="CP3 environment not found"):
+        denoise_cp3(
+            raw_path=str(raw_file),
+            output_dir=temp_output_dir,
+            params=params,
+            cp3_python=None,
+            cp3_env_name=None,  # Invalid: no environment specified
+        )
+
+
+@pytest.mark.unit
+def test_denoise_batch_from_csv_mock(temp_output_dir, tmp_path):
+    """Test batch denoising from CSV with mocking."""
+    from bfs2.preprocessing.denoise import denoise_batch_from_csv
+
+    # Create mock CSV with file paths
+    csv_data = pd.DataFrame({"path": [str(tmp_path / "file1.nd2"), str(tmp_path / "file2.nd2")], "valid": [True, True]})
+
+    # Create fake files
+    (tmp_path / "file1.nd2").touch()
+    (tmp_path / "file2.nd2").touch()
+
+    # Create expected directory structure with TIFF files so resolve_denoise_input works
+    for fname in ["file1", "file2"]:
+        raw_dir = temp_output_dir / "Raw" / f"{fname}_S0"
+        raw_dir.mkdir(parents=True, exist_ok=True)
+        (raw_dir / "test_C0_T0001.tif").touch()
+
+    params = {
+        "denoise_method": "Dynamic Rescaling",
+        "denoise_channels": "0",
+        "gpu_workers": 2,
+    }
+
+    # Mock both denoise_cp3 and resolve_denoise_input_path
+    with (
+        patch("bfs2.preprocessing.denoise.denoise_cp3") as mock_denoise,
+        patch("bfs2.preprocessing.denoise.resolve_denoise_input_path") as mock_resolve,
+    ):
+        mock_denoise.return_value = (0, temp_output_dir)
+        mock_resolve.return_value = temp_output_dir / "Raw" / "file1_S0"
+
+        logger = denoise_batch_from_csv(
+            dataset_paths=csv_data, output_base_dir=temp_output_dir, params=params, cp3_env_name="cellpose3"
+        )
+
+        # Should have called denoise (exact count depends on implementation)
+        assert logger is not None
+        summary = logger.get_summary()
+        assert summary is not None
+
+
+@pytest.mark.unit
+def test_denoise_batch_error_handling(temp_output_dir, tmp_path):
+    """Test batch denoising error handling."""
+    from bfs2.preprocessing.denoise import denoise_batch_from_csv
+
+    csv_data = pd.DataFrame({"path": [str(tmp_path / "file1.nd2"), str(tmp_path / "file2.nd2")], "valid": [True, True]})
+
+    # Create both files
+    (tmp_path / "file1.nd2").touch()
+    (tmp_path / "file2.nd2").touch()
+
+    # Create expected directory structure
+    for fname in ["file1", "file2"]:
+        raw_dir = temp_output_dir / "Raw" / f"{fname}_S0"
+        raw_dir.mkdir(parents=True, exist_ok=True)
+        (raw_dir / "test_C0_T0001.tif").touch()
+
+    params = {
+        "denoise_method": "Dynamic Rescaling",
+        "denoise_channels": "0",
+    }
+
+    # Mock denoise_cp3 and resolve path: first succeeds, second fails
+    with (
+        patch("bfs2.preprocessing.denoise.denoise_cp3") as mock_denoise,
+        patch("bfs2.preprocessing.denoise.resolve_denoise_input_path") as mock_resolve,
+    ):
+        mock_denoise.side_effect = [
+            (0, temp_output_dir),  # First call succeeds
+            FileNotFoundError("File not found"),  # Second call fails
+        ]
+        mock_resolve.return_value = temp_output_dir / "Raw" / "file1_S0"
+
+        logger = denoise_batch_from_csv(
+            dataset_paths=csv_data, output_base_dir=temp_output_dir, params=params, cp3_env_name="cellpose3"
+        )
+
+        # Logger should exist and have records
+        assert logger is not None
+        summary = logger.get_summary()
+        assert "success" in summary.lower() or "failed" in summary.lower()
+
+
+@pytest.mark.unit
+def test_denoise_command_worker_configuration(temp_output_dir, tmp_path):
+    """Test worker configuration in denoise command."""
+    from bfs2.preprocessing.denoise import build_denoise_command
+
+    raw_file = tmp_path / "test.nd2"
+    raw_file.touch()
+
+    runner_script = Path(__file__).parent.parent.parent / "original_scripts" / "denoise_cp3_runner.py"
+    runner_script.parent.mkdir(parents=True, exist_ok=True)
+    if not runner_script.exists():
+        runner_script.touch()
+
+    params = {
+        "denoise_method": "Dynamic Rescaling",
+        "denoise_channels": "0",
+        "gpu_workers": 8,  # Custom worker count
+        "io_workers": 4,  # Custom file workers
+        "cp3_env_type": "conda",
+    }
+
+    cmd = build_denoise_command(
+        raw_path=str(raw_file), output_dir=temp_output_dir, params=params, cp3_env_name="cellpose3"
+    )
+
+    assert cmd is not None
+    assert "--max_workers" in cmd
+    assert "8" in cmd
+    assert "--file_workers" in cmd
+    assert "4" in cmd
+
+
+@pytest.mark.unit
+def test_denoise_eval_mode_configuration(temp_output_dir, tmp_path):
+    """Test eval_mode configuration (slice vs 3d)."""
+    from bfs2.preprocessing.denoise import build_denoise_command
+
+    raw_file = tmp_path / "test.nd2"
+    raw_file.touch()
+
+    runner_script = Path(__file__).parent.parent.parent / "original_scripts" / "denoise_cp3_runner.py"
+    runner_script.parent.mkdir(parents=True, exist_ok=True)
+    if not runner_script.exists():
+        runner_script.touch()
+
+    # Test slice mode
+    params_slice = {
+        "denoise_method": "Dynamic Rescaling",
+        "denoise_channels": "0",
+        "denoise_eval_mode": "slice",
+        "cp3_env_type": "conda",
+    }
+
+    cmd = build_denoise_command(
+        raw_path=str(raw_file), output_dir=temp_output_dir, params=params_slice, cp3_env_name="cellpose3"
+    )
+
+    assert "--eval_mode" in cmd
+    assert "slice" in cmd
+
+    # Test 3d mode
+    params_3d = {
+        "denoise_method": "Dynamic Rescaling",
+        "denoise_channels": "0",
+        "denoise_eval_mode": "3d",
+        "cp3_env_type": "conda",
+    }
+
+    cmd = build_denoise_command(
+        raw_path=str(raw_file), output_dir=temp_output_dir, params=params_3d, cp3_env_name="cellpose3"
+    )
+
+    assert "3d" in cmd
+
+
+# --- check_denoise_output_exists: per-channel + diagnostic logging tests ---
+
+
+@pytest.mark.unit
+def test_check_denoise_output_exists_logs_missing_dir(tmp_path, caplog):
+    """No output dir at all: should log NOT triggered with absolute path."""
+    import logging as _logging
+
+    from bfs2.preprocessing.denoise import check_denoise_output_exists
+
+    missing = tmp_path / "ghost"
+    with caplog.at_level(_logging.INFO, logger="bfs2.preprocessing.denoise"):
+        result = check_denoise_output_exists(missing, "0", None)
+    assert result is False
+    assert "output dir does not exist" in caplog.text
+
+
+@pytest.mark.unit
+def test_check_denoise_output_exists_specific_channel_no_tp_range_requires_per_channel(tmp_path, caplog):
+    """When tp_range is None, every requested channel must have at least one TIFF."""
+    import logging as _logging
+
+    from bfs2.preprocessing.denoise import check_denoise_output_exists
+
+    denoised = tmp_path / "Denoised"
+    denoised.mkdir(parents=True)
+    # Only C0 exists; we request C0 + C1.
+    (denoised / "sample_C0_T0001.tif").touch()
+
+    with caplog.at_level(_logging.INFO, logger="bfs2.preprocessing.denoise"):
+        result = check_denoise_output_exists(tmp_path, "0,1", None)
+    assert result is False
+    assert "missing TIFFs" in caplog.text
+    assert "C1" in caplog.text
+
+
+@pytest.mark.unit
+def test_check_denoise_output_exists_specific_channel_no_tp_range_pass(tmp_path):
+    """When every requested channel has at least one TIFF (any TP), skip triggers."""
+    from bfs2.preprocessing.denoise import check_denoise_output_exists
+
+    denoised = tmp_path / "Denoised"
+    denoised.mkdir(parents=True)
+    # User's data starts at T0002 — should still skip when both channels are present.
+    (denoised / "sample_C0_T0002.tif").touch()
+    (denoised / "sample_C1_T0002.tif").touch()
+
+    assert check_denoise_output_exists(tmp_path, "0,1", None) is True
+
+
+@pytest.mark.unit
+def test_check_denoise_output_exists_all_without_count_falls_back_to_any_tif(tmp_path, caplog):
+    """channels_spec='all' with no expected_channel_count uses non-strict any-TIFF check."""
+    import logging as _logging
+
+    from bfs2.preprocessing.denoise import check_denoise_output_exists
+
+    denoised = tmp_path / "Denoised"
+    denoised.mkdir(parents=True)
+    (denoised / "sample_C0_T0001.tif").touch()
+
+    with caplog.at_level(_logging.WARNING, logger="bfs2.preprocessing.denoise"):
+        result = check_denoise_output_exists(tmp_path, "all", None)
+    assert result is True
+    assert "expected_channel_count not provided" in caplog.text
+
+
+@pytest.mark.unit
+def test_check_denoise_output_exists_all_with_count_requires_every_channel(tmp_path):
+    """channels_spec='all' + expected_channel_count enumerates and verifies every channel."""
+    from bfs2.preprocessing.denoise import check_denoise_output_exists
+
+    denoised = tmp_path / "Denoised"
+    denoised.mkdir(parents=True)
+    # Only C0 and C1 present, but caller expects 4 channels.
+    (denoised / "sample_C0_T0001.tif").touch()
+    (denoised / "sample_C1_T0001.tif").touch()
+
+    assert check_denoise_output_exists(tmp_path, "all", (1, 1), expected_channel_count=4) is False
+
+    # Add C2 and C3 → should now trigger skip.
+    (denoised / "sample_C2_T0001.tif").touch()
+    (denoised / "sample_C3_T0001.tif").touch()
+    assert check_denoise_output_exists(tmp_path, "all", (1, 1), expected_channel_count=4) is True
+
+
+@pytest.mark.unit
+def test_check_denoise_output_exists_logs_absolute_path(tmp_path, caplog):
+    """Diagnostic log should include the absolute resolved output path."""
+    import logging as _logging
+
+    from bfs2.preprocessing.denoise import check_denoise_output_exists
+
+    denoised = tmp_path / "Denoised"
+    denoised.mkdir(parents=True)
+
+    with caplog.at_level(_logging.INFO, logger="bfs2.preprocessing.denoise"):
+        check_denoise_output_exists(tmp_path, "0", (1, 1))
+
+    abs_path = str(tmp_path.resolve())
+    assert abs_path in caplog.text or str(tmp_path) in caplog.text
+
+
+@pytest.mark.unit
+def test_check_denoise_output_exists_all_with_tp_range_requires_count(tmp_path, caplog):
+    """channels_spec='all' + timepoint_range but no expected_channel_count must NOT vacuously skip."""
+    import logging as _logging
+
+    from bfs2.preprocessing.denoise import check_denoise_output_exists
+
+    denoised = tmp_path / "Denoised"
+    denoised.mkdir(parents=True)
+    # A random TIFF exists — prior buggy code would short-circuit to True here.
+    (denoised / "sample_C0_T0001.tif").touch()
+
+    with caplog.at_level(_logging.INFO, logger="bfs2.preprocessing.denoise"):
+        result = check_denoise_output_exists(tmp_path, "all", (1, 3))
+    assert result is False
+    assert "requires expected_channel_count" in caplog.text
+
+
+@pytest.mark.unit
+def test_check_denoise_output_exists_empty_channels_spec_returns_false(tmp_path, caplog):
+    """channels_spec that parses to an empty channel list must NOT vacuously skip."""
+    import logging as _logging
+
+    from bfs2.preprocessing.denoise import check_denoise_output_exists
+
+    (tmp_path / "any_C0_T0001.tif").touch()
+
+    with caplog.at_level(_logging.WARNING, logger="bfs2.preprocessing.denoise"):
+        # Empty string parses to [].
+        assert check_denoise_output_exists(tmp_path, "", None) is False
+        # Lone comma parses to [].
+        assert check_denoise_output_exists(tmp_path, ",", None) is False
+    assert "no valid channels parsed" in caplog.text
+
+
+def _make_fake_venv(root: Path, name: str) -> Path:
+    """Create a directory that looks like a venv (Windows + POSIX)."""
+    venv = root / name
+    (venv / "Scripts").mkdir(parents=True, exist_ok=True)
+    (venv / "bin").mkdir(parents=True, exist_ok=True)
+    (venv / "Scripts" / "python.exe").write_text("")
+    (venv / "bin" / "python").write_text("")
+    return venv
+
+
+@pytest.mark.unit
+def test_resolve_cp3_python_explicit_path_wins(tmp_path):
+    """Explicit cp3_python arg takes priority over params."""
+    from bfs2.preprocessing.denoise import resolve_cp3_python_from_params
+
+    venv = _make_fake_venv(tmp_path, "explicit_env")
+    explicit = venv / "Scripts" / "python.exe"
+
+    python_exe, _env_name = resolve_cp3_python_from_params(
+        {"cp3_env_type": "venv", "cp3_env_name": "ignored"},
+        cp3_python=str(explicit),
+    )
+    assert python_exe == str(explicit)
+
+
+@pytest.mark.unit
+def test_resolve_cp3_python_from_env_path(tmp_path):
+    """cp3_env_path resolves to venv python."""
+    from bfs2.preprocessing.denoise import resolve_cp3_python_from_params
+
+    venv = _make_fake_venv(tmp_path, "my-cp3")
+    params = {
+        "cp3_env_type": "venv",
+        "cp3_env_path": str(venv),
+        "cp3_env_name": "my-cp3",
+    }
+    python_exe, env_name = resolve_cp3_python_from_params(params)
+    assert python_exe is not None
+    assert Path(python_exe).parent.parent == venv
+    assert env_name == "my-cp3"
+
+
+@pytest.mark.unit
+def test_resolve_cp3_python_auto_detect_by_env_name(tmp_path, monkeypatch):
+    """When cp3_env_path is empty, search BFS root candidates using cp3_env_name."""
+    from bfs2.preprocessing import denoise as denoise_mod
+
+    venv = _make_fake_venv(tmp_path, "cp3_3.13")
+    monkeypatch.setattr(denoise_mod, "_find_bfs_root_candidates", lambda: [tmp_path])
+
+    params = {"cp3_env_type": "venv", "cp3_env_name": "cp3_3.13"}
+    python_exe, env_name = denoise_mod.resolve_cp3_python_from_params(params)
+    assert python_exe is not None
+    assert Path(python_exe).parent.parent == venv
+    assert env_name == "cp3_3.13"
+
+
+@pytest.mark.unit
+def test_resolve_cp3_python_legacy_dot_venv_cp3(tmp_path, monkeypatch):
+    """Falls back to .venv-cp3 when cp3_env_name directory isn't found."""
+    from bfs2.preprocessing import denoise as denoise_mod
+
+    venv = _make_fake_venv(tmp_path, ".venv-cp3")
+    monkeypatch.setattr(denoise_mod, "_find_bfs_root_candidates", lambda: [tmp_path])
+
+    params = {"cp3_env_type": "venv", "cp3_env_name": "missing-env"}
+    python_exe, _ = denoise_mod.resolve_cp3_python_from_params(params)
+    assert python_exe is not None
+    assert Path(python_exe).parent.parent == venv
+
+
+@pytest.mark.unit
+def test_resolve_cp3_python_conda_returns_none_python(tmp_path, monkeypatch):
+    """Conda env type: no python path resolved locally; returns None to signal conda fallback."""
+    from bfs2.preprocessing import denoise as denoise_mod
+
+    monkeypatch.setattr(denoise_mod, "_find_bfs_root_candidates", lambda: [tmp_path])
+    params = {"cp3_env_type": "conda", "cp3_env_name": "bfs2-cp3"}
+
+    python_exe, env_name = denoise_mod.resolve_cp3_python_from_params(params)
+    assert python_exe is None
+    assert env_name == "bfs2-cp3"
+
+
+@pytest.mark.unit
+def test_resolve_cp3_python_venv_missing_returns_none(tmp_path, monkeypatch):
+    """venv type with no matching directory returns (None, env_name)."""
+    from bfs2.preprocessing import denoise as denoise_mod
+
+    monkeypatch.setattr(denoise_mod, "_find_bfs_root_candidates", lambda: [tmp_path])
+    params = {"cp3_env_type": "venv", "cp3_env_name": "does_not_exist"}
+
+    python_exe, env_name = denoise_mod.resolve_cp3_python_from_params(params)
+    assert python_exe is None
+    assert env_name == "does_not_exist"
+
+
+@pytest.mark.unit
+def test_resolve_cp3_python_rejects_directory_for_explicit_path(tmp_path, monkeypatch):
+    """cp3_python pointing at a directory must not silently pass — require a file."""
+    from bfs2.preprocessing import denoise as denoise_mod
+
+    # Keep auto-detection from picking something up in cwd.
+    monkeypatch.setattr(denoise_mod, "_find_bfs_root_candidates", lambda: [])
+
+    bogus_dir = tmp_path / "not_an_interpreter"
+    bogus_dir.mkdir()
+
+    python_exe, _ = denoise_mod.resolve_cp3_python_from_params(
+        {"cp3_env_type": "venv"},
+        cp3_python=str(bogus_dir),
+    )
+    assert python_exe is None
+
+
+@pytest.mark.unit
+def test_resolve_cp3_python_rejects_directory_for_params_python(tmp_path, monkeypatch):
+    """params['cp3_python'] pointing at a directory must not silently pass."""
+    from bfs2.preprocessing import denoise as denoise_mod
+
+    monkeypatch.setattr(denoise_mod, "_find_bfs_root_candidates", lambda: [])
+
+    bogus_dir = tmp_path / "also_a_dir"
+    bogus_dir.mkdir()
+
+    python_exe, _ = denoise_mod.resolve_cp3_python_from_params(
+        {"cp3_env_type": "venv", "cp3_python": str(bogus_dir)},
+    )
+    assert python_exe is None
+
+
+@pytest.mark.unit
+def test_find_bfs_root_candidates_prefers_package_root_over_cwd(tmp_path, monkeypatch):
+    """Package-derived candidates must come before Path.cwd() so the launch
+    directory can't override the install root when both contain a same-named env.
+    """
+    from bfs2.preprocessing import denoise as denoise_mod
+
+    fake_cwd = tmp_path / "launch_dir"
+    fake_cwd.mkdir()
+    (fake_cwd / "BFS.py").touch()  # make cwd a plausible BFS root
+
+    monkeypatch.chdir(fake_cwd)
+    candidates = denoise_mod._find_bfs_root_candidates()
+
+    # The real package root (where denoise.py actually lives) should appear in
+    # the list before cwd — callers iterate in order.
+    here = Path(denoise_mod.__file__).resolve()
+    package_roots = [p for p in here.parents if (p / "pyproject.toml").exists()]
+    if package_roots:
+        pkg_root = package_roots[0]
+        assert pkg_root in candidates
+        assert candidates.index(pkg_root) < candidates.index(fake_cwd.resolve()), (
+            f"cwd {fake_cwd} should not precede package root {pkg_root}: {candidates}"
+        )

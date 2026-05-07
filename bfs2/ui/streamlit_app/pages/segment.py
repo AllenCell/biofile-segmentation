@@ -1,0 +1,3205 @@
+"""
+Segmentation Page for BFS2 Streamlit UI.
+
+Handles Cellpose segmentation parameters and execution with full
+ROI detection, object filtering, merged nuclei detection, and custom model support.
+"""
+
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+
+import pandas as pd
+import streamlit as st
+
+from bfs2.utils.folder_naming import get_seg_folder_name
+from bfs2.utils.scene_selection import get_selected_scene_keys
+
+from ..model_discovery import (
+    ensure_option_for_value,
+    list_cellpose_models,
+    list_cellpose_variant_options,
+)
+from ..params import get_param, get_params, set_param
+from ..state import add_completed_stage, get_state, restore_completed_stages_from_disk, set_state
+from ..state_manager import sm
+
+
+def _is_label_free_source(value: object) -> bool:
+    """Return True when ``value`` names the Label-Free input source.
+
+    Accepts both the canonical ``"Label-Free"`` (hyphen) and the legacy
+    ``"Label Free"`` (space) that persisted params may still carry from
+    older sessions. Case- and whitespace-insensitive so ``sync_widget_state_
+    from_params`` round-trips don't quietly demote a legacy value to FL
+    routing.
+    """
+    if value is None:
+        return False
+    v = str(value).strip().lower()
+    return v in {"label-free", "label free"}
+
+
+def _parse_gpu_ids(value: str | int | None) -> list[int]:
+    """Parse comma-separated GPU IDs."""
+    if value is None:
+        return []
+    if isinstance(value, int):
+        return [int(value)]
+    out: list[int] = []
+    seen: set[int] = set()
+    for part in str(value).split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            gpu_id = int(part)
+        except ValueError:
+            continue
+        if gpu_id < 0 or gpu_id in seen:
+            continue
+        seen.add(gpu_id)
+        out.append(gpu_id)
+    return out
+
+
+def _primary_gpu(value: str | int | None) -> int:
+    """Return primary GPU from parsed list."""
+    ids = _parse_gpu_ids(value)
+    return ids[0] if ids else 0
+
+
+def _resolve_optional_positive_float_param(params: dict, *keys: str) -> tuple[float | None, str | None]:
+    """Return the first positive float from the provided parameter keys."""
+    for key in keys:
+        raw_value = get_param(params, key, None)
+        if raw_value in (None, ""):
+            continue
+        try:
+            value = float(raw_value)
+        except (TypeError, ValueError):
+            continue
+        if value > 0:
+            return value, key
+    return None, None
+
+
+def _resolve_optional_float_param(params: dict, *keys: str) -> tuple[float | None, str | None]:
+    """Return the first finite float from the provided parameter keys."""
+    for key in keys:
+        raw_value = get_param(params, key, None)
+        if raw_value in (None, ""):
+            continue
+        try:
+            return float(raw_value), key
+        except (TypeError, ValueError):
+            continue
+    return None, None
+
+
+def _resolve_optional_int_param(params: dict, *keys: str) -> tuple[int | None, str | None]:
+    """Return the first integer from the provided parameter keys."""
+    for key in keys:
+        raw_value = get_param(params, key, None)
+        if raw_value in (None, ""):
+            continue
+        try:
+            return int(raw_value), key
+        except (TypeError, ValueError):
+            continue
+    return None, None
+
+
+def _resolve_bool_param(params: dict, *keys: str, default: bool = False) -> tuple[bool, str | None]:
+    """Return the first parseable boolean from the provided parameter keys."""
+    truthy = {"1", "true", "yes", "on"}
+    falsy = {"0", "false", "no", "off"}
+    for key in keys:
+        raw_value = get_param(params, key, None)
+        if raw_value in (None, ""):
+            continue
+        if isinstance(raw_value, bool):
+            return raw_value, key
+        text = str(raw_value).strip().lower()
+        if text in truthy:
+            return True, key
+        if text in falsy:
+            return False, key
+    return default, None
+
+
+def _resolve_choice_param(
+    params: dict,
+    *keys: str,
+    default: str,
+    allowed: set[str],
+) -> tuple[str, str | None]:
+    """Return the first allowed string choice from the provided parameter keys."""
+    for key in keys:
+        raw_value = get_param(params, key, None)
+        if raw_value in (None, ""):
+            continue
+        value = str(raw_value).strip().lower()
+        if value in allowed:
+            return value, key
+    return default, None
+
+
+def _save_param_if_changed(params: dict, name: str, value: object) -> None:
+    """Persist widget-backed params only when the value changes."""
+    normalized = str(value).lower() if isinstance(value, bool) else str(value)
+    current = get_param(params, name, "")
+    current_text = str(current)
+    current_normalized = current_text.lower() if current_text.lower() in {"true", "false"} else current_text
+    if current_normalized != normalized:
+        set_param(name, normalized, save=True)
+
+
+def _resolve_nellie_runtime_params(params: dict) -> dict:
+    """Resolve Nellie runtime params from persisted CSV values."""
+    voxel_xy_um, voxel_xy_source = _resolve_optional_positive_float_param(
+        params,
+        "voxel_xy_um",
+        "pixel_size_xy",
+        "voxel_size_xy_um",
+        "voxel_size_x_um",
+        "pixel_xy",
+    )
+    voxel_z_um, voxel_z_source = _resolve_optional_positive_float_param(
+        params,
+        "voxel_z_um",
+        "pixel_size_z",
+        "voxel_size_z_um",
+        "voxel_size_z",
+        "pixel_z",
+    )
+    device, device_source = _resolve_choice_param(
+        params,
+        "seg_nellie_device",
+        default="auto",
+        allowed={"auto", "cpu", "gpu", "cuda"},
+    )
+    low_memory, low_memory_source = _resolve_bool_param(params, "seg_nellie_low_memory", default=False)
+    max_chunk_voxels, max_chunk_voxels_source = _resolve_optional_int_param(params, "seg_nellie_max_chunk_voxels")
+    filter_remove_edges, filter_remove_edges_source = _resolve_bool_param(
+        params, "seg_nellie_filter_remove_edges", default=False
+    )
+    filter_min_radius_um, _ = _resolve_optional_float_param(params, "seg_nellie_filter_min_radius_um")
+    filter_max_radius_um, _ = _resolve_optional_float_param(params, "seg_nellie_filter_max_radius_um")
+    filter_alpha_sq, _ = _resolve_optional_float_param(params, "seg_nellie_filter_alpha_sq")
+    filter_beta_sq, _ = _resolve_optional_float_param(params, "seg_nellie_filter_beta_sq")
+    filter_frob_thresh, _ = _resolve_optional_float_param(params, "seg_nellie_filter_frob_thresh")
+    filter_frob_thresh_division, _ = _resolve_optional_float_param(params, "seg_nellie_filter_frob_thresh_division")
+    filter_max_threshold_samples, _ = _resolve_optional_int_param(params, "seg_nellie_filter_max_threshold_samples")
+    label_threshold, _ = _resolve_optional_float_param(params, "seg_nellie_label_threshold")
+    label_otsu_thresh_intensity, _ = _resolve_bool_param(
+        params, "seg_nellie_label_otsu_thresh_intensity", default=False
+    )
+    label_chunk_z, _ = _resolve_optional_int_param(params, "seg_nellie_label_chunk_z")
+    label_flush_interval, _ = _resolve_optional_int_param(params, "seg_nellie_label_flush_interval")
+    label_min_radius_um, _ = _resolve_optional_float_param(params, "seg_nellie_label_min_radius_um")
+    label_threshold_sampling_pixels, _ = _resolve_optional_int_param(
+        params, "seg_nellie_label_threshold_sampling_pixels"
+    )
+    label_histogram_nbins, _ = _resolve_optional_int_param(params, "seg_nellie_label_histogram_nbins")
+    network_min_radius_um, _ = _resolve_optional_float_param(params, "seg_nellie_network_min_radius_um")
+    network_max_radius_um, _ = _resolve_optional_float_param(params, "seg_nellie_network_max_radius_um")
+
+    return {
+        "voxel_xy_um": voxel_xy_um,
+        "voxel_xy_source": voxel_xy_source,
+        "voxel_z_um": voxel_z_um,
+        "voxel_z_source": voxel_z_source,
+        "device": device,
+        "device_source": device_source,
+        "low_memory": low_memory,
+        "low_memory_source": low_memory_source,
+        "max_chunk_voxels": max_chunk_voxels or int(1e6),
+        "max_chunk_voxels_source": max_chunk_voxels_source,
+        "filter_remove_edges": filter_remove_edges,
+        "filter_remove_edges_source": filter_remove_edges_source,
+        "filter_min_radius_um": filter_min_radius_um or 0.25,
+        "filter_max_radius_um": filter_max_radius_um or 1.0,
+        "filter_alpha_sq": filter_alpha_sq or 0.5,
+        "filter_beta_sq": filter_beta_sq or 0.5,
+        "filter_frob_thresh": filter_frob_thresh,
+        "filter_frob_thresh_division": filter_frob_thresh_division or 2.0,
+        "filter_max_threshold_samples": filter_max_threshold_samples or int(1e6),
+        "label_threshold": label_threshold,
+        "label_otsu_thresh_intensity": label_otsu_thresh_intensity,
+        "label_chunk_z": label_chunk_z,
+        "label_flush_interval": label_flush_interval or 1,
+        "label_min_radius_um": label_min_radius_um or 0.25,
+        "label_threshold_sampling_pixels": label_threshold_sampling_pixels or 1_000_000,
+        "label_histogram_nbins": label_histogram_nbins or 256,
+        "network_min_radius_um": network_min_radius_um or 0.20,
+        "network_max_radius_um": network_max_radius_um or 1.0,
+    }
+
+
+def render_segment_page():
+    """Render the Segmentation page."""
+    st.subheader("Segmentation")
+
+    params = get_params()
+
+    # Check prerequisites - try multiple ways to find input data
+    raw_path = get_param(params, "raw", "")
+
+    # If raw_path is empty, check if there are preprocessed files in the project
+    project_root = Path(get_state("project_root", "project"))
+    preprocessed_dir = project_root / "preprocessed"
+    has_preprocessed = preprocessed_dir.exists() and any(preprocessed_dir.rglob("*.tif"))
+
+    _data_loaded = bool(raw_path or has_preprocessed)
+
+    if not _data_loaded:
+        st.info(
+            "No data loaded yet — you can still configure segmentation settings below. "
+            "Load data in the **Load Data** tab before running."
+        )
+
+        # Provide button to restore state from disk
+        if st.button("Scan Project for Existing Data", key="scan_project_seg"):
+            restore_completed_stages_from_disk(project_root)
+            st.rerun()
+
+    # If we have preprocessed data but no raw path, show info about using existing data
+    if not raw_path and has_preprocessed:
+        st.info("Detected existing preprocessed data. You can proceed with segmentation.")
+        raw_path = str(preprocessed_dir)
+
+    if raw_path:
+        st.info(f"Input: {Path(raw_path).name}")
+
+    # Debug mode and skip existing at top
+    col_top1, col_top2 = st.columns(2)
+    with col_top1:
+        sm.checkbox(
+            "Debug Mode",
+            "seg_debug_mode",
+            default=False,
+            help="Enable verbose debug output",
+        )
+    with col_top2:
+        sm.checkbox(
+            "Skip if Exists",
+            "seg_skip_if_exists",
+            default=False,
+            help="Skip processing files that already have segmentation output",
+        )
+
+    # Create tabs for organized settings
+    tabs = st.tabs(
+        [
+            "Input & Model",
+            "ROI Detection",
+            "Preprocessing",
+            "Merged Detection",
+            "Filtering",
+            "Performance",
+            "Structure Segmentation",
+        ]
+    )
+
+    # ==================== INPUT & MODEL ====================
+    with tabs[0]:
+        render_input_model_settings(params)
+
+    # ==================== ROI DETECTION ====================
+    with tabs[1]:
+        render_roi_settings(params)
+
+    # ==================== PREPROCESSING ====================
+    with tabs[2]:
+        render_preprocessing_settings(params)
+
+    # ==================== MERGED DETECTION ====================
+    with tabs[3]:
+        render_merged_settings(params)
+
+    # ==================== FILTERING ====================
+    with tabs[4]:
+        render_filtering_settings(params)
+
+    # ==================== PERFORMANCE ====================
+    with tabs[5]:
+        render_performance_settings(params)
+
+    # ==================== STRUCTURE SEGMENTATION ====================
+    with tabs[6]:
+        render_structure_segmentation_settings(params)
+
+    # ==================== RUN BUTTON ====================
+    st.divider()
+
+    col1, col2, col3 = st.columns(3)
+
+    with col1:
+        if st.button("Save Parameters", key="save_params_seg", width="stretch"):
+            from ..params import batch_update_params
+            from ..widget_collectors import collect_segment_widgets
+
+            widget_values = collect_segment_widgets()
+            batch_update_params(widget_values, save=True, backup=True)
+            st.success("Parameters saved")
+
+    with col2:
+        if st.button("Save & Run Segmentation", type="primary", width="stretch"):
+            from bfs2.utils.stop_flag import clear_stop
+
+            from ..params import batch_update_params
+            from ..widget_collectors import collect_segment_widgets
+
+            widget_values = collect_segment_widgets()
+            batch_update_params(widget_values, save=True, backup=True)
+            clear_stop(project_root)  # Clear any stale stop flag
+            run_segmentation_action(params)
+
+    with col3:
+        if st.button("Stop Processing", key="stop_seg", width="stretch"):
+            from bfs2.utils.stop_flag import request_stop
+
+            request_stop(project_root)
+            st.warning("Stop requested - processing will stop after current task completes")
+
+
+def render_input_model_settings(params: dict):
+    """Render input selection and model settings."""
+    st.markdown("### Input Selection")
+
+    # Input source options
+    input_sources = [
+        "Raw (no preprocessing)",
+        "Raw Denoised",
+        "Fixed Offset Corrected",
+        "Fixed Offset Corrected Denoised",
+        "Fixed Offset + Attenuation Corrected",
+        "Fixed Offset + Attenuation + Denoised",
+        "Black Ref Subtracted",
+        "Black Ref Subtracted Denoised",
+        "Black Ref + Attenuation Corrected",
+        "Black Ref + Attenuation + Denoised",
+    ]
+
+    # Add Label-Free as input source if label-free channels exist in params
+    # OR if LabelFree folders exist on disk (auto-detect from preprocessing output)
+    _lf_nuclei_available = get_param(params, "lf_nuclei_channel_index", None)
+    _lf_cell_available = get_param(params, "lf_cell_channel_index", None)
+    project_root = Path(get_state("project_root", "project"))
+    _preprocessed_dir = project_root / "preprocessed"
+    _lf_folders_exist = (
+        ((_preprocessed_dir / "LabelFree").exists() or (_preprocessed_dir / "LabelFree_Crop").exists())
+        if _preprocessed_dir.exists()
+        else False
+    )
+    if _lf_nuclei_available or _lf_cell_available or _lf_folders_exist:
+        input_sources.append("Label-Free")
+        # Auto-populate channel indices whenever either is missing
+        # Indices are deterministic: nuclei = channel_count, cell = channel_count + 1
+        if _lf_folders_exist and (not _lf_nuclei_available or not _lf_cell_available):
+            _n_real = int(get_param(params, "channel_count", 1))
+            if not _lf_nuclei_available:
+                set_param("lf_nuclei_channel_index", str(_n_real), save=True)
+                _lf_nuclei_available = str(_n_real)
+            if not _lf_cell_available:
+                set_param("lf_cell_channel_index", str(_n_real + 1), save=True)
+                _lf_cell_available = str(_n_real + 1)
+
+    # Check if cell segmentation is enabled to show separate input sources
+    run_cyto_current = get_param(params, "seg_run_cyto", False)
+
+    if run_cyto_current:
+        # Separate input sources for nuclei and cell segmentation
+        st.caption(
+            "Nuclei and cell segmentation can use different input sources (e.g., denoised for fluorescent nuclei, non-denoised for brightfield)"
+        )
+        input_cols = st.columns(2)
+
+        with input_cols[0]:
+            sm.selectbox(
+                "Nuclei Input Source",
+                "seg_nuclei_input_source",
+                options=input_sources,
+                default="Raw Denoised",
+                help="Preprocessed images for nuclei segmentation (typically denoised for fluorescent channels)",
+            )
+
+        with input_cols[1]:
+            # Default cell source to non-denoised version of nuclei source
+            current_nuclei_source = get_param(params, "seg_nuclei_input_source", "Raw Denoised")
+            if current_nuclei_source not in input_sources:
+                current_nuclei_source = "Raw Denoised"
+            default_cell_source = current_nuclei_source.replace(" Denoised", "").replace(" + Denoised", "")
+            if default_cell_source not in input_sources:
+                default_cell_source = "Fixed Offset Corrected"
+
+            sm.selectbox(
+                "Cell Input Source",
+                "seg_cell_input_source",
+                options=input_sources,
+                default=default_cell_source,
+                help="Preprocessed images for cell segmentation (brightfield typically doesn't need denoising)",
+            )
+
+    else:
+        # Single input source when only running nuclei segmentation
+        sm.selectbox(
+            "Segmentation Input Source",
+            "seg_nuclei_input_source",
+            options=input_sources,
+            default="Raw Denoised",
+            help="Select which preprocessed images to use for segmentation",
+        )
+
+    # Auto-detect crop from Load Data settings
+    crop_enabled = get_param(params, "crop_enabled", "false").lower() == "true"
+    if crop_enabled:
+        st.info("Cropping enabled in Load Data - will automatically use *_Crop folders")
+    else:
+        # Allow manual override if cropping wasn't enabled but user wants to use existing crops
+        sm.checkbox(
+            "Use Cropped Volumes (if available)",
+            "seg_use_cropped",
+            default=False,
+            help="Use *_Crop folders instead of full FOV",
+        )
+
+    st.divider()
+
+    # Segmentation modes at top
+    st.markdown("### Segmentation Modes")
+    mode_cols = st.columns(4)
+
+    with mode_cols[0]:
+        sm.checkbox("Run nuclei segmentation", "seg_run_nuclei", default=True)
+
+    with mode_cols[1]:
+        sm.checkbox("Run cell segmentation", "seg_run_cyto", default=False)
+
+    with mode_cols[2]:
+        sm.checkbox(
+            "Filter cells by nuclei",
+            "seg_filter_cyto_by_nuclei",
+            default=False,
+            help="Remove cells without overlapping nuclei",
+        )
+
+    with mode_cols[3]:
+        sm.checkbox(
+            "Object Filtering",
+            "seg_obj_filtering",
+            default=False,
+            help="Filter by size and z-span",
+        )
+
+    st.divider()
+
+    # Get current run states from session state (already rendered above)
+    run_cyto_current = sm.get("seg_run_cyto")
+    run_nuclei_current = sm.get("seg_run_nuclei")
+
+    # Cellpose model variant (shared across nuclei + cell selectors).
+    _cellpose_model_dir = get_param(params, "cellpose_model_dir", "models/cellpose")
+    if run_nuclei_current or run_cyto_current:
+        _variant_options = list_cellpose_variant_options(_cellpose_model_dir)
+        _variant_values = [value for _, value in _variant_options]
+        _current_variant = str(get_param(params, "cellpose_variant", "") or "")
+        if _current_variant not in _variant_values:
+            _current_variant = ""
+            _save_param_if_changed(params, "cellpose_variant", _current_variant)
+        if len(_variant_options) > 1:
+            _variant_labels = {value: label for label, value in _variant_options}
+            sm.selectbox(
+                "Cellpose Model Variant",
+                "cellpose_variant",
+                options=_variant_values,
+                default=_current_variant,
+                format_func=lambda v: _variant_labels.get(v, v),
+                help="Training run / microscope preset. Flat layout = legacy `models/cellpose/{nuclei,cell}/` location.",
+            )
+    _cellpose_variant = str(get_param(params, "cellpose_variant", "") or "")
+
+    # Nuclei and Cell settings in columns
+    if run_nuclei_current and run_cyto_current:
+        col_nuc, col_cell = st.columns(2)
+    elif run_nuclei_current:
+        col_nuc = st.container()
+        col_cell = None
+    else:
+        col_nuc = None
+        col_cell = st.container()
+
+    # ==================== NUCLEI SETTINGS ====================
+    if run_nuclei_current and col_nuc is not None:
+        with col_nuc:
+            st.markdown("### Nuclei Segmentation")
+
+            _discovered_nuc = list_cellpose_models("nuclei", _cellpose_model_dir, variant=_cellpose_variant)
+            _nuc_options = ensure_option_for_value(
+                _discovered_nuc,
+                str(get_param(params, "seg_model_nuc", "") or ""),
+            )
+            _nuc_labels = {value: label for label, value in _nuc_options}
+            sm.selectbox(
+                "Nuclei Model",
+                "seg_model_nuc",
+                options=[value for _, value in _nuc_options],
+                default="",
+                format_func=lambda v: _nuc_labels.get(v, v),
+                help="Pick a bundled model from the installer's models folder, or keep built-in.",
+            )
+            if len(_discovered_nuc) <= 1:
+                _nuc_expected = (
+                    f"{_cellpose_model_dir}/{_cellpose_variant}/nuclei"
+                    if _cellpose_variant
+                    else f"{_cellpose_model_dir}/nuclei"
+                )
+                st.caption(
+                    f"No bundled nuclei models found under `{_nuc_expected}`. "
+                    "See docs/docker-beaker.md for the expected layout."
+                )
+
+            seg_methods = ["2d_stitched", "3d_flows"]
+            sm.selectbox(
+                "Nuclei Segmentation Method",
+                "seg_nuclei_method",
+                options=seg_methods,
+                default="3d_flows",
+                help="2D stitched: segment each Z slice then stitch. 3D flows: native 3D segmentation.",
+            )
+
+            st.markdown("#### Nuclei Cellpose Parameters")
+
+            sm.number_input(
+                "Nuclei Flow Threshold",
+                "seg_nuclei_flow_threshold",
+                default=0.0,
+                min_value=0.0,
+                max_value=5.0,
+                step=0.1,
+                format="%.2f",
+                help="Flow error threshold for nuclei mask creation",
+            )
+
+            sm.number_input(
+                "Nuclei Cell Probability Threshold",
+                "seg_nuclei_cellprob_threshold",
+                default=0.0,
+                min_value=-6.0,
+                max_value=6.0,
+                step=0.1,
+                format="%.2f",
+            )
+
+            # Anisotropic flow smoothing: separate Z and XY sigmas to fix ring artifacts
+            nuc_smooth_col1, nuc_smooth_col2 = st.columns(2)
+            with nuc_smooth_col1:
+                sm.number_input(
+                    "Nuclei Flow 3D Smooth Z",
+                    "seg_nuclei_flow3d_smooth_z",
+                    default=3.0,
+                    min_value=0.0,
+                    max_value=20.0,
+                    step=0.5,
+                    format="%.1f",
+                    help="Z-axis flow smoothing sigma (fixes ring artifacts in 3D flows)",
+                )
+            with nuc_smooth_col2:
+                sm.number_input(
+                    "Nuclei Flow 3D Smooth XY",
+                    "seg_nuclei_flow3d_smooth_xy",
+                    default=0.0,
+                    min_value=0.0,
+                    max_value=10.0,
+                    step=0.5,
+                    format="%.1f",
+                    help="XY-axis flow smoothing sigma",
+                )
+
+            sm.number_input(
+                "Nuclei Min Size (voxels)",
+                "seg_nuclei_min_size",
+                default=1000,
+                min_value=0,
+                step=100,
+            )
+
+            sm.number_input(
+                "Nuclei Stitch Threshold",
+                "seg_nuclei_stitch_threshold",
+                default=0.5,
+                min_value=0.0,
+                max_value=1.0,
+                step=0.1,
+                format="%.2f",
+                help="IoU threshold for stitching 2D slices into 3D objects (2D method only)",
+            )
+
+            sm.number_input(
+                "Nuclei niter",
+                "seg_nuclei_niter",
+                default=0,
+                min_value=0,
+                max_value=2000,
+                step=50,
+                help="Number of iterations for flow dynamics. 0 = auto (scaled by diameter). Higher values can improve quality but increase runtime.",
+            )
+
+            sm.checkbox(
+                "Nuclei Cellpose Normalize",
+                "seg_nuclei_normalize",
+                default=False,
+                help="Let Cellpose normalize input. Disable if already preprocessed to [0,1]. Disabling may improve performance.",
+            )
+
+            # Channel info — show LF virtual channel when Label-Free input is selected
+            _nuc_source = st.session_state.get(
+                "seg_nuclei_input_source",
+                get_param(params, "seg_nuclei_input_source", ""),
+            )
+            if _is_label_free_source(_nuc_source):
+                _lf_nuc_idx = get_param(params, "lf_nuclei_channel_index", None)
+                if _lf_nuc_idx is not None:
+                    st.text_input("Nuclei Channel", value=f"Label-Free nuclei (idx: {_lf_nuc_idx})", disabled=True)
+                else:
+                    st.warning("Label-Free nuclei channel index not set — run preprocessing first")
+            else:
+                nuclei_ch_idx_raw = get_param(params, "nuclei_channel_index", None)
+                if nuclei_ch_idx_raw is not None and nuclei_ch_idx_raw != "":
+                    nuclei_ch_idx = int(nuclei_ch_idx_raw)
+                    nuclei_ch_name = get_param(params, f"ch{nuclei_ch_idx}_name", f"C{nuclei_ch_idx}")
+                    st.text_input("Nuclei FL Channel", value=f"{nuclei_ch_name} (idx: {nuclei_ch_idx})", disabled=True)
+                else:
+                    st.warning("Nuclei FL channel not configured - run Load Data first")
+
+    # ==================== CELL SETTINGS ====================
+    if run_cyto_current and col_cell is not None:
+        with col_cell:
+            st.markdown("### Cell Segmentation")
+
+            _discovered_cell = list_cellpose_models("cell", _cellpose_model_dir, variant=_cellpose_variant)
+            _cell_options = ensure_option_for_value(
+                _discovered_cell,
+                str(get_param(params, "seg_model_cyto", "") or ""),
+            )
+            _cell_labels = {value: label for label, value in _cell_options}
+            sm.selectbox(
+                "Cell Model",
+                "seg_model_cyto",
+                options=[value for _, value in _cell_options],
+                default="",
+                format_func=lambda v: _cell_labels.get(v, v),
+                help="Pick a bundled model from the installer's models folder, or keep built-in.",
+            )
+            if len(_discovered_cell) <= 1:
+                _cell_expected = (
+                    f"{_cellpose_model_dir}/{_cellpose_variant}/cell"
+                    if _cellpose_variant
+                    else f"{_cellpose_model_dir}/cell"
+                )
+                st.caption(
+                    f"No bundled cell models found under `{_cell_expected}`. "
+                    "See docs/docker-beaker.md for the expected layout."
+                )
+
+            seg_methods = ["2d_stitched", "3d_flows"]
+            sm.selectbox(
+                "Cell Segmentation Method",
+                "seg_cell_method",
+                options=seg_methods,
+                default="3d_flows",
+                help="2D stitched: segment each Z slice then stitch. 3D flows: native 3D segmentation.",
+            )
+
+            st.markdown("#### Cell Cellpose Parameters")
+
+            sm.number_input(
+                "Cell Flow Threshold",
+                "seg_cell_flow_threshold",
+                default=0.0,
+                min_value=0.0,
+                max_value=5.0,
+                step=0.1,
+                format="%.2f",
+                help="Flow error threshold for cell mask creation",
+            )
+
+            sm.number_input(
+                "Cell Probability Threshold",
+                "seg_cell_cellprob_threshold",
+                default=0.0,
+                min_value=-6.0,
+                max_value=6.0,
+                step=0.1,
+                format="%.2f",
+            )
+
+            # Anisotropic flow smoothing: separate Z and XY sigmas to fix ring artifacts
+            cell_smooth_col1, cell_smooth_col2 = st.columns(2)
+            with cell_smooth_col1:
+                sm.number_input(
+                    "Cell Flow 3D Smooth Z",
+                    "seg_cell_flow3d_smooth_z",
+                    default=3.0,
+                    min_value=0.0,
+                    max_value=20.0,
+                    step=0.5,
+                    format="%.1f",
+                    help="Z-axis flow smoothing sigma (fixes ring artifacts in 3D flows)",
+                )
+            with cell_smooth_col2:
+                sm.number_input(
+                    "Cell Flow 3D Smooth XY",
+                    "seg_cell_flow3d_smooth_xy",
+                    default=0.0,
+                    min_value=0.0,
+                    max_value=10.0,
+                    step=0.5,
+                    format="%.1f",
+                    help="XY-axis flow smoothing sigma",
+                )
+
+            sm.number_input(
+                "Cell Min Size (voxels)",
+                "seg_cell_min_size",
+                default=2000,
+                min_value=0,
+                step=100,
+            )
+
+            sm.number_input(
+                "Cell Stitch Threshold",
+                "seg_cell_stitch_threshold",
+                default=0.5,
+                min_value=0.0,
+                max_value=1.0,
+                step=0.1,
+                format="%.2f",
+                help="IoU threshold for stitching 2D slices into 3D objects (2D method only)",
+            )
+
+            sm.number_input(
+                "Cell niter",
+                "seg_cell_niter",
+                default=0,
+                min_value=0,
+                max_value=2000,
+                step=50,
+                help="Number of iterations for flow dynamics. 0 = auto (scaled by diameter). Higher values can improve quality but increase runtime.",
+            )
+
+            sm.checkbox(
+                "Cell Cellpose Normalize",
+                "seg_cell_normalize",
+                default=False,
+                help="Let Cellpose normalize input. Disable if already preprocessed to [0,1]. Disabling may improve performance.",
+            )
+
+            # Channel info — show LF virtual channel when Label-Free input is selected
+            _cell_source = st.session_state.get(
+                "seg_cell_input_source",
+                get_param(params, "seg_cell_input_source", ""),
+            )
+            if _is_label_free_source(_cell_source):
+                _lf_cell_idx = get_param(params, "lf_cell_channel_index", None)
+                if _lf_cell_idx is not None:
+                    st.text_input("Cell Channel", value=f"Label-Free cell (idx: {_lf_cell_idx})", disabled=True)
+                else:
+                    st.warning("Label-Free cell channel index not set — run preprocessing first")
+            else:
+                cyto_ch_idx_raw = get_param(params, "cyto_channel_index", None)
+                if cyto_ch_idx_raw is not None and cyto_ch_idx_raw != "":
+                    cyto_ch_idx = int(cyto_ch_idx_raw)
+                    cyto_ch_name = get_param(params, f"ch{cyto_ch_idx}_name", f"C{cyto_ch_idx}")
+                    st.text_input("Cytoplasm FL Channel", value=f"{cyto_ch_name} (idx: {cyto_ch_idx})", disabled=True)
+                else:
+                    st.warning("Cytoplasm FL channel not configured - run Load Data first")
+
+    st.divider()
+
+    # ==================== MASK HARMONIZATION (when both enabled) ====================
+    if run_cyto_current and run_nuclei_current:
+        st.markdown("### Nuclei/Cell Mask Harmonization")
+
+        # Load from saved masks option - for iterating on harmonization without re-running Cellpose
+        sm.checkbox(
+            "⚡ Load from Saved Masks (Skip Cellpose)",
+            "seg_load_from_seg_crops",
+            default=False,
+            help=(
+                "Skip Cellpose segmentation and load masks from PreprocessCrops folder. "
+                "Use this to iterate on harmonization/fragment fixing parameters without re-running segmentation. "
+                "Requires 'Save Preprocessed Segmentation Crops' (in Performance tab) to have been enabled on a previous run."
+            ),
+        )
+
+        if sm.get("seg_load_from_seg_crops"):
+            st.info(
+                "🔄 **Harmonization Iteration Mode**: Cellpose will be skipped. "
+                "Masks will be loaded from PreprocessCrops folder and harmonization/fragment fixing will be applied."
+            )
+
+        harm_cols = st.columns(2)
+
+        with harm_cols[0]:
+            relabel_options = {
+                "cell_by_nuclei": "Relabel cells by nuclei (default)",
+                "nuclei_by_cell": "Relabel nuclei by cell (merge fragments)",
+                "nuclei_by_cell_expand": "Merge nuclei + expand cells",
+                "none": "No relabeling",
+            }
+            sm.selectbox(
+                "Object ID Alignment",
+                "seg_relabel_mode",
+                options=list(relabel_options.keys()),
+                format_func=lambda x: relabel_options[x],
+                default="cell_by_nuclei",
+                help=(
+                    "**cell_by_nuclei**: Cell masks get the object_id of their overlapping nucleus. "
+                    "**nuclei_by_cell**: Nuclei fragments within a cell are merged (clips nuclei to cell bounds). "
+                    "**nuclei_by_cell_expand**: Like nuclei_by_cell but expands cells to fully contain nuclei. "
+                    "Useful for prophase/metaphase where nuclei have intensity gaps."
+                ),
+            )
+
+        with harm_cols[1]:
+            boundary_options = {
+                "none": "No boundary adjustment",
+                "shave": "Shave nuclei to cell bounds",
+                "reassign": "Reassign to neighbors",
+            }
+            sm.selectbox(
+                "Nuclei Boundary Handling",
+                "seg_boundary_mode",
+                options=list(boundary_options.keys()),
+                format_func=lambda x: boundary_options[x],
+                default="none",
+                help=(
+                    "**shave**: Remove nuclei voxels that extend outside their cell mask. "
+                    "**reassign**: Transfer protruding nuclei voxels to neighboring cell's nucleus. "
+                    "Useful when nuclei segmentation extends beyond cell boundaries."
+                ),
+            )
+
+        # Additional harmonization options
+        harm_cols2 = st.columns(2)
+        with harm_cols2[0]:
+            sm.checkbox(
+                "Keep Unmatched Cells",
+                "seg_keep_unmatched",
+                default=False,
+                help=(
+                    "Keep cells that don't overlap with any nucleus. "
+                    "They will be assigned new sequential IDs after the matched cells. "
+                    "If unchecked, cells without nuclei overlap are discarded."
+                ),
+            )
+
+        with harm_cols2[1]:
+            sm.checkbox(
+                "Ensure Sequential Labels",
+                "seg_ensure_sequential",
+                default=True,
+                help=(
+                    "Relabel all objects to have sequential IDs (1, 2, 3, ...). "
+                    "Required for CellProfiler compatibility. "
+                    "Ensures no gaps in object numbering after filtering."
+                ),
+            )
+
+        # Fragment fixing options
+        st.markdown("#### Disconnected Fragment Fixing")
+        st.caption(
+            "Fix 2D fragments caused by Cellpose flow artifacts. Fragments are reassigned "
+            "to Z-connected neighbors (priority) or perimeter neighbors (fallback)."
+        )
+
+        frag_cols = st.columns(3)
+        with frag_cols[0]:
+            sm.checkbox(
+                "Fix before harmonization",
+                "seg_fix_fragments_before",
+                default=False,
+                help=(
+                    "Fix disconnected fragments BEFORE harmonization. "
+                    "Corrects Cellpose flow artifacts that bleed across nucleus boundaries."
+                ),
+            )
+
+        with frag_cols[1]:
+            sm.checkbox(
+                "Fix after harmonization",
+                "seg_fix_fragments_after",
+                default=False,
+                help=(
+                    "Fix disconnected fragments AFTER harmonization. "
+                    "Cleans up any new fragments created by harmonization."
+                ),
+            )
+
+        with frag_cols[2]:
+            sm.slider(
+                "Fragment max %",
+                "seg_fragment_max_pct",
+                default=10,
+                min_value=1,
+                max_value=50,
+                step=1,
+                help=(
+                    "Maximum fragment size as percentage of label's total volume. "
+                    "Fragments larger than this are kept with original label. "
+                    "Default: 10%"
+                ),
+            )
+
+        st.divider()
+
+    # ==================== SHARED SETTINGS ====================
+    st.markdown("### Shared Settings")
+
+    shared_cols = st.columns(3)
+
+    with shared_cols[0]:
+        # Anisotropy ratio from load data metadata (read-only display)
+        anisotropy_from_meta = float(get_param(params, "anisotropy_ratio", 3.077))
+        st.number_input(
+            "Anisotropy Ratio (Z/XY)",
+            value=anisotropy_from_meta,
+            min_value=0.0,
+            step=0.1,
+            format="%.3f",
+            key="seg_anisotropy_display",
+            disabled=True,
+            help="Z/XY voxel size ratio - auto-populated from Load Data metadata",
+        )
+
+        # Override checkbox and explicit value input
+        sm.checkbox(
+            "Override anisotropy",
+            "seg_anisotropy_override",
+            default=False,
+            help="Check to manually set anisotropy ratio (use 1.0 to disable Z-upsampling)",
+        )
+
+        if sm.get("seg_anisotropy_override"):
+            sm.number_input(
+                "Explicit Anisotropy Value",
+                "seg_anisotropy_override_value",
+                default=1.0,
+                min_value=0.1,
+                max_value=20.0,
+                step=0.1,
+                format="%.3f",
+                help="Set to 1.0 to disable Z-upsampling (may reduce ring artifacts)",
+            )
+
+        sm.number_input(
+            "Downsample Factor",
+            "seg_downsample",
+            default=2,
+            min_value=1,
+        )
+
+    with shared_cols[1]:
+        sm.number_input(
+            "Parallel Workers",
+            "seg_batch_workers",
+            default=1,
+            min_value=1,
+            max_value=16,
+            help="Number of timepoints/files to process in parallel",
+        )
+
+        sm.number_input(
+            "Batch Size",
+            "seg_batch_size",
+            default=32,
+            min_value=1,
+            max_value=256,
+            step=8,
+            help=(
+                "Number of 2D tiles processed simultaneously on GPU. "
+                "Higher = faster but more VRAM. For 48GB GPUs try 64-128."
+            ),
+        )
+
+    with shared_cols[2]:
+        _crop_already_applied = get_param(params, "crop_enabled", False)
+        sm.checkbox(
+            "ROI Detection",
+            "seg_roi_enable",
+            default=True,
+            help="Disable if preprocessing crop already handled bounding-box detection",
+        )
+        if _crop_already_applied and sm.get("seg_roi_enable"):
+            st.caption(
+                "Note: preprocessing crop is enabled — consider disabling ROI detection to avoid double-cropping"
+            )
+
+        sm.checkbox("GPU ROI Detection", "seg_gpu_roi", default=True)
+
+        sm.checkbox(
+            "Merged Nuclei Detection",
+            "seg_enable_merged",
+            default=False,
+        )
+
+
+def render_roi_settings(params: dict):
+    """Render ROI detection settings."""
+    st.markdown("### ROI Detection Configuration")
+
+    roi_cols = st.columns(4)
+
+    with roi_cols[0]:
+        # Build channel list including label-free virtual channels
+        _roi_ch_map: dict[int, str] = {}  # index → display name
+        _n_real = int(get_param(params, "channel_count", "2") or 2)
+        for i in range(_n_real):
+            name = str(get_param(params, f"ch{i}_name", "") or "").strip()
+            _roi_ch_map[i] = f"C{i}: {name}" if name else f"C{i}"
+
+        # Add label-free virtual channels if enabled
+        _lf_enabled = str(get_param(params, "label_free_enabled", "false")).lower() == "true"
+        if _lf_enabled:
+            _lf_nuc_idx = get_param(params, "lf_nuclei_channel_index", None)
+            _lf_cell_idx = get_param(params, "lf_cell_channel_index", None)
+            _bf_name = str(get_param(params, "ch0_name", "BF") or "BF")
+            if _lf_nuc_idx is not None:
+                _lf_nuc_i = int(_lf_nuc_idx)
+                _roi_ch_map[_lf_nuc_i] = f"C{_lf_nuc_i}: {_bf_name}_nuclei (label-free)"
+            if _lf_cell_idx is not None:
+                _lf_cell_i = int(_lf_cell_idx)
+                _roi_ch_map[_lf_cell_i] = f"C{_lf_cell_i}: {_bf_name}_cell (label-free)"
+
+        _roi_ch_indices = sorted(_roi_ch_map.keys())
+        _roi_ch_options = [_roi_ch_map[i] for i in _roi_ch_indices]
+        # Add max projection as last option (excludes brightfield)
+        _roi_ch_options.append("Max Projection (fluorescent channels, excludes BF)")
+
+        # Resolve current selection from CSV
+        _csv_roi_source = str(get_param(params, "seg_roi_source", "channel"))
+        _csv_roi_ch_idx = int(get_param(params, "seg_roi_source_channel_index", "0") or 0)
+        if _csv_roi_source == "max":
+            _current_roi_idx = len(_roi_ch_options) - 1  # last = max projection
+        elif _csv_roi_ch_idx in _roi_ch_indices:
+            _current_roi_idx = _roi_ch_indices.index(_csv_roi_ch_idx)
+        else:
+            _current_roi_idx = 0
+
+        roi_source_sel = st.selectbox(
+            "ROI Detection Channel",
+            options=_roi_ch_options,
+            index=_current_roi_idx,
+            help="Channel used for 3D bounding box detection. Label-free channels are available when label-free prediction is enabled.",
+        )
+
+        # Persist selection back to CSV params
+        if roi_source_sel.startswith("Max Projection"):
+            if _csv_roi_source != "max":
+                set_param("seg_roi_source", "max", save=True)
+        else:
+            _sel_pos = _roi_ch_options.index(roi_source_sel)
+            _new_ch_idx = _roi_ch_indices[_sel_pos]
+            if _csv_roi_source != "channel":
+                set_param("seg_roi_source", "channel", save=True)
+            if _new_ch_idx != _csv_roi_ch_idx:
+                set_param("seg_roi_source_channel_index", _new_ch_idx, save=True)
+
+        sm.number_input(
+            "ROI Timeout (s)",
+            "seg_roi_timeout",
+            default=15,
+            min_value=1,
+        )
+
+        sm.number_input(
+            "ROI Min Size",
+            "seg_roi_min_size",
+            default=5000,
+            min_value=1,
+        )
+
+        sm.number_input(
+            "ROI Percentile Value",
+            "seg_roi_percentile_value",
+            default=95.0,
+            min_value=0.0,
+            max_value=100.0,
+        )
+
+    with roi_cols[1]:
+        threshold_methods = ["robust", "otsu", "percentile", "manual"]
+        sm.selectbox(
+            "ROI Threshold Method",
+            "seg_roi_threshold_method",
+            options=threshold_methods,
+            default="robust",
+            help="'robust' recommended for sparse foreground",
+        )
+
+        sm.text_input(
+            "ROI Padding (z,y,x)",
+            "seg_roi_padding",
+            default="5,8,8",
+        )
+
+    with roi_cols[2]:
+        sm.number_input(
+            "Top Z Include Margin",
+            "seg_roi_top_z_include_margin",
+            default=2,
+            min_value=0,
+        )
+
+        sm.checkbox(
+            "Save ROI Visualization",
+            "seg_save_roi_visualization",
+            default=True,
+        )
+
+        sm.checkbox(
+            "Save ROI Binary Mask",
+            "seg_save_roi_binary_mask",
+            default=True,
+        )
+
+    with roi_cols[3]:
+        sm.number_input(
+            "ROI Viz Every N",
+            "seg_roi_viz_every_n",
+            default=1,
+            min_value=1,
+        )
+
+        sm.checkbox(
+            "Skip ROI If Slow",
+            "seg_skip_roi_if_slow",
+            default=False,
+        )
+
+    # Multi-ROI Configuration
+    with st.expander("Multi-ROI (Multi-Colony) Configuration"):
+        st.markdown("**Multi-Colony Detection**")
+        multi_cols = st.columns(4)
+
+        with multi_cols[0]:
+            sm.checkbox("Enable Multi-ROI", "seg_multi_roi_enable", default=True)
+
+        with multi_cols[1]:
+            sm.number_input(
+                "Max Components",
+                "seg_multi_roi_max_components",
+                default=6,
+                min_value=1,
+            )
+
+        with multi_cols[2]:
+            sm.number_input(
+                "Min Gap Voxels",
+                "seg_multi_roi_min_gap_vox",
+                default=0,
+                min_value=0,
+            )
+
+        with multi_cols[3]:
+            sm.number_input(
+                "Open Radius",
+                "seg_multi_roi_open_radius",
+                default=1,
+                min_value=0,
+            )
+
+    # ROI Temporal Smoothing
+    with st.expander("ROI Temporal Smoothing"):
+        temp_cols = st.columns(2)
+
+        with temp_cols[0]:
+            sm.checkbox(
+                "ROI Temporal Smoothing",
+                "seg_roi_temporal_smoothing",
+                default=True,
+            )
+
+        with temp_cols[1]:
+            sm.number_input(
+                "Smoothing Window",
+                "seg_roi_smoothing_window",
+                default=5,
+                min_value=1,
+            )
+
+
+def render_preprocessing_settings(params: dict):
+    """Render preprocessing/contrast stretch settings for segmentation."""
+
+    # Get current segmentation methods to show relevant preprocessing
+    run_nuclei = get_param(params, "seg_run_nuclei", True)
+    run_cell = get_param(params, "seg_run_cyto", False)
+    nuc_method = get_param(params, "seg_nuclei_method", "3d_flows")
+    cell_method = get_param(params, "seg_cell_method", "3d_flows")
+
+    st.info(
+        "Preprocessing settings are organized by compartment. "
+        "Each compartment uses settings based on its segmentation method."
+    )
+
+    # ==================== NUCLEI PREPROCESSING ====================
+    if run_nuclei:
+        method_label = "2D Stitched" if nuc_method == "2d_stitched" else "3D Flows"
+        with st.expander(f"Nuclei Preprocessing ({method_label})", expanded=True):
+            st.markdown(f"**Contrast stretch for nuclei segmentation using {method_label} method**")
+            _render_compartment_preprocessing(params, "nuclei", nuc_method)
+
+    # ==================== CELL PREPROCESSING ====================
+    if run_cell:
+        method_label = "2D Stitched" if cell_method == "2d_stitched" else "3D Flows"
+        with st.expander(f"Cell Preprocessing ({method_label})", expanded=run_cell):
+            st.markdown(f"**Contrast stretch for cell segmentation using {method_label} method**")
+            _render_compartment_preprocessing(params, "cell", cell_method)
+
+
+def _render_compartment_preprocessing(params: dict, compartment: str, method: str):
+    """Render preprocessing settings for a specific compartment and method.
+
+    Parameters
+    ----------
+    params : dict
+        Parameters dictionary
+    compartment : str
+        Either "nuclei" or "cell"
+    method : str
+        Either "2d_stitched" or "3d_flows"
+    """
+    # Prefix for parameter names must match orchestrator expectations:
+    # - Nuclei + 2d_stitched: seg_stitch_
+    # - Nuclei + 3d_flows: seg_flow_
+    # - Cell + 2d_stitched: seg_cell_stitch_
+    # - Cell + 3d_flows: seg_cell_flow_
+    method_suffix = "stitch" if method == "2d_stitched" else "flow"
+    if compartment == "nuclei":
+        prefix = f"seg_{method_suffix}_"
+    else:
+        prefix = f"seg_{compartment}_{method_suffix}_"
+
+    # Widget key prefix (must be unique per compartment+method combination)
+    widget_prefix = f"seg_{compartment}_{method_suffix}_"
+
+    sm.radio(
+        "Contrast Stretch Method",
+        f"{widget_prefix}stretch_method",
+        options=["Percentile Stretch", "Min/Max Stretch"],
+        default="Percentile Stretch",
+        horizontal=True,
+        param_name=f"{prefix}stretch_method",
+    )
+
+    # Enable preprocessing based on stretch method selection
+    # (removed redundant "Enable Percentile Stretch" checkbox)
+    enable_preprocess = sm.get(f"{widget_prefix}stretch_method") == "Percentile Stretch"
+    set_param(f"{prefix}enable_percentile_stretch", str(enable_preprocess).lower(), save=False)
+
+    cols = st.columns(3)
+
+    with cols[0]:
+        if sm.get(f"{widget_prefix}stretch_method") == "Percentile Stretch":
+            sm.number_input(
+                "Percentile Low",
+                f"{widget_prefix}percentile_low",
+                default=1.0,
+                min_value=0.0,
+                max_value=100.0,
+                param_name=f"{prefix}percentile_low",
+            )
+
+            sm.number_input(
+                "Percentile High",
+                f"{widget_prefix}percentile_high",
+                default=99.0,
+                min_value=0.0,
+                max_value=100.0,
+                param_name=f"{prefix}percentile_high",
+            )
+
+            sm.checkbox(
+                "Auto Noise Floor",
+                f"{widget_prefix}noise_floor_enable",
+                default=False,
+                param_name=f"{prefix}noise_floor_enable",
+            )
+        else:
+            sm.checkbox(
+                "Use Automatic Min/Max",
+                f"{widget_prefix}minmax_auto",
+                default=True,
+                param_name=f"{prefix}minmax_auto",
+            )
+
+            if not sm.get(f"{widget_prefix}minmax_auto"):
+                sm.number_input(
+                    "Fixed Min",
+                    f"{widget_prefix}minmax_min",
+                    default=0,
+                    param_name=f"{prefix}minmax_min",
+                )
+
+                sm.number_input(
+                    "Fixed Max",
+                    f"{widget_prefix}minmax_max",
+                    default=65535,
+                    param_name=f"{prefix}minmax_max",
+                )
+
+    with cols[1]:
+        sm.checkbox("Norm 3D", f"{widget_prefix}norm3d", default=True, param_name=f"{prefix}norm3d")
+
+        sm.checkbox("Invert", f"{widget_prefix}invert", default=False, param_name=f"{prefix}invert")
+
+        sm.number_input(
+            "Smooth Radius",
+            f"{widget_prefix}smooth_radius",
+            default=0,
+            min_value=0,
+            param_name=f"{prefix}smooth_radius",
+        )
+
+    with cols[2]:
+        sm.number_input(
+            "Sharpen Radius",
+            f"{widget_prefix}sharpen_radius",
+            default=0,
+            min_value=0,
+            param_name=f"{prefix}sharpen_radius",
+        )
+
+        sm.number_input(
+            "Tile Norm Blocksize",
+            f"{widget_prefix}tile_norm_blocksize",
+            default=0,
+            min_value=0,
+            param_name=f"{prefix}tile_norm_blocksize",
+        )
+
+        sm.number_input(
+            "Tile Norm Smooth 3D",
+            f"{widget_prefix}tile_norm_smooth3d",
+            default=0,
+            min_value=0,
+            param_name=f"{prefix}tile_norm_smooth3d",
+        )
+
+
+def render_merged_settings(params: dict):
+    """Render merged nuclei detection settings."""
+
+    st.markdown("### Merged Nuclei Detection")
+    st.caption("Detection and Re-segmentation of Merged Nuclei")
+
+    merge_cols = st.columns(3)
+
+    with merge_cols[0]:
+        sm.number_input(
+            "Volume Threshold",
+            "seg_merged_volume_threshold",
+            default=2.0,
+            min_value=0.1,
+        )
+
+        sm.number_input(
+            "Z Peak Threshold",
+            "seg_merged_z_peak_threshold",
+            default=2,
+            min_value=1,
+        )
+
+        sm.number_input(
+            "Score Threshold",
+            "seg_merged_score_threshold",
+            default=0.4,
+            min_value=0.0,
+            max_value=1.0,
+        )
+
+        sm.number_input(
+            "Smoothing Sigma",
+            "seg_merged_smoothing_sigma",
+            default=1.0,
+            min_value=0.0,
+        )
+
+    with merge_cols[1]:
+        sm.number_input(
+            "Peak Height Ratio",
+            "seg_merged_peak_height_ratio",
+            default=0.15,
+            min_value=0.0,
+            max_value=1.0,
+        )
+
+        sm.number_input(
+            "Peak Prominence Ratio",
+            "seg_merged_peak_prominence_ratio",
+            default=0.1,
+            min_value=0.0,
+            max_value=1.0,
+        )
+
+        sm.number_input(
+            "Peak Distance",
+            "seg_merged_peak_distance",
+            default=4,
+            min_value=1,
+        )
+
+        sm.text_input(
+            "Merged Padding (z,y,x)",
+            "seg_merged_padding",
+            default="1,1,1",
+        )
+
+    with merge_cols[2]:
+        sm.number_input(
+            "Min Overlap Ratio",
+            "seg_merged_min_overlap_ratio",
+            default=0.5,
+            min_value=0.0,
+            max_value=1.0,
+        )
+
+        sm.checkbox(
+            "Save Merged Analysis",
+            "seg_save_merged_analysis",
+            default=True,
+        )
+
+        sm.checkbox(
+            "Save Merged Crops",
+            "seg_save_merged_crops",
+            default=True,
+        )
+
+        sm.number_input(
+            "Reseg Batch Size",
+            "seg_reseg_batch_size",
+            default=16,
+            min_value=1,
+        )
+
+    # Crop Preprocessing
+    with st.expander("Merged Nuclei Crop Preprocessing"):
+        crop_cols = st.columns(3)
+
+        with crop_cols[0]:
+            sm.checkbox("Enable Crop Preprocessing", "seg_enable_crop_preprocessing", default=True)
+            sm.checkbox("Crop Normalize", "seg_crop_normalize", default=True)
+            sm.checkbox("Crop Norm 3D", "seg_crop_norm3d", default=True)
+
+        with crop_cols[1]:
+            sm.checkbox("Crop Invert", "seg_crop_invert", default=False)
+            sm.number_input(
+                "Crop Percentile Low",
+                "seg_crop_percentile_low",
+                default=1.0,
+                min_value=0.0,
+                max_value=100.0,
+            )
+            sm.number_input(
+                "Crop Percentile High",
+                "seg_crop_percentile_high",
+                default=90.0,
+                min_value=0.0,
+                max_value=100.0,
+            )
+
+        with crop_cols[2]:
+            sm.number_input(
+                "Crop Sharpen Radius",
+                "seg_crop_sharpen_radius",
+                default=0,
+                min_value=0,
+            )
+            sm.number_input(
+                "Crop Smooth Radius",
+                "seg_crop_smooth_radius",
+                default=0,
+                min_value=0,
+            )
+            sm.number_input(
+                "Crop Tile Norm Blocksize",
+                "seg_crop_tile_norm_blocksize",
+                default=0,
+                min_value=0,
+            )
+
+
+def render_filtering_settings(params: dict):
+    """Render object filtering settings."""
+    st.markdown("### Post-Segmentation Object Filtering")
+
+    filter_cols = st.columns(4)
+
+    with filter_cols[0]:
+        sm.number_input(
+            "Min Z Slices",
+            "seg_min_z_slices",
+            default=4,
+            min_value=1,
+        )
+
+    with filter_cols[1]:
+        sm.number_input(
+            "Min Object Volume",
+            "seg_min_object_volume",
+            default=5000,
+            min_value=1,
+        )
+
+    with filter_cols[2]:
+        sm.checkbox(
+            "Use GPU Filtering",
+            "seg_use_gpu_filtering",
+            default=True,
+        )
+
+
+def render_performance_settings(params: dict):
+    """Render performance and I/O settings."""
+    st.markdown("### Performance and I/O Settings")
+
+    # GPU setting for Cellpose model (main GPU toggle)
+    sm.checkbox(
+        "Use GPU for Segmentation",
+        "seg_use_gpu",
+        default=True,
+        help="Enable GPU acceleration for Cellpose model. Requires CUDA-compatible GPU.",
+    )
+
+    if sm.get("seg_use_gpu"):
+        from bfs2.utils.gpu_scheduler import detect_gpus
+
+        gpus = detect_gpus()
+        if gpus:
+            gpu_labels = [f"GPU {gid}: {name} ({mem // (1024**3)} GB)" for gid, name, mem in gpus]
+            gpu_id_by_label = {label: gid for label, (gid, _, _) in zip(gpu_labels, gpus)}
+
+            # Restore saved selection — default to ALL detected GPUs if no preference saved
+            all_gpu_ids_str = ",".join(str(gid) for gid, _, _ in gpus)
+            saved_ids_str = str(
+                get_param(params, "seg_gpu_devices", get_param(params, "seg_gpu_device", all_gpu_ids_str))
+            )
+            saved_ids = {int(x.strip()) for x in saved_ids_str.split(",") if x.strip().isdigit()}
+            default_labels = [lbl for lbl, gid in gpu_id_by_label.items() if gid in saved_ids]
+            if not default_labels:
+                default_labels = list(gpu_labels)  # Select all GPUs by default
+
+            # Delete key before create to avoid key/default conflict
+            _seg_gpu_sel = default_labels
+            if "seg_gpu_devices_select" in st.session_state:
+                _ss_val = st.session_state["seg_gpu_devices_select"]
+                if isinstance(_ss_val, list):
+                    _valid = [v for v in _ss_val if v in gpu_labels]
+                    if _valid:
+                        _seg_gpu_sel = _valid
+                try:
+                    del st.session_state["seg_gpu_devices_select"]
+                except Exception:
+                    pass
+
+            def _on_seg_gpu_change():
+                _sel = st.session_state.get("seg_gpu_devices_select", [])
+                _ids = sorted(gpu_id_by_label[lbl] for lbl in _sel) if _sel else [gpus[0][0]]
+                _new_str = ",".join(str(i) for i in _ids)
+                _saved = str(get_param(get_params(), "seg_gpu_devices", ""))
+                if _new_str != _saved:
+                    set_param("seg_gpu_devices", _new_str, save=True)
+                if _ids[0] != int(get_param(get_params(), "seg_gpu_device", 0)):
+                    set_param("seg_gpu_device", _ids[0], save=True)
+
+            st.multiselect(
+                "GPU Devices",
+                options=gpu_labels,
+                default=_seg_gpu_sel,
+                key="seg_gpu_devices_select",
+                on_change=_on_seg_gpu_change,
+                help="Select one or more GPUs for segmentation",
+            )
+        else:
+            st.info("No GPU detected. Segmentation will use CPU.")
+
+        sm.number_input(
+            "GPU Slots Per Device",
+            "seg_gpu_slots_per_device",
+            default=1,
+            min_value=1,
+            max_value=16,
+            help="Max in-flight segmentation jobs per GPU.",
+        )
+
+        sm.checkbox(
+            "Auto-Tune GPU Slots",
+            "seg_gpu_auto_tune",
+            default=True,
+            help="Automatically cap slots per GPU based on available VRAM.",
+        )
+
+        sm.checkbox(
+            "Use BFloat16 Model Weights",
+            "seg_use_bfloat16",
+            default=True,
+            help=(
+                "Use bfloat16 precision for Cellpose model weights. "
+                "Default ON — matches Cellpose 4 default (~5x higher TFLOPS than fp32 on Blackwell). "
+                "Also reduces VRAM usage by ~50%."
+            ),
+        )
+
+        sm.checkbox(
+            "Use TensorRT Optimization",
+            "seg_use_tensorrt",
+            default=False,
+            help=(
+                "Build a TensorRT engine for ~1.7-2.2x faster Cellpose inference. "
+                "First run exports ONNX and builds engine (~2 min), "
+                "cached as .plan file for instant loading on subsequent runs. "
+                "Requires: pip install tensorrt"
+            ),
+        )
+
+        sm.checkbox(
+            "Compile Model (torch.compile)",
+            "seg_compile_model",
+            default=False,
+            help=(
+                "Use torch.compile with max-autotune for ~1.5x faster inference. "
+                "No extra dependencies required. Compilation occurs on first inference. "
+                "Ignored if TensorRT is enabled (TensorRT takes priority)."
+            ),
+        )
+
+        sm.checkbox(
+            "Generate Performance Report",
+            "seg_generate_performance_report",
+            default=False,
+            help=(
+                "Save per-step timing CSV after segmentation completes. "
+                "Use to compare runtimes across models, TRT vs PyTorch, "
+                "and different tuning settings."
+            ),
+        )
+
+    perf_cols = st.columns(3)
+
+    with perf_cols[0]:
+        resize_methods = ["nearest", "bilinear", "bicubic"]
+        sm.selectbox(
+            "Resize Method",
+            "seg_resize_method",
+            options=resize_methods,
+            default="nearest",
+        )
+
+        sm.checkbox(
+            "Save Individual Slices",
+            "seg_save_individual_slices",
+            default=False,
+        )
+
+    with perf_cols[1]:
+        sm.checkbox("Save 3D Masks", "seg_save_3d_masks", default=True)
+
+        sm.checkbox("Async Write", "seg_write_async", default=True)
+
+    with perf_cols[2]:
+        sm.number_input(
+            "I/O Max Workers",
+            "seg_io_max_workers",
+            default=2,
+            min_value=1,
+        )
+
+    # Debug Configuration
+    with st.expander("Debug Configuration"):
+        sm.checkbox("Verbose Logging", "seg_verbose_logging", default=True)
+
+        st.markdown("**Debug Output**")
+
+        sm.checkbox(
+            "Save Preprocessed Crops",
+            "seg_save_preprocess_crops",
+            default=False,
+            help="Save preprocessed image crops for debugging",
+        )
+
+        sm.checkbox(
+            "Save Preprocessed Segmentation Crops",
+            "seg_save_preprocess_seg_crops",
+            default=False,
+            help="Save segmentation masks at preprocessed crop resolution",
+        )
+
+
+def render_structure_segmentation_settings(params: dict):
+    """Render structure (organelle) segmentation settings using Nellie."""
+    st.markdown("### Structure Segmentation")
+    st.caption("Organelle-level segmentation using Nellie (runs alongside Cellpose nuclei/cell segmentation)")
+
+    sm.checkbox(
+        "Enable Structure Segmentation",
+        "seg_structure_enable",
+        default=False,
+        help="Run Nellie organelle segmentation in addition to Cellpose nuclei/cell segmentation.",
+    )
+
+    if not sm.get("seg_structure_enable"):
+        return
+
+    # Input source selection
+    input_sources = [
+        "Raw (no preprocessing)",
+        "Raw Denoised",
+        "Fixed Offset Corrected",
+        "Fixed Offset Corrected Denoised",
+        "Fixed Offset + Attenuation Corrected",
+        "Fixed Offset + Attenuation + Denoised",
+        "Black Ref Subtracted",
+        "Black Ref Subtracted Denoised",
+        "Black Ref + Attenuation Corrected",
+        "Black Ref + Attenuation + Denoised",
+    ]
+
+    sm.selectbox(
+        "Structure Segmentation Input Source",
+        "seg_structure_input_source",
+        options=input_sources,
+        default="Raw (no preprocessing)",
+        help="Select which preprocessed images to use for structure segmentation",
+    )
+
+    channel_options: list[int] = []
+    channel_labels: dict[int, str] = {}
+    try:
+        n_real_channels = int(get_param(params, "channel_count", 1))
+    except (TypeError, ValueError):
+        n_real_channels = 1
+
+    for idx in range(max(0, n_real_channels)):
+        ch_name = get_param(params, f"ch{idx}_name", f"C{idx}") or f"C{idx}"
+        channel_options.append(idx)
+        channel_labels[idx] = f"{idx}: {ch_name}"
+
+    for raw_idx, fallback_name in (
+        (get_param(params, "lf_nuclei_channel_index", None), "LF Nuclei"),
+        (get_param(params, "lf_cell_channel_index", None), "LF Cell"),
+    ):
+        if raw_idx in (None, ""):
+            continue
+        try:
+            idx = int(raw_idx)
+        except (TypeError, ValueError):
+            continue
+        if idx not in channel_options:
+            channel_options.append(idx)
+        channel_labels[idx] = channel_labels.get(idx, f"{idx}: {fallback_name}")
+
+    channel_options = sorted(set(channel_options)) or [0]
+    current_structure_channel = get_param(params, "seg_structure_channel_index", channel_options[0])
+    try:
+        current_structure_channel = int(current_structure_channel)
+    except (TypeError, ValueError):
+        current_structure_channel = channel_options[0]
+    if current_structure_channel not in channel_options:
+        current_structure_channel = channel_options[0]
+
+    sm.selectbox(
+        "Structure Channel",
+        "seg_structure_channel_index",
+        options=channel_options,
+        format_func=lambda idx: channel_labels.get(idx, f"{idx}: C{idx}"),
+        default=current_structure_channel,
+        help="Only this channel is used for Nellie structure segmentation.",
+    )
+
+    label_levels = ["organelle", "branch"]
+    sm.selectbox(
+        "Label Level",
+        "seg_nellie_label_level",
+        options=label_levels,
+        default="organelle",
+        help="organelle: instance labels from adaptive thresholding. branch: skeleton branch labels.",
+    )
+
+    st.info(
+        "Nellie runs multi-scale Frangi filtering, adaptive labelling, and skeletonization. "
+        "Both organelle and branch labels are always saved; this setting controls "
+        "which is used as the primary output for downstream tracking/features."
+    )
+
+    with st.expander("Nellie General & Performance", expanded=False):
+        sm.selectbox(
+            "Nellie Device",
+            "seg_nellie_device",
+            options=["auto", "cpu", "gpu"],
+            default="auto",
+            help="Execution backend for Nellie. Use 'auto' unless you need to force CPU for stability or GPU for debugging backend selection.",
+        )
+
+        sm.checkbox(
+            "Low Memory Mode",
+            "seg_nellie_low_memory",
+            default=False,
+            help="Reduce peak memory usage by preferring chunked or more conservative Nellie execution paths. Usually slower, but safer for large Z-stacks.",
+        )
+
+        sm.number_input(
+            "Max Chunk Voxels",
+            "seg_nellie_max_chunk_voxels",
+            default=1_000_000,
+            min_value=1_000,
+            step=100_000,
+            help="Target maximum voxels per chunk for Nellie's low-memory paths. Lower values reduce memory pressure but increase overhead.",
+        )
+
+    with st.expander("Nellie Frangi Filter", expanded=False):
+        sm.checkbox(
+            "Aggressively Remove Bounding-Box Edges",
+            "seg_nellie_filter_remove_edges",
+            default=False,
+            help="Zero out edge responses more aggressively. Useful if the filter is hallucinating structure at crop borders; harmful if real structures touch the image edge.",
+        )
+
+        fr_col1, fr_col2 = st.columns(2)
+        with fr_col1:
+            sm.number_input(
+                "Min Radius (um)",
+                "seg_nellie_filter_min_radius_um",
+                default=0.25,
+                min_value=0.01,
+                step=0.05,
+                format="%.4f",
+                help="Smallest structure radius the Frangi filter should enhance. Raise this when tiny speckle/noise is being segmented as organelles.",
+            )
+
+            sm.number_input(
+                "Alpha Sq",
+                "seg_nellie_filter_alpha_sq",
+                default=0.5,
+                min_value=0.0001,
+                step=0.05,
+                format="%.4f",
+                help="Frangi blobness sensitivity. Lower values can make the filter more selective; higher values can admit more rounded or ambiguous structures.",
+            )
+
+            sm.text_input(
+                "Frobenius Threshold Override",
+                "seg_nellie_filter_frob_thresh",
+                default="",
+                help="Optional manual Frobenius norm threshold. Leave blank to let Nellie estimate it automatically from the image.",
+            )
+
+            sm.number_input(
+                "Max Threshold Samples",
+                "seg_nellie_filter_max_threshold_samples",
+                default=1_000_000,
+                min_value=1_000,
+                step=100_000,
+                help="Maximum samples used when estimating filter thresholds on very large arrays. Lower values are faster but noisier; higher values are more stable but cost more time.",
+            )
+
+        with fr_col2:
+            sm.number_input(
+                "Max Radius (um)",
+                "seg_nellie_filter_max_radius_um",
+                default=1.0,
+                min_value=0.01,
+                step=0.05,
+                format="%.4f",
+                help="Largest structure radius the Frangi filter should enhance. Increase this if broad tubular or sheet-like structures are being missed.",
+            )
+
+            sm.number_input(
+                "Beta Sq",
+                "seg_nellie_filter_beta_sq",
+                default=0.5,
+                min_value=0.0001,
+                step=0.05,
+                format="%.4f",
+                help="Frangi plate-likeness sensitivity. Adjust this when the filter is under- or over-emphasizing planar structures relative to tubular ones.",
+            )
+
+            sm.number_input(
+                "Frobenius Threshold Division",
+                "seg_nellie_filter_frob_thresh_division",
+                default=2.0,
+                min_value=0.1,
+                step=0.1,
+                format="%.4f",
+                help="Scaling factor for Nellie's auto-estimated Frobenius threshold. Increase to be more permissive; decrease to suppress weak responses.",
+            )
+
+    with st.expander("Nellie Labelling", expanded=False):
+        lab_col1, lab_col2 = st.columns(2)
+        with lab_col1:
+            sm.text_input(
+                "Label Threshold Override",
+                "seg_nellie_label_threshold",
+                default="",
+                help="Optional fixed threshold for converting the filtered image into a semantic mask. Leave blank to use Nellie's default thresholding behavior.",
+            )
+
+            sm.text_input(
+                "Label Chunk Z",
+                "seg_nellie_label_chunk_z",
+                default="",
+                help="Optional Z-slab size for chunked labelling. Leave blank to process the whole volume, or set a value to reduce memory usage on large stacks.",
+            )
+
+            sm.number_input(
+                "Minimum Label Radius (um)",
+                "seg_nellie_label_min_radius_um",
+                default=0.25,
+                min_value=0.01,
+                step=0.05,
+                format="%.4f",
+                help="Removes tiny connected components smaller than a circle/sphere of this radius. Increase to suppress speckle; decrease to preserve small organelles.",
+            )
+
+            sm.number_input(
+                "Histogram Bins",
+                "seg_nellie_label_histogram_nbins",
+                default=256,
+                min_value=16,
+                step=16,
+                help="Number of histogram bins used for threshold estimation. More bins can improve threshold precision but may be noisier on small datasets.",
+            )
+
+        with lab_col2:
+            sm.checkbox(
+                "Use Otsu Intensity Threshold",
+                "seg_nellie_label_otsu_thresh_intensity",
+                default=False,
+                help="Switch label thresholding toward Otsu intensity thresholding. Useful when the default thresholding is too permissive or too conservative on your data.",
+            )
+
+            sm.number_input(
+                "Flush Interval",
+                "seg_nellie_label_flush_interval",
+                default=1,
+                min_value=1,
+                step=1,
+                help="How often Nellie flushes label memmaps to disk. Higher values can be faster but increase the amount of dirty in-memory state.",
+            )
+
+            sm.number_input(
+                "Threshold Sampling Pixels",
+                "seg_nellie_label_threshold_sampling_pixels",
+                default=1_000_000,
+                min_value=1_000,
+                step=100_000,
+                help="Maximum number of pixels sampled when estimating label thresholds. Lower values are faster; higher values make threshold estimates more stable on heterogeneous volumes.",
+            )
+
+    with st.expander("Nellie Networking / Skeleton", expanded=False):
+        net_col1, net_col2 = st.columns(2)
+        with net_col1:
+            sm.number_input(
+                "Network Min Radius (um)",
+                "seg_nellie_network_min_radius_um",
+                default=0.20,
+                min_value=0.01,
+                step=0.05,
+                format="%.4f",
+                help="Minimum radius assumed during branch/skeleton analysis. Raise this if branching is too noisy or fragmented.",
+            )
+        with net_col2:
+            sm.number_input(
+                "Network Max Radius (um)",
+                "seg_nellie_network_max_radius_um",
+                default=1.0,
+                min_value=0.01,
+                step=0.05,
+                format="%.4f",
+                help="Maximum radius assumed during branch/skeleton analysis. Increase this when thick branches are being split or under-connected.",
+            )
+
+    st.caption(
+        "Tuning guidance: start with input source/channel, then adjust filter min/max radius to match organelle size. "
+        "Use label min radius and threshold controls to suppress false positives, and network radius controls only if branch outputs look over- or under-connected."
+    )
+
+    if st.button("Run Structure Segmentation", key="run_structure_seg", type="primary"):
+        from bfs2.utils.stop_flag import clear_stop
+
+        from ..params import batch_update_params
+        from ..widget_collectors import collect_segment_widgets
+
+        _project_root = Path(get_state("project_root", "project"))
+        widget_values = collect_segment_widgets()
+        batch_update_params(widget_values, save=True, backup=True)
+        clear_stop(_project_root)
+        run_structure_segmentation_action(params)
+
+
+def run_structure_segmentation_action(params: dict):
+    """Run ONLY Nellie structure segmentation (skip Cellpose).
+
+    Handles both single-file layout (project_root/preprocessed/...) and
+    batch layout (project_root/{file_stem}/preprocessed/...).
+    """
+    from bfs2.segmentation.nellie_wrapper import run_nellie_segmentation
+
+    params = get_params()
+    project_root = Path(get_state("project_root", "project"))
+    (project_root / "segmented" / "structure").mkdir(parents=True, exist_ok=True)
+    label_level = get_param(params, "seg_nellie_label_level", "organelle")
+    try:
+        structure_channel_idx = int(get_param(params, "seg_structure_channel_index", 0))
+    except (TypeError, ValueError):
+        structure_channel_idx = 0
+    structure_channel_pattern = f"_C{structure_channel_idx}_"
+
+    # Resolve structure input folder name
+    structure_source = get_param(params, "seg_structure_input_source", "Raw (no preprocessing)")
+    folder_map = {
+        "Raw (no preprocessing)": "Raw",
+        "Raw Denoised": "Raw_Denoised",
+        "Label Free": "LabelFree",  # legacy: older CSVs may use space variant
+        "Label-Free": "LabelFree",
+        "Fixed Offset Corrected": "FixedOffsetCorrected",
+        "Fixed Offset Corrected Denoised": "FixedOffsetCorrected_Denoised",
+        "Black Ref Subtracted": "BROffsetCorrected",
+        "Black Ref Subtracted Denoised": "BROffsetCorrected_Denoised",
+    }
+    structure_folder = folder_map.get(structure_source, "Raw")
+
+    crop_enabled = str(get_param(params, "crop_enabled", "false")).lower() == "true"
+    seg_use_cropped = str(get_param(params, "seg_use_cropped", "false")).lower() == "true"
+    use_cropped = seg_use_cropped or crop_enabled
+
+    folder_name = f"{structure_folder}_Crop" if use_cropped else structure_folder
+
+    # Collect all input directories — handles both single-file and batch layouts.
+    # Single-file: project_root/preprocessed/{folder_name}/
+    # Batch: project_root/{file_stem}/preprocessed/{folder_name}/
+    input_dirs: list[tuple[Path, Path]] = []  # (input_dir, output_dir)
+
+    # Try single-file layout first
+    single_dir = project_root / "preprocessed" / folder_name
+    if not single_dir.exists() and use_cropped:
+        single_dir = project_root / "preprocessed" / structure_folder
+    if single_dir.exists():
+        out_dir = project_root / "segmented" / "structure"
+        input_dirs.append((single_dir, out_dir))
+    else:
+        # Batch layout: scan per-file subdirectories
+        for file_dir in sorted(project_root.iterdir()):
+            if not file_dir.is_dir() or file_dir.name.startswith((".", "_")):
+                continue
+            candidate = file_dir / "preprocessed" / folder_name
+            if not candidate.exists() and use_cropped:
+                candidate = file_dir / "preprocessed" / structure_folder
+            if candidate.exists():
+                out_dir = file_dir / "segmented" / "structure"
+                input_dirs.append((candidate, out_dir))
+
+    if not input_dirs:
+        st.error(f"Structure input not found: preprocessed/{folder_name}")
+        return
+
+    total_processed = 0
+    total_failed = 0
+
+    progress = st.progress(0, text="Running structure segmentation...")
+    work_items: list[tuple[Path, Path, str]] = []  # (tiff, output_dir, label)
+
+    for input_dir, output_dir in input_dirs:
+        # Find scene subdirs or process flat
+        scene_dirs = sorted(d for d in input_dir.iterdir() if d.is_dir())
+        if not scene_dirs:
+            scene_dirs = [input_dir]
+
+        for scene_dir in scene_dirs:
+            tiff_files = sorted(scene_dir.glob("*.tif")) + sorted(scene_dir.glob("*.tiff"))
+            tiff_files = [f for f in tiff_files if structure_channel_pattern in f.name] or [
+                f for f in tiff_files if structure_channel_pattern.lower() in f.name.lower()
+            ]
+            scene_name = scene_dir.name if scene_dir != input_dir else "default"
+            scene_output = output_dir / scene_name
+            if not tiff_files:
+                st.warning(f"  {scene_name}: No files matching structure channel pattern '{structure_channel_pattern}'")
+                continue
+            for tiff_file in tiff_files:
+                work_items.append((tiff_file, scene_output, f"{input_dir.parent.parent.name}/{scene_name}"))
+
+    if not work_items:
+        st.error(f"No TIFF files found for structure segmentation on channel pattern '{structure_channel_pattern}'")
+        return
+
+    for i, (tiff_file, scene_output, label) in enumerate(work_items):
+        scene_output.mkdir(parents=True, exist_ok=True)
+        try:
+            nellie_runtime = _resolve_nellie_runtime_params(params)
+            st.caption(f"  Processing: {label}/{tiff_file.name}")
+            if i == 0:
+                st.caption(
+                    "  Nellie physical metadata: "
+                    f"voxel_xy_um={nellie_runtime['voxel_xy_um']} (source={nellie_runtime['voxel_xy_source']}), "
+                    f"voxel_z_um={nellie_runtime['voxel_z_um']} (source={nellie_runtime['voxel_z_source']})"
+                )
+                st.caption(
+                    "  Nellie tuning: "
+                    f"device={nellie_runtime['device']} (source={nellie_runtime['device_source']}), "
+                    f"low_memory={nellie_runtime['low_memory']} (source={nellie_runtime['low_memory_source']}), "
+                    f"max_chunk_voxels={nellie_runtime['max_chunk_voxels']} "
+                    f"(source={nellie_runtime['max_chunk_voxels_source']})"
+                )
+            run_nellie_segmentation(
+                intensity_tiff_path=tiff_file,
+                output_dir=scene_output,
+                label_level=label_level,
+                voxel_xy_um=nellie_runtime["voxel_xy_um"],
+                voxel_z_um=nellie_runtime["voxel_z_um"],
+                device=nellie_runtime["device"],
+                low_memory=nellie_runtime["low_memory"],
+                max_chunk_voxels=nellie_runtime["max_chunk_voxels"],
+                filter_remove_edges=nellie_runtime["filter_remove_edges"],
+                filter_min_radius_um=nellie_runtime["filter_min_radius_um"],
+                filter_max_radius_um=nellie_runtime["filter_max_radius_um"],
+                filter_alpha_sq=nellie_runtime["filter_alpha_sq"],
+                filter_beta_sq=nellie_runtime["filter_beta_sq"],
+                filter_frob_thresh=nellie_runtime["filter_frob_thresh"],
+                filter_frob_thresh_division=nellie_runtime["filter_frob_thresh_division"],
+                filter_max_threshold_samples=nellie_runtime["filter_max_threshold_samples"],
+                label_threshold=nellie_runtime["label_threshold"],
+                label_otsu_thresh_intensity=nellie_runtime["label_otsu_thresh_intensity"],
+                label_chunk_z=nellie_runtime["label_chunk_z"],
+                label_flush_interval=nellie_runtime["label_flush_interval"],
+                label_min_radius_um=nellie_runtime["label_min_radius_um"],
+                label_threshold_sampling_pixels=nellie_runtime["label_threshold_sampling_pixels"],
+                label_histogram_nbins=nellie_runtime["label_histogram_nbins"],
+                network_min_radius_um=nellie_runtime["network_min_radius_um"],
+                network_max_radius_um=nellie_runtime["network_max_radius_um"],
+            )
+            total_processed += 1
+        except Exception as e:
+            st.warning(f"  Failed: {tiff_file.name}: {e}")
+            total_failed += 1
+        progress.progress((i + 1) / len(work_items), text=f"File {i + 1}/{len(work_items)}")
+
+    progress.empty()
+    if total_processed > 0:
+        st.success(f"Structure segmentation complete: {total_processed} files processed, {total_failed} failed")
+    else:
+        st.error("No files processed for structure segmentation")
+
+
+def run_segmentation_action(params: dict):
+    """Run segmentation with current parameters."""
+    from bfs2.api import run_segmentation
+    from bfs2.types import SegmentationRequest
+
+    from ..params import batch_update_params
+    from ..widget_collectors import collect_segment_widgets
+
+    # Step 1: Collect all widget values from session_state and save to CSV atomically
+    # This ensures all current widget values are persisted before building the Request
+    widget_values = collect_segment_widgets()
+    batch_update_params(widget_values, save=True, backup=True)
+
+    # Step 2: Reload params from CSV to get the freshly saved values
+    params = get_params()
+
+    get_param(params, "raw", "")
+    project_root = Path(get_state("project_root", "project"))
+    # Preprocessing outputs are in the preprocessed subfolder (e.g., preprocessed/FixedOffsetCorrected/)
+    preprocessed_dir = project_root / "preprocessed"
+
+    # Get separate input sources for nuclei and cell segmentation
+    run_nuclei = get_param(params, "seg_run_nuclei", True)
+    run_cyto = get_param(params, "seg_run_cyto", False)
+    nuclei_input_source = st.session_state.get(
+        "seg_nuclei_input_source",
+        get_param(params, "seg_nuclei_input_source", "Raw Denoised"),
+    )
+    cell_input_source = st.session_state.get(
+        "seg_cell_input_source", get_param(params, "seg_cell_input_source", "Fixed Offset Corrected")
+    )
+
+    # Auto-detect crop based on crop_enabled from Load Data
+    crop_enabled_val = get_param(params, "crop_enabled", "false")
+    crop_enabled = str(crop_enabled_val).lower() == "true"
+
+    # Check seg_use_cropped - handle both boolean and string values
+    seg_use_cropped_val = st.session_state.get("seg_use_cropped", get_param(params, "seg_use_cropped", False))
+    if isinstance(seg_use_cropped_val, str):
+        seg_use_cropped = seg_use_cropped_val.lower() == "true"
+    else:
+        seg_use_cropped = bool(seg_use_cropped_val)
+
+    use_cropped = seg_use_cropped or crop_enabled
+
+    st.caption(f"DEBUG: crop_enabled={crop_enabled}, seg_use_cropped={seg_use_cropped}, use_cropped={use_cropped}")
+
+    # Map source names to folder patterns
+    folder_map = {
+        "Raw (no preprocessing)": "Raw",
+        "Raw Denoised": "Raw_Denoised",
+        "Label Free": "LabelFree",  # legacy: older CSVs may use space variant
+        "Label-Free": "LabelFree",
+        "Fixed Offset Corrected": "FixedOffsetCorrected",
+        "Fixed Offset Corrected Denoised": "FixedOffsetCorrected_Denoised",
+        "Fixed Offset + Attenuation Corrected": "FixedOffsetCorrected_AttenuationCorrected",
+        "Fixed Offset + Attenuation + Denoised": "FixedOffsetCorrected_AttenuationCorrected_Denoised",
+        "Black Ref Subtracted": "BROffsetCorrected",
+        "Black Ref Subtracted Denoised": "BROffsetCorrected_Denoised",
+        "Black Ref + Attenuation Corrected": "BROffsetCorrected_AttenuationCorrected",
+        "Black Ref + Attenuation + Denoised": "BROffsetCorrected_AttenuationCorrected_Denoised",
+    }
+
+    nuclei_folder_name = folder_map.get(nuclei_input_source, "Raw_Denoised")
+    cell_folder_name = folder_map.get(cell_input_source, "FixedOffsetCorrected")
+
+    # For backwards compatibility, use nuclei source as primary input_source
+    folder_name = nuclei_folder_name
+
+    # Debug: show what we're looking for
+    st.caption(f"Nuclei input: '{nuclei_input_source}' -> folder: '{nuclei_folder_name}' (crop: {use_cropped})")
+    if run_cyto:
+        st.caption(f"Cell input: '{cell_input_source}' -> folder: '{cell_folder_name}' (crop: {use_cropped})")
+
+    def find_image_files(directory: Path, recursive: bool = False) -> list:
+        """Find image files with various extensions."""
+        if not directory.exists():
+            return []
+        files = []
+        # Try multiple patterns for robustness
+        for pattern in ["*.tif", "*.tiff", "*.TIF", "*.TIFF"]:
+            if recursive:
+                files.extend(directory.glob(f"**/{pattern}"))
+            else:
+                files.extend(directory.glob(pattern))
+        return list(set(files))  # Remove duplicates
+
+    def find_scene_folders(directory: Path) -> list:
+        """Find scene subfolders that contain TIFF files."""
+        if not directory.exists():
+            return []
+        scene_folders = []
+        for subdir in directory.iterdir():
+            if subdir.is_dir():
+                # Check if this subfolder contains TIFF files
+                if find_image_files(subdir):
+                    scene_folders.append(subdir)
+        return scene_folders
+
+    # Try crop folder first if cropping was enabled
+    input_path = None
+    scene_folders = []
+    tried_paths = []
+
+    def check_folder_for_images(folder_path: Path) -> tuple:
+        """Check folder for images - either direct or in scene subfolders.
+        Returns (input_path, scene_folders, num_files)"""
+        if not folder_path.exists():
+            return None, [], 0
+
+        # First check for direct TIFF files
+        files = find_image_files(folder_path)
+        if files:
+            return folder_path, [], len(files)
+
+        # Check for scene subfolders containing TIFFs
+        scenes = find_scene_folders(folder_path)
+        if scenes:
+            # Count total files across all scenes
+            total_files = sum(len(find_image_files(s)) for s in scenes)
+            return folder_path, scenes, total_files
+
+        return None, [], 0
+
+    def resolve_input_folder(folder_name: str, use_crop: bool) -> tuple:
+        """Resolve folder name to input path with scene folders.
+        Returns (input_path, scene_folders, actual_folder_name, tried_paths)"""
+        resolved_path = None
+        resolved_scenes = []
+        tried = []
+
+        if use_crop:
+            crop_folder = folder_name + "_Crop"
+            crop_path = preprocessed_dir / crop_folder
+            tried.append(str(crop_path))
+            resolved_path, resolved_scenes, num_files = check_folder_for_images(crop_path)
+            if resolved_path:
+                return resolved_path, resolved_scenes, crop_folder, tried
+
+        # Fall back to non-cropped
+        base_path = preprocessed_dir / folder_name
+        tried.append(str(base_path))
+        resolved_path, resolved_scenes, num_files = check_folder_for_images(base_path)
+
+        if resolved_path is None and preprocessed_dir.exists():
+            # Try glob pattern as last resort
+            for pattern in [f"{folder_name}_Crop", folder_name, f"*{folder_name}*"]:
+                matches = list(preprocessed_dir.glob(pattern))
+                for match in matches:
+                    if match.is_dir():
+                        resolved_path, resolved_scenes, num_files = check_folder_for_images(match)
+                        if resolved_path:
+                            tried.append(str(match))
+                            return resolved_path, resolved_scenes, match.name, tried
+
+        return resolved_path, resolved_scenes, folder_name, tried
+
+    # Resolve nuclei input folder
+    input_path, scene_folders, actual_nuclei_folder, tried_paths = resolve_input_folder(nuclei_folder_name, use_cropped)
+    if input_path:
+        num_files = (
+            sum(len(find_image_files(s)) for s in scene_folders) if scene_folders else len(find_image_files(input_path))
+        )
+        if scene_folders:
+            st.info(f"Nuclei input: {actual_nuclei_folder} ({len(scene_folders)} scenes, {num_files} files)")
+        else:
+            st.info(f"Nuclei input: {actual_nuclei_folder} ({num_files} files)")
+
+    # Resolve cell input folder (separate from nuclei) if running cell segmentation
+    cell_input_path = None
+    cell_scene_folders = []
+    if run_cyto:
+        cell_input_path, cell_scene_folders, actual_cell_folder, cell_tried_paths = resolve_input_folder(
+            cell_folder_name, use_cropped
+        )
+        if cell_input_path:
+            num_cell_files = (
+                sum(len(find_image_files(s)) for s in cell_scene_folders)
+                if cell_scene_folders
+                else len(find_image_files(cell_input_path))
+            )
+            if cell_scene_folders:
+                st.info(f"Cell input: {actual_cell_folder} ({len(cell_scene_folders)} scenes, {num_cell_files} files)")
+            else:
+                st.info(f"Cell input: {actual_cell_folder} ({num_cell_files} files)")
+        else:
+            st.warning(f"Cell input folder not found: {cell_folder_name}")
+            st.caption(f"Tried paths: {cell_tried_paths}")
+
+    # Detect Label-Free per compartment (nuclei and/or cell can independently use LF)
+    _using_lf_nuclei = _is_label_free_source(nuclei_input_source)
+    _using_lf_cell = _is_label_free_source(cell_input_source)
+    _using_label_free = _using_lf_nuclei or _using_lf_cell
+
+    # Auto-populate LF channel indices whenever either is missing
+    # Indices are deterministic: nuclei = channel_count, cell = channel_count + 1
+    if _using_label_free:
+        _lf_n_check = get_param(params, "lf_nuclei_channel_index", None)
+        _lf_c_check = get_param(params, "lf_cell_channel_index", None)
+        if not _lf_n_check or not _lf_c_check:
+            _n_real = int(get_param(params, "channel_count", 1))
+            if not _lf_n_check:
+                set_param("lf_nuclei_channel_index", str(_n_real), save=True)
+            if not _lf_c_check:
+                set_param("lf_cell_channel_index", str(_n_real + 1), save=True)
+            # Reload params after auto-populating
+            params = get_params()
+
+    # Label-free-only mode: compute per-compartment, only skip missing-input
+    # error when ALL enabled compartments are using Label-Free (no FL input needed).
+    _has_lf_only_nuclei = _using_lf_nuclei and input_path is None and run_nuclei
+    _has_lf_only_cell = _using_lf_cell and cell_input_path is None and run_cyto
+    # True only when every enabled compartment is LF-only (no FL inputs required)
+    _all_enabled_are_lf = (not run_nuclei or _has_lf_only_nuclei) and (not run_cyto or _has_lf_only_cell)
+    _has_lf_only = _using_label_free and _all_enabled_are_lf
+
+    if input_path is None and not _has_lf_only:
+        import logging as _early_log
+
+        _early_log.getLogger(__name__).error(
+            f"No input images found for segmentation. "
+            f"folder={folder_name}, tried={tried_paths}, preprocessed_dir={preprocessed_dir}"
+        )
+        st.error("No input images found for segmentation")
+        st.warning(f"Looking for folder: {folder_name} (or {folder_name}_Crop)")
+        st.info(f"Searched in: {preprocessed_dir}")
+        st.info(f"Tried paths: {tried_paths}")
+        if preprocessed_dir.exists():
+            available = [d.name for d in preprocessed_dir.iterdir() if d.is_dir()]
+            if available:
+                st.info(f"Available folders: {', '.join(available)}")
+
+                # Suggest matching input source based on available folders
+                reverse_map = {v: k for k, v in folder_map.items()}
+                suggestions = []
+                for folder in available:
+                    # Check for exact match or _Crop suffix match
+                    base_folder = folder.replace("_Crop", "")
+                    if base_folder in reverse_map:
+                        suggestions.append(reverse_map[base_folder])
+                if suggestions:
+                    st.warning(f"Try selecting one of these input sources: {', '.join(set(suggestions))}")
+
+                # Show what files are in each folder to help debug
+                for folder in available:
+                    folder_path = preprocessed_dir / folder
+                    all_files = list(folder_path.iterdir())[:5]  # First 5 files
+                    file_names = [f.name for f in all_files]
+                    st.caption(f"  {folder}: {file_names}...")
+            else:
+                st.warning("No preprocessed folders found. Run preprocessing first.")
+        else:
+            st.warning(f"Preprocessed directory does not exist: {preprocessed_dir}")
+        return
+
+    # Verify images exist - either direct or in scene subfolders
+    if input_path is not None:
+        if scene_folders:
+            # Process each scene folder
+            total_files = sum(len(find_image_files(s)) for s in scene_folders)
+            st.success(f"Found {len(scene_folders)} scene(s) with {total_files} total image(s) in: {input_path.name}")
+            for sf in scene_folders:
+                st.caption(f"  Scene: {sf.name} ({len(find_image_files(sf))} files)")
+        else:
+            image_files = find_image_files(input_path)
+            if not image_files:
+                st.error(f"No TIFF images found in: {input_path}")
+                st.info("Expected .tif or .tiff files from preprocessing step")
+                # Show what's actually in the folder
+                all_files = list(input_path.iterdir())[:10]
+                st.caption(f"Folder contains: {[f.name for f in all_files]}")
+                if not _has_lf_only:
+                    return
+            else:
+                st.success(f"Found {len(image_files)} image(s) in: {input_path.name}")
+    elif _has_lf_only:
+        # Retry resolving LabelFree/ explicitly so the scene loop has real paths.
+        # (Covers edge cases where nuclei_folder_name was something other than
+        # "LabelFree" but every enabled compartment still resolves to LF.)
+        lf_path, lf_scene_folders, _actual_lf, lf_tried = resolve_input_folder("LabelFree", use_cropped)
+        if lf_path is None:
+            st.error(
+                "Label-free only mode selected but no LabelFree/ folder was produced "
+                "by preprocessing. Re-run preprocessing with label_free_enabled=True "
+                "and verify label-free dependencies are installed "
+                '(`uv pip install ".[label-free]"`).'
+            )
+            st.caption(f"Tried paths: {lf_tried}")
+            return
+        input_path = lf_path
+        scene_folders = lf_scene_folders
+        _lf_scene_count = len(lf_scene_folders) if lf_scene_folders else 1
+        st.info(
+            f"Label-free only mode — processing synthetic channels from {lf_path.name}/ ({_lf_scene_count} path(s))"
+        )
+
+    # Determine channel indices — per-compartment LF swapping
+    lf_nuclei_idx = get_param(params, "lf_nuclei_channel_index", None)
+    lf_cell_idx = get_param(params, "lf_cell_channel_index", None)
+    run_cyto = get_param(params, "seg_run_cyto", False)
+
+    # Resolve nuclei channel: use LF virtual index when nuclei source is Label-Free
+    if _using_lf_nuclei and lf_nuclei_idx is not None:
+        nuclei_idx_raw = lf_nuclei_idx
+        has_fluorescent = True
+    else:
+        nuclei_idx_raw = get_param(params, "nuclei_channel_index", None)
+        has_fluorescent = nuclei_idx_raw is not None and nuclei_idx_raw != ""
+
+    # Resolve cell channel: use LF virtual index when cell source is Label-Free
+    if _using_lf_cell and lf_cell_idx is not None:
+        run_cyto = True
+        has_fluorescent = True  # At least one compartment has a valid channel
+
+    if not has_fluorescent:
+        st.error("No channels configured for segmentation. Run Load Data or enable label-free.")
+        return
+
+    nuclei_idx = int(nuclei_idx_raw) if nuclei_idx_raw is not None and nuclei_idx_raw != "" else 0
+    channel = get_param(params, f"ch{nuclei_idx}_name", f"C{nuclei_idx}")
+
+    # Get cyto channel index if running cyto segmentation
+    cyto_idx = None
+    if run_cyto:
+        if _using_lf_cell and lf_cell_idx is not None:
+            cyto_idx = int(lf_cell_idx)
+        else:
+            cyto_idx_raw = get_param(params, "cyto_channel_index", None)
+            if cyto_idx_raw is None or cyto_idx_raw == "":
+                st.error("Cytoplasm channel index not set. Please run Load Data step first to configure channels.")
+                return
+            cyto_idx = int(cyto_idx_raw)
+
+    # Get compartment-specific segmentation methods
+    _allowed_seg_methods = {"2d_stitched", "3d_flows"}
+    nuclei_method = str(get_param(params, "seg_nuclei_method", "3d_flows"))
+    if nuclei_method not in _allowed_seg_methods:
+        nuclei_method = "3d_flows"
+    cell_method = str(get_param(params, "seg_cell_method", "3d_flows"))
+    if cell_method not in _allowed_seg_methods:
+        cell_method = "3d_flows"
+
+    # Use nuclei method for folder naming (primary method)
+    seg_method = nuclei_method
+
+    # Determine the actual preprocessing folder we're using (with or without _Crop)
+    actual_preproc_folder = folder_name
+    if use_cropped and input_path:
+        # Check if we're actually using the crop folder
+        if "_Crop" in str(input_path):
+            actual_preproc_folder = folder_name + "_Crop"
+
+    # Build segmentation output folder name based on processing chain
+    # Output to: project/segmented/{preproc}_{method}/{scene}/
+    seg_output_folder = get_seg_folder_name(actual_preproc_folder, seg_method)
+    seg_output_dir = project_root / "segmented" / seg_output_folder
+    structure_output_root = project_root / "segmented" / "structure"
+
+    st.caption(f"Output folder: `segmented/{seg_output_folder}`")
+
+    # Check skip existing — per-scene skip is handled later in the scene discovery loop.
+    # Only show an info message here; individual scenes are skipped in the discovery loop.
+    skip_existing = get_param(params, "seg_skip_if_exists", False)
+    if skip_existing and seg_output_dir.exists() and any(seg_output_dir.rglob("*.tif*")):
+        st.info("Skip-if-exists enabled — scenes with existing output will be skipped individually.")
+
+    # Parse timepoint range — prefer per-file tp_start/tp_end from dataset CSV,
+    # fall back to global tp_range param
+    from bfs2.preprocessing.denoise import parse_timepoint_range
+    from bfs2.segmentation.orchestrator import extract_timepoint_from_filename
+
+    tp_start, tp_end = None, None
+    _tp_source = "none"
+    dataset_df = get_state("dataset_paths")
+    if dataset_df is not None and "tp_start" in dataset_df.columns:
+        # Use first row's tp_start/tp_end (per-file range from Load Data)
+        _first_row = dataset_df.iloc[0] if len(dataset_df) > 0 else None
+        if _first_row is not None:
+            _tp_s = _first_row.get("tp_start")
+            _tp_e = _first_row.get("tp_end")
+            if pd.notna(_tp_s) and str(_tp_s).strip():
+                tp_start = int(float(_tp_s))
+                tp_end = int(float(_tp_e)) if pd.notna(_tp_e) and str(_tp_e).strip() else tp_start
+                _tp_source = "dataset_csv"
+    if tp_start is None:
+        # Fall back to global tp_range param
+        tp_range_str = get_param(params, "tp_range", "")
+        tp_range = parse_timepoint_range(tp_range_str)
+        if tp_range:
+            tp_start, tp_end = tp_range
+            _tp_source = "params"
+
+    if tp_start is not None:
+        st.info(f"Timepoint range: {tp_start} to {tp_end} (from {_tp_source})")
+
+    # Channel pattern for filtering files
+    nuclei_channel_pattern = f"_C{nuclei_idx}_"
+    cyto_channel_pattern = f"_C{cyto_idx}_" if cyto_idx is not None else None
+
+    # Determine paths to process - either scene folders or the main input path
+    if scene_folders:
+        paths_to_process = scene_folders
+    elif input_path is not None:
+        paths_to_process = [input_path]
+    else:
+        # Should be unreachable: the earlier `input_path is None and not _has_lf_only`
+        # and `_has_lf_only` branches both return before getting here. Surface loudly
+        # instead of silently producing an empty work list.
+        st.error(
+            "No input paths resolved for segmentation. Run preprocessing first, or "
+            "verify that preprocessed/ contains the expected folder for the selected "
+            "input source."
+        )
+        return
+
+    # Filter scene folders based on dataset_paths selection (if available).
+    # Match by scene-folder name ({file_stem}_S{scene_index}) so single-scene
+    # files (varied path, same scene_index) and multi-scene files (same path,
+    # varied scene_index) both work.
+    if scene_folders:
+        selected_keys = get_selected_scene_keys(get_state("dataset_paths"))
+        if selected_keys is not None:
+            filtered_scenes = [sf for sf in scene_folders if sf.name in selected_keys]
+            if not filtered_scenes:
+                st.error(
+                    f"None of the {len(scene_folders)} scene folder(s) match a selected row "
+                    f"in the file list. Mark at least one row as selected to proceed."
+                )
+                return
+            if len(filtered_scenes) < len(scene_folders):
+                st.info(f"Filtering to {len(filtered_scenes)} selected scene(s) out of {len(scene_folders)} total")
+            paths_to_process = filtered_scenes
+
+    total_objects = 0
+    failed_scenes = []
+    processed_files = 0
+
+    # --- Pre-load GPU scheduler and model cache ONCE for all scenes ---
+    batch_workers = int(get_param(params, "seg_batch_workers", 1))
+
+    from bfs2.utils.gpu_scheduler import (
+        GPUDeviceScheduler,
+        autotune_gpu_slots_per_device,
+        resolve_gpu_devices,
+    )
+
+    use_gpu = bool(get_param(params, "seg_use_gpu", True))
+    gpu_devices_resolved = resolve_gpu_devices(
+        get_param(params, "seg_gpu_devices", get_param(params, "seg_gpu_device", "auto")),
+        fallback=0,
+        use_gpu=use_gpu,
+    )
+
+    # Auto-scale workers to GPU count when left at default (1)
+    if batch_workers == 1 and use_gpu and len(gpu_devices_resolved) > 1:
+        batch_workers = len(gpu_devices_resolved)
+        import logging as _logging
+
+        _logging.getLogger(__name__).info(
+            f"Auto-scaled batch_workers to {batch_workers} (matching {len(gpu_devices_resolved)} GPUs)"
+        )
+    requested_slots = int(get_param(params, "seg_gpu_slots_per_device", 1))
+    auto_tune = bool(get_param(params, "seg_gpu_auto_tune", True))
+
+    slots_per_device = requested_slots
+    if use_gpu and auto_tune and gpu_devices_resolved:
+        tuned = [
+            autotune_gpu_slots_per_device(
+                requested_slots=requested_slots,
+                n_workers=batch_workers,
+                device=dev,
+            )
+            for dev in gpu_devices_resolved
+        ]
+        if tuned:
+            slots_per_device = max(1, min(tuned))
+
+    from bfs2.utils.stop_flag import is_stop_requested
+
+    shared_scheduler = GPUDeviceScheduler(
+        devices=gpu_devices_resolved,
+        slots_per_device=slots_per_device,
+        use_gpu=use_gpu,
+        label="ui_segmentation",
+        stop_check=lambda: is_stop_requested(project_root),
+    )
+
+    # Read structure segmentation settings
+    seg_structure_enable = get_param(params, "seg_structure_enable", False)
+    seg_nellie_label_level = get_param(params, "seg_nellie_label_level", "organelle")
+    nellie_runtime = _resolve_nellie_runtime_params(params)
+    try:
+        seg_structure_channel_idx = int(get_param(params, "seg_structure_channel_index", 0))
+    except (TypeError, ValueError):
+        seg_structure_channel_idx = 0
+    seg_structure_channel_pattern = f"_C{seg_structure_channel_idx}_"
+    if str(seg_structure_enable).lower() == "true":
+        structure_output_root.mkdir(parents=True, exist_ok=True)
+
+    # Resolve structure input folder if enabled
+    structure_input_path = None
+    structure_scene_folders = []
+    if seg_structure_enable:
+        structure_source = get_param(params, "seg_structure_input_source", "Raw (no preprocessing)")
+        structure_folder_name = folder_map.get(structure_source, "Raw")
+        structure_input_path, structure_scene_folders, _, _ = resolve_input_folder(structure_folder_name, use_cropped)
+        if structure_input_path:
+            st.caption(f"Structure input: {structure_folder_name}")
+        else:
+            st.warning(f"Structure input folder not found: {structure_folder_name}")
+
+    # Pre-load Cellpose models so they're reused across all scenes
+    from bfs2.segmentation.orchestrator import preload_segmentation_models
+
+    model_cache = None
+    try:
+        nuclei_pool, cyto_pool = preload_segmentation_models(
+            params=params,
+            devices=gpu_devices_resolved,
+            use_gpu=use_gpu,
+            slots_per_device=slots_per_device,
+        )
+        model_cache = (nuclei_pool, cyto_pool)
+        import logging as _logging
+
+        _log = _logging.getLogger(__name__)
+        _log.info(
+            f"Model cache ready: nuclei_pool keys={list(nuclei_pool.keys())}, cyto_pool keys={list(cyto_pool.keys())}"
+        )
+    except Exception as pool_err:
+        import logging
+
+        logging.getLogger(__name__).warning(f"Model pool pre-load failed, will load per-call: {pool_err}")
+        import traceback
+
+        logging.getLogger(__name__).warning(traceback.format_exc())
+
+    progress_bar = st.progress(0, text="Starting segmentation...")
+
+    # Compute preprocessing parameter prefixes once (constant across scenes)
+    nuc_method_suffix = "stitch" if nuclei_method == "2d_stitched" else "flow"
+    nuc_preproc_prefix = f"seg_{nuc_method_suffix}_"
+    cell_method_suffix = "stitch" if cell_method == "2d_stitched" else "flow"
+    cell_preproc_prefix = f"seg_cell_{cell_method_suffix}_"
+
+    def _process_single_file(
+        file_idx: int,
+        nuclei_input_file: Path,
+        cyto_input_file: Path | None,
+        structure_input_file: Path | None,
+        proc_path: Path,
+        scene_output_dir: Path,
+        *,
+        override_run_nuclei: bool | None = None,
+        override_run_cyto: bool | None = None,
+    ):
+        """Process a single timepoint file. Returns (file_idx, filename, success, num_objects, error_message)."""
+        try:
+            _run_nuc = (
+                override_run_nuclei if override_run_nuclei is not None else get_param(params, "seg_run_nuclei", True)
+            )
+            _run_cyt = override_run_cyto if override_run_cyto is not None else run_cyto
+            request = SegmentationRequest(
+                input_path=proc_path,
+                channel=channel,
+                output_dir=scene_output_dir,
+                # Structure segmentation (Nellie)
+                seg_structure_enable=seg_structure_enable and structure_input_file is not None,
+                nellie_label_level=seg_nellie_label_level,
+                nellie_device=nellie_runtime["device"],
+                nellie_low_memory=nellie_runtime["low_memory"],
+                nellie_max_chunk_voxels=nellie_runtime["max_chunk_voxels"],
+                nellie_filter_remove_edges=nellie_runtime["filter_remove_edges"],
+                nellie_filter_min_radius_um=nellie_runtime["filter_min_radius_um"],
+                nellie_filter_max_radius_um=nellie_runtime["filter_max_radius_um"],
+                nellie_filter_alpha_sq=nellie_runtime["filter_alpha_sq"],
+                nellie_filter_beta_sq=nellie_runtime["filter_beta_sq"],
+                nellie_filter_frob_thresh=nellie_runtime["filter_frob_thresh"],
+                nellie_filter_frob_thresh_division=nellie_runtime["filter_frob_thresh_division"],
+                nellie_filter_max_threshold_samples=nellie_runtime["filter_max_threshold_samples"],
+                nellie_label_threshold=nellie_runtime["label_threshold"],
+                nellie_label_otsu_thresh_intensity=nellie_runtime["label_otsu_thresh_intensity"],
+                nellie_label_chunk_z=nellie_runtime["label_chunk_z"],
+                nellie_label_flush_interval=nellie_runtime["label_flush_interval"],
+                nellie_label_min_radius_um=nellie_runtime["label_min_radius_um"],
+                nellie_label_threshold_sampling_pixels=nellie_runtime["label_threshold_sampling_pixels"],
+                nellie_label_histogram_nbins=nellie_runtime["label_histogram_nbins"],
+                nellie_network_min_radius_um=nellie_runtime["network_min_radius_um"],
+                nellie_network_max_radius_um=nellie_runtime["network_max_radius_um"],
+                # Pass explicit file paths to bypass auto-selection
+                nuclei_input_override=nuclei_input_file,
+                cyto_input_override=cyto_input_file,
+                structure_input_override=structure_input_file,
+                # Segmentation targets
+                run_nuclei=_run_nuc,
+                run_cyto=_run_cyt,
+                model_nuc=get_param(params, "seg_model_nuc", ""),
+                model_cyto=get_param(params, "seg_model_cyto", ""),
+                # Nuclei Cellpose parameters
+                nuclei_method=nuclei_method,
+                nuclei_flow_threshold=get_param(params, "seg_nuclei_flow_threshold", 0.0),
+                nuclei_cellprob_threshold=get_param(params, "seg_nuclei_cellprob_threshold", 0.0),
+                nuclei_flow3d_smooth_z=get_param(params, "seg_nuclei_flow3d_smooth_z", 3.0),
+                nuclei_flow3d_smooth_xy=get_param(params, "seg_nuclei_flow3d_smooth_xy", 0.0),
+                nuclei_min_size=get_param(params, "seg_nuclei_min_size", 1000),
+                nuclei_stitch_threshold=get_param(params, "seg_nuclei_stitch_threshold", 0.5),
+                # Cell Cellpose parameters
+                cell_method=cell_method,
+                cell_flow_threshold=get_param(params, "seg_cell_flow_threshold", 0.0),
+                cell_cellprob_threshold=get_param(params, "seg_cell_cellprob_threshold", 0.0),
+                cell_flow3d_smooth_z=get_param(params, "seg_cell_flow3d_smooth_z", 3.0),
+                cell_flow3d_smooth_xy=get_param(params, "seg_cell_flow3d_smooth_xy", 0.0),
+                cell_min_size=get_param(params, "seg_cell_min_size", 2000),
+                cell_stitch_threshold=get_param(params, "seg_cell_stitch_threshold", 0.5),
+                # Shared parameters - check for anisotropy override
+                anisotropy=float(get_param(params, "seg_anisotropy_override_value", 1.0))
+                if get_param(params, "seg_anisotropy_override", "false").lower() == "true"
+                else float(get_param(params, "anisotropy_ratio", 3.077)),
+                # Processing options
+                use_gpu=get_param(params, "seg_use_gpu", True),
+                gpu_device=_primary_gpu(get_param(params, "seg_gpu_devices", get_param(params, "seg_gpu_device", 0))),
+                gpu_devices=_parse_gpu_ids(
+                    get_param(params, "seg_gpu_devices", get_param(params, "seg_gpu_device", "auto"))
+                ),
+                gpu_slots_per_device=int(get_param(params, "seg_gpu_slots_per_device", 1)),
+                gpu_auto_tune=get_param(params, "seg_gpu_auto_tune", True),
+                batch_size=get_param(params, "seg_batch_size", 32),
+                downsample=get_param(params, "seg_downsample", 2),
+                # ROI Detection
+                roi_enable=get_param(params, "seg_roi_enable", True),
+                roi_timeout=get_param(params, "seg_roi_timeout", 15),
+                roi_threshold_method=get_param(params, "seg_roi_threshold_method", "robust"),
+                roi_padding=get_param(params, "seg_roi_padding", "1,10,10"),
+                # Multi-ROI
+                multi_roi=get_param(params, "seg_multi_roi_enable", True),
+                max_rois=get_param(params, "seg_multi_roi_max_components", 6),
+                # Object filtering
+                obj_filtering=get_param(params, "seg_obj_filtering", False),
+                min_z_slices=get_param(params, "seg_min_z_slices", 4),
+                min_object_volume=get_param(params, "seg_min_object_volume", 5000),
+                # Merge detection
+                do_merge_detection=get_param(params, "seg_enable_merged", False),
+                merged_volume_threshold=get_param(params, "seg_merged_volume_threshold", 2.0),
+                merged_z_peak_threshold=get_param(params, "seg_merged_z_peak_threshold", 2),
+                merged_score_threshold=get_param(params, "seg_merged_score_threshold", 0.4),
+                merged_smoothing_sigma=get_param(params, "seg_merged_smoothing_sigma", 1.0),
+                merged_peak_height_ratio=get_param(params, "seg_merged_peak_height_ratio", 0.15),
+                merged_peak_prominence_ratio=get_param(params, "seg_merged_peak_prominence_ratio", 0.1),
+                merged_peak_distance=get_param(params, "seg_merged_peak_distance", 4),
+                merged_padding=get_param(params, "seg_merged_padding", "1,1,1"),
+                merged_min_overlap_ratio=get_param(params, "seg_merged_min_overlap_ratio", 0.5),
+                save_merged_analysis=get_param(params, "seg_save_merged_analysis", True),
+                save_merged_crops=get_param(params, "seg_save_merged_crops", True),
+                reseg_batch_size=get_param(params, "seg_reseg_batch_size", 16),
+                # Mask harmonization
+                relabel_mode=get_param(params, "seg_relabel_mode", "cell_by_nuclei"),
+                boundary_mode=get_param(params, "seg_boundary_mode", "none"),
+                keep_unmatched=get_param(params, "seg_keep_unmatched", False),
+                ensure_sequential=get_param(params, "seg_ensure_sequential", True),
+                # Nuclei preprocessing (based on selected method)
+                nuclei_percentile_low=get_param(params, f"{nuc_preproc_prefix}percentile_low", 1.0),
+                nuclei_percentile_high=get_param(params, f"{nuc_preproc_prefix}percentile_high", 90.0),
+                nuclei_norm3d=get_param(params, f"{nuc_preproc_prefix}norm3d", True),
+                nuclei_invert=get_param(params, f"{nuc_preproc_prefix}invert", False),
+                # Cell preprocessing (based on selected method)
+                cell_percentile_low=get_param(params, f"{cell_preproc_prefix}percentile_low", 1.0),
+                cell_percentile_high=get_param(params, f"{cell_preproc_prefix}percentile_high", 90.0),
+                cell_norm3d=get_param(params, f"{cell_preproc_prefix}norm3d", True),
+                cell_invert=get_param(params, f"{cell_preproc_prefix}invert", False),
+                # Debug
+                debug_mode=get_param(params, "seg_debug_mode", False),
+                verbose_logging=get_param(params, "seg_verbose_logging", True),
+                save_preprocess_crops=get_param(params, "seg_save_preprocess_crops", False),
+                save_preprocess_seg_crops=get_param(params, "seg_save_preprocess_seg_crops", False),
+                save_roi_visualization=get_param(params, "seg_save_roi_visualization", False),
+                save_roi_binary_mask=get_param(params, "seg_save_roi_binary_mask", False),
+                # Load from saved masks (skip Cellpose)
+                load_from_seg_crops=get_param(params, "seg_load_from_seg_crops", False),
+                # Fragment fixing
+                fix_fragments_before=get_param(params, "seg_fix_fragments_before", False),
+                fix_fragments_after=get_param(params, "seg_fix_fragments_after", False),
+                fragment_max_pct=get_param(params, "seg_fragment_max_pct", 10.0) / 100.0,
+                # Model compilation / TRT
+                use_tensorrt=get_param(params, "seg_use_tensorrt", False),
+                compile_model=get_param(params, "seg_compile_model", False),
+                generate_performance_report=get_param(params, "seg_generate_performance_report", False),
+                extra_params=params,
+            )
+
+            result = run_segmentation(request, gpu_scheduler=shared_scheduler, model_cache=model_cache)
+
+            if result.success:
+                return (file_idx, nuclei_input_file.name, True, result.num_objects, None)
+            else:
+                return (file_idx, nuclei_input_file.name, False, 0, result.error_message)
+
+        except Exception as e:
+            return (file_idx, nuclei_input_file.name, False, 0, str(e))
+
+    # --- Phase 1: Discover all work items across all scenes (fast, sequential) ---
+    all_work_items = []  # (scene_name, file_idx, nuclei_file, cyto_file, structure_file, proc_path, scene_output_dir)
+
+    import logging as _disc_logging
+
+    _disc_log = _disc_logging.getLogger(__name__)
+    _disc_log.info(
+        f"Work item discovery: {len(paths_to_process)} path(s) to process, "
+        f"skip_existing={skip_existing}, nuclei_channel_pattern='{nuclei_channel_pattern}'"
+    )
+
+    for proc_path in paths_to_process:
+        scene_name = proc_path.name if scene_folders else "main"
+
+        # Find the actual TIFF file(s) in this folder
+        tiff_files = find_image_files(proc_path)
+        if not tiff_files:
+            failed_scenes.append((scene_name, "No TIFF files found in folder"))
+            st.warning(f"  {scene_name}: No TIFF files found")
+            continue
+
+        # Filter files by nuclei channel index pattern
+        nuclei_files = [f for f in tiff_files if nuclei_channel_pattern in f.name]
+        if not nuclei_files:
+            # Fallback: try case-insensitive match
+            nuclei_files = [f for f in tiff_files if nuclei_channel_pattern.lower() in f.name.lower()]
+        if not nuclei_files:
+            st.warning(f"  {scene_name}: No files matching channel pattern '{nuclei_channel_pattern}', using all files")
+            nuclei_files = tiff_files
+
+        # Filter cyto channel files if running cyto segmentation
+        # Look in CELL INPUT FOLDER (separate from nuclei folder for brightfield)
+        cyto_files = []
+        if cyto_channel_pattern and run_cyto and cell_input_path:
+            # Find matching scene folder in cell input path
+            if cell_scene_folders:
+                # Find scene with same name in cell input
+                cell_scene_path = None
+                for csf in cell_scene_folders:
+                    if csf.name == scene_name:
+                        cell_scene_path = csf
+                        break
+                if cell_scene_path is None:
+                    st.warning(f"  {scene_name}: No matching scene in cell input folder")
+                else:
+                    cell_tiff_files = find_image_files(cell_scene_path)
+                    cyto_files = [f for f in cell_tiff_files if cyto_channel_pattern in f.name]
+                    if not cyto_files:
+                        cyto_files = [f for f in cell_tiff_files if cyto_channel_pattern.lower() in f.name.lower()]
+            else:
+                # No scenes - look directly in cell input folder
+                cell_tiff_files = find_image_files(cell_input_path)
+                cyto_files = [f for f in cell_tiff_files if cyto_channel_pattern in f.name]
+                if not cyto_files:
+                    cyto_files = [f for f in cell_tiff_files if cyto_channel_pattern.lower() in f.name.lower()]
+
+            if not cyto_files:
+                st.warning(
+                    f"  {scene_name}: No files matching cyto channel pattern '{cyto_channel_pattern}' in cell input folder"
+                )
+
+        # Resolve structure input files if enabled
+        structure_files = []
+        if seg_structure_enable and structure_input_path:
+            if structure_scene_folders:
+                struct_scene_path = None
+                for ssf in structure_scene_folders:
+                    if ssf.name == scene_name:
+                        struct_scene_path = ssf
+                        break
+                if struct_scene_path:
+                    structure_files = find_image_files(struct_scene_path)
+            else:
+                structure_files = find_image_files(structure_input_path)
+            if structure_files:
+                structure_files = [f for f in structure_files if seg_structure_channel_pattern in f.name] or [
+                    f for f in structure_files if seg_structure_channel_pattern.lower() in f.name.lower()
+                ]
+                if not structure_files:
+                    st.warning(
+                        f"  {scene_name}: No files matching structure channel pattern "
+                        f"'{seg_structure_channel_pattern}' in structure input folder"
+                    )
+
+        channel_files = nuclei_files  # For backwards compatibility with rest of code
+
+        # Filter by timepoint range if specified
+        if tp_start is not None or tp_end is not None:
+            filtered_files = []
+            for f in channel_files:
+                tp = extract_timepoint_from_filename(f.name)
+                if tp is None:
+                    # Include files without timepoint pattern
+                    filtered_files.append(f)
+                    continue
+                if tp_start is not None and tp < tp_start:
+                    continue
+                if tp_end is not None and tp > tp_end:
+                    continue
+                filtered_files.append(f)
+            channel_files = filtered_files
+
+        if not channel_files:
+            failed_scenes.append((scene_name, "No files after timepoint filtering"))
+            st.warning(f"  {scene_name}: No files match timepoint range {tp_start}-{tp_end}")
+            continue
+
+        # Sort files for consistent ordering
+        channel_files = sorted(channel_files)
+        st.caption(f"  {scene_name}: Processing {len(channel_files)} file(s)")
+
+        # Determine scene-specific output directory (matches preprocessed structure)
+        if scene_folders:
+            scene_output_dir = seg_output_dir / scene_name
+        else:
+            scene_output_dir = seg_output_dir
+
+        # Collect existing mask output files for per-file skip.
+        # Segmentation outputs are named {input_stem}_cp_masks.tif, so check
+        # for that specific pattern rather than matching raw stems.
+        existing_mask_stems: set[str] = set()
+        if skip_existing and scene_output_dir.exists():
+            existing_mask_stems = {f.stem.removesuffix("_cp_masks") for f in scene_output_dir.glob("*_cp_masks.tif*")}
+
+        scene_output_dir.mkdir(parents=True, exist_ok=True)
+
+        # Build file pairs and add to flattened work item list
+        _skipped_count = 0
+        for file_idx, nuclei_input_file in enumerate(channel_files):
+            cyto_input_file = None
+            if run_cyto and cyto_files:
+                nuclei_tp = extract_timepoint_from_filename(nuclei_input_file.name)
+                if nuclei_tp is not None:
+                    for cf in cyto_files:
+                        cyto_tp = extract_timepoint_from_filename(cf.name)
+                        if cyto_tp == nuclei_tp:
+                            cyto_input_file = cf
+                            break
+                elif len(cyto_files) == len(channel_files):
+                    cyto_input_file = cyto_files[file_idx]
+                elif len(cyto_files) > 0:
+                    cyto_input_file = cyto_files[0]
+
+            # Match structure input file by timepoint (same logic as cyto)
+            structure_input_file = None
+            if structure_files:
+                nuclei_tp = extract_timepoint_from_filename(nuclei_input_file.name)
+                if nuclei_tp is not None:
+                    for sf in structure_files:
+                        if extract_timepoint_from_filename(sf.name) == nuclei_tp:
+                            structure_input_file = sf
+                            break
+                elif len(structure_files) == len(channel_files):
+                    structure_input_file = structure_files[file_idx]
+                elif len(structure_files) > 0:
+                    structure_input_file = structure_files[0]
+
+            # Per-file skip: check if mask output for this file already exists
+            if existing_mask_stems and nuclei_input_file.stem in existing_mask_stems:
+                _skipped_count += 1
+                continue
+
+            all_work_items.append(
+                (
+                    scene_name,
+                    file_idx,
+                    nuclei_input_file,
+                    cyto_input_file,
+                    structure_input_file,
+                    proc_path,
+                    scene_output_dir,
+                )
+            )
+
+        if _skipped_count > 0:
+            _disc_log.info(f"Scene '{scene_name}': skipped {_skipped_count}/{len(channel_files)} files (output exists)")
+            st.caption(f"  {scene_name}: Skipped {_skipped_count} file(s) with existing output")
+
+    # --- Phase 2: Process all work items (parallel across scenes + GPUs) ---
+    _disc_log.info(f"Work item discovery complete: {len(all_work_items)} item(s) from {len(paths_to_process)} path(s)")
+
+    if not all_work_items:
+        st.error("No segmentation inputs found. Ensure preprocessing has been run and input files exist.")
+        return
+
+    # Cap workers to total GPU slots: each worker needs a model from the
+    # pool, so more workers than slots just blocks on _borrow_model_from_pool.
+    n_gpus = len(gpu_devices_resolved) if use_gpu else 1
+    total_gpu_slots = slots_per_device * n_gpus if use_gpu else 1
+    n_workers = min(batch_workers, total_gpu_slots) if len(all_work_items) > 1 else 1
+
+    # Track batch-level timing
+    _perf_enabled = str(get_param(params, "seg_generate_performance_report", False)).lower() == "true"
+    if _perf_enabled:
+        import time as _time
+        from datetime import datetime as _dt
+
+        _batch_start_perf = _time.perf_counter()
+        _batch_start_time = _dt.now().isoformat()
+
+    if n_workers > 1 and len(all_work_items) > 1:
+        st.info(
+            f"Processing {len(all_work_items)} file(s) across {len(paths_to_process)} scene(s) "
+            f"with {n_workers} parallel workers on {n_gpus} GPU(s)..."
+        )
+
+        completed_count = 0
+        with ThreadPoolExecutor(max_workers=n_workers) as executor:
+            futures = {
+                executor.submit(_process_single_file, file_idx, nuc_file, cyto_file, struct_file, pp, sod): (
+                    sn,
+                    nuc_file,
+                )
+                for sn, file_idx, nuc_file, cyto_file, struct_file, pp, sod in all_work_items
+            }
+
+            for future in as_completed(futures):
+                sn, nuc_file = futures[future]
+                file_idx_out, filename, success, num_objects, error_msg = future.result()
+                completed_count += 1
+
+                progress_bar.progress(
+                    completed_count / len(all_work_items),
+                    text=f"Processed {completed_count}/{len(all_work_items)}: {sn}/{filename}",
+                )
+
+                if success:
+                    processed_files += 1
+                    total_objects += num_objects
+                    st.caption(f"    {sn}/{filename}: {num_objects} objects")
+                else:
+                    failed_scenes.append((f"{sn}/{filename}", error_msg))
+                    st.warning(f"    {sn}/{filename}: Failed - {error_msg}")
+    else:
+        # Sequential processing
+        for i, (sn, file_idx, nuc_file, cyto_file, struct_file, pp, sod) in enumerate(all_work_items):
+            progress_bar.progress(
+                i / max(len(all_work_items), 1),
+                text=f"Processing {sn}: file {file_idx + 1}",
+            )
+
+            with st.spinner(f"Segmenting {nuc_file.name}..."):
+                _, filename, success, num_objects, error_msg = _process_single_file(
+                    file_idx, nuc_file, cyto_file, struct_file, pp, sod
+                )
+
+                if success:
+                    processed_files += 1
+                    total_objects += num_objects
+                    st.caption(f"    {sn}/{filename}: {num_objects} objects")
+                else:
+                    failed_scenes.append((f"{sn}/{filename}", error_msg))
+                    st.warning(f"    {sn}/{filename}: Failed - {error_msg}")
+                    if get_param(params, "seg_debug_mode", False):
+                        st.caption(f"      Error: {error_msg}")
+
+    progress_bar.progress(1.0, text="Fluorescent segmentation complete")
+
+    # Summary
+    if failed_scenes:
+        st.warning(f"Segmentation completed with {len(failed_scenes)} failed scene(s)")
+        for scene_name, error in failed_scenes:
+            st.caption(f"  Failed: {scene_name} - {error}")
+    else:
+        st.success(
+            f"Segmentation complete! Found {total_objects} total objects across {len(paths_to_process)} scene(s)"
+        )
+
+    # Save aggregate performance report after ALL scenes complete
+    if str(get_param(params, "seg_generate_performance_report", False)).lower() == "true":
+        try:
+            import logging as _logging
+
+            from bfs2.utils.performance_tracker import PerformanceEvent, get_tracker
+
+            tracker = get_tracker()
+
+            # Record batch total timing
+            if _perf_enabled:
+                _batch_duration = _time.perf_counter() - _batch_start_perf
+                tracker.record(
+                    PerformanceEvent(
+                        operation="segmentation_batch_total",
+                        duration_s=_batch_duration,
+                        start_time=_batch_start_time,
+                        end_time=_dt.now().isoformat(),
+                        metadata={
+                            "num_scenes": len(paths_to_process),
+                            "num_files": len(all_work_items),
+                            "num_succeeded": processed_files,
+                            "num_failed": len(failed_scenes),
+                            "total_objects": total_objects,
+                        },
+                    )
+                )
+
+            report_dir = project_root / "performance_reports"
+            report_path = tracker.save_summary(report_dir)
+            _logging.getLogger(__name__).info(f"Aggregate performance report saved: {report_path}")
+            st.caption(f"Performance report: {report_path}")
+        except Exception as e:
+            import logging as _logging
+
+            _logging.getLogger(__name__).warning(f"Failed to save performance report: {e}")
+
+    if total_objects > 0 or not failed_scenes:
+        # Store the segmentation output folder for downstream steps (tracking, features)
+        set_param("seg_output_folder", seg_output_folder)
+        set_state("seg_output_folder", seg_output_folder)
+        add_completed_stage("segmentation")

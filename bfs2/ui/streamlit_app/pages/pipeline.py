@@ -1,0 +1,1120 @@
+"""
+Pipeline Page for BFS2 Streamlit UI.
+
+Handles batch processing configuration, CSV path selection,
+scene selection, and full pipeline execution.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import datetime
+from pathlib import Path
+
+import pandas as pd
+import streamlit as st
+
+from ..params import get_param, get_params, set_param
+from ..state import STAGES, add_completed_stage, get_state, is_stage_completed, reset_all_stages, set_state
+from ..state_manager import sm
+
+
+def _as_bool(value: str | bool | None, default: bool = True) -> bool:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in ("true", "1", "yes", "on")
+
+
+def render_pipeline_page():
+    """Render the Pipeline page."""
+    st.subheader("Pipeline Configuration")
+
+    params = get_params()
+    project_root = Path(get_state("project_root", "project"))
+
+    # Create tabs
+    tabs = st.tabs(["Data Selection", "Pipeline Steps", "Batch Processing", "Run Pipeline", "Progress"])
+
+    # ==================== DATA SELECTION ====================
+    with tabs[0]:
+        render_data_selection_tab(params, project_root)
+
+    # ==================== PIPELINE STEPS ====================
+    with tabs[1]:
+        render_steps_tab(params)
+
+    # ==================== BATCH PROCESSING ====================
+    with tabs[2]:
+        render_batch_tab(params, project_root)
+
+    # ==================== RUN PIPELINE ====================
+    with tabs[3]:
+        render_run_tab(params, project_root)
+
+    # ==================== PROGRESS ====================
+    with tabs[4]:
+        render_progress_tab(params, project_root)
+
+
+def render_data_selection_tab(params: dict, project_root: Path):
+    """Render data selection and CSV path management tab."""
+    st.markdown("### Input Mode")
+
+    input_modes = ["Single Path", "CSV File of Paths", "Directory Scan"]
+    sm.selectbox(
+        "Input Mode",
+        "_pipeline_input_mode_select",
+        options=input_modes,
+        default="Single Path",
+        param_name="input_mode",
+        help="Choose how to specify input data",
+    )
+    input_mode = sm.get("_pipeline_input_mode_select")
+
+    st.divider()
+
+    if input_mode == "Single Path":
+        render_single_path_selection(params)
+    elif input_mode == "CSV File of Paths":
+        render_csv_path_selection(params, project_root)
+    elif input_mode == "Directory Scan":
+        render_directory_scan(params, project_root)
+
+
+def render_single_path_selection(params: dict):
+    """Render single path selection."""
+    st.markdown("### Single Input File")
+
+    sm.text_input(
+        "Input File Path",
+        "pipeline_single_path",
+        default="",
+        param_name="raw",
+        help="Path to ND2, CZI, or TIFF file",
+    )
+    raw_path = sm.get("pipeline_single_path", "")
+
+    if raw_path and Path(raw_path).exists():
+        # Check if the path is a CSV file (likely a file paths list, not an image)
+        if raw_path.lower().endswith(".csv"):
+            st.warning(
+                f"The path '{Path(raw_path).name}' is a CSV file. "
+                "Switch to 'CSV File of Paths' mode to process file lists."
+            )
+            return
+
+        st.success(f"File found: {Path(raw_path).name}")
+
+        # Show quick metadata
+        try:
+            from bioio import BioImage
+
+            bio = BioImage(raw_path)
+
+            col1, col2, col3 = st.columns(3)
+            with col1:
+                st.metric("Scenes", len(bio.scenes))
+            with col2:
+                st.metric("Timepoints", bio.dims.T or 1)
+            with col3:
+                st.metric("Channels", bio.dims.C or 1)
+
+        except Exception:
+            st.info("Could not read metadata")
+    elif raw_path:
+        st.error("File not found")
+
+
+def render_csv_path_selection(params: dict, project_root: Path):
+    """Render CSV file path selection with scene filtering."""
+    st.markdown("### CSV File of Paths")
+
+    # CSV file upload/path
+    sm.text_input(
+        "CSV File Path",
+        "pipeline_csv_path",
+        default="",
+        param_name="csv_filepath",
+    )
+    csv_path = sm.get("pipeline_csv_path", "")
+
+    uploaded_csv = st.file_uploader(
+        "Or upload CSV",
+        type=["csv"],
+        key="pipeline_csv_upload",
+    )
+
+    if uploaded_csv is not None:
+        try:
+            df = pd.read_csv(uploaded_csv)
+            set_state("dataset_paths", df)
+            # Save to project
+            csv_save_path = project_root / "input_paths.csv"
+            csv_save_path.parent.mkdir(parents=True, exist_ok=True)
+            df.to_csv(csv_save_path, index=False)
+            set_param("csv_filepath", str(csv_save_path), save=True)
+            st.success(f"Loaded {len(df)} entries from CSV")
+        except Exception as e:
+            st.error(f"Failed to load CSV: {e}")
+
+    # Load from path
+    if csv_path and Path(csv_path).exists():
+        if st.button("Load CSV", key="load_csv_paths"):
+            try:
+                df = pd.read_csv(csv_path)
+                set_state("dataset_paths", df)
+                st.success(f"Loaded {len(df)} entries")
+            except Exception as e:
+                st.error(f"Failed to load: {e}")
+
+    # Display loaded CSV with selection
+    dataset_paths = get_state("dataset_paths")
+    if dataset_paths is not None and isinstance(dataset_paths, pd.DataFrame) and not dataset_paths.empty:
+        st.divider()
+        st.markdown("### Scene Selection")
+
+        # Detect column types
+        path_col = None
+        scene_col = None
+
+        for col in dataset_paths.columns:
+            col_lower = col.lower()
+            if "path" in col_lower or "file" in col_lower:
+                path_col = col
+            if "scene" in col_lower or "position" in col_lower or "fov" in col_lower:
+                scene_col = col
+
+        if path_col is None:
+            path_col = dataset_paths.columns[0]
+
+        st.caption(f"Path column: {path_col}")
+
+        # Selection interface
+        col1, col2 = st.columns(2)
+
+        with col1:
+            sm.checkbox(
+                "Select All",
+                "pipeline_select_all",
+                default=True,
+            )
+            select_all = sm.get("pipeline_select_all")
+
+        with col2:
+            num_selected = 0
+            if not select_all:
+                sm.number_input(
+                    "Number to Process (0=all)",
+                    "pipeline_num_select",
+                    default=0,
+                    min_value=0,
+                    max_value=len(dataset_paths),
+                )
+                num_selected = sm.get("pipeline_num_select", 0)
+
+        # Filter by scene if column exists
+        if scene_col:
+            st.markdown("#### Filter by Scene")
+            unique_scenes = sorted(dataset_paths[scene_col].unique())
+
+            # Delete key before create to avoid key/default conflict
+            _scene_sel = unique_scenes
+            if "pipeline_scenes" in st.session_state:
+                _ss_val = st.session_state["pipeline_scenes"]
+                if isinstance(_ss_val, list):
+                    _valid = [v for v in _ss_val if v in unique_scenes]
+                    if _valid:
+                        _scene_sel = _valid
+                try:
+                    del st.session_state["pipeline_scenes"]
+                except Exception:
+                    pass
+
+            def _on_pipeline_scenes_change():
+                _sel = st.session_state.get("pipeline_scenes", [])
+                if _sel != unique_scenes:
+                    set_param("pipeline_selected_scenes", ",".join(map(str, _sel)), save=True)
+
+            scene_selection = st.multiselect(
+                "Select Scenes",
+                options=unique_scenes,
+                default=_scene_sel,
+                key="pipeline_scenes",
+                on_change=_on_pipeline_scenes_change,
+            )
+
+            # Apply scene filter
+            filtered_df = dataset_paths[dataset_paths[scene_col].isin(scene_selection)]
+        else:
+            filtered_df = dataset_paths
+
+        # Show preview
+        with st.expander("Preview Dataset", expanded=False):
+            if select_all:
+                display_df = filtered_df
+            elif num_selected > 0:
+                display_df = filtered_df.head(num_selected)
+            else:
+                display_df = filtered_df
+
+            st.dataframe(display_df, width="stretch")
+            st.caption(f"Showing {len(display_df)} of {len(dataset_paths)} entries")
+
+        # Save selected subset
+        if st.button("Save Selection", key="save_selection"):
+            selection_path = project_root / "selected_paths.csv"
+            selection_path.parent.mkdir(parents=True, exist_ok=True)
+            if select_all:
+                filtered_df.to_csv(selection_path, index=False)
+            elif num_selected > 0:
+                filtered_df.head(num_selected).to_csv(selection_path, index=False)
+            else:
+                filtered_df.to_csv(selection_path, index=False)
+            st.success(f"Selection saved to: {selection_path}")
+
+
+def render_directory_scan(params: dict, project_root: Path):
+    """Render directory scanning options."""
+    st.markdown("### Directory Scan")
+
+    sm.text_input(
+        "Directory to Scan",
+        "pipeline_scan_dir",
+        default="",
+        param_name="scanned_directory",
+    )
+    scan_dir = sm.get("pipeline_scan_dir", "")
+
+    col1, col2 = st.columns(2)
+
+    with col1:
+        sm.text_input(
+            "File Pattern",
+            "scan_pattern",
+            default="*.nd2",
+            help="Glob pattern for files (e.g., *.nd2, *.czi, **/*.tif)",
+        )
+        file_pattern = sm.get("scan_pattern", "*.nd2")
+
+    with col2:
+        sm.checkbox(
+            "Recursive Search",
+            "scan_recursive",
+            default=False,
+        )
+        recursive = sm.get("scan_recursive")
+
+    if scan_dir and Path(scan_dir).exists():
+        if st.button("Scan Directory", key="scan_dir_btn"):
+            scan_path = Path(scan_dir)
+            if recursive:
+                pattern = f"**/{file_pattern}"
+            else:
+                pattern = file_pattern
+
+            files = list(scan_path.glob(pattern))
+            if files:
+                df = pd.DataFrame(
+                    {
+                        "path": [str(f) for f in files],
+                        "filename": [f.name for f in files],
+                        "size_mb": [f.stat().st_size / 1024 / 1024 for f in files],
+                    }
+                )
+                set_state("dataset_paths", df)
+                st.success(f"Found {len(files)} files")
+
+                # Save to CSV
+                csv_path = project_root / "scanned_paths.csv"
+                csv_path.parent.mkdir(parents=True, exist_ok=True)
+                df.to_csv(csv_path, index=False)
+                set_param("csv_filepath", str(csv_path), save=True)
+            else:
+                st.warning("No files found matching pattern")
+    elif scan_dir:
+        st.error("Directory not found")
+
+
+def render_steps_tab(params: dict):
+    """Render pipeline steps configuration tab."""
+    st.markdown("### Pipeline Steps")
+    st.info("Enable/disable processing steps and adjust their order")
+
+    # Define all steps
+    steps = [
+        ("pipeline_run_preprocess", "Preprocessing", "Black reference, Z-attenuation, denoising"),
+        ("pipeline_run_segment", "Segmentation", "Cellpose nuclei/cytoplasm detection"),
+        ("pipeline_run_features", "Feature Extraction", "GPU-accelerated measurements"),
+        ("pipeline_run_classify", "Classification", "ML-based cell state classification"),
+        ("pipeline_run_track", "Tracking", "Cell linking across timepoints"),
+        ("pipeline_run_visualize", "Visualization", "Generate visualization outputs"),
+        ("pipeline_run_plugins", "Plugins", "Run selected plugins (custom analyses)"),
+        ("pipeline_run_postprocess", "Postprocessing", "OME-Zarr export, manifests"),
+    ]
+
+    for param_name, step_name, description in steps:
+        col1, col2 = st.columns([0.15, 0.85])
+
+        # Default disabled for classify, visualize, plugins; enabled for others
+        default_disabled = param_name in (
+            "pipeline_run_classify",
+            "pipeline_run_visualize",
+            "pipeline_run_plugins",
+        )
+
+        with col1:
+            sm.checkbox(
+                step_name,
+                f"step_{param_name}",
+                default=not default_disabled,
+                param_name=param_name,
+                label_visibility="collapsed",
+            )
+            enabled = sm.get(f"step_{param_name}")
+
+        with col2:
+            if enabled:
+                st.markdown(f"**{step_name}**")
+                st.caption(description)
+            else:
+                st.markdown(f"~~{step_name}~~")
+                st.caption(f"_{description}_")
+
+        # Show postprocess sub-options when postprocessing is enabled
+        if param_name == "pipeline_run_postprocess" and enabled:
+            with st.container():
+                pp_col1, pp_col2, pp_col3 = st.columns(3)
+                with pp_col1:
+                    sm.checkbox(
+                        "Convert to OME-Zarr",
+                        "pipeline_postprocess_convert",
+                        default=True,
+                    )
+                with pp_col2:
+                    sm.checkbox(
+                        "Network Copy",
+                        "pipeline_postprocess_network_copy",
+                        default=False,
+                        help="Copy outputs to network location",
+                    )
+                with pp_col3:
+                    sm.checkbox(
+                        "Generate Manifest",
+                        "pipeline_postprocess_manifest",
+                        default=True,
+                    )
+
+        st.divider()
+
+    # Quick presets
+    st.markdown("### Quick Presets")
+
+    col1, col2, col3 = st.columns(3)
+
+    with col1:
+        if st.button("Full Pipeline", width="stretch"):
+            for param_name, _, _ in steps:
+                set_param(param_name, "true", save=True)
+            st.rerun()
+
+    with col2:
+        if st.button("Seg + Track Only", width="stretch"):
+            set_param("pipeline_run_preprocess", "true", save=True)
+            set_param("pipeline_run_segment", "true", save=True)
+            set_param("pipeline_run_features", "false", save=True)
+            set_param("pipeline_run_classify", "false", save=True)
+            set_param("pipeline_run_track", "true", save=True)
+            set_param("pipeline_run_postprocess", "false", save=True)
+            st.rerun()
+
+    with col3:
+        if st.button("Features Only", width="stretch"):
+            set_param("pipeline_run_preprocess", "true", save=True)
+            set_param("pipeline_run_segment", "true", save=True)
+            set_param("pipeline_run_features", "true", save=True)
+            set_param("pipeline_run_classify", "false", save=True)
+            set_param("pipeline_run_track", "false", save=True)
+            set_param("pipeline_run_postprocess", "false", save=True)
+            st.rerun()
+
+
+def render_batch_tab(params: dict, project_root: Path):
+    """Render batch processing configuration tab."""
+    st.markdown("### Batch Processing Configuration")
+
+    col1, col2 = st.columns(2)
+
+    with col1:
+        st.markdown("#### Parallelism")
+
+        sm.selectbox(
+            "Parallel Mode",
+            "batch_parallel_mode",
+            options=["sequential", "per_scene", "per_timepoint"],
+            default="sequential",
+            help="How to parallelize across data",
+        )
+
+        sm.number_input(
+            "Max Workers",
+            "batch_max_workers",
+            default=4,
+            min_value=1,
+            max_value=64,
+        )
+
+        sm.checkbox(
+            "GPU Per Worker",
+            "batch_gpu_per_worker",
+            default=False,
+            help="Assign each worker a different GPU",
+        )
+
+    with col2:
+        st.markdown("#### Error Handling")
+
+        sm.selectbox(
+            "On Error",
+            "batch_on_error",
+            options=["stop", "skip", "retry"],
+            default="skip",
+        )
+        on_error = sm.get("batch_on_error")
+
+        if on_error == "retry":
+            sm.number_input(
+                "Max Retries",
+                "batch_max_retries",
+                default=3,
+                min_value=1,
+                max_value=10,
+            )
+
+        sm.checkbox(
+            "Save Per-Item Logs",
+            "batch_save_logs",
+            default=True,
+        )
+
+    st.divider()
+    st.markdown("#### Output Organization")
+
+    col3, col4 = st.columns(2)
+
+    with col3:
+        sm.selectbox(
+            "Output Structure",
+            "batch_output_structure",
+            options=["flat", "per_file", "per_scene"],
+            default="per_file",
+            help="How to organize output directories",
+        )
+
+    with col4:
+        sm.checkbox(
+            "Consolidate Features to Single File",
+            "batch_consolidate_features",
+            default=True,
+        )
+
+
+def render_run_tab(params: dict, project_root: Path):
+    """Render pipeline execution tab."""
+    st.markdown("### Run Pipeline")
+
+    # Summary
+    st.markdown("#### Configuration Summary")
+
+    col1, col2 = st.columns(2)
+
+    with col1:
+        st.markdown("**Input:**")
+        input_mode = get_param(params, "input_mode", "Single Path")
+        st.write(f"Mode: {input_mode}")
+
+        if input_mode == "Single Path":
+            raw_path = get_param(params, "raw", "")
+            st.write(f"File: {Path(raw_path).name if raw_path else 'Not set'}")
+        elif input_mode == "CSV File of Paths":
+            dataset_paths = get_state("dataset_paths")
+            if dataset_paths is not None and isinstance(dataset_paths, pd.DataFrame):
+                st.write(f"Entries: {len(dataset_paths)}")
+
+        st.markdown("**Output:**")
+        st.write(f"Project: {project_root}")
+
+    with col2:
+        st.markdown("**Enabled Steps:**")
+        steps = [
+            ("pipeline_run_preprocess", "Preprocess"),
+            ("pipeline_run_segment", "Segment"),
+            ("pipeline_run_features", "Features"),
+            ("pipeline_run_classify", "Classify"),
+            ("pipeline_run_track", "Track"),
+            ("pipeline_run_plugins", "Plugins"),
+            ("pipeline_run_postprocess", "Postprocess"),
+        ]
+        enabled_steps = [name for param, name in steps if get_param(params, param, True)]
+        for step in enabled_steps:
+            st.write(f"- {step}")
+
+    st.divider()
+
+    # Run options
+    col1, col2 = st.columns(2)
+
+    with col1:
+        dry_run = st.checkbox(
+            "Dry Run (validate only)", value=False, key="pipeline_dry_run", help="Check configuration without running"
+        )
+
+        continue_from = st.selectbox(
+            "Continue From",
+            options=["beginning", "last_completed", "preprocessing", "segmentation", "features", "tracking"],
+            index=0,
+            key="pipeline_continue_from",
+            help="Resume from a specific stage",
+        )
+
+    with col2:
+        force_rerun = st.checkbox(
+            "Force Rerun All", value=False, key="pipeline_force_rerun", help="Ignore existing outputs"
+        )
+
+        st.checkbox("Save Checkpoints", value=True, key="pipeline_checkpoints", help="Save state after each stage")
+
+    st.divider()
+
+    # Run buttons
+    col1, col2, col3, col4 = st.columns(4)
+
+    with col1:
+        if st.button("Save Parameters", key="save_params_pipeline", width="stretch"):
+            from ..params import save_params_csv_simple
+
+            save_params_csv_simple()
+            st.success("Parameters saved")
+
+    with col2:
+        if st.button("Save & Run Pipeline", type="primary", width="stretch"):
+            from ..params import save_params_csv_simple
+
+            save_params_csv_simple()
+            if dry_run:
+                validate_pipeline(params, project_root)
+            else:
+                run_full_pipeline(params, project_root, continue_from, force_rerun)
+
+    with col3:
+        if st.button("Reset Progress", width="stretch"):
+            reset_all_stages()
+            st.success("Pipeline progress reset")
+            st.rerun()
+
+    with col4:
+        if st.button("Stop Pipeline", width="stretch", type="secondary"):
+            set_state("pipeline_stop_requested", True)
+            st.warning("Stop requested - will stop after current stage")
+
+
+def render_progress_tab(params: dict, project_root: Path):
+    """Render pipeline progress tab."""
+    st.markdown("### Pipeline Progress")
+
+    # Overall progress
+    completed = sum(1 for s in STAGES if is_stage_completed(s))
+    total = len(STAGES)
+
+    st.progress(completed / total if total > 0 else 0)
+    st.caption(f"Completed: {completed} / {total} stages")
+
+    # Per-stage status
+    st.divider()
+    st.markdown("#### Stage Status")
+
+    stage_names = {
+        "load_data": "Load Data",
+        "preprocessing": "Preprocessing",
+        "segmentation": "Segmentation",
+        "features": "Features",
+        "classification": "Classification",
+        "tracking": "Tracking",
+        "postprocessing": "Postprocessing",
+    }
+
+    for stage in STAGES:
+        col1, col2, col3 = st.columns([0.4, 0.4, 0.2])
+
+        with col1:
+            st.write(stage_names.get(stage, stage.title()))
+
+        with col2:
+            if is_stage_completed(stage):
+                st.success("Completed")
+            else:
+                st.info("Pending")
+
+        with col3:
+            # Check for output files
+            stage_outputs = get_stage_outputs(stage, project_root)
+            if stage_outputs:
+                st.caption(f"{len(stage_outputs)} files")
+
+    # Logs
+    st.divider()
+    st.markdown("#### Recent Logs")
+
+    log_messages = get_state("log_messages", [])
+    if log_messages:
+        for msg in log_messages[-20:]:
+            st.caption(msg)
+    else:
+        st.caption("No log messages yet")
+
+    # Refresh button
+    if st.button("Refresh Status", width="stretch"):
+        st.rerun()
+
+
+def get_stage_outputs(stage: str, project_root: Path) -> list:
+    """Get list of output files for a stage."""
+    outputs = []
+
+    stage_dirs = {
+        "preprocessing": ["preprocessed"],
+        "segmentation": ["masks"],
+        "features": ["features"],
+        "tracking": ["tracks"],
+        "classification": ["classification"],
+        "postprocessing": ["zarr_output", "manifests"],
+    }
+
+    for dir_name in stage_dirs.get(stage, []):
+        stage_dir = project_root / dir_name
+        if stage_dir.exists():
+            outputs.extend(list(stage_dir.glob("*")))
+
+    return outputs
+
+
+def validate_pipeline(params: dict, project_root: Path):
+    """Validate pipeline configuration."""
+    st.info("Validating pipeline configuration...")
+
+    errors = []
+    warnings = []
+
+    # Check input
+    input_mode = get_param(params, "input_mode", "Single Path")
+    if input_mode == "Single Path":
+        raw_path = get_param(params, "raw", "")
+        if not raw_path:
+            errors.append("No input file specified")
+        elif not Path(raw_path).exists():
+            errors.append(f"Input file not found: {raw_path}")
+    elif input_mode == "CSV File of Paths":
+        dataset_paths = get_state("dataset_paths")
+        if dataset_paths is None or not isinstance(dataset_paths, pd.DataFrame) or dataset_paths.empty:
+            errors.append("No CSV data loaded")
+
+    # Check output directory
+    if not project_root.exists():
+        warnings.append(f"Project directory will be created: {project_root}")
+
+    # Check enabled steps
+    steps_enabled = any(
+        [
+            get_param(params, "pipeline_run_preprocess", True),
+            get_param(params, "pipeline_run_segment", True),
+            get_param(params, "pipeline_run_features", True),
+            get_param(params, "pipeline_run_track", True),
+        ]
+    )
+    if not steps_enabled:
+        errors.append("No processing steps enabled")
+
+    # Report results
+    if errors:
+        st.error("Validation Failed:")
+        for err in errors:
+            st.error(f"- {err}")
+    else:
+        st.success("Validation Passed!")
+
+    if warnings:
+        st.warning("Warnings:")
+        for warn in warnings:
+            st.warning(f"- {warn}")
+
+
+# (UI stage key, default enabled, CLI stage name) — pipeline execution order
+# matches bfs2.cli.BFS2CLI.batch default: preprocess → segment → features → classify → track → plugins → postprocess.
+# Plugins run before postprocess so plugin outputs land on disk in time for postprocess to package them
+# into OME-Zarr and the project manifest.
+PIPELINE_STAGE_MAPPING: list[tuple[str, bool, str]] = [
+    ("pipeline_run_preprocess", True, "preprocess"),
+    ("pipeline_run_segment", True, "segment"),
+    ("pipeline_run_features", True, "features"),
+    ("pipeline_run_classify", False, "classify"),
+    ("pipeline_run_track", True, "track"),
+    ("pipeline_run_plugins", False, "plugins"),
+    ("pipeline_run_postprocess", False, "postprocess"),
+]
+
+
+def _compute_enabled_stages(params: dict) -> list[str]:
+    """Return the list of CLI stage names enabled in params, in pipeline order."""
+    enabled: list[str] = []
+    for key, default, cli_name in PIPELINE_STAGE_MAPPING:
+        if _as_bool(get_param(params, key, default), default=default):
+            enabled.append(cli_name)
+    return enabled
+
+
+def _build_file_infos(params: dict, dataset_paths: pd.DataFrame | None) -> list[dict]:
+    """Build the per-file info list used to drive BFS2CLI._run_batch_pipeline.
+
+    Mirrors bfs2.cli.BFS2CLI.batch()'s file_infos construction so the Run
+    Pipeline tab executes through the same code path as headless `bfs batch`.
+    """
+    input_mode = get_param(params, "input_mode", "Single Path")
+    if input_mode == "CSV File of Paths":
+        if dataset_paths is None or not isinstance(dataset_paths, pd.DataFrame) or dataset_paths.empty:
+            raise ValueError(
+                "CSV File of Paths mode is selected but no file list is loaded. Load a file list on the Data tab first."
+            )
+        path_column = next(
+            (col for col in ("scene_path", "path", "file_path", "input_path") if col in dataset_paths.columns),
+            None,
+        )
+        if path_column is None:
+            raise ValueError(
+                "File list is missing a path column. Expected one of: "
+                f"scene_path, path, file_path, input_path. Found: {list(dataset_paths.columns)}"
+            )
+
+        file_list_csv = str(get_param(params, "file_list_csv", "") or get_param(params, "raw", "") or "")
+        base_params = dict(params)
+        base_params["input_mode"] = "CSV File of Paths"
+        base_params["file_list_csv"] = file_list_csv
+        if file_list_csv:
+            base_params["raw"] = file_list_csv
+
+        file_infos: list[dict] = []
+        # Per-row columns that override the global params for this file. Must stay in sync
+        # with bfs2.cli.BFS2CLI.batch() and with the per-row branch in
+        # bfs2.preprocessing.orchestrator._process_file_row (which reads br_path and the
+        # crop_* fields off the file-list row).
+        per_row_columns = (
+            "tp_start",
+            "tp_end",
+            "scene",
+            "channels",
+            "br_path",
+            "crop_z_min",
+            "crop_z_max",
+            "crop_y_min",
+            "crop_y_max",
+            "crop_x_min",
+            "crop_x_max",
+            "crop_use_specific_timepoint",
+            "crop_timepoint",
+        )
+        for _, row in dataset_paths.iterrows():
+            file_path = str(row[path_column])
+            file_params = base_params.copy()
+            for col in per_row_columns:
+                if col in row.index and bool(pd.notna(row[col])):
+                    file_params[col] = str(row[col])
+            file_infos.append(
+                {
+                    "input_path": file_path,
+                    "stem": Path(file_path).stem,
+                    "params": file_params,
+                    "masks_path": None,
+                    "features_path": None,
+                    "predictions_path": None,
+                }
+            )
+        return file_infos
+
+    raw_path = str(get_param(params, "raw", "") or "")
+    if not raw_path:
+        raise ValueError("No input file specified (params['raw'] is empty).")
+    return [
+        {
+            "input_path": raw_path,
+            "stem": Path(raw_path).stem,
+            "params": dict(params),
+            "masks_path": None,
+            "features_path": None,
+            "predictions_path": None,
+        }
+    ]
+
+
+# Per-stage runners that exactly mirror the per-step page buttons. Each action
+# function already handles the full scope of work (all scenes, CSV iteration,
+# model caching, GPU scheduling) in a single call — so the pipeline runner must
+# invoke each action once per stage, not once per file. The previous
+# implementation looped file_infos × stages and re-entered the segment stage
+# per scene, which caused preprocessing to be invoked ~N times (each a cheap
+# skip-if-exists after the first) and made segmentation rebuild models and
+# rescan CSV params for every scene.
+#
+# Stages without a dedicated per-step action fn (classify, postprocess) still
+# fall back to ``BFS2CLI._run_batch_pipeline`` per file.
+def _stage_action_runners() -> dict[str, Callable[[dict], None]]:
+    """Lazy-import map: CLI stage name → per-step action function.
+
+    Imported lazily because each page module pulls in heavy dependencies
+    (Streamlit widget collectors, napari, cellpose) that are not needed when
+    the user only runs a subset of stages.
+    """
+    from bfs2.ui.streamlit_app.pages.features import run_features_action
+    from bfs2.ui.streamlit_app.pages.preprocessing import run_preprocessing_action
+    from bfs2.ui.streamlit_app.pages.segment import run_segmentation_action
+    from bfs2.ui.streamlit_app.pages.track import run_tracking_action
+
+    return {
+        "preprocess": run_preprocessing_action,
+        "segment": run_segmentation_action,
+        "features": run_features_action,
+        "track": run_tracking_action,
+    }
+
+
+# CLI stage name → state stage name used by add_completed_stage / STAGES
+_STAGE_STATE_NAMES = {
+    "preprocess": "preprocessing",
+    "segment": "segmentation",
+    "features": "features",
+    "classify": "classification",
+    "track": "tracking",
+    "plugins": "plugins",
+    "postprocess": "postprocessing",
+}
+
+
+_FALLBACK_ONLY_STAGES = {"classify", "plugins", "postprocess"}
+
+
+def _filter_stages_from_continue(stages: list[str], continue_from: str) -> list[str]:
+    """Drop stages preceding ``continue_from``.
+
+    ``continue_from`` uses state-stage names (``preprocessing``, ``segmentation``,
+    ``features``, ``tracking``) while the ``stages`` list uses CLI names
+    (``preprocess``, ``segment``, ``features``, ``track``). ``beginning`` and
+    ``last_completed`` are treated as "no skip" — the caller has already
+    decided which stages to include.
+    """
+    if continue_from in ("beginning", "last_completed", ""):
+        return list(stages)
+    state_to_cli = {v: k for k, v in _STAGE_STATE_NAMES.items()}
+    target_cli = state_to_cli.get(continue_from, continue_from)
+    if target_cli not in stages:
+        return list(stages)
+    start = stages.index(target_cli)
+    return stages[start:]
+
+
+def run_full_pipeline(params: dict, project_root: Path, continue_from: str, force_rerun: bool):
+    """Execute the pipeline via the same code path as the per-step buttons.
+
+    For every stage that has a dedicated per-step action function (preprocess,
+    segment, features, track), this calls that action once — matching the exact
+    behavior you get by clicking the button on the corresponding page, including
+    internal scene iteration, shared GPU schedulers, and model caching.
+
+    For stages that don't have a single-call action (classify, postprocess),
+    falls back to ``BFS2CLI._run_batch_pipeline`` per file_info.
+    """
+    from ..state import add_log_message
+
+    add_log_message(f"Pipeline started at {project_root}")
+    if continue_from != "beginning":
+        add_log_message(f"Continuing from: {continue_from}")
+    if force_rerun:
+        add_log_message("Force rerun requested: clearing completed-stage markers")
+        reset_all_stages()
+
+    project_root.mkdir(parents=True, exist_ok=True)
+
+    progress_bar = st.progress(0)
+    status_text = st.empty()
+
+    try:
+        stages = _compute_enabled_stages(params)
+        if not stages:
+            status_text.error("No pipeline stages enabled.")
+            return
+    except ValueError as cfg_err:
+        status_text.error(str(cfg_err))
+        return
+
+    stages = _filter_stages_from_continue(stages, continue_from)
+    if not stages:
+        status_text.error(f"No stages to run after continue_from={continue_from!r}.")
+        return
+
+    gpu = _as_bool(get_param(params, "pipeline_use_gpu", True), default=True)
+    continue_on_error = _as_bool(get_param(params, "pipeline_continue_on_error", False), default=False)
+    set_state("pipeline_stop_requested", False)
+
+    # Only resolve per-step action runners when at least one enabled stage
+    # actually uses them. The fallback-only stages (classify / postprocess)
+    # don't need the preprocess/segment/features/track page imports, which
+    # pull in heavy optional deps.
+    needs_action_runners = any(stage not in _FALLBACK_ONLY_STAGES for stage in stages)
+    action_runners: dict[str, Callable[[dict], None]] = _stage_action_runners() if needs_action_runners else {}
+
+    # Build file_infos only for stages that use the CLI fallback.
+    needs_file_infos = any(stage not in action_runners for stage in stages)
+    file_infos: list[dict] = []
+    if needs_file_infos:
+        try:
+            file_infos = _build_file_infos(params, get_state("dataset_paths"))
+        except ValueError as cfg_err:
+            status_text.error(str(cfg_err))
+            return
+
+    total_steps = max(1, len(stages) + max(0, len(file_infos) - 1) * sum(1 for s in stages if s not in action_runners))
+    step = 0
+
+    overall_success = True
+    stopped = False
+
+    try:
+        for stage in stages:
+            if get_state("pipeline_stop_requested", False):
+                status_text.warning("Stopped by user")
+                stopped = True
+                break
+
+            set_state("current_stage", stage)
+            state_stage = _STAGE_STATE_NAMES.get(stage, stage)
+
+            if stage in action_runners:
+                status_text.text(f"Running {stage} ({step + 1}/{total_steps})")
+                stage_params = dict(params)
+                if force_rerun:
+                    stage_params["pipeline_force_rerun"] = True
+                try:
+                    action_runners[stage](stage_params)
+                except Exception as e:  # noqa: BLE001
+                    status_text.error(f"{stage} error: {e}")
+                    save_run_history(project_root, stages, f"failed: {stage}: {e}")
+                    overall_success = False
+                    if not continue_on_error:
+                        return
+                else:
+                    # Actions call add_completed_stage themselves on success; if
+                    # they failed silently (st.error + early return), the stage
+                    # won't be marked complete. We still advance the progress
+                    # bar either way so the user gets feedback.
+                    if not is_stage_completed(state_stage):
+                        status_text.error(f"{stage} did not complete (see messages above)")
+                        save_run_history(project_root, stages, f"failed: {stage}")
+                        overall_success = False
+                        if not continue_on_error:
+                            return
+                step += 1
+                progress_bar.progress(min(1.0, step / total_steps))
+                continue
+
+            # Fallback path for classify / postprocess — still per-file.
+            from bfs2.cli import BFS2CLI
+
+            cli = BFS2CLI()
+            stage_ok = True
+            for info in file_infos:
+                if get_state("pipeline_stop_requested", False):
+                    status_text.warning("Stopped by user")
+                    stopped = True
+                    break
+                status_text.text(f"Running {stage}: {info['stem']} ({step + 1}/{total_steps})")
+                file_params = dict(info["params"])
+                if force_rerun:
+                    file_params["pipeline_force_rerun"] = True
+                try:
+                    result = cli._run_batch_pipeline(
+                        input_path=info["input_path"],
+                        output_dir=str(project_root),
+                        stages=[stage],
+                        params=file_params,
+                        gpu=gpu,
+                        verbose=False,
+                        masks_path_hint=info.get("masks_path"),
+                        features_path_hint=info.get("features_path"),
+                        predictions_path_hint=info.get("predictions_path"),
+                    )
+                except Exception as e:  # noqa: BLE001
+                    status_text.error(f"{stage} error on {info['stem']}: {e}")
+                    save_run_history(project_root, stages, f"failed: {stage} on {info['stem']}: {e}")
+                    overall_success = False
+                    if not continue_on_error:
+                        return
+                    result = False
+
+                if isinstance(result, dict):
+                    info["masks_path"] = result.get("masks_path") or info.get("masks_path")
+                    info["features_path"] = result.get("features_path") or info.get("features_path")
+                    info["predictions_path"] = result.get("predictions_path") or info.get("predictions_path")
+                    success = bool(result.get("success", True))
+                else:
+                    success = bool(result)
+
+                if not success:
+                    stage_ok = False
+                    overall_success = False
+                    status_text.error(f"{stage} failed on {info['stem']}")
+                    save_run_history(project_root, stages, f"failed: {stage} on {info['stem']}")
+                    if not continue_on_error:
+                        return
+
+                step += 1
+                progress_bar.progress(min(1.0, step / total_steps))
+
+            if stopped:
+                break
+            if stage_ok:
+                add_completed_stage(state_stage)
+
+        if stopped:
+            status_text.warning("Pipeline stopped by user")
+            save_run_history(project_root, stages, "stopped")
+        elif overall_success:
+            status_text.success("Pipeline completed successfully!")
+            save_run_history(project_root, stages, "completed")
+        else:
+            status_text.warning("Pipeline finished with errors")
+            save_run_history(project_root, stages, "partial")
+    except Exception as e:  # noqa: BLE001
+        status_text.error(f"Pipeline error: {e}")
+        save_run_history(project_root, stages, f"failed: {e}")
+    finally:
+        set_state("current_stage", None)
+
+
+def save_run_history(project_root: Path, stages: list, status: str):
+    """Save processing run to history."""
+    import json
+
+    history_file = project_root / ".bfs_history.json"
+
+    if history_file.exists():
+        history = json.loads(history_file.read_text())
+    else:
+        history = []
+
+    history.append(
+        {
+            "timestamp": datetime.now().isoformat(),
+            "stages": stages,
+            "status": status,
+        }
+    )
+
+    history_file.write_text(json.dumps(history, indent=2))

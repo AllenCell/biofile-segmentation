@@ -1,0 +1,738 @@
+# BFS2: Bioimage Feature Suite 2
+
+[![Tests](https://github.com/AllenCell/biofile-segmentation/workflows/Tests/badge.svg)](https://github.com/AllenCell/biofile-segmentation/actions)
+[![Coverage](https://codecov.io/gh/AllenCell/biofile-segmentation/branch/main/graph/badge.svg)](https://codecov.io/gh/AllenCell/biofile-segmentation)
+[![Documentation](https://github.com/AllenCell/biofile-segmentation/workflows/Deploy%20Documentation/badge.svg)](https://allencell.github.io/biofile-segmentation/)
+[![Python](https://img.shields.io/badge/python-3.12--3.14-blue)](https://www.python.org)
+[![License](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](LICENSE)
+[![Docker](https://img.shields.io/badge/docker-ghcr.io-blue?logo=docker)](https://github.com/AllenCell/biofile-segmentation/pkgs/container/bfs2-gpu)
+
+**BFS2** is a comprehensive pipeline for 3D bioimage analysis, specializing in nuclei and cell segmentation, tracking, and feature extraction from microscopy data.
+
+---
+
+## Key Features
+
+- **Advanced Segmentation**: Cellpose 4 with TensorRT acceleration for nuclei/cell segmentation, Nellie for organelle structure segmentation
+- **Label-Free Prediction**: Brightfield-to-fluorescence virtual staining using CytoDL DynUNet models with PyTorch and TensorRT backends
+- **Intelligent Denoising**: Cellpose 3 denoising in isolated environment for optimal results
+- **GPU-Accelerated Processing**: Dual-GPU support with per-stage device selection, CUDA-optimized tracking and feature extraction
+- **GUI + Headless Parity**: Optimize parameters interactively in the Streamlit GUI, then run identical settings headlessly on large batches via CLI
+- **Comprehensive Tracking**: Nucleus tracking with mitosis detection, gap closing, and physical-unit distance metrics
+- **Rich Feature Extraction**: 50+ morphological, intensity, and texture features with CellProfiler measure integration
+- **OME-Zarr Postprocessing**: Auto-discovery and conversion of all output folders (preprocessed, segmented, tracked, label-free) to OME-Zarr with manifest generation
+- **Multi-Format Support**: ND2, CZI, OME-TIFF, and standard TIFF files
+- **Scalable Batch Processing**: CSV-driven file lists with per-file scene/timepoint overrides, automatic timepoint clamping for heterogeneous datasets
+- **Well-Documented**: 190+ parameters with detailed guides and examples
+- **Thoroughly Tested**: 1,400+ tests across unit, integration, and GUI test suites
+
+---
+
+## Quick Start
+
+### Installation
+
+Download the BFS2 installer — no Python, Git, or command line experience needed:
+
+| Platform | Download |
+|----------|----------|
+| **Windows** | [BFS2-Installer.exe](https://github.com/AllenCell/biofile-segmentation/releases/latest/download/BFS2-Installer.exe) |
+| **Linux** | [BFS2-Installer](https://github.com/AllenCell/biofile-segmentation/releases/latest/download/BFS2-Installer) |
+
+#### Windows Installation
+
+1. **Download** `BFS2-Installer.exe` from the link above
+2. **Double-click** `BFS2-Installer.exe` to launch the graphical installer
+   - Windows may show a SmartScreen warning since the app is unsigned — click **"More info"** then **"Run anyway"**
+3. **Configure your options** in the installer window:
+   - **Install directory**: Where BFS2 will be installed (default: `C:\Users\<you>\BFS2`)
+   - **Python version**: 3.13 (recommended)
+   - **GPU support**: Check if you have an NVIDIA GPU with CUDA (6GB+ VRAM recommended)
+   - **CP3 denoising**: Check to install the Cellpose 3 denoising environment (optional)
+   - **Dev tools**: Check if you plan to develop/contribute to BFS2
+4. **Click "Install"** and wait for the process to complete (5-15 minutes depending on options)
+5. **Launch BFS2** by double-clicking the generated `bfs2-ui.bat` script in your install directory
+
+**CLI mode** (for automated/headless installs):
+```powershell
+# Download and run with default settings
+.\BFS2-Installer.exe --no-gui
+
+# Custom options
+.\BFS2-Installer.exe --no-gui --install-dir D:\BFS2 --no-gpu --no-cp3
+```
+
+#### Linux Installation
+
+1. **Download** the `BFS2-Installer` binary from the link above
+2. **Make it executable** and run:
+   ```bash
+   chmod +x BFS2-Installer
+   ./BFS2-Installer
+   ```
+   - If a display is available, the graphical installer will launch
+   - On headless servers, it automatically falls back to CLI mode
+3. **Configure your options** (same as Windows above):
+   - Install directory (default: `~/BFS2`)
+   - Python version: 3.13 (recommended) or 3.14
+   - GPU support, CP3 denoising, dev tools
+4. **Click "Install"** (GUI) or follow the prompts (CLI) — 5-15 minutes
+5. **Launch BFS2**:
+   ```bash
+   ./bfs2-ui.sh
+   ```
+
+**CLI mode** (recommended for servers without a display):
+```bash
+# Default settings (GPU + CP3 denoising)
+./BFS2-Installer --no-gui
+
+# CPU-only, skip denoising
+./BFS2-Installer --no-gui --install-dir /opt/bfs2 --no-gpu --no-cp3
+
+# Custom Python version with dev tools
+./BFS2-Installer --no-gui --python 3.14 --dev
+```
+
+#### What the Installer Does
+
+The installer automates the entire setup process:
+1. Downloads and installs the `uv` package manager (fast, Rust-based)
+2. Clones the BFS2 repository (or uses bundled source for offline installs)
+3. Creates a Python virtual environment with the selected version
+4. Installs all BFS2 dependencies (including GPU packages if selected)
+5. Optionally creates a separate Cellpose 3 environment for denoising
+6. Generates launch scripts (`bfs2-ui.bat`/`bfs2-ui.sh` for GUI, `bfs2-cli.bat`/`bfs2-cli.sh` for headless)
+
+#### After Installation
+
+| Task | Windows | Linux |
+|------|---------|-------|
+| **Launch GUI** | Double-click `bfs2-ui.bat` | `./bfs2-ui.sh` |
+| **Run headless** | `bfs2-cli.bat batch files.csv --params params.csv` | `./bfs2-cli.sh batch files.csv --params params.csv` |
+| **Update BFS2** | Re-run the installer in the same directory | Re-run the installer in the same directory |
+
+> **Other install methods** (install scripts, manual uv, conda): See the **[Installation Guide](docs/installation.md)** for all options.
+
+### Quick Python API Example
+
+```python
+from bfs2.api import run_segmentation, run_tracking, run_features
+from bfs2.types.requests import SegmentationRequest, TrackingRequest, FeatureRequest
+from pathlib import Path
+
+# Segment nuclei (uses Cellpose 4)
+seg_request = SegmentationRequest(
+    input_path=Path("data/experiment.nd2"),
+    channel="DAPI",
+    output_dir=Path("output/segmentation"),
+    use_gpu=True,
+)
+seg_result = run_segmentation(seg_request)
+
+if seg_result.success:
+    print(f"Segmented {seg_result.num_objects} objects")
+
+# Track nuclei over time
+track_request = TrackingRequest(
+    masks_dir=Path("output/segmentation"),
+    output_dir=Path("output/tracking"),
+)
+track_result = run_tracking(track_request)
+```
+
+---
+
+## System Requirements
+
+### Minimum Requirements
+- **OS**: Windows 10+, Ubuntu 20.04+
+- **Python**: 3.12 - 3.14 (installer downloads automatically)
+- **RAM**: 32GB minimum 64-128GB+ for large datasets
+- **Storage**: 10GB+ for software and models
+
+### Supported Python Versions
+| Version | Status | Notes |
+|---------|--------|-------|
+| 3.12 | Stable | Maximum compatibility |
+| 3.13 | Recommended | Best balance of features and stability |
+| 3.14 | Supported | Latest Python features |
+| 3.14t | Experimental | Free-threading (GIL disabled) |
+
+### GPU Requirements (Recommended)
+- **GPU**: NVIDIA GPU with 6GB+ VRAM (compute capability >= 6.0)
+- **CUDA**: 13.x
+- **Drivers**: Latest NVIDIA drivers
+
+### No Pre-installed Python Required
+The installer uses `uv` which automatically downloads and manages Python versions.
+
+---
+
+## Features Overview
+
+### Preprocessing Pipeline
+
+**Denoising** (Cellpose 3)
+- Dynamic or constant intensity rescaling
+- Multi-channel support
+- Parallel processing across timepoints
+
+**Black Reference Subtraction**
+- Auto-detection of dark frame files
+- Camera-specific noise removal
+- Multi-channel support
+
+**Z-Attenuation Correction**
+- Depth-dependent signal recovery
+- Photobleaching correction
+- GPU-accelerated computation
+
+**3D Bounding Box Cropping**
+- Automatic ROI detection with configurable channel selection
+- Tunable padding (Z, Y, X) and percentile thresholds
+- Shared crop coordinates across all preprocessing steps
+- Bandwidth optimization for network-mounted data
+
+**Label-Free Prediction**
+- Brightfield-to-fluorescence virtual staining (nuclei and cell membrane)
+- CytoDL-trained MONAI DynUNet models
+- PyTorch and TensorRT inference backends
+- Per-channel rescaling with configurable min/max
+- Virtual channels (C2: nuclei, C3: cell) available throughout pipeline
+
+### Segmentation
+
+**Cellpose 4 Integration**
+- 2D stitched and 3D flow methods
+- Custom model support with TensorRT compilation
+- ROI detection with configurable channel selection (including label-free channels)
+- Brightfield-excluded max projection for ROI bounding box
+- Merged nuclei detection and re-segmentation
+- Multi-colony (multi-ROI) support
+- Dual-GPU support with per-stage device selection
+
+**Nellie Structure Segmentation**
+- Runs alongside Cellpose nuclei/cell segmentation (not instead of)
+- Multi-scale Frangi filtering for organelle detection
+- Adaptive thresholding for organelle instance labels
+- Skeletonization for branch-level sub-organelle labels
+- Configurable label level: organelle instances or branch segments
+- Enable via `seg_structure_enable` parameter
+
+### Tracking
+
+**Multi-Method Tracking**
+- Overlap-based tracking
+- Hungarian algorithm matching
+- Hybrid approach (recommended)
+- Physical-unit distance metrics (micrometers)
+
+**Advanced Capabilities**
+- Mitosis detection
+- Gap closing (missing detections)
+- Track length filtering
+- Cost function customization
+- Output format: Parquet, CSV, or HDF5
+
+### Feature Extraction
+
+**50+ Measurements per Nucleus**
+- Morphology: volume, surface area, sphericity, elongation
+- Intensity: mean, median, std, percentiles (per channel)
+- Texture: Haralick features, contrast, correlation
+- Position: centroid (X, Y, Z)
+- Track properties: track ID, parent/children
+
+**CellProfiler Measurements (cp_measure)**
+- Full integration with cp_measure package
+- Type 1: Intensity, Size/Shape, Texture, Granularity, Radial Distribution, Zernike
+- Type 2: Colocalization (Pearson, Manders, Costes, RWC)
+- Type 3: Multi-mask (Neighbors, Overlap)
+
+**GPU Acceleration**
+- CuPy 13.x with CUDA 13.x optimized measurements
+- Custom CUDA kernels for GLCM texture computation
+- 5-50x speedup on texture, granularity, and colocalization
+- Enable via "GPU Acceleration" checkbox in GUI
+
+### Postprocessing
+
+**OME-Zarr Conversion**
+- Auto-discovers all output folders (preprocessed, segmented, tracked, label-free)
+- Configurable chunking (XY, Z), compression, and Zarr format (v2/v3)
+- nvCOMP GPU compression support
+- Network copy to shared storage with parallel workers
+
+**Manifest Generation**
+- YAML or CSV manifests cataloguing all pipeline outputs
+- Includes zarr files, feature parquets, classification outputs, and tracking CSVs
+- Network path rewriting for shared storage access
+
+---
+
+## Documentation
+
+- **[Full Documentation](https://allencell.github.io/biofile-segmentation/)** - Complete guides and API reference
+- **[Docker & Beaker Guide](docs/docker-beaker.md)** - Run on local Docker or AI2 Beaker H100 clusters
+- **[Parameter Guide](docs/BFS2_Parameter_Guide.md)** - All 190+ parameters explained
+- **[Nellie Structure Tuning](docs/nellie_structure_tuning.md)** - Detailed guidance for improving structure segmentation quality and runtime
+- **[Installation Guide](docs/installation.md)** - Detailed setup for all platforms
+- **[Quick Start Tutorial](docs/quickstart.md)** - 5-minute walkthrough
+- **[Plugin System](docs/PLUGINS.md)** - Write custom postprocessing plugins (6 built-in examples)
+- **[Testing Guide](docs/TESTING.md)** - For contributors and developers
+- **[Environment Setup](docs/environment-setup.md)** - Dual environment configuration
+
+---
+
+## Usage
+
+### Streamlit GUI
+
+```bash
+# If installed via the standalone installer:
+./bfs2-ui.sh          # Linux
+# bfs2-ui.bat          # Windows
+
+# Or manually:
+source .venv/bin/activate   # Linux/WSL
+streamlit run BFS.py
+```
+
+**Features:**
+- Interactive parameter configuration
+- Real-time processing feedback
+- Napari visualization integration
+- Parameter presets and CSV import/export
+
+### Python API
+
+```python
+from bfs2.api import run_pipeline
+from bfs2.types.requests import PipelineRequest, SegmentationRequest
+from pathlib import Path
+
+# Run complete pipeline
+request = PipelineRequest(
+    input_path=Path("data/experiment.nd2"),
+    output_dir=Path("output/"),
+    stages=["preprocess", "segment", "features", "track"],
+    segmentation=SegmentationRequest(
+        input_path=Path("data/experiment.nd2"),
+        channel="DAPI",
+        output_dir=Path("output/"),
+        use_gpu=True,
+    ),
+)
+result = run_pipeline(request)
+```
+
+### GUI-to-Headless Workflow
+
+BFS2 is designed for a **tune-then-batch** workflow: optimize parameters interactively on a small subset using the GUI, then run identical settings headlessly on your full dataset. Every parameter you configure in the GUI is saved to `processing_parameters.csv`, and the headless CLI reads that same file — no manual translation needed.
+
+#### Step 1: Optimize in the GUI
+
+```bash
+bfs-ui
+```
+
+1. **Load Data** — Select your microscopy file (ND2, CZI, TIFF), set timepoint range, configure 3D bounding box crop
+2. **Preprocess** — Enable black reference subtraction, Z-attenuation correction, denoising, label-free prediction. Tune parameters on 1-2 timepoints
+3. **Segment** — Choose Cellpose model, adjust flow/cellprob thresholds, configure ROI detection channel. Run on a few timepoints to verify masks
+4. **Features** — Select masks to measure, choose channels and metrics
+5. **Track** — Configure tracking method, search radius, gap closing. Verify tracks on the test subset
+6. **Postprocess** — Configure OME-Zarr conversion, manifest generation, network copy paths
+7. **Save** — Click "Save" in the sidebar. All settings are written to `{project}/configs/processing_parameters.csv`
+
+#### Step 2: Prepare the File List
+
+Create a CSV file listing all files to process:
+
+```csv
+path,scene,tp_start,tp_end
+\\server\data\experiment_01.czi,0,1,120
+\\server\data\experiment_02.czi,0,1,48
+\\server\data\experiment_03.nd2,0,1,200
+```
+
+The `tp_start`/`tp_end` columns are optional — if omitted, BFS2 uses the global `tp_range` from the parameters CSV. If a file has fewer timepoints than specified, BFS2 automatically clamps `tp_end` to the file's actual count.
+
+#### Step 3: Run Headless
+
+```bash
+# Activate the environment
+source .venv/bin/activate   # Linux/WSL
+# or: .venv\Scripts\activate  # Windows
+
+# Run the batch pipeline
+bfs batch project/configs/processing_parameters.csv file_list.csv \
+  --output-dir project/ \
+  --stages preprocess,segment,features,classify,track,postprocess \
+  --gpu
+```
+
+**What happens:**
+- Each file in the CSV is processed through all stages sequentially
+- GPU devices, model paths, ROI settings, and all other parameters match exactly what you configured in the GUI
+- Preprocessing outputs go to `project/preprocessed/`, segmentation to `project/segmented/`, etc.
+- Postprocessing auto-discovers all output folders and converts to OME-Zarr
+- Manifests are generated in `project/manifests/`
+- If a file fails, processing continues with the next file
+
+#### Headless CLI Reference
+
+```bash
+# Run specific stages only
+bfs batch params.csv files.csv --output-dir out/ --stages preprocess,segment
+
+# Run without GPU
+bfs batch params.csv files.csv --output-dir out/ --stages preprocess --no-gpu
+
+# Run a single file (no CSV needed)
+bfs pipeline input.nd2 --output-dir out/ --stages preprocess,segment,features,track
+
+# Show system info
+bfs info
+
+# Query project outputs
+bfs query project/ --sql "SELECT * FROM features LIMIT 10"
+```
+
+See [CLI Reference](docs/cli.md) for the full CLI reference.
+
+### Plugins (Custom Postprocessing)
+
+BFS2 includes a plugin system for custom postprocessing analyses that integrate
+into the Streamlit GUI and CLI. Plugins are auto-discovered Python files that
+define parameters as GUI widgets and persist settings to CSV.
+
+**Quick start:**
+
+1. Create a `plugins/` folder inside your project directory
+2. Copy any `plugin_*.py` from `bfs2/plugins/` as a starting point
+3. Open Streamlit app &rarr; Postprocessing &rarr; Plugins tab
+
+**Built-in plugins** (copy to your project's `plugins/` folder to use):
+
+| Plugin | Description |
+|--------|-------------|
+| **Intensity Statistics** | Per-label intensity stats (mean, median, std) |
+| **Threshold Filter** | Global or Otsu thresholding to binary masks |
+| **Mask Overlay Export** | Composite images with segmentation contour overlays |
+| **Cell Sorting Kinetics** | Sorting index, cluster metrics, Moran's I for cell sorting |
+| **Spheroid Fluidization Metrics** | MSD, velocity correlation, polarization, T1 rates, glassy dynamics |
+| **Spheroid Thickness Metrics** | Spheroid geometry, thickness maps, asymmetry, cell-based predictions |
+
+See **[Plugin System Documentation](docs/PLUGINS.md)** for the full API reference
+and guide to writing your own plugins.
+
+---
+
+## Example Workflows
+
+### Basic Segmentation
+
+```python
+from bfs2.api import run_segmentation
+from bfs2.types.requests import SegmentationRequest
+from pathlib import Path
+
+seg_request = SegmentationRequest(
+    input_path=Path("denoised_images/"),
+    output_dir=Path("segmentation/"),
+    channel="DAPI",
+    use_gpu=True,
+)
+result = run_segmentation(seg_request)
+```
+
+### Batch Processing via CLI
+
+The recommended way to batch process is with the `bfs batch` command and CSV configuration:
+
+```bash
+# Prepare file list CSV and parameters CSV from the GUI
+bfs batch params.csv dataset.csv \
+  --stages preprocess,segment,features,track \
+  --output-dir output/ --gpu
+```
+
+### Complete Pipeline with Tracking
+
+```python
+from bfs2.api import run_pipeline
+from bfs2.types.requests import PipelineRequest
+from pathlib import Path
+
+# End-to-end analysis
+request = PipelineRequest(
+    input_path=Path("experiment.nd2"),
+    output_dir=Path("analysis/"),
+    config_path=Path("my_params.csv"),
+)
+result = run_pipeline(request)
+
+if result.success:
+    print(f"Pipeline completed in {result.duration_seconds:.1f}s")
+```
+
+---
+
+## Docker & Cloud Processing
+
+BFS2 provides a GPU-accelerated Docker image for running batch processing on local workstations and AI2 Beaker H100 clusters. Images are published to [**GHCR**](https://github.com/AllenCell/biofile-segmentation/pkgs/container/bfs2-gpu) on every release. See the **[Docker & Beaker Guide](docs/docker-beaker.md)** for full details.
+
+### Quick Start (Docker)
+
+```bash
+# Pull the latest image
+docker pull ghcr.io/allencell/bfs2-gpu:latest
+
+# Run batch processing with all GPUs
+docker run --gpus all \
+  -v ./config:/config:ro -v ./output:/output \
+  ghcr.io/allencell/bfs2-gpu:latest \
+  batch /config/params.csv /config/dataset.csv \
+    --stages preprocess,segment,features,track --output-dir /output
+```
+
+### Quick Start (Beaker H100 Cluster)
+
+```bash
+# Generate experiment spec (4 nodes × 8 H100 GPUs)
+bfs beaker spec my-workspace/config my-workspace/config \
+  --gpu-count 8 --gpu-type h100 --num-nodes 4 \
+  --preemptible --cluster ai2/jupiter-cirrascale-2
+
+# Submit to Beaker
+bfs beaker submit beaker-spec.yaml --workspace ai2/my-workspace
+```
+
+**Key features:**
+- Same `bfs batch` pipeline runs locally and in containers
+- Automatic dataset sharding across multi-node Beaker jobs
+- Preemption-safe checkpoint system — killed jobs resume where they left off
+- S3/cloud paths work natively (fsspec built-in)
+- Docker image auto-built on every release via GitHub Actions
+
+---
+
+## Project Structure
+
+```
+BFS/
+├── bfs2/                      # Main package
+│   ├── cli.py                # Headless batch CLI (bfs batch, bfs beaker)
+│   ├── api.py                # Python API entry points
+│   ├── beaker/               # Beaker experiment spec generator
+│   ├── config/               # Configuration management, parameter schema
+│   ├── features/             # Feature extraction (CPU + GPU backends)
+│   ├── io/                   # File I/O, CZI/ND2 readers, metadata
+│   ├── plugins/              # Plugin system (auto-discovered postprocessing)
+│   ├── postprocessing/       # OME-Zarr conversion, manifest generation
+│   ├── preprocessing/        # Denoise, black ref, z-atten, label-free prediction
+│   ├── segmentation/         # Cellpose 4 + Nellie + ROI detection
+│   ├── tracking/             # Nucleus tracking (overlap, Hungarian, hybrid)
+│   ├── types/                # Typed request/result dataclasses
+│   ├── ui/streamlit_app/     # Streamlit GUI (multi-page app)
+│   ├── utils/                # GPU scheduler, checkpoints, logging
+│   └── visualization/        # Napari integration
+├── tests/                     # Test suite (1,400+ tests)
+├── docs/                      # MkDocs documentation
+├── Dockerfile                 # GPU Docker image (multi-stage, CUDA 13.x)
+├── docker-compose.yml         # Local multi-GPU batch processing
+├── .github/workflows/         # CI/CD: tests, releases, Docker builds
+├── BFS.py                    # GUI entry point
+└── pyproject.toml            # Package configuration
+```
+
+---
+
+## Contributing
+
+We welcome contributions! Please see [CONTRIBUTING.md](docs/contributing.md) for guidelines.
+
+**Quick Contribution Workflow:**
+1. Fork the repository
+2. Create a feature branch: `git checkout -b feature/amazing-feature`
+3. Make your changes with tests
+4. Run tests: `pytest tests/ --cov=bfs2`
+5. Submit a pull request
+
+**Development Setup:**
+```bash
+# Clone repository
+git clone https://github.com/AllenCell/biofile-segmentation.git
+cd BFS
+
+# Run installer with dev dependencies
+./install/install.sh --dev              # Linux/WSL
+# or
+.\install\install.ps1 -Dev              # Windows
+
+# Activate environment
+source .venv/bin/activate       # Linux/WSL
+# or
+.\.venv\Scripts\Activate.ps1    # Windows
+
+# Install pre-commit hooks
+pre-commit install
+
+# Run tests
+pytest tests/ -v
+```
+
+---
+
+## Testing
+
+BFS2 has comprehensive test coverage:
+
+```bash
+# Run all tests
+pytest
+
+# Run with coverage
+pytest --cov=bfs2 --cov-report=html
+
+# Run specific test types
+pytest -m unit          # Fast unit tests
+pytest -m integration   # Integration tests
+pytest -m gui           # GUI tests
+```
+
+**Test Statistics:**
+- **Total Tests**: 1,400+
+- **Test Types**: Unit, Integration, GUI
+- **CI/CD**: Multi-OS (Ubuntu, Windows), Python 3.12-3.14
+- **Covers**: CLI batch pipeline, state persistence, ROI detection, postprocessing, manifest generation
+
+See [TESTING.md](docs/TESTING.md) for detailed testing documentation.
+
+---
+
+## Citation
+
+If you use BFS2 in your research, please cite:
+
+```bibtex
+@software{bfs2_2025,
+  author = {Thirstrup, Derek},
+  title = {BFS2: Bioimage Feature Suite 2},
+  year = {2025},
+  url = {https://github.com/AllenCell/biofile-segmentation}
+}
+```
+
+**Cellpose Citations:**
+
+This software uses Cellpose 3 and 4. Please cite:
+
+- Cellpose 3 (denoising): Pachitariu & Stringer (2022) Nature Methods
+- Cellpose 4 (segmentation): Latest Cellpose version
+
+---
+
+## License
+
+BFS2 is licensed under the **BSD 3-Clause License**. See [LICENSE](LICENSE) for details.
+
+**Dependencies:**
+- Cellpose: BSD 3-Clause License
+- Nellie: Creative Commons Attribution 4.0 International (CC BY 4.0)
+- NumPy, SciPy, pandas: BSD licenses
+- Streamlit: Apache 2.0 License
+
+---
+
+## Support
+
+- **Issues**: [GitHub Issues](https://github.com/AllenCell/biofile-segmentation/issues)
+- **Discussions**: [GitHub Discussions](https://github.com/AllenCell/biofile-segmentation/discussions)
+- **Documentation**: [Full Docs](https://allencell.github.io/biofile-segmentation/)
+
+---
+
+## Troubleshooting
+
+### Napari OME-Zarr Viewing Issues
+
+If you experience issues viewing OME-Zarr files in napari with the `napari-ome-zarr` plugin:
+
+**Black images or IndexError when switching to 3D view:**
+- Go to napari **Settings** (gear icon) → **Experimental** → Enable **"Render Images Asynchronously"**
+- This resolves a known napari bug with 2D/3D view switching for chunked data
+
+**Images appear black with all pixel values showing 0:**
+- This was caused by a `dimension_separator` mismatch between zarr writers and ome-zarr reader
+- Fixed in BFS2 v2.0.0+ - regenerate your zarr files if they were created with an older version
+
+---
+
+## Acknowledgments
+
+- **Cellpose Team**: For the excellent segmentation and denoising models
+- **Napari Team**: For the powerful visualization framework
+- **Streamlit**: For the intuitive GUI framework
+- **Allen Institute for Cell Science**: Original BFS v1 development
+- **Contributors**: All contributors to this project
+
+---
+
+## Roadmap
+
+### Current Version (v2.0.0)
+- Complete refactored architecture with typed request/result pattern
+- Dual environment support (CP3 for denoising + CP4 for segmentation)
+- Label-free prediction (brightfield-to-fluorescence) with TensorRT acceleration
+- Nellie structure segmentation (organelle/branch-level labels)
+- GUI-to-headless parity — all GUI settings saved to CSV and read by CLI
+- Headless batch processing with per-file timepoint clamping
+- OME-Zarr postprocessing with auto-discovery of all output folders
+- Manifest generation (YAML/CSV) cataloguing zarr, features, classification, and tracking outputs
+- Dual-GPU support with per-stage device selection
+- ROI detection with configurable channel selection (including label-free channels)
+- Project root persistence across app restarts
+- Plugin system for custom postprocessing analyses
+- 1,400+ tests with CI on Linux and Windows
+- Improved preprocessing pipeline (apply before ROI crop to avoid edge artifacts)
+- Faster raw extraction with zstd compression and ProcessPoolExecutor
+- ROI minimum component size filtering
+
+### New in v2.1.5
+- Docker GPU image with dual Python environments (CP3 + CP4)
+- AI2 Beaker cluster support with multi-node dataset sharding
+- Preemption-safe checkpoint system for fault-tolerant batch processing
+- S3/cloud storage support via fsspec (ND2, CZI, OME-Zarr)
+- Automated Docker image builds on every release (GHCR)
+
+### Planned Features
+- PyPI publishing
+
+
+---
+
+<!-- Screenshots section: uncomment when images are added to docs/images/
+## Screenshots
+
+### Streamlit GUI
+![Streamlit Interface](docs/images/streamlit_gui.png)
+*Interactive parameter configuration and pipeline execution*
+
+### Napari Visualization
+![Napari Viewer](docs/images/napari_viewer.png)
+*3D segmentation and tracking visualization*
+
+### Results Dashboard
+![Results Dashboard](docs/images/results_dashboard.png)
+*Feature extraction and analysis results*
+-->
+
+---
+
+**Ready to get started?** → [Installation Guide](docs/installation.md)
+
+**Questions?** → [GitHub Discussions](https://github.com/AllenCell/biofile-segmentation/discussions)
+
+**Found a bug?** → [Report an Issue](https://github.com/AllenCell/biofile-segmentation/issues/new/choose)

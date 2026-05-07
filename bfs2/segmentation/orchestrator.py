@@ -1,0 +1,5450 @@
+"""
+Segmentation orchestrator for BFS 2.0 pipeline.
+
+Coordinates segmentation execution with smart input selection and
+composite image generation for multi-channel workflows.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import math
+import os
+import re
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+import pandas as pd
+from bioio import BioImage
+
+from bfs2.utils.gpu_scheduler import (
+    GPUDeviceScheduler,
+    autotune_gpu_slots_per_device,
+    bind_gpu_device,
+    format_gpu_runtime_summary,
+    make_torch_device,
+    resolve_gpu_devices,
+    set_gpu_device,
+    warmup_torch_device,
+)
+
+if TYPE_CHECKING:
+    from bfs2.utils.batch_logger import BatchProcessingLogger
+
+from bfs2.utils.timer import performance_timer
+
+from .cellpose_wrapper import eval_2d_stitched, eval_3d_flows
+from .channel_utils import (
+    create_composite_image,
+    extract_roi_source_volume,
+    select_segmentation_input_path,
+)
+from .percentile_stretch import compute_background_noise_floor, preprocess_flow_volume, preprocess_stitched_volume
+from .postprocessing import filter_single_slice_objects, fix_plane_disconnected_fragments
+from .roi_detection import detect_roi_smart
+
+logger = logging.getLogger(__name__)
+
+
+def _resolve_optional_positive_float(
+    params: dict[str, Any],
+    *keys: str,
+) -> tuple[float | None, str | None]:
+    """Return the first positive finite float found among the provided parameter keys."""
+    for key in keys:
+        raw_value = params.get(key)
+        if raw_value in (None, ""):
+            continue
+        try:
+            value = float(raw_value)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(value) and value > 0:
+            return value, key
+    return None, None
+
+
+def _resolve_optional_float(params: dict[str, Any], *keys: str) -> tuple[float | None, str | None]:
+    """Return the first finite float found among the provided parameter keys."""
+    for key in keys:
+        raw_value = params.get(key)
+        if raw_value in (None, ""):
+            continue
+        try:
+            value = float(raw_value)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(value):
+            return value, key
+    return None, None
+
+
+def _resolve_optional_int(params: dict[str, Any], *keys: str) -> tuple[int | None, str | None]:
+    """Return the first integer found among the provided parameter keys."""
+    for key in keys:
+        raw_value = params.get(key)
+        if raw_value in (None, ""):
+            continue
+        try:
+            return int(raw_value), key
+        except (TypeError, ValueError):
+            continue
+    return None, None
+
+
+def _resolve_bool(params: dict[str, Any], *keys: str, default: bool = False) -> tuple[bool, str | None]:
+    """Return the first parseable boolean among the provided parameter keys."""
+    truthy = {"1", "true", "yes", "on"}
+    falsy = {"0", "false", "no", "off"}
+    for key in keys:
+        raw_value = params.get(key)
+        if raw_value in (None, ""):
+            continue
+        if isinstance(raw_value, bool):
+            return raw_value, key
+        text = str(raw_value).strip().lower()
+        if text in truthy:
+            return True, key
+        if text in falsy:
+            return False, key
+    return default, None
+
+
+def _resolve_choice(
+    params: dict[str, Any],
+    *keys: str,
+    default: str,
+    allowed: set[str],
+) -> tuple[str, str | None]:
+    """Return the first allowed string choice among the provided parameter keys."""
+    for key in keys:
+        raw_value = params.get(key)
+        if raw_value in (None, ""):
+            continue
+        value = str(raw_value).strip().lower()
+        if value in allowed:
+            return value, key
+    return default, None
+
+
+def _extract_model_name(model_path_or_type: str) -> str:
+    """Extract model name for TRT engine cache key.
+
+    '/models/cpsam_20250926_160202' → 'cpsam_20250926_160202'
+    'cpsam' → 'cpsam'
+    """
+    if Path(model_path_or_type).exists():
+        return Path(model_path_or_type).name
+    return model_path_or_type
+
+
+def _resolve_model_path(model_path_or_type: str) -> tuple[str, bool]:
+    """Return ``(resolved_path_or_type, is_custom)``.
+
+    - File path → absolute path, ``is_custom=True``.
+    - Directory path (legacy CSVs from pre-fix UI) → resolve to the single
+      weights file whose stem matches the folder name, or the sole file if
+      the folder contains exactly one. Ambiguous folders raise ``ValueError``
+      rather than silently picking a sidecar (README, config.json, …).
+    - An absolute path or a relative path containing a separator that does
+      not exist on disk is kept as a custom entry: classifying a stale
+      user-supplied path as ``built-in`` would produce misleading
+      ``built-in …`` log lines instead of surfacing the missing file.
+    - Bare strings (built-in ids like ``"nuclei"`` / ``"cpsam"``, empty
+      string) → returned unchanged, ``is_custom=False``.
+    """
+    # Empty string collapses to ``Path(".")`` which would spuriously look
+    # like a custom model; treat it as a built-in sentinel instead.
+    if not model_path_or_type:
+        return model_path_or_type, False
+    p = Path(model_path_or_type)
+    if p.is_file():
+        return str(p.resolve()), True
+    if p.is_dir():
+        try:
+            children = [c for c in p.iterdir() if c.is_file() and not c.name.startswith(".")]
+        except PermissionError:
+            return str(p.resolve()), True
+        if not children:
+            return str(p.resolve()), True
+        stem_match = [c for c in children if c.stem == p.name]
+        if len(stem_match) == 1:
+            return str(stem_match[0].resolve()), True
+        if len(children) == 1:
+            return str(children[0].resolve()), True
+        raise ValueError(
+            f"Custom model directory '{p}' is ambiguous: expected exactly one "
+            f"weights file, or one whose stem matches '{p.name}'. "
+            f"Found: {sorted(c.name for c in children)}. "
+            f"Rename the weights file to '{p.name}' or remove sidecar files."
+        )
+    # Bare built-in id (no separator and no extension) — return unchanged.
+    has_separator = os.sep in model_path_or_type or (os.altsep is not None and os.altsep in model_path_or_type)
+    if not has_separator and not p.suffix:
+        return model_path_or_type, False
+    # A stale custom path (absolute or relative with separator) — preserve
+    # so the log and ``CellposeModel`` surface "file not found" instead of
+    # silently falling back to a built-in model.
+    return str(p.resolve()) if p.is_absolute() else model_path_or_type, True
+
+
+def _trt_cache_for(
+    resolved_model: str,
+    is_custom: bool,
+    project_root: str | Path,
+) -> Path:
+    """Return the TensorRT engine-cache directory for a resolved model.
+
+    Custom models cache next to their weights file (so bundled model
+    directories stay self-contained); built-in models cache under
+    ``<project_root>/.trt_cache``. Per-model derivation prevents cache
+    collisions when nuclei is built-in and cell is custom (or vice versa).
+    """
+    if is_custom:
+        return Path(resolved_model).parent / ".trt_cache"
+    return Path(project_root) / ".trt_cache"
+
+
+def _format_model_source(role: str, model_path_or_type: str) -> str:
+    """Describe a model as ``built-in`` or ``custom`` with its resolved path/id."""
+    resolved, is_custom = _resolve_model_path(model_path_or_type)
+    kind = "custom" if is_custom else "built-in"
+    return f"{kind} {role} model: {resolved}"
+
+
+def _maybe_compile_model(
+    model: Any,
+    params: dict[str, Any],
+    device_id: int | None = None,
+    cache_dir: Path | None = None,
+    model_name: str = "cpsam",
+) -> Any:
+    """Apply TensorRT or torch.compile to a Cellpose model if enabled.
+
+    TensorRT takes priority over torch.compile if both are enabled.
+    Falls back gracefully if compilation fails.
+    """
+    use_tensorrt = str(params.get("seg_use_tensorrt", "False")).lower() == "true"
+    compile_model = str(params.get("seg_compile_model", "False")).lower() == "true"
+    use_bfloat16 = str(params.get("seg_use_bfloat16", "False")).lower() == "true"
+
+    if not use_tensorrt and not compile_model:
+        return model
+
+    if use_tensorrt:
+        from bfs2.segmentation.trt_compile import compile_model_trt
+
+        trt_cache = cache_dir or Path.cwd() / ".trt_cache"
+        batch_size = int(params.get("seg_batch_size", "64"))
+        with performance_timer("model_compilation", model=model_name, backend="tensorrt"):
+            return compile_model_trt(
+                model,
+                cache_dir=trt_cache,
+                device_id=device_id if device_id is not None else 0,
+                use_bfloat16=use_bfloat16,
+                batch_size=batch_size,
+                model_name=model_name,
+            )
+
+    # torch.compile fallback (no extra deps)
+    from bfs2.segmentation.trt_compile import compile_model_torch
+
+    with performance_timer("model_compilation", model=model_name, backend="torch_compile"):
+        return compile_model_torch(model)
+
+
+# ============================================================================
+# Async Post-Processing Pipeline
+# ============================================================================
+# Allows boundary mode and other post-processing to run in background
+# while GPU continues with next segmentation, maximizing GPU utilization.
+
+_postprocess_executor: ThreadPoolExecutor | None = None
+_pending_postprocess_futures: list = []
+_postprocess_lock = threading.RLock()
+
+
+def _get_postprocess_executor() -> ThreadPoolExecutor:
+    """Get or create the post-processing executor (thread-safe)."""
+    global _postprocess_executor
+    if _postprocess_executor is None:
+        with _postprocess_lock:
+            if _postprocess_executor is None:
+                # Use 2 workers: one for current task, one for overlap
+                _postprocess_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="postprocess")
+    return _postprocess_executor
+
+
+def submit_async_postprocess(func, *args, **kwargs):
+    """
+    Submit a post-processing task to run asynchronously.
+
+    This allows CPU-bound post-processing (like boundary mode) to run
+    in a background thread while GPU segmentation continues.
+
+    Returns
+    -------
+    Future
+        A Future object that can be used to get the result later.
+    """
+    executor = _get_postprocess_executor()
+    future = executor.submit(func, *args, **kwargs)
+    with _postprocess_lock:
+        _pending_postprocess_futures.append(future)
+    return future
+
+
+def wait_for_pending_postprocess(timeout: float | None = None):
+    """
+    Wait for all pending post-processing tasks to complete.
+
+    Call this at the end of batch processing to ensure all tasks finish.
+    """
+    global _pending_postprocess_futures
+    with _postprocess_lock:
+        pending = list(_pending_postprocess_futures)
+        _pending_postprocess_futures = []
+
+    if not pending:
+        return
+
+    logger.info(f"Waiting for {len(pending)} pending post-processing tasks...")
+    for future in as_completed(pending, timeout=timeout):
+        try:
+            future.result()  # Raise any exceptions
+        except Exception as e:
+            logger.error(f"Post-processing task failed: {e}")
+
+
+def shutdown_postprocess_executor():
+    """Shutdown the post-processing executor."""
+    global _postprocess_executor, _pending_postprocess_futures
+    with _postprocess_lock:
+        if _postprocess_executor is not None:
+            wait_for_pending_postprocess()
+            _postprocess_executor.shutdown(wait=True)
+            _postprocess_executor = None
+            _pending_postprocess_futures = []
+
+
+# Import debug utilities
+try:
+    from ..utils.debug_utils import PerformanceTimer, log_array_operation, log_file_io, log_step
+except ImportError:
+    # Fallback if debug_utils not available
+    def log_step(msg, debug_mode=True):
+        pass
+
+    def log_file_io(*args, **kwargs):
+        pass
+
+    def log_array_operation(*args, **kwargs):
+        pass
+
+    class PerformanceTimer:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+
+def _win_safe_path(p: Path) -> str:
+    """Return a string path with Windows extended-length prefix when needed."""
+    s = str(p)
+    if len(s) > 250 and not s.startswith("\\\\?\\") and os.name == "nt":
+        return f"\\\\?\\{os.path.abspath(s)}"
+    return s
+
+
+def _borrow_model_from_pool(
+    model_cache: tuple | None,
+    device_id: int | None,
+    compartment: str,
+    timeout: float = 600,
+    poll_interval: float = 30,
+) -> Any:
+    """Borrow a pre-loaded model from the pool for a specific device.
+
+    Retries with ``poll_interval`` until ``timeout`` total seconds have elapsed.
+    Large 3D volumes can take several minutes per segmentation, so the default
+    total timeout is generous (600 s) while still logging progress.
+
+    Parameters
+    ----------
+    model_cache : tuple of (nuclei_pool, cyto_pool) dicts, or None
+    device_id : GPU device ID (int) or None for CPU
+    compartment : 'nuclei' or 'cyto'
+    timeout : total seconds to wait before giving up
+    poll_interval : seconds per attempt before retrying
+
+    Returns None if model_cache is None or no model for this device.
+    """
+    if model_cache is None:
+        return None
+    nuclei_pool, cyto_pool = model_cache
+    pool = nuclei_pool if compartment == "nuclei" else cyto_pool
+    key = -1 if device_id is None else int(device_id)
+    if key not in pool:
+        return None
+
+    import time
+
+    deadline = time.monotonic() + timeout
+    attempt = 0
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        wait = min(poll_interval, remaining)
+        try:
+            model = pool[key].get(timeout=wait)
+            if attempt > 0:
+                logger.info(
+                    f"_borrow_model_from_pool: got {compartment} model for device {key} after {attempt} retries"
+                )
+            else:
+                logger.debug(f"_borrow_model_from_pool: got {compartment} model for device {key}")
+            return model
+        except Exception:
+            attempt += 1
+            elapsed = timeout - remaining + wait
+            logger.info(
+                f"_borrow_model_from_pool: waiting for {compartment} model on device {key} "
+                f"(attempt {attempt}, {elapsed:.0f}/{timeout:.0f}s elapsed)"
+            )
+
+    logger.error(
+        f"_borrow_model_from_pool: timed out waiting for {compartment} model on device {key} "
+        f"after {timeout:.0f}s — another worker may be stuck"
+    )
+    return None
+
+
+def _return_model_to_pool(
+    model_cache: tuple | None,
+    device_id: int | None,
+    compartment: str,
+    model: Any,
+) -> None:
+    """Return a borrowed model to the pool."""
+    if model_cache is None or model is None:
+        return
+    nuclei_pool, cyto_pool = model_cache
+    pool = nuclei_pool if compartment == "nuclei" else cyto_pool
+    key = -1 if device_id is None else int(device_id)
+    if key in pool:
+        pool[key].put(model)
+        logger.debug(f"_return_model_to_pool: returned {compartment} model to device {key}")
+
+
+def save_preprocess_crop(volume: np.ndarray, output_dir: Path, base_name: str, suffix: str = "") -> None:
+    """
+    Save preprocessed volume crop for debugging.
+
+    Parameters
+    ----------
+    volume : np.ndarray
+        Preprocessed volume (float32 [0,1] or original dtype)
+        Can be 3D (Z, Y, X) or 4D (Z, C, Y, X) for composite images
+    output_dir : Path
+        Output directory (PreprocessCrops subfolder will be created)
+    base_name : str
+        Base filename for the output
+    suffix : str, optional
+        Suffix to add (e.g., "_nuclei", "_cyto", "_composite")
+    """
+    try:
+        import tifffile
+
+        # Create PreprocessCrops subfolder
+        preprocess_dir = output_dir / "PreprocessCrops"
+        preprocess_dir.mkdir(parents=True, exist_ok=True)
+
+        # Convert float32 [0,1] to uint16 for better compatibility
+        if volume.dtype == np.float32 or volume.dtype == np.float64:
+            # Scale to uint16 range
+            vol_scaled = np.clip(volume * 65535, 0, 65535).astype(np.uint16)
+        else:
+            vol_scaled = volume
+
+        # Save with compression and proper metadata for ImageJ
+        output_path = preprocess_dir / f"{base_name}{suffix}_preprocessed.tif"
+
+        # Determine metadata based on dimensionality
+        if vol_scaled.ndim == 4:
+            # 4D: (Z, C, Y, X) - composite image
+            # ImageJ expects ZCYX order with proper metadata
+            metadata = {"axes": "ZCYX"}
+            logger.info(
+                f"Saving 4D composite: shape={vol_scaled.shape}, dtype={vol_scaled.dtype}, "
+                f"min={vol_scaled.min()}, max={vol_scaled.max()}, axes=ZCYX"
+            )
+        elif vol_scaled.ndim == 3:
+            # 3D: (Z, Y, X)
+            metadata = {"axes": "ZYX"}
+            logger.info(
+                f"Saving 3D volume: shape={vol_scaled.shape}, dtype={vol_scaled.dtype}, "
+                f"min={vol_scaled.min()}, max={vol_scaled.max()}, axes=ZYX"
+            )
+        else:
+            metadata = {}
+            logger.warning(f"Unexpected ndim={vol_scaled.ndim}, shape={vol_scaled.shape}")
+
+        # Use zlib compression for ImageJ compatibility (zstd is not supported by ImageJ)
+        # Write to path string directly when possible — tifffile's imagej=True mode
+        # needs seekable output to write correct metadata headers. File handles can
+        # corrupt ImageJ metadata for multi-channel (4D) TIFFs.
+        # Only fall back to file handle for Windows long paths (>250 chars).
+        safe_path = _win_safe_path(output_path)
+        if safe_path != str(output_path):
+            # Long path: must use file handle
+            with open(safe_path, "wb") as fh:
+                tifffile.imwrite(fh, vol_scaled, imagej=True, metadata=metadata, compression="zlib")
+        else:
+            tifffile.imwrite(str(output_path), vol_scaled, imagej=True, metadata=metadata, compression="zlib")
+
+        file_size_mb = os.path.getsize(safe_path) / (1024**2)
+        logger.info(f"Saved preprocessed crop: {output_path} ({file_size_mb:.2f} MB)")
+
+    except Exception as e:
+        logger.warning(f"Failed to save preprocessed crop: {e}")
+
+
+def load_preprocess_crop(output_dir: Path, base_name: str, suffix: str = "") -> np.ndarray | None:
+    """
+    Load preprocessed volume crop if it exists.
+
+    Parameters
+    ----------
+    output_dir : Path
+        Output directory (PreprocessCrops subfolder will be searched)
+    base_name : str
+        Base filename to look for
+    suffix : str, optional
+        Suffix that was added (e.g., "_nuclei_2d_stitched_masks")
+
+    Returns
+    -------
+    volume : np.ndarray or None
+        Loaded volume, or None if file doesn't exist
+    """
+    try:
+        import tifffile
+
+        preprocess_dir = output_dir / "PreprocessCrops"
+        input_path = preprocess_dir / f"{base_name}{suffix}_preprocessed.tif"
+
+        logger.info(f"Looking for preprocessed crop: {input_path}")
+
+        if input_path.exists():
+            safe_path = _win_safe_path(input_path)
+            with open(safe_path, "rb") as fh:
+                volume = tifffile.imread(fh)
+            logger.info(f"Loaded preprocessed crop: {input_path} (shape={volume.shape}, dtype={volume.dtype})")
+            return volume
+        else:
+            logger.warning(f"Preprocessed crop not found: {input_path}")
+            # List contents of PreprocessCrops dir if it exists
+            if preprocess_dir.exists():
+                files = list(preprocess_dir.glob("*_masks_preprocessed.tif"))
+                logger.info(f"Available mask files in {preprocess_dir}: {[f.name for f in files[:5]]}")
+            return None
+
+    except Exception as e:
+        logger.warning(f"Failed to load preprocessed crop: {e}")
+        return None
+
+
+def save_segmentation_metadata(
+    output_dir: Path,
+    base_name: str,
+    suffix: str,
+    original_shape: tuple,
+    downsample: int,
+    roi: tuple | None,
+) -> None:
+    """Save metadata JSON sidecar alongside mask files for later reconstruction."""
+    try:
+        preprocess_dir = output_dir / "PreprocessCrops"
+        preprocess_dir.mkdir(parents=True, exist_ok=True)
+
+        metadata = {
+            "original_shape": [int(x) for x in original_shape],
+            "downsample": int(downsample),
+            "roi": [int(x) for x in roi] if roi is not None else None,
+        }
+
+        metadata_path = preprocess_dir / f"{base_name}{suffix}_metadata.json"
+        safe_path = _win_safe_path(metadata_path)
+        with open(safe_path, "w") as f:
+            f.write(json.dumps(metadata, indent=2))
+        logger.info(f"Saved segmentation metadata: {metadata_path}")
+    except Exception as e:
+        logger.error(
+            f"Failed to save segmentation metadata for {base_name}{suffix}: {e}",
+            exc_info=True,
+        )
+
+
+def load_segmentation_metadata(output_dir: Path, base_name: str, suffix: str) -> dict | None:
+    """Load metadata JSON sidecar if it exists."""
+    try:
+        metadata_path = output_dir / "PreprocessCrops" / f"{base_name}{suffix}_metadata.json"
+        safe_path = _win_safe_path(metadata_path)
+        if metadata_path.exists():
+            with open(safe_path) as f:
+                metadata = json.loads(f.read())
+            logger.info(f"Loaded segmentation metadata: {metadata_path}")
+            return metadata
+        logger.info(f"No metadata file found at: {metadata_path}")
+        return None
+    except Exception as e:
+        logger.warning(f"Failed to load segmentation metadata: {e}")
+        return None
+
+
+def read_volume_shape(file_path: Path) -> tuple | None:
+    """Read volume shape from TIFF header without loading pixel data."""
+    try:
+        import tifffile
+
+        with tifffile.TiffFile(str(file_path)) as tif:
+            series = tif.series[0]
+            shape = series.shape
+            logger.info(f"Read volume shape from header: {file_path} -> {shape}")
+            return shape
+    except Exception as e:
+        logger.warning(f"Failed to read volume shape from {file_path}: {e}")
+        return None
+
+
+def uncrop_and_upsample_masks(
+    masks: np.ndarray,
+    original_shape: tuple,
+    downsample: int,
+    roi: tuple | None,
+) -> np.ndarray:
+    """Un-crop and upsample masks to match original volume dimensions.
+
+    Mirrors the inline logic from the normal Cellpose path:
+    1. If ROI was used, place masks back into full downsampled volume
+    2. If downsampled, upsample to original dimensions
+    """
+    if roi is not None:
+        z_min, z_max, y_min, y_max, x_min, x_max = roi
+        if downsample > 1:
+            ds_shape = (
+                math.ceil(original_shape[0] / downsample),
+                math.ceil(original_shape[1] / downsample),
+                math.ceil(original_shape[2] / downsample),
+            )
+        else:
+            ds_shape = original_shape
+
+        full_masks = np.zeros(ds_shape, dtype=masks.dtype)
+        full_masks[z_min:z_max, y_min:y_max, x_min:x_max] = masks
+        masks = full_masks
+        logger.info(f"Un-cropped masks to downsampled volume shape: {masks.shape}")
+
+    if downsample > 1:
+        logger.info(f"Upsampling masks by {downsample}x to original size...")
+        masks = upsample_masks(masks, original_shape, downsample)
+
+    return masks
+
+
+def find_all_input_files(
+    raw_path: str, project_root: str, use_denoised: bool, use_raw: bool, custom_input_path: str, channel_index: int
+) -> list[Path]:
+    """
+    Find ALL input files for batch processing.
+
+    Returns list of ALL TIFF files matching the channel pattern in the selected directory.
+    """
+    # Debug logging
+    logger.info(f"[find_all_input_files] raw_path={raw_path}")
+    logger.info(f"[find_all_input_files] project_root={project_root}")
+    logger.info(f"[find_all_input_files] use_denoised={use_denoised}, use_raw={use_raw}")
+    logger.info(f"[find_all_input_files] custom_input_path='{custom_input_path}'")
+    logger.info(f"[find_all_input_files] channel_index={channel_index}")
+
+    project_root = Path(project_root)
+
+    # Priority 1: Custom path
+    if custom_input_path and custom_input_path.strip() and str(custom_input_path).lower() not in ["", "nan", "none"]:
+        custom_path = Path(custom_input_path)
+        if custom_path.is_file():
+            return [custom_path]
+        elif custom_path.is_dir():
+            # Search recursively to find files in scene subfolders (e.g., filename_S0/)
+            # Use set() to deduplicate (Windows case-insensitive filesystem can match same file multiple times)
+            files = sorted(
+                set(
+                    list(custom_path.rglob(f"*_C{channel_index}_*.tif"))
+                    + list(custom_path.rglob(f"*_C{channel_index}_*.tiff"))
+                )
+            )
+            if files:
+                return files
+            # Fallback to all tiffs
+            files = sorted(set(list(custom_path.rglob("*.tif")) + list(custom_path.rglob("*.tiff"))))
+            return files if files else []
+
+    # Priority 2: Denoised
+    if use_denoised:
+        denoised_dir = project_root / "Denoised"
+        if denoised_dir.exists() and denoised_dir.is_dir():
+            # Search recursively to find files in scene subfolders (e.g., filename_S0/)
+            # Use set() to deduplicate (Windows case-insensitive filesystem can match same file multiple times)
+            files = sorted(
+                set(
+                    list(denoised_dir.rglob(f"*_C{channel_index}_*.tif"))
+                    + list(denoised_dir.rglob(f"*_C{channel_index}_*.tiff"))
+                )
+            )
+            if files:
+                logger.info(f"Found {len(files)} denoised files for channel {channel_index}")
+                return files
+            # Fallback to all tiffs
+            files = sorted(set(list(denoised_dir.rglob("*.tif")) + list(denoised_dir.rglob("*.tiff"))))
+            if files:
+                logger.warning(f"No channel-specific files found, using {len(files)} generic TIFF files")
+                return files
+
+    # Priority 3: Raw
+    if use_raw:
+        raw_dir = project_root / "Raw"
+        if raw_dir.exists() and raw_dir.is_dir():
+            # Search recursively to find files in scene subfolders (e.g., filename_S0/)
+            # Use set() to deduplicate (Windows case-insensitive filesystem can match same file multiple times)
+            files = sorted(
+                set(
+                    list(raw_dir.rglob(f"*_C{channel_index}_*.tif")) + list(raw_dir.rglob(f"*_C{channel_index}_*.tiff"))
+                )
+            )
+            if files:
+                logger.info(f"Found {len(files)} raw files for channel {channel_index}")
+                return files
+            # Fallback to all tiffs
+            files = sorted(set(list(raw_dir.rglob("*.tif")) + list(raw_dir.rglob("*.tiff"))))
+            if files:
+                logger.warning(f"No channel-specific files found, using {len(files)} generic TIFF files")
+                return files
+
+    # Priority 4: Original raw path
+    logger.info("[find_all_input_files] Trying Priority 4: raw_path")
+    raw_path = Path(raw_path)
+    logger.info(f"[find_all_input_files] raw_path.exists() = {raw_path.exists()}")
+    if raw_path.exists():
+        logger.info(f"[find_all_input_files] raw_path.is_dir() = {raw_path.is_dir()}")
+        if raw_path.is_file():
+            return [raw_path]
+        elif raw_path.is_dir():
+            # Try channel-specific pattern first (non-recursive)
+            # Use set() to deduplicate (Windows case-insensitive filesystem can match same file multiple times)
+            files = sorted(
+                set(
+                    list(raw_path.glob(f"*_C{channel_index}_*.tif"))
+                    + list(raw_path.glob(f"*_C{channel_index}_*.tiff"))
+                    + list(raw_path.glob(f"*_C{channel_index}_*.TIF"))
+                    + list(raw_path.glob(f"*_C{channel_index}_*.TIFF"))
+                )
+            )
+            logger.info(f"[find_all_input_files] Found {len(files)} channel-specific files via glob (non-recursive)")
+
+            # If no files found, try recursive search with channel pattern
+            if not files:
+                files = sorted(
+                    set(
+                        list(raw_path.rglob(f"*_C{channel_index}_*.tif"))
+                        + list(raw_path.rglob(f"*_C{channel_index}_*.tiff"))
+                        + list(raw_path.rglob(f"*_C{channel_index}_*.TIF"))
+                        + list(raw_path.rglob(f"*_C{channel_index}_*.TIFF"))
+                    )
+                )
+                logger.info(f"[find_all_input_files] Found {len(files)} channel-specific files via rglob (recursive)")
+
+            # Fallback: if still no files, try all TIF files (legacy behavior)
+            if not files:
+                files = sorted(
+                    set(
+                        list(raw_path.glob("*.tif"))
+                        + list(raw_path.glob("*.tiff"))
+                        + list(raw_path.glob("*.TIF"))
+                        + list(raw_path.glob("*.TIFF"))
+                    )
+                )
+                logger.info(f"[find_all_input_files] Found {len(files)} generic TIF files via glob (fallback)")
+
+                if not files:
+                    files = sorted(
+                        set(
+                            list(raw_path.rglob("*.tif"))
+                            + list(raw_path.rglob("*.tiff"))
+                            + list(raw_path.rglob("*.TIF"))
+                            + list(raw_path.rglob("*.TIFF"))
+                        )
+                    )
+                    logger.info(f"[find_all_input_files] Found {len(files)} generic TIF files via rglob (fallback)")
+
+            if files:
+                logger.info(f"[find_all_input_files] First few files: {[f.name for f in files[:3]]}")
+            return files if files else []
+
+    logger.warning("[find_all_input_files] No input files found - raw_path doesn't exist or no files")
+    return []
+
+
+def resize_volume(volume: np.ndarray, factor: int) -> np.ndarray:
+    """
+    Downsample volume by integer factor using simple slicing with edge padding.
+
+    This matches the v18 implementation for perfect reversibility.
+
+    Parameters
+    ----------
+    volume : np.ndarray
+        Input 3D volume (Z, Y, X)
+    factor : int
+        Downsampling factor (e.g., 2 for 2x downsampling)
+
+    Returns
+    -------
+    resized : np.ndarray
+        Downsampled volume
+
+    Notes
+    -----
+    - Pads volume to multiples of factor using edge mode
+    - Downsamples by slicing: volume[::factor, ::factor, ::factor]
+    - Preserves dtype for perfect upsampling later
+    """
+    if factor == 1:
+        return volume
+
+    # For single Z-slice (2D promoted to 3D), only downsample Y,X
+    if volume.shape[0] == 1:
+        y_target = math.ceil(volume.shape[1] / factor) * factor
+        x_target = math.ceil(volume.shape[2] / factor) * factor
+        pad_y = y_target - volume.shape[1]
+        pad_x = x_target - volume.shape[2]
+        if pad_y or pad_x:
+            v = np.pad(volume, ((0, 0), (0, pad_y), (0, pad_x)), mode="edge")
+        else:
+            v = volume
+        resized = v[:, ::factor, ::factor]
+        if resized.dtype != volume.dtype:
+            resized = resized.astype(volume.dtype)
+        logger.info(f"Downsampled 2D volume by {factor}x (YX only): {volume.shape} -> {resized.shape}")
+        return resized
+
+    # Pad to multiples of factor
+    z_target = math.ceil(volume.shape[0] / factor) * factor
+    y_target = math.ceil(volume.shape[1] / factor) * factor
+    x_target = math.ceil(volume.shape[2] / factor) * factor
+
+    pad_z = z_target - volume.shape[0]
+    pad_y = y_target - volume.shape[1]
+    pad_x = x_target - volume.shape[2]
+
+    if pad_z or pad_y or pad_x:
+        v = np.pad(volume, ((0, pad_z), (0, pad_y), (0, pad_x)), mode="edge")
+        logger.debug(f"Padded volume to multiples of {factor}: {volume.shape} -> {v.shape}")
+    else:
+        v = volume
+
+    # Downsample by slicing
+    resized = v[::factor, ::factor, ::factor]
+
+    if resized.dtype != volume.dtype:
+        resized = resized.astype(volume.dtype)
+
+    logger.info(f"Downsampled volume by {factor}x: {volume.shape} -> {resized.shape} ({resized.nbytes / 1e6:.1f}MB)")
+    return resized
+
+
+def upsample_masks(masks: np.ndarray, target_shape: tuple, factor: int) -> np.ndarray:
+    """
+    Upsample segmentation masks to original volume size.
+
+    Parameters
+    ----------
+    masks : np.ndarray
+        Downsampled masks
+    target_shape : tuple
+        Target shape (Z, Y, X) of original volume
+    factor : int
+        Upsampling factor (must match downsample factor)
+
+    Returns
+    -------
+    upsampled : np.ndarray
+        Masks upsampled to target_shape
+
+    Notes
+    -----
+    Uses nearest-neighbor interpolation to preserve label IDs.
+    """
+    if factor == 1:
+        return masks
+
+    # GPU-accelerated upsampling when CuPy is available (large O(8V) operation)
+    try:
+        from bfs2.utils.xp import HAS_CUPY
+
+        if HAS_CUPY:
+            import cupy as cp
+
+            masks_gpu = cp.asarray(masks)
+            upsampled = cp.repeat(cp.repeat(cp.repeat(masks_gpu, factor, axis=0), factor, axis=1), factor, axis=2)
+            upsampled = upsampled[: target_shape[0], : target_shape[1], : target_shape[2]]
+            result = cp.asnumpy(upsampled)
+            del masks_gpu, upsampled
+            cp.get_default_memory_pool().free_all_blocks()
+            logger.info(f"Upsampled masks by {factor}x: {masks.shape} -> {result.shape}")
+            return result
+    except ImportError:
+        pass
+
+    # CPU fallback
+    upsampled = np.repeat(np.repeat(np.repeat(masks, factor, axis=0), factor, axis=1), factor, axis=2)
+    upsampled = upsampled[: target_shape[0], : target_shape[1], : target_shape[2]]
+
+    logger.info(f"Upsampled masks by {factor}x: {masks.shape} -> {upsampled.shape}")
+    return upsampled
+
+
+def compute_overlap_matrix_gpu(
+    nuclei_masks: np.ndarray,
+    cyto_masks: np.ndarray,
+    use_gpu: bool = True,
+) -> tuple[dict, dict, dict]:
+    """
+    Compute overlap statistics between nuclei and cytoplasm masks in a single pass.
+
+    This is O(V) instead of O(N × M × V), providing massive speedup for large volumes.
+    Uses GPU acceleration when available.
+
+    Parameters
+    ----------
+    nuclei_masks : np.ndarray
+        Nuclei segmentation masks (Z, Y, X)
+    cyto_masks : np.ndarray
+        Cytoplasm segmentation masks (Z, Y, X)
+    use_gpu : bool
+        Whether to use GPU acceleration if available
+
+    Returns
+    -------
+    overlap_counts : dict
+        Dict mapping (nuc_id, cyto_id) -> overlap count
+    nuc_sizes : dict
+        Dict mapping nuc_id -> total voxel count
+    cyto_sizes : dict
+        Dict mapping cyto_id -> total voxel count
+    """
+    try:
+        from bfs2.utils.xp import HAS_CUPY
+
+        gpu_available = HAS_CUPY and use_gpu
+    except ImportError:
+        gpu_available = False
+
+    start_time = time.time()
+
+    if gpu_available:
+        import cupy as cp
+
+        logger.info("Computing overlap matrix on GPU...")
+
+        # Transfer to GPU
+        nuc_gpu = cp.asarray(nuclei_masks)
+        cyto_gpu = cp.asarray(cyto_masks)
+
+        # Get unique IDs
+        nuc_ids = cp.unique(nuc_gpu)
+        nuc_ids = nuc_ids[nuc_ids > 0]
+        cyto_ids = cp.unique(cyto_gpu)
+        cyto_ids = cyto_ids[cyto_ids > 0]
+
+        # Compute sizes using bincount (much faster than per-ID comparison)
+        max_nuc = int(nuc_gpu.max()) + 1
+        max_cyto = int(cyto_gpu.max()) + 1
+
+        nuc_sizes_arr = cp.bincount(nuc_gpu.ravel(), minlength=max_nuc)
+        cyto_sizes_arr = cp.bincount(cyto_gpu.ravel(), minlength=max_cyto)
+
+        # Compute overlap matrix using a combined key approach
+        # For each voxel where both masks are non-zero, create a combined key
+        mask = (nuc_gpu > 0) & (cyto_gpu > 0)
+        nuc_at_overlap = nuc_gpu[mask]
+        cyto_at_overlap = cyto_gpu[mask]
+
+        # Create combined key: nuc_id * max_cyto + cyto_id
+        combined_keys = nuc_at_overlap.astype(cp.int64) * max_cyto + cyto_at_overlap.astype(cp.int64)
+
+        # Count occurrences of each key
+        unique_keys, counts = cp.unique(combined_keys, return_counts=True)
+
+        # Transfer results back to CPU
+        unique_keys = cp.asnumpy(unique_keys)
+        counts = cp.asnumpy(counts)
+        nuc_sizes_arr = cp.asnumpy(nuc_sizes_arr)
+        cyto_sizes_arr = cp.asnumpy(cyto_sizes_arr)
+        nuc_ids = cp.asnumpy(nuc_ids)
+        cyto_ids = cp.asnumpy(cyto_ids)
+
+        # Free GPU memory
+        del nuc_gpu, cyto_gpu, mask, nuc_at_overlap, cyto_at_overlap, combined_keys
+        cp.get_default_memory_pool().free_all_blocks()
+
+    else:
+        logger.info("Computing overlap matrix on CPU...")
+
+        # Get unique IDs
+        nuc_ids = np.unique(nuclei_masks)
+        nuc_ids = nuc_ids[nuc_ids > 0]
+        cyto_ids = np.unique(cyto_masks)
+        cyto_ids = cyto_ids[cyto_ids > 0]
+
+        max_nuc = int(nuclei_masks.max()) + 1
+        max_cyto = int(cyto_masks.max()) + 1
+
+        # Compute sizes using bincount
+        nuc_sizes_arr = np.bincount(nuclei_masks.ravel(), minlength=max_nuc)
+        cyto_sizes_arr = np.bincount(cyto_masks.ravel(), minlength=max_cyto)
+
+        # Compute overlap matrix
+        mask = (nuclei_masks > 0) & (cyto_masks > 0)
+        nuc_at_overlap = nuclei_masks[mask]
+        cyto_at_overlap = cyto_masks[mask]
+
+        combined_keys = nuc_at_overlap.astype(np.int64) * max_cyto + cyto_at_overlap.astype(np.int64)
+        unique_keys, counts = np.unique(combined_keys, return_counts=True)
+
+    # Convert to dictionaries
+    overlap_counts = {}
+    for key, count in zip(unique_keys, counts):
+        nuc_id = int(key // max_cyto)
+        cyto_id = int(key % max_cyto)
+        overlap_counts[(nuc_id, cyto_id)] = int(count)
+
+    nuc_sizes = {int(i): int(nuc_sizes_arr[i]) for i in nuc_ids}
+    cyto_sizes = {int(i): int(cyto_sizes_arr[i]) for i in cyto_ids}
+
+    elapsed = time.time() - start_time
+    logger.info(
+        f"Overlap matrix computed in {elapsed:.2f}s: {len(nuc_ids)} nuclei, {len(cyto_ids)} cells, {len(overlap_counts)} overlaps"
+    )
+
+    return overlap_counts, nuc_sizes, cyto_sizes
+
+
+def harmonize_nuclei_cell_masks_fast(
+    nuclei_masks: np.ndarray,
+    cyto_masks: np.ndarray,
+    relabel_mode: str = "cell_by_nuclei",
+    boundary_mode: str = "none",
+    keep_unmatched: bool = False,
+    ensure_sequential: bool = True,
+    use_gpu: bool = True,
+) -> tuple[np.ndarray, np.ndarray]:
+    """
+    GPU-accelerated mask harmonization using single-pass overlap matrix.
+
+    This is a drop-in replacement for harmonize_nuclei_cell_masks that runs
+    10-100x faster by computing overlaps in O(V) instead of O(N × M × V).
+    All voxel-level operations run on GPU when available (LUT indexing,
+    boolean masking, copy+assign).
+
+    Parameters
+    ----------
+    nuclei_masks : np.ndarray
+        Nuclei segmentation masks (Z, Y, X)
+    cyto_masks : np.ndarray
+        Cytoplasm segmentation masks (Z, Y, X)
+    relabel_mode : str, optional
+        How to match masks: "cell_by_nuclei" or "nuclei_by_cell"
+    boundary_mode : str, optional
+        Boundary handling mode
+    keep_unmatched : bool, optional
+        If True, keep cells without nuclei overlap
+    ensure_sequential : bool, optional
+        If True, relabel all objects to sequential IDs after matching
+    use_gpu : bool, optional
+        Whether to use GPU acceleration if available
+
+    Returns
+    -------
+    nuclei_masks : np.ndarray
+        Harmonized nuclei masks
+    cyto_masks : np.ndarray
+        Harmonized cytoplasm masks
+    """
+    if relabel_mode == "none":
+        logger.info("Mask harmonization disabled (relabel_mode=none)")
+        return nuclei_masks, cyto_masks
+
+    start_time = time.time()
+
+    # Detect GPU availability
+    try:
+        from bfs2.utils.xp import HAS_CUPY
+
+        gpu_available = HAS_CUPY and use_gpu
+    except ImportError:
+        gpu_available = False
+
+    if gpu_available:
+        import cupy as cp
+
+    # Compute overlap matrix in single pass (GPU-accelerated)
+    overlap_counts, nuc_sizes, cyto_sizes = compute_overlap_matrix_gpu(nuclei_masks, cyto_masks, use_gpu=use_gpu)
+
+    if relabel_mode == "cell_by_nuclei":
+        # For each nucleus, find best matching cytoplasm by IoU
+        # Build cyto->nuc LUT, then remap in a single vectorized pass
+
+        # Group overlaps by nucleus ID and find best cyto by IoU
+        nuc_to_cyto: dict[int, list[tuple[int, int]]] = {}
+        for (nuc_id, cyto_id), overlap in overlap_counts.items():
+            if nuc_id not in nuc_to_cyto:
+                nuc_to_cyto[nuc_id] = []
+            nuc_to_cyto[nuc_id].append((cyto_id, overlap))
+
+        matched_count = 0
+        used_cyto_ids = set()
+        cyto_to_nuc_lut: dict[int, int] = {}  # cyto_id -> nuc_id
+
+        for nuc_id, cyto_overlaps in nuc_to_cyto.items():
+            best_iou = 0
+            best_cyto_id = None
+            nuc_size = nuc_sizes.get(nuc_id, 0)
+
+            for cyto_id, overlap in cyto_overlaps:
+                cyto_size = cyto_sizes.get(cyto_id, 0)
+                union = nuc_size + cyto_size - overlap
+                if union > 0:
+                    iou = overlap / union
+                    if iou > best_iou:
+                        best_iou = iou
+                        best_cyto_id = cyto_id
+
+            if best_cyto_id is not None:
+                cyto_to_nuc_lut[best_cyto_id] = nuc_id
+                used_cyto_ids.add(best_cyto_id)
+                matched_count += 1
+
+        # Handle unmatched cells
+        if keep_unmatched:
+            all_cyto_ids = set(cyto_sizes.keys())
+            unmatched_cyto_ids = all_cyto_ids - used_cyto_ids
+            next_id = int(nuclei_masks.max()) + 1
+            for cyto_id in sorted(unmatched_cyto_ids):
+                cyto_to_nuc_lut[cyto_id] = next_id
+                next_id += 1
+            unmatched_count = len(unmatched_cyto_ids)
+        else:
+            unmatched_count = len(set(cyto_sizes.keys()) - used_cyto_ids)
+
+        # Single-pass vectorized remap using LUT array (GPU or CPU)
+        max_cyto_id = int(cyto_masks.max())
+        lut = np.zeros(max_cyto_id + 1, dtype=cyto_masks.dtype)
+        for cyto_id, nuc_id in cyto_to_nuc_lut.items():
+            if cyto_id <= max_cyto_id:
+                lut[cyto_id] = nuc_id
+
+        if gpu_available:
+            lut_gpu = cp.asarray(lut)
+            cyto_gpu = cp.asarray(cyto_masks)
+            cyto_masks = cp.asnumpy(lut_gpu[cyto_gpu])
+            del lut_gpu, cyto_gpu
+        else:
+            cyto_masks = lut[cyto_masks]
+
+        elapsed = time.time() - start_time
+        logger.info(
+            f"Mask harmonization (cell_by_nuclei): matched {matched_count} pairs, "
+            f"{unmatched_count} unmatched cells {'kept' if keep_unmatched else 'removed'} [{elapsed:.2f}s]"
+        )
+
+    elif relabel_mode == "nuclei_by_cell":
+        # Merge nuclei fragments that are in the same cell
+        # Build nuc->cell LUT, apply where nuclei overlap with their assigned cell
+
+        # Group overlaps by cell ID
+        cyto_to_nuc: dict[int, list[int]] = {}
+        for (nuc_id, cyto_id), _overlap in overlap_counts.items():
+            if cyto_id not in cyto_to_nuc:
+                cyto_to_nuc[cyto_id] = []
+            cyto_to_nuc[cyto_id].append(nuc_id)
+
+        # Build nuc_id -> cell_id LUT (clip nuclei to cell boundaries)
+        nuc_to_cell_lut: dict[int, int] = {}
+        merged_count = 0
+        for cell_id, nuc_ids in cyto_to_nuc.items():
+            for nuc_id in nuc_ids:
+                nuc_to_cell_lut[nuc_id] = cell_id
+            if len(nuc_ids) > 1:
+                merged_count += len(nuc_ids) - 1
+
+        # Single-pass: remap nuclei where they overlap with assigned cell (GPU or CPU)
+        max_nuc_id = int(nuclei_masks.max())
+        nuc_lut = np.zeros(max_nuc_id + 1, dtype=nuclei_masks.dtype)
+        for nuc_id, cell_id in nuc_to_cell_lut.items():
+            if nuc_id <= max_nuc_id:
+                nuc_lut[nuc_id] = cell_id
+
+        if gpu_available:
+            nuc_lut_gpu = cp.asarray(nuc_lut)
+            nuc_gpu = cp.asarray(nuclei_masks)
+            cyto_gpu = cp.asarray(cyto_masks)
+            candidate = nuc_lut_gpu[nuc_gpu]
+            nuclei_masks = cp.asnumpy(
+                cp.where((candidate > 0) & (cyto_gpu == candidate), candidate, 0).astype(nuc_gpu.dtype)
+            )
+            del nuc_lut_gpu, nuc_gpu, cyto_gpu, candidate
+        else:
+            candidate = nuc_lut[nuclei_masks]
+            nuclei_masks = np.where((candidate > 0) & (cyto_masks == candidate), candidate, 0).astype(
+                nuclei_masks.dtype
+            )
+
+        elapsed = time.time() - start_time
+        logger.info(f"Mask harmonization (nuclei_by_cell): merged {merged_count} nuclei fragments [{elapsed:.2f}s]")
+
+    elif relabel_mode == "nuclei_by_cell_expand":
+        # Merge nuclei fragments AND expand cells to fully contain nuclei
+        # Unlike "nuclei_by_cell", this preserves ALL nucleus voxels and grows cells to match
+        # Each nucleus is assigned to its PRIMARY cell (max overlap), not every overlapping cell
+
+        # Step 1: Determine PRIMARY cell for each nucleus (max overlap) — O(N) over labels
+        nuc_to_primary_cell: dict[int, tuple[int, int]] = {}  # nuc_id -> (cell_id, overlap)
+        for (nuc_id, cyto_id), overlap in overlap_counts.items():
+            if nuc_id not in nuc_to_primary_cell:
+                nuc_to_primary_cell[nuc_id] = (cyto_id, overlap)
+            else:
+                current_cell, current_overlap = nuc_to_primary_cell[nuc_id]
+                if overlap > current_overlap or (overlap == current_overlap and cyto_id < current_cell):
+                    nuc_to_primary_cell[nuc_id] = (cyto_id, overlap)
+
+        # Step 2: Count merged fragments — O(N) over labels
+        primary_cell_to_nuclei: dict[int, list[int]] = {}
+        for nuc_id, (cell_id, _) in nuc_to_primary_cell.items():
+            if cell_id not in primary_cell_to_nuclei:
+                primary_cell_to_nuclei[cell_id] = []
+            primary_cell_to_nuclei[cell_id].append(nuc_id)
+        merged_count = sum(len(ids) - 1 for ids in primary_cell_to_nuclei.values() if len(ids) > 1)
+
+        # Step 3: Build LUT on CPU (tiny — just N labels), apply on GPU (huge — V voxels)
+        max_nuc_id = int(nuclei_masks.max())
+        nuc_lut = np.zeros(max_nuc_id + 1, dtype=nuclei_masks.dtype)
+        for nuc_id, (cell_id, _) in nuc_to_primary_cell.items():
+            if nuc_id <= max_nuc_id:
+                nuc_lut[nuc_id] = cell_id
+
+        if gpu_available:
+            nuc_lut_gpu = cp.asarray(nuc_lut)
+            nuc_gpu = cp.asarray(nuclei_masks)
+            cyto_gpu = cp.asarray(cyto_masks)
+
+            relabeled_nuclei_gpu = nuc_lut_gpu[nuc_gpu]
+            expand_mask = (relabeled_nuclei_gpu > 0) & (cyto_gpu != relabeled_nuclei_gpu)
+            expanded_voxels = int(expand_mask.sum())
+            cyto_gpu[expand_mask] = relabeled_nuclei_gpu[expand_mask]
+
+            nuclei_masks = cp.asnumpy(relabeled_nuclei_gpu)
+            cyto_masks = cp.asnumpy(cyto_gpu)
+            del nuc_lut_gpu, nuc_gpu, cyto_gpu, relabeled_nuclei_gpu, expand_mask
+        else:
+            relabeled_nuclei = nuc_lut[nuclei_masks]
+            nuc_has_label = relabeled_nuclei > 0
+            cyto_mismatch = cyto_masks != relabeled_nuclei
+            expand_mask = nuc_has_label & cyto_mismatch
+            expanded_voxels = int(expand_mask.sum())
+            modified_cyto = cyto_masks.copy()
+            modified_cyto[expand_mask] = relabeled_nuclei[expand_mask]
+            nuclei_masks = relabeled_nuclei
+            cyto_masks = modified_cyto
+
+        elapsed = time.time() - start_time
+        logger.info(
+            f"Mask harmonization (nuclei_by_cell_expand): merged {merged_count} nuclei fragments, "
+            f"expanded cells by {expanded_voxels} voxels [{elapsed:.2f}s]"
+        )
+
+    if gpu_available:
+        cp.get_default_memory_pool().free_all_blocks()
+
+    # Handle boundary modes - use GPU-accelerated version if available
+    if boundary_mode in ("shave", "reassign"):
+        logger.info(f"Applying boundary mode '{boundary_mode}' (GPU)...")
+        nuclei_masks, cyto_masks = _apply_boundary_mode_gpu(nuclei_masks, cyto_masks, boundary_mode)
+
+    return nuclei_masks, cyto_masks
+
+
+def _apply_boundary_mode(
+    nuclei_masks: np.ndarray,
+    cyto_masks: np.ndarray,
+    boundary_mode: str,
+) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Apply boundary handling for nuclei that extend outside their matched cells.
+
+    This is the CPU fallback for boundary handling.
+    """
+    modified_nuclei = nuclei_masks.copy()
+    reassigned_count = 0
+    removed_count = 0
+
+    nuc_ids = np.unique(nuclei_masks)
+    nuc_ids = nuc_ids[nuc_ids > 0]
+
+    for nuc_id in nuc_ids:
+        nuc_region = modified_nuclei == nuc_id
+        cell_region = cyto_masks == nuc_id
+
+        if cell_region.sum() == 0:
+            outside_voxels = nuc_region
+        else:
+            outside_voxels = nuc_region & ~cell_region
+
+        if outside_voxels.sum() == 0:
+            continue
+
+        if boundary_mode == "shave":
+            modified_nuclei[outside_voxels] = 0
+            removed_count += outside_voxels.sum()
+        elif boundary_mode == "reassign":
+            # Find neighboring cells and assign to the most common one
+            from scipy import ndimage
+
+            dilated = ndimage.binary_dilation(outside_voxels, iterations=1)
+            neighbor_mask = dilated & ~outside_voxels & (cyto_masks > 0)
+
+            if neighbor_mask.sum() > 0:
+                neighbor_ids = cyto_masks[neighbor_mask]
+                unique_neighbors, counts = np.unique(neighbor_ids, return_counts=True)
+                best_neighbor = unique_neighbors[counts.argmax()]
+                modified_nuclei[outside_voxels] = best_neighbor
+                reassigned_count += outside_voxels.sum()
+            else:
+                modified_nuclei[outside_voxels] = 0
+                removed_count += outside_voxels.sum()
+
+    if reassigned_count > 0 or removed_count > 0:
+        logger.info(f"Boundary handling: reassigned {reassigned_count}, removed {removed_count} voxels")
+
+    return modified_nuclei, cyto_masks
+
+
+def _apply_boundary_mode_gpu(
+    nuclei_masks: np.ndarray,
+    cyto_masks: np.ndarray,
+    boundary_mode: str,
+) -> tuple[np.ndarray, np.ndarray]:
+    """
+    GPU-accelerated boundary handling for nuclei extending outside their matched cells.
+
+    This vectorized implementation processes ALL nuclei in parallel instead of
+    iterating per-object, providing 10-100x speedup over the CPU version.
+
+    Parameters
+    ----------
+    nuclei_masks : np.ndarray
+        Nuclei segmentation masks (Z, Y, X), already harmonized with cyto_masks
+    cyto_masks : np.ndarray
+        Cytoplasm segmentation masks (Z, Y, X), with matching IDs
+    boundary_mode : str
+        Either "shave" (remove outside voxels) or "reassign" (assign to neighbors)
+
+    Returns
+    -------
+    modified_nuclei : np.ndarray
+        Nuclei masks with boundary handling applied
+    cyto_masks : np.ndarray
+        Unchanged cytoplasm masks
+    """
+    try:
+        import cupy as cp
+        import cupyx.scipy.ndimage as cp_ndimage
+    except ImportError:
+        logger.warning("CuPy not available, falling back to CPU boundary mode")
+        return _apply_boundary_mode(nuclei_masks, cyto_masks, boundary_mode)
+
+    start_time = time.time()
+
+    # Transfer to GPU
+    nuclei_gpu = cp.asarray(nuclei_masks)
+    cyto_gpu = cp.asarray(cyto_masks)
+
+    # Find ALL outside voxels in one operation:
+    # A voxel is "outside" if it has a nucleus label but either:
+    # - No matching cyto label (cyto == 0 where nucleus > 0), OR
+    # - Different cyto label (nucleus_id != cyto_id where both > 0)
+    has_nucleus = nuclei_gpu > 0
+    has_cyto = cyto_gpu > 0
+
+    # Outside = nucleus exists AND (no cyto OR different cyto ID)
+    outside_voxels = has_nucleus & ((~has_cyto) | (nuclei_gpu != cyto_gpu))
+
+    outside_count = int(cp.sum(outside_voxels).get())
+    if outside_count == 0:
+        logger.info("Boundary handling (GPU): no outside voxels found")
+        return nuclei_masks, cyto_masks
+
+    # Initialize counts
+    reassigned_count = 0
+    removed_count = 0
+
+    if boundary_mode == "shave":
+        # Simple: just zero out all outside voxels
+        nuclei_gpu[outside_voxels] = 0
+        removed_count = outside_count
+        reassigned_count = 0
+
+    elif boundary_mode == "reassign":
+        # Vectorized neighbor reassignment:
+        # 1. Dilate outside voxels to find neighbors
+        # 2. For each outside voxel, find the most common neighbor cyto ID
+        # 3. Assign outside voxels to their best neighbor
+
+        # Dilate outside region to find potential neighbors
+        dilated = cp_ndimage.binary_dilation(outside_voxels, iterations=1)
+
+        # Neighbor region = dilated but not outside, and has cyto
+        neighbor_region = dilated & ~outside_voxels & has_cyto
+
+        if cp.sum(neighbor_region).get() == 0:
+            # No neighbors found, just shave
+            nuclei_gpu[outside_voxels] = 0
+            removed_count = outside_count
+            reassigned_count = 0
+        else:
+            # For reassignment, we need to find the best neighbor for each CONNECTED
+            # component of outside voxels. This is still somewhat complex, but we can
+            # use a simpler heuristic: assign each outside voxel to the nearest cyto ID.
+
+            # Label connected components of outside voxels
+            outside_labels, num_components = cp_ndimage.label(outside_voxels)
+
+            if num_components == 0:
+                nuclei_gpu[outside_voxels] = 0
+                removed_count = outside_count
+                reassigned_count = 0
+            else:
+                # For each component, find the most common neighboring cyto ID
+                # using the (component, cyto_id) pair encoding trick
+
+                # Get coordinates and labels for outside voxels
+                outside_coords = cp.nonzero(outside_voxels)
+                outside_labels[outside_coords]
+
+                # Dilate each outside voxel individually and check cyto neighbors
+                # More efficient: use distance transform or iterative dilation
+
+                # Simpler approach: for each outside voxel, sample cyto in 6-neighborhood
+                z_idx, y_idx, x_idx = outside_coords
+                Z, Y, X = nuclei_gpu.shape
+
+                # Check 6-connected neighbors for cyto values
+                neighbor_cyto_values = []
+
+                for dz, dy, dx in [(0, 0, 1), (0, 0, -1), (0, 1, 0), (0, -1, 0), (1, 0, 0), (-1, 0, 0)]:
+                    nz = cp.clip(z_idx + dz, 0, Z - 1)
+                    ny = cp.clip(y_idx + dy, 0, Y - 1)
+                    nx = cp.clip(x_idx + dx, 0, X - 1)
+                    neighbor_cyto = cyto_gpu[nz, ny, nx]
+                    neighbor_cyto_values.append(neighbor_cyto)
+
+                # Stack and find most common non-zero neighbor for each voxel
+                neighbor_stack = cp.stack(neighbor_cyto_values, axis=0)  # (6, N)
+
+                # For each outside voxel, find the mode of its neighbors
+                # Use bincount per voxel - but this is still per-voxel
+                # Optimization: assign to ANY valid neighbor (simpler, faster)
+                # Take the first non-zero neighbor found
+
+                best_neighbor = cp.zeros(len(z_idx), dtype=nuclei_gpu.dtype)
+                for i in range(6):
+                    # Where we haven't assigned yet and this neighbor is valid
+                    unassigned = best_neighbor == 0
+                    valid_neighbor = neighbor_stack[i] > 0
+                    assign_mask = unassigned & valid_neighbor
+                    best_neighbor[assign_mask] = neighbor_stack[i][assign_mask]
+
+                # Apply reassignment
+                has_neighbor = best_neighbor > 0
+                reassigned_count = int(cp.sum(has_neighbor).get())
+                removed_count = outside_count - reassigned_count
+
+                # Create output: start with original, then update
+                nuclei_gpu[outside_voxels] = 0  # Clear all outside first
+
+                # Assign those with neighbors
+                if reassigned_count > 0:
+                    reassign_z = z_idx[has_neighbor]
+                    reassign_y = y_idx[has_neighbor]
+                    reassign_x = x_idx[has_neighbor]
+                    nuclei_gpu[reassign_z, reassign_y, reassign_x] = best_neighbor[has_neighbor]
+
+    # Transfer back to CPU
+    modified_nuclei = cp.asnumpy(nuclei_gpu)
+
+    # Clean up GPU memory
+    try:
+        cp.get_default_memory_pool().free_all_blocks()
+    except Exception:
+        pass
+
+    elapsed = time.time() - start_time
+    logger.info(
+        f"Boundary handling (GPU): reassigned {reassigned_count}, removed {removed_count} voxels [{elapsed:.2f}s]"
+    )
+
+    return modified_nuclei, cyto_masks
+
+
+def visualize_roi(
+    volume: np.ndarray,
+    roi: tuple,
+    base_name: str,
+    output_dir: Path,
+    downsample_factor: int = 1,
+    save_binary_mask: bool = False,
+    anisotropy_ratio: float = 3.125,
+    percentile_low: float = 1.0,
+    percentile_high: float = 99.0,
+    roi_subvolume: np.ndarray | None = None,
+) -> None:
+    """
+    Create 3-panel visualization of ROI clipping planes.
+
+    Saves PNG image showing Z, Y, and X clipping planes with ROI boundaries
+    highlighted in red rectangles. Optionally saves binary mask.
+
+    Parameters
+    ----------
+    volume : np.ndarray
+        Input volume (Z, Y, X) - should be downsampled volume if downsampling used
+    roi : tuple
+        ROI coordinates (z_min, z_max, y_min, y_max, x_min, x_max) in current volume coordinates
+    base_name : str
+        Base name for output file
+    output_dir : Path
+        Output directory (roi_viz subfolder will be created here)
+    downsample_factor : int, optional
+        Downsample factor for coordinate display (default: 1)
+    save_binary_mask : bool, optional
+        Whether to save ROI binary mask as TIFF (default: False)
+    anisotropy_ratio : float, optional
+        Z/XY pixel size ratio for aspect ratio correction (default: 3.125)
+    percentile_low : float, optional
+        Low percentile for intensity display range (default: 1.0)
+    percentile_high : float, optional
+        High percentile for intensity display range (default: 99.0)
+    roi_subvolume : np.ndarray, optional
+        ROI crop subvolume for computing percentile statistics (default: None uses full volume)
+        When provided, percentiles are computed on this subvolume for better contrast in ROI region.
+
+    Notes
+    -----
+    Based on v18 implementation (lines 2502-2680), simplified version with anisotropy support.
+    """
+    try:
+        import matplotlib
+
+        matplotlib.use("Agg")  # Non-interactive backend
+        import matplotlib.pyplot as plt
+        from matplotlib.patches import Rectangle
+
+        # Create roi_viz subfolder
+        roi_viz_dir = output_dir / "roi_viz"
+        roi_viz_dir.mkdir(exist_ok=True)
+
+        z_min, z_max, y_min, y_max, x_min, x_max = roi
+
+        # Clamp to valid bounds
+        z_min = max(0, min(z_min, volume.shape[0] - 1))
+        z_max = max(z_min + 1, min(z_max, volume.shape[0]))
+        y_min = max(0, min(y_min, volume.shape[1] - 1))
+        y_max = max(y_min + 1, min(y_max, volume.shape[1]))
+        x_min = max(0, min(x_min, volume.shape[2] - 1))
+        x_max = max(x_min + 1, min(x_max, volume.shape[2]))
+
+        # Find mid-planes within ROI
+        z_mid = (z_min + z_max) // 2
+        y_mid = (y_min + y_max) // 2
+        x_mid = (x_min + x_max) // 2
+
+        # Calculate intensity percentiles for better contrast using provided values
+        # Use roi_subvolume for percentile calculation if provided (better contrast for nucleus region)
+        stats_volume = roi_subvolume if roi_subvolume is not None else volume
+        stats_source = "ROI subvolume" if roi_subvolume is not None else "full volume"
+
+        volume_p_low = float(np.percentile(stats_volume, percentile_low))
+        volume_p_high = float(np.percentile(stats_volume, percentile_high))
+
+        # Ensure reasonable range
+        if volume_p_high <= volume_p_low:
+            volume_p_low = float(stats_volume.min())
+            volume_p_high = float(stats_volume.max())
+
+        logger.info(
+            f"ROI viz intensity range: [{volume.min()}, {volume.max()}], "
+            f"display range (from {stats_source}): percentile=[{percentile_low}, {percentile_high}] -> "
+            f"pixel_values=[{volume_p_low:.1f}, {volume_p_high:.1f}]"
+        )
+
+        # Create figure
+        fig, axes = plt.subplots(1, 3, figsize=(15, 5))
+
+        # Add title with original coordinates if downsampled
+        if downsample_factor > 1:
+            fig.suptitle(f"ROI Visualization: {base_name} (downsampled {downsample_factor}x)", fontsize=16)
+        else:
+            fig.suptitle(f"ROI Visualization: {base_name}", fontsize=16)
+
+        # Z-plane (XY view) - with percentile stretch
+        axes[0].imshow(volume[z_mid, :, :], cmap="gray", vmin=volume_p_low, vmax=volume_p_high, aspect="auto")
+        axes[0].add_patch(
+            Rectangle((x_min, y_min), x_max - x_min, y_max - y_min, fill=False, edgecolor="red", linewidth=2)
+        )
+        axes[0].set_title(f"Z-plane (z={z_mid * downsample_factor})")
+        axes[0].set_xlabel("X")
+        axes[0].set_ylabel("Y")
+
+        # Y-plane (XZ view) - with percentile stretch and anisotropy correction
+        axes[1].imshow(volume[:, y_mid, :], cmap="gray", vmin=volume_p_low, vmax=volume_p_high, aspect=anisotropy_ratio)
+        axes[1].add_patch(
+            Rectangle((x_min, z_min), x_max - x_min, z_max - z_min, fill=False, edgecolor="red", linewidth=2)
+        )
+        axes[1].set_title(f"Y-plane (y={y_mid * downsample_factor})")
+        axes[1].set_xlabel("X")
+        axes[1].set_ylabel("Z")
+
+        # X-plane (YZ view) - with percentile stretch and anisotropy correction
+        axes[2].imshow(volume[:, :, x_mid], cmap="gray", vmin=volume_p_low, vmax=volume_p_high, aspect=anisotropy_ratio)
+        axes[2].add_patch(
+            Rectangle((y_min, z_min), y_max - y_min, z_max - z_min, fill=False, edgecolor="red", linewidth=2)
+        )
+        axes[2].set_title(f"X-plane (x={x_mid * downsample_factor})")
+        axes[2].set_xlabel("Y")
+        axes[2].set_ylabel("Z")
+
+        # Adjust layout and save
+        fig.tight_layout()
+        output_path = roi_viz_dir / f"{base_name}_roi_visualization.png"
+        fig.savefig(output_path, dpi=150, bbox_inches="tight", facecolor="white")
+        plt.close(fig)
+
+        # Verify file was created
+        if output_path.exists():
+            file_size = output_path.stat().st_size
+            if file_size > 1000:  # At least 1KB
+                logger.info(f"ROI visualization saved: {output_path} ({file_size} bytes)")
+            else:
+                logger.warning(f"ROI visualization file too small: {output_path} ({file_size} bytes)")
+        else:
+            logger.error(f"ROI visualization file not created: {output_path}")
+
+        # Save binary mask if requested
+        if save_binary_mask:
+            try:
+                import tifffile
+
+                binary_mask = np.zeros(volume.shape, dtype=np.uint8)
+                binary_mask[z_min:z_max, y_min:y_max, x_min:x_max] = 255
+                mask_path = roi_viz_dir / f"{base_name}_roi_binary_mask.tif"
+                tifffile.imwrite(str(mask_path), binary_mask, compression="zlib", metadata={"axes": "ZYX"})
+                logger.info(f"ROI binary mask saved: {mask_path}")
+            except Exception as mask_e:
+                logger.warning(f"Failed to save ROI binary mask: {mask_e}")
+
+    except Exception as e:
+        logger.warning(f"ROI visualization failed: {e}")
+        import traceback
+
+        logger.debug(traceback.format_exc())
+
+
+def run_segmentation(
+    raw_path: str,
+    project_root: str,
+    params: dict[str, str],
+    nuclei_channel: int = 0,
+    cyto_channel: int = 1,
+    scene_idx: int | None = None,
+    nuclei_input_override: str | Path | None = None,
+    cyto_input_override: str | Path | None = None,
+    debug_mode: bool = False,
+    nuclei_cp_model: Any | None = None,
+    cyto_cp_model: Any | None = None,
+    gpu_device: int | None = None,
+    output_dir_override: str | None = None,
+    model_cache: tuple | None = None,
+) -> tuple[np.ndarray | None, np.ndarray | None, str, str | None]:
+    """
+    Execute segmentation with smart input selection.
+
+    Parameters
+    ----------
+    raw_path : str
+        Path to raw image file or directory
+    project_root : str
+        Project root directory
+    params : Dict[str, str]
+        Segmentation parameters from CSV
+    nuclei_channel : int, optional
+        Nuclei channel index (default: 0)
+    cyto_channel : int, optional
+        Cytoplasm channel index (default: 1)
+    scene_idx : int, optional
+        Scene index to process (if None, uses first scene)
+    nuclei_input_override : str or Path, optional
+        Explicit path to nuclei input volume. When provided, bypasses auto-selection.
+    cyto_input_override : str or Path, optional
+        Explicit path to cytoplasm input volume. When provided, bypasses auto-selection.
+    nuclei_cp_model : CellposeModel, optional
+        Pre-loaded nuclei Cellpose model. If provided, skips model loading.
+        Use for batch processing to avoid reloading model for each file.
+    cyto_cp_model : CellposeModel, optional
+        Pre-loaded cytoplasm Cellpose model. If provided, skips model loading.
+        Use for batch processing to avoid reloading model for each file.
+    output_dir_override : str, optional
+        Explicit output directory. When provided, used instead of computing
+        from project_root/scene_folder_name. Ensures intermediate files
+        (PreprocessCrops, roi_viz) go to the same directory as final masks.
+
+    Returns
+    -------
+    nuclei_masks : np.ndarray or None
+        Segmented nuclei (Z, Y, X), or None if seg_run_nuclei=False
+    cyto_masks : np.ndarray or None
+        Segmented cytoplasm (Z, Y, X), or None if seg_run_cyto=False
+    nuclei_stem : str
+        Filename stem for nuclei output (e.g., "image_S0_C1_T0001")
+    cyto_stem : str or None
+        Filename stem for cytoplasm output (e.g., "image_S0_C0_T0001"), or None if cyto not run
+
+    Raises
+    ------
+    FileNotFoundError
+        If input path doesn't exist
+    ValueError
+        If parameters are invalid
+    """
+    project_root = Path(project_root)
+
+    # Parse parameters
+    use_denoised = params.get("seg_use_denoised", "True").lower() == "true"
+    use_raw = params.get("seg_use_raw", "False").lower() == "true"
+    custom_path = params.get("seg_custom_input_path", "").strip()  # Legacy, kept for backwards compatibility
+    nuclei_model = params.get("seg_model_nuc", "")
+    cyto_model = params.get("seg_model_cyto", "")
+    run_nuclei = params.get("seg_run_nuclei", "True").lower() == "true"
+    run_cyto = params.get("seg_run_cyto", "True").lower() == "true"
+    seg_method = params.get("seg_method", "2d_stitched")
+    downsample = int(params.get("seg_downsample", "2"))
+
+    # ROI parameters
+    roi_enable = params.get("seg_roi_enable", "True").lower() == "true"
+    roi_method = params.get("seg_roi_threshold_method", "percentile")
+    roi_percentile = float(params.get("seg_roi_percentile_value", "95.0"))
+    roi_padding_str = params.get("seg_roi_padding", "5,8,8")
+    roi_padding = tuple(int(x.strip()) for x in roi_padding_str.split(","))
+    roi_min_component_size = int(params.get("seg_roi_min_size", "5000"))
+    roi_top_z_include_margin = int(params.get("seg_roi_top_z_include_margin", "2"))
+
+    # Filtering parameters
+    enable_filtering = params.get("seg_obj_filtering", "False").lower() == "true"
+    min_z_slices = int(params.get("seg_min_z_slices", "4"))
+    min_volume = int(params.get("seg_min_object_volume", "5000"))
+
+    # Cellpose parameters - Nuclei-specific
+    nuclei_flow_threshold = float(params.get("seg_nuclei_flow_threshold", "0.0"))
+    nuclei_cellprob_threshold = float(params.get("seg_nuclei_cellprob_threshold", "0.0"))
+    # Anisotropic flow smoothing: separate Z and XY sigmas to fix ring artifacts
+    # Use list for anisotropic, scalar for isotropic, 0 for no smoothing
+    nuclei_flow3D_smooth_z = float(params.get("seg_nuclei_flow3d_smooth_z", "3.0"))
+    nuclei_flow3D_smooth_xy = float(params.get("seg_nuclei_flow3d_smooth_xy", "0.0"))
+    if nuclei_flow3D_smooth_z == 0 and nuclei_flow3D_smooth_xy == 0:
+        nuclei_flow3D_smooth = 0  # No smoothing
+    elif nuclei_flow3D_smooth_z == nuclei_flow3D_smooth_xy:
+        nuclei_flow3D_smooth = nuclei_flow3D_smooth_z  # Isotropic (scalar)
+    else:
+        nuclei_flow3D_smooth = [
+            nuclei_flow3D_smooth_z,
+            nuclei_flow3D_smooth_xy,
+            nuclei_flow3D_smooth_xy,
+        ]  # Anisotropic [z, y, x]
+    nuclei_min_size = int(params.get("seg_nuclei_min_size", "1000"))
+
+    # Cellpose parameters - Cell/Cyto-specific
+    cell_flow_threshold = float(params.get("seg_cell_flow_threshold", "0.0"))
+    cell_cellprob_threshold = float(params.get("seg_cell_cellprob_threshold", "0.0"))
+    # Anisotropic flow smoothing: separate Z and XY sigmas to fix ring artifacts
+    # Use list for anisotropic, scalar for isotropic, 0 for no smoothing
+    cell_flow3D_smooth_z = float(params.get("seg_cell_flow3d_smooth_z", "3.0"))
+    cell_flow3D_smooth_xy = float(params.get("seg_cell_flow3d_smooth_xy", "0.0"))
+    if cell_flow3D_smooth_z == 0 and cell_flow3D_smooth_xy == 0:
+        cell_flow3D_smooth = 0  # No smoothing
+    elif cell_flow3D_smooth_z == cell_flow3D_smooth_xy:
+        cell_flow3D_smooth = cell_flow3D_smooth_z  # Isotropic (scalar)
+    else:
+        cell_flow3D_smooth = [
+            cell_flow3D_smooth_z,
+            cell_flow3D_smooth_xy,
+            cell_flow3D_smooth_xy,
+        ]  # Anisotropic [z, y, x]
+    cell_min_size = int(params.get("seg_cell_min_size", "2000"))
+
+    # Cellpose advanced parameters - Nuclei-specific (normalize and niter)
+    nuclei_normalize = params.get("seg_nuclei_normalize", "True").lower() == "true"
+    nuclei_niter = int(params.get("seg_nuclei_niter", "0"))
+
+    # Cellpose advanced parameters - Cell/Cyto-specific (normalize and niter)
+    cell_normalize = params.get("seg_cell_normalize", "True").lower() == "true"
+    cell_niter = int(params.get("seg_cell_niter", "0"))
+
+    # Shared Cellpose parameters
+    batch_size = int(params.get("seg_batch_size", "32"))
+    # Check for anisotropy override
+    anisotropy_override_raw = params.get("seg_anisotropy_override", "false")
+    anisotropy_override = anisotropy_override_raw.lower() == "true"
+    logger.info(f"Anisotropy override check: raw='{anisotropy_override_raw}', parsed={anisotropy_override}")
+    if anisotropy_override:
+        anisotropy = float(params.get("seg_anisotropy_override_value", "1.0"))
+        logger.info(f"Using explicit anisotropy override: {anisotropy}")
+    else:
+        anisotropy = float(params.get("anisotropy_ratio", "3.125"))
+        logger.info(f"Using metadata anisotropy ratio: {anisotropy}")
+
+    # Preprocessing parameters - 3D Flows
+    flow_preprocess_enable = params.get("seg_flow_enable_percentile_stretch", "True").lower() == "true"
+    flow_stretch_method = params.get("seg_flow_stretch_method", "percentile")
+    flow_percentile_low = float(params.get("seg_flow_percentile_low", "1.0"))
+    flow_percentile_high = float(params.get("seg_flow_percentile_high", "90.0"))
+    flow_norm3d = params.get("seg_flow_norm3d", "True").lower() == "true"
+    flow_invert = params.get("seg_flow_invert", "False").lower() == "true"
+    flow_smooth_radius = float(params.get("seg_flow_smooth_radius", "0"))
+    flow_sharpen_radius = float(params.get("seg_flow_sharpen_radius", "0"))
+    flow_noise_floor_enable = params.get("seg_flow_noise_floor_enable", "False").lower() == "true"
+    flow_noise_floor_scale = float(params.get("seg_flow_noise_floor_scale", "2.0"))
+    flow_noise_floor_min = float(params.get("seg_flow_noise_floor_min", "0"))
+
+    # Preprocessing parameters - 2D Stitched
+    stitch_preprocess_enable = params.get("seg_stitch_enable_percentile_stretch", "True").lower() == "true"
+    stitch_stretch_method = params.get("seg_stitch_stretch_method", "percentile")
+    stitch_percentile_low = float(params.get("seg_stitch_percentile_low", "1.0"))
+    stitch_percentile_high = float(params.get("seg_stitch_percentile_high", "90.0"))
+    stitch_norm3d = params.get("seg_stitch_norm3d", "True").lower() == "true"
+    stitch_invert = params.get("seg_stitch_invert", "False").lower() == "true"
+    stitch_smooth_radius = float(params.get("seg_stitch_smooth_radius", "0"))
+    stitch_sharpen_radius = float(params.get("seg_stitch_sharpen_radius", "0"))
+    stitch_noise_floor_enable = params.get("seg_stitch_noise_floor_enable", "False").lower() == "true"
+    stitch_noise_floor_scale = float(params.get("seg_stitch_noise_floor_scale", "2.0"))
+    stitch_noise_floor_min = float(params.get("seg_stitch_noise_floor_min", "0"))
+
+    # Debug output parameters
+    save_preprocess_crops = params.get("seg_save_preprocess_crops", "False").lower() == "true"
+    save_preprocess_seg_crops = params.get("seg_save_preprocess_seg_crops", "False").lower() == "true"
+    load_from_seg_crops_raw = params.get("seg_load_from_seg_crops", "False")
+    load_from_seg_crops = load_from_seg_crops_raw.lower() == "true"
+    logger.info(f"seg_load_from_seg_crops param: raw='{load_from_seg_crops_raw}', parsed={load_from_seg_crops}")
+
+    # Mask harmonization parameters
+    relabel_mode = params.get("seg_relabel_mode", "cell_by_nuclei")
+    boundary_mode = params.get("seg_boundary_mode", "none")
+    keep_unmatched = params.get("seg_keep_unmatched", "False").lower() == "true"
+    ensure_sequential = params.get("seg_ensure_sequential", "True").lower() == "true"
+    filter_cyto_by_nuclei_enabled = params.get("seg_filter_cyto_by_nuclei", "False").lower() == "true"
+
+    # Fragment fixing parameters (corrects Cellpose flow artifacts)
+    fix_fragments_before = params.get("seg_fix_fragments_before", "False").lower() == "true"
+    fix_fragments_after = params.get("seg_fix_fragments_after", "False").lower() == "true"
+    fragment_max_pct = float(params.get("seg_fragment_max_pct", "10")) / 100.0  # Convert percentage to fraction
+
+    # Derive scene/timepoint for performance tracking
+    _perf_scene = Path(raw_path).name if Path(raw_path).is_dir() else ""
+    _perf_tp = ""
+    if nuclei_input_override:
+        _tp_m = re.search(r"_T(\d+)", str(nuclei_input_override))
+        if _tp_m:
+            _perf_tp = f"T{_tp_m.group(1)}"
+
+    log_step("Starting segmentation pipeline", debug_mode)
+    logger.info(f"Starting segmentation: nuclei={run_nuclei}, cyto={run_cyto}, filtering={enable_filtering}")
+    if run_nuclei:
+        logger.info(
+            f"Nuclei Cellpose parameters: flow_threshold={nuclei_flow_threshold}, cellprob_threshold={nuclei_cellprob_threshold}, "
+            f"flow3D_smooth={nuclei_flow3D_smooth}, min_size={nuclei_min_size}, batch_size={batch_size}, anisotropy={anisotropy}, "
+            f"normalize={nuclei_normalize}, niter={nuclei_niter}"
+        )
+    if run_cyto:
+        logger.info(
+            f"Cell Cellpose parameters: flow_threshold={cell_flow_threshold}, cellprob_threshold={cell_cellprob_threshold}, "
+            f"flow3D_smooth={cell_flow3D_smooth}, min_size={cell_min_size}, batch_size={batch_size}, anisotropy={anisotropy}, "
+            f"normalize={cell_normalize}, niter={cell_niter}"
+        )
+
+    log_step(
+        f"Configuration: method={seg_method}, downsample={downsample}, roi_enable={roi_enable}, filtering={enable_filtering}",
+        debug_mode,
+    )
+
+    # ==========================================================================
+    # EARLY: Detect single-Z (2D) input from file header and adjust settings
+    # ==========================================================================
+    is_single_z = False
+    _probe_path = Path(nuclei_input_override) if nuclei_input_override else None
+    if _probe_path is None:  # pragma: no cover
+        # Use the same input-resolution logic as the normal segmentation flow
+        try:
+            _probe_path = select_segmentation_input_path(
+                raw_path=raw_path,
+                project_root=project_root,
+                use_denoised=use_denoised,
+                use_raw=use_raw,
+                custom_input_path=custom_path,
+                channel_index=nuclei_channel,
+            )
+        except Exception:
+            _probe_path = None
+
+    if _probe_path is not None and Path(_probe_path).exists():  # pragma: no cover — requires real TIFF
+        _probe_shape = read_volume_shape(Path(_probe_path))
+        if _probe_shape is not None:
+            # Determine squeezed dimensionality without allocating an array
+            _squeezed_shape = tuple(d for d in _probe_shape if d != 1)
+            if len(_squeezed_shape) <= 2:
+                is_single_z = True
+
+    if is_single_z:  # pragma: no cover
+        if seg_method in ("3d_flows", "both"):
+            seg_method = "2d_stitched"
+            logger.info("Single Z-slice detected (early probe): overriding seg_method to 2d_stitched")
+        roi_enable = False
+        enable_filtering = False
+        fix_fragments_before = False
+        fix_fragments_after = False
+        logger.info("Single Z-slice detected (early probe): disabled ROI, z-filtering, fragment fixing")
+
+    # ==========================================================================
+    # EARLY EXIT: Load from saved masks if enabled (skip ALL Cellpose steps)
+    # ==========================================================================
+    if load_from_seg_crops:
+        logger.info("=== LOAD FROM SAVED MASKS MODE ===")
+        logger.info("Skipping Cellpose segmentation - loading masks from PreprocessCrops...")
+
+        # Compute paths - project_root is the output directory (e.g., segmented/{method}/)
+        # The PreprocessCrops folder is inside project_root/<scene_folder_name>/
+
+        # Derive base_name from input file
+        nuclei_override_path_early = Path(nuclei_input_override) if nuclei_input_override else None
+        if nuclei_override_path_early:
+            raw_stem = nuclei_override_path_early.stem
+            # Extract channel and timepoint suffixes
+            channel_match = re.search(r"(_C\d+)(?:_T\d+)?$", raw_stem)
+            channel_suffix = channel_match.group(1) if channel_match else ""
+            tp_match = re.search(r"(_T\d+)$", raw_stem)
+            timepoint_suffix = tp_match.group(1) if tp_match else ""
+            # Strip channel and timepoint to get base
+            base_name = re.sub(r"(_C\d+(_T\d+)?|_T\d+)$", "", raw_stem)
+        else:
+            base_name = Path(raw_path).stem
+            channel_suffix = ""
+            timepoint_suffix = ""
+
+        # Add scene suffix if needed and compute output_dir with scene subfolder
+        raw_path_obj = Path(raw_path)
+        scene_folder_name = raw_path_obj.name if raw_path_obj.is_dir() else raw_path_obj.stem
+        if output_dir_override:
+            output_dir = Path(output_dir_override)
+        else:
+            output_dir = Path(project_root) / scene_folder_name
+        scene_match = re.search(r"_[Ss](\d+)$", scene_folder_name)
+        if scene_match and not re.search(r"_[Ss]\d+", base_name):
+            base_name = base_name + scene_match.group(0)
+        base_name = base_name + channel_suffix + timepoint_suffix
+
+        method_suffix = "_2d_stitched" if seg_method == "2d_stitched" else "_3d_flows"
+
+        # Try to load nuclei masks
+        logger.info(f"Looking for nuclei masks in: {output_dir / 'PreprocessCrops'}")
+        nuclei_masks = load_preprocess_crop(output_dir, base_name, f"_nuclei{method_suffix}_masks")
+
+        if nuclei_masks is None:
+            logger.error(
+                f"Failed to load nuclei masks from {output_dir}/PreprocessCrops/{base_name}_nuclei{method_suffix}_masks_preprocessed.tif"
+            )
+            logger.error("Run segmentation with 'Save Preprocessed Segmentation Crops' enabled first.")
+            raise FileNotFoundError(
+                f"Cannot load saved masks. Expected file: "
+                f"{output_dir}/PreprocessCrops/{base_name}_nuclei{method_suffix}_masks_preprocessed.tif"
+            )
+
+        logger.info(f"Loaded nuclei masks: shape={nuclei_masks.shape}, objects={int(nuclei_masks.max())}")
+
+        # Load cyto masks if needed
+        cyto_masks = None
+        if run_cyto:
+            # For cyto, derive the base_name from cyto input
+            cyto_override_path_early = Path(cyto_input_override) if cyto_input_override else None
+            if cyto_override_path_early:
+                cyto_raw_stem = cyto_override_path_early.stem
+                cyto_channel_match = re.search(r"(_C\d+)(?:_T\d+)?$", cyto_raw_stem)
+                cyto_channel_suffix = cyto_channel_match.group(1) if cyto_channel_match else ""
+                cyto_tp_match = re.search(r"(_T\d+)$", cyto_raw_stem)
+                cyto_timepoint_suffix = cyto_tp_match.group(1) if cyto_tp_match else ""
+                cyto_base_name = re.sub(r"_C\d+(_T\d+)?$", "", cyto_raw_stem)
+            else:
+                cyto_base_name = Path(raw_path).stem
+                cyto_channel_suffix = ""
+                cyto_timepoint_suffix = ""
+
+            if scene_match and not re.search(r"_[Ss]\d+", cyto_base_name):
+                cyto_base_name = cyto_base_name + scene_match.group(0)
+            cyto_base_name = cyto_base_name + cyto_channel_suffix + cyto_timepoint_suffix
+
+            logger.info(f"Looking for cyto masks in: {output_dir / 'PreprocessCrops'}")
+            cyto_masks = load_preprocess_crop(output_dir, cyto_base_name, f"_cyto{method_suffix}_masks")
+
+            if cyto_masks is None:
+                logger.error(
+                    f"Failed to load cyto masks from {output_dir}/PreprocessCrops/{cyto_base_name}_cyto{method_suffix}_masks_preprocessed.tif"
+                )
+                raise FileNotFoundError(
+                    f"Cannot load saved cyto masks. Expected file: "
+                    f"{output_dir}/PreprocessCrops/{cyto_base_name}_cyto{method_suffix}_masks_preprocessed.tif"
+                )
+
+            logger.info(f"Loaded cyto masks: shape={cyto_masks.shape}, objects={int(cyto_masks.max())}")
+
+        # ------------------------------------------------------------------
+        # Un-crop and upsample loaded masks to original volume dimensions
+        # ------------------------------------------------------------------
+        # Try metadata JSON first; fall back to reading shape from input TIFF
+        nuc_meta = load_segmentation_metadata(output_dir, base_name, f"_nuclei{method_suffix}_masks")
+        if nuc_meta is not None:
+            nuc_original_shape = tuple(nuc_meta["original_shape"])
+            nuc_downsample = nuc_meta["downsample"]
+            nuc_roi = tuple(nuc_meta["roi"]) if nuc_meta["roi"] is not None else None
+        else:
+            # Fallback: try to read shape from the input file header
+            nuc_input_path = Path(nuclei_input_override) if nuclei_input_override else Path(raw_path)
+            fallback_shape = read_volume_shape(nuc_input_path)
+            if fallback_shape is not None:
+                nuc_original_shape = fallback_shape[-3:]  # last 3 dims (Z, Y, X)
+                if len(nuc_original_shape) == 2:  # pragma: no cover
+                    nuc_original_shape = (1, *nuc_original_shape)  # promote 2D to (1, Y, X)
+                nuc_downsample = downsample
+                nuc_roi = None  # cannot recover ROI without metadata
+                logger.warning(
+                    "No metadata JSON found for nuclei masks — ROI un-crop "
+                    "will be skipped and masks may be misaligned with the "
+                    "input volume. Re-run segmentation (without 'Load from "
+                    "Saved Masks') to generate the metadata JSON with ROI "
+                    "bounding box coordinates."
+                )
+            else:
+                nuc_original_shape = None
+                nuc_downsample = 1
+                nuc_roi = None
+                logger.warning(
+                    "No metadata and could not read input shape. Returning nuclei masks at loaded resolution."
+                )
+
+        if nuc_original_shape is not None:
+            nuclei_masks = uncrop_and_upsample_masks(nuclei_masks, nuc_original_shape, nuc_downsample, nuc_roi)
+
+        if cyto_masks is not None:
+            cyto_meta = load_segmentation_metadata(output_dir, cyto_base_name, f"_cyto{method_suffix}_masks")
+            if cyto_meta is not None:
+                cyto_original_shape = tuple(cyto_meta["original_shape"])
+                cyto_downsample = cyto_meta["downsample"]
+                cyto_roi = tuple(cyto_meta["roi"]) if cyto_meta["roi"] is not None else None
+            else:
+                cyto_input_path = Path(cyto_input_override) if cyto_input_override else Path(raw_path)
+                fallback_shape = read_volume_shape(cyto_input_path)
+                if fallback_shape is not None:
+                    cyto_original_shape = fallback_shape[-3:]
+                    if len(cyto_original_shape) == 2:  # pragma: no cover
+                        cyto_original_shape = (1, *cyto_original_shape)  # promote 2D to (1, Y, X)
+                    cyto_downsample = downsample
+                    cyto_roi = None
+                    logger.warning(
+                        "No metadata JSON found for cyto masks — ROI un-crop "
+                        "will be skipped and masks may be misaligned with the "
+                        "input volume. Re-run segmentation (without 'Load from "
+                        "Saved Masks') to generate the metadata JSON with ROI "
+                        "bounding box coordinates."
+                    )
+                else:
+                    cyto_original_shape = None
+                    cyto_downsample = 1
+                    cyto_roi = None
+                    logger.warning(
+                        "No metadata and could not read input shape. Returning cyto masks at loaded resolution."
+                    )
+
+            if cyto_original_shape is not None:
+                cyto_masks = uncrop_and_upsample_masks(cyto_masks, cyto_original_shape, cyto_downsample, cyto_roi)
+
+        # Apply fragment fixing BEFORE harmonization (if enabled)
+        if fix_fragments_before:
+            logger.info("Applying fragment fixing BEFORE harmonization...")
+
+            if nuclei_masks is not None:
+                nuclei_masks, nuc_reassigned = fix_plane_disconnected_fragments(
+                    nuclei_masks, fragment_max_pct=fragment_max_pct, use_gpu=True
+                )
+                logger.info(f"Nuclei fragment fixing (before): reassigned {nuc_reassigned} voxels")
+
+            if cyto_masks is not None:
+                cyto_masks, cyto_reassigned = fix_plane_disconnected_fragments(
+                    cyto_masks, fragment_max_pct=fragment_max_pct, use_gpu=True
+                )
+                logger.info(f"Cyto fragment fixing (before): reassigned {cyto_reassigned} voxels")
+
+        # Apply mask harmonization (if both masks present)
+        if nuclei_masks is not None and cyto_masks is not None and relabel_mode != "none":
+            logger.info(f"Applying mask harmonization: mode={relabel_mode}")
+            nuclei_masks, cyto_masks = harmonize_nuclei_cell_masks_fast(
+                nuclei_masks,
+                cyto_masks,
+                relabel_mode=relabel_mode,
+                boundary_mode=boundary_mode,
+                keep_unmatched=keep_unmatched,
+                ensure_sequential=ensure_sequential,
+                use_gpu=True,
+            )
+
+        # Apply fragment fixing AFTER harmonization (if enabled)
+        if fix_fragments_after:
+            logger.info("Applying fragment fixing AFTER harmonization...")
+
+            if nuclei_masks is not None:
+                nuclei_masks, nuc_reassigned = fix_plane_disconnected_fragments(
+                    nuclei_masks, fragment_max_pct=fragment_max_pct, use_gpu=True
+                )
+                logger.info(f"Nuclei fragment fixing (after): reassigned {nuc_reassigned} voxels")
+
+            if cyto_masks is not None:
+                cyto_masks, cyto_reassigned = fix_plane_disconnected_fragments(
+                    cyto_masks, fragment_max_pct=fragment_max_pct, use_gpu=True
+                )
+                logger.info(f"Cyto fragment fixing (after): reassigned {cyto_reassigned} voxels")
+
+        # Derive stems for output naming
+        nuclei_stem = base_name
+        cyto_stem = cyto_base_name if run_cyto else None
+
+        logger.info("=== LOAD FROM SAVED MASKS COMPLETE ===")
+        logger.info(
+            f"Returning: nuclei={nuclei_masks.shape if nuclei_masks is not None else None}, "
+            f"cyto={cyto_masks.shape if cyto_masks is not None else None}"
+        )
+
+        return nuclei_masks, cyto_masks, nuclei_stem, cyto_stem
+    # ==========================================================================
+    # END EARLY EXIT
+    # ==========================================================================
+
+    # Normalize override paths if supplied
+    nuclei_override_path = Path(nuclei_input_override) if nuclei_input_override else None
+    cyto_override_path = Path(cyto_input_override) if cyto_input_override else None
+
+    if nuclei_override_path and not nuclei_override_path.exists():
+        raise FileNotFoundError(f"Nuclei override path does not exist: {nuclei_override_path}")
+    if cyto_override_path and not cyto_override_path.exists():
+        raise FileNotFoundError(f"Cytoplasm override path does not exist: {cyto_override_path}")
+
+    if nuclei_override_path and nuclei_override_path.is_dir():
+        raise ValueError(f"Nuclei override must be a file, got directory: {nuclei_override_path}")
+    if cyto_override_path and cyto_override_path.is_dir():
+        raise ValueError(f"Cytoplasm override must be a file, got directory: {cyto_override_path}")
+
+    # 1. Load nuclei channel
+    log_step("Loading nuclei channel", debug_mode)
+    if nuclei_override_path:
+        nuclei_input_path = nuclei_override_path
+        logger.info(f"Loading nuclei channel from override: {nuclei_input_path}")
+    else:
+        nuclei_input_path = select_segmentation_input_path(
+            raw_path=raw_path,
+            project_root=project_root,
+            use_denoised=use_denoised,
+            use_raw=use_raw,
+            custom_input_path=custom_path,
+            channel_index=nuclei_channel,
+        )
+        logger.info(f"Loading nuclei channel from: {nuclei_input_path}")
+
+    with performance_timer("load_nuclei_volume", scene=_perf_scene, timepoint=_perf_tp):
+        try:
+            # Try BioImage first
+            try:
+                bio_nuclei = BioImage(str(nuclei_input_path))
+                nuclei_vol = bio_nuclei.data
+            except Exception as bio_error:
+                # Fallback to tifffile for plain TIFF files
+                logger.info(f"BioImage failed, trying tifffile: {bio_error}")
+                import tifffile
+
+                nuclei_vol = tifffile.imread(str(nuclei_input_path))
+
+            # Squeeze out singleton dimensions (T, C) to get 3D (Z, Y, X)
+            nuclei_vol = np.squeeze(nuclei_vol)
+
+            if nuclei_vol.ndim == 2:  # pragma: no cover — requires real 2D TIFF I/O
+                # 2D image: promote to (1, Y, X) so downstream code sees a 3D array
+                nuclei_vol = nuclei_vol[np.newaxis, :, :]
+                logger.info(f"2D image detected, promoted to 3D: {nuclei_vol.shape}")
+            elif nuclei_vol.ndim != 3:
+                raise ValueError(
+                    f"Expected 2D (Y,X) or 3D (Z,Y,X) volume after squeezing singleton T/C dims, "
+                    f"got shape {nuclei_vol.shape} (ndim={nuclei_vol.ndim}) "
+                    f"from '{nuclei_input_path}'. "
+                    "Fix: provide a single-scene/single-channel stack or set nuclei_input_override "
+                    "to point to a 2D (Y,X) or 3D (Z,Y,X) TIFF."
+                )
+
+            logger.info(f"Loaded nuclei volume: {nuclei_vol.shape} (Z, Y, X)")
+        except Exception as e:
+            logger.error(f"Failed to load nuclei volume: {e}")
+            raise
+
+    # 2. Load cytoplasm channel (if needed)
+    cyto_vol = None
+    cyto_input_path = None  # Initialize to None; will be set if run_cyto is True
+    if run_cyto:
+        log_step("Loading cytoplasm channel", debug_mode)
+        if cyto_override_path:
+            cyto_input_path = cyto_override_path
+            logger.info(f"Loading cytoplasm channel from override: {cyto_input_path}")
+        else:
+            cyto_input_path = select_segmentation_input_path(
+                raw_path=raw_path,
+                project_root=project_root,
+                use_denoised=use_denoised,
+                use_raw=use_raw,
+                custom_input_path=custom_path,
+                channel_index=cyto_channel,
+            )
+            logger.info(f"Loading cytoplasm channel from: {cyto_input_path}")
+
+        with performance_timer("load_cyto_volume", scene=_perf_scene, timepoint=_perf_tp):
+            try:
+                # Try BioImage first
+                try:
+                    bio_cyto = BioImage(str(cyto_input_path))
+                    cyto_vol = bio_cyto.data
+                except Exception as bio_error:
+                    # Fallback to tifffile for plain TIFF files
+                    logger.info(f"BioImage failed, trying tifffile: {bio_error}")
+                    import tifffile
+
+                    cyto_vol = tifffile.imread(str(cyto_input_path))
+
+                # Squeeze out singleton dimensions
+                cyto_vol = np.squeeze(cyto_vol)
+
+                if cyto_vol.ndim == 2:  # pragma: no cover — requires real 2D TIFF I/O
+                    # 2D image: promote to (1, Y, X) so downstream code sees a 3D array
+                    cyto_vol = cyto_vol[np.newaxis, :, :]
+                    logger.info(f"2D cytoplasm image detected, promoted to 3D: {cyto_vol.shape}")
+                elif cyto_vol.ndim != 3:
+                    raise ValueError(
+                        f"Expected 2D (Y,X) or 3D (Z,Y,X) volume after squeezing singleton T/C dims, "
+                        f"got shape {cyto_vol.shape} (ndim={cyto_vol.ndim}) "
+                        f"from '{cyto_input_path}'. "
+                        "Fix: provide a single-scene/single-channel stack or set cyto_input_override "
+                        "to point to a 2D (Y,X) or 3D (Z,Y,X) TIFF."
+                    )
+
+                logger.info(f"Loaded cytoplasm volume: {cyto_vol.shape} (Z, Y, X)")
+            except Exception as e:
+                logger.error(f"Failed to load cytoplasm volume: {e}")
+                raise
+
+    # 4. Load Cellpose models
+    if run_nuclei and not nuclei_model:
+        raise ValueError("nuclei_model path required for nuclei segmentation")
+    if run_cyto and not cyto_model:
+        raise ValueError("cyto_model path required for cytoplasm segmentation")
+
+    # Import cellpose here to avoid issues if not installed
+    try:
+        from cellpose import models
+    except ImportError as e:
+        if "cellpose" in str(e).lower():
+            raise ImportError("Cellpose not installed. Please install cellpose>=4.0") from e
+        raise ImportError(
+            f"Cellpose import failed due to a dependency error: {e}. Check Pillow/torchvision version compatibility."
+        ) from e
+
+    # Enable verbose Cellpose logging (only once, not for each file in batch)
+    from bfs2.segmentation.cellpose_wrapper import enable_cellpose_verbose_logging
+
+    if nuclei_cp_model is None and cyto_cp_model is None:
+        enable_cellpose_verbose_logging()
+
+    # Load models (skip if already provided - for batch processing efficiency)
+    gpu = params.get("seg_use_gpu", "True").lower() == "true"
+    use_bfloat16 = params.get("seg_use_bfloat16", "False").lower() == "true"
+    if gpu and gpu_device is None:
+        parsed_devices = resolve_gpu_devices(
+            params.get("seg_gpu_devices", params.get("seg_gpu_device", "auto")),
+            fallback=0,
+            use_gpu=True,
+        )
+        gpu_device = parsed_devices[0] if parsed_devices else 0
+    if not gpu:
+        gpu_device = None
+    if gpu_device is not None:
+        logger.info(f"Segmentation GPU device: {gpu_device}")
+
+    # Pin CuPy + PyTorch to the assigned device for this thread so that
+    # ALL GPU operations (ROI detection, contrast stretch, mask upsampling,
+    # filtering) target the correct device — not just the Cellpose eval call.
+    set_gpu_device(gpu_device)
+
+    # Cellpose ignores torch.cuda.set_device(); pass torch.device explicitly
+    cp_device = make_torch_device(gpu_device, use_gpu=gpu)
+
+    # Model loading: skip if model_cache provided (will borrow just-in-time before eval)
+    _nuc_borrowed = False
+    _cyto_borrowed = False
+
+    if run_nuclei and nuclei_cp_model is None and model_cache is None:
+        log_step("Loading Cellpose models", debug_mode)
+        nuclei_resolved, nuclei_is_custom = _resolve_model_path(nuclei_model)
+        nuclei_trt_cache = _trt_cache_for(nuclei_resolved, nuclei_is_custom, project_root)
+        logger.info(f"Loading {_format_model_source('nuclei', nuclei_model)}")
+        logger.info(f"Using GPU: {gpu}, device: {cp_device}")
+        with PerformanceTimer(f"Loading nuclei model ({nuclei_resolved})", debug_mode):
+            with bind_gpu_device(gpu_device):
+                if nuclei_is_custom:
+                    nuclei_cp_model = models.CellposeModel(
+                        gpu=gpu,
+                        pretrained_model=nuclei_resolved,
+                        device=cp_device,
+                        use_bfloat16=use_bfloat16,
+                    )
+                else:
+                    nuclei_cp_model = models.CellposeModel(
+                        gpu=gpu,
+                        model_type=nuclei_resolved,
+                        device=cp_device,
+                        use_bfloat16=use_bfloat16,
+                    )
+                nuclei_cp_model = _maybe_compile_model(
+                    nuclei_cp_model,
+                    params,
+                    device_id=gpu_device,
+                    cache_dir=nuclei_trt_cache,
+                    model_name=_extract_model_name(nuclei_resolved),
+                )
+    elif run_nuclei and nuclei_cp_model is not None:
+        logger.info("Using pre-loaded nuclei model (batch mode)")
+    elif run_nuclei and model_cache is not None:
+        logger.debug("Will borrow nuclei model from pool before eval")
+
+    if run_cyto and cyto_cp_model is None and model_cache is None:
+        cyto_resolved, cyto_is_custom = _resolve_model_path(cyto_model)
+        cyto_trt_cache = _trt_cache_for(cyto_resolved, cyto_is_custom, project_root)
+        logger.info(f"Loading {_format_model_source('cell', cyto_model)}")
+        with PerformanceTimer(f"Loading cytoplasm model ({cyto_resolved})", debug_mode):
+            with bind_gpu_device(gpu_device):
+                if cyto_is_custom:
+                    cyto_cp_model = models.CellposeModel(
+                        gpu=gpu,
+                        pretrained_model=cyto_resolved,
+                        device=cp_device,
+                        use_bfloat16=use_bfloat16,
+                    )
+                else:
+                    cyto_cp_model = models.CellposeModel(
+                        gpu=gpu,
+                        model_type=cyto_resolved,
+                        device=cp_device,
+                        use_bfloat16=use_bfloat16,
+                    )
+                cyto_cp_model = _maybe_compile_model(
+                    cyto_cp_model,
+                    params,
+                    device_id=gpu_device,
+                    cache_dir=cyto_trt_cache,
+                    model_name=_extract_model_name(cyto_resolved),
+                )
+    elif run_cyto and cyto_cp_model is not None:
+        logger.info("Using pre-loaded cytoplasm model (batch mode)")
+    elif run_cyto and model_cache is not None:
+        logger.debug("Will borrow cyto model from pool before eval")
+
+    nuclei_masks = None
+    cyto_masks = None
+
+    # 4.6. Confirm single-Z detection from loaded volume (backup for early probe)
+    if not is_single_z and nuclei_vol.shape[0] == 1:  # pragma: no cover
+        is_single_z = True
+        if seg_method in ("3d_flows", "both"):
+            seg_method = "2d_stitched"
+            logger.info("Single Z-slice confirmed from volume: overriding seg_method to 2d_stitched")
+        roi_enable = False
+        enable_filtering = False
+        fix_fragments_before = False
+        fix_fragments_after = False
+        logger.info("Single Z-slice confirmed: disabled ROI, z-filtering, fragment fixing")
+
+    # 4.5. Downsample volumes (optional)
+    original_nuclei_vol = nuclei_vol  # Keep original for later
+    original_cyto_vol = cyto_vol
+
+    if downsample > 1:
+        log_step(f"Downsampling volumes by {downsample}x", debug_mode)
+        logger.info(f"Downsampling volumes by factor {downsample}x...")
+        t_start = time.time()
+        nuclei_vol = resize_volume(nuclei_vol, downsample)
+
+        if cyto_vol is not None:
+            cyto_vol = resize_volume(cyto_vol, downsample)
+
+        log_array_operation(
+            f"Downsampled volume by {downsample}x",
+            nuclei_vol.shape,
+            str(nuclei_vol.dtype),
+            time.time() - t_start,
+            debug_mode,
+        )
+    else:
+        logger.info("No downsampling (factor=1)")
+
+    # 5. ROI detection (optional, on downsampled volume)
+    roi = None
+    precomputed_noise_floor = None  # Will be computed from background outside ROI if enabled
+
+    if roi_enable:
+        log_step(f"ROI detection using method={roi_method}", debug_mode)
+        try:
+            with performance_timer("roi_detection", scene=_perf_scene, timepoint=_perf_tp, method=roi_method):
+                # Select the correct volume for ROI detection based on GUI setting.
+                # Volumes are loaded as separate 3D arrays (nuclei_vol, cyto_vol),
+                # so we pick the one matching seg_roi_source_channel_index.
+                _roi_source = params.get("seg_roi_source", "channel")
+                _roi_ch_idx = int(params.get("seg_roi_source_channel_index", "0"))
+
+                # Determine the ACTUAL channel index for each loaded volume.
+                # The function arguments nuclei_channel / cyto_channel are
+                # unreliable here: the api.run_segmentation bridge hardcodes
+                # nuclei_channel=0 and relies on nuclei_input_override /
+                # cyto_input_override to dictate the real channel, and
+                # seg_nuclei_channel_index / seg_cyto_channel_index are
+                # removed as "legacy duplicates" by the UI migration.
+                # The override TIFF filenames are the source of truth —
+                # they carry _C<n>_ tokens written by raw extraction and
+                # label-free prediction. Parse those first; fall back to
+                # the function arguments only when no override is set.
+                def _channel_from_path(p, default: int) -> int:
+                    if p is None:
+                        return default
+                    # End-anchored to match the trailing channel token right
+                    # before ``_T<n>`` or end-of-stem, not the first ``_C<n>``
+                    # that may appear inside dataset metadata (e.g. ``_C2-1_``).
+                    m = re.search(r"_C(\d+)(?:_T\d+)?$", Path(p).stem)
+                    return int(m.group(1)) if m else default
+
+                _nuc_ch_idx = _channel_from_path(nuclei_override_path, nuclei_channel)
+                _cyto_ch_idx = _channel_from_path(cyto_override_path, cyto_channel) if cyto_vol is not None else None
+                if _roi_source == "channel" and _cyto_ch_idx is not None and _roi_ch_idx == _cyto_ch_idx:
+                    _roi_primary_vol = cyto_vol
+                    z_extra_vols = [nuclei_vol]
+                    logger.info(f"ROI detection using cytoplasm channel (C{_cyto_ch_idx})")
+                elif _roi_source == "channel" and _roi_ch_idx == _nuc_ch_idx:
+                    _roi_primary_vol = nuclei_vol
+                    z_extra_vols = [cyto_vol] if cyto_vol is not None else None
+                    logger.info(f"ROI detection using nuclei channel (C{_nuc_ch_idx})")
+                elif _roi_source == "channel":
+                    # ROI channel matches neither loaded volume. Likely the
+                    # user picked a channel that wasn't included in the
+                    # segmentation request. Fall back to nuclei but surface
+                    # the mismatch loudly so roi_viz isn't silently wrong.
+                    _roi_primary_vol = nuclei_vol
+                    z_extra_vols = [cyto_vol] if cyto_vol is not None else None
+                    _cyto_repr = f"C{_cyto_ch_idx}" if _cyto_ch_idx is not None else "<not loaded>"
+                    logger.warning(
+                        f"ROI Detection Channel C{_roi_ch_idx} matches neither the loaded "
+                        f"nuclei channel (C{_nuc_ch_idx}) nor cyto channel ({_cyto_repr}). "
+                        f"Falling back to nuclei volume; roi_viz and ROI bounds will reflect "
+                        f"C{_nuc_ch_idx}, not C{_roi_ch_idx}. "
+                        f"Fix: pick an ROI channel that matches the nuclei or cell channel "
+                        f"you configured for this segmentation run."
+                    )
+                else:
+                    # Non-"channel" source (e.g. "max" projection). The
+                    # downstream extract_roi_source_volume call handles the
+                    # source-specific logic; seed with nuclei_vol as the base.
+                    _roi_primary_vol = nuclei_vol
+                    z_extra_vols = [cyto_vol] if cyto_vol is not None else None
+
+                roi_vol = extract_roi_source_volume(
+                    _roi_primary_vol,
+                    roi_source=_roi_source,
+                    roi_source_channel_index=_roi_ch_idx,
+                    brightfield_channel=int(params.get("seg_brightfield_channel", "0")),
+                )
+                logger.info(f"ROI detection with padding (z,y,x)={roi_padding}")
+                roi = detect_roi_smart(
+                    roi_vol,
+                    method=roi_method,
+                    roi_percentile_value=roi_percentile,
+                    padding=roi_padding,
+                    roi_min_component_size=roi_min_component_size,
+                    roi_top_z_include_margin=roi_top_z_include_margin,
+                    z_extra_volumes=z_extra_vols,
+                )
+            if roi is not None:
+                z_min, z_max, y_min, y_max, x_min, x_max = roi
+                roi_volume_percent = ((z_max - z_min) * (y_max - y_min) * (x_max - x_min)) / nuclei_vol.size * 100
+                logger.info(f"ROI detected: {roi} ({roi_volume_percent:.1f}% of volume)")
+
+                # Save ROI visualization
+                roi_viz_every_n = int(params.get("seg_roi_viz_every_n", "1"))
+                if roi_viz_every_n > 0:
+                    try:
+                        # Derive base_name from the input, including scene, channel, and timepoint
+                        from pathlib import Path as P
+
+                        # Derive scene folder name from raw_path for scene-specific output
+                        raw_path_obj = P(raw_path)
+                        scene_folder_name = raw_path_obj.name if raw_path_obj.is_dir() else raw_path_obj.stem
+                        # Output to scene-specific folder
+                        if output_dir_override:
+                            output_dir = Path(output_dir_override)
+                        else:
+                            output_dir = Path(project_root) / scene_folder_name
+
+                        # First, try to get base_name from nuclei input file
+                        if nuclei_override_path:
+                            raw_stem = nuclei_override_path.stem
+                            # Extract timepoint suffix if present
+                            tp_match = re.search(r"(_T\d+)$", raw_stem)
+                            timepoint_suffix = tp_match.group(1) if tp_match else ""
+                            # Strip channel and timepoint to get base
+                            base_name = re.sub(r"(_C\d+(_T\d+)?|_T\d+)$", "", raw_stem)
+                        else:
+                            base_name = P(raw_path).stem
+                            timepoint_suffix = ""
+
+                        # Use the ROI detection channel index (not nuclei's) so the
+                        # filename reflects the channel that was actually rendered
+                        # in the visualization. _roi_ch_idx is set above during
+                        # ROI source selection.
+                        channel_suffix = f"_C{_roi_ch_idx}"
+
+                        # Check if raw_path (input folder) has scene suffix - if so, ensure base_name includes it
+                        scene_match = re.search(r"_[Ss](\d+)$", scene_folder_name)
+                        if scene_match:
+                            scene_suffix = scene_match.group(0)  # e.g., "_S1"
+                            if not re.search(r"_[Ss]\d+", base_name):
+                                # base_name doesn't have scene suffix, add it
+                                base_name = base_name + scene_suffix
+
+                        # Add channel and timepoint back
+                        base_name = base_name + channel_suffix + timepoint_suffix
+                        output_dir.mkdir(parents=True, exist_ok=True)
+
+                        # Get parameters for ROI visualization
+                        save_binary = params.get("seg_save_roi_binary_mask", "True").lower() == "true"
+                        # Check for anisotropy override (for ROI visualization)
+                        anisotropy_override = params.get("seg_anisotropy_override", "false").lower() == "true"
+                        if anisotropy_override:
+                            anisotropy = float(params.get("seg_anisotropy_override_value", "1.0"))
+                        else:
+                            anisotropy = float(params.get("anisotropy_ratio", "3.125"))
+
+                        # Get percentile parameters based on segmentation method for consistent visualization
+                        # Use the same percentile range as the preprocessing step
+                        if seg_method == "2d_stitched":
+                            viz_percentile_low = float(params.get("seg_stitch_percentile_low", "1.0"))
+                            viz_percentile_high = float(params.get("seg_stitch_percentile_high", "90.0"))
+                        else:  # 3d_flows or both
+                            viz_percentile_low = float(params.get("seg_flow_percentile_low", "1.0"))
+                            viz_percentile_high = float(params.get("seg_flow_percentile_high", "90.0"))
+
+                        # Extract ROI subvolume from the SAME channel that was used
+                        # for ROI detection, so the visualization overlay reflects
+                        # what the detector actually saw.
+                        roi_subvol = _roi_primary_vol[z_min:z_max, y_min:y_max, x_min:x_max]
+
+                        logger.info(f"Generating ROI visualization (C{_roi_ch_idx})...")
+                        visualize_roi(
+                            volume=_roi_primary_vol,
+                            roi=roi,
+                            base_name=base_name,
+                            output_dir=output_dir,
+                            downsample_factor=downsample,
+                            save_binary_mask=save_binary,
+                            anisotropy_ratio=anisotropy,
+                            percentile_low=viz_percentile_low,
+                            percentile_high=viz_percentile_high,
+                            roi_subvolume=roi_subvol,
+                        )
+                    except Exception as e:
+                        logger.warning(f"ROI visualization failed: {e}")
+
+                # Compute noise floor from background OUTSIDE the ROI (before cropping)
+                # This gives accurate background statistics from true background regions
+                precomputed_noise_floor = None
+                noise_floor_enabled = (seg_method == "2d_stitched" and stitch_noise_floor_enable) or (
+                    seg_method != "2d_stitched" and flow_noise_floor_enable
+                )
+                if noise_floor_enabled:
+                    noise_scale = stitch_noise_floor_scale if seg_method == "2d_stitched" else flow_noise_floor_scale
+                    roi_bounds = (z_min, z_max, y_min, y_max, x_min, x_max)
+                    precomputed_noise_floor, bg_median, bg_mad = compute_background_noise_floor(
+                        nuclei_vol, noise_scale, roi_bounds=roi_bounds
+                    )
+                    logger.info(
+                        f"Background noise floor (from regions OUTSIDE ROI): "
+                        f"bg_median={bg_median:.1f}, MAD={bg_mad:.1f}, "
+                        f"noise_floor={precomputed_noise_floor:.1f} ({noise_scale}x median)"
+                    )
+
+                # Compute percentile VALUES from ROI subvolume for use in preprocessing
+                # This ensures the stretch uses nucleus-appropriate intensity range, not background-dominated
+                from bfs2.segmentation.roi_detection import get_last_roi_mask
+
+                roi_subvol = nuclei_vol[z_min:z_max, y_min:y_max, x_min:x_max]
+                if seg_method == "2d_stitched":
+                    p_low, p_high = stitch_percentile_low, stitch_percentile_high
+                else:
+                    p_low, p_high = flow_percentile_low, flow_percentile_high
+
+                # Use 2D foreground mask for tissue-only percentiles (avoids ring hollow center)
+                roi_mask_2d = get_last_roi_mask()
+                mask_cropped = None
+                if roi_mask_2d is not None:
+                    mask_cropped = roi_mask_2d[y_min:y_max, x_min:x_max]
+                    tissue_pixels = roi_subvol[:, mask_cropped]
+                    if tissue_pixels.size > 0:
+                        roi_pix_low = float(np.percentile(tissue_pixels, p_low))
+                        roi_pix_high = float(np.percentile(tissue_pixels, p_high))
+                        logger.info(
+                            f"ROI percentiles (mask-aware, {int(mask_cropped.sum()):,} tissue pixels): "
+                            f"percentile=[{p_low}, {p_high}] -> pixel_values=[{roi_pix_low:.1f}, {roi_pix_high:.1f}]"
+                        )
+                    else:
+                        roi_pix_low = float(np.percentile(roi_subvol, p_low))
+                        roi_pix_high = float(np.percentile(roi_subvol, p_high))
+                        logger.info(
+                            f"ROI percentile values for preprocessing: percentile=[{p_low}, {p_high}] -> "
+                            f"pixel_values=[{roi_pix_low:.1f}, {roi_pix_high:.1f}]"
+                        )
+                else:
+                    roi_pix_low = float(np.percentile(roi_subvol, p_low))
+                    roi_pix_high = float(np.percentile(roi_subvol, p_high))
+                    logger.info(
+                        f"ROI percentile values for preprocessing: percentile=[{p_low}, {p_high}] -> "
+                        f"pixel_values=[{roi_pix_low:.1f}, {roi_pix_high:.1f}]"
+                    )
+
+                # Apply preprocessing to FULL volume BEFORE cropping using ROI-derived percentile values
+                # This prevents edge artifacts at ROI crop boundaries (FFT/GPU artifacts stay at full volume edges)
+                if run_nuclei:
+                    if seg_method == "2d_stitched":
+                        if stitch_preprocess_enable:
+                            logger.info("Applying 2D stitched preprocessing to FULL nuclei volume (before ROI crop)...")
+                            nuclei_vol = preprocess_stitched_volume(
+                                nuclei_vol,
+                                enable=True,
+                                stretch_method=stitch_stretch_method,
+                                norm3D=stitch_norm3d,
+                                percentile=(stitch_percentile_low, stitch_percentile_high),
+                                percentile_values=(roi_pix_low, roi_pix_high),
+                                invert=stitch_invert,
+                                smooth_radius=stitch_smooth_radius,
+                                sharpen_radius=stitch_sharpen_radius,
+                                noise_floor_enable=stitch_noise_floor_enable,
+                                noise_floor_scale=stitch_noise_floor_scale,
+                                noise_floor_min=stitch_noise_floor_min,
+                                precomputed_noise_floor=precomputed_noise_floor,
+                                gpu_device=gpu_device,
+                            )
+                    else:  # 3d_flows or both
+                        if flow_preprocess_enable:
+                            logger.info("Applying 3D flows preprocessing to FULL nuclei volume (before ROI crop)...")
+                            nuclei_vol = preprocess_flow_volume(
+                                nuclei_vol,
+                                enable=True,
+                                stretch_method=flow_stretch_method,
+                                norm3D=flow_norm3d,
+                                percentile=(flow_percentile_low, flow_percentile_high),
+                                percentile_values=(roi_pix_low, roi_pix_high),
+                                invert=flow_invert,
+                                smooth_radius=flow_smooth_radius,
+                                sharpen_radius=flow_sharpen_radius,
+                                noise_floor_enable=flow_noise_floor_enable,
+                                noise_floor_scale=flow_noise_floor_scale,
+                                noise_floor_min=flow_noise_floor_min,
+                                precomputed_noise_floor=precomputed_noise_floor,
+                                gpu_device=gpu_device,
+                            )
+
+                if run_cyto and cyto_vol is not None:
+                    # Compute cyto ROI percentiles separately (cyto channel may have different intensities)
+                    cyto_roi_subvol = cyto_vol[z_min:z_max, y_min:y_max, x_min:x_max]
+                    if roi_mask_2d is not None and mask_cropped is not None:
+                        cyto_tissue = cyto_roi_subvol[:, mask_cropped]
+                        if cyto_tissue.size > 0:
+                            cyto_roi_pix_low = float(np.percentile(cyto_tissue, p_low))
+                            cyto_roi_pix_high = float(np.percentile(cyto_tissue, p_high))
+                            logger.info(
+                                f"Cyto ROI percentiles (mask-aware): [{cyto_roi_pix_low:.1f}, {cyto_roi_pix_high:.1f}]"
+                            )
+                        else:
+                            cyto_roi_pix_low = float(np.percentile(cyto_roi_subvol, p_low))
+                            cyto_roi_pix_high = float(np.percentile(cyto_roi_subvol, p_high))
+                            logger.info(
+                                f"Cyto ROI percentile values: [{cyto_roi_pix_low:.1f}, {cyto_roi_pix_high:.1f}]"
+                            )
+                    else:
+                        cyto_roi_pix_low = float(np.percentile(cyto_roi_subvol, p_low))
+                        cyto_roi_pix_high = float(np.percentile(cyto_roi_subvol, p_high))
+                        logger.info(f"Cyto ROI percentile values: [{cyto_roi_pix_low:.1f}, {cyto_roi_pix_high:.1f}]")
+
+                    if seg_method == "2d_stitched":
+                        if stitch_preprocess_enable:
+                            logger.info(
+                                "Applying 2D stitched preprocessing to FULL cytoplasm volume (before ROI crop)..."
+                            )
+                            cyto_vol = preprocess_stitched_volume(
+                                cyto_vol,
+                                enable=True,
+                                stretch_method=stitch_stretch_method,
+                                norm3D=stitch_norm3d,
+                                percentile=(stitch_percentile_low, stitch_percentile_high),
+                                percentile_values=(cyto_roi_pix_low, cyto_roi_pix_high),
+                                invert=stitch_invert,
+                                smooth_radius=stitch_smooth_radius,
+                                sharpen_radius=stitch_sharpen_radius,
+                                noise_floor_enable=stitch_noise_floor_enable,
+                                noise_floor_scale=stitch_noise_floor_scale,
+                                noise_floor_min=stitch_noise_floor_min,
+                                precomputed_noise_floor=precomputed_noise_floor,
+                                gpu_device=gpu_device,
+                            )
+                    else:  # 3d_flows or both
+                        if flow_preprocess_enable:
+                            logger.info("Applying 3D flows preprocessing to FULL cytoplasm volume (before ROI crop)...")
+                            cyto_vol = preprocess_flow_volume(
+                                cyto_vol,
+                                enable=True,
+                                stretch_method=flow_stretch_method,
+                                norm3D=flow_norm3d,
+                                percentile=(flow_percentile_low, flow_percentile_high),
+                                percentile_values=(cyto_roi_pix_low, cyto_roi_pix_high),
+                                invert=flow_invert,
+                                smooth_radius=flow_smooth_radius,
+                                sharpen_radius=flow_sharpen_radius,
+                                noise_floor_enable=flow_noise_floor_enable,
+                                noise_floor_scale=flow_noise_floor_scale,
+                                noise_floor_min=flow_noise_floor_min,
+                                precomputed_noise_floor=precomputed_noise_floor,
+                                gpu_device=gpu_device,
+                            )
+
+                # Crop preprocessed volumes to ROI for faster segmentation
+                # Edge artifacts from preprocessing are at full volume boundaries, not here
+                logger.info(
+                    f"Cropping preprocessed volumes to ROI: Z[{z_min}:{z_max}], Y[{y_min}:{y_max}], X[{x_min}:{x_max}]"
+                )
+                nuclei_vol = nuclei_vol[z_min:z_max, y_min:y_max, x_min:x_max].copy()
+                logger.info(f"Nuclei volume cropped: {original_nuclei_vol.shape} -> {nuclei_vol.shape}")
+
+                if cyto_vol is not None:
+                    cyto_vol = cyto_vol[z_min:z_max, y_min:y_max, x_min:x_max].copy()
+                    logger.info(f"Cytoplasm volume cropped: {original_cyto_vol.shape} -> {cyto_vol.shape}")
+            else:
+                logger.warning("ROI detection returned None; using full volume")
+                precomputed_noise_floor = None
+        except Exception as e:
+            logger.warning(f"ROI detection failed: {e}; proceeding without ROI")
+            precomputed_noise_floor = None
+
+    # 6. Nuclei segmentation
+    _parallel_inference_completed = False
+    if run_nuclei:
+        log_step(f"Running nuclei segmentation (method={seg_method})", debug_mode)
+        logger.info("Running nuclei segmentation...")
+
+        # Apply preprocessing only if ROI was NOT used (preprocessing was already applied before ROI crop)
+        # This handles the case when roi_enable=False or ROI detection returned None
+        if not roi_enable or roi is None:
+            if seg_method == "2d_stitched":
+                if stitch_preprocess_enable:
+                    logger.info("Applying 2D stitched preprocessing to nuclei volume (no ROI)...")
+                    nuclei_vol = preprocess_stitched_volume(
+                        nuclei_vol,
+                        enable=True,
+                        stretch_method=stitch_stretch_method,
+                        norm3D=stitch_norm3d,
+                        percentile=(stitch_percentile_low, stitch_percentile_high),
+                        invert=stitch_invert,
+                        smooth_radius=stitch_smooth_radius,
+                        sharpen_radius=stitch_sharpen_radius,
+                        noise_floor_enable=stitch_noise_floor_enable,
+                        noise_floor_scale=stitch_noise_floor_scale,
+                        noise_floor_min=stitch_noise_floor_min,
+                        precomputed_noise_floor=None,
+                        gpu_device=gpu_device,
+                    )
+            else:  # 3d_flows or both
+                if flow_preprocess_enable:
+                    logger.info("Applying 3D flows preprocessing to nuclei volume (no ROI)...")
+                    nuclei_vol = preprocess_flow_volume(
+                        nuclei_vol,
+                        enable=True,
+                        stretch_method=flow_stretch_method,
+                        norm3D=flow_norm3d,
+                        percentile=(flow_percentile_low, flow_percentile_high),
+                        invert=flow_invert,
+                        smooth_radius=flow_smooth_radius,
+                        sharpen_radius=flow_sharpen_radius,
+                        noise_floor_enable=flow_noise_floor_enable,
+                        noise_floor_scale=flow_noise_floor_scale,
+                        noise_floor_min=flow_noise_floor_min,
+                        precomputed_noise_floor=None,
+                        gpu_device=gpu_device,
+                    )
+
+        # Save preprocessed nuclei crop for debugging if enabled
+        if save_preprocess_crops:
+            # Derive scene folder name from raw_path for scene-specific output
+            raw_path_obj = Path(raw_path)
+            scene_folder_name = raw_path_obj.name if raw_path_obj.is_dir() else raw_path_obj.stem
+            # Output to scene-specific subfolder: project_root/scene_folder/PreprocessCrops/
+            if output_dir_override:
+                output_dir = Path(output_dir_override)
+            else:
+                output_dir = Path(project_root) / scene_folder_name
+
+            # Derive base_name from nuclei input file, including scene, channel, and timepoint
+            if nuclei_override_path:
+                raw_stem = nuclei_override_path.stem
+                # Extract channel and timepoint suffixes if present
+                channel_match = re.search(r"(_C\d+)(?:_T\d+)?$", raw_stem)
+                channel_suffix = channel_match.group(1) if channel_match else ""
+                tp_match = re.search(r"(_T\d+)$", raw_stem)
+                timepoint_suffix = tp_match.group(1) if tp_match else ""
+                # Strip channel and timepoint to get base
+                base_name = re.sub(r"(_C\d+(_T\d+)?|_T\d+)$", "", raw_stem)
+            else:
+                base_name = Path(raw_path).stem
+                channel_suffix = ""
+                timepoint_suffix = ""
+            # Add scene suffix if raw_path is a scene folder (insert before channel)
+            scene_match = re.search(r"_[Ss](\d+)$", scene_folder_name)
+            if scene_match and not re.search(r"_[Ss]\d+", base_name):
+                base_name = base_name + scene_match.group(0)
+            # Add channel and timepoint back
+            base_name = base_name + channel_suffix + timepoint_suffix
+            method_suffix = "_2d_stitched" if seg_method == "2d_stitched" else "_3d_flows"
+            save_preprocess_crop(nuclei_vol, output_dir, base_name, f"_nuclei{method_suffix}")
+
+        # === Parallel nuclei/cyto inference on separate GPUs ===
+        # When both channels are requested and model_cache has models on 2+ GPU devices,
+        # run nuclei (single-channel) and cyto (multichannel composite) inference concurrently.
+        _parallel_inference_completed = False
+        cyto_future = None
+        _inference_executor = None
+        if run_cyto and cyto_vol is not None and model_cache is not None and gpu_device is not None:
+            nuclei_pool_map, cyto_pool_map = model_cache
+            alt_cyto_devices = sorted(k for k in cyto_pool_map if k >= 0 and k != gpu_device)
+            if alt_cyto_devices:
+                _cyto_device = alt_cyto_devices[0]
+                logger.info(f"Parallel inference enabled: nuclei->GPU {gpu_device}, cyto->GPU {_cyto_device}")
+
+                # Create composite early (both volumes are already preprocessed when ROI is enabled)
+                if not roi_enable or roi is None:
+                    # Cyto preprocessing for no-ROI case
+                    if seg_method == "2d_stitched":
+                        if stitch_preprocess_enable:
+                            cyto_vol = preprocess_stitched_volume(
+                                cyto_vol,
+                                enable=True,
+                                stretch_method=stitch_stretch_method,
+                                norm3D=stitch_norm3d,
+                                percentile=(stitch_percentile_low, stitch_percentile_high),
+                                invert=stitch_invert,
+                                smooth_radius=stitch_smooth_radius,
+                                sharpen_radius=stitch_sharpen_radius,
+                                noise_floor_enable=stitch_noise_floor_enable,
+                                noise_floor_scale=stitch_noise_floor_scale,
+                                noise_floor_min=stitch_noise_floor_min,
+                                precomputed_noise_floor=None,
+                                gpu_device=_cyto_device,
+                            )
+                    elif flow_preprocess_enable:
+                        cyto_vol = preprocess_flow_volume(
+                            cyto_vol,
+                            enable=True,
+                            stretch_method=flow_stretch_method,
+                            norm3D=flow_norm3d,
+                            percentile=(flow_percentile_low, flow_percentile_high),
+                            invert=flow_invert,
+                            smooth_radius=flow_smooth_radius,
+                            sharpen_radius=flow_sharpen_radius,
+                            noise_floor_enable=flow_noise_floor_enable,
+                            noise_floor_scale=flow_noise_floor_scale,
+                            noise_floor_min=flow_noise_floor_min,
+                            precomputed_noise_floor=None,
+                            gpu_device=_cyto_device,
+                        )
+
+                composite = create_composite_image(nuclei_vol, cyto_vol)
+                logger.info(f"Created composite for parallel inference: {composite.shape} (Z, C, Y, X)")
+
+                def _infer_nuclei():
+                    nuc_model = nuclei_cp_model or _borrow_model_from_pool(model_cache, gpu_device, "nuclei")
+                    _borrowed = nuc_model is not nuclei_cp_model
+                    if nuc_model is None:
+                        raise RuntimeError(f"No nuclei model for device {gpu_device}")
+                    try:
+                        with performance_timer(
+                            "nuclei_cellpose_inference", scene=_perf_scene, timepoint=_perf_tp, method=seg_method
+                        ):
+                            if seg_method == "2d_stitched":
+                                masks, _, _ = eval_2d_stitched(
+                                    model=nuc_model,
+                                    volume=nuclei_vol,
+                                    stitch_threshold=0.5,
+                                    flow_threshold=nuclei_flow_threshold,
+                                    cellprob_threshold=nuclei_cellprob_threshold,
+                                    batch_size=batch_size,
+                                    anisotropy=anisotropy,
+                                    min_size=nuclei_min_size,
+                                    channel_axis=None,
+                                    normalize=nuclei_normalize,
+                                    niter=nuclei_niter,
+                                    gpu_device=gpu_device,
+                                )
+                            else:
+                                masks, _, _ = eval_3d_flows(
+                                    model=nuc_model,
+                                    volume=nuclei_vol,
+                                    flow_threshold=nuclei_flow_threshold,
+                                    cellprob_threshold=nuclei_cellprob_threshold,
+                                    batch_size=batch_size,
+                                    flow3D_smooth=nuclei_flow3D_smooth,
+                                    anisotropy=anisotropy,
+                                    min_size=nuclei_min_size,
+                                    channel_axis=None,
+                                    normalize=nuclei_normalize,
+                                    niter=nuclei_niter,
+                                    gpu_device=gpu_device,
+                                )
+                        return masks
+                    finally:
+                        if _borrowed:
+                            _return_model_to_pool(model_cache, gpu_device, "nuclei", nuc_model)
+
+                def _infer_cyto():
+                    cyt_model = cyto_cp_model or _borrow_model_from_pool(model_cache, _cyto_device, "cyto")
+                    _borrowed = cyt_model is not cyto_cp_model
+                    if cyt_model is None:
+                        raise RuntimeError(f"No cyto model for device {_cyto_device}")
+                    try:
+                        with performance_timer(
+                            "cyto_cellpose_inference", scene=_perf_scene, timepoint=_perf_tp, method=seg_method
+                        ):
+                            if seg_method == "2d_stitched":
+                                masks, _, _ = eval_2d_stitched(
+                                    model=cyt_model,
+                                    volume=composite,
+                                    stitch_threshold=0.5,
+                                    flow_threshold=cell_flow_threshold,
+                                    cellprob_threshold=cell_cellprob_threshold,
+                                    batch_size=batch_size,
+                                    anisotropy=anisotropy,
+                                    min_size=cell_min_size,
+                                    channel_axis=1,
+                                    normalize=cell_normalize,
+                                    niter=cell_niter,
+                                    gpu_device=_cyto_device,
+                                )
+                            else:
+                                masks, _, _ = eval_3d_flows(
+                                    model=cyt_model,
+                                    volume=composite,
+                                    flow_threshold=cell_flow_threshold,
+                                    cellprob_threshold=cell_cellprob_threshold,
+                                    batch_size=batch_size,
+                                    flow3D_smooth=cell_flow3D_smooth,
+                                    anisotropy=anisotropy,
+                                    min_size=cell_min_size,
+                                    channel_axis=1,
+                                    normalize=cell_normalize,
+                                    niter=cell_niter,
+                                    gpu_device=_cyto_device,
+                                )
+                        return masks
+                    finally:
+                        if _borrowed:
+                            _return_model_to_pool(model_cache, _cyto_device, "cyto", cyt_model)
+
+                try:
+                    _inference_executor = ThreadPoolExecutor(max_workers=2)
+                    nuc_future = _inference_executor.submit(_infer_nuclei)
+                    cyto_future = _inference_executor.submit(_infer_cyto)
+                    # Get nuclei masks immediately — cyto continues in background.
+                    # This lets nuclei post-processing (filtering, uncrop, upsample)
+                    # overlap with cyto inference + mask dynamics.
+                    nuclei_masks = nuc_future.result()
+                    _parallel_inference_completed = True
+                    logger.info("Nuclei inference complete (cyto still running in background)")
+                except Exception as e:
+                    logger.warning(f"Parallel inference failed, falling back to sequential: {e}")
+                    _parallel_inference_completed = False
+                    nuclei_masks = None
+                    cyto_masks = None
+                    cyto_future = None
+                    try:
+                        _inference_executor.shutdown(wait=False)
+                    except Exception:
+                        pass
+
+        # Borrow nuclei model from pool just before GPU eval (tight scope)
+        if not _parallel_inference_completed and nuclei_cp_model is None and model_cache is not None:
+            nuclei_cp_model = _borrow_model_from_pool(model_cache, gpu_device, "nuclei")
+            _nuc_borrowed = nuclei_cp_model is not None
+
+        if not _parallel_inference_completed and nuclei_cp_model is None:
+            raise RuntimeError(
+                f"No nuclei model available for device {gpu_device}. "
+                f"Model pool may be exhausted or all models stuck in use."
+            )
+
+        # Run Cellpose segmentation (skip if parallel inference already completed)
+        if not _parallel_inference_completed:
+            try:
+                with performance_timer(
+                    "nuclei_cellpose_inference", scene=_perf_scene, timepoint=_perf_tp, method=seg_method
+                ):
+                    if seg_method == "2d_stitched":
+                        nuclei_masks, _, _ = eval_2d_stitched(
+                            model=nuclei_cp_model,
+                            volume=nuclei_vol,
+                            stitch_threshold=0.5,
+                            flow_threshold=nuclei_flow_threshold,
+                            cellprob_threshold=nuclei_cellprob_threshold,
+                            batch_size=batch_size,
+                            anisotropy=anisotropy,
+                            min_size=nuclei_min_size,
+                            channel_axis=None,
+                            normalize=nuclei_normalize,
+                            niter=nuclei_niter,
+                            gpu_device=gpu_device,
+                        )
+                    else:
+                        nuclei_masks, _, _ = eval_3d_flows(
+                            model=nuclei_cp_model,
+                            volume=nuclei_vol,
+                            flow_threshold=nuclei_flow_threshold,
+                            cellprob_threshold=nuclei_cellprob_threshold,
+                            batch_size=batch_size,
+                            flow3D_smooth=nuclei_flow3D_smooth,
+                            anisotropy=anisotropy,
+                            min_size=nuclei_min_size,
+                            channel_axis=None,
+                            normalize=nuclei_normalize,
+                            niter=nuclei_niter,
+                            gpu_device=gpu_device,
+                        )
+            except Exception as e:
+                logger.error(f"Nuclei Cellpose segmentation failed: {e}")
+                raise
+            finally:
+                if _nuc_borrowed:
+                    _return_model_to_pool(model_cache, gpu_device, "nuclei", nuclei_cp_model)
+                    nuclei_cp_model = None
+                    _nuc_borrowed = False
+
+        # Apply filtering (if enabled) - done regardless of whether masks were loaded or from Cellpose
+        try:
+            filtered_count = nuclei_masks.max()
+            if enable_filtering:
+                log_step(f"Filtering nuclei objects (min_z_slices={min_z_slices}, min_volume={min_volume})", debug_mode)
+                logger.info(f"Filtering nuclei objects (min_z_slices={min_z_slices}, min_volume={min_volume})...")
+                t_start = time.time()
+                unfiltered_count = nuclei_masks.max()
+                nuclei_masks = filter_single_slice_objects(
+                    nuclei_masks,
+                    min_z_slices=min_z_slices,
+                    min_volume=min_volume,
+                )
+                filtered_count = nuclei_masks.max()
+                logger.info(
+                    f"Nuclei filtering: {unfiltered_count} -> {filtered_count} objects (removed {unfiltered_count - filtered_count})"
+                )
+                log_step(
+                    f"Filtered {unfiltered_count - filtered_count} objects in {time.time() - t_start:.2f}s", debug_mode
+                )
+            else:
+                logger.info(f"Object filtering disabled - skipping nuclei filtering (objects={filtered_count})")
+
+            # Derive scene folder name and base_name for output (needed for metadata and optional crops)
+            raw_path_obj = Path(raw_path)
+            scene_folder_name = raw_path_obj.name if raw_path_obj.is_dir() else raw_path_obj.stem
+            output_dir = Path(project_root) / scene_folder_name
+
+            if nuclei_override_path:
+                raw_stem = nuclei_override_path.stem
+                channel_match = re.search(r"(_C\d+)(?:_T\d+)?$", raw_stem)
+                channel_suffix = channel_match.group(1) if channel_match else ""
+                tp_match = re.search(r"(_T\d+)$", raw_stem)
+                timepoint_suffix = tp_match.group(1) if tp_match else ""
+                base_name = re.sub(r"_C\d+(_T\d+)?$", "", raw_stem)
+            else:
+                base_name = Path(raw_path).stem
+                channel_suffix = ""
+                timepoint_suffix = ""
+            scene_match = re.search(r"_[Ss](\d+)$", scene_folder_name)
+            if scene_match and not re.search(r"_[Ss]\d+", base_name):
+                base_name = base_name + scene_match.group(0)
+            base_name = base_name + channel_suffix + timepoint_suffix
+            method_suffix = "_2d_stitched" if seg_method == "2d_stitched" else "_3d_flows"
+
+            # Save preprocessed segmentation crops for debugging if enabled (before un-cropping/upsampling)
+            if save_preprocess_seg_crops:
+                submit_async_postprocess(
+                    save_preprocess_crop,
+                    _narrow_label_dtype(nuclei_masks),
+                    output_dir,
+                    base_name,
+                    f"_nuclei{method_suffix}_masks",
+                )
+
+            # Always save metadata (ROI bounding box, downsample, original shape) so
+            # "Load from Saved Masks" can correctly un-crop and upsample later.
+            save_segmentation_metadata(
+                output_dir,
+                base_name,
+                f"_nuclei{method_suffix}_masks",
+                original_shape=original_nuclei_vol.shape,
+                downsample=downsample,
+                roi=roi,
+            )
+
+            # Un-crop and upsample masks to original volume dimensions
+            nuclei_masks = uncrop_and_upsample_masks(nuclei_masks, original_nuclei_vol.shape, downsample, roi)
+
+            logger.info(f"[OK] Nuclei segmentation complete: {filtered_count} objects")
+
+        except Exception as e:
+            logger.error(f"Nuclei segmentation failed: {e}")
+            raise
+
+    # 7. Cytoplasm segmentation (composite if both channels)
+    if run_cyto:
+        if cyto_vol is None:
+            logger.error("Cytoplasm segmentation requested but cyto_vol is None. Skipping.")
+        else:
+            # If parallel inference is running, wait for cyto result now.
+            # Nuclei post-processing above already overlapped with cyto inference.
+            if _parallel_inference_completed and cyto_future is not None:
+                cyto_masks = cyto_future.result()
+                _inference_executor.shutdown(wait=False)
+                logger.info("Parallel nuclei/cyto inference complete")
+
+            log_step(f"Running cytoplasm segmentation (method={seg_method})", debug_mode)
+            logger.info("Running cytoplasm segmentation...")
+            try:
+                # Apply preprocessing only if ROI was NOT used (preprocessing was already applied before ROI crop)
+                if not roi_enable or roi is None:
+                    if seg_method == "2d_stitched":
+                        if stitch_preprocess_enable:
+                            logger.info("Applying 2D stitched preprocessing to cytoplasm volume (no ROI)...")
+                            cyto_vol = preprocess_stitched_volume(
+                                cyto_vol,
+                                enable=True,
+                                stretch_method=stitch_stretch_method,
+                                norm3D=stitch_norm3d,
+                                percentile=(stitch_percentile_low, stitch_percentile_high),
+                                invert=stitch_invert,
+                                smooth_radius=stitch_smooth_radius,
+                                sharpen_radius=stitch_sharpen_radius,
+                                noise_floor_enable=stitch_noise_floor_enable,
+                                noise_floor_scale=stitch_noise_floor_scale,
+                                noise_floor_min=stitch_noise_floor_min,
+                                precomputed_noise_floor=None,
+                                gpu_device=gpu_device,
+                            )
+                    else:  # 3d_flows or both
+                        if flow_preprocess_enable:
+                            logger.info("Applying 3D flows preprocessing to cytoplasm volume (no ROI)...")
+                            cyto_vol = preprocess_flow_volume(
+                                cyto_vol,
+                                enable=True,
+                                stretch_method=flow_stretch_method,
+                                norm3D=flow_norm3d,
+                                percentile=(flow_percentile_low, flow_percentile_high),
+                                invert=flow_invert,
+                                smooth_radius=flow_smooth_radius,
+                                sharpen_radius=flow_sharpen_radius,
+                                noise_floor_enable=flow_noise_floor_enable,
+                                noise_floor_scale=flow_noise_floor_scale,
+                                noise_floor_min=flow_noise_floor_min,
+                                precomputed_noise_floor=None,
+                                gpu_device=gpu_device,
+                            )
+
+                # Save preprocessed cyto crop for debugging if enabled
+                if save_preprocess_crops:
+                    # Derive scene folder name from raw_path for scene-specific output
+                    raw_path_obj = Path(raw_path)
+                    scene_folder_name = raw_path_obj.name if raw_path_obj.is_dir() else raw_path_obj.stem
+                    # Output to scene-specific subfolder: project_root/scene_folder/PreprocessCrops/
+                    output_dir = Path(project_root) / scene_folder_name
+
+                    # Derive base_name from cyto input file (or nuclei if no cyto override)
+                    source_path = cyto_override_path if cyto_override_path else nuclei_override_path
+                    if source_path:
+                        raw_stem = source_path.stem
+                        # Extract channel and timepoint suffixes if present
+                        channel_match = re.search(r"(_C\d+)(?:_T\d+)?$", raw_stem)
+                        channel_suffix = channel_match.group(1) if channel_match else ""
+                        tp_match = re.search(r"(_T\d+)$", raw_stem)
+                        timepoint_suffix = tp_match.group(1) if tp_match else ""
+                        # Strip channel and timepoint to get base
+                        base_name = re.sub(r"_C\d+(_T\d+)?$", "", raw_stem)
+                    else:
+                        base_name = Path(raw_path).stem
+                        channel_suffix = ""
+                        timepoint_suffix = ""
+                    # Add scene suffix if raw_path is a scene folder (insert before channel)
+                    scene_match = re.search(r"_[Ss](\d+)$", scene_folder_name)
+                    if scene_match and not re.search(r"_[Ss]\d+", base_name):
+                        base_name = base_name + scene_match.group(0)
+                    # Add channel and timepoint back
+                    base_name = base_name + channel_suffix + timepoint_suffix
+                    method_suffix = "_2d_stitched" if seg_method == "2d_stitched" else "_3d_flows"
+                    submit_async_postprocess(
+                        save_preprocess_crop, cyto_vol, output_dir, base_name, f"_cyto{method_suffix}"
+                    )
+
+                # Preprocess nuclei channel for composite if not already done
+                # (nuclei preprocessing is skipped when run_nuclei=False, but we need it for composite)
+                if not run_nuclei:
+                    if seg_method == "2d_stitched":
+                        if stitch_preprocess_enable:
+                            logger.info("Applying 2D stitched preprocessing to nuclei volume for composite...")
+                            nuclei_vol = preprocess_stitched_volume(
+                                nuclei_vol,
+                                enable=True,
+                                stretch_method=stitch_stretch_method,
+                                norm3D=stitch_norm3d,
+                                percentile=(stitch_percentile_low, stitch_percentile_high),
+                                invert=stitch_invert,
+                                smooth_radius=stitch_smooth_radius,
+                                sharpen_radius=stitch_sharpen_radius,
+                                noise_floor_enable=stitch_noise_floor_enable,
+                                noise_floor_scale=stitch_noise_floor_scale,
+                                noise_floor_min=stitch_noise_floor_min,
+                                precomputed_noise_floor=None,
+                                gpu_device=gpu_device,
+                            )
+                    else:  # 3d_flows
+                        if flow_preprocess_enable:
+                            logger.info("Applying 3D flows preprocessing to nuclei volume for composite...")
+                            nuclei_vol = preprocess_flow_volume(
+                                nuclei_vol,
+                                enable=True,
+                                stretch_method=flow_stretch_method,
+                                norm3D=flow_norm3d,
+                                percentile=(flow_percentile_low, flow_percentile_high),
+                                invert=flow_invert,
+                                smooth_radius=flow_smooth_radius,
+                                sharpen_radius=flow_sharpen_radius,
+                                noise_floor_enable=flow_noise_floor_enable,
+                                noise_floor_scale=flow_noise_floor_scale,
+                                noise_floor_min=flow_noise_floor_min,
+                                precomputed_noise_floor=None,
+                                gpu_device=gpu_device,
+                            )
+
+                # Create composite (nuclei + cyto) - results in 4D (Z, 2, Y, X)
+                # Both nuclei_vol and cyto_vol should now be preprocessed (float32 [0,1])
+                t_start = time.time()
+                composite = create_composite_image(nuclei_vol, cyto_vol)
+                logger.info(f"Created composite: {composite.shape} (Z, C, Y, X)")
+                log_array_operation(
+                    "Created composite image", composite.shape, str(composite.dtype), time.time() - t_start, debug_mode
+                )
+
+                # Save composite for debugging if enabled
+                if save_preprocess_crops:
+                    # Derive scene folder name from raw_path for scene-specific output
+                    raw_path_obj = Path(raw_path)
+                    scene_folder_name = raw_path_obj.name if raw_path_obj.is_dir() else raw_path_obj.stem
+                    # Output to scene-specific subfolder: project_root/scene_folder/PreprocessCrops/
+                    output_dir = Path(project_root) / scene_folder_name
+
+                    # Derive base_name from nuclei input file, including scene and timepoint
+                    # (composite uses both channels, so we use nuclei for base naming)
+                    if nuclei_override_path:
+                        raw_stem = nuclei_override_path.stem
+                        # Extract timepoint suffix if present (no channel for composite)
+                        tp_match = re.search(r"(_T\d+)$", raw_stem)
+                        timepoint_suffix = tp_match.group(1) if tp_match else ""
+                        # Strip channel and timepoint to get base
+                        base_name = re.sub(r"_C\d+(_T\d+)?$", "", raw_stem)
+                    else:
+                        base_name = Path(raw_path).stem
+                        timepoint_suffix = ""
+                    # Add scene suffix if raw_path is a scene folder
+                    scene_match = re.search(r"_[Ss](\d+)$", scene_folder_name)
+                    if scene_match and not re.search(r"_[Ss]\d+", base_name):
+                        base_name = base_name + scene_match.group(0)
+                    # Add timepoint back (no channel for composite - it's multi-channel)
+                    base_name = base_name + timepoint_suffix
+                    method_suffix = "_2d_stitched" if seg_method == "2d_stitched" else "_3d_flows"
+                    submit_async_postprocess(
+                        save_preprocess_crop, composite, output_dir, base_name, f"_composite{method_suffix}_raw"
+                    )
+
+                # Borrow cyto model and run inference (skip if parallel already completed)
+                if not _parallel_inference_completed:
+                    if cyto_cp_model is None and model_cache is not None:
+                        cyto_cp_model = _borrow_model_from_pool(model_cache, gpu_device, "cyto")
+                        _cyto_borrowed = cyto_cp_model is not None
+
+                    if cyto_cp_model is None:
+                        raise RuntimeError(
+                            f"No cytoplasm model available for device {gpu_device}. "
+                            f"Model pool may be exhausted or all models stuck in use."
+                        )
+
+                    try:
+                        with performance_timer(
+                            "cyto_cellpose_inference", scene=_perf_scene, timepoint=_perf_tp, method=seg_method
+                        ):
+                            if seg_method == "2d_stitched":
+                                cyto_masks, _, _ = eval_2d_stitched(
+                                    model=cyto_cp_model,
+                                    volume=composite,
+                                    stitch_threshold=0.5,
+                                    flow_threshold=cell_flow_threshold,
+                                    cellprob_threshold=cell_cellprob_threshold,
+                                    batch_size=batch_size,
+                                    anisotropy=anisotropy,
+                                    min_size=cell_min_size,
+                                    channel_axis=1,
+                                    normalize=cell_normalize,
+                                    niter=cell_niter,
+                                    gpu_device=gpu_device,
+                                )
+                            else:
+                                cyto_masks, _, _ = eval_3d_flows(
+                                    model=cyto_cp_model,
+                                    volume=composite,
+                                    flow_threshold=cell_flow_threshold,
+                                    cellprob_threshold=cell_cellprob_threshold,
+                                    batch_size=batch_size,
+                                    flow3D_smooth=cell_flow3D_smooth,
+                                    anisotropy=anisotropy,
+                                    min_size=cell_min_size,
+                                    channel_axis=1,
+                                    normalize=cell_normalize,
+                                    niter=cell_niter,
+                                    gpu_device=gpu_device,
+                                )
+                    finally:
+                        if _cyto_borrowed:
+                            _return_model_to_pool(model_cache, gpu_device, "cyto", cyto_cp_model)
+                            cyto_cp_model = None
+                            _cyto_borrowed = False
+
+                # Apply filtering (if enabled)
+                if enable_filtering:
+                    logger.info(
+                        f"Filtering cytoplasm objects (min_z_slices={min_z_slices}, min_volume={min_volume})..."
+                    )
+                    unfiltered_count = cyto_masks.max()
+                    cyto_masks = filter_single_slice_objects(
+                        cyto_masks,
+                        min_z_slices=min_z_slices,
+                        min_volume=min_volume,
+                    )
+                    filtered_count = cyto_masks.max()
+                    logger.info(
+                        f"Cytoplasm filtering: {unfiltered_count} -> {filtered_count} objects (removed {unfiltered_count - filtered_count})"
+                    )
+                else:
+                    logger.info("Object filtering disabled - skipping cytoplasm filtering")
+
+                # NOTE: Filter by nuclei is done AFTER un-cropping and upsampling below
+                # to ensure both masks are in the same coordinate space
+
+                # Derive scene folder name and base_name for cyto output
+                raw_path_obj = Path(raw_path)
+                scene_folder_name = raw_path_obj.name if raw_path_obj.is_dir() else raw_path_obj.stem
+                output_dir = Path(project_root) / scene_folder_name
+
+                source_path = cyto_override_path if cyto_override_path else nuclei_override_path
+                if source_path:
+                    raw_stem = source_path.stem
+                    channel_match = re.search(r"(_C\d+)(?:_T\d+)?$", raw_stem)
+                    channel_suffix = channel_match.group(1) if channel_match else ""
+                    tp_match = re.search(r"(_T\d+)$", raw_stem)
+                    timepoint_suffix = tp_match.group(1) if tp_match else ""
+                    base_name = re.sub(r"_C\d+(_T\d+)?$", "", raw_stem)
+                else:
+                    base_name = Path(raw_path).stem
+                    channel_suffix = ""
+                    timepoint_suffix = ""
+                scene_match = re.search(r"_[Ss](\d+)$", scene_folder_name)
+                if scene_match and not re.search(r"_[Ss]\d+", base_name):
+                    base_name = base_name + scene_match.group(0)
+                base_name = base_name + channel_suffix + timepoint_suffix
+                method_suffix = "_2d_stitched" if seg_method == "2d_stitched" else "_3d_flows"
+
+                # Save preprocessed segmentation crops for debugging if enabled (before un-cropping/upsampling)
+                if save_preprocess_seg_crops:
+                    submit_async_postprocess(
+                        save_preprocess_crop,
+                        _narrow_label_dtype(cyto_masks),
+                        output_dir,
+                        base_name,
+                        f"_cyto{method_suffix}_masks",
+                    )
+
+                # Always save metadata (ROI bounding box, downsample, original shape) so
+                # "Load from Saved Masks" can correctly un-crop and upsample later.
+                save_segmentation_metadata(
+                    output_dir,
+                    base_name,
+                    f"_cyto{method_suffix}_masks",
+                    original_shape=original_cyto_vol.shape,
+                    downsample=downsample,
+                    roi=roi,
+                )
+
+                # Un-crop and upsample masks to original volume dimensions
+                cyto_masks = uncrop_and_upsample_masks(cyto_masks, original_cyto_vol.shape, downsample, roi)
+
+                # Fix disconnected fragments BEFORE harmonization (if enabled)
+                if fix_fragments_before:
+                    logger.info(
+                        f"Fixing disconnected fragments BEFORE harmonization (max_pct={fragment_max_pct:.1%})..."
+                    )
+                    with bind_gpu_device(gpu_device):
+                        if nuclei_masks is not None:
+                            nuclei_masks, nuc_reassigned = fix_plane_disconnected_fragments(
+                                nuclei_masks, fragment_max_pct=fragment_max_pct, use_gpu=True
+                            )
+                            if nuc_reassigned > 0:
+                                logger.info(f"Fixed {nuc_reassigned} nuclei voxels before harmonization")
+                        if cyto_masks is not None:
+                            cyto_masks, cyto_reassigned = fix_plane_disconnected_fragments(
+                                cyto_masks, fragment_max_pct=fragment_max_pct, use_gpu=True
+                            )
+                            if cyto_reassigned > 0:
+                                logger.info(f"Fixed {cyto_reassigned} cytoplasm voxels before harmonization")
+
+                # Harmonize nuclei and cytoplasm masks (match IDs, filter, handle boundaries)
+                # This is done AFTER un-cropping and upsampling to ensure both masks are in same coordinate space
+                if nuclei_masks is not None and relabel_mode != "none":
+                    if cyto_masks.shape != nuclei_masks.shape:
+                        logger.warning(
+                            f"Shape mismatch: cyto_masks {cyto_masks.shape} vs nuclei_masks {nuclei_masks.shape}. Skipping mask harmonization."
+                        )
+                    else:
+                        before_harmonize = cyto_masks.max()
+                        with performance_timer(
+                            "mask_harmonization", scene=_perf_scene, timepoint=_perf_tp, mode=relabel_mode
+                        ):
+                            with bind_gpu_device(gpu_device):
+                                nuclei_masks, cyto_masks = harmonize_nuclei_cell_masks_fast(
+                                    nuclei_masks=nuclei_masks,
+                                    cyto_masks=cyto_masks,
+                                    relabel_mode=relabel_mode,
+                                    boundary_mode=boundary_mode,
+                                    keep_unmatched=keep_unmatched,
+                                    ensure_sequential=ensure_sequential,
+                                    use_gpu=True,  # Use GPU acceleration
+                                )
+                        after_harmonize = cyto_masks.max()
+                        logger.info(
+                            f"Mask harmonization complete: {before_harmonize} -> {after_harmonize} matched cell objects"
+                        )
+
+                        # Fix disconnected fragments AFTER harmonization (if enabled)
+                        if fix_fragments_after:
+                            logger.info(
+                                f"Fixing disconnected fragments AFTER harmonization (max_pct={fragment_max_pct:.1%})..."
+                            )
+                            with bind_gpu_device(gpu_device):
+                                nuclei_masks, nuc_reassigned = fix_plane_disconnected_fragments(
+                                    nuclei_masks, fragment_max_pct=fragment_max_pct, use_gpu=True
+                                )
+                                if nuc_reassigned > 0:
+                                    logger.info(f"Fixed {nuc_reassigned} nuclei voxels after harmonization")
+                                cyto_masks, cyto_reassigned = fix_plane_disconnected_fragments(
+                                    cyto_masks, fragment_max_pct=fragment_max_pct, use_gpu=True
+                                )
+                                if cyto_reassigned > 0:
+                                    logger.info(f"Fixed {cyto_reassigned} cytoplasm voxels after harmonization")
+                elif filter_cyto_by_nuclei_enabled and nuclei_masks is not None:
+                    # Legacy fallback: just filter without ID matching
+                    logger.info("Using legacy filter (relabel_mode=none but filter enabled)")
+                    if cyto_masks.shape == nuclei_masks.shape:
+                        cyto_masks = filter_cyto_by_nuclei(cyto_masks, nuclei_masks)
+
+                logger.info(f"[OK] Cytoplasm segmentation complete: {cyto_masks.max()} objects")
+
+            except Exception as e:
+                logger.error(f"Cytoplasm segmentation failed: {e}")
+                raise
+
+    # Return masks and input filenames for proper output naming
+    log_step("Segmentation pipeline complete", debug_mode)
+
+    # Derive scene folder name from raw_path
+    raw_path_obj = Path(raw_path)
+    scene_folder_name = raw_path_obj.name if raw_path_obj.is_dir() else raw_path_obj.stem
+    scene_match = re.search(r"_[Ss](\d+)$", scene_folder_name)
+
+    # Derive base stem from nuclei input file, including scene, channel, and timepoint
+    nuclei_stem_raw = nuclei_input_path.stem
+    # Extract channel and timepoint suffixes if present
+    nuc_channel_match = re.search(r"(_C\d+)(?:_T\d+)?$", nuclei_stem_raw)
+    nuc_channel_suffix = nuc_channel_match.group(1) if nuc_channel_match else ""
+    tp_match = re.search(r"(_T\d+)$", nuclei_stem_raw)
+    timepoint_suffix = tp_match.group(1) if tp_match else ""
+    # Strip channel and timepoint to get base
+    nuclei_stem = re.sub(r"(_C\d+(_T\d+)?|_T\d+)$", "", nuclei_stem_raw)
+    # Add scene suffix if raw_path is a scene folder
+    if scene_match and not re.search(r"_[Ss]\d+", nuclei_stem):
+        nuclei_stem = nuclei_stem + scene_match.group(0)
+    # Add channel and timepoint back
+    nuclei_stem = nuclei_stem + nuc_channel_suffix + timepoint_suffix
+
+    cyto_stem = None
+    if cyto_input_path is not None:
+        cyto_stem_raw = cyto_input_path.stem
+        # Extract channel and timepoint suffixes if present
+        cyto_channel_match = re.search(r"(_C\d+)(?:_T\d+)?$", cyto_stem_raw)
+        cyto_channel_suffix = cyto_channel_match.group(1) if cyto_channel_match else ""
+        cyto_tp_match = re.search(r"(_T\d+)$", cyto_stem_raw)
+        cyto_timepoint_suffix = cyto_tp_match.group(1) if cyto_tp_match else ""
+        # Strip channel and timepoint to get base
+        cyto_stem = re.sub(r"(_C\d+(_T\d+)?|_T\d+)$", "", cyto_stem_raw)
+        # Add scene suffix if raw_path is a scene folder
+        if scene_match and not re.search(r"_[Ss]\d+", cyto_stem):
+            cyto_stem = cyto_stem + scene_match.group(0)
+        # Add channel and timepoint back
+        cyto_stem = cyto_stem + cyto_channel_suffix + cyto_timepoint_suffix
+
+    return nuclei_masks, cyto_masks, nuclei_stem, cyto_stem
+
+
+def filter_cyto_by_nuclei(
+    cyto_masks: np.ndarray,
+    nuclei_masks: np.ndarray,
+) -> np.ndarray:
+    """
+    Filter cytoplasm masks to keep only regions overlapping with nuclei.
+
+    Parameters
+    ----------
+    cyto_masks : np.ndarray
+        Cytoplasm segmentation masks (Z, Y, X)
+    nuclei_masks : np.ndarray
+        Nuclei segmentation masks (Z, Y, X)
+
+    Returns
+    -------
+    filtered_masks : np.ndarray
+        Cytoplasm masks filtered by nuclei overlap
+    """
+    filtered = np.zeros_like(cyto_masks)
+    nuclei_binary = nuclei_masks > 0
+
+    # For each cyto object, check if it overlaps with nuclei
+    cyto_ids = np.unique(cyto_masks)
+    new_id = 1
+
+    for cyto_id in cyto_ids[cyto_ids > 0]:
+        cyto_mask = cyto_masks == cyto_id
+        overlap = np.logical_and(cyto_mask, nuclei_binary)
+
+        if overlap.sum() > 0:  # Has nuclei overlap
+            filtered[cyto_mask] = new_id
+            new_id += 1
+
+    logger.info(f"Filtered cytoplasm: {cyto_ids.max()} -> {new_id - 1} objects")
+    return filtered
+
+
+def harmonize_nuclei_cell_masks(
+    nuclei_masks: np.ndarray,
+    cyto_masks: np.ndarray,
+    relabel_mode: str = "cell_by_nuclei",
+    boundary_mode: str = "none",
+    keep_unmatched: bool = False,
+    ensure_sequential: bool = True,
+) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Harmonize nuclei and cytoplasm masks so they have matching object IDs.
+
+    Parameters
+    ----------
+    nuclei_masks : np.ndarray
+        Nuclei segmentation masks (Z, Y, X)
+    cyto_masks : np.ndarray
+        Cytoplasm segmentation masks (Z, Y, X)
+    relabel_mode : str, optional
+        How to match masks: "cell_by_nuclei" (assign cell ID = nucleus ID),
+        "nuclei_by_cell" (merge nuclei fragments in same cell), or "none"
+    boundary_mode : str, optional
+        How to handle nuclei-cell boundaries: "none", "shave" (remove nuclei
+        voxels outside cell), or "reassign" (transfer to neighbor)
+    keep_unmatched : bool, optional
+        If True, keep cells without nuclei overlap (assign new sequential IDs)
+    ensure_sequential : bool, optional
+        If True, relabel all objects to sequential IDs after matching
+
+    Returns
+    -------
+    nuclei_masks : np.ndarray
+        Harmonized nuclei masks
+    cyto_masks : np.ndarray
+        Harmonized cytoplasm masks with IDs matching nuclei
+    """
+    if relabel_mode == "none":
+        logger.info("Mask harmonization disabled (relabel_mode=none)")
+        return nuclei_masks, cyto_masks
+
+    if relabel_mode == "cell_by_nuclei":
+        # For each nucleus, find best matching cytoplasm by IoU and assign nucleus ID to cell
+        relabeled_cyto = np.zeros_like(cyto_masks)
+
+        nucleus_ids = np.unique(nuclei_masks)
+        nucleus_ids = nucleus_ids[nucleus_ids > 0]
+
+        matched_count = 0
+        used_cyto_ids = set()
+
+        for nuc_id in nucleus_ids:
+            nuc_region = nuclei_masks == nuc_id
+
+            # Find overlapping cytoplasm regions
+            overlapping_cyto_ids = np.unique(cyto_masks[nuc_region])
+            overlapping_cyto_ids = overlapping_cyto_ids[overlapping_cyto_ids > 0]
+
+            if len(overlapping_cyto_ids) == 0:
+                continue
+
+            # Calculate IoU for each overlapping region
+            best_iou = 0
+            best_cyto_id = None
+
+            for cyto_id in overlapping_cyto_ids:
+                cyto_region = cyto_masks == cyto_id
+                intersection = np.sum(nuc_region & cyto_region)
+                union = np.sum(nuc_region | cyto_region)
+
+                if union > 0:
+                    iou = intersection / union
+                    if iou > best_iou:
+                        best_iou = iou
+                        best_cyto_id = cyto_id
+
+            # Assign nucleus ID to best matching cytoplasm region
+            if best_cyto_id is not None:
+                relabeled_cyto[cyto_masks == best_cyto_id] = nuc_id
+                used_cyto_ids.add(best_cyto_id)
+                matched_count += 1
+
+        # Handle unmatched cells
+        if keep_unmatched:
+            # Find cyto IDs that weren't matched
+            all_cyto_ids = set(np.unique(cyto_masks)) - {0}
+            unmatched_cyto_ids = all_cyto_ids - used_cyto_ids
+
+            # Assign new sequential IDs starting after max nucleus ID
+            next_id = nuclei_masks.max() + 1
+            for cyto_id in sorted(unmatched_cyto_ids):
+                relabeled_cyto[cyto_masks == cyto_id] = next_id
+                next_id += 1
+
+            unmatched_count = len(unmatched_cyto_ids)
+        else:
+            unmatched_count = len(set(np.unique(cyto_masks)) - {0} - used_cyto_ids)
+
+        logger.info(
+            f"Mask harmonization (cell_by_nuclei): matched {matched_count} pairs, "
+            f"{unmatched_count} unmatched cells {'kept' if keep_unmatched else 'removed'}"
+        )
+
+        cyto_masks = relabeled_cyto
+
+    elif relabel_mode == "nuclei_by_cell":
+        # Merge nuclei fragments that are in the same cell (assign cell ID to nuclei)
+        relabeled_nuclei = np.zeros_like(nuclei_masks)
+
+        cell_ids = np.unique(cyto_masks)
+        cell_ids = cell_ids[cell_ids > 0]
+
+        merged_count = 0
+        for cell_id in cell_ids:
+            cell_region = cyto_masks == cell_id
+            # Find all nuclei in this cell
+            nuclei_in_cell = np.unique(nuclei_masks[cell_region])
+            nuclei_in_cell = nuclei_in_cell[nuclei_in_cell > 0]
+
+            if len(nuclei_in_cell) > 0:
+                # Assign all nuclei voxels in this cell to the cell ID
+                for nuc_id in nuclei_in_cell:
+                    nuc_voxels = (nuclei_masks == nuc_id) & cell_region
+                    relabeled_nuclei[nuc_voxels] = cell_id
+
+                if len(nuclei_in_cell) > 1:
+                    merged_count += len(nuclei_in_cell) - 1
+
+        logger.info(f"Mask harmonization (nuclei_by_cell): merged {merged_count} nuclei fragments")
+        nuclei_masks = relabeled_nuclei
+
+    # Apply boundary handling AFTER ID matching is complete
+    # This is the same operation for both modes - use cell mask to determine boundaries
+    if boundary_mode in ("shave", "reassign"):
+        # Find nuclei voxels that extend outside their matched cell
+        modified_nuclei = nuclei_masks.copy()
+        reassigned_count = 0
+        removed_count = 0
+
+        # Get all unique nucleus IDs
+        nuc_ids = np.unique(nuclei_masks)
+        nuc_ids = nuc_ids[nuc_ids > 0]
+
+        for nuc_id in nuc_ids:
+            nuc_region = modified_nuclei == nuc_id
+            # Find corresponding cell region (same ID after harmonization)
+            cell_region = cyto_masks == nuc_id
+
+            if cell_region.sum() == 0:
+                # No matched cell - these are orphan nuclei voxels
+                # For shave: remove them; for reassign: check if they overlap with another cell
+                outside_voxels = nuc_region
+            else:
+                # Find nuclei voxels outside the matched cell boundary
+                outside_voxels = nuc_region & ~cell_region
+
+            if outside_voxels.sum() == 0:
+                continue
+
+            if boundary_mode == "shave":
+                # Remove all voxels outside the matched cell boundary
+                modified_nuclei[outside_voxels] = 0
+                removed_count += outside_voxels.sum()
+
+            elif boundary_mode == "reassign":
+                # For each outside voxel, check if it overlaps with a neighbor cell
+                outside_coords = np.argwhere(outside_voxels)
+
+                for coord in outside_coords:
+                    z, y, x = coord
+                    neighbor_cell_id = cyto_masks[z, y, x]
+
+                    if neighbor_cell_id > 0 and neighbor_cell_id != nuc_id:
+                        # Voxel overlaps with neighbor cell - reassign to neighbor's ID
+                        modified_nuclei[z, y, x] = neighbor_cell_id
+                        reassigned_count += 1
+                    else:
+                        # Voxel is in background (no cell) - remove it
+                        modified_nuclei[z, y, x] = 0
+                        removed_count += 1
+
+        nuclei_masks = modified_nuclei
+
+        if boundary_mode == "shave":
+            logger.info(f"Applied boundary shaving: removed {removed_count} nuclei voxels outside cell boundaries")
+        else:
+            logger.info(
+                f"Applied boundary reassignment: {reassigned_count} voxels reassigned to neighbors, "
+                f"{removed_count} voxels removed (in background)"
+            )
+
+    # Ensure sequential IDs if requested
+    if ensure_sequential:
+        # Get all unique IDs in both masks
+        all_nuc_ids = np.unique(nuclei_masks)
+        all_nuc_ids = all_nuc_ids[all_nuc_ids > 0]
+
+        all_cyto_ids = np.unique(cyto_masks)
+        all_cyto_ids = all_cyto_ids[all_cyto_ids > 0]
+
+        # Create mapping to sequential IDs
+        # Use union of all IDs to ensure consistency
+        all_ids = sorted(set(all_nuc_ids) | set(all_cyto_ids))
+
+        if len(all_ids) > 0:
+            id_mapping = {old_id: new_id for new_id, old_id in enumerate(all_ids, start=1)}
+
+            # Apply mapping
+            new_nuclei = np.zeros_like(nuclei_masks)
+            new_cyto = np.zeros_like(cyto_masks)
+
+            for old_id, new_id in id_mapping.items():
+                new_nuclei[nuclei_masks == old_id] = new_id
+                new_cyto[cyto_masks == old_id] = new_id
+
+            nuclei_masks = new_nuclei
+            cyto_masks = new_cyto
+            logger.info(f"Relabeled masks to sequential IDs: 1-{len(all_ids)}")
+
+    return nuclei_masks, cyto_masks
+
+
+def extract_timepoint_from_filename(filename: str) -> int | None:
+    """
+    Extract timepoint number from filename pattern like 'data_S0_S0_C0_T0055.tif'.
+
+    Returns the timepoint number directly from the filename.
+    T0001 = timepoint 1, T0002 = timepoint 2, etc.
+    Returns None if no timepoint pattern is found.
+    """
+    # Match pattern like _T0055 or _T55 at end of filename (before extension)
+    match = re.search(r"_T(\d+)(?:\.[^.]+)?$", filename, re.IGNORECASE)
+    if match:
+        # Return timepoint number directly (T0001 = 1, T0002 = 2, etc.)
+        return int(match.group(1))
+    return None
+
+
+def _scene_from_filename(name: str) -> str:
+    """Return the '_S<n>' scene token (uppercased) from a filename, or ''.
+
+    Case-insensitive so filenames like ``..._s0_C0_T0001.tif`` tokenize
+    the same as ``..._S0_C0_T0001.tif`` — the rest of the batch code
+    already accepts lowercase ``_s<n>``, and returning ``''`` for those
+    would let unrelated scenes collide on the empty-string scene key in
+    :func:`_index_by_timepoint`.
+    """
+    m = re.search(r"(_S\d+)(?:_|$)", name, re.IGNORECASE)
+    return m.group(1).upper() if m else ""
+
+
+def _scene_from_path(path: Path) -> str:
+    """Return the scene token for ``path``, falling back to the parent dir.
+
+    Prefers the ``_S<n>`` token in the filename but accepts it in the parent
+    directory name when the basename doesn't carry one. Without the fallback,
+    files discovered from per-scene subfolders (``.../scene_S0/x.tif``,
+    ``.../scene_S1/x.tif``) that lack a scene token in the basename would
+    collide on the empty-string key in :func:`_index_by_timepoint` and
+    falsely raise "duplicate timepoint" across unrelated scenes. Matching
+    is case-insensitive; the returned token is always uppercase so the
+    ``(scene, tp)`` keys stay canonical.
+    """
+    name_scene = _scene_from_filename(path.name)
+    if name_scene:
+        return name_scene
+    parent_match = re.search(r"(_S\d+)$", path.parent.name, re.IGNORECASE)
+    return parent_match.group(1).upper() if parent_match else ""
+
+
+def _index_by_timepoint(files: list[Path], label: str) -> dict[tuple[str, int], Path]:
+    """
+    Build a {(scene, timepoint): path} map from a list of channel-specific input files.
+
+    Every file must carry a ``_T<n>`` token parseable by
+    :func:`extract_timepoint_from_filename`; duplicates for the same
+    (scene, timepoint) pair are a hard error. The scene token (``_S<n>``) is
+    extracted from the filename — or, as a fallback, from the parent
+    directory name — so that files from different scenes with the same
+    timepoint number do not collide when a multi-scene batch is submitted
+    as a flat queue or discovered from per-scene subfolders.
+
+    Raises
+    ------
+    ValueError
+        If any file lacks a ``_T`` token, or two files share the same
+        (scene, timepoint) key.
+    """
+    indexed: dict[tuple[str, int], Path] = {}
+    for f in files:
+        tp = extract_timepoint_from_filename(f.name)
+        if tp is None:
+            raise ValueError(
+                f"{label} file has no _T<n> timepoint token: {f.name}. "
+                f"Segmentation requires every input file to have a _T suffix for pairing."
+            )
+        scene = _scene_from_path(f)
+        key = (scene, tp)
+        if key in indexed:
+            raise ValueError(
+                f"Duplicate {label} files for timepoint T{tp} scene {scene!r}: "
+                f"{indexed[key].name} and {f.name}. Clean up the input directory."
+            )
+        indexed[key] = f
+    return indexed
+
+
+def _filter_skip_if_exists(
+    nuclei_files: list[Path],
+    cyto_files: list[Path],
+    output_dir: Path,
+    run_cyto: bool,
+) -> tuple[list[Path], list[Path], list[tuple[str, int]]]:
+    """Filter input files whose mask outputs already exist on disk.
+
+    Groups both sides by ``(scene, timepoint)`` and walks the union of keys.
+    A key is dropped only when every required side has exactly one input
+    with a matching ``{stem}_cp_masks.tif`` already on disk. Unmatched
+    keys (nuclei-only, cyto-only) and duplicates are preserved so the
+    pairing validator in :func:`_index_by_timepoint` can still surface
+    them with specific error messages — this helper intentionally does
+    not enforce pairing itself.
+
+    Files without a parseable ``_T<n>`` token are carried through
+    untouched; the pairing validator is the one responsible for flagging
+    them.
+
+    Returns
+    -------
+    (nuclei_out, cyto_out, skipped_keys)
+        ``nuclei_out`` / ``cyto_out`` are the post-filter lists.
+        ``skipped_keys`` is the sorted list of ``(scene, tp)`` tuples
+        that were dropped because every required mask already exists.
+    """
+    bucketed_nuc: dict[tuple[str, int], list[Path]] = {}
+    unindexed_nuc: list[Path] = []
+    for f in nuclei_files:
+        tp = extract_timepoint_from_filename(f.name)
+        if tp is None:
+            unindexed_nuc.append(f)
+            continue
+        bucketed_nuc.setdefault((_scene_from_path(f), tp), []).append(f)
+
+    bucketed_cyto: dict[tuple[str, int], list[Path]] = {}
+    unindexed_cyto: list[Path] = []
+    for f in cyto_files:
+        tp = extract_timepoint_from_filename(f.name)
+        if tp is None:
+            unindexed_cyto.append(f)
+            continue
+        bucketed_cyto.setdefault((_scene_from_path(f), tp), []).append(f)
+
+    nuclei_out: list[Path] = list(unindexed_nuc)
+    cyto_out: list[Path] = list(unindexed_cyto)
+    skipped_keys: list[tuple[str, int]] = []
+
+    def _scene_output_dir_for(p: Path) -> Path:
+        """Mirror the scene-scoping logic used at save-time.
+
+        In a flat multi-scene queue, masks are written to
+        ``<output_dir>/<scene>/{stem}_cp_masks.tif`` — resolving the
+        existence check against the bare ``output_dir`` would let
+        scene A's finished mask falsely skip scene B's pending work
+        when the stems collide on filename only.
+        """
+        scene_name = _scene_from_path(p) or p.parent.name
+        if output_dir.name == scene_name:
+            return output_dir
+        return output_dir / scene_name
+
+    def _mask_exists(p: Path) -> bool:
+        return (_scene_output_dir_for(p) / f"{p.stem}_cp_masks.tif").exists()
+
+    for key in sorted(bucketed_nuc.keys() | bucketed_cyto.keys()):
+        nuc_entries = bucketed_nuc.get(key, [])
+        cyto_entries = bucketed_cyto.get(key, [])
+
+        nuc_done = len(nuc_entries) == 1 and _mask_exists(nuc_entries[0])
+        if run_cyto:
+            cyto_done = len(cyto_entries) == 1 and _mask_exists(cyto_entries[0])
+        else:
+            cyto_done = True
+
+        if nuc_done and cyto_done:
+            skipped_keys.append(key)
+            continue
+
+        nuclei_out.extend(nuc_entries)
+        cyto_out.extend(cyto_entries)
+
+    return nuclei_out, cyto_out, skipped_keys
+
+
+def run_segmentation_batch(
+    raw_path: str,
+    project_root: str,
+    params: dict[str, str],
+    nuclei_channel: int = 0,
+    cyto_channel: int = 1,
+    tp_start: int | None = None,
+    tp_end: int | None = None,
+    preloaded_nuclei_pool: dict | None = None,
+    preloaded_cyto_pool: dict | None = None,
+    preloaded_scheduler: Any | None = None,
+) -> int:
+    """
+    Run segmentation on timepoints in the input directory.
+
+    This is the main entry point for batch processing multiple files.
+
+    Parameters
+    ----------
+    raw_path : str
+        Path to raw image file or directory
+    project_root : str
+        Project root directory
+    params : Dict[str, str]
+        Segmentation parameters from CSV
+    nuclei_channel : int
+        Nuclei channel index
+    cyto_channel : int
+        Cytoplasm channel index
+    tp_start : int, optional
+        Start timepoint (1-based, inclusive). None = no filtering.
+    tp_end : int, optional
+        End timepoint (1-based, inclusive). None = no filtering.
+    preloaded_nuclei_pool : dict, optional
+        Pre-loaded nuclei model pool (device_key -> Queue). Skips internal loading.
+    preloaded_cyto_pool : dict, optional
+        Pre-loaded cyto model pool (device_key -> Queue). Skips internal loading.
+    preloaded_scheduler : GPUDeviceScheduler, optional
+        Pre-loaded GPU scheduler. Skips internal scheduler creation.
+
+    Returns
+    -------
+    num_processed : int
+        Number of files successfully processed
+    """
+    # project_root now IS the final output directory (no need to append "segment")
+    output_dir = Path(project_root)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    # Parse input selection parameters
+    use_denoised = params.get("seg_use_denoised", "True").lower() == "true"
+    use_raw = params.get("seg_use_raw", "False").lower() == "true"
+    custom_path = params.get("seg_custom_input_path", "").strip()
+    run_nuclei = params.get("seg_run_nuclei", "True").lower() == "true"
+    run_cyto = params.get("seg_run_cyto", "True").lower() == "true"
+
+    # Find ALL input files for nuclei channel
+    nuclei_files = find_all_input_files(
+        raw_path=raw_path,
+        project_root=str(project_root),
+        use_denoised=use_denoised,
+        use_raw=use_raw,
+        custom_input_path=custom_path,
+        channel_index=nuclei_channel,
+    )
+
+    if not nuclei_files:
+        logger.error("No input files found for segmentation")
+        return 0
+
+    logger.info(f"Found {len(nuclei_files)} files total for nuclei channel {nuclei_channel}")
+
+    # Apply timepoint filtering if specified
+    if tp_start is not None or tp_end is not None:
+        original_count = len(nuclei_files)
+        filtered_nuclei_files = []
+
+        for f in nuclei_files:
+            tp = extract_timepoint_from_filename(f.name)
+            if tp is None:
+                # If we can't extract timepoint, include the file (conservative)
+                filtered_nuclei_files.append(f)
+                continue
+
+            # Check if within range
+            if tp_start is not None and tp < tp_start:
+                continue
+            if tp_end is not None and tp > tp_end:
+                continue
+            filtered_nuclei_files.append(f)
+
+        nuclei_files = filtered_nuclei_files
+        logger.info(
+            f"Timepoint filter (TP {tp_start or 1} to {tp_end or 'end'}): {original_count} -> {len(nuclei_files)} files"
+        )
+
+        if not nuclei_files:
+            logger.warning("No files remain after timepoint filtering")
+            return 0
+
+    logger.info(f"Processing {len(nuclei_files)} files for nuclei channel {nuclei_channel}")
+
+    # Find cytoplasm files if needed
+    cyto_files = []
+    if run_cyto:
+        cyto_files = find_all_input_files(
+            raw_path=raw_path,
+            project_root=str(project_root),
+            use_denoised=use_denoised,
+            use_raw=use_raw,
+            custom_input_path=custom_path,
+            channel_index=cyto_channel,
+        )
+
+        # Apply same timepoint filtering to cyto files
+        if tp_start is not None or tp_end is not None:
+            filtered_cyto_files = []
+            for f in cyto_files:
+                tp = extract_timepoint_from_filename(f.name)
+                if tp is None:
+                    filtered_cyto_files.append(f)
+                    continue
+                if tp_start is not None and tp < tp_start:
+                    continue
+                if tp_end is not None and tp > tp_end:
+                    continue
+                filtered_cyto_files.append(f)
+            cyto_files = filtered_cyto_files
+
+    # Skip-if-exists pre-filtering: drop (scene, timepoint) keys whose masks
+    # are already on disk. See _filter_skip_if_exists for the invariant that
+    # unmatched / duplicate entries are preserved so the pairing validator
+    # further below can still surface them.
+    skip_if_exists = str(params.get("seg_skip_if_exists", "False")).lower() in ("true", "1", "yes")
+    if skip_if_exists:
+        original_nuc_count = len(nuclei_files)
+        original_cyto_count = len(cyto_files)
+        nuclei_files, cyto_files, skipped_keys = _filter_skip_if_exists(
+            nuclei_files=nuclei_files,
+            cyto_files=cyto_files,
+            output_dir=output_dir,
+            run_cyto=run_cyto,
+        )
+
+        if skipped_keys:
+            logger.info(
+                f"[SKIP] Pre-filtered {len(skipped_keys)} (scene, tp) key(s) "
+                f"(both mask sides already on disk). "
+                f"Nuclei {original_nuc_count} -> {len(nuclei_files)}, "
+                f"cyto {original_cyto_count} -> {len(cyto_files)}."
+            )
+
+        if not nuclei_files and (not run_cyto or not cyto_files):
+            logger.info(f"[COMPLETE] All {original_nuc_count} mask outputs already exist - nothing to segment")
+            return 0
+
+    # Length-mismatch is now caught by _index_by_timepoint with a specific list
+    # of missing timepoints — see the pairing block further below.
+
+    # Pre-load Cellpose models per assigned device.
+    # This avoids model reload for each timepoint and guarantees each model is tied
+    # to the device where it will execute.
+    try:
+        from cellpose import models
+    except ImportError as e:
+        if "cellpose" in str(e).lower():
+            raise ImportError("Cellpose not installed. Please install cellpose>=4.0") from e
+        raise ImportError(
+            f"Cellpose import failed due to a dependency error: {e}. Check Pillow/torchvision version compatibility."
+        ) from e
+
+    from bfs2.segmentation.cellpose_wrapper import enable_cellpose_verbose_logging
+
+    enable_cellpose_verbose_logging()
+
+    gpu = params.get("seg_use_gpu", "True").lower() == "true"
+    use_bfloat16 = params.get("seg_use_bfloat16", "False").lower() == "true"
+    batch_workers = max(1, int(params.get("seg_batch_workers", "1")))
+
+    # Use same parameter names as UI (seg_model_nuc, seg_model_cyto)
+    # Empty string means use default model type (cpsam is the Cellpose 4 default for both)
+    nuclei_model = params.get("seg_model_nuc", "").strip() or "cpsam"
+    cyto_model = params.get("seg_model_cyto", "").strip() or "cpsam"
+
+    raw_devices = params.get("seg_gpu_devices", params.get("seg_gpu_device", "auto"))
+    gpu_devices = resolve_gpu_devices(raw_devices, fallback=0, use_gpu=gpu)
+
+    # Auto-scale workers to GPU count when left at default (1)
+    if batch_workers == 1 and gpu and len(gpu_devices) > 1:
+        batch_workers = len(gpu_devices)
+        logger.info(f"Auto-scaled batch_workers to {batch_workers} (matching {len(gpu_devices)} GPUs)")
+    auto_tune = str(params.get("seg_gpu_auto_tune", "True")).lower() in ("true", "1", "yes")
+    requested_slots_raw = params.get("seg_gpu_slots_per_device", "1")
+    try:
+        requested_slots = max(1, int(requested_slots_raw))
+    except (TypeError, ValueError):
+        requested_slots = 1
+
+    # Each slot gets its own CellposeModel instance (no shared-object concern).
+    # Autotune caps by free VRAM / 8GB to prevent OOM.
+    slots_per_device = requested_slots
+    if gpu and auto_tune:
+        tuned = [
+            autotune_gpu_slots_per_device(
+                requested_slots=requested_slots,
+                n_workers=batch_workers,
+                device=dev,
+            )
+            for dev in gpu_devices
+        ]
+        if tuned:
+            slots_per_device = max(1, min(tuned))
+
+    # Use preloaded scheduler if provided, otherwise create a new one
+    if preloaded_scheduler is not None:
+        scheduler = preloaded_scheduler
+        logger.info("Using preloaded GPU scheduler (models shared across scenes)")
+    else:
+        scheduler = GPUDeviceScheduler(
+            devices=gpu_devices,
+            slots_per_device=slots_per_device,
+            use_gpu=gpu,
+            label="segmentation",
+        )
+        logger.info(
+            format_gpu_runtime_summary(
+                use_gpu=gpu,
+                devices=scheduler.devices,
+                slots_per_device=scheduler.slots_per_device if scheduler.enabled else None,
+                auto_tune=auto_tune,
+            )
+        )
+    # Cap batch_workers to total available model slots
+    total_slots = slots_per_device * len(gpu_devices) if gpu else 1
+    batch_workers = min(batch_workers, total_slots)
+
+    model_devices: list[int | None] = scheduler.devices if scheduler.enabled else [None]
+
+    def _model_key(device: int | None) -> int:
+        return -1 if device is None else int(device)
+
+    # Use preloaded model pools if provided, otherwise create Queue-based pools.
+    # Each slot gets its own CellposeModel instance (thread-safe borrow/return).
+    from queue import Queue
+
+    if preloaded_nuclei_pool is not None:
+        nuclei_model_pool = preloaded_nuclei_pool
+        logger.info("Using preloaded nuclei model pool")
+    else:
+        nuclei_model_pool: dict[int, Queue] = {}
+        if run_nuclei:
+            nuclei_resolved, nuclei_is_custom = _resolve_model_path(nuclei_model)
+            _trt_cache = _trt_cache_for(nuclei_resolved, nuclei_is_custom, project_root)
+
+            logger.info(
+                f"Pre-loading nuclei model pool — {_format_model_source('nuclei', nuclei_model)} "
+                f"({slots_per_device} per device)"
+            )
+            for dev in model_devices:
+                key = _model_key(dev)
+                cp_device = make_torch_device(dev, use_gpu=gpu)
+                q: Queue = Queue()
+                for _ in range(slots_per_device):
+                    with bind_gpu_device(dev):
+                        if nuclei_is_custom:
+                            m = models.CellposeModel(
+                                gpu=gpu,
+                                pretrained_model=nuclei_resolved,
+                                device=cp_device,
+                                use_bfloat16=use_bfloat16,
+                            )
+                        else:
+                            m = models.CellposeModel(
+                                gpu=gpu,
+                                model_type=nuclei_resolved,
+                                device=cp_device,
+                                use_bfloat16=use_bfloat16,
+                            )
+                        m = _maybe_compile_model(
+                            m,
+                            params,
+                            device_id=dev,
+                            cache_dir=_trt_cache,
+                            model_name=_extract_model_name(nuclei_resolved),
+                        )
+                    q.put(m)
+                nuclei_model_pool[key] = q
+            logger.info("Nuclei model pool loaded")
+
+    if preloaded_cyto_pool is not None:
+        cyto_model_pool = preloaded_cyto_pool
+        logger.info("Using preloaded cyto model pool")
+    else:
+        cyto_model_pool: dict[int, Queue] = {}
+        if run_cyto:
+            cyto_resolved, cyto_is_custom = _resolve_model_path(cyto_model)
+            _trt_cache_cyto = _trt_cache_for(cyto_resolved, cyto_is_custom, project_root)
+
+            logger.info(
+                f"Pre-loading cell model pool — {_format_model_source('cell', cyto_model)} "
+                f"({slots_per_device} per device)"
+            )
+            for dev in model_devices:
+                key = _model_key(dev)
+                cp_device = make_torch_device(dev, use_gpu=gpu)
+                q = Queue()
+                for _ in range(slots_per_device):
+                    with bind_gpu_device(dev):
+                        if cyto_is_custom:
+                            m = models.CellposeModel(
+                                gpu=gpu,
+                                pretrained_model=cyto_resolved,
+                                device=cp_device,
+                                use_bfloat16=use_bfloat16,
+                            )
+                        else:
+                            m = models.CellposeModel(
+                                gpu=gpu,
+                                model_type=cyto_resolved,
+                                device=cp_device,
+                                use_bfloat16=use_bfloat16,
+                            )
+                        m = _maybe_compile_model(
+                            m,
+                            params,
+                            device_id=dev,
+                            cache_dir=_trt_cache_cyto,
+                            model_name=_extract_model_name(cyto_resolved),
+                        )
+                    q.put(m)
+                cyto_model_pool[key] = q
+            logger.info("Cell model pool loaded")
+
+    def _process_single_timepoint(
+        timepoint: int, nuclei_file: Path, cyto_file: Path | None
+    ) -> tuple[bool, str, str | None]:
+        assigned_device = scheduler.next_device() if scheduler.enabled else None
+        model_key = _model_key(assigned_device)
+
+        # Derive scene/timepoint label for performance tracking. Pairing already
+        # guarantees the timepoint, but fall back to the filename regex if the
+        # caller passed a negative sentinel (untagged single-file mode).
+        _tp_scene = Path(raw_path).name
+        if timepoint >= 0:
+            _tp_name = f"T{timepoint:04d}"
+        else:
+            _tp_match = re.search(r"_T(\d+)", nuclei_file.name)
+            _tp_name = f"T{_tp_match.group(1)}" if _tp_match else nuclei_file.stem
+
+        nuc_model = None
+        cyt_model = None
+        try:
+            with performance_timer("segmentation_timepoint", scene=_tp_scene, timepoint=_tp_name):
+                with scheduler.acquire(assigned_device):
+                    logger.info(f"Processing {_tp_name}: {nuclei_file.name} (gpu_device={assigned_device})")
+
+                    # Borrow models from pool (blocks until available)
+                    if model_key in nuclei_model_pool:
+                        nuc_model = nuclei_model_pool[model_key].get()
+                    if model_key in cyto_model_pool:
+                        cyt_model = cyto_model_pool[model_key].get()
+
+                    temp_params = params.copy()
+                    temp_params.pop("seg_custom_input_path", None)
+                    temp_params["seg_use_denoised"] = "False"
+                    temp_params["seg_use_raw"] = "False"
+                    if assigned_device is not None:
+                        temp_params["seg_gpu_device"] = str(assigned_device)
+
+                    # Pairing is enforced upstream: if run_cyto was requested,
+                    # cyto_file is always present here. A None cyto_file only
+                    # reaches this function when run_cyto was False to begin with.
+                    if cyto_file is None:
+                        temp_params["seg_run_cyto"] = "False"
+
+                    file_run_nuclei = temp_params.get("seg_run_nuclei", "True").lower() == "true"
+                    file_run_cyto = temp_params.get("seg_run_cyto", "True").lower() == "true"
+                    if file_run_cyto and not file_run_nuclei and cyto_file:
+                        primary_file = cyto_file
+                    else:
+                        primary_file = nuclei_file
+
+                    # Determine scene folder for PreprocessCrops/roi_viz output.
+                    # All timepoints for a scene go into one folder (e.g., STEM_S0/).
+                    # Uses the same scene-extraction helper as
+                    # _filter_skip_if_exists so the skip check and the final
+                    # write always agree — otherwise multi-scene batches can
+                    # either write outside the scene dir or skip the wrong
+                    # file.
+                    _scene_name = _scene_from_path(primary_file) or primary_file.parent.name
+                    # Avoid double-nesting when output_dir is already scene-scoped
+                    _scene_output_dir = output_dir if output_dir.name == _scene_name else output_dir / _scene_name
+
+                    nuclei_masks, cyto_masks, _, _ = run_segmentation(
+                        raw_path=str(primary_file),
+                        project_root=str(project_root),
+                        params=temp_params,
+                        nuclei_channel=nuclei_channel,
+                        cyto_channel=cyto_channel,
+                        nuclei_input_override=nuclei_file,
+                        cyto_input_override=cyto_file,
+                        nuclei_cp_model=nuc_model,
+                        cyto_cp_model=cyt_model,
+                        gpu_device=assigned_device,
+                        output_dir_override=str(_scene_output_dir),
+                    )
+
+                    nuclei_stem = nuclei_file.stem
+                    cyto_stem = cyto_file.stem if cyto_file else nuclei_stem
+                    save_segmentation_results(
+                        nuclei_masks=nuclei_masks,
+                        cyto_masks=cyto_masks,
+                        # Write into the scene-scoped dir so two scenes
+                        # sharing the same stem don't overwrite each other,
+                        # and so seg_skip_if_exists can find the mask again
+                        # next run.
+                        output_dir=str(_scene_output_dir),
+                        nuclei_filename=nuclei_stem,
+                        cyto_filename=cyto_stem,
+                    )
+            return True, nuclei_file.name, None
+        except Exception as e:
+            import traceback
+
+            logger.error(f"Failed to process {nuclei_file.name}: {e}")
+            logger.error(traceback.format_exc())
+            return False, nuclei_file.name, str(e)
+        finally:
+            # Always return models to pool (even on exception)
+            if nuc_model is not None and model_key in nuclei_model_pool:
+                nuclei_model_pool[model_key].put(nuc_model)
+            if cyt_model is not None and model_key in cyto_model_pool:
+                cyto_model_pool[model_key].put(cyt_model)
+
+    # Build timepoint-keyed (timepoint, nuclei_file, cyto_file) tuples.
+    # Index-based pairing is unsafe because skip-if-exists filtering or partial
+    # LF prediction failures can desync the two lists, which would stitch
+    # nuclei and cyto volumes from different timepoints into a single composite.
+    nuclei_by_tp = _index_by_timepoint(nuclei_files, "nuclei")
+    if run_cyto:
+        cyto_by_tp = _index_by_timepoint(cyto_files, "cyto")
+        missing_cyto = sorted(set(nuclei_by_tp) - set(cyto_by_tp))
+        missing_nuclei = sorted(set(cyto_by_tp) - set(nuclei_by_tp))
+        if missing_cyto or missing_nuclei:
+            raise RuntimeError(
+                "Cell segmentation requires a 1:1 pairing of nuclei and cyto inputs per timepoint. "
+                f"Got {len(nuclei_by_tp)} nuclei, {len(cyto_by_tp)} cyto. "
+                f"Scene/timepoints with nuclei but no cyto: {missing_cyto[:10]}"
+                f"{' …' if len(missing_cyto) > 10 else ''}. "
+                f"Scene/timepoints with cyto but no nuclei: {missing_nuclei[:10]}"
+                f"{' …' if len(missing_nuclei) > 10 else ''}. "
+                "If label-free prediction was used, re-run it for the missing timepoints."
+            )
+        paired_items = [(key, nuclei_by_tp[key], cyto_by_tp[key]) for key in sorted(nuclei_by_tp)]
+    else:
+        paired_items = [(key, nuclei_by_tp[key], None) for key in sorted(nuclei_by_tp)]
+
+    total_tps = len(paired_items)
+
+    processed_count = 0
+    failed_count = 0
+
+    from bfs2.utils.stop_flag import StopProcessing, is_stop_requested
+
+    if batch_workers > 1 and total_tps > 1:
+        logger.info(f"Running segmentation timepoints in parallel: workers={batch_workers}, files={total_tps}")
+        with ThreadPoolExecutor(max_workers=batch_workers) as executor:
+            futures = {
+                executor.submit(_process_single_timepoint, key[1], nuc, cyt): nuc.name for key, nuc, cyt in paired_items
+            }
+            for future in as_completed(futures):
+                success, filename, error_msg = future.result()
+                if success:
+                    processed_count += 1
+                    logger.info(f"[{processed_count}/{total_tps}] Successfully processed: {filename}")
+                else:
+                    failed_count += 1
+                    logger.error(f"[{failed_count}] Failed: {filename} ({error_msg})")
+                if is_stop_requested():
+                    logger.info("[STOP] Stop requested — cancelling remaining timepoints")
+                    for f in futures:
+                        f.cancel()
+                    raise StopProcessing("Processing stopped by user request")
+    else:
+        for key, nuc, cyt in paired_items:
+            if is_stop_requested():
+                logger.info("[STOP] Stop requested — stopping after current timepoint")
+                raise StopProcessing("Processing stopped by user request")
+            success, filename, error_msg = _process_single_timepoint(key[1], nuc, cyt)
+            if success:
+                processed_count += 1
+                logger.info(f"[{processed_count}/{total_tps}] Successfully processed: {filename}")
+            else:
+                failed_count += 1
+                logger.error(f"[{failed_count}] Failed: {filename} ({error_msg})")
+
+    # Wait for any pending async post-processing tasks before returning
+    wait_for_pending_postprocess()
+
+    logger.info(f"Batch processing complete: {processed_count} succeeded, {failed_count} failed")
+    return processed_count
+
+
+def _narrow_label_dtype(masks: np.ndarray) -> np.ndarray:
+    """Downcast oversized integer label masks to the smallest unsigned dtype
+    that still represents every label without truncation.
+
+    Cellpose 4 sometimes returns label arrays as int32/uint32 even when the
+    final labels fit in 16 bits. Storing them at the wider dtype inflates
+    on-disk size and can trip downstream readers (zarr 3.1 + numpy 2.4 in
+    particular). This helper picks the smallest safe unsigned width based on
+    the actual max label and is a no-op for already-narrow dtypes.
+
+    Negative values cause the array to be returned unchanged so we never
+    silently wrap a signed mask into an unsigned one.
+    """
+    if masks is None or masks.dtype.itemsize <= 2:
+        return masks
+    if masks.size == 0:
+        return masks
+    max_id = int(masks.max())
+    min_id = int(masks.min())
+    if min_id < 0:
+        return masks
+    if max_id < 2**16:
+        return masks.astype(np.uint16)
+    if max_id < 2**32 and masks.dtype != np.uint32:
+        return masks.astype(np.uint32)
+    return masks
+
+
+def save_segmentation_results(
+    nuclei_masks: np.ndarray | None,
+    cyto_masks: np.ndarray | None,
+    output_dir: str,
+    nuclei_filename: str = "scene_001",
+    cyto_filename: str | None = None,
+) -> None:
+    """
+    Save segmentation results to output directory.
+
+    Uses v18-style naming: {input_stem}_cp_masks.tif
+
+    Parameters
+    ----------
+    nuclei_masks : np.ndarray or None
+        Nuclei segmentation masks
+    cyto_masks : np.ndarray or None
+        Cytoplasm segmentation masks
+    output_dir : str
+        Output directory path
+    nuclei_filename : str, optional
+        Nuclei input filename (stem without extension) for output naming
+        Example: "20250904_2d_1min_0.5zstep_caxx_h2b_C3-1_S0_C1_T0001"
+        Output: "20250904_2d_1min_0.5zstep_caxx_h2b_C3-1_S0_C1_T0001_cp_masks.tif"
+    cyto_filename : str, optional
+        Cytoplasm input filename (stem without extension) for output naming
+        If None, uses nuclei_filename
+        Example: "20250904_2d_1min_0.5zstep_caax_h2b_C3-1_S0_C0_T0001"
+        Output: "20250904_2d_1min_0.5zstep_caax_h2b_C3-1_S0_C0_T0001_cp_masks.tif"
+    """
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    try:
+        import tifffile
+    except ImportError:
+        logger.warning("tifffile not available; skipping file output")
+        return
+
+    # Use the provided stems (already extracted by caller)
+    nuclei_stem = nuclei_filename if isinstance(nuclei_filename, str) else "scene_001"
+    cyto_stem = cyto_filename if cyto_filename else nuclei_stem
+
+    def _save_mask(masks, stem, label):
+        """Save a single mask file with zstd compression (zlib fallback)."""
+        masks = _narrow_label_dtype(masks)
+
+        out_file = output_dir / f"{stem}_cp_masks.tif"
+        safe_path = _win_safe_path(out_file)
+        try:
+            with open(safe_path, "wb") as fh:
+                tifffile.imwrite(fh, masks, compression="zstd", compressionargs={"level": 3}, predictor=True)
+        except Exception:
+            with open(safe_path, "wb") as fh:
+                tifffile.imwrite(fh, masks, compression="zlib", predictor=True)
+        file_size_mb = os.path.getsize(safe_path) / (1024**2)
+        logger.info(f"Saved {label} masks ({masks.dtype}): {out_file} ({file_size_mb:.2f} MB)")
+
+    # Save nuclei and cyto masks in parallel (independent I/O operations)
+    # Use a dedicated local executor to avoid contention with _postprocess_executor
+    if nuclei_masks is not None and cyto_masks is not None:
+        with ThreadPoolExecutor(max_workers=2, thread_name_prefix="mask_save") as save_executor:
+            nuc_future = save_executor.submit(_save_mask, nuclei_masks, nuclei_stem, "nuclei")
+            cyto_future = save_executor.submit(_save_mask, cyto_masks, cyto_stem, "cytoplasm")
+            nuc_future.result()
+            cyto_future.result()
+    elif nuclei_masks is not None:
+        _save_mask(nuclei_masks, nuclei_stem, "nuclei")
+    elif cyto_masks is not None:
+        _save_mask(cyto_masks, cyto_stem, "cytoplasm")
+
+
+def segment_batch_from_csv(
+    dataset_paths: pd.DataFrame,
+    output_base_dir: Path,
+    input_base_dir: Path,
+    params: dict[str, str],
+    nuclei_channel: int = 0,
+    cyto_channel: int = 1,
+    progress_callback=None,
+    output_callback=None,
+) -> BatchProcessingLogger:
+    """
+    Run batch segmentation on multiple preprocessed output directories from CSV dataset.
+
+    For each source file in the CSV, this function looks for the corresponding
+    preprocessed output directory and runs segmentation on all timepoints.
+
+    Parameters
+    ----------
+    dataset_paths : pd.DataFrame
+        DataFrame with 'path' and 'valid' columns (from parse_csv_file_paths)
+    output_base_dir : Path
+        Base output directory (e.g., project/segment/)
+        Each file will create output: output_base_dir/filename/
+    input_base_dir : Path
+        Base input directory for preprocessing outputs
+        (e.g., project/BROffsetCorrected_AttenuationCorrected_Denoised/)
+        Each file will use: input_base_dir/filename/ as input
+    params : Dict[str, str]
+        Segmentation parameters
+    nuclei_channel : int
+        Nuclei channel index
+    cyto_channel : int
+        Cytoplasm channel index
+    progress_callback : callable, optional
+        Callback for progress updates: callback(current, total, filename)
+    output_callback : callable, optional
+        Callback for log messages: callback(message)
+
+    Returns
+    -------
+    BatchProcessingLogger
+        Logger object with processing records and summary
+    """
+    from bfs2.utils import BatchProcessingLogger
+
+    def sanitize_dirname(filepath: str) -> str:
+        """Local copy of sanitize_output_dirname helper."""
+        path_obj = Path(filepath)
+        filename = path_obj.name
+        while "." in filename:
+            filename, _ = filename.rsplit(".", 1)
+        return re.sub(r'[<>:"/\\|?*]', "_", filename)
+
+    def detect_scene_subfolders(parent_dir: Path, base_name: str) -> list[str]:
+        """Detect scene subfolders matching base_name_S* pattern.
+
+        Parameters
+        ----------
+        parent_dir : Path
+            Parent directory to search for scene subfolders
+        base_name : str
+            Base filename without scene suffix (e.g., "3500006256_19_raw_converted")
+
+        Returns
+        -------
+        List[str]
+            List of subfolder names (e.g., ['filename_S0', 'filename_S1'])
+            or empty list if none found.
+        """
+        if not parent_dir.exists():
+            return []
+
+        # Look for scene subfolders matching pattern: base_name_S# (case-insensitive)
+        base_name_lower = base_name.lower()
+        scene_folders = sorted(
+            [
+                d.name
+                for d in parent_dir.iterdir()
+                if d.is_dir() and d.name.lower().startswith(f"{base_name_lower}_s") and re.search(r"_[Ss]\d+$", d.name)
+            ]
+        )
+
+        return scene_folders
+
+    def _extract_scene_number(subfolder_name: str) -> int | None:
+        """Extract scene number from subfolder name like 'filename_S0' -> 0."""
+        match = re.search(r"_[Ss](\d+)$", subfolder_name)
+        return int(match.group(1)) if match else None
+
+    # Initialize batch logger
+    logger_obj = BatchProcessingLogger(log_dir=str(output_base_dir.parent / "logs"))
+
+    # Filter to valid and selected paths only
+    if "selected" in dataset_paths.columns:
+        valid_paths = dataset_paths[(dataset_paths["valid"]) & (dataset_paths["selected"])]
+    else:
+        # Fallback to old behavior if 'selected' column doesn't exist
+        valid_paths = dataset_paths[dataset_paths["valid"]]
+    total_files = len(valid_paths)
+
+    if output_callback:
+        output_callback(f"[Batch Segment] Starting batch segmentation of {total_files} files")
+
+    # Get batch worker count from params (default: 1 for sequential processing)
+    batch_workers = int(params.get("seg_batch_workers", 1))
+
+    # Pre-load models and scheduler ONCE for reuse across all scenes/files
+    use_gpu = params.get("seg_use_gpu", "True").lower() == "true"
+    raw_devices = params.get("seg_gpu_devices", params.get("seg_gpu_device", "auto"))
+    csv_gpu_devices = resolve_gpu_devices(raw_devices, fallback=0, use_gpu=use_gpu)
+
+    # Auto-scale workers to GPU count when left at default (1)
+    if batch_workers == 1 and use_gpu and len(csv_gpu_devices) > 1:
+        batch_workers = len(csv_gpu_devices)
+        logger.info(f"Auto-scaled batch_workers to {batch_workers} (matching {len(csv_gpu_devices)} GPUs)")
+    requested_slots = max(1, int(params.get("seg_gpu_slots_per_device", "1")))
+    auto_tune = str(params.get("seg_gpu_auto_tune", "True")).lower() in ("true", "1", "yes")
+
+    csv_slots_per_device = requested_slots
+    if use_gpu and auto_tune and csv_gpu_devices:
+        tuned = [
+            autotune_gpu_slots_per_device(
+                requested_slots=requested_slots,
+                n_workers=batch_workers,
+                device=dev,
+            )
+            for dev in csv_gpu_devices
+        ]
+        if tuned:
+            csv_slots_per_device = max(1, min(tuned))
+
+    shared_scheduler = GPUDeviceScheduler(
+        devices=csv_gpu_devices,
+        slots_per_device=csv_slots_per_device,
+        use_gpu=use_gpu,
+        label="csv_batch_segmentation",
+    )
+
+    shared_nuclei_pool = None
+    shared_cyto_pool = None
+    try:
+        nuclei_pool, cyto_pool = preload_segmentation_models(
+            params=params,
+            devices=csv_gpu_devices,
+            use_gpu=use_gpu,
+            slots_per_device=csv_slots_per_device,
+        )
+        shared_nuclei_pool = nuclei_pool
+        shared_cyto_pool = cyto_pool
+        logger.info(f"Shared model pool ready: {csv_slots_per_device} slot(s)/device, devices={csv_gpu_devices}")
+    except Exception as pool_err:
+        logger.warning(f"Model pool pre-load failed, will load per-batch: {pool_err}")
+
+    if output_callback:
+        output_callback(
+            f"[Batch Segment] Using {batch_workers} parallel workers, {csv_slots_per_device} model slot(s)/device"
+        )
+
+    from bfs2.utils.stop_flag import StopProcessing
+
+    # Helper function to process a single file
+    def _process_single_file(idx: int, row) -> tuple[int, str, bool, str, int | None]:
+        """
+        Process a single file. Returns (idx, filepath, success, message, num_processed).
+        """
+        filepath = row.path
+
+        # Extract tp_start and tp_end from row (per-file setting from datatable)
+        # Row values override global params
+        row_tp_start = getattr(row, "tp_start", None)
+        row_tp_end = getattr(row, "tp_end", None)
+
+        # Convert row values to int if they are non-empty strings
+        # Note: tp_start/tp_end should be 1-based (1 = first timepoint)
+        if isinstance(row_tp_start, str) and row_tp_start.strip():
+            row_tp_start = int(row_tp_start)
+        elif not isinstance(row_tp_start, (int, float)) or (isinstance(row_tp_start, float) and np.isnan(row_tp_start)):
+            row_tp_start = None
+        else:
+            # Use 'is not None' to handle 0 correctly (0 is a valid value that should convert to 1)
+            row_tp_start = int(row_tp_start) if row_tp_start is not None else None
+
+        if isinstance(row_tp_end, str) and row_tp_end.strip():
+            row_tp_end = int(row_tp_end)
+        elif not isinstance(row_tp_end, (int, float)) or (isinstance(row_tp_end, float) and np.isnan(row_tp_end)):
+            row_tp_end = None
+        else:
+            # Use 'is not None' to handle 0 correctly
+            row_tp_end = int(row_tp_end) if row_tp_end is not None else None
+
+        # Auto-convert 0-based to 1-based with warning
+        if row_tp_start is not None and row_tp_start == 0:
+            logger.warning(
+                "tp_start=0 detected - converting to 1-based indexing. "
+                "Timepoints should be 1-based (1 = first timepoint)."
+            )
+            row_tp_start = 1
+            if row_tp_end is not None:
+                row_tp_end = row_tp_end + 1
+
+        if progress_callback:
+            progress_callback(idx, total_files, filepath)
+
+        if output_callback:
+            output_callback(f"\n[{idx}/{total_files}] Processing: {Path(filepath).name}")
+            if row_tp_start is not None or row_tp_end is not None:
+                output_callback(f"  Timepoint range: {row_tp_start or 1} to {row_tp_end or 'end'}")
+
+        try:
+            # Generate directory names
+            file_dirname = sanitize_dirname(filepath)
+
+            # Detect scene subfolders (e.g., filename_S0, filename_S1)
+            scene_subfolders = detect_scene_subfolders(input_base_dir, file_dirname)
+
+            # Filter to only the scene specified in this row (if row.scene exists)
+            row_scene = getattr(row, "scene", None)
+            if row_scene is not None and scene_subfolders:
+                try:
+                    # Handle both numeric and string scene values, and NaN
+                    if not (isinstance(row_scene, float) and np.isnan(row_scene)):
+                        scene_num = int(row_scene)
+                        filtered = [sf for sf in scene_subfolders if _extract_scene_number(sf) == scene_num]
+                        if filtered:
+                            scene_subfolders = filtered
+                            if output_callback:
+                                output_callback(f"  Filtering to scene {scene_num}: {scene_subfolders}")
+                except (ValueError, TypeError):
+                    pass  # Fall back to processing all scenes if scene value is invalid
+
+            if scene_subfolders:
+                # Process each scene independently
+                if output_callback:
+                    output_callback(f"  Detected {len(scene_subfolders)} scene subfolder(s): {scene_subfolders}")
+
+                # Extract preprocessing folder name from input_base_dir
+                preproc_name = input_base_dir.name  # e.g., "FixedOffsetCorrected_AttenuationCorrected_Denoised"
+
+                # Get segmentation method from params
+                seg_method = params.get("seg_method", "2d_stitched")
+
+                # Create output root directory: project/{preproc}_{method}/
+                output_root = output_base_dir.parent / f"{preproc_name}_{seg_method}"
+
+                # Determine backend for performance tracking
+                _use_trt = str(params.get("seg_use_tensorrt", "False")).lower() == "true"
+                _use_compile = str(params.get("seg_compile_model", "False")).lower() == "true"
+                _backend = "tensorrt" if _use_trt else ("torch_compile" if _use_compile else "pytorch")
+                _nuc_model_name = params.get("seg_model_nuc", "cpsam")
+                _cyto_model_name = params.get("seg_model_cyto", "cpsam")
+
+                # Submit ALL scenes' timepoints into one flat queue — same as
+                # timelapse submits all timepoints at once.  find_all_input_files
+                # uses rglob so passing the parent dir discovers files across all
+                # scene subdirs.  _process_single_timepoint already derives the
+                # correct per-scene output dir from the filename.
+                #
+                # Create output dirs upfront (they're needed by _process_single_timepoint)
+                for sf in scene_subfolders:
+                    (output_root / sf).mkdir(parents=True, exist_ok=True)
+
+                if output_callback:
+                    output_callback(
+                        f"  Processing {len(scene_subfolders)} scene(s) as flat queue from {input_base_dir}"
+                    )
+
+                temp_params = params.copy()
+
+                with performance_timer(
+                    "segmentation_all_scenes",
+                    scenes=len(scene_subfolders),
+                    nuclei_model=_nuc_model_name,
+                    cyto_model=_cyto_model_name,
+                    backend=_backend,
+                    method=seg_method,
+                    tp_start=row_tp_start,
+                    tp_end=row_tp_end,
+                ):
+                    total_processed = run_segmentation_batch(
+                        raw_path=str(input_base_dir),
+                        project_root=str(output_root),
+                        params=temp_params,
+                        nuclei_channel=nuclei_channel,
+                        cyto_channel=cyto_channel,
+                        tp_start=row_tp_start,
+                        tp_end=row_tp_end,
+                        preloaded_nuclei_pool=shared_nuclei_pool,
+                        preloaded_cyto_pool=shared_cyto_pool,
+                        preloaded_scheduler=shared_scheduler,
+                    )
+
+                if output_callback:
+                    output_callback(f"    Processed {total_processed} timepoints across {len(scene_subfolders)} scenes")
+
+                if total_processed > 0:
+                    if output_callback:
+                        output_callback(
+                            f"  OK:: Processed {total_processed} total timepoints across {len(scene_subfolders)} scenes"
+                        )
+                    return (
+                        idx,
+                        filepath,
+                        True,
+                        f"Processed {total_processed} timepoints across {len(scene_subfolders)} scenes",
+                        total_processed,
+                    )
+                else:
+                    if output_callback:
+                        output_callback("  FAIL:: No timepoints processed")
+                    return (idx, filepath, False, "No timepoints were processed (0 output files)", 0)
+
+            else:
+                # No scene subfolders - process base directory directly
+                input_dir = input_base_dir / file_dirname
+
+                # Extract preprocessing folder name from input_base_dir
+                preproc_name = input_base_dir.name  # e.g., "FixedOffsetCorrected_AttenuationCorrected_Denoised"
+
+                # Get segmentation method from params
+                seg_method = params.get("seg_method", "2d_stitched")
+
+                # Create output root directory: project/{preproc}_{method}/
+                output_root = output_base_dir.parent / f"{preproc_name}_{seg_method}"
+                segment_output_dir = output_root / file_dirname
+                segment_output_dir.mkdir(parents=True, exist_ok=True)
+
+                if not input_dir.exists():
+                    raise FileNotFoundError(f"Preprocessing output directory not found: {input_dir}")
+
+                if output_callback:
+                    output_callback(f"  Input: {input_dir}")
+                    output_callback(f"  Output: {segment_output_dir}")
+
+                # Temporarily override output directory in params
+                temp_params = params.copy()
+
+                # Run batch segmentation on timepoints in this preprocessing directory
+                # Pass segment_output_dir as project_root (it IS the final output directory)
+                # Use row-level tp_start/tp_end (from datatable) which override globals
+                num_processed = run_segmentation_batch(
+                    raw_path=str(input_dir),
+                    project_root=str(segment_output_dir),
+                    params=temp_params,
+                    nuclei_channel=nuclei_channel,
+                    cyto_channel=cyto_channel,
+                    tp_start=row_tp_start,
+                    tp_end=row_tp_end,
+                    preloaded_nuclei_pool=shared_nuclei_pool,
+                    preloaded_cyto_pool=shared_cyto_pool,
+                    preloaded_scheduler=shared_scheduler,
+                )
+
+                if num_processed > 0:
+                    if output_callback:
+                        output_callback(f"  OK:: Processed {num_processed} timepoints")
+                    return (idx, filepath, True, f"Processed {num_processed} timepoints", num_processed)
+                else:
+                    if output_callback:
+                        output_callback("  FAIL:: No timepoints processed")
+                    return (idx, filepath, False, "No timepoints were processed (0 output files)", 0)
+
+        except StopProcessing:
+            raise
+        except Exception as e:
+            if output_callback:
+                output_callback(f"  ERROR:: {e}")
+            return (idx, filepath, False, str(e), None)
+
+    # Process files (parallel or sequential based on batch_workers)
+    if batch_workers > 1:
+        # Parallel processing with ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=batch_workers) as executor:
+            # Submit all tasks
+            futures = {
+                executor.submit(_process_single_file, idx, row): (idx, row)
+                for idx, row in enumerate(valid_paths.itertuples(), start=1)
+            }
+
+            # Collect results as they complete
+            for future in as_completed(futures):
+                idx, filepath, success, message, num_processed = future.result()
+
+                if success:
+                    logger_obj.add_record(
+                        filepath=filepath,
+                        status="success",
+                        step="segment",
+                        output_dir=str(output_base_dir / sanitize_dirname(filepath)),
+                    )
+                else:
+                    logger_obj.add_record(filepath=filepath, status="failed", step="segment", error_message=message)
+    else:
+        # Sequential processing (original behavior when batch_workers=1)
+        for idx, row in enumerate(valid_paths.itertuples(), start=1):
+            idx, filepath, success, message, num_processed = _process_single_file(idx, row)
+
+            if success:
+                logger_obj.add_record(
+                    filepath=filepath,
+                    status="success",
+                    step="segment",
+                    output_dir=str(output_base_dir / sanitize_dirname(filepath)),
+                )
+            else:
+                logger_obj.add_record(filepath=filepath, status="failed", step="segment", error_message=message)
+
+    # Save batch processing log
+    logger_obj.save_to_csv()
+
+    if output_callback:
+        output_callback(f"\n{logger_obj.get_summary()}")
+
+    return logger_obj
+
+
+# ==================== MODEL POOL ====================
+
+
+def preload_segmentation_models(
+    params: dict[str, Any],
+    devices: list[int],
+    use_gpu: bool,
+    slots_per_device: int = 1,
+) -> tuple[dict[int, Any], dict[int, Any]]:
+    """Pre-load Cellpose model pool for concurrent segmentation.
+
+    Creates ``slots_per_device`` model instances per device, stored in
+    thread-safe ``queue.Queue`` objects.  After a thread acquires a GPU
+    slot from the scheduler semaphore it can immediately ``.get()`` a
+    model from the corresponding queue, use it, then ``.put()`` it back.
+
+    Parameters
+    ----------
+    params : dict
+        Segmentation parameters.  Reads ``seg_model_nuc``,
+        ``seg_model_cyto``, ``seg_run_nuclei``, ``seg_run_cyto``.
+    devices : list[int]
+        GPU device IDs (e.g. ``[0, 1]``).  Pass ``[]`` for CPU-only.
+    use_gpu : bool
+        Whether to create GPU-enabled models.
+    slots_per_device : int
+        Number of model instances to create per device (matches the
+        scheduler's semaphore capacity).
+
+    Returns
+    -------
+    nuclei_pool : dict[int, queue.Queue]
+        ``{device_key: Queue[CellposeModel]}``.  Device key is ``-1``
+        for CPU.
+    cyto_pool : dict[int, queue.Queue]
+        Same structure for the cytoplasm model.
+    """
+    from queue import Queue
+
+    try:
+        from cellpose import models
+    except ImportError as e:
+        if "cellpose" in str(e).lower():
+            raise ImportError("Cellpose not installed. Please install cellpose>=4.0") from e
+        raise ImportError(
+            f"Cellpose import failed due to a dependency error: {e}. Check Pillow/torchvision version compatibility."
+        ) from e
+
+    run_nuclei = str(params.get("seg_run_nuclei", "True")).lower() == "true"
+    run_cyto = str(params.get("seg_run_cyto", "False")).lower() == "true"
+    nuclei_model = str(params.get("seg_model_nuc", "")).strip() or "cpsam"
+    cyto_model = str(params.get("seg_model_cyto", "")).strip() or "cpsam"
+    use_bfloat16 = str(params.get("seg_use_bfloat16", "False")).lower() == "true"
+
+    nuclei_resolved, nuclei_is_custom = _resolve_model_path(nuclei_model) if run_nuclei else ("", False)
+    cyto_resolved, cyto_is_custom = _resolve_model_path(cyto_model) if run_cyto else ("", False)
+    nuclei_trt_cache = _trt_cache_for(nuclei_resolved, nuclei_is_custom, Path.cwd())
+    cyto_trt_cache = _trt_cache_for(cyto_resolved, cyto_is_custom, Path.cwd())
+
+    model_devices: list[int | None] = list(devices) if devices else [None]
+
+    def _key(dev: int | None) -> int:
+        return -1 if dev is None else int(dev)
+
+    nuclei_pool: dict[int, Queue] = {}
+    cyto_pool: dict[int, Queue] = {}
+
+    if run_nuclei:
+        logger.info(
+            f"Pre-loading nuclei model pool — {_format_model_source('nuclei', nuclei_model)} "
+            f"({slots_per_device} per device)"
+        )
+        for dev in model_devices:
+            key = _key(dev)
+            cp_device = make_torch_device(dev, use_gpu=use_gpu)
+            warmup_torch_device(dev, use_bfloat16=use_bfloat16)
+            q: Queue = Queue()
+            for _ in range(slots_per_device):
+                with bind_gpu_device(dev):
+                    if nuclei_is_custom:
+                        m = models.CellposeModel(
+                            gpu=use_gpu,
+                            pretrained_model=nuclei_resolved,
+                            device=cp_device,
+                            use_bfloat16=use_bfloat16,
+                        )
+                    else:
+                        m = models.CellposeModel(
+                            gpu=use_gpu,
+                            model_type=nuclei_resolved,
+                            device=cp_device,
+                            use_bfloat16=use_bfloat16,
+                        )
+                    m = _maybe_compile_model(
+                        m,
+                        params,
+                        device_id=dev,
+                        cache_dir=nuclei_trt_cache,
+                        model_name=_extract_model_name(nuclei_resolved),
+                    )
+                q.put(m)
+            nuclei_pool[key] = q
+        logger.info("Nuclei model pool loaded")
+
+    if run_cyto:
+        logger.info(
+            f"Pre-loading cell model pool — {_format_model_source('cell', cyto_model)} ({slots_per_device} per device)"
+        )
+        for dev in model_devices:
+            key = _key(dev)
+            cp_device = make_torch_device(dev, use_gpu=use_gpu)
+            warmup_torch_device(dev, use_bfloat16=use_bfloat16)
+            q = Queue()
+            for _ in range(slots_per_device):
+                with bind_gpu_device(dev):
+                    if cyto_is_custom:
+                        m = models.CellposeModel(
+                            gpu=use_gpu,
+                            pretrained_model=cyto_resolved,
+                            device=cp_device,
+                            use_bfloat16=use_bfloat16,
+                        )
+                    else:
+                        m = models.CellposeModel(
+                            gpu=use_gpu,
+                            model_type=cyto_resolved,
+                            device=cp_device,
+                            use_bfloat16=use_bfloat16,
+                        )
+                    m = _maybe_compile_model(
+                        m,
+                        params,
+                        device_id=dev,
+                        cache_dir=cyto_trt_cache,
+                        model_name=_extract_model_name(cyto_resolved),
+                    )
+                q.put(m)
+            cyto_pool[key] = q
+        logger.info("Cell model pool loaded")
+
+    return nuclei_pool, cyto_pool
+
+
+# ==================== NEW API BRIDGE ====================
+
+
+def run_segmentation_pipeline(
+    input_path: Path,
+    output_dir: Path,
+    channel: str,
+    model_type: str = "cpsam",
+    diameter: float | None = None,
+    flow_threshold: float = 0.0,
+    cellprob_threshold: float = 0.0,
+    min_size: int = 100,
+    use_gpu: bool = True,
+    use_3d: bool = True,
+    progress_callback=None,
+    params: dict[str, Any] | None = None,
+    nuclei_input_override: str | Path | None = None,
+    cyto_input_override: str | Path | None = None,
+    gpu_scheduler=None,
+    model_cache=None,
+) -> dict[str, Any]:
+    """
+    Bridge function for the new typed API.
+
+    This function adapts the existing run_segmentation function to work with
+    the new bfs2.api interface.
+
+    Parameters
+    ----------
+    input_path : Path
+        Input file or directory path
+    output_dir : Path
+        Output directory for masks
+    channel : str
+        Channel name for segmentation
+    model_type : str
+        Cellpose model type (cpsam, nuclei, etc.) - default: cpsam for Cellpose 4
+    diameter : float, optional
+        Expected object diameter
+    flow_threshold : float
+        Flow error threshold
+    cellprob_threshold : float
+        Cell probability threshold
+    min_size : int
+        Minimum object size in voxels
+    use_gpu : bool
+        Use GPU acceleration
+    use_3d : bool
+        Use 3D segmentation vs 2D stitched
+    progress_callback : callable, optional
+        Progress callback(current, total, message)
+    params : dict, optional
+        Additional parameters dict to merge (overrides defaults)
+
+    Returns
+    -------
+    dict
+        Result dictionary with:
+        - total_objects: int
+        - num_timepoints: int
+        - objects_per_timepoint: dict
+        - output_dir: Path
+    """
+    # Build default params dict for legacy function
+    default_params = {
+        "seg_model_nuc": model_type,
+        "seg_method": "3d_flows" if use_3d else "2d_stitched",
+        # Nuclei-specific parameters (since default is nuclei=True, cyto=False)
+        "seg_nuclei_flow_threshold": str(flow_threshold),
+        "seg_nuclei_cellprob_threshold": str(cellprob_threshold),
+        "seg_nuclei_min_size": str(min_size),
+        # Cell-specific parameters (for when cyto is enabled)
+        "seg_cell_flow_threshold": str(flow_threshold),
+        "seg_cell_cellprob_threshold": str(cellprob_threshold),
+        "seg_cell_min_size": str(min_size),
+        "seg_use_denoised": "True",
+        "seg_use_raw": "False",
+        "seg_run_nuclei": "True",
+        "seg_run_cyto": "False",
+        "seg_downsample": "2",
+        "seg_roi_enable": "True",
+        "seg_obj_filtering": "False",
+        "seg_min_z_slices": "4",
+        "seg_min_object_volume": "5000",
+        "seg_use_gpu": str(use_gpu),
+        "seg_use_bfloat16": "True",
+    }
+
+    if diameter:
+        default_params["seg_diameter"] = str(diameter)
+
+    # Merge with provided params (overrides defaults)
+    if params:
+        default_params.update(params)
+
+    params = default_params
+
+    gpu_devices = resolve_gpu_devices(
+        params.get("seg_gpu_devices", params.get("seg_gpu_device", "auto")),
+        fallback=0,
+        use_gpu=use_gpu,
+    )
+    gpu_device = gpu_devices[0] if use_gpu and gpu_devices else None
+
+    # Determine channel index from channel name
+    channel_idx = 0
+
+    try:
+        # Device assignment: use scheduler for round-robin, no semaphore hold.
+        # GPU serialization is handled by the model pool inside run_segmentation()
+        # — only one worker can borrow a model per device at a time.
+        if gpu_scheduler is not None:
+            assigned_device = gpu_scheduler.next_device()
+            if assigned_device is not None:
+                gpu_device = assigned_device
+                params["seg_gpu_device"] = str(assigned_device)
+
+        # Pass model_cache through — run_segmentation() borrows/returns models
+        # with tight scope (only during Cellpose eval), so other workers can
+        # do CPU preprocessing while waiting for the GPU.
+        nuclei_masks, cyto_masks, nuclei_stem, cyto_stem = run_segmentation(
+            raw_path=str(input_path),
+            project_root=str(output_dir.parent),
+            params=params,
+            nuclei_channel=channel_idx,
+            debug_mode=False,
+            nuclei_input_override=nuclei_input_override,
+            cyto_input_override=cyto_input_override,
+            gpu_device=gpu_device,
+            model_cache=model_cache,
+            output_dir_override=str(output_dir),
+        )
+
+        # Save results OUTSIDE the acquire block so GPU slot is released during I/O
+        save_segmentation_results(
+            nuclei_masks=nuclei_masks,
+            cyto_masks=cyto_masks,
+            output_dir=str(output_dir),
+            nuclei_filename=nuclei_stem,
+            cyto_filename=cyto_stem if cyto_stem else nuclei_stem,
+        )
+
+        # Count objects
+        total_objects = 0
+        if nuclei_masks is not None:
+            total_objects = len(np.unique(nuclei_masks)) - 1  # Exclude background
+
+        result = {
+            "total_objects": total_objects,
+            "num_timepoints": 1,
+            "objects_per_timepoint": {0: total_objects},
+            "output_dir": output_dir,
+        }
+
+        # ==================================================================
+        # STRUCTURE SEGMENTATION (Nellie): runs alongside Cellpose
+        # Non-fatal — Nellie failure should not discard Cellpose results
+        # ==================================================================
+        if str(params.get("seg_structure_enable", "false")).lower() in ("true", "1", "yes"):
+            try:
+                from bfs2.segmentation.nellie_wrapper import run_nellie_segmentation
+
+                label_level = params.get("seg_nellie_label_level", "organelle")
+                structure_input_override = params.get("structure_input_override")
+                if structure_input_override:
+                    nellie_input = Path(structure_input_override)
+                elif nuclei_input_override:
+                    nellie_input = Path(nuclei_input_override)
+                else:
+                    nellie_input = input_path
+                if nellie_input.is_dir():
+                    tiff_candidates = sorted(nellie_input.glob("*.tif")) + sorted(nellie_input.glob("*.tiff"))
+                    if not tiff_candidates:
+                        logger.warning(f"Structure segmentation skipped: no TIFF files found in {nellie_input}")
+                        return result
+                    if len(tiff_candidates) > 1:
+                        logger.warning(
+                            f"Structure segmentation: found {len(tiff_candidates)} TIFFs in "
+                            f"{nellie_input}, using first: {tiff_candidates[0].name}"
+                        )
+                    nellie_input = tiff_candidates[0]
+                logger.info(f"Running structure segmentation (label_level={label_level}): {nellie_input}")
+                voxel_xy_um, voxel_xy_source = _resolve_optional_positive_float(
+                    params,
+                    "voxel_xy_um",
+                    "pixel_size_xy",
+                    "voxel_size_xy_um",
+                    "voxel_size_x_um",
+                    "pixel_xy",
+                )
+                voxel_z_um, voxel_z_source = _resolve_optional_positive_float(
+                    params,
+                    "voxel_z_um",
+                    "pixel_size_z",
+                    "voxel_size_z_um",
+                    "voxel_size_z",
+                    "pixel_z",
+                )
+                logger.info(
+                    "Resolved Nellie physical metadata from params: voxel_xy_um=%s (source=%s), voxel_z_um=%s (source=%s)",
+                    voxel_xy_um,
+                    voxel_xy_source,
+                    voxel_z_um,
+                    voxel_z_source,
+                )
+                nellie_device, nellie_device_source = _resolve_choice(
+                    params,
+                    "seg_nellie_device",
+                    default="auto",
+                    allowed={"auto", "cpu", "gpu", "cuda"},
+                )
+                nellie_low_memory, nellie_low_memory_source = _resolve_bool(
+                    params,
+                    "seg_nellie_low_memory",
+                    default=False,
+                )
+                nellie_max_chunk_voxels, nellie_max_chunk_voxels_source = _resolve_optional_int(
+                    params,
+                    "seg_nellie_max_chunk_voxels",
+                )
+                nellie_filter_remove_edges, nellie_filter_remove_edges_source = _resolve_bool(
+                    params,
+                    "seg_nellie_filter_remove_edges",
+                    default=False,
+                )
+                nellie_filter_min_radius_um, _ = _resolve_optional_float(params, "seg_nellie_filter_min_radius_um")
+                nellie_filter_max_radius_um, _ = _resolve_optional_float(params, "seg_nellie_filter_max_radius_um")
+                nellie_filter_alpha_sq, _ = _resolve_optional_float(params, "seg_nellie_filter_alpha_sq")
+                nellie_filter_beta_sq, _ = _resolve_optional_float(params, "seg_nellie_filter_beta_sq")
+                nellie_filter_frob_thresh, _ = _resolve_optional_float(params, "seg_nellie_filter_frob_thresh")
+                nellie_filter_frob_thresh_division, _ = _resolve_optional_float(
+                    params, "seg_nellie_filter_frob_thresh_division"
+                )
+                nellie_filter_max_threshold_samples, _ = _resolve_optional_int(
+                    params, "seg_nellie_filter_max_threshold_samples"
+                )
+                nellie_label_threshold, _ = _resolve_optional_float(params, "seg_nellie_label_threshold")
+                nellie_label_otsu_thresh_intensity, _ = _resolve_bool(
+                    params, "seg_nellie_label_otsu_thresh_intensity", default=False
+                )
+                nellie_label_chunk_z, _ = _resolve_optional_int(params, "seg_nellie_label_chunk_z")
+                nellie_label_flush_interval, _ = _resolve_optional_int(params, "seg_nellie_label_flush_interval")
+                nellie_label_min_radius_um, _ = _resolve_optional_float(params, "seg_nellie_label_min_radius_um")
+                nellie_label_threshold_sampling_pixels, _ = _resolve_optional_int(
+                    params, "seg_nellie_label_threshold_sampling_pixels"
+                )
+                nellie_label_histogram_nbins, _ = _resolve_optional_int(params, "seg_nellie_label_histogram_nbins")
+                nellie_network_min_radius_um, _ = _resolve_optional_float(params, "seg_nellie_network_min_radius_um")
+                nellie_network_max_radius_um, _ = _resolve_optional_float(params, "seg_nellie_network_max_radius_um")
+                logger.info(
+                    "Resolved Nellie tuning from params: device=%s (source=%s), low_memory=%s (source=%s), "
+                    "max_chunk_voxels=%s (source=%s), filter_remove_edges=%s (source=%s)",
+                    nellie_device,
+                    nellie_device_source,
+                    nellie_low_memory,
+                    nellie_low_memory_source,
+                    nellie_max_chunk_voxels,
+                    nellie_max_chunk_voxels_source,
+                    nellie_filter_remove_edges,
+                    nellie_filter_remove_edges_source,
+                )
+
+                nellie_paths = run_nellie_segmentation(
+                    intensity_tiff_path=nellie_input,
+                    output_dir=output_dir,
+                    label_level=label_level,
+                    voxel_xy_um=voxel_xy_um,
+                    voxel_z_um=voxel_z_um,
+                    device=nellie_device,
+                    low_memory=nellie_low_memory,
+                    max_chunk_voxels=nellie_max_chunk_voxels or int(1e6),
+                    filter_remove_edges=nellie_filter_remove_edges,
+                    filter_min_radius_um=nellie_filter_min_radius_um or 0.25,
+                    filter_max_radius_um=nellie_filter_max_radius_um or 1.0,
+                    filter_alpha_sq=nellie_filter_alpha_sq or 0.5,
+                    filter_beta_sq=nellie_filter_beta_sq or 0.5,
+                    filter_frob_thresh=nellie_filter_frob_thresh,
+                    filter_frob_thresh_division=nellie_filter_frob_thresh_division or 2.0,
+                    filter_max_threshold_samples=nellie_filter_max_threshold_samples or int(1e6),
+                    label_threshold=nellie_label_threshold,
+                    label_otsu_thresh_intensity=nellie_label_otsu_thresh_intensity,
+                    label_chunk_z=nellie_label_chunk_z,
+                    label_flush_interval=nellie_label_flush_interval or 1,
+                    label_min_radius_um=nellie_label_min_radius_um or 0.25,
+                    label_threshold_sampling_pixels=nellie_label_threshold_sampling_pixels or 1_000_000,
+                    label_histogram_nbins=nellie_label_histogram_nbins or 256,
+                    network_min_radius_um=nellie_network_min_radius_um or 0.20,
+                    network_max_radius_um=nellie_network_max_radius_um or 1.0,
+                )
+                result["nellie_paths"] = nellie_paths
+            except Exception as e:
+                logger.warning(f"Structure segmentation (Nellie) failed, continuing with Cellpose results: {e}")
+
+        return result
+
+    except Exception as e:
+        logger.error(f"Segmentation pipeline failed: {e}")
+        raise

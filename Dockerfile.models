@@ -1,0 +1,48 @@
+# =============================================================================
+# BFS2 Models Image — standalone bundle of trained models
+# =============================================================================
+# Ships the Cellpose / label-free / classification models tree as a minimal
+# OCI image on GHCR (e.g. ghcr.io/<owner>/bfs2-models:v1) so the slim
+# bfs2-gpu image stays cheap to rebuild on every commit while the bundle
+# evolves independently — retrained models bump a new tag instead of
+# re-running the full Docker build.
+#
+# Build from a machine that has the local models/ tree:
+#
+#   docker build -f Dockerfile.models \
+#       --build-arg MODELS_SRC=./models \
+#       -t ghcr.io/<owner>/bfs2-models:v1 .
+#   docker push ghcr.io/<owner>/bfs2-models:v1
+#
+# Consumed by Dockerfile.full via COPY --from=<image> /models /app/models
+# and by Beaker jobs that prefer a runtime mount (`--models-source <id>`).
+#
+# See docs/docker-beaker.md "Baking models when CI builds the image" for
+# the full workflow (option A) including the .github/workflows/docker-full.yml
+# workflow_dispatch job.
+#
+# NOTE: the companion Dockerfile.models.dockerignore is deliberately empty
+# so BuildKit does NOT apply the repo-wide .dockerignore (which excludes
+# models/ to keep slim bfs2-gpu builds fast).
+# =============================================================================
+
+# syntax=docker/dockerfile:1.6
+
+FROM scratch
+
+# Path, relative to the build context, that holds the models tree.
+# Defaults to ./models so the usual repo layout works with no extra args.
+ARG MODELS_SRC=models
+
+# Copy the bundle verbatim. /models is the conventional mount point used
+# by Dockerfile.full (COPY --from=models /models /app/models).
+COPY ${MODELS_SRC} /models
+
+# Non-root default user for policy compliance (no runtime privilege needed).
+USER 65532:65532
+
+# OCI labels help humans and registries know what's in this image.
+LABEL org.opencontainers.image.title="BFS2 Models Bundle"
+LABEL org.opencontainers.image.description="Cellpose (variant-grouped), label-free, and classification models for BFS2."
+LABEL org.opencontainers.image.source="https://github.com/AllenCell/biofile-segmentation"
+LABEL org.opencontainers.image.licenses="MIT"

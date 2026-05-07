@@ -1,0 +1,235 @@
+"""
+Structured Logging Configuration for BFS2.
+
+This module provides a unified logging system using structlog that outputs:
+- JSONL to disk for machine parsing and analytics
+- Colored text to console for developer experience
+
+Usage:
+    from bfs2.utils.logging_setup import configure_logging, get_logger
+
+    configure_logging(log_dir=Path("project/logs"))
+    log = get_logger()
+    log.info("Processing started", file_count=10)
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+# Check if structlog is available (optional dependency)
+try:
+    import structlog
+    from structlog.typing import EventDict, WrappedLogger
+
+    HAS_STRUCTLOG = True
+except ImportError:
+    HAS_STRUCTLOG = False
+    structlog = None
+
+__all__ = [
+    "configure_logging",
+    "get_logger",
+    "HAS_STRUCTLOG",
+]
+
+# Global state
+_configured = False
+_log_file_path: Path | None = None
+
+
+def _add_timestamp(logger: WrappedLogger, method_name: str, event_dict: EventDict) -> EventDict:
+    """Add ISO timestamp to log events."""
+    event_dict["timestamp"] = datetime.now().isoformat()
+    return event_dict
+
+
+def _add_logger_name(logger: WrappedLogger, method_name: str, event_dict: EventDict) -> EventDict:
+    """Add logger name to log events."""
+    event_dict["logger"] = logger
+    return event_dict
+
+
+class JSONLFileWriter:
+    """Write JSONL logs to a file with rotation support."""
+
+    def __init__(self, log_dir: Path, prefix: str = "bfs2"):
+        self.log_dir = log_dir
+        self.log_dir.mkdir(parents=True, exist_ok=True)
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        self.log_path = self.log_dir / f"{prefix}_{timestamp}.jsonl"
+        self._file = None
+
+    def __call__(self, logger: Any, method_name: str, event_dict: EventDict) -> str:
+        """Write event to JSONL file and return formatted string."""
+        import json
+
+        # Serialize to JSON
+        try:
+            line = json.dumps(event_dict, default=str, ensure_ascii=False)
+        except (TypeError, ValueError):
+            line = json.dumps({"event": str(event_dict), "error": "serialization_failed"})
+
+        # Write to file
+        if self._file is None:
+            self._file = open(self.log_path, "a", encoding="utf-8")
+
+        self._file.write(line + "\n")
+        self._file.flush()
+
+        return line
+
+    def close(self):
+        """Close the log file."""
+        if self._file is not None:
+            self._file.close()
+            self._file = None
+
+
+def configure_logging(
+    log_dir: Path | None = None,
+    level: str = "INFO",
+    json_output: bool = True,
+    console_output: bool = True,
+    console_colors: bool = True,
+) -> Path | None:
+    """
+    Configure structured logging for BFS2.
+
+    Args:
+        log_dir: Directory for JSONL log files. If None, file logging disabled.
+        level: Log level (DEBUG, INFO, WARNING, ERROR, CRITICAL)
+        json_output: Enable JSONL file output
+        console_output: Enable console output
+        console_colors: Enable colored console output
+
+    Returns:
+        Path to log file if json_output enabled, None otherwise
+    """
+    global _configured, _log_file_path
+
+    if not HAS_STRUCTLOG:
+        # Fall back to standard logging
+        logging.basicConfig(
+            level=getattr(logging, level.upper()),
+            format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+            datefmt="%Y-%m-%d %H:%M:%S",
+        )
+        _configured = True
+        return None
+
+    # Build processor chain
+    shared_processors = [
+        structlog.contextvars.merge_contextvars,
+        structlog.stdlib.add_log_level,
+        _add_logger_name,
+        structlog.stdlib.PositionalArgumentsFormatter(),
+        _add_timestamp,
+        structlog.processors.StackInfoRenderer(),
+        structlog.processors.format_exc_info,
+        structlog.processors.UnicodeDecoder(),
+    ]
+
+    # Configure structlog
+    if console_output and console_colors:
+        # Pretty console output for development
+        console_processor = structlog.dev.ConsoleRenderer(
+            colors=True,
+            exception_formatter=structlog.dev.plain_traceback,
+        )
+    else:
+        # JSON output for both console and file
+        console_processor = structlog.processors.JSONRenderer()
+
+    structlog.configure(
+        processors=shared_processors + [console_processor],
+        wrapper_class=structlog.make_filtering_bound_logger(getattr(logging, level.upper())),
+        context_class=dict,
+        logger_factory=structlog.PrintLoggerFactory(),
+        cache_logger_on_first_use=True,
+    )
+
+    # Set up file logging if requested
+    if json_output and log_dir is not None:
+        log_dir = Path(log_dir)
+        log_dir.mkdir(parents=True, exist_ok=True)
+
+        # Create JSONL file handler
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        _log_file_path = log_dir / f"bfs2_{timestamp}.jsonl"
+
+        # Configure stdlib logging to also write to file
+        file_handler = logging.FileHandler(_log_file_path, encoding="utf-8")
+        file_handler.setLevel(getattr(logging, level.upper()))
+
+        # JSON formatter for file
+        json_formatter = structlog.stdlib.ProcessorFormatter(
+            processor=structlog.processors.JSONRenderer(),
+            foreign_pre_chain=shared_processors,
+        )
+        file_handler.setFormatter(json_formatter)
+
+        # Add to root logger
+        root_logger = logging.getLogger()
+        root_logger.addHandler(file_handler)
+        root_logger.setLevel(getattr(logging, level.upper()))
+
+    _configured = True
+    return _log_file_path
+
+
+def get_logger(name: str | None = None) -> Any:
+    """
+    Get a structured logger instance.
+
+    Args:
+        name: Logger name (defaults to caller's module)
+
+    Returns:
+        Configured logger instance
+    """
+    global _configured
+
+    if not _configured:
+        # Auto-configure with defaults if not yet configured
+        configure_logging()
+
+    if HAS_STRUCTLOG:
+        return structlog.get_logger(name)
+    else:
+        return logging.getLogger(name)
+
+
+def bind_context(**kwargs: Any) -> None:
+    """
+    Bind context variables to all subsequent log calls.
+
+    Args:
+        **kwargs: Key-value pairs to bind (e.g., analysis_id="abc123")
+
+    Example:
+        bind_context(analysis_id="exp_001", position="Pos01")
+        log.info("Processing started")  # Will include analysis_id and position
+    """
+    if HAS_STRUCTLOG:
+        structlog.contextvars.bind_contextvars(**kwargs)
+
+
+def clear_context() -> None:
+    """Clear all bound context variables."""
+    if HAS_STRUCTLOG:
+        structlog.contextvars.clear_contextvars()
+
+
+def unbind_context(*keys: str) -> None:
+    """
+    Unbind specific context variables.
+
+    Args:
+        *keys: Variable names to unbind
+    """
+    if HAS_STRUCTLOG:
+        structlog.contextvars.unbind_contextvars(*keys)

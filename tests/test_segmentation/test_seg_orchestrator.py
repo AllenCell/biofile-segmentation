@@ -1,0 +1,583 @@
+"""
+Tests for segmentation orchestrator module.
+
+These tests validate mask harmonization functions.
+"""
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from bfs2.segmentation.orchestrator import (
+    _resolve_optional_positive_float,
+    harmonize_nuclei_cell_masks_fast,
+)
+
+
+@pytest.mark.unit
+class TestPhysicalMetadataResolution:
+    """Tests for resolving physical-size metadata aliases."""
+
+    def test_prefers_primary_voxel_key(self):
+        value, source = _resolve_optional_positive_float(
+            {"voxel_xy_um": "0.5416666667", "pixel_size_xy": "0.9"},
+            "voxel_xy_um",
+            "pixel_size_xy",
+            "voxel_size_xy_um",
+        )
+
+        assert value == pytest.approx(0.5416666667)
+        assert source == "voxel_xy_um"
+
+    def test_falls_back_to_legacy_aliases(self):
+        value, source = _resolve_optional_positive_float(
+            {"voxel_size_xy_um": "0.163"},
+            "voxel_xy_um",
+            "pixel_size_xy",
+            "voxel_size_xy_um",
+        )
+
+        assert value == pytest.approx(0.163)
+        assert source == "voxel_size_xy_um"
+
+
+@pytest.mark.unit
+class TestNucleiByCell:
+    """Tests for nuclei_by_cell and nuclei_by_cell_expand relabel modes."""
+
+    def test_nuclei_by_cell_expand_assigns_to_primary_cell(self):
+        """Test that nuclei are assigned to primary cell (max overlap), not all overlapping cells.
+
+        This tests the fix for the bug where nuclei spanning multiple cells were
+        assigned to every overlapping cell, with the last processed cell "winning".
+
+        Scenario:
+        - Nucleus 1: 900 voxels in Cell 1, 100 voxels in Cell 2
+        - Expected: Nucleus assigned to Cell 1 (primary), Cell 1 expands to cover all 1000 voxels
+        - Bug behavior: Cell 2 would steal the entire nucleus
+        """
+        # Create a simple 3D volume (10x10x10)
+        nuclei_masks = np.zeros((10, 10, 10), dtype=np.int32)
+        cyto_masks = np.zeros((10, 10, 10), dtype=np.int32)
+
+        # Cell 1: occupies z=0-8, y=0-9, x=0-9 (900 voxels)
+        cyto_masks[0:9, :, :] = 1
+
+        # Cell 2: occupies z=9, y=0-9, x=0-9 (100 voxels)
+        cyto_masks[9, :, :] = 2
+
+        # Nucleus 1: spans both cells - 900 voxels in Cell 1, 100 voxels in Cell 2
+        nuclei_masks[:, :, :] = 1  # All 1000 voxels
+
+        # Run harmonization with nuclei_by_cell_expand mode
+        result_nuclei, result_cyto = harmonize_nuclei_cell_masks_fast(
+            nuclei_masks.copy(),
+            cyto_masks.copy(),
+            relabel_mode="nuclei_by_cell_expand",
+            boundary_mode="none",
+            keep_unmatched=False,
+            ensure_sequential=False,  # Keep original IDs for easier verification
+            use_gpu=False,
+        )
+
+        # Verify: ALL nucleus voxels should be assigned to Cell 1 (the primary cell)
+        # The nucleus should NOT be assigned to Cell 2
+        nucleus_label = result_nuclei[0, 0, 0]  # Get the label in Cell 1's region
+        assert nucleus_label == 1, f"Nucleus should be labeled as Cell 1, got {nucleus_label}"
+
+        # Verify ALL nucleus voxels have the same label (Cell 1)
+        assert np.all(result_nuclei[nuclei_masks == 1] == 1), "All nucleus voxels should be assigned to Cell 1"
+
+        # Verify Cell 1 expanded to cover nucleus voxels that were in Cell 2's territory
+        # The voxels at z=9 should now belong to Cell 1
+        assert np.all(result_cyto[9, :, :] == 1), "Cell 1 should expand to cover nucleus voxels in Cell 2's territory"
+
+    def test_nuclei_by_cell_expand_tiebreaker_uses_lower_cell_id(self):
+        """Test that equal overlaps use lower cell ID as tiebreaker."""
+        nuclei_masks = np.zeros((10, 10, 10), dtype=np.int32)
+        cyto_masks = np.zeros((10, 10, 10), dtype=np.int32)
+
+        # Cell 1: left half (500 voxels)
+        cyto_masks[:, :, 0:5] = 1
+
+        # Cell 2: right half (500 voxels)
+        cyto_masks[:, :, 5:10] = 2
+
+        # Nucleus 1: spans both cells equally (500 voxels each)
+        nuclei_masks[:, :, :] = 1
+
+        result_nuclei, result_cyto = harmonize_nuclei_cell_masks_fast(
+            nuclei_masks.copy(),
+            cyto_masks.copy(),
+            relabel_mode="nuclei_by_cell_expand",
+            boundary_mode="none",
+            keep_unmatched=False,
+            ensure_sequential=False,
+            use_gpu=False,
+        )
+
+        # With equal overlap, lower cell ID (1) should win
+        assert np.all(result_nuclei[nuclei_masks == 1] == 1), (
+            "With equal overlap, nucleus should be assigned to lower cell ID (1)"
+        )
+
+    def test_nuclei_by_cell_expand_multiple_nuclei_different_primary_cells(self):
+        """Test that multiple nuclei are correctly assigned to their respective primary cells."""
+        nuclei_masks = np.zeros((10, 20, 10), dtype=np.int32)
+        cyto_masks = np.zeros((10, 20, 10), dtype=np.int32)
+
+        # Cell 1: y=0-9
+        cyto_masks[:, 0:10, :] = 1
+
+        # Cell 2: y=10-19
+        cyto_masks[:, 10:20, :] = 2
+
+        # Nucleus 1: mostly in Cell 1 (80%), some in Cell 2 (20%)
+        nuclei_masks[:, 0:8, :] = 1  # 800 voxels in Cell 1
+        nuclei_masks[:, 8:10, :] = 1  # 200 voxels, but these are still in Cell 1
+
+        # Nucleus 2: mostly in Cell 2 (70%), some in Cell 1 (30%)
+        nuclei_masks[:, 13:20, :] = 2  # 700 voxels in Cell 2
+        nuclei_masks[:, 10:13, :] = 2  # 300 voxels in Cell 2
+
+        result_nuclei, result_cyto = harmonize_nuclei_cell_masks_fast(
+            nuclei_masks.copy(),
+            cyto_masks.copy(),
+            relabel_mode="nuclei_by_cell_expand",
+            boundary_mode="none",
+            keep_unmatched=False,
+            ensure_sequential=False,
+            use_gpu=False,
+        )
+
+        # Nucleus 1 should be assigned to Cell 1
+        assert result_nuclei[0, 0, 0] == 1, "Nucleus 1 should be assigned to Cell 1"
+
+        # Nucleus 2 should be assigned to Cell 2
+        assert result_nuclei[0, 15, 0] == 2, "Nucleus 2 should be assigned to Cell 2"
+
+    def test_nuclei_by_cell_merges_fragments_in_same_primary_cell(self):
+        """Test that multiple nucleus fragments in the same primary cell get merged."""
+        nuclei_masks = np.zeros((10, 10, 10), dtype=np.int32)
+        cyto_masks = np.zeros((10, 10, 10), dtype=np.int32)
+
+        # Single cell covering entire volume
+        cyto_masks[:, :, :] = 1
+
+        # Two separate nucleus fragments, both in Cell 1
+        nuclei_masks[0:3, :, :] = 1  # Fragment 1
+        nuclei_masks[7:10, :, :] = 2  # Fragment 2
+
+        result_nuclei, result_cyto = harmonize_nuclei_cell_masks_fast(
+            nuclei_masks.copy(),
+            cyto_masks.copy(),
+            relabel_mode="nuclei_by_cell_expand",
+            boundary_mode="none",
+            keep_unmatched=False,
+            ensure_sequential=False,
+            use_gpu=False,
+        )
+
+        # Both fragments should be merged and assigned to Cell 1
+        fragment1_label = result_nuclei[1, 0, 0]
+        fragment2_label = result_nuclei[8, 0, 0]
+
+        assert fragment1_label == 1, "Fragment 1 should be assigned to Cell 1"
+        assert fragment2_label == 1, "Fragment 2 should be assigned to Cell 1"
+
+
+# ---------------------------------------------------------------------------
+# Tests for preload_segmentation_models — warmup_torch_device integration
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def fake_cellpose_modules():
+    """Inject a fake cellpose.models into sys.modules for the duration of the test."""
+    import sys
+    from unittest.mock import MagicMock
+
+    fake_model_instance = MagicMock()
+    fake_models = MagicMock()
+    fake_models.CellposeModel.return_value = fake_model_instance
+    fake_cellpose = MagicMock()
+    fake_cellpose.models = fake_models
+
+    originals = {k: sys.modules.get(k) for k in ("cellpose", "cellpose.models")}
+    sys.modules["cellpose"] = fake_cellpose
+    sys.modules["cellpose.models"] = fake_models
+    try:
+        yield fake_models
+    finally:
+        for k, v in originals.items():
+            if v is None:
+                sys.modules.pop(k, None)
+            else:
+                sys.modules[k] = v
+
+
+def _run_preload(params, devices, mock_warmup):
+    from contextlib import contextmanager
+    from unittest.mock import patch
+
+    @contextmanager
+    def fake_bind(dev):
+        yield
+
+    with (
+        patch("bfs2.segmentation.orchestrator.warmup_torch_device", mock_warmup),
+        patch("bfs2.segmentation.orchestrator.bind_gpu_device", fake_bind),
+        patch("bfs2.segmentation.orchestrator.make_torch_device", return_value=None),
+        patch("bfs2.segmentation.orchestrator._maybe_compile_model", side_effect=lambda m, *a, **kw: m),
+    ):
+        from bfs2.segmentation.orchestrator import preload_segmentation_models
+
+        return preload_segmentation_models(params, devices=devices, use_gpu=False)
+
+
+@pytest.mark.unit
+class TestPreloadSegmentationModelsWarmup:
+    """Verify that warmup_torch_device is called for each device during preload."""
+
+    def _make_params(self, run_nuclei=True, run_cyto=False, use_bfloat16=False):
+        return {
+            "seg_run_nuclei": str(run_nuclei),
+            "seg_run_cyto": str(run_cyto),
+            "seg_model_nuc": "nuclei",
+            "seg_model_cyto": "cpsam",
+            "seg_use_bfloat16": str(use_bfloat16),
+        }
+
+    def test_preload_segmentation_models_nuclei_pool_calls_warmup(self, fake_cellpose_modules):
+        """warmup_torch_device is called once per device when loading nuclei pool."""
+        from unittest.mock import MagicMock
+
+        mock_warmup = MagicMock()
+        params = self._make_params(run_nuclei=True, run_cyto=False)
+        _run_preload(params, devices=[], mock_warmup=mock_warmup)
+        mock_warmup.assert_called_once_with(None, use_bfloat16=False)
+
+    def test_preload_segmentation_models_cyto_pool_calls_warmup(self, fake_cellpose_modules):
+        """warmup_torch_device is called once per device when loading cyto pool."""
+        from unittest.mock import MagicMock
+
+        mock_warmup = MagicMock()
+        params = self._make_params(run_nuclei=False, run_cyto=True)
+        _run_preload(params, devices=[], mock_warmup=mock_warmup)
+        mock_warmup.assert_called_once_with(None, use_bfloat16=False)
+
+    def test_preload_segmentation_models_both_pools_calls_warmup_twice(self, fake_cellpose_modules):
+        """warmup_torch_device is called once per device for each pool."""
+        from unittest.mock import MagicMock
+
+        mock_warmup = MagicMock()
+        params = self._make_params(run_nuclei=True, run_cyto=True)
+        _run_preload(params, devices=[], mock_warmup=mock_warmup)
+        assert mock_warmup.call_count == 2
+
+    def test_preload_segmentation_models_bfloat16_enabled_forwards_flag_to_warmup(self, fake_cellpose_modules):
+        """use_bfloat16=True is forwarded to warmup_torch_device."""
+        from unittest.mock import MagicMock
+
+        mock_warmup = MagicMock()
+        params = self._make_params(run_nuclei=True, run_cyto=False, use_bfloat16=True)
+        _run_preload(params, devices=[], mock_warmup=mock_warmup)
+        mock_warmup.assert_called_once_with(None, use_bfloat16=True)
+
+
+@pytest.mark.unit
+class TestResolveModelPath:
+    """Tests for ``_resolve_model_path`` — back-compat path normalization."""
+
+    def test_builtin_id_returns_unchanged_and_false(self):
+        from bfs2.segmentation.orchestrator import _resolve_model_path
+
+        resolved, is_custom = _resolve_model_path("cpsam")
+        assert resolved == "cpsam"
+        assert is_custom is False
+
+    def test_builtin_nuclei_id_returns_unchanged(self):
+        from bfs2.segmentation.orchestrator import _resolve_model_path
+
+        resolved, is_custom = _resolve_model_path("nuclei")
+        assert resolved == "nuclei"
+        assert is_custom is False
+
+    def test_empty_string_returns_unchanged_and_false(self):
+        """Empty string must not be classified as custom — ``Path("")`` otherwise resolves to cwd."""
+        from bfs2.segmentation.orchestrator import _resolve_model_path
+
+        resolved, is_custom = _resolve_model_path("")
+        assert resolved == ""
+        assert is_custom is False
+
+    def test_absolute_nonexistent_path_stays_custom(self, tmp_path):
+        """Stale absolute paths must keep ``is_custom=True`` so logs surface the missing file."""
+        from bfs2.segmentation.orchestrator import _resolve_model_path
+
+        # ``tmp_path`` is absolute on both Linux and Windows — using a literal
+        # POSIX-style "/does/not/exist" would be treated as a *relative* path
+        # on Windows (no drive letter) and hit the preserved-as-is branch.
+        missing = tmp_path / "never_created" / "model.pt"
+        assert not missing.exists()
+
+        resolved, is_custom = _resolve_model_path(str(missing))
+        assert resolved == str(missing.resolve())
+        assert is_custom is True
+
+    def test_relative_path_with_separator_stays_custom(self):
+        """Relative paths containing separators are custom entries, not built-in ids."""
+        from bfs2.segmentation.orchestrator import _resolve_model_path
+
+        resolved, is_custom = _resolve_model_path("sub/model.pt")
+        assert resolved == "sub/model.pt"
+        assert is_custom is True
+
+    def test_bare_builtin_id_with_extension_stays_custom(self):
+        """A bare name with a weights extension is treated as a (missing) custom path."""
+        from bfs2.segmentation.orchestrator import _resolve_model_path
+
+        resolved, is_custom = _resolve_model_path("model_v1.pt")
+        assert resolved == "model_v1.pt"
+        assert is_custom is True
+
+    def test_ambiguous_directory_raises_value_error(self, tmp_path):
+        """A folder with multiple unlabelled files must raise with an actionable message."""
+        from bfs2.segmentation.orchestrator import _resolve_model_path
+
+        folder = tmp_path / "ambiguous"
+        folder.mkdir()
+        (folder / "weights_a.pt").write_bytes(b"a")
+        (folder / "weights_b.pt").write_bytes(b"b")
+
+        with pytest.raises(ValueError, match="ambiguous"):
+            _resolve_model_path(str(folder))
+
+    def test_empty_directory_returns_folder_path(self, tmp_path):
+        """Degenerate empty folder falls back to the folder path rather than raising."""
+        from bfs2.segmentation.orchestrator import _resolve_model_path
+
+        folder = tmp_path / "empty"
+        folder.mkdir()
+
+        resolved, is_custom = _resolve_model_path(str(folder))
+        assert resolved == str(folder.resolve())
+        assert is_custom is True
+
+
+@pytest.mark.unit
+class TestTrtCacheFor:
+    """Tests for ``_trt_cache_for`` — per-model TRT engine cache derivation."""
+
+    def test_builtin_uses_project_root(self, tmp_path):
+        from bfs2.segmentation.orchestrator import _trt_cache_for
+
+        cache = _trt_cache_for("cpsam", is_custom=False, project_root=tmp_path)
+        assert cache == tmp_path / ".trt_cache"
+
+    def test_custom_caches_next_to_weights_file(self, tmp_path):
+        from bfs2.segmentation.orchestrator import _trt_cache_for
+
+        weights = tmp_path / "models" / "my_nuc" / "my_nuc.pt"
+        cache = _trt_cache_for(str(weights), is_custom=True, project_root="/irrelevant")
+        assert cache == weights.parent / ".trt_cache"
+
+    def test_nuclei_and_cell_custom_models_get_separate_caches(self, tmp_path):
+        """Different custom models must not share a cache directory."""
+        from bfs2.segmentation.orchestrator import _trt_cache_for
+
+        nuc_weights = tmp_path / "nuc" / "n.pt"
+        cell_weights = tmp_path / "cell" / "c.pt"
+        nuc_cache = _trt_cache_for(str(nuc_weights), is_custom=True, project_root=tmp_path)
+        cell_cache = _trt_cache_for(str(cell_weights), is_custom=True, project_root=tmp_path)
+        assert nuc_cache != cell_cache
+        assert nuc_cache == nuc_weights.parent / ".trt_cache"
+        assert cell_cache == cell_weights.parent / ".trt_cache"
+
+    def test_mixed_builtin_nuclei_and_custom_cell_do_not_collide(self, tmp_path):
+        """Built-in nuclei cache stays under project_root while custom cell caches next to weights."""
+        from bfs2.segmentation.orchestrator import _trt_cache_for
+
+        cell_weights = tmp_path / "cell" / "c.pt"
+        nuc_cache = _trt_cache_for("nuclei", is_custom=False, project_root=tmp_path)
+        cell_cache = _trt_cache_for(str(cell_weights), is_custom=True, project_root=tmp_path)
+        assert nuc_cache == tmp_path / ".trt_cache"
+        assert cell_cache == cell_weights.parent / ".trt_cache"
+        assert nuc_cache != cell_cache
+
+    def test_file_path_returns_resolved_absolute_path(self, tmp_path):
+        from bfs2.segmentation.orchestrator import _resolve_model_path
+
+        weights = tmp_path / "my_model.pt"
+        weights.write_bytes(b"w")
+
+        resolved, is_custom = _resolve_model_path(str(weights))
+        assert resolved == str(weights.resolve())
+        assert is_custom is True
+
+    def test_directory_resolves_to_weights_file_matching_folder_name(self, tmp_path):
+        from bfs2.segmentation.orchestrator import _resolve_model_path
+
+        folder = tmp_path / "my_model"
+        folder.mkdir()
+        (folder / "README.txt").write_bytes(b"notes")
+        weights = folder / "my_model"
+        weights.write_bytes(b"w")
+
+        resolved, is_custom = _resolve_model_path(str(folder))
+        assert resolved == str(weights.resolve())
+        assert is_custom is True
+
+    def test_directory_with_single_file_resolves_to_that_file(self, tmp_path):
+        from bfs2.segmentation.orchestrator import _resolve_model_path
+
+        folder = tmp_path / "solo"
+        folder.mkdir()
+        weights = folder / "weights.pth"
+        weights.write_bytes(b"w")
+
+        resolved, is_custom = _resolve_model_path(str(folder))
+        assert resolved == str(weights.resolve())
+        assert is_custom is True
+
+
+@pytest.mark.unit
+class TestFormatModelSource:
+    """Tests for ``_format_model_source`` — log string builder."""
+
+    def test_builtin_cell_shows_role_and_model_id(self):
+        from bfs2.segmentation.orchestrator import _format_model_source
+
+        assert _format_model_source("cell", "cpsam") == "built-in cell model: cpsam"
+
+    def test_builtin_nuclei_shows_role_and_model_id(self):
+        from bfs2.segmentation.orchestrator import _format_model_source
+
+        assert _format_model_source("nuclei", "nuclei") == "built-in nuclei model: nuclei"
+
+    def test_custom_file_path_shows_custom_prefix_and_resolved_path(self, tmp_path):
+        from bfs2.segmentation.orchestrator import _format_model_source
+
+        weights = tmp_path / "custom_nuc.pt"
+        weights.write_bytes(b"w")
+
+        text = _format_model_source("nuclei", str(weights))
+        assert text == f"custom nuclei model: {weights.resolve()}"
+
+    def test_custom_directory_resolves_to_weights_filename(self, tmp_path):
+        from bfs2.segmentation.orchestrator import _format_model_source
+
+        folder = tmp_path / "my_cell_model"
+        folder.mkdir()
+        weights = folder / "my_cell_model"
+        weights.write_bytes(b"w")
+
+        text = _format_model_source("cell", str(folder))
+        assert text == f"custom cell model: {weights.resolve()}"
+
+
+# ---------------------------------------------------------------------------
+# Tests for preload_segmentation_models — default model name fallback
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+class TestPreloadSegmentationModelsDefaults:
+    """Verify preload_segmentation_models defaults nuclei_model to cpsam."""
+
+    def test_preload_segmentation_models_nuclei_defaults_to_cpsam_when_param_absent(self, fake_cellpose_modules):
+        """nuclei_model falls back to 'cpsam' when seg_model_nuc is absent from params."""
+        from contextlib import contextmanager
+        from unittest.mock import MagicMock, patch
+
+        @contextmanager
+        def fake_bind(dev):
+            yield
+
+        mock_warmup = MagicMock()
+        params = {
+            "seg_run_nuclei": "True",
+            "seg_run_cyto": "False",
+            # deliberately omit seg_model_nuc to exercise the "or cpsam" branch
+        }
+
+        with (
+            patch("bfs2.segmentation.orchestrator.warmup_torch_device", mock_warmup),
+            patch("bfs2.segmentation.orchestrator.bind_gpu_device", fake_bind),
+            patch("bfs2.segmentation.orchestrator.make_torch_device", return_value=None),
+            patch("bfs2.segmentation.orchestrator._maybe_compile_model", side_effect=lambda m, *a, **kw: m),
+        ):
+            from bfs2.segmentation.orchestrator import preload_segmentation_models
+
+            preload_segmentation_models(params, devices=[], use_gpu=False)
+
+        # CellposeModel must be called with model_type="cpsam" (the default fallback)
+        call_kwargs = fake_cellpose_modules.CellposeModel.call_args_list[0][1]
+        assert call_kwargs.get("model_type") == "cpsam"
+
+    def test_preload_segmentation_models_empty_seg_model_nuc_defaults_to_cpsam(self, fake_cellpose_modules):
+        """Empty seg_model_nuc string also falls back to 'cpsam'."""
+        from contextlib import contextmanager
+        from unittest.mock import MagicMock, patch
+
+        @contextmanager
+        def fake_bind(dev):
+            yield
+
+        mock_warmup = MagicMock()
+        params = {
+            "seg_run_nuclei": "True",
+            "seg_run_cyto": "False",
+            "seg_model_nuc": "",  # empty string triggers the "or cpsam" fallback
+        }
+
+        with (
+            patch("bfs2.segmentation.orchestrator.warmup_torch_device", mock_warmup),
+            patch("bfs2.segmentation.orchestrator.bind_gpu_device", fake_bind),
+            patch("bfs2.segmentation.orchestrator.make_torch_device", return_value=None),
+            patch("bfs2.segmentation.orchestrator._maybe_compile_model", side_effect=lambda m, *a, **kw: m),
+        ):
+            from bfs2.segmentation.orchestrator import preload_segmentation_models
+
+            preload_segmentation_models(params, devices=[], use_gpu=False)
+
+        call_kwargs = fake_cellpose_modules.CellposeModel.call_args_list[0][1]
+        assert call_kwargs.get("model_type") == "cpsam"
+
+
+# ---------------------------------------------------------------------------
+# Tests for SegmentationRequest — updated flow_threshold defaults
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+class TestSegmentationRequestDefaults:
+    """Verify SegmentationRequest defaults align with Cellpose 4 recommended values."""
+
+    def test_nuclei_flow_threshold_defaults_to_zero(self, tmp_path):
+        """nuclei_flow_threshold should default to 0.0, matching the orchestrator param default."""
+        from pathlib import Path
+
+        from bfs2.types.requests import SegmentationRequest
+
+        req = SegmentationRequest(input_path=Path("x"), channel="DAPI", output_dir=tmp_path)
+        assert req.nuclei_flow_threshold == 0.0
+
+    def test_cell_flow_threshold_defaults_to_zero(self, tmp_path):
+        """cell_flow_threshold should default to 0.0, matching the orchestrator param default."""
+        from pathlib import Path
+
+        from bfs2.types.requests import SegmentationRequest
+
+        req = SegmentationRequest(input_path=Path("x"), channel="DAPI", output_dir=tmp_path)
+        assert req.cell_flow_threshold == 0.0
+
+    def test_legacy_flow_threshold_defaults_to_zero(self, tmp_path):
+        """Legacy flow_threshold should default to 0.0 so bfs segment and bfs pipeline agree."""
+        from pathlib import Path
+
+        from bfs2.types.requests import SegmentationRequest
+
+        req = SegmentationRequest(input_path=Path("x"), channel="DAPI", output_dir=tmp_path)
+        assert req.flow_threshold == 0.0

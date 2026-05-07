@@ -1,0 +1,1373 @@
+"""
+Raw image extraction module.
+
+Extracts scenes from ND2/CZI/TIF/OME-ZARR files to single-channel TIFF Z-stacks.
+Used by both "Save Raw" and "Black Reference" operations.
+"""
+
+import gc
+import logging
+import queue
+import time
+from concurrent.futures import Future, ThreadPoolExecutor, as_completed
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pandas as pd
+import tifffile
+from bioio import BioImage
+
+from bfs2.io.czi_reader import CZIReader
+from bfs2.io.remote_file_utils import RemoteND2Reader, get_bioimage_kwargs, get_file_extension
+
+# Import cross-platform path utilities
+from bfs2.utils.path_utils import (
+    get_path_stem,
+    is_url_path,
+)
+
+logger = logging.getLogger(__name__)
+
+# Module-level metadata cache to avoid reloading for same file
+# Key: file path, Value: dict with dims, num_scenes, num_channels, num_timepoints, num_z
+_METADATA_CACHE: dict[str, dict[str, Any]] = {}
+
+
+def get_cached_metadata(file_path: str) -> dict[str, Any] | None:
+    """Get cached metadata for a file if available."""
+    return _METADATA_CACHE.get(file_path)
+
+
+def cache_metadata(file_path: str, metadata: dict[str, Any]) -> None:
+    """Cache metadata for a file."""
+    _METADATA_CACHE[file_path] = metadata
+
+
+def clear_metadata_cache() -> None:
+    """Clear the metadata cache."""
+    _METADATA_CACHE.clear()
+
+
+# Import debug utilities
+try:
+    from ..utils.debug_utils import PerformanceTimer, log_array_operation, log_file_io, log_step
+except ImportError:
+    # Fallback if debug_utils not available
+    def log_step(msg, debug_mode=True):
+        pass
+
+    def log_file_io(*args, **kwargs):
+        pass
+
+    def log_array_operation(*args, **kwargs):
+        pass
+
+    class PerformanceTimer:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+
+def parse_scene_selection(scene_str: str, num_scenes: int) -> list[int]:
+    """Parse scene selection string into list of scene indices.
+
+    Parameters
+    ----------
+    scene_str : str
+        Scene selection ("all", "0", "0,2,4", etc.)
+    num_scenes : int
+        Total number of scenes available
+
+    Returns
+    -------
+    List[int]
+        List of 0-based scene indices
+    """
+    if not scene_str or scene_str.lower() == "all":
+        return list(range(num_scenes))
+
+    # Parse comma-separated indices
+    try:
+        indices = [int(s.strip()) for s in scene_str.split(",")]
+        # Filter out invalid indices
+        return [i for i in indices if 0 <= i < num_scenes]
+    except ValueError:
+        logger.warning(f"Invalid scene selection '{scene_str}', defaulting to all scenes")
+        return list(range(num_scenes))
+
+
+def _read_and_correct_zstack(
+    raw_path_str: str,
+    raw_path_stem: str,
+    output_dir: Path,
+    scene_idx: int,
+    ch: int,
+    tp: int,
+    num_scenes: int,
+    crop_enabled: bool,
+    crop_params: dict[str, int],
+    apply_offset: int | None,
+    br_image: np.ndarray | None,
+    skip_if_exists: bool,
+    debug_mode: bool = False,
+    use_nd2_reader_local: bool = True,
+    nd2_reader_threads: int = 8,
+) -> tuple[Path, np.ndarray | None, bool]:
+    """Read and correct a single Z-stack. Does NOT write TIFF.
+
+    Returns
+    -------
+    tuple[Path, np.ndarray | None, bool]
+        (output_file_path, z_stack_or_None, was_skipped)
+    """
+    log_step(f"Extracting S{scene_idx}_C{ch}_T{tp + 1:04d}", debug_mode)
+
+    # Create scene subfolder
+    scene_folder = output_dir / f"{raw_path_stem}_S{scene_idx}"
+    scene_folder.mkdir(parents=True, exist_ok=True)
+
+    # Output file path
+    output_file = scene_folder / f"{raw_path_stem}_S{scene_idx}_C{ch}_T{tp + 1:04d}.tif"
+
+    # Skip if exists and skip_if_exists is enabled
+    if skip_if_exists and output_file.exists():
+        logger.debug(f"Skipping (exists): {output_file.name}")
+        return (output_file, None, True)
+
+    # Determine file type and optimal reader
+    file_ext = get_file_extension(raw_path_str)
+    is_nd2 = file_ext == "nd2"
+    is_czi = file_ext == "czi"
+    is_remote = is_url_path(raw_path_str)
+    use_nd2_reader = is_nd2 and (is_remote or use_nd2_reader_local)
+
+    # Get Z-stack for this channel/timepoint
+    t_start = time.time()
+    log_step(f"Loading Z-stack data for S{scene_idx}_C{ch}_T{tp + 1:04d}", debug_mode)
+
+    # Build crop tuple if enabled (shared by ND2 and CZI readers)
+    read_crop = None
+    if crop_enabled and crop_params:
+        z_start = crop_params.get("z_start", 0)
+        z_end = crop_params.get("z_end")
+        y_start = crop_params.get("y_start", 0)
+        y_end = crop_params.get("y_end")
+        x_start = crop_params.get("x_start", 0)
+        x_end = crop_params.get("x_end")
+        if z_end is not None and y_end is not None and x_end is not None:
+            read_crop = (z_start, z_end, y_start, y_end, x_start, x_end)
+            logger.info(
+                f"[CROP_OPT] Using 3D crop for read_zstack: Z[{z_start}:{z_end}], Y[{y_start}:{y_end}], X[{x_start}:{x_end}]"
+            )
+        else:
+            logger.warning(
+                f"[CROP_OPT] Crop params incomplete - z_end={z_end}, y_end={y_end}, x_end={x_end}. Reading full volume."
+            )
+
+    img = None
+    try:
+        if use_nd2_reader:
+            reader_type = "remote" if is_remote else "local"
+            log_step(f"Using RemoteND2Reader ({reader_type}, {nd2_reader_threads} threads): {raw_path_str}", debug_mode)
+            with RemoteND2Reader(raw_path_str) as reader:
+                z_stack = reader.read_zstack(t=tp, c=ch, s=scene_idx, max_workers=nd2_reader_threads, crop=read_crop)
+        elif is_czi:
+            log_step(f"Using CZIReader ({nd2_reader_threads} threads): {raw_path_str}", debug_mode)
+            with CZIReader(raw_path_str) as reader:
+                z_stack = reader.read_zstack(t=tp, c=ch, s=scene_idx, max_workers=nd2_reader_threads, crop=read_crop)
+        else:
+            log_step(f"Opening BioImage for thread: {raw_path_str}", debug_mode)
+            remote_kwargs = get_bioimage_kwargs(raw_path_str)
+            img = BioImage(raw_path_str, **remote_kwargs)
+            if num_scenes > 1:
+                log_step(f"Setting scene to {scene_idx}", debug_mode)
+                img.set_scene(scene_idx)
+            z_stack = img.get_image_dask_data("ZYX", C=ch, T=tp).compute()
+    finally:
+        if img is not None:
+            try:
+                del img
+            except Exception:
+                pass
+
+    log_array_operation(
+        f"Loaded Z-stack S{scene_idx}_C{ch}_T{tp + 1:04d}",
+        z_stack.shape,
+        str(z_stack.dtype),
+        time.time() - t_start,
+        debug_mode,
+    )
+
+    # Apply crop if enabled
+    if crop_enabled and crop_params:
+        expected_z = crop_params.get("z_end", z_stack.shape[0]) - crop_params.get("z_start", 0)
+        expected_y = crop_params.get("y_end", z_stack.shape[1]) - crop_params.get("y_start", 0)
+        expected_x = crop_params.get("x_end", z_stack.shape[2]) - crop_params.get("x_start", 0)
+
+        already_cropped = (
+            z_stack.shape[0] == expected_z and z_stack.shape[1] == expected_y and z_stack.shape[2] == expected_x
+        )
+
+        if already_cropped:
+            log_step(f"Crop already applied during read for S{scene_idx}_C{ch}_T{tp + 1:04d}", debug_mode)
+        else:
+            t_start = time.time()
+            log_step(f"Applying crop to S{scene_idx}_C{ch}_T{tp + 1:04d}", debug_mode)
+            z_start = crop_params.get("z_start", 0)
+            z_end = crop_params.get("z_end", z_stack.shape[0])
+            original_z_stack = z_stack
+            z_stack = z_stack[
+                z_start:z_end,
+                crop_params["y_start"] : crop_params["y_end"],
+                crop_params["x_start"] : crop_params["x_end"],
+            ].copy()
+            del original_z_stack
+            log_array_operation(
+                f"Cropped S{scene_idx}_C{ch}_T{tp + 1:04d}",
+                z_stack.shape,
+                str(z_stack.dtype),
+                time.time() - t_start,
+                debug_mode,
+            )
+
+    # Apply corrections
+    t_start = time.time()
+    if apply_offset is not None:
+        log_step(f"Applying fixed offset ({apply_offset}) to S{scene_idx}_C{ch}_T{tp + 1:04d}", debug_mode)
+        z_stack_32 = z_stack.astype(np.int32)
+        del z_stack
+        z_stack_32 -= apply_offset
+        np.clip(z_stack_32, 0, 65535, out=z_stack_32)
+        z_stack = z_stack_32.astype(np.uint16)
+        del z_stack_32
+        log_array_operation(
+            f"Offset-corrected S{scene_idx}_C{ch}_T{tp + 1:04d}",
+            z_stack.shape,
+            str(z_stack.dtype),
+            time.time() - t_start,
+            debug_mode,
+        )
+    elif br_image is not None:
+        log_step(f"Applying BR subtraction to S{scene_idx}_C{ch}_T{tp + 1:04d}", debug_mode)
+        z_stack_32 = z_stack.astype(np.int32)
+        del z_stack
+        z_stack_32 -= br_image
+        np.clip(z_stack_32, 0, 65535, out=z_stack_32)
+        z_stack = z_stack_32.astype(np.uint16)
+        del z_stack_32
+        log_array_operation(
+            f"BR-corrected S{scene_idx}_C{ch}_T{tp + 1:04d}",
+            z_stack.shape,
+            str(z_stack.dtype),
+            time.time() - t_start,
+            debug_mode,
+        )
+    else:
+        z_stack = z_stack.astype(np.uint16, copy=True)
+
+    return (output_file, z_stack, False)
+
+
+def _write_tiff(output_file: Path, z_stack: np.ndarray, debug_mode: bool = False) -> None:
+    """Write a Z-stack to TIFF file with zstd compression."""
+    t_start = time.time()
+    log_step(f"Writing TIFF for {output_file.stem}", debug_mode)
+    # Ensure C-contiguous layout (tifffile/zstd compression requires it)
+    if not z_stack.flags["C_CONTIGUOUS"]:
+        z_stack = np.ascontiguousarray(z_stack)
+    tifffile.imwrite(
+        str(output_file),
+        z_stack,
+        bigtiff=True,
+        compression="zstd",
+        compressionargs={"level": 3},
+        metadata={"axes": "ZYX"},
+    )
+    if debug_mode:
+        file_size_mb = output_file.stat().st_size / (1024**2)
+        log_file_io("Wrote", output_file, file_size_mb, time.time() - t_start, debug_mode)
+
+
+# Sentinel for write queue shutdown
+_WRITE_SENTINEL = None
+
+
+def _tiff_write_consumer(
+    write_queue: queue.Queue,
+    debug_mode: bool = False,
+) -> int:
+    """Consumer thread: pulls (output_file, z_stack) from queue and writes TIFFs.
+
+    Returns number of files written. Stops when it receives _WRITE_SENTINEL.
+    """
+    files_written = 0
+    while True:
+        item = write_queue.get()
+        if item is _WRITE_SENTINEL:
+            write_queue.task_done()
+            break
+        output_file, z_stack = item
+        try:
+            _write_tiff(output_file, z_stack, debug_mode)
+            files_written += 1
+        except Exception as e:
+            logger.error(f"Write failed for {output_file}: {e}")
+        finally:
+            del z_stack
+            write_queue.task_done()
+    return files_written
+
+
+def _extract_single_channel_timepoint(
+    raw_path_str: str,
+    raw_path_stem: str,
+    output_dir: Path,
+    scene_idx: int,
+    ch: int,
+    tp: int,
+    num_scenes: int,
+    crop_enabled: bool,
+    crop_params: dict[str, int],
+    apply_offset: int | None,
+    br_image: np.ndarray | None,
+    skip_if_exists: bool,
+    debug_mode: bool = False,
+    use_nd2_reader_local: bool = True,
+    nd2_reader_threads: int = 8,
+    write_queue: queue.Queue | None = None,
+) -> tuple[str, bool]:
+    """Worker function to extract a single (scene, channel, timepoint) combination.
+
+    When write_queue is provided, the z_stack is put on the queue for async writing
+    instead of writing synchronously. This decouples network reads from disk writes.
+    """
+    output_file, z_stack, was_skipped = _read_and_correct_zstack(
+        raw_path_str=raw_path_str,
+        raw_path_stem=raw_path_stem,
+        output_dir=output_dir,
+        scene_idx=scene_idx,
+        ch=ch,
+        tp=tp,
+        num_scenes=num_scenes,
+        crop_enabled=crop_enabled,
+        crop_params=crop_params,
+        apply_offset=apply_offset,
+        br_image=br_image,
+        skip_if_exists=skip_if_exists,
+        debug_mode=debug_mode,
+        use_nd2_reader_local=use_nd2_reader_local,
+        nd2_reader_threads=nd2_reader_threads,
+    )
+
+    if was_skipped:
+        return (output_file.name, True)
+
+    if write_queue is not None:
+        # Async path: put on write queue (blocks if queue full = backpressure)
+        write_queue.put((output_file, z_stack))
+    else:
+        # Sync path: write immediately (legacy behavior)
+        _write_tiff(output_file, z_stack, debug_mode)
+        del z_stack
+
+    return (output_file.name, False)
+
+
+def _extract_multi_channel_timepoint(
+    raw_path_str: str,
+    raw_path_stem: str,
+    output_dir: Path,
+    scene_idx: int,
+    channels: list[int],
+    tp: int,
+    num_scenes: int,
+    crop_enabled: bool,
+    crop_params: dict[str, int],
+    apply_offset: int | None,
+    br_image: np.ndarray | None,
+    skip_if_exists: bool,
+    debug_mode: bool = False,
+    use_nd2_reader_local: bool = True,
+    nd2_reader_threads: int = 8,
+    write_queue: queue.Queue | None = None,
+) -> list[tuple[str, bool]]:
+    """Extract multiple channels for a single timepoint in one read pass.
+
+    For interleaved ND2 data, reads each frame ONCE and extracts all requested
+    channels, eliminating redundant I/O. This provides Nx I/O savings where
+    N is the number of channels.
+    """
+    log_step(f"Extracting S{scene_idx}_C{channels}_T{tp + 1:04d} (multi-channel)", debug_mode)
+
+    # Create scene subfolder
+    scene_folder = output_dir / f"{raw_path_stem}_S{scene_idx}"
+    scene_folder.mkdir(parents=True, exist_ok=True)
+
+    # Check which channels need processing (skip existing)
+    channels_to_read = []
+    results: list[tuple[str, bool]] = []
+    output_files: dict[int, Path] = {}
+
+    for ch in channels:
+        output_file = scene_folder / f"{raw_path_stem}_S{scene_idx}_C{ch}_T{tp + 1:04d}.tif"
+        output_files[ch] = output_file
+        if skip_if_exists and output_file.exists():
+            logger.debug(f"Skipping (exists): {output_file.name}")
+            results.append((output_file.name, True))
+        else:
+            channels_to_read.append(ch)
+
+    if not channels_to_read:
+        return results
+
+    # Read all needed channels in a single pass
+    file_ext = get_file_extension(raw_path_str)
+    is_nd2 = file_ext == "nd2"
+    is_czi = file_ext == "czi"
+    use_nd2_reader = is_nd2 and use_nd2_reader_local
+    use_czi_reader = is_czi
+
+    if not use_nd2_reader and not use_czi_reader:
+        # Fall back to individual reads for non-ND2/CZI files
+        for ch in channels_to_read:
+            result = _extract_single_channel_timepoint(
+                raw_path_str=raw_path_str,
+                raw_path_stem=raw_path_stem,
+                output_dir=output_dir,
+                scene_idx=scene_idx,
+                ch=ch,
+                tp=tp,
+                num_scenes=num_scenes,
+                crop_enabled=crop_enabled,
+                crop_params=crop_params,
+                apply_offset=apply_offset,
+                br_image=br_image,
+                skip_if_exists=skip_if_exists,
+                debug_mode=debug_mode,
+                use_nd2_reader_local=use_nd2_reader_local,
+                nd2_reader_threads=nd2_reader_threads,
+                write_queue=write_queue,
+            )
+            results.append(result)
+        return results
+
+    # Multi-channel read path (ND2 or CZI)
+    t_start = time.time()
+
+    read_crop = None
+    if crop_enabled and crop_params:
+        z_start = crop_params.get("z_start", 0)
+        z_end = crop_params.get("z_end")
+        y_start = crop_params.get("y_start", 0)
+        y_end = crop_params.get("y_end")
+        x_start = crop_params.get("x_start", 0)
+        x_end = crop_params.get("x_end")
+        if z_end is not None and y_end is not None and x_end is not None:
+            read_crop = (z_start, z_end, y_start, y_end, x_start, x_end)
+
+    if use_nd2_reader:
+        with RemoteND2Reader(raw_path_str) as reader:
+            z_stacks = reader.read_zstack_multichannel(
+                t=tp,
+                channels=channels_to_read,
+                s=scene_idx,
+                max_workers=nd2_reader_threads,
+                crop=read_crop,
+            )
+    else:
+        with CZIReader(raw_path_str) as reader:
+            z_stacks = reader.read_zstack_multichannel(
+                t=tp,
+                channels=channels_to_read,
+                s=scene_idx,
+                max_workers=nd2_reader_threads,
+                crop=read_crop,
+            )
+
+    log_array_operation(
+        f"Multi-channel read S{scene_idx}_C{channels_to_read}_T{tp + 1:04d}",
+        next(iter(z_stacks.values())).shape,
+        str(next(iter(z_stacks.values())).dtype),
+        time.time() - t_start,
+        debug_mode,
+    )
+
+    # Apply corrections and write each channel
+    for ch in channels_to_read:
+        z_stack = z_stacks[ch]
+
+        # Apply crop if not already done during read
+        if crop_enabled and crop_params:
+            expected_z = crop_params.get("z_end", z_stack.shape[0]) - crop_params.get("z_start", 0)
+            expected_y = crop_params.get("y_end", z_stack.shape[1]) - crop_params.get("y_start", 0)
+            expected_x = crop_params.get("x_end", z_stack.shape[2]) - crop_params.get("x_start", 0)
+            already_cropped = (
+                z_stack.shape[0] == expected_z and z_stack.shape[1] == expected_y and z_stack.shape[2] == expected_x
+            )
+            if not already_cropped:
+                z_start = crop_params.get("z_start", 0)
+                z_end = crop_params.get("z_end", z_stack.shape[0])
+                z_stack = z_stack[
+                    z_start:z_end,
+                    crop_params["y_start"] : crop_params["y_end"],
+                    crop_params["x_start"] : crop_params["x_end"],
+                ].copy()
+
+        # Apply corrections
+        if apply_offset is not None:
+            z_stack_32 = z_stack.astype(np.int32)
+            del z_stack
+            z_stack_32 -= apply_offset
+            np.clip(z_stack_32, 0, 65535, out=z_stack_32)
+            z_stack = z_stack_32.astype(np.uint16)
+            del z_stack_32
+        elif br_image is not None:
+            z_stack_32 = z_stack.astype(np.int32)
+            del z_stack
+            z_stack_32 -= br_image
+            np.clip(z_stack_32, 0, 65535, out=z_stack_32)
+            z_stack = z_stack_32.astype(np.uint16)
+            del z_stack_32
+        else:
+            z_stack = z_stack.astype(np.uint16, copy=True)
+
+        output_file = output_files[ch]
+        if write_queue is not None:
+            write_queue.put((output_file, z_stack))
+        else:
+            _write_tiff(output_file, z_stack, debug_mode)
+            del z_stack
+
+        results.append((output_file.name, False))
+
+    return results
+
+
+def extract_scenes_to_tiff(
+    raw_path: str,
+    output_dir: Path,
+    params: dict[str, Any],
+    scenes: str | None = None,
+    apply_offset: int | None = None,
+    br_image: np.ndarray | None = None,
+) -> None:
+    """Extract scenes from raw files to single-channel TIFF Z-stacks.
+
+    Parameters
+    ----------
+    raw_path : str
+        Path to ND2/CZI/TIF/OME-ZARR file (local path or URL)
+    output_dir : Path
+        Base output directory (e.g., project/Raw/, project/FixedOffsetCorrected/)
+    params : Dict[str, Any]
+        Processing parameters (crop, channels, timepoints, etc.)
+    scenes : Optional[str]
+        Scene selection string ("all", "0", "0,2,4", etc.)
+    apply_offset : Optional[int]
+        If provided, subtract this constant value from all pixels
+    br_image : Optional[np.ndarray]
+        If provided, subtract this black reference image
+    """
+    # Check if it's a URL - if so, keep as string; otherwise convert to Path
+    is_url = is_url_path(raw_path)
+
+    if is_url:
+        # Keep URLs as strings for BioImage
+        raw_path_str = str(raw_path)
+        # Extract filename from URL for folder naming (cross-platform)
+        raw_path_stem = get_path_stem(raw_path_str).replace(".ome", "")
+    else:
+        # Local file - convert to Path
+        raw_path = Path(raw_path)
+        raw_path_str = str(raw_path)
+        raw_path_stem = raw_path.stem
+
+    output_dir = Path(output_dir)
+    if not output_dir.is_absolute():
+        raise ValueError(
+            f"extract_scenes_to_tiff received relative output_dir={output_dir!r}. "
+            f"Callers must pass an absolute path (resolve against project_root before dispatch)."
+        )
+    # Default to True - skip existing outputs by default.
+    # Skip check runs BEFORE any worker-config logging or metadata loading so re-runs
+    # with existing outputs don't spam logs or do wasted work.
+    skip_if_exists = str(params.get("raw_skip_if_exists", "True")).lower() in ("true", "1", "yes")
+    debug_mode = str(params.get("debug_mode", "False")).lower() in ("true", "1", "yes")
+
+    # EARLY EXIT: Check if output already exists before expensive metadata loading.
+    # This avoids loading BioIO, crop calculation, etc. when outputs are already done.
+    # Logs per-scene skip decisions at INFO level (with absolute paths) so users can
+    # diagnose why skip-if-exists fails without enabling debug logging.
+    if skip_if_exists:
+        scenes_to_check = scenes or "all"
+        abs_output = output_dir
+        # Parse channel/timepoint expectations so we can detect partial outputs instead of
+        # skipping when only some expected channel TIFFs are present.
+        expected_channels: set[int] | None = None
+        ch_str = str(params.get("channels_to_process", "all")).strip().strip("[]")
+        if ch_str and ch_str.lower() != "all":
+            try:
+                expected_channels = {int(c.strip()) for c in ch_str.split(",") if c.strip()}
+            except ValueError:
+                expected_channels = None
+
+        expected_tp_count = 1
+        tp_range = params.get("tp_range") or params.get("timepoint_range")
+        if tp_range:
+            try:
+                s, _, e = str(tp_range).partition("-")
+                start = int(s)
+                end = int(e) if e else start
+                expected_tp_count = max(1, end - start + 1)
+            except (ValueError, TypeError):
+                expected_tp_count = 1
+
+        def _scene_complete(sd: Path) -> tuple[bool, str]:
+            if not sd.exists():
+                return False, f"scene dir does not exist: {sd}"
+            tif_count = sum(1 for _ in sd.glob("*.tif"))
+            if tif_count == 0:
+                return False, f"scene dir has no *.tif files: {sd}"
+            if expected_channels is None:
+                return True, f"scene dir has {tif_count} *.tif file(s)"
+            missing: list[str] = []
+            for ch in sorted(expected_channels):
+                for tp in range(1, expected_tp_count + 1):
+                    if not any(sd.glob(f"*_S*_C{ch}_T{tp:04d}.tif")):
+                        missing.append(f"C{ch}_T{tp:04d}")
+                        if len(missing) >= 3:
+                            break
+                if len(missing) >= 3:
+                    break
+            if missing:
+                return False, f"missing expected channel TIFFs ({', '.join(missing)}): {sd}"
+            return True, f"all expected channels present ({len(expected_channels)} ch x {expected_tp_count} tp)"
+
+        if scenes_to_check.lower() == "all":
+            # For scenes='all', we can only safely skip when expected_channels is known.
+            # Without it, we can't distinguish a single completed scene from a partial
+            # multi-scene extraction (we'd glob existing dirs but can't know the total).
+            if expected_channels is None:
+                logger.info(
+                    f"[save_raw] Skip-if-exists bypassed for {raw_path_stem}: "
+                    f"scenes='all' with no explicit channel list — falling through to metadata check"
+                )
+            else:
+                glob_pattern = f"{raw_path_stem}_S*"
+                existing_scene_dirs = [d for d in output_dir.glob(glob_pattern) if d.is_dir()]
+                if not existing_scene_dirs:
+                    logger.info(
+                        f"[save_raw] Skip-if-exists NOT triggered for {raw_path_stem}: "
+                        f"no scene folders matching '{glob_pattern}' under {abs_output}"
+                    )
+                else:
+                    first_incomplete = None
+                    for sd in existing_scene_dirs:
+                        complete, reason = _scene_complete(sd)
+                        if not complete:
+                            first_incomplete = reason
+                            break
+                    if first_incomplete is None:
+                        logger.info(
+                            f"[save_raw] Skip-if-exists triggered for {raw_path_stem}: "
+                            f"{len(existing_scene_dirs)} scene folder(s) complete under {abs_output}"
+                        )
+                        return
+                    logger.info(
+                        f"[save_raw] Skip-if-exists NOT triggered for {raw_path_stem}: "
+                        f"{first_incomplete} (checked under {abs_output})"
+                    )
+        else:
+            try:
+                scene_indices_check = [int(s.strip()) for s in str(scenes_to_check).split(",") if s.strip()]
+            except (ValueError, AttributeError):
+                scene_indices_check = []
+                logger.info(
+                    f"[save_raw] Skip check aborted for {raw_path_stem}: cannot parse scenes={scenes_to_check!r}"
+                )
+            if scene_indices_check:
+                all_complete = True
+                for s_idx in scene_indices_check:
+                    scene_dir = output_dir / f"{raw_path_stem}_S{s_idx}"
+                    complete, reason = _scene_complete(scene_dir)
+                    if not complete:
+                        logger.info(
+                            f"[save_raw] Skip-if-exists NOT triggered for {raw_path_stem} S{s_idx}: {reason} "
+                            f"(checked under {abs_output})"
+                        )
+                        all_complete = False
+                        break
+                if all_complete:
+                    logger.info(
+                        f"[save_raw] Skip-if-exists triggered for {raw_path_stem} scene(s) "
+                        f"{scenes_to_check}: outputs already exist under {abs_output}"
+                    )
+                    return
+
+    # Skip did not fire — proceed with worker setup, format detection, and metadata loading.
+    output_dir.mkdir(parents=True, exist_ok=True)
+    file_ext = get_file_extension(raw_path_str)
+    is_nd2 = file_ext == "nd2"
+    is_czi = file_ext == "czi"
+    use_nd2_reader_local = str(params.get("use_nd2_reader_local", "True")).lower() in ("true", "1", "yes")
+    io_workers = int(params.get("io_workers", 4))
+
+    # io_workers controls OUTER parallelism (concurrent Z-stack reads) — this is what
+    # matters for network throughput over VAST/SMB/NFS. The user sets this directly.
+    # Inner thread count (threads per Z-stack read) is auto-derived to avoid
+    # oversubscription while keeping total threads reasonable.
+    extraction_read_workers = int(params.get("extraction_read_workers", 0))
+    if extraction_read_workers <= 0:
+        extraction_read_workers = io_workers
+
+    # Auto-derive inner threads per Z-stack read.
+    # Target ~96 total threads; cap inner at 8 to avoid per-file seek contention.
+    nd2_reader_threads = min(8, max(1, 96 // max(extraction_read_workers, 1)))
+
+    # Dedicated TIFF write threads (decoupled from reads for sustained throughput).
+    # 0 = sync writes in read threads (legacy behavior).
+    # For NVMe (14 GB/s): 4-6 writers. For SATA SSD: 2-3 writers.
+    extraction_write_workers = int(params.get("extraction_write_workers", 3))
+
+    # Max Z-stacks buffered between read and write. Controls memory usage.
+    # Each Z-stack ≈ 1.1 GB for 153×1952×1952 uint16. Buffer of 12 ≈ 13 GB.
+    extraction_write_buffer = int(params.get("extraction_write_buffer", 12))
+
+    # Both ND2 and CZI use the parallel reader pipeline with outer/inner thread split
+    use_parallel_reader = (is_nd2 and use_nd2_reader_local) or is_czi
+    if use_parallel_reader:
+        max_workers = extraction_read_workers
+        total_threads = max_workers * nd2_reader_threads
+        fmt = "ND2" if is_nd2 else "CZI"
+        logger.info(
+            f"{fmt} extraction pipeline: {max_workers} read workers x {nd2_reader_threads} threads/read = "
+            f"{total_threads} total read threads, {extraction_write_workers} write workers, "
+            f"buffer={extraction_write_buffer}"
+        )
+    else:
+        max_workers = io_workers
+
+    # Log tuning guide for different hardware configs
+    logger.info(
+        "Extraction tuning guide (set in processing_parameters.csv):\n"
+        "  100G NIC + NVMe + 256GB RAM: io_workers=12-16\n"
+        "  100G NIC + SATA SSD + 128GB: io_workers=8-12\n"
+        "  10G NIC + NVMe + 64GB RAM:   io_workers=6-8\n"
+        "  10G NIC + SATA + 64GB RAM:   io_workers=4-6\n"
+        "  1G NIC + any SSD + 32GB RAM:  io_workers=2-4\n"
+        "  Note: io_workers = concurrent Z-stack reads. Inner threads auto-derived."
+    )
+
+    logger.info(f"Extracting scenes from: {raw_path_str}")
+    logger.info(f"Output directory: {output_dir}")
+
+    # Check if this is a remote ND2 file
+    is_remote_nd2 = is_url_path(raw_path_str) and is_nd2
+
+    # Create a simple dims-like object for compatibility with crop code
+    class SimpleDims:
+        def __init__(self, c, t, z, y, x):
+            self.C = c
+            self.T = t
+            self.Z = z
+            self.Y = y
+            self.X = x
+
+    # Check metadata cache first to avoid expensive reload
+    cached_meta = get_cached_metadata(raw_path_str)
+    if cached_meta:
+        logger.info(f"[CACHE HIT] Using cached metadata for {Path(raw_path_str).name}")
+        dims = cached_meta["dims"]
+        num_scenes = cached_meta["num_scenes"]
+        num_channels = cached_meta["num_channels"]
+        num_timepoints = cached_meta["num_timepoints"]
+        num_z = cached_meta["num_z"]
+        img = None  # Don't need img when using cache
+    else:
+        # Load image metadata using the optimal reader for each format:
+        # - Remote ND2: RemoteND2Reader (streams metadata via HTTP byte-range)
+        # - CZI: CZIReader (fast pylibczirw metadata, no BioImage overhead)
+        # - Other: BioImage (generic fallback)
+        if is_remote_nd2:
+            with PerformanceTimer("Loading remote ND2 metadata via byte-range", debug_mode):
+                logger.info("Using RemoteND2Reader for S3/HTTP streaming (no file download)")
+                nd2_reader = RemoteND2Reader(raw_path_str)
+                num_scenes = nd2_reader.num_scenes
+                num_channels = nd2_reader.num_channels
+                num_timepoints = nd2_reader.num_timepoints
+                num_z = nd2_reader.num_z
+                dims = SimpleDims(num_channels, num_timepoints, num_z, nd2_reader.height, nd2_reader.width)
+                nd2_reader.close()
+                img = None
+        elif is_czi:
+            with PerformanceTimer("Loading CZI metadata via pylibczirw", debug_mode):
+                logger.info("Using CZIReader for fast CZI metadata (no BioImage)")
+                czi_reader = CZIReader(raw_path_str)
+                num_scenes = czi_reader.num_scenes
+                num_channels = czi_reader.num_channels
+                num_timepoints = czi_reader.num_timepoints
+                num_z = czi_reader.num_z
+                dims = SimpleDims(num_channels, num_timepoints, num_z, czi_reader.height, czi_reader.width)
+                czi_reader.close()
+                img = None
+        else:
+            with PerformanceTimer("Loading BioImage metadata", debug_mode):
+                remote_kwargs = get_bioimage_kwargs(raw_path_str)
+                img = BioImage(raw_path_str, **remote_kwargs)
+
+            # Get dimensions
+            with PerformanceTimer("Reading image dimensions", debug_mode):
+                dims = img.dims
+                num_scenes = len(img.scenes) if hasattr(img, "scenes") else 1
+                num_channels = dims.C if hasattr(dims, "C") else 1
+                num_timepoints = dims.T if hasattr(dims, "T") else 1
+                num_z = dims.Z if hasattr(dims, "Z") else 1
+
+        # Cache the metadata for future calls
+        cache_metadata(
+            raw_path_str,
+            {
+                "dims": dims,
+                "num_scenes": num_scenes,
+                "num_channels": num_channels,
+                "num_timepoints": num_timepoints,
+                "num_z": num_z,
+            },
+        )
+        logger.info(f"[CACHE MISS] Cached metadata for {Path(raw_path_str).name}")
+
+    logger.info(
+        f"File info: {num_scenes} scene(s), {num_channels} channel(s), {num_timepoints} timepoint(s), {num_z} Z-slices"
+    )
+
+    # Parse scene selection
+    scene_indices = parse_scene_selection(scenes or "all", num_scenes)
+    logger.info(f"Extracting scenes: {scene_indices}")
+
+    # Get crop parameters - supports per-scene coordinates from file_list CSV
+    crop_enabled = str(params.get("crop_enabled", "False")).lower() in ("true", "1", "yes")
+    crop_params = {}  # Default (same for all scenes)
+    crop_params_by_scene = {}  # Per-scene coordinates (takes precedence)
+
+    if crop_enabled:
+        # First, check for file_list CSV with per-scene crop coordinates
+        file_list_csv = params.get("file_list_csv", "")
+        if file_list_csv and Path(file_list_csv).exists():
+            try:
+                file_list_df = pd.read_csv(file_list_csv)
+                # Filter to rows matching this file
+                file_rows = file_list_df[file_list_df["path"] == raw_path_str]
+
+                if len(file_rows) > 0 and "crop_z_min" in file_rows.columns:
+                    for _, row in file_rows.iterrows():
+                        _scene_val = row.get("scene_index", row.get("scene", 0))
+                        scene_idx = int(_scene_val) if pd.notna(_scene_val) else 0
+                        # Check if crop coords are valid for this scene
+                        z_min = row.get("crop_z_min")
+                        z_max = row.get("crop_z_max")
+                        y_min = row.get("crop_y_min")
+                        y_max = row.get("crop_y_max")
+                        x_min = row.get("crop_x_min")
+                        x_max = row.get("crop_x_max")
+
+                        # Check if coordinates are valid (not NaN or empty)
+                        coords_valid = all(
+                            v is not None and not (isinstance(v, float) and pd.isna(v))
+                            for v in [x_min, x_max, y_min, y_max]
+                        )
+
+                        if coords_valid:
+                            crop_params_by_scene[scene_idx] = {
+                                "x_start": int(x_min),
+                                "x_end": int(x_max),
+                                "y_start": int(y_min),
+                                "y_end": int(y_max),
+                                "z_start": int(z_min) if z_min is not None and not pd.isna(z_min) else 0,
+                                "z_end": int(z_max) if z_max is not None and not pd.isna(z_max) else dims.Z,
+                            }
+                            logger.info(
+                                f"Scene {scene_idx} crop (from file_list): "
+                                f"Z[{crop_params_by_scene[scene_idx]['z_start']}:{crop_params_by_scene[scene_idx]['z_end']}], "
+                                f"Y[{crop_params_by_scene[scene_idx]['y_start']}:{crop_params_by_scene[scene_idx]['y_end']}], "
+                                f"X[{crop_params_by_scene[scene_idx]['x_start']}:{crop_params_by_scene[scene_idx]['x_end']}]"
+                            )
+
+                    if crop_params_by_scene:
+                        logger.info(
+                            f"Loaded per-scene crop coordinates for {len(crop_params_by_scene)} scene(s) from file_list CSV"
+                        )
+            except Exception as e:
+                logger.warning(f"Failed to load crop coordinates from file_list CSV: {e}")
+
+        # If no per-scene coords loaded, check for single coords in params (legacy support)
+        if not crop_params_by_scene:
+            crop_x_min = params.get("crop_x_min", params.get("crop_x_start", ""))
+            crop_x_max = params.get("crop_x_max", params.get("crop_x_end", ""))
+            crop_y_min = params.get("crop_y_min", params.get("crop_y_start", ""))
+            crop_y_max = params.get("crop_y_max", params.get("crop_y_end", ""))
+            crop_z_min = params.get("crop_z_min", "")
+            crop_z_max = params.get("crop_z_max", "")
+
+            has_explicit_coords = all(
+                [
+                    crop_x_min not in ("", None),
+                    crop_x_max not in ("", None),
+                    crop_y_min not in ("", None),
+                    crop_y_max not in ("", None),
+                ]
+            )
+
+            if has_explicit_coords:
+                crop_params = {
+                    "x_start": int(crop_x_min),
+                    "x_end": int(crop_x_max),
+                    "y_start": int(crop_y_min),
+                    "y_end": int(crop_y_max),
+                    "z_start": int(crop_z_min) if crop_z_min not in ("", None) else 0,
+                    "z_end": int(crop_z_max) if crop_z_max not in ("", None) else dims.Z,
+                }
+                logger.info(
+                    f"Crop enabled (pre-calculated): Z[{crop_params['z_start']}:{crop_params['z_end']}], "
+                    f"Y[{crop_params['y_start']}:{crop_params['y_end']}], X[{crop_params['x_start']}:{crop_params['x_end']}]"
+                )
+            else:
+                # Calculate crop coordinates automatically using ROI detection
+                logger.info("Crop enabled but no coordinates provided - calculating automatically...")
+                crop_percentage = int(params.get("crop_percentage", 20))
+                crop_xy_only = str(params.get("crop_xy_only", "True")).lower() in ("true", "1", "yes")
+                crop_roi_channel = int(params.get("crop_roi_channel", 0))
+                crop_timepoint = int(params.get("crop_timepoint", 0))
+                n_real_channels = int(params.get("channel_count", dims.C or 1))
+
+                # If crop_roi_channel is a virtual label-free channel (beyond real channels),
+                # fall back to the brightfield channel (channel 0) for crop calculation
+                if crop_roi_channel >= n_real_channels:
+                    bf_ch = int(params.get("bf_channel_index", 0))
+                    logger.info(
+                        f"crop_roi_channel={crop_roi_channel} is a virtual channel "
+                        f"(file has {n_real_channels} channels). Using brightfield C={bf_ch} for crop."
+                    )
+                    crop_roi_channel = bf_ch
+
+                try:
+                    from .crop import calculate_test_crop_coords
+
+                    ref_scene = scene_indices[0] if scene_indices else 0
+                    logger.info(
+                        f"Loading reference volume for crop calculation (scene={ref_scene}, ch={crop_roi_channel}, tp={crop_timepoint})..."
+                    )
+
+                    if is_remote_nd2 or (is_nd2 and use_nd2_reader_local):
+                        with RemoteND2Reader(raw_path_str) as reader:
+                            ref_volume = reader.read_zstack(t=crop_timepoint, c=crop_roi_channel, s=ref_scene)
+                    elif is_czi:
+                        with CZIReader(raw_path_str) as reader:
+                            ref_volume = reader.read_zstack(
+                                t=crop_timepoint, c=crop_roi_channel, s=ref_scene, max_workers=nd2_reader_threads
+                            )
+                    else:
+                        if img is not None and num_scenes > 1:
+                            img.set_scene(ref_scene)
+                        if img is not None:
+                            ref_volume = img.get_image_dask_data("ZYX", C=crop_roi_channel, T=crop_timepoint).compute()
+                        else:
+                            remote_kwargs = get_bioimage_kwargs(raw_path_str)
+                            with BioImage(raw_path_str, **remote_kwargs) as fallback_img:
+                                if num_scenes > 1:
+                                    fallback_img.set_scene(ref_scene)
+                                ref_volume = fallback_img.get_image_dask_data(
+                                    "ZYX", C=crop_roi_channel, T=crop_timepoint
+                                ).compute()
+
+                    crop_coords, orig_dims, cropped_dims = calculate_test_crop_coords(
+                        ref_volume, crop_percentage=crop_percentage, crop_xy_only=crop_xy_only, params=params
+                    )
+
+                    z_min, z_max, y_min, y_max, x_min, x_max = crop_coords
+                    crop_params = {
+                        "x_start": x_min,
+                        "x_end": x_max,
+                        "y_start": y_min,
+                        "y_end": y_max,
+                        "z_start": z_min,
+                        "z_end": z_max,
+                    }
+
+                    logger.info(
+                        f"Crop calculated ({crop_percentage}% of ROI): Z[{z_min}:{z_max}], Y[{y_min}:{y_max}], X[{x_min}:{x_max}]"
+                    )
+                    logger.info(f"Volume reduction: {orig_dims} -> {cropped_dims}")
+
+                except Exception as e:
+                    logger.error(f"Failed to calculate crop coordinates: {e}")
+                    logger.warning("Falling back to full volume (no cropping)")
+                    crop_enabled = False
+                    crop_params = {}
+
+    logger.info(
+        f"Multithreaded extraction: {max_workers} workers, skip_if_exists={skip_if_exists}, debug_mode={debug_mode}"
+    )
+
+    # Parse timepoint range parameter (CRITICAL FIX)
+    from .denoise import parse_timepoint_range
+
+    tp_range_str = params.get("tp_range", "")
+    tp_range = parse_timepoint_range(tp_range_str)
+
+    if tp_range:
+        # Filter to specified timepoint range (1-based input, convert to 0-based indices)
+        timepoints = list(range(tp_range[0] - 1, tp_range[1]))
+        logger.info(
+            f"[OK] Timepoint filtering: tp_range='{tp_range_str}' -> Processing 0-based indices {timepoints} ({len(timepoints)} timepoint(s))"
+        )
+        if debug_mode:
+            logger.info(f"[DEBUG] tp_range parsed: {tp_range} (1-based inclusive from user)")
+            logger.info(f"[DEBUG] timepoints list (0-based for BioImage): {timepoints}")
+            logger.info(f"[DEBUG] Output filenames will use T{timepoints[0] + 1:04d} to T{timepoints[-1] + 1:04d}")
+    else:
+        # No timepoint range specified - process ALL timepoints
+        timepoints = list(range(num_timepoints))
+        logger.info(f"[!] No tp_range specified -> Processing ALL {num_timepoints} timepoint(s): {timepoints}")
+
+    # Parse channel selection parameter (CRITICAL FIX)
+    channels_str = params.get("channels_to_process", "all").strip().strip("[]")
+
+    if channels_str.lower() == "all":
+        # Process all channels
+        channels = list(range(num_channels))
+        logger.info(
+            f"[OK] Channel filtering: channels_to_process='all' -> Processing all channels {channels} ({num_channels} channel(s))"
+        )
+    elif channels_str:
+        # Parse comma-separated channel indices
+        try:
+            channels = [int(c.strip()) for c in channels_str.split(",") if c.strip()]
+            # Validate channel indices
+            channels = [c for c in channels if 0 <= c < num_channels]
+            logger.info(
+                f"[OK] Channel filtering: channels_to_process='{channels_str}' -> Processing channels {channels} ({len(channels)} channel(s))"
+            )
+            if debug_mode:
+                logger.info(f"[DEBUG] channels parsed from '{channels_str}': {channels}")
+        except ValueError as e:
+            logger.warning(f"[!] Invalid channels_to_process='{channels_str}', defaulting to all channels: {e}")
+            channels = list(range(num_channels))
+    else:
+        # Empty or missing - process all channels
+        channels = list(range(num_channels))
+        logger.info(f"[!] No channels_to_process specified -> Processing ALL {num_channels} channel(s): {channels}")
+
+    if debug_mode:
+        logger.info(f"[DEBUG] File has {num_timepoints} total timepoints, filtering to: {timepoints}")
+        logger.info(f"[DEBUG] File has {num_channels} total channels, filtering to: {channels}")
+
+    # Clean up stale channel files from previous runs with different channel selection.
+    # Without this, re-running with channels=[0,1,3] leaves C2 files from an old
+    # all-channels run, causing downstream steps to process the wrong channels.
+    channel_set = set(channels)
+    if channel_set != set(range(num_channels)):
+        import re as _re
+
+        for scene_idx in scene_indices:
+            scene_folder = output_dir / f"{raw_path_stem}_S{scene_idx}"
+            if not scene_folder.exists():
+                continue
+            for tif in scene_folder.glob("*.tif"):
+                m = _re.search(r"_C(\d+)_", tif.name)
+                if m and int(m.group(1)) not in channel_set:
+                    logger.info(f"[CLEANUP] Removing stale channel file: {tif.name}")
+                    tif.unlink()
+
+    # Build list of all (scene, channel, timepoint) tasks using FILTERED lists
+    # Pre-filter to skip existing outputs BEFORE downloading (much more efficient)
+    all_tasks = []
+    tasks = []
+    skipped_existing = 0
+
+    for scene_idx in scene_indices:
+        for ch in channels:
+            for tp in timepoints:
+                all_tasks.append((scene_idx, ch, tp))
+
+                # Check if output already exists (pre-filter)
+                if skip_if_exists:
+                    scene_folder = output_dir / f"{raw_path_stem}_S{scene_idx}"
+                    output_file = scene_folder / f"{raw_path_stem}_S{scene_idx}_C{ch}_T{tp + 1:04d}.tif"
+                    if output_file.exists():
+                        skipped_existing += 1
+                        continue  # Skip this task - output already exists
+
+                tasks.append((scene_idx, ch, tp))
+
+    total_possible = len(all_tasks)
+    total_tasks = len(tasks)
+
+    if skipped_existing > 0:
+        logger.info(f"[SKIP] Pre-filtered {skipped_existing}/{total_possible} tasks (outputs already exist)")
+    elif skip_if_exists and total_possible > 0:
+        # Log why no files were skipped (helps debug skip_if_exists issues)
+        sample_scene = scene_indices[0]
+        sample_ch = channels[0]
+        sample_tp = timepoints[0]
+        sample_folder = output_dir / f"{raw_path_stem}_S{sample_scene}"
+        sample_file = sample_folder / f"{raw_path_stem}_S{sample_scene}_C{sample_ch}_T{sample_tp + 1:04d}.tif"
+        logger.debug(
+            f"[SKIP_CHECK] Pre-filter found 0 existing files out of {total_possible}. "
+            f"Sample check: {sample_file} (folder_exists={sample_folder.exists()}, file_exists={sample_file.exists()})"
+        )
+
+    logger.info(
+        f"[OK] Total tasks to process: {total_tasks} (scenes={len(scene_indices)}, channels={len(channels)}, timepoints={len(timepoints)})"
+    )
+
+    if debug_mode:
+        logger.info(
+            f"[DEBUG] Task breakdown: {len(scene_indices)} scenes x {len(channels)} channels x {len(timepoints)} timepoints = {total_tasks} tasks"
+        )
+        logger.info(f"[DEBUG] First few tasks: {tasks[: min(5, len(tasks))]}")
+
+    # Early return if all tasks were skipped (all outputs exist)
+    if total_tasks == 0:
+        logger.info(f"[COMPLETE] All {total_possible} outputs already exist - nothing to do")
+        return
+
+    # Determine if multi-channel batching should be used.
+    # For ND2: interleaved frames contain ALL channels; batching reads each frame ONCE.
+    # For CZI: channels are separate but we parallelize all (channel, z) reads together.
+    # Both benefit from reduced reader open/close overhead per timepoint.
+    use_multichannel_batch = ((is_nd2 and use_nd2_reader_local) or is_czi) and len(channels) > 1
+
+    # Group tasks by (scene, timepoint) for multi-channel batching
+    if use_multichannel_batch:
+        # Build grouped tasks: {(scene, tp): [ch0, ch1, ...]}
+        from collections import defaultdict
+
+        grouped_tasks: dict[tuple[int, int], list[int]] = defaultdict(list)
+        for scene_idx, ch, tp in tasks:
+            grouped_tasks[(scene_idx, tp)].append(ch)
+
+        # Convert to list of (scene, [channels], tp) for submission
+        multi_tasks = [(s, sorted(chs), tp) for (s, tp), chs in grouped_tasks.items()]
+        logger.info(
+            f"[PERF] Multi-channel batching enabled: {len(tasks)} individual tasks -> "
+            f"{len(multi_tasks)} batched tasks ({len(channels)} channels/batch, "
+            f"{len(channels)}x I/O savings for interleaved ND2)"
+        )
+    else:
+        multi_tasks = None
+        if is_nd2 and use_nd2_reader_local and len(channels) == 1:
+            logger.info("[PERF] Single channel - multi-channel batching not applicable")
+
+    # Process tasks in parallel using producer-consumer pattern:
+    # - Read pool: reads Z-stacks from ND2 (network I/O bound)
+    # - Write pool: writes TIFFs to SSD (disk I/O bound)
+    # - Write queue: bounded buffer between read and write (backpressure)
+    # This keeps both network and disk busy simultaneously.
+    completed_count = 0
+    skipped_count = 0
+    max_retries = 3
+
+    # Set up async write pipeline (0 = sync writes in read threads)
+    use_async_writes = extraction_write_workers > 0
+    write_queue: queue.Queue | None = None
+    write_executor: ThreadPoolExecutor | None = None
+    writer_futures: list[Future] = []
+
+    if use_async_writes:
+        write_queue = queue.Queue(maxsize=extraction_write_buffer)
+        write_executor = ThreadPoolExecutor(
+            max_workers=extraction_write_workers,
+            thread_name_prefix="tiff_writer",
+        )
+        for _ in range(extraction_write_workers):
+            writer_futures.append(write_executor.submit(_tiff_write_consumer, write_queue, debug_mode))
+        logger.info(
+            f"Async write pipeline started: {extraction_write_workers} writers, "
+            f"buffer={extraction_write_buffer} ({extraction_write_buffer * 1.1:.0f} GB est.)"
+        )
+
+    try:
+        if use_multichannel_batch and multi_tasks is not None:
+            # Multi-channel batched extraction path
+            failed_multi_tasks: list[tuple[int, list[int], int]] = []
+
+            for retry_attempt in range(max_retries + 1):
+                if retry_attempt > 0:
+                    if not failed_multi_tasks:
+                        break
+                    logger.warning(
+                        f"Retry attempt {retry_attempt}/{max_retries} for "
+                        f"{len(failed_multi_tasks)} failed multi-channel task(s)"
+                    )
+                    tasks_to_process_multi = failed_multi_tasks
+                    failed_multi_tasks = []
+                    time.sleep(2**retry_attempt)
+                else:
+                    tasks_to_process_multi = multi_tasks
+
+                with ThreadPoolExecutor(max_workers=max_workers) as executor:
+                    future_to_multi_task = {
+                        executor.submit(
+                            _extract_multi_channel_timepoint,
+                            raw_path_str=raw_path_str,
+                            raw_path_stem=raw_path_stem,
+                            output_dir=output_dir,
+                            scene_idx=scene_idx,
+                            channels=batch_channels,
+                            tp=tp,
+                            num_scenes=num_scenes,
+                            crop_enabled=crop_enabled,
+                            crop_params=crop_params_by_scene.get(scene_idx, crop_params),
+                            apply_offset=apply_offset,
+                            br_image=br_image,
+                            skip_if_exists=skip_if_exists,
+                            debug_mode=debug_mode,
+                            use_nd2_reader_local=use_nd2_reader_local,
+                            nd2_reader_threads=nd2_reader_threads,
+                            write_queue=write_queue,
+                        ): (scene_idx, batch_channels, tp)
+                        for scene_idx, batch_channels, tp in tasks_to_process_multi
+                    }
+
+                    for future in as_completed(future_to_multi_task):
+                        scene_idx, batch_channels, tp = future_to_multi_task[future]
+                        try:
+                            results_list = future.result()
+                            for _filename, was_skipped in results_list:
+                                if was_skipped:
+                                    skipped_count += 1
+                                else:
+                                    completed_count += 1
+
+                            total_processed = completed_count + skipped_count
+                            if total_processed % 10 == 0 or total_processed == total_tasks:
+                                logger.info(
+                                    f"Progress: {total_processed}/{total_tasks} "
+                                    f"({completed_count} written, {skipped_count} skipped)"
+                                )
+                                gc.collect()
+
+                        except Exception as exc:
+                            logger.error(
+                                f"Multi-channel task failed for scene={scene_idx}, "
+                                f"channels={batch_channels}, tp={tp}: {exc}"
+                            )
+                            if retry_attempt < max_retries:
+                                failed_multi_tasks.append((scene_idx, batch_channels, tp))
+                            else:
+                                logger.error(
+                                    f"PERMANENT FAILURE after {max_retries} retries: "
+                                    f"scene={scene_idx}, channels={batch_channels}, tp={tp}"
+                                )
+        else:
+            # Single-channel extraction path (original behavior)
+            failed_tasks: list[tuple[int, int, int]] = []
+
+            for retry_attempt in range(max_retries + 1):
+                if retry_attempt > 0:
+                    if not failed_tasks:
+                        break
+                    logger.warning(
+                        f"Retry attempt {retry_attempt}/{max_retries} for {len(failed_tasks)} failed task(s)"
+                    )
+                    tasks_to_process = failed_tasks
+                    failed_tasks = []
+                    time.sleep(2**retry_attempt)
+                else:
+                    tasks_to_process = tasks
+
+                with ThreadPoolExecutor(max_workers=max_workers) as executor:
+                    future_to_task = {
+                        executor.submit(
+                            _extract_single_channel_timepoint,
+                            raw_path_str=raw_path_str,
+                            raw_path_stem=raw_path_stem,
+                            output_dir=output_dir,
+                            scene_idx=scene_idx,
+                            ch=ch,
+                            tp=tp,
+                            num_scenes=num_scenes,
+                            crop_enabled=crop_enabled,
+                            crop_params=crop_params_by_scene.get(scene_idx, crop_params),
+                            apply_offset=apply_offset,
+                            br_image=br_image,
+                            skip_if_exists=skip_if_exists,
+                            debug_mode=debug_mode,
+                            use_nd2_reader_local=use_nd2_reader_local,
+                            nd2_reader_threads=nd2_reader_threads,
+                            write_queue=write_queue,
+                        ): (scene_idx, ch, tp)
+                        for scene_idx, ch, tp in tasks_to_process
+                    }
+
+                    for future in as_completed(future_to_task):
+                        scene_idx, ch, tp = future_to_task[future]
+                        try:
+                            output_filename, was_skipped = future.result()
+                            if was_skipped:
+                                skipped_count += 1
+                            else:
+                                completed_count += 1
+
+                            total_processed = completed_count + skipped_count
+                            if total_processed % 10 == 0 or total_processed == total_tasks:
+                                logger.info(
+                                    f"Progress: {total_processed}/{total_tasks} "
+                                    f"({completed_count} written, {skipped_count} skipped)"
+                                )
+                                gc.collect()
+
+                        except Exception as exc:
+                            logger.error(f"Task failed for scene={scene_idx}, ch={ch}, tp={tp}: {exc}")
+                            if retry_attempt < max_retries:
+                                failed_tasks.append((scene_idx, ch, tp))
+                            else:
+                                logger.error(
+                                    f"PERMANENT FAILURE after {max_retries} retries: "
+                                    f"scene={scene_idx}, ch={ch}, tp={tp}"
+                                )
+    finally:
+        # Shut down write pipeline: send sentinel to each writer, then wait
+        if write_queue is not None and write_executor is not None:
+            logger.info("Waiting for async TIFF writers to finish...")
+            for _ in range(extraction_write_workers):
+                write_queue.put(_WRITE_SENTINEL)
+            write_queue.join()
+            total_written = 0
+            for wf in writer_futures:
+                try:
+                    total_written += wf.result()
+                except Exception as e:
+                    logger.error(f"Write worker error: {e}")
+            write_executor.shutdown(wait=True)
+            logger.info(f"Async write pipeline complete: {total_written} files written")
+
+    # Validate that all expected files were created
+    logger.info("Validating extraction results...")
+    missing_files = []
+    for scene_idx, ch, tp in tasks:
+        scene_folder = output_dir / f"{raw_path_stem}_S{scene_idx}"
+        expected_file = scene_folder / f"{raw_path_stem}_S{scene_idx}_C{ch}_T{tp + 1:04d}.tif"
+        if not expected_file.exists():
+            missing_files.append((scene_idx, ch, tp, expected_file.name))
+
+    # Report results
+    if missing_files:
+        logger.error(f"[X] Extraction incomplete: {len(missing_files)} file(s) missing out of {total_tasks}")
+        logger.error("Missing files:")
+        for scene_idx, ch, tp, filename in missing_files[:10]:  # Show first 10
+            logger.error(f"  - {filename} (scene={scene_idx}, ch={ch}, tp={tp})")
+        if len(missing_files) > 10:
+            logger.error(f"  ... and {len(missing_files) - 10} more")
+        raise RuntimeError(f"Extraction failed: {len(missing_files)} file(s) missing. Check logs for details.")
+    else:
+        logger.info(
+            f"[OK] Extraction complete: {len(scene_indices)} scene(s), {completed_count} files written, {skipped_count} skipped"
+        )
+        logger.info(f"[OK] Validation passed: All {total_tasks} expected files exist")

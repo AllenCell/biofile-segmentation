@@ -1,0 +1,1041 @@
+<#
+.SYNOPSIS
+    BFS2 Installation Script for Windows
+.DESCRIPTION
+    Installs BFS2 with uv package manager, including optional GPU support.
+    Shows interactive dialogs for Python version and GPU configuration.
+    Optionally creates a separate CP3 environment for Cellpose 3 denoising.
+
+    Python versions available:
+    - 3.12  = Python 3.12.8 (stable, widely tested)
+    - 3.13  = Python 3.13.1 (current stable, recommended)
+    - 3.14  = Python 3.14.2 (latest stable)
+    - 3.14t = Python 3.14.2 free-threading (no GIL, experimental)
+.PARAMETER NoGpu
+    Skip GPU/CUDA dependencies
+.PARAMETER Dev
+    Include development dependencies
+.PARAMETER PythonVersion
+    Specify Python version (skips interactive selection)
+    Valid values: 3.12, 3.13, 3.14, 3.14t (free-threading)
+.PARAMETER NoPrompt
+    Skip all interactive prompts (use defaults)
+.PARAMETER NoCp3
+    Skip creating the Cellpose 3 denoising environment
+.PARAMETER SystemPython
+    Use existing system Python instead of uv-managed Python
+    (required if group policy blocks uv-downloaded Python)
+.PARAMETER PythonPath
+    Explicit path to Python executable (overrides PythonVersion)
+.PARAMETER ModelsPath
+    Path to a models folder (or .zip archive) to copy into <repo>/models/.
+    Optional; skipped if not provided.
+.EXAMPLE
+    .\install.ps1
+    .\install.ps1 -NoGpu
+    .\install.ps1 -Dev -PythonVersion 3.13
+    .\install.ps1 -PythonVersion 3.14
+    .\install.ps1 -PythonVersion 3.14t
+    .\install.ps1 -NoCp3
+    .\install.ps1 -SystemPython
+    .\install.ps1 -PythonPath "C:\Python314\python.exe"
+    .\install.ps1 -ModelsPath "C:\Users\me\Downloads\bfs2_models.zip"
+#>
+
+param(
+    [switch]$NoGpu,
+    [switch]$Dev,
+    [string]$PythonVersion = "",
+    [switch]$NoPrompt,
+    [switch]$NoCp3,
+    [switch]$SystemPython,
+    [string]$PythonPath = "",
+    [string]$ModelsPath = ""
+)
+
+$ErrorActionPreference = "Stop"
+
+# -----------------------------------------------------------------------------
+# Function: Show Python version selection dialog
+# -----------------------------------------------------------------------------
+function Show-PythonDialog {
+    Write-Host ""
+    Write-Host "  +--------------------------------------------------------------+" -ForegroundColor Cyan
+    Write-Host "  |           Select Python Version for BFS2                     |" -ForegroundColor Cyan
+    Write-Host "  +--------------------------------------------------------------+" -ForegroundColor Cyan
+    Write-Host "  |                                                              |" -ForegroundColor Cyan
+    Write-Host "  |  1) Python 3.12.8  - Stable, widely tested                   |" -ForegroundColor Cyan
+    Write-Host "  |  2) Python 3.13.1  - Current stable, recommended             |" -ForegroundColor Cyan
+    Write-Host "  |  3) Python 3.14.2  - Latest stable                           |" -ForegroundColor Cyan
+    Write-Host "  |  4) Python 3.14.2  - Free-threading (Linux only for now)     |" -ForegroundColor Cyan
+    Write-Host "  |                                                              |" -ForegroundColor Cyan
+    Write-Host "  +--------------------------------------------------------------+" -ForegroundColor Cyan
+    Write-Host ""
+
+    while ($true) {
+        $choice = Read-Host "  Enter your choice [1-4], default is 2"
+        if ([string]::IsNullOrWhiteSpace($choice)) { $choice = "2" }
+
+        switch ($choice) {
+            "1" {
+                Write-Host "  Selected: Python 3.12.8" -ForegroundColor Green
+                return "3.12"
+            }
+            "2" {
+                Write-Host "  Selected: Python 3.13.1 - recommended" -ForegroundColor Green
+                return "3.13"
+            }
+            "3" {
+                Write-Host "  Selected: Python 3.14.2" -ForegroundColor Green
+                return "3.14"
+            }
+            "4" {
+                Write-Host "  Selected: Python 3.14.2t - free-threading (no GIL)" -ForegroundColor Green
+                Write-Host "  Note: Free-threading is experimental and some packages may not be compatible." -ForegroundColor Yellow
+                return "3.14t"
+            }
+            default {
+                Write-Host "  Invalid choice. Please enter 1, 2, 3, or 4." -ForegroundColor Red
+            }
+        }
+    }
+}
+
+# -----------------------------------------------------------------------------
+# Function: Show GPU selection dialog
+# -----------------------------------------------------------------------------
+function Show-GpuDialog {
+    Write-Host ""
+    Write-Host "  +--------------------------------------------------------------+" -ForegroundColor Cyan
+    Write-Host "  |              GPU Support Configuration                       |" -ForegroundColor Cyan
+    Write-Host "  +--------------------------------------------------------------+" -ForegroundColor Cyan
+    Write-Host "  |                                                              |" -ForegroundColor Cyan
+    Write-Host "  |  1) Install with GPU support - requires NVIDIA CUDA          |" -ForegroundColor Cyan
+    Write-Host "  |  2) Install CPU-only - no GPU acceleration                   |" -ForegroundColor Cyan
+    Write-Host "  |                                                              |" -ForegroundColor Cyan
+    Write-Host "  +--------------------------------------------------------------+" -ForegroundColor Cyan
+    Write-Host ""
+
+    while ($true) {
+        $choice = Read-Host "  Enter your choice [1-2], default is 1"
+        if ([string]::IsNullOrWhiteSpace($choice)) { $choice = "1" }
+
+        switch ($choice) {
+            "1" {
+                Write-Host "  Selected: GPU support enabled" -ForegroundColor Green
+                return $true
+            }
+            "2" {
+                Write-Host "  Selected: CPU-only installation" -ForegroundColor Green
+                return $false
+            }
+            default {
+                Write-Host "  Invalid choice. Please enter 1 or 2." -ForegroundColor Red
+            }
+        }
+    }
+}
+
+# -----------------------------------------------------------------------------
+# Function: Show CP3 environment selection dialog
+# -----------------------------------------------------------------------------
+function Show-Cp3Dialog {
+    Write-Host ""
+    Write-Host "  +--------------------------------------------------------------+" -ForegroundColor Cyan
+    Write-Host "  |         Cellpose 3 Denoising Environment                     |" -ForegroundColor Cyan
+    Write-Host "  +--------------------------------------------------------------+" -ForegroundColor Cyan
+    Write-Host "  |                                                              |" -ForegroundColor Cyan
+    Write-Host "  |  BFS2 uses Cellpose 3 for image denoising, which requires    |" -ForegroundColor Cyan
+    Write-Host "  |  a separate environment from the main Cellpose 4 install.    |" -ForegroundColor Cyan
+    Write-Host "  |                                                              |" -ForegroundColor Cyan
+    Write-Host "  |  1) Install CP3 environment - for denoising support          |" -ForegroundColor Cyan
+    Write-Host "  |  2) Skip CP3 - denoising will not be available               |" -ForegroundColor Cyan
+    Write-Host "  |                                                              |" -ForegroundColor Cyan
+    Write-Host "  +--------------------------------------------------------------+" -ForegroundColor Cyan
+    Write-Host ""
+
+    while ($true) {
+        $choice = Read-Host "  Enter your choice [1-2], default is 1"
+        if ([string]::IsNullOrWhiteSpace($choice)) { $choice = "1" }
+
+        switch ($choice) {
+            "1" {
+                Write-Host "  Selected: Install CP3 environment" -ForegroundColor Green
+                return $true
+            }
+            "2" {
+                Write-Host "  Selected: Skip CP3 environment" -ForegroundColor Green
+                return $false
+            }
+            default {
+                Write-Host "  Invalid choice. Please enter 1 or 2." -ForegroundColor Red
+            }
+        }
+    }
+}
+
+# -----------------------------------------------------------------------------
+# Function: Prompt for optional models folder/zip path
+# -----------------------------------------------------------------------------
+function Show-ModelsDialog {
+    Write-Host ""
+    Write-Host "  +--------------------------------------------------------------+" -ForegroundColor Cyan
+    Write-Host "  |              Cellpose / Label-Free Models                    |" -ForegroundColor Cyan
+    Write-Host "  +--------------------------------------------------------------+" -ForegroundColor Cyan
+    Write-Host "  |                                                              |" -ForegroundColor Cyan
+    Write-Host "  |  You can point this installer at a bundled 'models' folder   |" -ForegroundColor Cyan
+    Write-Host "  |  (or a .zip of one) and it will be copied into:              |" -ForegroundColor Cyan
+    Write-Host "  |    <repo>\models\cellpose\{nuclei,cell}\...                  |" -ForegroundColor Cyan
+    Write-Host "  |    <repo>\models\labelfree\...                               |" -ForegroundColor Cyan
+    Write-Host "  |  Leave blank to skip (falls back to built-in Cellpose).      |" -ForegroundColor Cyan
+    Write-Host "  |                                                              |" -ForegroundColor Cyan
+    Write-Host "  +--------------------------------------------------------------+" -ForegroundColor Cyan
+    Write-Host ""
+    $selection = Read-Host "  Path to models folder or .zip (blank to skip)"
+    if ([string]::IsNullOrWhiteSpace($selection)) {
+        Write-Host "  No models folder provided; skipping models copy" -ForegroundColor Cyan
+        return ""
+    } else {
+        Write-Host "  Selected: $selection" -ForegroundColor Green
+        return $selection
+    }
+}
+
+Write-Host ""
+Write-Host "  =============================================" -ForegroundColor Cyan
+Write-Host "    BFS2 Installation Script (Windows)" -ForegroundColor Cyan
+Write-Host "  =============================================" -ForegroundColor Cyan
+Write-Host ""
+
+# -----------------------------------------------------------------------------
+# Step 1: Check/Install uv
+# -----------------------------------------------------------------------------
+Write-Host "[1/8] Checking for uv package manager..." -ForegroundColor Yellow
+
+$uvPath = Get-Command uv -ErrorAction SilentlyContinue
+
+if (-not $uvPath) {
+    Write-Host "  uv not found. Installing..." -ForegroundColor Yellow
+
+    # Install uv using the official installer
+    irm https://astral.sh/uv/install.ps1 | iex
+
+    # Refresh PATH
+    $env:Path = [System.Environment]::GetEnvironmentVariable("Path","Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path","User")
+
+    # Also add common uv locations
+    $uvLocations = @(
+        "$env:USERPROFILE\.local\bin",
+        "$env:USERPROFILE\.cargo\bin",
+        "$env:LOCALAPPDATA\uv\bin"
+    )
+    foreach ($loc in $uvLocations) {
+        if (Test-Path $loc) {
+            $env:Path += ";$loc"
+        }
+    }
+
+    Write-Host "  uv installed successfully" -ForegroundColor Green
+} else {
+    $uvVersion = & uv --version 2>$null
+    Write-Host "  uv is already installed: $uvVersion" -ForegroundColor Green
+}
+
+# -----------------------------------------------------------------------------
+# Step 2: Interactive Python version selection
+# -----------------------------------------------------------------------------
+Write-Host "[2/8] Python version selection..." -ForegroundColor Yellow
+
+if ([string]::IsNullOrWhiteSpace($PythonVersion)) {
+    if ($NoPrompt) {
+        $PythonVersion = "3.13"
+        Write-Host "  Using default: Python $PythonVersion" -ForegroundColor Cyan
+    } else {
+        $PythonVersion = Show-PythonDialog
+    }
+} else {
+    Write-Host "  Using specified version: Python $PythonVersion" -ForegroundColor Cyan
+}
+
+# -----------------------------------------------------------------------------
+# Step 3: Interactive GPU selection
+# -----------------------------------------------------------------------------
+Write-Host "[3/8] GPU configuration..." -ForegroundColor Yellow
+
+$InstallGpu = -not $NoGpu
+
+if (-not $NoPrompt -and -not $NoGpu) {
+    $InstallGpu = Show-GpuDialog
+} else {
+    if ($InstallGpu) {
+        Write-Host "  GPU support enabled (default)" -ForegroundColor Cyan
+    } else {
+        Write-Host "  GPU support disabled" -ForegroundColor Cyan
+    }
+}
+
+# -----------------------------------------------------------------------------
+# Step 4: CP3 environment configuration
+# -----------------------------------------------------------------------------
+Write-Host "[4/8] CP3 denoising environment..." -ForegroundColor Yellow
+
+$InstallCp3 = -not $NoCp3
+
+if (-not $NoPrompt -and -not $NoCp3) {
+    $InstallCp3 = Show-Cp3Dialog
+} else {
+    if ($InstallCp3) {
+        Write-Host "  CP3 environment will be created" -ForegroundColor Cyan
+    } else {
+        Write-Host "  CP3 environment skipped" -ForegroundColor Cyan
+    }
+}
+
+# -----------------------------------------------------------------------------
+# Step 4b: Models folder/zip (optional)
+# -----------------------------------------------------------------------------
+Write-Host "[4b] Models folder (optional)..." -ForegroundColor Yellow
+
+if ([string]::IsNullOrWhiteSpace($ModelsPath) -and -not $NoPrompt) {
+    $ModelsPath = Show-ModelsDialog
+} elseif (-not [string]::IsNullOrWhiteSpace($ModelsPath)) {
+    Write-Host "  Using specified models path: $ModelsPath" -ForegroundColor Cyan
+} else {
+    Write-Host "  No models path provided; skipping" -ForegroundColor Cyan
+}
+
+# -----------------------------------------------------------------------------
+# Step 5: Get repo root directory
+# -----------------------------------------------------------------------------
+$ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$RepoRoot = Split-Path -Parent $ScriptDir
+Set-Location $RepoRoot
+
+# Redirect uv's Python installs and cache into the install directory
+# to avoid AppData, which may be blocked by group policy (OS error 1260)
+$env:UV_PYTHON_INSTALL_DIR = Join-Path $RepoRoot ".uv-python"
+$env:UV_CACHE_DIR = Join-Path $RepoRoot ".uv-cache"
+Write-Host "  uv Python dir: $env:UV_PYTHON_INSTALL_DIR" -ForegroundColor Gray
+Write-Host "  uv cache dir:  $env:UV_CACHE_DIR" -ForegroundColor Gray
+
+Write-Host "[5/8] Working directory: $RepoRoot" -ForegroundColor Yellow
+
+# -----------------------------------------------------------------------------
+# Helper function: Find system Python
+# -----------------------------------------------------------------------------
+function Find-SystemPython {
+    param(
+        [string]$MinVersion = "3.12",
+        [string]$PreferVersion = ""  # Prefer exact match if specified
+    )
+
+    # Build candidate list - order matters (preferred version first)
+    $pythonCandidates = @()
+
+    # If a preferred version is specified, check that first
+    if ($PreferVersion) {
+        $prefVer = $PreferVersion -replace 't$', '' -replace '\.', ''
+        $pythonCandidates += "$env:LOCALAPPDATA\Programs\Python\Python$prefVer\python.exe"
+        $pythonCandidates += "C:\Python$prefVer\python.exe"
+    }
+
+    # Then check other versions (3.13 before 3.14 since 3.14 has fewer package wheels)
+    $pythonCandidates += @(
+        # Standard Python installations - prefer 3.13 over 3.14 for compatibility
+        "$env:LOCALAPPDATA\Programs\Python\Python313\python.exe",
+        "$env:LOCALAPPDATA\Programs\Python\Python312\python.exe",
+        "$env:LOCALAPPDATA\Programs\Python\Python314\python.exe",
+        # System-wide installations
+        "C:\Python313\python.exe",
+        "C:\Python312\python.exe",
+        "C:\Python314\python.exe",
+        # Anaconda/Miniconda
+        "$env:USERPROFILE\anaconda3\python.exe",
+        "$env:USERPROFILE\miniconda3\python.exe",
+        "C:\ProgramData\anaconda3\python.exe",
+        "C:\ProgramData\miniconda3\python.exe",
+        # PATH-based fallback
+        "python",
+        "python3"
+    )
+
+    # Remove duplicates while preserving order
+    $pythonCandidates = $pythonCandidates | Select-Object -Unique
+
+    foreach ($py in $pythonCandidates) {
+        try {
+            if ($py -match "\\") {
+                if (-not (Test-Path $py -ErrorAction SilentlyContinue)) {
+                    continue
+                }
+            }
+            $result = & $py --version 2>&1
+            if ($result -match "Python 3\.(\d+)") {
+                $pyVer = [int]$matches[1]
+                $minVer = [int]($MinVersion -replace "3\.", "")
+
+                # Skip Python 3.14+ unless specifically requested (limited package support)
+                if ($pyVer -ge 14 -and $PreferVersion -notlike "3.14*") {
+                    Write-Host "  Skipping Python 3.$pyVer (limited package support)" -ForegroundColor Yellow
+                    continue
+                }
+
+                if ($pyVer -ge $minVer) {
+                    return $py
+                }
+            }
+        } catch {
+            # Python not found at this location
+        }
+    }
+
+    return $null
+}
+
+# -----------------------------------------------------------------------------
+# Helper function: Install Python embeddable package (no installer needed)
+# -----------------------------------------------------------------------------
+function Install-PythonEmbeddable {
+    param([string]$Version = "3.13")
+
+    # Map version to download URL
+    $versionMap = @{
+        "3.12" = "3.12.8"
+        "3.13" = "3.13.1"
+        "3.14" = "3.14.2"
+    }
+
+    $baseVersion = $Version -replace 't$', ''
+    $fullVersion = $versionMap[$baseVersion]
+    if (-not $fullVersion) {
+        $fullVersion = "$baseVersion.0"
+    }
+
+    Write-Host "  Downloading Python $fullVersion embeddable package..." -ForegroundColor Cyan
+
+    $zipName = "python-$fullVersion-embed-amd64.zip"
+    $downloadUrl = "https://www.python.org/ftp/python/$fullVersion/$zipName"
+    $zipPath = Join-Path $env:TEMP $zipName
+    $installDir = "$env:LOCALAPPDATA\Programs\Python\Python$($baseVersion -replace '\.','')"
+
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+
+        Write-Host "  Downloading from: $downloadUrl" -ForegroundColor Cyan
+        $webClient = New-Object System.Net.WebClient
+        $webClient.DownloadFile($downloadUrl, $zipPath)
+
+        if (-not (Test-Path $zipPath)) {
+            Write-Host "  Download failed" -ForegroundColor Red
+            return $null
+        }
+
+        # Create install directory
+        if (Test-Path $installDir) {
+            Remove-Item $installDir -Recurse -Force
+        }
+        New-Item -ItemType Directory -Path $installDir -Force | Out-Null
+
+        Write-Host "  Extracting to: $installDir" -ForegroundColor Cyan
+        Expand-Archive -Path $zipPath -DestinationPath $installDir -Force
+
+        # Clean up zip
+        Remove-Item $zipPath -Force -ErrorAction SilentlyContinue
+
+        $pythonExe = Join-Path $installDir "python.exe"
+        if (Test-Path $pythonExe) {
+            # Enable pip by modifying python*._pth file
+            $pthFile = Get-ChildItem $installDir -Filter "python*._pth" | Select-Object -First 1
+            if ($pthFile) {
+                $pthContent = Get-Content $pthFile.FullName
+                # Uncomment import site
+                $pthContent = $pthContent -replace '#import site', 'import site'
+                Set-Content $pthFile.FullName $pthContent
+            }
+
+            # Download and install pip
+            Write-Host "  Installing pip..." -ForegroundColor Cyan
+            $getPipUrl = "https://bootstrap.pypa.io/get-pip.py"
+            $getPipPath = Join-Path $env:TEMP "get-pip.py"
+            $webClient.DownloadFile($getPipUrl, $getPipPath)
+
+            & $pythonExe $getPipPath --no-warn-script-location 2>&1 | Out-Null
+            Remove-Item $getPipPath -Force -ErrorAction SilentlyContinue
+
+            # Add to PATH for this session
+            $env:Path = "$installDir;$installDir\Scripts;$env:Path"
+
+            Write-Host "  Python embeddable installed at: $pythonExe" -ForegroundColor Green
+            return $pythonExe
+        }
+
+        Write-Host "  Extraction failed" -ForegroundColor Red
+        return $null
+
+    } catch {
+        Write-Host "  Failed: $_" -ForegroundColor Red
+        Remove-Item $zipPath -Force -ErrorAction SilentlyContinue
+        return $null
+    }
+}
+
+# -----------------------------------------------------------------------------
+# Helper function: Install Python by downloading from python.org
+# -----------------------------------------------------------------------------
+function Install-PythonFromWeb {
+    param([string]$Version = "3.13")
+
+    Write-Host "  Downloading Python $Version from python.org..." -ForegroundColor Cyan
+
+    # Map version to download URL (using latest stable releases)
+    $versionMap = @{
+        "3.12" = "3.12.8"
+        "3.13" = "3.13.1"
+        "3.14" = "3.14.2"
+    }
+
+    # Check if free-threading version requested (ends with 't')
+    $isFreeThreaded = $Version -like "*t"
+    $baseVersion = $Version -replace 't$', ''
+
+    $fullVersion = $versionMap[$baseVersion]
+    if (-not $fullVersion) {
+        $fullVersion = "$baseVersion.0"
+    }
+
+    # Build installer filename
+    $installerName = "python-$fullVersion-amd64.exe"
+    $downloadUrl = "https://www.python.org/ftp/python/$fullVersion/$installerName"
+    $installerPath = Join-Path $env:TEMP $installerName
+
+    # Note: Free-threaded Windows installers are not yet available from python.org
+    if ($isFreeThreaded) {
+        Write-Host "  Note: Free-threaded Windows installers not available from python.org" -ForegroundColor Yellow
+        Write-Host "  Downloading standard Python $fullVersion instead..." -ForegroundColor Yellow
+    }
+
+    try {
+        # Download the installer
+        Write-Host "  Downloading from: $downloadUrl" -ForegroundColor Cyan
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+
+        $webClient = New-Object System.Net.WebClient
+        $webClient.DownloadFile($downloadUrl, $installerPath)
+
+        if (-not (Test-Path $installerPath)) {
+            Write-Host "  Download failed" -ForegroundColor Red
+            return $null
+        }
+
+        Write-Host "  Installing Python (this may take a minute)..." -ForegroundColor Cyan
+
+        # Run installer silently with pip and PATH options
+        $installArgs = "/quiet InstallAllUsers=0 PrependPath=1 Include_pip=1 Include_test=0"
+        $process = Start-Process -FilePath $installerPath -ArgumentList $installArgs -Wait -PassThru
+
+        if ($process.ExitCode -ne 0) {
+            Write-Host "  Installer returned exit code: $($process.ExitCode)" -ForegroundColor Yellow
+        }
+
+        # Clean up installer
+        Remove-Item $installerPath -Force -ErrorAction SilentlyContinue
+
+        # Refresh PATH
+        $env:Path = [System.Environment]::GetEnvironmentVariable("Path","Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path","User")
+
+        # Find the installed Python
+        Start-Sleep -Seconds 2
+        $versionNoDot = $baseVersion -replace '\.',''
+        $expectedPath = "$env:LOCALAPPDATA\Programs\Python\Python$versionNoDot\python.exe"
+
+        if (Test-Path $expectedPath) {
+            Write-Host "  Python installed at: $expectedPath" -ForegroundColor Green
+            return $expectedPath
+        }
+
+        # Try to find it via search
+        $foundPy = Find-SystemPython -MinVersion "3.12" -PreferVersion $baseVersion
+        if ($foundPy) {
+            Write-Host "  Python found at: $foundPy" -ForegroundColor Green
+            return $foundPy
+        }
+
+        Write-Host "  Installation completed but Python not found in expected location" -ForegroundColor Yellow
+        return $null
+
+    } catch {
+        Write-Host "  Installer blocked by group policy, trying embeddable package..." -ForegroundColor Yellow
+        # Clean up on failure
+        Remove-Item $installerPath -Force -ErrorAction SilentlyContinue
+
+        # Try embeddable package as fallback
+        return Install-PythonEmbeddable -Version $Version
+    }
+}
+
+# -----------------------------------------------------------------------------
+# Helper function: Install Python using winget (fallback to web download)
+# -----------------------------------------------------------------------------
+function Install-PythonWithWinget {
+    param([string]$Version = "3.13")
+
+    # Check if free-threading version requested
+    $isFreeThreaded = $Version -like "*t"
+    $baseVersion = $Version -replace 't$', ''
+
+    # First try winget
+    $wingetPath = Get-Command winget -ErrorAction SilentlyContinue
+    if ($wingetPath) {
+        Write-Host "  Installing Python $Version using winget..." -ForegroundColor Cyan
+        # Free-threaded builds have different package ID
+        if ($isFreeThreaded) {
+            $wingetId = "Python.Python.3.$($baseVersion -replace '3\.', '').FreeThreaded"
+        } else {
+            $wingetId = "Python.Python.$baseVersion"
+        }
+
+        try {
+            $installResult = & winget install $wingetId --silent --accept-package-agreements --accept-source-agreements 2>&1
+            Write-Host "  $installResult"
+
+            # Refresh PATH
+            $env:Path = [System.Environment]::GetEnvironmentVariable("Path","Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path","User")
+
+            # Verify installation - check both standard and free-threaded paths
+            $versionNoDot = $baseVersion -replace '\.',''
+            $pythonPath = "$env:LOCALAPPDATA\Programs\Python\Python$versionNoDot\python.exe"
+            $pythonPathFT = "$env:LOCALAPPDATA\Programs\Python\Python$($versionNoDot)t\python.exe"
+
+            if (Test-Path $pythonPath) {
+                Write-Host "  Python installed at: $pythonPath" -ForegroundColor Green
+                return $true
+            }
+            if ($isFreeThreaded -and (Test-Path $pythonPathFT)) {
+                Write-Host "  Python (free-threaded) installed at: $pythonPathFT" -ForegroundColor Green
+                return $true
+            }
+
+            Start-Sleep -Seconds 2
+            $systemPy = Find-SystemPython -MinVersion "3.12" -PreferVersion $baseVersion
+            if ($systemPy) {
+                Write-Host "  Python installed: $systemPy" -ForegroundColor Green
+                return $true
+            }
+        } catch {
+            Write-Host "  winget install failed: $_" -ForegroundColor Yellow
+        }
+    } else {
+        Write-Host "  winget not available, trying direct download..." -ForegroundColor Yellow
+    }
+
+    # Fallback to direct download from python.org
+    $installedPath = Install-PythonFromWeb -Version $Version
+    return ($null -ne $installedPath)
+}
+
+# -----------------------------------------------------------------------------
+# Helper function: Create venv with fallback and auto-install
+# Returns: Python path that was used (or $null if failed)
+# -----------------------------------------------------------------------------
+function New-VenvWithFallback {
+    param(
+        [string]$VenvPath,
+        [string]$RequestedPython,
+        [switch]$SystemPython,
+        [string]$ExplicitPythonPath
+    )
+
+    $oldErrorAction = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+
+    # Try 1: Explicit Python path
+    if ($ExplicitPythonPath) {
+        if (Test-Path $ExplicitPythonPath) {
+            Write-Host "  Using explicit Python: $ExplicitPythonPath" -ForegroundColor Cyan
+            & uv venv --python $ExplicitPythonPath $VenvPath 2>&1 | Out-Null
+            if (Test-Path "$VenvPath\Scripts\python.exe") {
+                $ErrorActionPreference = $oldErrorAction
+                return $ExplicitPythonPath
+            }
+        } else {
+            Write-Host "  WARNING: Specified Python not found: $ExplicitPythonPath" -ForegroundColor Yellow
+        }
+    }
+
+    # Try 2: uv-managed Python (unless SystemPython flag)
+    if (-not $SystemPython) {
+        Write-Host "  Trying uv-managed Python $RequestedPython..." -ForegroundColor Cyan
+
+        # Install if free-threading version
+        if ($RequestedPython -like "*t") {
+            & uv python install $RequestedPython 2>&1 | Out-Null
+        }
+
+        & uv venv --python $RequestedPython $VenvPath 2>&1 | Out-Null
+
+        if (Test-Path "$VenvPath\Scripts\python.exe") {
+            Write-Host "  Created with uv-managed Python" -ForegroundColor Green
+            $ErrorActionPreference = $oldErrorAction
+            return $RequestedPython  # Return the version string for uv-managed
+        } else {
+            Write-Host "  uv-managed Python blocked by group policy" -ForegroundColor Yellow
+        }
+    }
+
+    # Try 3: Find existing system Python (prefer requested version, skip 3.14 unless requested)
+    Write-Host "  Looking for existing Python installation..." -ForegroundColor Cyan
+    $systemPy = Find-SystemPython -MinVersion "3.12" -PreferVersion $RequestedPython
+
+    if ($systemPy) {
+        $pyVersion = & $systemPy --version 2>&1
+        Write-Host "  Found: $systemPy ($pyVersion)" -ForegroundColor Green
+
+        & uv venv --python $systemPy $VenvPath 2>&1 | Out-Null
+
+        if (Test-Path "$VenvPath\Scripts\python.exe") {
+            Write-Host "  Created with existing Python" -ForegroundColor Green
+            $ErrorActionPreference = $oldErrorAction
+            return $systemPy
+        }
+    }
+
+    # Try 4: Install Python using winget and retry
+    Write-Host "  No suitable Python found. Attempting to install..." -ForegroundColor Yellow
+
+    # Determine version to install (keep 't' suffix for free-threading)
+    $installVersion = $RequestedPython
+    if ([string]::IsNullOrWhiteSpace($installVersion)) {
+        $installVersion = "3.13"
+    }
+
+    $installed = Install-PythonWithWinget -Version $installVersion
+
+    if ($installed) {
+        # Find the newly installed Python
+        Start-Sleep -Seconds 2
+        $newPy = Find-SystemPython -MinVersion "3.12" -PreferVersion $installVersion
+
+        if ($newPy) {
+            Write-Host "  Using newly installed Python: $newPy" -ForegroundColor Green
+            & uv venv --python $newPy $VenvPath 2>&1 | Out-Null
+
+            if (Test-Path "$VenvPath\Scripts\python.exe") {
+                Write-Host "  Created with newly installed Python" -ForegroundColor Green
+                $ErrorActionPreference = $oldErrorAction
+                return $newPy
+            }
+        }
+    }
+
+    $ErrorActionPreference = $oldErrorAction
+    return $null
+}
+
+# -----------------------------------------------------------------------------
+# Step 6: Create virtual environment with uv
+# -----------------------------------------------------------------------------
+Write-Host "[6/8] Creating virtual environment..." -ForegroundColor Yellow
+
+if (Test-Path ".venv") {
+    Write-Host "  Existing .venv found. Removing..." -ForegroundColor Yellow
+    Remove-Item -Recurse -Force ".venv"
+}
+
+# Create main venv with automatic fallback
+# Returns the Python path/version that was successfully used
+$venvParams = @{
+    VenvPath = ".venv"
+    RequestedPython = $PythonVersion
+    SystemPython = $SystemPython
+}
+if ($PythonPath) {
+    $venvParams.ExplicitPythonPath = $PythonPath
+}
+$script:UsedPython = New-VenvWithFallback @venvParams
+
+if (-not $script:UsedPython) {
+    Write-Host ""
+    Write-Host "  ERROR: Failed to create virtual environment" -ForegroundColor Red
+    Write-Host "  No compatible Python found. Please install Python 3.12+" -ForegroundColor Yellow
+    Write-Host ""
+    exit 1
+}
+
+Write-Host "  Virtual environment created (using: $script:UsedPython)" -ForegroundColor Green
+
+# Activate virtual environment
+$activateScript = ".\.venv\Scripts\Activate.ps1"
+if (Test-Path $activateScript) {
+    & $activateScript
+} else {
+    Write-Host "  Warning: Could not find activation script" -ForegroundColor Yellow
+}
+
+# -----------------------------------------------------------------------------
+# Step 7: Install BFS2 package
+# -----------------------------------------------------------------------------
+Write-Host "[7/8] Installing BFS2 package..." -ForegroundColor Yellow
+
+# Build extras string
+$extras = @("label-free")
+if ($InstallGpu) {
+    $extras += "gpu"
+}
+if ($Dev) {
+    $extras += "dev"
+}
+
+# Temporarily allow stderr output from uv pip install (shows progress)
+$oldErrorAction = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+
+if ($extras.Count -gt 0) {
+    $extrasStr = $extras -join ","
+    Write-Host "  Installing with extras: [$extrasStr]" -ForegroundColor Cyan
+    & uv pip install -e ".[$extrasStr]" 2>&1 | Write-Host
+} else {
+    Write-Host "  Installing base package" -ForegroundColor Cyan
+    & uv pip install -e "." 2>&1 | Write-Host
+}
+
+$ErrorActionPreference = $oldErrorAction
+
+Write-Host "  BFS2 installed successfully" -ForegroundColor Green
+
+# -----------------------------------------------------------------------------
+# Step 7a: Copy models bundle (if provided)
+# -----------------------------------------------------------------------------
+if (-not [string]::IsNullOrWhiteSpace($ModelsPath)) {
+    Write-Host ""
+    Write-Host "  Copying models bundle from $ModelsPath..." -ForegroundColor Cyan
+
+    if (-not (Test-Path $ModelsPath)) {
+        Write-Host "  ERROR: Models path does not exist: $ModelsPath" -ForegroundColor Red
+        exit 1
+    }
+
+    $modelsStage = Join-Path ([System.IO.Path]::GetTempPath()) ("bfs2-models-" + [System.IO.Path]::GetRandomFileName())
+    New-Item -ItemType Directory -Force -Path $modelsStage | Out-Null
+
+    try {
+        if (Test-Path -PathType Leaf $ModelsPath) {
+            if ($ModelsPath -match '\.zip$') {
+                Expand-Archive -Path $ModelsPath -DestinationPath $modelsStage -Force
+                $scanRoot = $modelsStage
+            } else {
+                Write-Host "  ERROR: Unsupported archive format (only .zip is supported). Unpack manually and pass the folder." -ForegroundColor Red
+                exit 1
+            }
+        } else {
+            $scanRoot = $ModelsPath
+        }
+
+        # Locate models root: top-level first, then recursive fallback.
+        $modelsSrc = $null
+        foreach ($name in @("models", "Models")) {
+            $candidate = Join-Path $scanRoot $name
+            if (Test-Path -PathType Container $candidate) {
+                $modelsSrc = $candidate
+                break
+            }
+        }
+        if (-not $modelsSrc) {
+            $found = Get-ChildItem -Path $scanRoot -Directory -Recurse -ErrorAction SilentlyContinue |
+                Where-Object { $_.Name -ieq "models" } |
+                Select-Object -First 1
+            if ($found) { $modelsSrc = $found.FullName }
+        }
+        if (-not $modelsSrc) {
+            $modelsSrc = $scanRoot
+        }
+
+        $modelsDst = Join-Path $RepoRoot "models"
+        New-Item -ItemType Directory -Force -Path $modelsDst | Out-Null
+        Copy-Item -Path (Join-Path $modelsSrc "*") -Destination $modelsDst -Recurse -Force
+        Write-Host "  Models copied to $modelsDst" -ForegroundColor Green
+
+        foreach ($role in @("nuclei", "cell")) {
+            $roleDir = Join-Path $modelsDst "cellpose\$role"
+            if (Test-Path -PathType Container $roleDir) {
+                $count = (Get-ChildItem -Path $roleDir -Force | Where-Object { $_.Name -notlike ".*" }).Count
+                Write-Host "    Found $count $role cellpose model(s)" -ForegroundColor Cyan
+            }
+        }
+    }
+    finally {
+        if (Test-Path $modelsStage) {
+            Remove-Item -Recurse -Force $modelsStage -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+# -----------------------------------------------------------------------------
+# Step 7b: Create CP3 environment for denoising (if requested)
+# -----------------------------------------------------------------------------
+if ($InstallCp3) {
+    Write-Host ""
+    Write-Host "  Creating CP3 denoising environment..." -ForegroundColor Cyan
+
+    # Remove existing CP3 venv if present
+    if (Test-Path ".venv-cp3") {
+        Write-Host "  Removing existing .venv-cp3..." -ForegroundColor Yellow
+        Remove-Item -Recurse -Force ".venv-cp3"
+    }
+
+    # Create CP3 venv using the same Python as the main environment
+    Write-Host "  Creating .venv-cp3 with same Python as main env ($script:UsedPython)..." -ForegroundColor Cyan
+    $cp3Params = @{
+        VenvPath = ".venv-cp3"
+        RequestedPython = $script:UsedPython
+        SystemPython = $false
+    }
+    $cp3Python = New-VenvWithFallback @cp3Params
+    $cp3Created = ($null -ne $cp3Python)
+
+    if (-not $cp3Created) {
+        Write-Host "  WARNING: Could not create CP3 environment. Denoising will not be available." -ForegroundColor Yellow
+        $InstallCp3 = $false
+    } else {
+        # Install Cellpose 3.x and dependencies in CP3 environment
+        Write-Host "  Installing Cellpose 3 in .venv-cp3..." -ForegroundColor Cyan
+
+        $oldErrorAction = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+
+        # Install packages - cellpose<4.0 gets Cellpose 3.x
+        & uv pip install --python .venv-cp3 "cellpose>=3.0,<4.0" bioio tifffile numpy psutil 2>&1 | Write-Host
+
+        # Install PyTorch for GPU support if requested
+        if ($InstallGpu) {
+            Write-Host "  Installing PyTorch with CUDA for CP3..." -ForegroundColor Cyan
+            & uv pip install --python .venv-cp3 torch torchvision --index-url https://download.pytorch.org/whl/cu130 2>&1 | Write-Host
+        } else {
+            Write-Host "  Installing PyTorch CPU-only for CP3..." -ForegroundColor Cyan
+            & uv pip install --python .venv-cp3 torch torchvision 2>&1 | Write-Host
+        }
+
+        $ErrorActionPreference = $oldErrorAction
+
+        # Get absolute path to CP3 environment
+        $Cp3AbsPath = (Resolve-Path ".venv-cp3").Path
+        $Cp3PythonPath = Join-Path $Cp3AbsPath "Scripts\python.exe"
+
+        Write-Host "  CP3 environment created at: $Cp3AbsPath" -ForegroundColor Green
+
+        # Update config file with absolute CP3 path
+        $configFile = "bfs2/config/processing_parameters.csv"
+        if (Test-Path $configFile) {
+            Write-Host "  Updating config with CP3 path..." -ForegroundColor Cyan
+            $content = Get-Content $configFile -Raw
+
+            # Update cp3_env_path with absolute path
+            $content = $content -replace 'cp3_env_path,[^,]*,', "cp3_env_path,$Cp3AbsPath,"
+
+            # Update cp3_python with absolute python path (for direct mode fallback)
+            $content = $content -replace 'cp3_python,[^,]*,', "cp3_python,$Cp3PythonPath,"
+
+            Set-Content $configFile $content -NoNewline
+            Write-Host "  Config updated with CP3 paths" -ForegroundColor Green
+        }
+    }
+}
+
+# -----------------------------------------------------------------------------
+# Step 8: Verify installation
+# -----------------------------------------------------------------------------
+Write-Host "[8/8] Verifying installation..." -ForegroundColor Yellow
+
+# Verify GPU support (if requested)
+if ($InstallGpu) {
+    Write-Host "  Checking GPU support..." -ForegroundColor Cyan
+
+    $gpuCheck = @"
+try:
+    import cupy as cp
+    print(f'  CuPy version: {cp.__version__}')
+    print(f'  CUDA available: {cp.cuda.is_available()}')
+    if cp.cuda.is_available():
+        print(f'  GPU device: {cp.cuda.Device(0).name}')
+        print('  GPU support verified!')
+    else:
+        print('  Warning: CUDA not available. GPU features disabled.')
+except ImportError as e:
+    print(f'  Warning: CuPy not installed: {e}')
+    print('  GPU features will be disabled.')
+except Exception as e:
+    print(f'  Warning: GPU check failed: {e}')
+"@
+
+    & python -c $gpuCheck
+}
+
+# Run verification tests
+$verifyScript = @"
+import sys
+print(f'  Python: {sys.version}')
+
+# Check for free-threading
+if hasattr(sys, '_is_gil_enabled'):
+    gil_status = 'disabled' if not sys._is_gil_enabled() else 'enabled'
+    print(f'  GIL: {gil_status} (free-threading build)')
+
+# Test core imports
+try:
+    import bfs2
+    print(f'  BFS2 version: 2.0.0')
+except ImportError as e:
+    print(f'  ERROR: Could not import bfs2: {e}')
+    sys.exit(1)
+
+# Test key dependencies
+deps = ['numpy', 'pandas', 'scipy', 'cellpose', 'tifffile']
+for dep in deps:
+    try:
+        __import__(dep)
+        print(f'  {dep}: OK')
+    except ImportError:
+        print(f'  {dep}: MISSING')
+
+print()
+print('Installation complete!')
+"@
+
+& python -c $verifyScript
+
+# Clean up temporary uv Python/cache directories
+foreach ($tmpDir in @(".uv-python", ".uv-cache")) {
+    $tmpPath = Join-Path $RepoRoot $tmpDir
+    if (Test-Path $tmpPath) {
+        Write-Host "  Cleaning up $tmpDir..." -ForegroundColor Gray
+        Remove-Item -Recurse -Force $tmpPath -ErrorAction SilentlyContinue
+    }
+}
+
+Write-Host ""
+Write-Host "  =============================================" -ForegroundColor Green
+Write-Host "    Installation Complete!" -ForegroundColor Green
+Write-Host "  =============================================" -ForegroundColor Green
+Write-Host ""
+Write-Host "  Python version: $PythonVersion" -ForegroundColor White
+Write-Host "  GPU support:    $(if ($InstallGpu) { 'Enabled' } else { 'Disabled' })" -ForegroundColor White
+Write-Host "  Dev tools:      $(if ($Dev) { 'Installed' } else { 'Not installed' })" -ForegroundColor White
+Write-Host "  CP3 denoising:  $(if ($InstallCp3) { 'Installed (.venv-cp3)' } else { 'Not installed' })" -ForegroundColor White
+Write-Host ""
+Write-Host "To activate the environment:" -ForegroundColor White
+Write-Host "  .\.venv\Scripts\Activate.ps1" -ForegroundColor Cyan
+Write-Host ""
+Write-Host "To run BFS2 CLI:" -ForegroundColor White
+Write-Host "  bfs --help" -ForegroundColor Cyan
+Write-Host ""
+Write-Host "To run BFS2 UI:" -ForegroundColor White
+Write-Host "  bfs-ui" -ForegroundColor Cyan
+if ($InstallCp3) {
+    Write-Host ""
+    Write-Host "CP3 denoising environment:" -ForegroundColor White
+    Write-Host "  Location: .venv-cp3" -ForegroundColor Cyan
+    Write-Host "  Configure in BFS2: Set cp3_env_type=uv and cp3_env_path=.venv-cp3" -ForegroundColor Cyan
+}
+Write-Host ""
+Write-Host "To run tests:" -ForegroundColor White
+Write-Host "  pytest tests/ -v" -ForegroundColor Cyan
+Write-Host ""

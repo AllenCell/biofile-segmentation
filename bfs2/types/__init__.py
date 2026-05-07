@@ -1,0 +1,87 @@
+"""
+BFS2 Type Definitions.
+
+This package provides typed request/result dataclasses for the public API,
+along with optional Pydantic models for validation at service boundaries.
+
+Usage:
+    from bfs2.types import SegmentationRequest, SegmentationResult
+
+    request = SegmentationRequest(
+        input_path=Path("data/image.nd2"),
+        channel="DAPI",
+    )
+"""
+
+from __future__ import annotations
+
+import importlib
+from typing import TYPE_CHECKING
+
+# Lazy imports
+_LAZY_IMPORTS = {
+    # Requests
+    "BaseRequest": (".requests", "BaseRequest"),
+    "PreprocessRequest": (".requests", "PreprocessRequest"),
+    "SegmentationRequest": (".requests", "SegmentationRequest"),
+    "TrackingRequest": (".requests", "TrackingRequest"),
+    "FeatureRequest": (".requests", "FeatureRequest"),
+    "ClassificationRequest": (".requests", "ClassificationRequest"),
+    "PipelineRequest": (".requests", "PipelineRequest"),
+    # Results
+    "BaseResult": (".results", "BaseResult"),
+    "PreprocessResult": (".results", "PreprocessResult"),
+    "SegmentationResult": (".results", "SegmentationResult"),
+    "TrackingResult": (".results", "TrackingResult"),
+    "FeatureResult": (".results", "FeatureResult"),
+    "ClassificationResult": (".results", "ClassificationResult"),
+    "PipelineResult": (".results", "PipelineResult"),
+    "ArtifactManifest": (".results", "ArtifactManifest"),
+    # Protocols
+    "ProgressCallback": (".protocols", "ProgressCallback"),
+    "OutputCallback": (".protocols", "OutputCallback"),
+    "ProgressCallbackType": (".protocols", "ProgressCallbackType"),
+    "OutputCallbackType": (".protocols", "OutputCallbackType"),
+}
+
+if TYPE_CHECKING:
+    from .protocols import (
+        OutputCallback,
+        OutputCallbackType,
+        ProgressCallback,
+        ProgressCallbackType,
+    )
+    from .requests import (
+        BaseRequest,
+        ClassificationRequest,
+        FeatureRequest,
+        PipelineRequest,
+        PreprocessRequest,
+        SegmentationRequest,
+        TrackingRequest,
+    )
+    from .results import (
+        ArtifactManifest,
+        BaseResult,
+        ClassificationResult,
+        FeatureResult,
+        PipelineResult,
+        PreprocessResult,
+        SegmentationResult,
+        TrackingResult,
+    )
+
+
+def __getattr__(name: str):
+    if name in _LAZY_IMPORTS:
+        module_path, attr_name = _LAZY_IMPORTS[name]
+        module = importlib.import_module(module_path, __package__)
+        return getattr(module, attr_name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__():
+    return list(_LAZY_IMPORTS.keys())
+
+
+__all__ = list(_LAZY_IMPORTS.keys())

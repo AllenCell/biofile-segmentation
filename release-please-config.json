@@ -1,0 +1,24 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "packages": {
+    ".": {
+      "release-type": "python",
+      "package-name": "bfs2",
+      "changelog-path": "docs/CHANGELOG.md",
+      "include-component-in-tag": false,
+      "extra-files": [
+        "bfs2/__init__.py"
+      ],
+      "changelog-sections": [
+        {"type": "feat", "section": "Added"},
+        {"type": "fix", "section": "Fixed"},
+        {"type": "perf", "section": "Performance"},
+        {"type": "refactor", "section": "Changed"},
+        {"type": "docs", "section": "Documentation"},
+        {"type": "test", "section": "Testing"},
+        {"type": "ci", "section": "CI/CD"},
+        {"type": "chore", "section": "Maintenance", "hidden": true}
+      ]
+    }
+  }
+}

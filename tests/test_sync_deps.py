@@ -1,0 +1,315 @@
+"""Tests for scripts/sync_deps.py — dependency synchronization script."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+# Add scripts/ to path so we can import sync_deps
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+
+import sync_deps
+
+# ---------------------------------------------------------------------------
+# parse_dep
+# ---------------------------------------------------------------------------
+
+
+class TestParseDep:
+    @pytest.mark.unit
+    def test_simple_package(self):
+        assert sync_deps.parse_dep("numpy") == ("numpy", "")
+
+    @pytest.mark.unit
+    def test_package_with_version(self):
+        assert sync_deps.parse_dep("numpy>=2.4") == ("numpy", ">=2.4")
+
+    @pytest.mark.unit
+    def test_package_with_extras(self):
+        assert sync_deps.parse_dep("bfs2[gpu,dev]>=1.0") == ("bfs2[gpu,dev]", ">=1.0")
+
+    @pytest.mark.unit
+    def test_package_with_env_marker(self):
+        pkg, ver = sync_deps.parse_dep('cupy-cuda13x>=14.0 ; python_version >= "3.9"')
+        assert pkg == "cupy-cuda13x"
+        assert ">=" in ver
+
+    @pytest.mark.unit
+    def test_complex_version_spec(self):
+        assert sync_deps.parse_dep("cellpose>=3.1,<4.0") == ("cellpose", ">=3.1,<4.0")
+
+
+# ---------------------------------------------------------------------------
+# deps_dict
+# ---------------------------------------------------------------------------
+
+
+class TestDepsDict:
+    @pytest.mark.unit
+    def test_basic_list(self):
+        deps = ["numpy>=2.4", "pandas>=2.2", "scipy>=1.17"]
+        result = sync_deps.deps_dict(deps)
+        assert result == {"numpy": ">=2.4", "pandas": ">=2.2", "scipy": ">=1.17"}
+
+    @pytest.mark.unit
+    def test_strips_env_markers(self):
+        deps = ['cupy-cuda13x>=14.0 ; python_version >= "3.9"']
+        result = sync_deps.deps_dict(deps)
+        assert result["cupy-cuda13x"] == ">=14.0"
+
+    @pytest.mark.unit
+    def test_empty_list(self):
+        assert sync_deps.deps_dict([]) == {}
+
+
+# ---------------------------------------------------------------------------
+# would_change / write_if_changed
+# ---------------------------------------------------------------------------
+
+
+class TestFileOps:
+    @pytest.mark.unit
+    def test_would_change_new_file(self, tmp_path):
+        path = tmp_path / "new.txt"
+        assert sync_deps.would_change(path, "content") is True
+
+    @pytest.mark.unit
+    def test_would_change_same_content(self, tmp_path):
+        path = tmp_path / "existing.txt"
+        path.write_text("content")
+        assert sync_deps.would_change(path, "content") is False
+
+    @pytest.mark.unit
+    def test_would_change_different_content(self, tmp_path):
+        path = tmp_path / "existing.txt"
+        path.write_text("old content")
+        assert sync_deps.would_change(path, "new content") is True
+
+    @pytest.mark.unit
+    def test_write_if_changed_creates_file(self, tmp_path):
+        path = tmp_path / "sub" / "new.txt"
+        result = sync_deps.write_if_changed(path, "hello")
+        assert result is True
+        assert path.read_text() == "hello"
+
+    @pytest.mark.unit
+    def test_write_if_changed_no_change(self, tmp_path):
+        path = tmp_path / "existing.txt"
+        path.write_text("content")
+        result = sync_deps.write_if_changed(path, "content")
+        assert result is False
+
+    @pytest.mark.unit
+    def test_write_if_changed_updates(self, tmp_path):
+        path = tmp_path / "existing.txt"
+        path.write_text("old")
+        result = sync_deps.write_if_changed(path, "new")
+        assert result is True
+        assert path.read_text() == "new"
+
+
+# ---------------------------------------------------------------------------
+# Generator output validation
+# ---------------------------------------------------------------------------
+
+SAMPLE_CORE = {
+    "numpy": ">=2.4",
+    "pandas": ">=2.2",
+    "scipy": ">=1.17",
+    "scikit-image": ">=0.26",
+    "scikit-learn": ">=1.8",
+    "cellpose": ">=4.1.0",
+    "nellie": ">=1.0.3",
+    "bioio": ">=3.2",
+    "bioio-nd2": ">=1.6",
+    "bioio-czi": ">=2.6",
+    "bioio-ome-zarr": ">=3.2",
+    "bioio-ome-tiff": ">=1.4",
+    "bioio-tifffile": ">=1.3",
+    "tifffile": ">=2026.2",
+    "ome-zarr": ">=0.13",
+    "ome-types": ">=0.6",
+    "zarr": ">=3.1",
+    "opencv-python-headless": ">=4.13",
+    "imagecodecs": ">=2026.1",
+    "napari": ">=0.7.0",
+    "pyqt6": ">=6.10",
+    "dask": ">=2026.1",
+    "xarray": ">=2026.2",
+    "streamlit": ">=1.54",
+    "magicgui": ">=0.10",
+    "vispy": ">=0.16",
+    "napari-ome-zarr": ">=0.6",
+    "zstandard": ">=0.23",
+    "tqdm": ">=4.67",
+    "psutil": ">=7.2",
+    "fire": ">=0.7",
+    "pyyaml": ">=6.0",
+    "joblib": ">=1.5",
+    "networkx": ">=3.6",
+    "natsort": ">=8.4",
+    "cp_measure": ">=0.1.13",
+}
+
+SAMPLE_OPT = {
+    "gpu": [
+        "cupy-cuda13x>=14.0",
+        "torch>=2.11",
+        "torchvision>=0.26",
+        "nvidia-nvcomp-cu13>=5.1",
+    ],
+    "features": ["centrosome>=1.3", "mahotas>=1.4"],
+    "dev": [
+        "pytest>=9.0",
+        "pytest-cov>=7.0",
+        "pytest-xdist>=3.8",
+        "pytest-timeout>=2.4",
+        "pytest-benchmark>=5.2",
+        "pytest-asyncio>=1.3",
+        "httpx>=0.28",
+        "ruff>=0.15",
+        "mypy>=1.19",
+        "pre-commit>=4.5",
+    ],
+    "docs": [
+        "mkdocs>=1.6",
+        "mkdocs-material>=9.7",
+        "pymdown-extensions>=10.21",
+        "mkdocs-with-pdf>=0.9",
+    ],
+}
+
+
+class TestGenerators:
+    @pytest.mark.unit
+    def test_cpu_env_is_valid_yaml(self):
+        import yaml
+
+        output = sync_deps.generate_env_bfs2_cpu(SAMPLE_CORE, SAMPLE_OPT)
+        data = yaml.safe_load(output)
+        assert data["name"] == "bfs2"
+        assert "conda-forge" in data["channels"]
+        assert any("cpuonly" in str(d) for d in data["dependencies"])
+
+    @pytest.mark.unit
+    def test_cpu_env_has_cellpose_version(self):
+        output = sync_deps.generate_env_bfs2_cpu(SAMPLE_CORE, SAMPLE_OPT)
+        assert "cellpose>=4.1.0" in output
+
+    @pytest.mark.unit
+    def test_gpu_env_is_valid_yaml(self):
+        import yaml
+
+        output = sync_deps.generate_env_bfs2_gpu(SAMPLE_CORE, SAMPLE_OPT)
+        data = yaml.safe_load(output)
+        assert data["name"] == "bfs2-gpu"
+        assert "nvidia" in data["channels"]
+
+    @pytest.mark.unit
+    def test_gpu_env_has_nvcomp(self):
+        output = sync_deps.generate_env_bfs2_gpu(SAMPLE_CORE, SAMPLE_OPT)
+        assert "nvidia-nvcomp-cu13>=5.1" in output
+
+    @pytest.mark.unit
+    def test_gpu_env_has_cupy(self):
+        output = sync_deps.generate_env_bfs2_gpu(SAMPLE_CORE, SAMPLE_OPT)
+        assert "cupy-cuda13x>=14.0" in output
+
+    @pytest.mark.unit
+    def test_gpu_env_has_feature_deps(self):
+        output = sync_deps.generate_env_bfs2_gpu(SAMPLE_CORE, SAMPLE_OPT)
+        assert "centrosome>=1.3" in output
+        assert "mahotas>=1.4" in output
+
+    @pytest.mark.unit
+    def test_cp3_env_is_valid_yaml(self):
+        import yaml
+
+        output = sync_deps.generate_env_cp3(SAMPLE_CORE, SAMPLE_OPT)
+        data = yaml.safe_load(output)
+        assert data["name"] == "bfs2-cp3"
+
+    @pytest.mark.unit
+    def test_cp3_env_pins_cellpose3(self):
+        output = sync_deps.generate_env_cp3(SAMPLE_CORE, SAMPLE_OPT)
+        assert "cellpose>=3.1,<4.0" in output
+
+    @pytest.mark.unit
+    def test_requirements_dev_has_pytest(self):
+        output = sync_deps.generate_requirements_dev(SAMPLE_OPT)
+        assert "pytest>=9.0" in output
+        assert "ruff>=0.15" in output
+        assert "mypy>=1.19" in output
+
+    @pytest.mark.unit
+    def test_requirements_docs_has_mkdocs(self):
+        output = sync_deps.generate_requirements_docs(SAMPLE_OPT)
+        assert "mkdocs>=1.6" in output
+        assert "mkdocs-material>=9.7" in output
+
+    @pytest.mark.unit
+    def test_requirements_gpu_has_nvcomp(self):
+        output = sync_deps.generate_requirements_gpu(SAMPLE_OPT)
+        assert "nvidia-nvcomp-cu13>=5.1" in output
+        assert "cupy-cuda13x>=14.0" in output
+
+    @pytest.mark.unit
+    def test_all_generators_produce_auto_generated_header(self):
+        for fn in [
+            lambda: sync_deps.generate_env_bfs2_cpu(SAMPLE_CORE, SAMPLE_OPT),
+            lambda: sync_deps.generate_env_bfs2_gpu(SAMPLE_CORE, SAMPLE_OPT),
+            lambda: sync_deps.generate_env_cp3(SAMPLE_CORE, SAMPLE_OPT),
+            lambda: sync_deps.generate_requirements_dev(SAMPLE_OPT),
+            lambda: sync_deps.generate_requirements_docs(SAMPLE_OPT),
+            lambda: sync_deps.generate_requirements_gpu(SAMPLE_OPT),
+        ]:
+            output = fn()
+            assert "AUTO-GENERATED" in output
+
+
+# ---------------------------------------------------------------------------
+# main() integration test
+# ---------------------------------------------------------------------------
+
+
+class TestMainCheckMode:
+    @pytest.mark.unit
+    def test_check_mode_does_not_write(self, tmp_path, monkeypatch):
+        """--check mode should detect drift but not write files."""
+        # Create a minimal pyproject.toml
+        pyproject = tmp_path / "pyproject.toml"
+        pyproject.write_text(
+            """
+[project]
+name = "test"
+version = "0.1.0"
+dependencies = ["numpy>=2.4"]
+
+[project.optional-dependencies]
+gpu = ["torch>=2.11"]
+dev = ["pytest>=9.0"]
+docs = ["mkdocs>=1.6"]
+"""
+        )
+
+        env_dir = tmp_path / "install" / "environments"
+        req_dir = tmp_path / "install" / "requirements"
+        env_dir.mkdir(parents=True)
+        req_dir.mkdir(parents=True)
+
+        # Patch module-level constants
+        monkeypatch.setattr(sync_deps, "REPO", tmp_path)
+        monkeypatch.setattr(sync_deps, "PYPROJECT", pyproject)
+        monkeypatch.setattr(sync_deps, "ENV_DIR", env_dir)
+        monkeypatch.setattr(sync_deps, "REQ_DIR", req_dir)
+        monkeypatch.setattr(sys, "argv", ["sync_deps.py", "--check"])
+
+        with pytest.raises(SystemExit) as exc_info:
+            sync_deps.main()
+        assert exc_info.value.code == 1
+
+        # Verify no files were written
+        assert not list(env_dir.glob("*.yml"))
+        assert not list(req_dir.glob("*.txt"))

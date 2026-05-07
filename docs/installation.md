@@ -1,0 +1,650 @@
+# Installation Guide
+
+Complete installation instructions for BFS2, including dual environment setup for Cellpose 3 and Cellpose 4.
+
+## System Requirements
+
+### Minimum Requirements
+- **OS:** Windows 10/11 or Linux (Ubuntu 20.04+)
+- **Python:** 3.13 (recommended) or 3.14
+- **RAM:** 32GB minimum
+- **Disk Space:** 10GB for environments and dependencies
+
+### Recommended Requirements
+- **RAM:** 32GB (for large 3D datasets)
+- **GPU:** NVIDIA GPU with 6GB+ VRAM (for GPU acceleration)
+- **CUDA:** 13.x drivers (for GPU support)
+- **Disk Space:** 50GB+ (for data and outputs)
+
+### GPU Requirements (Optional but Recommended)
+- NVIDIA GPU with compute capability ≥ 6.0 (Pascal or newer)
+- CUDA 13.x drivers installed
+- At least 6GB VRAM (8GB+ recommended for large volumes)
+
+To check GPU compatibility:
+```bash
+nvidia-smi
+```
+
+---
+
+## Installation Overview
+
+BFS2 uses Cellpose 4 for nuclei/cell segmentation and Nellie for structure/organelle segmentation (both can run together). Optionally, Cellpose 3 can be used for denoising. Because CP3 and CP4 have conflicting dependencies, denoising requires a **separate Python environment** that BFS2 calls as a subprocess. Nellie is included as a core dependency and requires no separate environment.
+
+```mermaid
+graph LR
+    A[BFS2 Installation] --> B[Environment 1: CP3]
+    A --> C[Environment 2: Main]
+    B --> D[Cellpose 3<br/>Denoising Only]
+    C --> E[Cellpose 4<br/>Main Pipeline + GUI]
+
+    style B fill:#FFE4B5
+    style C fill:#90EE90
+```
+
+---
+
+## Standalone Installer (Recommended)
+
+Download and run the BFS2 installer — no Python, Git, or command line experience needed.
+
+| Platform | Download |
+|----------|----------|
+| **Windows** | [BFS2-Installer.exe](https://github.com/AllenCell/biofile-segmentation/releases/latest/download/BFS2-Installer.exe) |
+| **Linux** | [BFS2-Installer](https://github.com/AllenCell/biofile-segmentation/releases/latest/download/BFS2-Installer) |
+
+The installer provides a GUI where you choose:
+- **Install location**
+- **Python version** (3.13 recommended, or 3.14)
+- **GPU support** (NVIDIA CUDA)
+- **CP3 denoising** (Cellpose 3 in a separate environment)
+
+It automatically downloads `uv`, clones BFS2, creates both `.venv` (main) and `.venv-cp3` (denoising) environments, and creates launch scripts.
+
+After installation, use the generated launchers:
+- **Windows**: `bfs2-ui.bat` (GUI) or `bfs2-cli.bat --help` (CLI)
+- **Linux**: `./bfs2-ui.sh` (GUI) or `./bfs2-cli.sh --help` (CLI)
+
+> **CLI mode**: Run the installer without a GUI: `./BFS2-Installer --no-gui --python 3.13 --install-dir ~/BFS2`
+
+---
+
+## Install Scripts (Alternative)
+
+If you prefer using the shell-based install scripts (requires Git):
+
+### Windows
+```powershell
+git clone https://github.com/AllenCell/biofile-segmentation.git
+cd BFS
+.\install\install.bat
+```
+
+### Linux/WSL
+```bash
+git clone https://github.com/AllenCell/biofile-segmentation.git
+cd BFS
+chmod +x install/install.sh
+./install/install.sh
+```
+
+The install scripts will:
+1. Download and install `uv` (fast Python package manager)
+2. Download Python (your choice of 3.13 or 3.14)
+3. Create `.venv` with all BFS2 dependencies (Cellpose 4, PyTorch, etc.)
+4. Optionally create `.venv-cp3` for Cellpose 3 denoising
+5. Configure GPU support if selected
+
+#### Install Script Options
+
+| Option | Windows | Linux | Description |
+|--------|---------|-------|-------------|
+| Specific Python | `.\install\install.ps1 -PythonVersion 3.13` | `./install/install.sh --python 3.13` | Choose Python version |
+| CPU only | `.\install\install.ps1 -NoGpu` | `./install/install.sh --no-gpu` | Skip GPU support |
+| Non-interactive | `.\install\install.ps1 -NoPrompt` | `./install/install.sh --no-prompt` | Use defaults (CI/CD) |
+| With dev tools | `.\install\install.ps1 -Dev` | `./install/install.sh --dev` | Include testing tools |
+
+#### Launching After Install Script
+
+```bash
+# Windows PowerShell
+.\.venv\Scripts\Activate.ps1
+bfs2-ui
+
+# Linux/WSL
+source .venv/bin/activate
+bfs2-ui
+```
+
+### Verify Installation
+
+```bash
+# Activate (Windows PowerShell)
+.\.venv\Scripts\Activate.ps1
+
+# Activate (Linux/Mac)
+source .venv/bin/activate
+
+# Check BFS2 imports
+python -c "from bfs2.preprocessing import crop, denoise; print('BFS2 imports successful')"
+
+# Check Cellpose 4
+python -c "import cellpose; print(f'Cellpose version: {cellpose.__version__}')"
+
+# Check Nellie (alternative segmentation backend)
+python -c "import nellie; print(f'Nellie version: {nellie.__version__}')"
+
+# Check GPU (if GPU install)
+python -c "import torch; print(f'GPU available: {torch.cuda.is_available()}')"
+```
+
+### Run Tests (Optional)
+
+```bash
+pytest -m "unit and not slow" -v
+```
+
+---
+
+## Alternative: Conda Installation
+
+For labs already standardized on conda/mamba. Conda provides platform-specific packages (PyTorch, CUDA, PyQt). All other Python dependencies are installed from `pyproject.toml` via `pip install -e ".[extras]"`, ensuring versions always match the installer and other install routes.
+
+### Step 1: Install Conda/Mamba
+
+If you don't have conda installed:
+
+**Option A: Miniconda (Minimal)**
+```bash
+# Download and install from:
+# https://docs.conda.io/en/latest/miniconda.html
+```
+
+**Option B: Mambaforge (Faster, Recommended)**
+```bash
+# Download and install from:
+# https://github.com/conda-forge/miniforge#mambaforge
+```
+
+### Step 2: Clone Repository
+
+```bash
+git clone https://github.com/AllenCell/biofile-segmentation.git
+cd BFS
+```
+
+### Step 3: Create Environments
+
+**Main BFS2 environment (GPU-enabled):**
+```bash
+conda env create -f install/environments/environment-bfs2-gpu.yml
+conda activate bfs2-gpu
+```
+
+**OR Main BFS2 environment (CPU-only):**
+```bash
+conda env create -f install/environments/environment-bfs2.yml
+conda activate bfs2
+```
+
+**Cellpose 3 environment (for denoising):**
+```bash
+conda env create -f install/environments/environment-cp3.yml
+```
+
+### Step 4: Verify Installation
+
+```bash
+# Activate main environment
+conda activate bfs2
+
+# Check BFS2 imports
+python -c "from bfs2.preprocessing import crop, denoise; print('BFS2 imports successful')"
+
+# Check Cellpose 4
+python -c "import cellpose; print(f'Cellpose version: {cellpose.__version__}')"
+
+# Check GPU (if using GPU environment)
+python -c "import torch; print(f'GPU available: {torch.cuda.is_available()}')"
+```
+
+**Expected output:**
+```
+BFS2 imports successful
+Cellpose version: 4.1.1
+GPU available: True  # (if using GPU environment)
+```
+
+### Step 5: Run Tests (Optional)
+
+```bash
+# Quick test to verify setup
+pytest -m "unit and not slow" -v
+```
+
+---
+
+## Detailed Installation
+
+### Method 1: Using Environment Files (Recommended)
+
+This method uses the provided YAML files for reproducible installation.
+
+#### 1.1 Main Environment (CPU)
+
+```bash
+# Create environment
+conda env create -f install/environments/environment-bfs2.yml
+
+# Activate
+conda activate bfs2
+
+# Verify
+python -c "import cellpose; print(cellpose.__version__)"
+# Expected: 4.0.7 or higher
+```
+
+#### 1.2 Main Environment (GPU)
+
+```bash
+# Ensure CUDA 13.x drivers are installed
+nvidia-smi
+
+# Create GPU environment
+conda env create -f install/environments/environment-bfs2-gpu.yml
+
+# Activate
+conda activate bfs2-gpu
+
+# Verify GPU
+python -c "import torch; print(torch.cuda.is_available())"
+# Expected: True
+
+python -c "import cupy; print(cupy.cuda.runtime.getDeviceCount())"
+# Expected: 1 (or number of GPUs)
+```
+
+#### 1.3 Cellpose 3 Environment
+
+```bash
+# Create CP3 environment
+conda env create -f install/environments/environment-cp3.yml
+
+# Activate
+conda activate bfs2-cp3
+
+# Verify
+python -c "import cellpose; print(cellpose.__version__)"
+# Expected: 3.1.x
+```
+
+### Method 2: Manual Installation
+
+If you need to customize the installation:
+
+#### 2.1 Main Environment (Manual)
+
+```bash
+# Create base environment
+conda create -n bfs2 python=3.13 -y
+conda activate bfs2
+
+# Install PyTorch (CPU)
+conda install pytorch torchvision cpuonly -c pytorch
+
+# OR PyTorch (GPU with CUDA 13.x)
+pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu130
+
+# Install uv for fast package management
+pip install uv
+
+# Install core dependencies
+uv pip install --system -r install/requirements/requirements.txt
+
+# Install GPU dependencies (if GPU environment)
+uv pip install --system -r install/requirements/requirements-gpu.txt
+
+# Install optional extras as needed
+uv pip install --system -e ".[features,logging,pydantic,fastapi,analytics]"
+```
+
+#### 2.2 Cellpose 3 Environment (Manual)
+
+```bash
+# Create CP3 environment
+conda create -n bfs2-cp3 python=3.13 -y
+conda activate bfs2-cp3
+
+# Install PyTorch
+conda install pytorch torchvision -c pytorch
+
+# Install uv for fast package management
+pip install uv
+
+# Install Cellpose 3
+uv pip install --system "cellpose>=3.1,<4.0"
+
+# Install minimal dependencies
+uv pip install --system numpy scipy scikit-image tifffile bioio bioio-nd2 bioio-czi tqdm psutil
+```
+
+---
+
+## Development Installation
+
+For contributing to BFS2:
+
+```bash
+# Clone repository
+git clone https://github.com/AllenCell/biofile-segmentation.git
+cd BFS
+
+# Create environment
+conda env create -f install/environments/environment-bfs2.yml
+conda activate bfs2
+
+# Install uv for fast package management
+pip install uv
+
+# Install development dependencies
+uv pip install --system -r install/requirements/requirements-dev.txt
+
+# Install BFS2 in editable mode
+uv pip install --system -e .
+
+
+# Verify development setup
+pytest -m "unit and not slow"
+ruff check bfs2/
+```
+
+> **Note:** The conda environment files install BFS2 in editable mode via
+> `pip install -e ".[extras]"`, which reads all dependencies from `pyproject.toml`.
+> This means `pyproject.toml` is the single source of truth for package versions —
+> no need to update multiple files when adding or changing dependencies.
+
+---
+
+## Platform-Specific Instructions
+
+### Windows
+
+**Prerequisites:**
+- Visual Studio Build Tools (for some dependencies)
+- CUDA 13.x drivers (for GPU support)
+
+```bash
+# Use Anaconda Prompt or PowerShell
+
+# Create environments
+conda env create -f install/environments/environment-bfs2.yml
+conda env create -f install/environments/environment-cp3.yml
+
+# Activate
+conda activate bfs2
+```
+
+**Common Issues:**
+- Long path errors: Enable long paths in Windows settings
+- Permission errors: Run Anaconda Prompt as Administrator
+- CUDA not found: Ensure CUDA_PATH environment variable is set
+
+### macOS
+
+**Prerequisites:**
+- Xcode Command Line Tools
+- Note: GPU support not available on macOS (no NVIDIA GPUs)
+
+```bash
+# Install Xcode tools
+xcode-select --install
+
+# Create CPU environment only
+conda env create -f install/environments/environment-bfs2.yml
+conda env create -f install/environments/environment-cp3.yml
+
+# Activate
+conda activate bfs2
+```
+
+**Common Issues:**
+- SSL certificate errors: `conda config --set ssl_verify false`
+- Qt platform errors: `pip install pyqt5`
+
+### Linux (Ubuntu/Debian)
+
+**Prerequisites:**
+```bash
+# Update system
+sudo apt-get update
+
+# Install build essentials
+sudo apt-get install build-essential
+
+# Install CUDA (for GPU support)
+# Follow NVIDIA CUDA installation guide for your distribution
+```
+
+**Installation:**
+```bash
+# Create environments
+conda env create -f install/environments/environment-bfs2-gpu.yml
+conda env create -f install/environments/environment-cp3.yml
+
+# Activate
+conda activate bfs2-gpu
+```
+
+**Common Issues:**
+- CUDA library errors: Check LD_LIBRARY_PATH includes CUDA libs
+- Display errors: Set `export QT_QPA_PLATFORM=offscreen` for headless servers
+
+---
+
+## Verification and Testing
+
+### Basic Verification
+
+```bash
+# Activate main environment
+conda activate bfs2
+
+# Test imports
+python << EOF
+from bfs2.preprocessing import crop, denoise, black_reference, z_attenuation
+from bfs2.segmentation import segment
+from bfs2.tracking import track
+from bfs2.features import extract_features
+print("All imports successful!")
+EOF
+```
+
+### Run Test Suite
+
+```bash
+# Quick tests (2-3 minutes)
+pytest -m "unit and not slow"
+
+# Full tests (5-10 minutes)
+pytest
+
+# With coverage
+pytest --cov=bfs2 --cov-report=html
+```
+
+### Test GPU Setup
+
+```bash
+# Activate GPU environment
+conda activate bfs2-gpu
+
+# Test PyTorch GPU
+python -c "import torch; print(f'CUDA available: {torch.cuda.is_available()}'); print(f'CUDA device: {torch.cuda.get_device_name(0)}')"
+
+# Test CuPy GPU
+python -c "import cupy as cp; x = cp.array([1, 2, 3]); print(f'CuPy array on GPU: {x.device}')"
+
+# Test Cellpose GPU
+python -c "from cellpose import core; print(f'Cellpose GPU enabled: {core.use_gpu()}')"
+```
+
+### Test Dual Environment Setup
+
+```bash
+# Test CP3 environment
+conda activate bfs2-cp3
+python -c "import cellpose; assert cellpose.__version__.startswith('3.'), 'Wrong Cellpose version!'; print('CP3 environment OK')"
+
+# Test main environment
+conda activate bfs2
+python -c "import cellpose; assert cellpose.__version__.startswith('4.'), 'Wrong Cellpose version!'; print('BFS2 environment OK')"
+```
+
+---
+
+## Troubleshooting
+
+### Environment Creation Fails
+
+**Error:** `ResolvePackageNotFound` or dependency conflicts
+
+**Solution:**
+```bash
+# Clear conda cache
+conda clean --all
+
+# Update conda
+conda update -n base conda
+
+# Try with mamba (faster solver)
+conda install mamba -n base
+mamba env create -f install/environments/environment-bfs2.yml
+```
+
+### Import Errors
+
+**Error:** `ModuleNotFoundError: No module named 'bfs2'`
+
+**Solution:**
+```bash
+# Ensure you're in the correct environment
+conda activate bfs2
+
+# Install in editable mode
+uv pip install --system -e .
+```
+
+### GPU Not Detected
+
+**Error:** `torch.cuda.is_available()` returns `False`
+
+**Solution:**
+```bash
+# Check NVIDIA drivers
+nvidia-smi
+
+# Check CUDA version
+nvcc --version
+
+# Reinstall PyTorch with correct CUDA version
+pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu130
+```
+
+### Cellpose Version Conflicts
+
+**Error:** Both CP3 and CP4 installed in same environment
+
+**Solution:**
+```bash
+# DO NOT try to install both versions in one environment!
+# Use separate environments:
+
+# For denoising (CP3)
+conda activate bfs2-cp3
+
+# For main pipeline (CP4)
+conda activate bfs2
+```
+
+### Out of Memory Errors
+
+**Error:** CUDA out of memory during processing
+
+**Solution:**
+```python
+# Reduce batch size in parameters
+seg_workers = 2  # Instead of 6
+
+# Process smaller volumes
+# Or use CPU mode (slower but uses system RAM)
+```
+
+For more troubleshooting, see [troubleshooting.md](troubleshooting.md).
+
+---
+
+## Next Steps
+
+After installation:
+
+1. **Quick Start:** Follow [quickstart.md](quickstart.md) to run your first analysis
+2. **Parameter Guide:** Read [BFS2_Parameter_Guide.md](BFS2_Parameter_Guide.md)
+3. **Testing:** See [testing/running-tests.md](testing/running-tests.md)
+4. **GUI Tutorial:** Launch with `bfs2-ui.bat` (Windows) or `./bfs2-ui.sh` (Linux), or `streamlit run BFS.py`
+
+---
+
+## Updating BFS2
+
+To update to the latest version:
+
+```bash
+# Activate environment
+conda activate bfs2
+
+# Pull latest code
+git pull origin main
+
+# Update dependencies
+conda env update -f install/environments/environment-bfs2.yml --prune
+
+# Reinstall BFS2
+uv pip install --system -e .
+
+# Run tests to verify
+pytest -m "unit and not slow"
+```
+
+> **Tip:** Since conda environments install via `-e ".[extras]"` from pyproject.toml,
+> running `uv pip install -e "."` after `git pull` automatically picks up any
+> dependency changes. No need to recreate the environment.
+
+---
+
+## Uninstalling
+
+To completely remove BFS2:
+
+```bash
+# Remove environments
+conda env remove -n bfs2
+conda env remove -n bfs2-gpu
+conda env remove -n bfs2-cp3
+
+# Remove repository
+rm -rf BFS/
+
+# Clean conda cache
+conda clean --all
+```
+
+---
+
+## Support
+
+If you encounter issues:
+- Check [troubleshooting.md](troubleshooting.md)
+- Search [GitHub Issues](https://github.com/AllenCell/biofile-segmentation/issues)
+- Ask in [GitHub Discussions](https://github.com/AllenCell/biofile-segmentation/discussions)
+- Contact the development team

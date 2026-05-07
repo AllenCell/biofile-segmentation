@@ -1,0 +1,474 @@
+# CLAUDE.md
+
+**TEAM MEMORY**: When Claude does something wrong, add it here. Update multiple times a week. The whole team benefits.
+
+## Project Overview
+
+BFS2 is a 3D bioimage analysis pipeline for nuclei segmentation, tracking, and feature extraction. Uses Cellpose 4 for segmentation, optionally Cellpose 3 (separate conda environment) for denoising.
+
+## Common Commands
+
+```bash
+# Development
+uv pip install --system -e ".[dev]"
+streamlit run BFS.py
+
+# Testing
+pytest -m unit                      # Fast tests only
+pytest -m "not slow and not gpu"    # Skip slow/GPU tests
+pytest --cov=bfs2 --cov-report=html
+
+# Linting & Type Checking
+ruff check --fix bfs2/ tests/
+mypy bfs2/
+
+# CLI
+bfs preprocess input.nd2 --output-dir output/
+bfs segment input/ --channel 0
+bfs pipeline input.nd2 --stages preprocess,segment,track,features
+
+# Verification Workflow (Slash Commands)
+/verify        # Static checks: tests, linting, type checking
+/verify-app    # Runtime verification: actually use the Streamlit app
+/simplify      # Code cleanup and refactoring
+/commit-push-pr # Commit and create/update PR
+```
+
+## Verification Workflow
+
+**Critical**: Always verify both statically AND by using the actual app before committing UI changes.
+
+### Standard Workflow
+```bash
+/verify        # Run tests, linting, type checking
+/verify-app    # Actually use the app (catches state/cache bugs)
+/commit-push-pr
+```
+
+### After UI/State Changes
+```bash
+/verify
+/verify-app full  # Comprehensive app testing
+/simplify         # If code needs cleanup
+/verify-app       # Re-test after simplification
+/commit-push-pr
+```
+
+### verify-app Modes
+- `/verify-app` - Smart test based on git changes (default)
+- `/verify-app full` - Comprehensive test of all functionality
+- `/verify-app quick` - Just startup and navigation check
+
+**Why verify-app is critical for Streamlit:**
+- Static tests miss state management bugs (session state lost, cache stale)
+- Unit tests can't detect UI issues (parameters don't update, widgets broken)
+- Claude Chrome Extension actually uses the app and detects subtle bugs
+- Focuses tests on what actually changed in the commit
+
+## Architecture Patterns
+
+### Typed Request/Result Pattern
+All operations use dataclass contracts in `bfs2/types/`:
+- **Requests**: `PreprocessRequest`, `SegmentationRequest`, `TrackingRequest`, `FeatureRequest`, `PipelineRequest`
+  - All extend `BaseRequest` with `analysis_id`, `run_id`, `output_dir`, `config_hash`
+- **Results**: Corresponding types extending `BaseResult` with success, timing, manifest path
+
+### Entry Points
+- **CLI**: `bfs2/cli.py` - Python Fire auto-generation
+- **REST API**: `bfs2/service/app.py` - FastAPI with Pydantic validation
+- **Web UI**: `bfs2/ui/streamlit_app/` - Multi-page Streamlit app
+
+### State Management (Streamlit)
+- Centralized in `bfs2/ui/streamlit_app/state.py`
+- `AppState` dataclass, `PipelineStage` enum
+- Functions: `init_state()`, `get_state()`, `set_state()`, `reset_state()`
+- CSV persistence: `load_params_csv_simple()`, `save_params_csv_simple()`
+
+### Cross-Cutting Concerns
+```python
+# Context for structured logging
+with context_scope(analysis_id="exp_001", stage="segmentation"):
+    # All code has access to context
+
+# Run logging
+run_logger.start_run()  # Writes manifest.json with config hash, git info
+
+# Array backend abstraction
+xp = get_array_module()  # Returns cupy or numpy
+```
+
+### Configuration
+CSV-based via `bfs2/config/parameter_manager.py`:
+- Format: `Parameter, Value, Stage, Description`
+- `BFS2Configuration` dataclass with defaults
+- Scientists can edit in Excel/Sheets
+
+## Key Modules
+
+| Module | Purpose |
+|--------|---------|
+| `bfs2/preprocessing/` | Denoise (CP3), black reference, Z-attenuation, 3D bounding box cropping |
+| `bfs2/segmentation/` | Cellpose 4, merge detection, re-segmentation |
+| `bfs2/tracking/` | Overlap, Hungarian, hybrid tracking |
+| `bfs2/features/` | Morphology, intensity, texture; CellProfiler integration |
+| `bfs2/io/` | File I/O, metadata extraction, manifests |
+| `bfs2/visualization/` | Napari viewer integration |
+
+## Dual Environment Architecture
+
+Two conda environments required:
+1. **bfs2** (main): Cellpose 4, all processing
+2. **bfs2-cp3**: Cellpose 3 for denoising (subprocess)
+
+---
+
+## Code Navigation (LSP)
+
+**Use the LSP tool with pyright for code navigation** - runs locally, faster, saves tokens.
+
+| Operation | Use Case |
+|-----------|----------|
+| `goToDefinition` | Jump to where a symbol is defined |
+| `findReferences` | Find all usages of a symbol across codebase |
+| `hover` | Get type info and docstrings |
+| `documentSymbol` | List all symbols in a file |
+| `incomingCalls` | Find what calls this function |
+| `outgoingCalls` | Find what this function calls |
+
+**Prefer LSP over Grep/Glob for:**
+- Finding where a class/function is defined
+- Finding all usages of a symbol
+- Understanding call relationships
+- Getting type information
+
+**Example workflow:**
+```
+# Instead of grepping for "PreprocessRequest"
+LSP goToDefinition → bfs2/types/requests.py:78
+LSP findReferences → 36 refs across 11 files
+LSP hover → type info + full docstring
+```
+
+---
+
+## COMMON MISTAKES - DO NOT REPEAT
+
+### Over-Engineering
+- Don't add features/refactoring beyond what was asked
+- Don't create helpers/abstractions for one-time operations
+- Don't add error handling for impossible scenarios
+- Don't design for hypothetical futures
+- Three similar lines > premature abstraction
+
+### Documentation
+- Don't add docstrings/comments/type hints to unchanged code
+- Don't create README/markdown files unless requested
+- Only comment non-obvious logic
+
+### Backwards Compatibility Theater
+- Delete unused code completely
+- No renaming to `_var`, no `# removed` comments
+- No re-exporting unused types
+
+### Stay Focused
+- Don't modify files you're not working on
+- Don't "notice" and fix unrelated issues
+- Don't modify tests when only asked about production code
+
+### Architecture Violations
+- **Always use typed Request/Result pattern** - don't pass dicts
+- **Use `xp = get_array_module()`** - never import numpy directly
+- **Use context variables** - for structured logging
+- **Update `BFS2Configuration`** - when adding CSV parameters
+- **Don't create new entry points** - only CLI/API/UI
+
+### Branch Naming
+- **NEVER use random/auto-generated branch names** (e.g., `claude/trusting-borg`, `claude/merry-otter`)
+- Always use descriptive branch names following the PR title format: `<type>/<short-description>`
+- Examples: `fix/dual-gpu-longpath`, `feat/model-caching`, `refactor/scene-loop`
+- Worktrees are no exception — rename immediately if the tool generates a random name
+
+### Detection/Compatibility Checks
+When implementing detection logic (e.g., checking if a library supports a feature):
+- Test against known positive AND negative cases before proceeding
+- Verify actual function signatures from source, not assumptions
+- Check library version and API docs before implementing version-dependent features
+- Example: Cellpose tuple support detection needed multiple iterations because initial logic didn't properly detect tuple parameter acceptance
+
+### Streamlit Widget State (CRITICAL)
+- **Always validate session state against current options** before creating selectbox/multiselect widgets
+- Stale session state (e.g., channel index 4 from a 5-channel file) causes `InvalidOptionValue` crash when options change
+- Guard pattern: `if key not in st.session_state or st.session_state[key] not in options:`
+- **Never use `st.multiselect` with `max_selections=1`** — use `st.selectbox` instead. Multiselect produces an ambiguous empty-list `[]` state that doesn't survive `sync_widget_state_from_params` resets, causing widgets to silently revert to stale CSV values
+- When adding new widgets with `key=`, ensure the pre-seed logic handles BOTH missing keys AND out-of-range values
+- The `sync_widget_state_from_params` function deletes all `*_sel` keys periodically — widget code must be resilient to this
+
+### Test Coverage (CI Requirement)
+- **All new functions MUST have tests** — Codecov CI will fail if coverage drops
+- New UI helper functions, utility functions, and any non-trivial logic need unit tests
+- Use `@pytest.mark.unit` for fast tests, `@pytest.mark.gui` for widget tests
+- If a function is too tightly coupled to Streamlit to test, extract the logic into a testable pure function
+
+### Line Endings (CRITICAL - Windows Development)
+- **ALWAYS use LF (Linux) line endings** - never CRLF (Windows)
+- This repo uses LF even though developed on Windows
+- Git is configured to prevent CRLF issues (see `.gitattributes`)
+- **NEVER write files that cause "CRLF will be replaced by LF" warnings**
+- If you see this warning, you've created a 100k+ line diff touching every file
+- Use `git config core.autocrlf input` to prevent this
+- All text files must use LF (`\n`), not CRLF (`\r\n`)
+
+---
+
+## Testing Conventions
+
+### Test Markers
+```python
+@pytest.mark.unit          # Fast (<1s), no I/O, no GPU
+@pytest.mark.integration   # Multi-component, I/O allowed
+@pytest.mark.slow          # >5 seconds
+@pytest.mark.gpu           # Requires CuPy/GPU
+@pytest.mark.gui           # GUI components
+```
+
+### Test Naming
+```python
+def test_<function>_<scenario>_<outcome>():
+    """Test that function does X when Y."""
+```
+
+### Fixtures
+- Use `tmp_path` for temporary directories
+- Shared fixtures in `tests/conftest.py`
+- Keep test data <1MB or generate programmatically
+
+### CI Coverage Requirement (CRITICAL)
+- **All new functions MUST have tests** — Codecov CI will fail if patch coverage drops below threshold
+- New UI helpers, utility functions, and non-trivial logic all require unit tests
+- GPU-dependent code: mock CuPy/CUDA with `unittest.mock` and test CPU fallback paths
+- Thread-safe code: test with concurrent threads to validate locking behavior
+- Singletons (e.g. `RunLogger`, `enable_cellpose_verbose_logging`): reset global state in `setup_method`/fixtures
+- When adding a function, add a corresponding `test_<function>_<scenario>_<outcome>` test in the same PR
+- **Never ship a function without at least one unit test** — no exceptions
+
+### Don't Test
+- Third-party libraries (Cellpose, NumPy)
+- Python built-ins
+- Trivial getters/setters
+
+---
+
+## Code Style
+
+### Naming
+- Functions: `snake_case` verbs
+- Classes: `PascalCase` nouns
+- Constants: `UPPER_SNAKE_CASE`
+- Private: `_prefix`
+
+### Imports
+1. Standard library
+2. Third-party
+3. Local
+4. Blank lines between
+
+### Error Messages
+Be specific and actionable. Include what's wrong AND how to fix it.
+```python
+# BAD: raise ValueError("Invalid input")
+# GOOD:
+raise ValueError(
+    f"Channel {channel} not found. Image has {n_channels} channels. "
+    f"Valid range: 0-{n_channels-1}"
+)
+```
+
+### Logging
+- Use context variables for structured logging
+- Levels: DEBUG (diagnostic), INFO (milestones), WARNING (unexpected), ERROR (failed)
+- Include paths, parameters, timing
+
+---
+
+## PR Workflow
+
+### Before Submitting
+```bash
+# Use slash commands (recommended)
+/verify        # Tests, linting, type checking
+/verify-app    # Actually use the Streamlit app (if UI changes)
+
+# Or manually
+pytest -m "not slow and not gpu"  # Must pass
+ruff check --fix bfs2/ tests/     # Must pass
+mypy bfs2/                        # Must pass
+git status                        # Check for unintended changes
+```
+
+### PR Title Format
+```
+<type>(<scope>): <description>
+
+Types: feat, fix, docs, refactor, test, chore
+Scopes: preprocessing, segmentation, tracking, features, api, cli, ui
+
+Examples:
+feat(tracking): add hybrid tracking method
+fix(segmentation): resolve merge detection bug
+docs: update CLAUDE.md
+```
+
+### Review Checklist
+- [ ] Typed request/result pattern
+- [ ] Uses `xp` not `np`
+- [ ] Context variables for logging
+- [ ] No over-engineering
+- [ ] No backwards-compatibility hacks
+- [ ] Tests if needed (not always)
+
+### Before Merging (CRITICAL)
+**Never merge a PR with open CodeRabbit comments or failing CI checks.**
+
+Before calling `gh pr merge`, verify:
+1. **CI is green**: `gh pr checks <PR#>` — every blocking check (Lint, Test (Linux), Test (Windows), Docs Build, Codecov) must pass. The `build-and-push` docker job is non-blocking; everything else is.
+2. **CodeRabbit feedback resolved**: `gh api repos/<owner>/<repo>/pulls/<PR#>/comments` and read every inline comment from `coderabbitai[bot]`. Each one must be either:
+   - Fixed in code with the fix pushed to the PR branch, or
+   - Explicitly dismissed with a reply explaining why it doesn't apply (e.g., false positive, out of scope).
+3. **Re-check CI** after pushing fixes — pushing new commits restarts the checks.
+
+Skipping this is how a PR ends up with an unfixed bug shipped to main and a follow-up "fix(...): address CodeRabbit findings from #N" PR. Don't do this. If the user says "merge it", check the above first; if anything is open, surface it and ask.
+
+### GitHub Action
+Comment `@claude add to CLAUDE.md: [the pattern/issue]` on PRs to auto-update this file.
+
+### Permissions Setup
+
+**Use `/permissions` instead of `--dangerously-skip-permissions`**
+
+Pre-allow safe commands to avoid permission prompts without giving unlimited access.
+
+**Team-shared permissions in `.claude/settings.json` (checked into git):**
+```json
+{
+  "permissions": {
+    "allow": [
+      "Bash(pytest:*)",
+      "Bash(ruff check:*)",
+      "Bash(mypy:*)",
+      "Bash(git add:*)",
+      "Bash(git commit:*)",
+      "Bash(git push:*)",
+      "Bash(streamlit run:*)",
+      "Bash(pkill:*)",
+      "Skill(verify)",
+      "Skill(verify-app)",
+      "Skill(simplify)",
+      "Skill(commit-push-pr)",
+      "WebSearch",
+      "WebFetch(domain:github.com)"
+    ]
+  }
+}
+```
+
+**Personal overrides in `.claude/settings.local.json` (gitignored):**
+- Add personal paths, experimental commands, or one-off approvals
+- This file is in `.gitignore` and not shared with the team
+- Merges with team settings
+
+**Why this pattern:**
+- `.claude/settings.json` - Team shares safe baseline (everyone gets same setup)
+- `.claude/settings.local.json` - Personal overrides (not tracked in git)
+- New team members get sensible defaults immediately
+- No permission prompts for common safe commands
+- Scoped access (specific allowlist, not `--dangerously-skip-permissions`)
+
+### Auto-Formatting Hooks
+
+**Use PostToolUse hooks to auto-format code after edits**
+
+PostToolUse hooks run automatically after Claude uses tools like Edit or Write. This catches formatting issues before CI, preventing "linting failed" errors.
+
+**Auto-format configuration in `.claude/settings.json`:**
+```json
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/auto_format.py\"",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+**How it works:**
+1. Claude edits a file using Edit or Write tool
+2. Hook detects it's a Python file (`.py` extension)
+3. Runs `ruff format` automatically on the file
+4. Formatting happens silently - no manual intervention needed
+5. Next git commit has properly formatted code
+
+**Benefits:**
+- Catches formatting issues immediately (not in CI later)
+- No manual `ruff format` commands needed
+- Team consistency - everyone's code auto-formats
+- Prevents "linting failed" CI errors
+
+**Why this is better than manual formatting:**
+- Claude generates 90% correct code
+- Hooks handle the last 10% (spacing, line length, etc.)
+- No failed CI runs due to formatting
+- Developers never think about formatting
+
+**Note:** Hook uses `|| true` to silently ignore errors (e.g., if ruff not installed). Add `Bash(ruff format:*)` to permissions.
+
+---
+
+## Known Issues
+
+<!-- Add issues as discovered. Use @claude on PRs to auto-add. -->
+
+### Cellpose 3 Environment Activation
+CP3 subprocess may fail if conda not in PATH. Use full path to environment.
+**File**: `bfs2/preprocessing/denoise.py`
+
+### Z-attenuation on Large Volumes
+OOM errors on volumes >10GB. Process in chunks or use CPU mode.
+**File**: `bfs2/preprocessing/z_attenuation.py`
+
+### Local `/verify` vs CI Linting
+Local `/verify` checks both `bfs2/` and `tests/` directories. CI only checks `bfs2/` (intentional - production code quality gate). This is **GOOD**: catch all issues locally before pushing to save CI runner costs. Always run `/verify` before `/commit-push-pr`.
+**Files**: `.claude/commands/verify.md` (line 34), `.github/workflows/test.yml` (line 60)
+
+---
+
+## Updating This File
+
+**Rule**: Anytime Claude does something wrong, add it immediately.
+
+```bash
+# Edit CLAUDE.md, then:
+git add CLAUDE.md
+git commit -m "docs: update CLAUDE.md - <what you added>"
+git push
+```
+
+**Or use GitHub action**: `@claude add to CLAUDE.md: [pattern/issue]` on PRs
+
+**When to update**:
+- Claude over-engineered something
+- Claude ignored a pattern
+- Wrong assumption made
+- Discovered a gotcha
+- Found a workaround
+- Team convention agreed
+
+**Keep it concise** - ~2.5k tokens. Focus on BFS2-specific patterns, not general advice.

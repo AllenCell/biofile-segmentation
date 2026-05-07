@@ -1,0 +1,232 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# C extensions
+*.so
+
+# Distribution / packaging
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+*.egg-info/
+*.whl
+.installed.cfg
+*.egg
+MANIFEST
+
+# PyInstaller
+*.manifest
+*.spec
+
+# Installer logs
+pip-log.txt
+pip-delete-this-directory.txt
+
+# Temporary uv directories (created by installer, cleaned up after)
+.uv-python/
+.uv-cache/
+
+# Unit test / coverage reports
+htmlcov/
+.tox/
+.nox/
+.coverage
+.coverage.*
+.cache
+nosetests.xml
+coverage.xml
+*.cover
+*.py,cover
+.hypothesis/
+.pytest_cache/
+cover/
+
+# Translations
+*.mo
+*.pot
+
+# Django stuff:
+*.log
+local_settings.py
+db.sqlite3
+db.sqlite3-journal
+
+# Flask stuff:
+instance/
+.webassets-cache
+
+# Scrapy stuff:
+.scrapy
+
+# Sphinx documentation
+docs/_build/
+
+# PyBuilder
+.pybuilder/
+target/
+
+# Jupyter Notebook
+.ipynb_checkpoints
+
+# IPython
+profile_default/
+ipython_config.py
+
+# pyenv
+.python-version
+
+# pipenv
+Pipfile.lock
+
+# poetry
+poetry.lock
+
+# pdm
+.pdm.toml
+
+# PEP 582
+__pypackages__/
+
+# Celery stuff
+celerybeat-schedule
+celerybeat.pid
+
+# SageMath parsed files
+*.sage.py
+
+# Environments
+.env
+.venv
+env/
+venv/
+ENV/
+env.bak/
+venv.bak/
+
+# Spyder project settings
+.spyderproject
+.spyproject
+
+# Rope project settings
+.ropeproject
+
+# mkdocs documentation
+/site
+
+# mypy
+.mypy_cache/
+.dmypy.json
+dmypy.json
+
+# Pyre type checker
+.pyre/
+
+# pytype static type analyzer
+.pytype/
+
+# Cython debug symbols
+cython_debug/
+
+# PyCharm
+.idea/
+
+# VSCode
+.vscode/
+
+# Mac OS
+.DS_Store
+
+# Windows
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# Project-specific
+
+# Benchmark scripts and results (local testing only)
+benchmark_s3_threads.py
+benchmark_results_*.txt
+
+# Data files (exclude large microscopy files)
+*.nd2
+*.czi
+*.ome.tif
+*.ome.tiff
+!tests/data/**/*.nd2
+!tests/data/**/*.czi
+!examples/data/**/*.nd2
+
+# Output directories
+output/
+results/
+bench_results/
+project/
+project2/
+projectemt/
+issue/
+nd2-fsspec-pr/
+original_scripts/
+configs/
+
+# Windows paths (removed C:\* - gitignore doesn't support Windows drive paths)
+Raw/
+Raw_Denoised/
+BlackRefSubtracted/
+AttenuationCorrected/
+SEG/
+TRACK/
+# Output features directories (uppercase, excluding bfs2/features source code)
+/FEATURES/
+!/bfs2/features/
+
+# Test data (keep small samples)
+test_data/
+!tests/fixtures/
+
+# Logs
+*.log
+logs/
+
+# Temporary files
+*.tmp
+*.temp
+*.bak
+*.swp
+*~
+
+# Model files (large)
+*.pth
+*.pt
+*.ckpt
+/models/*
+!models/README.md
+
+# Streamlit
+.streamlit/secrets.toml
+
+# Jupyter notebook checkpoints
+.ipynb_checkpoints/
+
+# Virtual environment names
+cellpose3/
+bfs2-gpu/
+Miniconda3-latest-Linux-x86_64.sh
+
+# Claude Code local settings (team settings in .claude/settings.json are tracked)
+.claude/settings.local.json
+
+# Runtime state files
+.last_project_root

@@ -1,0 +1,3369 @@
+"""
+BFS2 Command Line Interface.
+
+This module provides a comprehensive CLI for running BFS2 pipelines
+in headless mode, suitable for batch processing and automation.
+
+Usage:
+    bfs batch project/configs/processing_parameters.csv project/paths_csv/file_list.csv --stages preprocess,segment,features,track,postprocess --output-dir project --gpu
+    bfs segment --input-path data/image.nd2 --channel DAPI
+    bfs track --masks-dir project/masks/DAPI
+    bfs features --masks-dir project/masks --raw-dir project/raw --channels DAPI,GFP
+    bfs pipeline --input-path data/image.nd2 --stages segment,track,features
+
+For help:
+    bfs --help
+    bfs batch --help
+    bfs segment --help
+"""
+
+from __future__ import annotations
+
+import signal
+import sys
+import time
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, cast
+
+if TYPE_CHECKING:
+    from typing import Literal
+
+    from bfs2.plugins.base import BFS2Plugin
+
+from .api import (
+    load_params_csv,
+    run_classification,
+    run_features,
+    run_pipeline,
+    run_preprocessing,
+    run_segmentation,
+    run_tracking,
+)
+from .types import (
+    ClassificationRequest,
+    FeatureRequest,
+    PipelineRequest,
+    PreprocessRequest,
+    SegmentationRequest,
+    TrackingRequest,
+)
+
+
+def _print_result(result, verbose: bool = False):
+    """Print result summary to console."""
+    if result.success:
+        print(f"\n{'=' * 60}")
+        print(f"SUCCESS: {result.__class__.__name__.replace('Result', '')}")
+        print(f"{'=' * 60}")
+        print(f"Run ID: {result.run_id}")
+        print(f"Duration: {result.duration_seconds:.2f}s")
+
+        if result.manifest_path:
+            print(f"Manifest: {result.manifest_path}")
+
+        # Print stage-specific info
+        if hasattr(result, "masks_dir") and result.masks_dir:
+            print(f"Masks: {result.masks_dir}")
+        if hasattr(result, "num_objects"):
+            print(f"Objects: {result.num_objects}")
+        if hasattr(result, "num_tracks"):
+            print(f"Tracks: {result.num_tracks}")
+        if hasattr(result, "features_path") and result.features_path:
+            print(f"Features: {result.features_path}")
+
+        if verbose and hasattr(result, "summary_metrics") and result.summary_metrics:
+            print("\nMetrics:")
+            for key, value in result.summary_metrics.items():
+                print(f"  {key}: {value}")
+    else:
+        print(f"\n{'=' * 60}")
+        print(f"FAILED: {result.__class__.__name__.replace('Result', '')}")
+        print(f"{'=' * 60}")
+        print(f"Error: {result.error_message}")
+        sys.exit(1)
+
+
+def _progress_callback(stage: str, current: int, total: int, message: str = ""):
+    """Simple progress callback for CLI."""
+    if total > 0:
+        pct = current / total * 100
+        bar_width = 40
+        filled = int(bar_width * current / total)
+        bar = "=" * filled + "-" * (bar_width - filled)
+        print(f"\r[{bar}] {pct:5.1f}% {stage}: {message[:30]:<30}", end="", flush=True)
+        if current >= total:
+            print()  # Newline when done
+
+
+def _parse_gpu_devices_param_raw(raw: str | None) -> list[int] | None:
+    """Parse a raw GPU devices CSV value. Returns None if unset.
+
+    Accepts comma-separated integers (``"0,1"``) or the literal ``"auto"``,
+    which expands to all currently-available GPUs (or ``[0]`` if none are
+    visible). Raises ``ValueError`` on any other non-numeric value.
+    """
+    if raw is None or not raw.strip():
+        return None
+    if raw.strip().lower() == "auto":
+        from bfs2.utils.gpu_scheduler import detect_available_gpu_count
+
+        n = detect_available_gpu_count()
+        return list(range(n)) if n > 0 else [0]
+    try:
+        parsed = [int(x.strip()) for x in raw.split(",") if x.strip()]
+    except ValueError as exc:
+        raise ValueError(f"Invalid GPU device value: {raw!r} (expected comma-separated integers or 'auto')") from exc
+    devices: list[int] = []
+    seen: set[int] = set()
+    for device in parsed:
+        if device < 0:
+            raise ValueError(f"Invalid GPU device value: {raw!r} (device ids must be >= 0)")
+        if device in seen:
+            continue
+        seen.add(device)
+        devices.append(device)
+    return devices or None
+
+
+def _parse_gpu_devices(gpu_devices: str, fallback: int = 0) -> list[int]:
+    """Parse comma-separated GPU IDs with fallback."""
+    out: list[int] = []
+    seen: set[int] = set()
+    for part in str(gpu_devices).split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            gpu_id = int(part)
+        except ValueError:
+            continue
+        if gpu_id < 0 or gpu_id in seen:
+            continue
+        seen.add(gpu_id)
+        out.append(gpu_id)
+    return out or [int(fallback)]
+
+
+def _looks_like_absolute_path(path_str: str) -> bool:
+    """Return True for POSIX, UNC, or Windows drive-qualified absolute paths."""
+    path = Path(path_str)
+    if path.is_absolute():
+        return True
+    if len(path_str) >= 3 and path_str[1] == ":" and path_str[2] in ("\\", "/"):
+        return True
+    if path_str.startswith("\\\\"):
+        return True
+    return False
+
+
+def _resolve_tracking_masks_dir(
+    project_root: Path,
+    params: dict[str, Any],
+    masks_path_from_run: str | Path | None = None,
+) -> Path:
+    """Resolve the tracking masks directory using the same preference order as the GUI."""
+    if masks_path_from_run:
+        return Path(masks_path_from_run)
+
+    def _resolve_saved_folder(raw_value: Any) -> Path | None:
+        value = str(raw_value or "").strip()
+        if not value:
+            return None
+        normalized = value.replace("\\", "/")
+        if normalized in {"segmented/LabelFree", "segmented/nuclei", "segmented/cell"}:
+            return None
+        if _looks_like_absolute_path(value):
+            return Path(value)
+        if normalized.startswith("segmented/"):
+            rel = normalized[len("segmented/") :]
+            return project_root / "segmented" / Path(rel)
+        return project_root / "segmented" / Path(value)
+
+    for key in ("track_masks_folder", "seg_output_folder", "track_input_source"):
+        resolved = _resolve_saved_folder(params.get(key))
+        if resolved is not None:
+            return resolved
+
+    return project_root / "masks"
+
+
+def _resolve_predictions_path(
+    project_root: Path,
+    params: dict[str, Any],
+    predictions_artifact: Path | None = None,
+) -> str | None:
+    """Auto-discover classification predictions CSV for phenotype splitting.
+
+    Priority order:
+    1. Explicit ``phenotype_split_predictions`` param (resolved against project_root if relative)
+    2. predictions_artifact: path returned by the classify stage for *this* file (batch-safe)
+    3. Auto-detect newest predictions*.csv in <project_root>/classification/ (single-file fallback only)
+    """
+    # Explicit param takes precedence; resolve against project_root when relative
+    explicit = str(params.get("phenotype_split_predictions", "") or "").strip()
+    if explicit:
+        p = Path(explicit)
+        if not p.is_absolute():
+            p = project_root / p
+        if p.exists():
+            return str(p)
+
+    # Artifact produced by the classify stage for this specific file (batch-safe)
+    if predictions_artifact is not None and predictions_artifact.exists():
+        return str(predictions_artifact)
+
+    # Auto-detect from classify stage output – only safe for single-file runs
+    cls_dir = project_root / "classification"
+    if cls_dir.exists():
+        candidates = sorted(cls_dir.glob("predictions*.csv"), key=lambda p: p.stat().st_mtime, reverse=True)
+        if candidates:
+            return str(candidates[0])
+    return None
+
+
+def _resolve_tracking_output_dir(project_root: Path, masks_dir: Path) -> Path:
+    """Resolve the tracking output directory using the same layout as the GUI."""
+    from .utils.folder_naming import get_track_folder_name
+
+    try:
+        rel_parts = masks_dir.relative_to(project_root).parts
+    except ValueError:
+        rel_parts = ()
+
+    seg_folder_name = masks_dir.name
+    if len(rel_parts) >= 2 and rel_parts[0] == "segmented":
+        seg_folder_name = rel_parts[1]
+    elif masks_dir.parent.name == "segmented":
+        seg_folder_name = masks_dir.name
+    elif masks_dir.parent.parent.name == "segmented":
+        seg_folder_name = masks_dir.parent.name
+
+    return project_root / "tracked" / get_track_folder_name(seg_folder_name)
+
+
+def _find_existing_features_output(
+    project_root: Path,
+    input_source: str,
+    output_format: str,
+) -> Path | None:
+    """Find an existing feature output matching the configured source and format."""
+    features_dir = project_root / "features"
+    if not features_dir.exists():
+        return None
+
+    source_name = Path(str(input_source or "")).name
+    prefix = f"{source_name}_features" if source_name else "features"
+    ext_candidates = {
+        "parquet": ["parquet"],
+        "csv": ["csv"],
+        "hdf5": ["h5", "hdf5"],
+    }.get(str(output_format).lower(), [str(output_format).lower()])
+
+    for ext in ext_candidates:
+        matches = sorted(features_dir.glob(f"{prefix}*.{ext}"))
+        if matches:
+            return matches[-1]
+    return None
+
+
+def _extract_plugin_params(
+    plugin: BFS2Plugin,
+    params: dict,
+) -> dict[str, Any]:
+    """Convert CSV string values to correct Python types using widget definitions.
+
+    Reads ``plugin_<id>_<key>`` entries from the params dict and converts them
+    to the types implied by each widget's type and step attributes.
+    Falls back to widget defaults for missing keys.
+    """
+
+    widget_params: dict[str, Any] = {}
+    for widget in plugin.get_widgets():
+        csv_key = plugin.csv_key(widget.key)
+        raw = str(params.get(csv_key, "")).strip() if csv_key in params else ""
+
+        if not raw:
+            widget_params[widget.key] = widget.default
+            continue
+
+        if widget.widget_type == "checkbox":
+            widget_params[widget.key] = raw.lower() in ("true", "1", "yes")
+        elif widget.widget_type in ("number_input", "slider"):
+            # Use int if step is int-like, else float
+            try:
+                val = float(raw)
+                if widget.step is not None and widget.step == int(widget.step):
+                    widget_params[widget.key] = int(val)
+                else:
+                    widget_params[widget.key] = val
+            except ValueError:
+                widget_params[widget.key] = widget.default
+        else:
+            # selectbox, text_input, file_path
+            widget_params[widget.key] = raw
+
+    return widget_params
+
+
+def _collect_input_images_headless(project_root: Path) -> dict[str, Path]:
+    """Collect available pipeline output directories, mirroring the GUI logic."""
+    images: dict[str, Path] = {}
+
+    known_dirs = {
+        "raw": project_root / "raw",
+        "preprocessed": project_root / "preprocessed",
+        "segmented": project_root / "segmented",
+        "tracked": project_root / "tracked",
+        "features": project_root / "FEATURES",
+    }
+    for name, path in known_dirs.items():
+        if path.exists():
+            images[name] = path
+
+    skip_dirs = {
+        "configs",
+        "plugins",
+        "manifest_logs",
+        "ZarrOut",
+        "logs",
+        "plugin_output",
+        ".git",
+        "__pycache__",
+    }
+    if project_root.is_dir():
+        for subdir in project_root.iterdir():
+            if subdir.is_dir() and subdir.name not in skip_dirs and subdir.name not in images:
+                images[subdir.name] = subdir
+
+    return images
+
+
+class BFS2CLI:
+    """
+    BFS2 Analysis Pipeline CLI.
+
+    Run 3D cell segmentation, tracking, and feature extraction from the command line.
+
+    Headless batch example:
+        bfs batch F:\\Project\\configs\\processing_parameters.csv F:\\Project\\paths_csv\\file_list.csv --stages preprocess,segment,features,track,postprocess --output-dir F:\\Project --gpu
+
+    For a full description of the batch/headless workflow:
+        bfs batch --help
+
+    Beaker (AI2 cluster) commands:
+        bfs beaker spec params.csv dataset.csv --gpu-count 8 --num-nodes 4
+        bfs beaker submit beaker-spec.yaml
+        bfs beaker status 01HXYZ123
+    """
+
+    def __init__(self):
+        self.beaker = BeakerCommands()
+
+    @staticmethod
+    def _write_simple_processing_log(
+        output_dir: Path,
+        stage: str,
+        stage_params: dict,
+        extra_params: dict | None = None,
+    ) -> Path | None:
+        """Write a processing log for stages that don't use a Request dataclass."""
+        try:
+            from datetime import datetime
+
+            timestamp = datetime.now().strftime("%Y%m%dT%H%M%S")
+            log_dir = Path(output_dir) / "performance_reports" / "ProcessingLogs"
+            log_dir.mkdir(parents=True, exist_ok=True)
+            log_path = log_dir / f"{stage}_{timestamp}.log"
+
+            lines: list[str] = []
+            sep = "=" * 60
+            lines.append(sep)
+            lines.append(f"BFS2 Processing Log - {stage.upper()}")
+            lines.append(sep)
+            lines.append(f"Timestamp: {datetime.now().isoformat()}")
+            lines.append("Mode:      CLI (headless)")
+            lines.append(f"Stage:     {stage}")
+            lines.append("")
+            lines.append(f"--- Stage Parameters ({len(stage_params)} params) ---")
+            for name, value in sorted(stage_params.items()):
+                lines.append(f"{name} = {value}")
+            lines.append("")
+
+            if extra_params:
+                lines.append(f"--- Extra Parameters from CSV ({len(extra_params)} params) ---")
+                for name, value in sorted(extra_params.items()):
+                    lines.append(f"{name} = {value}")
+                lines.append("")
+
+            log_path.write_text("\n".join(lines), encoding="utf-8")
+            print(f"[ProcessingLog] {stage.upper()} | {len(stage_params)} params -> ProcessingLogs/{log_path.name}")
+            return log_path
+        except Exception as e:
+            print(f"[ProcessingLog] Warning: failed to write {stage} log: {e}")
+            return None
+
+    @staticmethod
+    def _resolve_path(path_str: str, base_dir: Path) -> str:
+        """Resolve a path relative to base_dir or CWD if not already absolute."""
+        p = Path(path_str)
+        if p.is_absolute() and p.exists():
+            return path_str
+        # Try relative to project output dir first
+        resolved = base_dir / p
+        if resolved.exists():
+            return str(resolved)
+        # Try relative to CWD (repo root where models/ typically lives)
+        cwd_resolved = Path.cwd() / p
+        if cwd_resolved.exists():
+            return str(cwd_resolved)
+        # Try relative to this file's package root (bfs2 repo)
+        pkg_root = Path(__file__).resolve().parent.parent
+        pkg_resolved = pkg_root / p
+        if pkg_resolved.exists():
+            return str(pkg_resolved)
+        return path_str
+
+    @staticmethod
+    def _parse_scene_indices(scene_value: str | None) -> list[int] | None:
+        """Parse a scene selector like '0', '0,1', or 'all'."""
+        if scene_value is None:
+            return None
+        raw = str(scene_value).strip()
+        if not raw or raw.lower() == "all":
+            return None
+        try:
+            return [int(part.strip()) for part in raw.split(",") if part.strip()]
+        except ValueError:
+            return None
+
+    @classmethod
+    def _resolve_batch_scene_inputs(
+        cls,
+        scene_parent: Path,
+        file_stem: str,
+        scene_value: str | None,
+    ) -> list[Path]:
+        """Resolve scene directories for one source file inside a shared preprocessed folder."""
+        if not scene_parent.exists():
+            return []
+
+        candidate_dirs = sorted(d for d in scene_parent.iterdir() if d.is_dir() and d.name.startswith(f"{file_stem}_S"))
+        requested_scene_indices = cls._parse_scene_indices(scene_value)
+        if requested_scene_indices is None:
+            return candidate_dirs
+
+        resolved: list[Path] = []
+        for scene_idx in requested_scene_indices:
+            suffix = f"_S{scene_idx}"
+            resolved.extend(d for d in candidate_dirs if d.name.endswith(suffix))
+        return resolved
+
+    def preprocess(
+        self,
+        input_path: str,
+        output_dir: str = "project",
+        channels: str = "",
+        denoise: bool = True,
+        black_reference: bool = True,
+        z_attenuation: bool = True,
+        gpu_device: int = 0,
+        gpu_devices: str = "",
+        gpu_slots_per_device: int = 1,
+        gpu_auto_tune: bool = True,
+        verbose: bool = False,
+    ) -> int:
+        """
+        Run preprocessing on input file.
+
+        Args:
+            input_path: Path to input file (ND2, CZI, TIFF)
+            output_dir: Output directory (default: project)
+            channels: Comma-separated list of channels to process
+            denoise: Enable Cellpose 3 denoising
+            black_reference: Enable black reference subtraction
+            z_attenuation: Enable z-attenuation correction
+            verbose: Show detailed output
+
+        Returns:
+            Exit code (0 = success, 1 = failure)
+        """
+        request = PreprocessRequest(
+            input_path=Path(input_path),
+            output_dir=Path(output_dir),
+            channels=channels.split(",") if channels else [],
+            denoise=denoise,
+            black_reference=black_reference,
+            z_attenuation=z_attenuation,
+            gpu_device=gpu_device,
+            gpu_devices=_parse_gpu_devices(gpu_devices, fallback=gpu_device),
+            gpu_slots_per_device=gpu_slots_per_device,
+            gpu_auto_tune=gpu_auto_tune,
+        )
+
+        print(f"Preprocessing: {input_path}")
+        result = run_preprocessing(request, progress_callback=_progress_callback)
+        _print_result(result, verbose)
+
+        return 0 if result.success else 1
+
+    def segment(
+        self,
+        input_path: str,
+        channel: str,
+        output_dir: str = "project",
+        model: str = "cpsam",
+        diameter: float | None = None,
+        flow_threshold: float = 0.0,
+        cellprob_threshold: float = 0.0,
+        min_size: int = 100,
+        gpu: bool = True,
+        gpu_device: int = 0,
+        gpu_devices: str = "",
+        gpu_slots_per_device: int = 1,
+        gpu_auto_tune: bool = True,
+        use_3d: bool = True,
+        verbose: bool = False,
+    ) -> int:
+        """
+        Run segmentation on input file.
+
+        Args:
+            input_path: Path to input file or preprocessed directory
+            channel: Channel name for segmentation
+            output_dir: Output directory (default: project)
+            model: Cellpose model type (for example `cpsam` or a custom model path)
+            diameter: Expected nucleus diameter (None = auto)
+            flow_threshold: Flow error threshold (0-1)
+            cellprob_threshold: Cell probability threshold (-6 to 6)
+            min_size: Minimum object size in voxels
+            gpu: Use GPU acceleration
+            use_3d: Use 3D segmentation (vs 2D stitched)
+            verbose: Show detailed output
+
+        Returns:
+            Exit code (0 = success, 1 = failure)
+        """
+        # Validate required inputs
+        if not input_path:
+            print("Error: input_path is required")
+            sys.exit(1)
+        if not channel:
+            print("Error: channel is required")
+            sys.exit(1)
+
+        request = SegmentationRequest(
+            input_path=Path(input_path),
+            channel=channel,
+            output_dir=Path(output_dir),
+            model_type=model,
+            diameter=diameter,
+            flow_threshold=flow_threshold,
+            cellprob_threshold=cellprob_threshold,
+            min_size=min_size,
+            use_gpu=gpu,
+            gpu_device=gpu_device,
+            gpu_devices=_parse_gpu_devices(gpu_devices, fallback=gpu_device),
+            gpu_slots_per_device=gpu_slots_per_device,
+            gpu_auto_tune=gpu_auto_tune,
+            seg_method="3d_flows" if use_3d else "2d_stitched",
+        )
+
+        print(f"Segmenting: {input_path} [{channel}]")
+        result = run_segmentation(request, progress_callback=_progress_callback)
+        _print_result(result, verbose)
+
+        return 0 if result.success else 1
+
+    def track(
+        self,
+        masks_dir: str,
+        output_dir: str = "project",
+        channel: str = "",
+        search_radius: float = 50.0,
+        gap_frames: int = 2,
+        min_track_length: int = 3,
+        gpu: bool = True,
+        gpu_device: int = 0,
+        gpu_devices: str = "",
+        gpu_slots_per_device: int = 1,
+        gpu_auto_tune: bool = True,
+        verbose: bool = False,
+    ) -> int:
+        """
+        Run tracking on segmentation masks.
+
+        Args:
+            masks_dir: Directory containing segmentation masks
+            output_dir: Output directory (default: project)
+            channel: Channel name (for filtering)
+            search_radius: Maximum search radius for linking (pixels)
+            gap_frames: Maximum gap for gap closing
+            min_track_length: Minimum track length to keep
+            gpu: Use GPU acceleration
+            verbose: Show detailed output
+
+        Returns:
+            Exit code (0 = success, 1 = failure)
+        """
+        # Validate required inputs
+        if not masks_dir:
+            print("Error: masks_dir is required")
+            sys.exit(1)
+
+        request = TrackingRequest(
+            masks_dir=Path(masks_dir),
+            output_dir=Path(output_dir),
+            channel=channel or "",
+            search_radius=search_radius,
+            gap_frames=gap_frames,
+            min_track_length=min_track_length,
+            use_gpu=gpu,
+            gpu_device=gpu_device,
+            gpu_devices=_parse_gpu_devices(gpu_devices, fallback=gpu_device),
+            gpu_slots_per_device=gpu_slots_per_device,
+            gpu_auto_tune=gpu_auto_tune,
+        )
+
+        print(f"Tracking: {masks_dir}")
+        result = run_tracking(request, progress_callback=_progress_callback)
+        _print_result(result, verbose)
+
+        return 0 if result.success else 1
+
+    def features(
+        self,
+        masks_dir: str,
+        raw_dir: str,
+        channels: str,
+        output_dir: str = "project",
+        measurements: str = "intensity,shape,texture",
+        gpu: bool = True,
+        output_format: str = "parquet",
+        verbose: bool = False,
+    ) -> int:
+        """
+        Extract features from masks and raw images.
+
+        Args:
+            masks_dir: Directory containing segmentation masks
+            raw_dir: Directory containing raw images
+            channels: Comma-separated list of channel names
+            output_dir: Output directory (default: project)
+            measurements: Comma-separated list of measurements
+            gpu: Use GPU acceleration
+            output_format: Output format (parquet or csv)
+            verbose: Show detailed output
+
+        Returns:
+            Exit code (0 = success, 1 = failure)
+        """
+        request = FeatureRequest(
+            masks_dir=Path(masks_dir),
+            raw_dir=Path(raw_dir),
+            channels=channels.split(",") if channels else [],
+            output_dir=Path(output_dir),
+            measurements=measurements.split(",") if measurements else [],
+            use_gpu=gpu,
+            output_format=cast("Literal['parquet', 'csv', 'hdf5']", output_format),
+        )
+
+        print(f"Extracting features: {masks_dir}")
+        result = run_features(request, progress_callback=_progress_callback)
+        _print_result(result, verbose)
+
+        return 0 if result.success else 1
+
+    def classify(
+        self,
+        features_path: str,
+        output_dir: str = "project",
+        model_path: str | None = None,
+        annotations_path: str | None = None,
+        classifier_type: str = "random_forest",
+        gpu: bool = True,
+        verbose: bool = False,
+    ) -> int:
+        """
+        Classify cells based on features.
+
+        Args:
+            features_path: Path to features file (Parquet or CSV)
+            output_dir: Output directory (default: project)
+            model_path: Path to trained model (None = train new)
+            annotations_path: Path to annotations (for training)
+            classifier_type: Type of classifier
+            gpu: Use GPU acceleration
+            verbose: Show detailed output
+
+        Returns:
+            Exit code (0 = success, 1 = failure)
+        """
+        request = ClassificationRequest(
+            features_path=Path(features_path),
+            output_dir=Path(output_dir),
+            model_path=Path(model_path) if model_path else None,
+            annotations_path=Path(annotations_path) if annotations_path else None,
+            classifier_type=cast(
+                "Literal['random_forest', 'gradient_boost', 'svm', 'ridge', 'logistic']",
+                classifier_type,
+            ),
+            use_gpu=gpu,
+        )
+
+        print(f"Classifying: {features_path}")
+        result = run_classification(request, progress_callback=_progress_callback)
+        _print_result(result, verbose)
+
+        return 0 if result.success else 1
+
+    def pipeline(
+        self,
+        input_path: str,
+        output_dir: str = "project",
+        stages: str = "preprocess,segment,features,track",
+        channel: str = "",
+        channels: str = "",
+        model: str = "cpsam",
+        gpu: bool = True,
+        verbose: bool = False,
+    ) -> int:
+        """
+        Run full analysis pipeline.
+
+        Args:
+            input_path: Path to input file
+            output_dir: Output directory (default: project)
+            stages: Comma-separated list of stages to run
+            channel: Channel for segmentation
+            channels: Channels for feature extraction (comma-separated)
+            model: Cellpose model type
+            gpu: Use GPU acceleration
+            verbose: Show detailed output
+
+        Returns:
+            Exit code (0 = success, 1 = failure)
+        """
+        if isinstance(stages, (list, tuple)):
+            stage_list = [s.strip() for s in stages]
+        else:
+            stage_list = [s.strip() for s in str(stages).split(",")]
+        if isinstance(channels, (list, tuple)):
+            channel_list = [c.strip() for c in channels]
+        else:
+            channel_list = [c.strip() for c in channels.split(",")] if channels else []
+
+        # Build stage requests
+        preprocess_req = (
+            PreprocessRequest(
+                input_path=Path(input_path),
+                output_dir=Path(output_dir),
+            )
+            if "preprocess" in stage_list
+            else None
+        )
+
+        segment_req = (
+            SegmentationRequest(
+                input_path=Path(input_path),
+                channel=channel,
+                output_dir=Path(output_dir),
+                model_type=model,
+                use_gpu=gpu,
+            )
+            if "segment" in stage_list
+            else None
+        )
+
+        track_req = (
+            TrackingRequest(
+                masks_dir=Path(output_dir) / "masks" / channel,
+                output_dir=Path(output_dir),
+                use_gpu=gpu,
+            )
+            if "track" in stage_list
+            else None
+        )
+
+        feature_req = (
+            FeatureRequest(
+                masks_dir=Path(output_dir) / "masks",
+                raw_dir=Path(output_dir) / "raw",
+                channels=channel_list or [channel],
+                output_dir=Path(output_dir),
+                use_gpu=gpu,
+            )
+            if "features" in stage_list
+            else None
+        )
+
+        request = PipelineRequest(
+            input_path=Path(input_path),
+            output_dir=Path(output_dir),
+            stages=stage_list,
+            preprocess=preprocess_req,
+            segmentation=segment_req,
+            tracking=track_req,
+            features=feature_req,
+        )
+
+        print(f"Running pipeline: {input_path}")
+        print(f"Stages: {', '.join(stage_list)}")
+
+        result = run_pipeline(request, progress_callback=_progress_callback)
+        _print_result(result, verbose)
+
+        return 0 if result.success else 1
+
+    def info(self) -> None:
+        """Show BFS2 version and system information."""
+        from . import __version__
+        from .io.manifest import get_environment_info, get_gpu_info
+
+        env_info = get_environment_info()
+        gpu_info = get_gpu_info()
+
+        print(f"\nBFS2 v{__version__}")
+        print(f"{'=' * 40}")
+        print(f"Python: {env_info['python_version'].split()[0]}")
+        print(f"Platform: {env_info['platform']}")
+        print(f"Hostname: {env_info['hostname']}")
+        print()
+        print("GPU:")
+        if gpu_info["available"]:
+            print("  Available: Yes")
+            print(f"  Name: {gpu_info['name']}")
+            print(f"  Memory: {gpu_info['memory_gb']:.1f} GB")
+            if gpu_info["cuda_version"]:
+                print(f"  CUDA: {gpu_info['cuda_version']}")
+        else:
+            print("  Available: No (CuPy not installed)")
+
+    def version(self) -> None:
+        """Show BFS2 version."""
+        from . import __version__
+
+        print(f"bfs2 {__version__}")
+
+    def _do_postprocess(
+        self,
+        project_path: Path,
+        output_dir_name: str = "ZarrOut",
+        xy_chunk: int = 1024,
+        z_chunk: int = 64,
+        clevel: int = 1,
+        threads: int = 8,
+        workers: int = 4,
+        zarr_format: int = 2,
+        voxel_xy_um: float | None = None,
+        voxel_z_um: float | None = None,
+        network_base: str = "",
+        copy_workers: int = 8,
+        overwrite: bool = False,
+        manifest_output: str = "",
+        manifest_format: str = "yaml",
+        manifest_name: str = "",
+        manifest_always: bool = False,
+        include_image_folders: bool = True,
+        include_mask_folders: bool = True,
+        include_image_zarrs: bool = True,
+        include_mask_zarrs: bool = True,
+        indent: str = "",
+        # --- Parameters matching GUI convert_folder call ---
+        selected_tiff_targets: list[str] | None = None,
+        channels: str | None = None,
+        compression_backend: str = "blosc",
+        nvcomp_devices: str | None = None,
+        prefetch_readers: int = 4,
+        chunk_mode: str = "fixed",
+        layer_name_components: list[str] | None = None,
+        # --- Network copy filtering ---
+        selected_zarr_dirs: list[str] | None = None,
+        selected_artifact_items: list[str] | None = None,
+        manifest_grouping: str = "per_scene",
+        # --- Pyramid / sharding ---
+        pyramid_levels: int = 0,
+        enable_sharding: bool = False,
+        shard_z_blocks: int | None = None,
+    ) -> bool:
+        """Shared TIFF-to-OME-Zarr conversion, network copy, and manifest generation.
+
+        Returns True if all conversions succeeded, False if any failed.
+        """
+        from .postprocessing.omezarr_converter import convert_folder
+
+        # Fail fast on invalid pyramid/sharding combinations
+        if pyramid_levels < -1:
+            raise ValueError(
+                f"Invalid pyramid_levels={pyramid_levels}. "
+                "Use 0 to disable, -1 for auto, or a positive integer for explicit level count."
+            )
+        if enable_sharding and zarr_format != 3:
+            raise ValueError(
+                f"Chunk sharding requires zarr_format=3, but zarr_format={zarr_format} was specified. "
+                "Set zarr_format=3 or disable sharding with enable_sharding=False."
+            )
+        if shard_z_blocks is not None and shard_z_blocks <= 0:
+            raise ValueError(
+                f"Invalid shard_z_blocks={shard_z_blocks}. "
+                "Must be a positive integer, or omit to use the full Z stack per shard."
+            )
+
+        zarr_output_base = project_path / output_dir_name
+
+        _MASK_KEYWORDS = {"mask", "track", "segment", "label", "tracked", "segmented"}
+        _STRONG_MASK_KEYWORDS = {"mask", "track", "segment", "tracked", "segmented"}
+        _SKIP_DIRS = {
+            output_dir_name,
+            "configs",
+            "manifest_logs",
+            "FEATURES",
+            "features",
+            "CLASSIFICATION",
+            "classifier_predictions",
+            "__pycache__",
+            "paths_csv",
+            "performance_reports",
+            "classification",
+            "plugins",
+            # plugin_output has canonical <slug>/{images,labels,...}/ substructure;
+            # it is handled below rather than by the generic top-level scanner.
+            "plugin_output",
+        }
+        _CONTAINER_DIRS = {"preprocessed", "segmented", "tracked"}
+
+        def _is_label_free_folder(name: str) -> bool:
+            name_lower = name.lower()
+            return "labelfree" in name_lower or "label_free" in name_lower or "label-free" in name_lower
+
+        def _is_mask_folder(name: str) -> bool:
+            name_lower = name.lower()
+            if any(kw in name_lower for kw in _STRONG_MASK_KEYWORDS):
+                return True
+            if _is_label_free_folder(name):
+                return False
+            return "label" in name_lower
+
+        def _has_any_tiffs(path: Path) -> bool:
+            return any(f.suffix.lower() in (".tif", ".tiff") for f in path.rglob("*") if f.is_file())
+
+        def _iter_conversion_dirs(base_dir: Path) -> list[Path]:
+            """Expand aggregate folders into concrete TIFF-bearing conversion roots."""
+            if not base_dir.is_dir() or not _has_any_tiffs(base_dir):
+                return []
+
+            direct_tiffs = any(f.suffix.lower() in (".tif", ".tiff") for f in base_dir.iterdir() if f.is_file())
+            child_dirs = [
+                child
+                for child in sorted(base_dir.iterdir())
+                if child.is_dir() and not child.name.startswith((".", "_")) and _has_any_tiffs(child)
+            ]
+            if base_dir.name in _CONTAINER_DIRS or (child_dirs and not direct_tiffs):
+                return child_dirs
+            return [base_dir]
+
+        if layer_name_components is None:
+            layer_name_components = ["Subfolder", "Position"]
+
+        def _warn_about_unselected_container_children(labels: list[str]) -> None:
+            selected_children_by_container: dict[str, set[str]] = {}
+            selected_all_containers: set[str] = set()
+
+            for raw_label in labels:
+                label_path = Path(raw_label[:-2] if raw_label.endswith("/*") else raw_label)
+                if not label_path.parts:
+                    continue
+
+                container_name = label_path.parts[0]
+                if container_name not in _CONTAINER_DIRS:
+                    continue
+
+                if raw_label.endswith("/*") or len(label_path.parts) == 1:
+                    selected_all_containers.add(container_name)
+                    continue
+
+                selected_children_by_container.setdefault(container_name, set()).add(label_path.parts[1])
+
+            for container_name, selected_children in sorted(selected_children_by_container.items()):
+                if container_name in selected_all_containers:
+                    continue
+
+                container_dir = project_path / container_name
+                available_children = {child.name for child in _iter_conversion_dirs(container_dir)}
+                omitted_children = sorted(available_children - selected_children)
+                if omitted_children:
+                    print(
+                        f"{indent}  Warning: saved TIFF target selection under {container_name} "
+                        f"omits {len(omitted_children)} TIFF folder(s): {', '.join(omitted_children)}"
+                    )
+
+        def _warn_about_unselected_zarr_dirs(labels: list[str]) -> None:
+            available_labels: set[str] = set()
+            for top_level in sorted(project_path.iterdir()):
+                if not top_level.is_dir() or top_level.name.startswith((".", "_")) or top_level.name in _SKIP_DIRS:
+                    continue
+                for candidate in _iter_conversion_dirs(top_level):
+                    rel_name = str(candidate.relative_to(project_path)).replace("\\", "/")
+                    is_mask = _is_mask_folder(rel_name)
+                    if (is_mask and include_mask_folders) or (not is_mask and include_image_folders):
+                        available_labels.add(rel_name)
+
+            selected_labels = set(labels)
+            omitted_labels = sorted(available_labels - selected_labels)
+            if omitted_labels:
+                print(
+                    f"{indent}  Warning: saved zarr-directory selection omits "
+                    f"{len(omitted_labels)} TIFF folder(s): {', '.join(omitted_labels)}"
+                )
+
+        def _normalize_selected_zarr_dir(label: str) -> str:
+            normalized = str(label).strip().replace("\\", "/").strip("/")
+            if not normalized:
+                return ""
+
+            output_prefix = f"{output_dir_name}/"
+            if normalized == output_dir_name:
+                return ""
+            if normalized.startswith(output_prefix):
+                normalized = normalized[len(output_prefix) :]
+            return normalized.strip("/")
+
+        # Resolve conversion targets.
+        # When both include_image_folders and include_mask_folders are True and
+        # no specific zarr dirs are selected, always auto-discover ALL output
+        # folders — the GUI-saved tiff_targets list may be stale or incomplete
+        # for headless batch runs with new files.
+        _use_auto_discovery = include_image_folders and include_mask_folders and not selected_zarr_dirs
+
+        conversion_targets: list[tuple[Path, Path, str]] = []  # (input_dir, output_dir, label)
+        normalized_selected_zarr_dirs = [
+            normalized
+            for normalized in (_normalize_selected_zarr_dir(label) for label in (selected_zarr_dirs or []))
+            if normalized
+        ]
+        if normalized_selected_zarr_dirs:
+            _warn_about_unselected_zarr_dirs(normalized_selected_zarr_dirs)
+            seen_requested_labels: set[str] = set()
+            for normalized_label in normalized_selected_zarr_dirs:
+                if normalized_label in seen_requested_labels:
+                    continue
+                seen_requested_labels.add(normalized_label)
+
+                input_dir = project_path / normalized_label
+                if not input_dir.is_dir() or not _has_any_tiffs(input_dir):
+                    print(f"{indent}  Warning: selected zarr directory has no TIFF source folder: {normalized_label}")
+                    continue
+
+                if input_dir.name in _CONTAINER_DIRS:
+                    for child in _iter_conversion_dirs(input_dir):
+                        rel_child = child.relative_to(project_path)
+                        conversion_targets.append((child, zarr_output_base / rel_child, str(rel_child)))
+                else:
+                    conversion_targets.append((input_dir, zarr_output_base / normalized_label, normalized_label))
+        elif selected_tiff_targets and not _use_auto_discovery:
+            _warn_about_unselected_container_children(selected_tiff_targets)
+            for label in selected_tiff_targets:
+                if label.endswith("/*"):
+                    # "all" mode: expand to direct child subdirs containing TIFFs
+                    folder_name = label[:-2]
+                    parent = project_path / folder_name
+                    if parent.is_dir():
+                        for child in _iter_conversion_dirs(parent):
+                            rel_child = child.relative_to(project_path)
+                            conversion_targets.append((child, zarr_output_base / rel_child, str(rel_child)))
+                else:
+                    input_dir = project_path / label
+                    expanded_dirs = _iter_conversion_dirs(input_dir)
+                    if expanded_dirs:
+                        for child in expanded_dirs:
+                            rel_child = child.relative_to(project_path)
+                            conversion_targets.append((child, zarr_output_base / rel_child, str(rel_child)))
+                    else:
+                        print(f"{indent}  Warning: target not found: {label}")
+        else:
+            # Auto-discovery: scan top-level dirs AND their immediate subdirectories
+            # (e.g., preprocessed/Raw_Crop/, preprocessed/LabelFree_Crop/,
+            #        segmented/..., tracked/...)
+            print(
+                f"{indent}  Auto-discovering TIFF folders (include_images={include_image_folders}, include_masks={include_mask_folders})..."
+            )
+            for d in sorted(project_path.iterdir()):
+                if not d.is_dir() or d.name.startswith((".", "_")) or d.name in _SKIP_DIRS:
+                    continue
+
+                for sub in _iter_conversion_dirs(d):
+                    rel_name = str(sub.relative_to(project_path))
+                    is_mask = _is_mask_folder(rel_name)
+                    is_lf = _is_label_free_folder(rel_name)
+                    kind = "mask" if is_mask else ("label-free image" if is_lf else "image")
+                    included = (is_mask and include_mask_folders) or (not is_mask and include_image_folders)
+                    if included:
+                        conversion_targets.append((sub, zarr_output_base / rel_name, rel_name))
+                        print(f"{indent}    {rel_name} ({kind})")
+                    else:
+                        print(f"{indent}    {rel_name} ({kind}) — skipped")
+
+            # Plugin outputs use a canonical type-based layout
+            # (plugin_output/<slug>/{images,labels,...}). Descend two levels
+            # so labels/ → mask zarr and images/ → image zarr, matching
+            # the UI's plugin-output discovery path.
+            from bfs2.postprocessing.plugin_manifest import (
+                discover_plugin_outputs,
+                filter_raster_entries,
+            )
+
+            for entry in filter_raster_entries(discover_plugin_outputs(project_path)):
+                sub = entry["path"]
+                rel_name = str(sub.relative_to(project_path)).replace("\\", "/")
+                is_mask = entry["kind"] == "labels"
+                included = (is_mask and include_mask_folders) or (not is_mask and include_image_folders)
+                kind = "mask" if is_mask else "image"
+                if included:
+                    conversion_targets.append((sub, zarr_output_base / rel_name, rel_name))
+                    print(f"{indent}    {rel_name} ({kind})")
+                else:
+                    print(f"{indent}    {rel_name} ({kind}) — skipped")
+
+        deduped_targets: list[tuple[Path, Path, str]] = []
+        seen_labels: set[str] = set()
+        for input_dir, folder_output, label in conversion_targets:
+            if label in seen_labels:
+                continue
+            seen_labels.add(label)
+            deduped_targets.append((input_dir, folder_output, label))
+        conversion_targets = deduped_targets
+
+        failed_folders: list[str] = []
+        if not conversion_targets:
+            print(f"{indent}No TIFF folders found for conversion; continuing with existing Zarr outputs.")
+        else:
+            print(f"{indent}Found {len(conversion_targets)} TIFF folder(s) to convert")
+        for input_dir, folder_output, label in conversion_targets:
+            print(f"{indent}  Converting {label}...")
+            try:
+                # Build layer name prefix from components (matches GUI logic)
+                prefix_parts: list[str] = []
+                if "Folder" in layer_name_components:
+                    prefix_parts.append(input_dir.parent.name)
+                if "Subfolder" in layer_name_components:
+                    prefix_parts.append(input_dir.name)
+                built_prefix = "_".join(prefix_parts) if prefix_parts else ""
+                include_position = "Position" in layer_name_components
+
+                kw: dict = {
+                    "input_dir": str(input_dir),
+                    "output_dir": str(folder_output),
+                    "xy_chunk": xy_chunk,
+                    "z_chunk": z_chunk,
+                    "clevel": clevel,
+                    "threads": threads,
+                    "workers": workers,
+                    "zarr_format": zarr_format,
+                    "chunk_mode": chunk_mode,
+                    "compression_backend": compression_backend,
+                    "prefetch_readers": prefetch_readers,
+                    "layer_name_prefix": built_prefix,
+                    "include_position_in_prefix": include_position,
+                    "pyramid_levels": pyramid_levels,
+                    "is_mask": _is_mask_folder(label),
+                    "enable_sharding": enable_sharding,
+                    "shard_z_blocks": shard_z_blocks,
+                }
+                if channels is not None:
+                    kw["channels"] = channels
+                if nvcomp_devices is not None:
+                    kw["nvcomp_devices"] = nvcomp_devices
+                if voxel_xy_um is not None:
+                    kw["voxel_xy_um"] = voxel_xy_um
+                if voxel_z_um is not None:
+                    kw["voxel_z_um"] = voxel_z_um
+                convert_folder(**kw)
+                print(f"{indent}    {label} converted")
+            except Exception as e:
+                print(f"{indent}    Conversion failed for {label}: {e}")
+                failed_folders.append(label)
+
+        if failed_folders:
+            print(f"{indent}  {len(failed_folders)} folder(s) failed: {', '.join(failed_folders)}")
+
+        def _filter_zarr_items(items: list) -> list:
+            if include_image_zarrs and include_mask_zarrs:
+                return items
+
+            def _zarr_is_mask(item: dict) -> bool:
+                # Check parent directory name from relative_path (e.g. "Masks/pos_001.zarr" → "Masks")
+                rel = item.get("relative_path", "")
+                parent = str(Path(rel).parent) if rel else ""
+                return _is_mask_folder(parent) or _is_mask_folder(item.get("name", ""))
+
+            return [
+                item
+                for item in items
+                if ((_zarr_is_mask(item) and include_mask_zarrs) or (not _zarr_is_mask(item) and include_image_zarrs))
+            ]
+
+        def _filter_by_selected_zarrs(items: list) -> list:
+            if not selected_zarr_dirs:
+                return items
+            selected_set = {
+                normalized
+                for normalized in (_normalize_selected_zarr_dir(sel) for sel in selected_zarr_dirs)
+                if normalized
+            }
+            return [
+                item
+                for item in items
+                if any(
+                    sel in str(item.get("name", "")).replace("\\", "/").strip("/")
+                    or sel in str(item.get("relative_path", "")).replace("\\", "/").strip("/")
+                    for sel in selected_set
+                )
+            ]
+
+        # Build artifact items from selected_artifact_items labels
+        def _build_artifact_items() -> list[dict]:
+            if not selected_artifact_items:
+                return []
+            items: list[dict] = []
+            for label in selected_artifact_items:
+                # Strip display-label prefix (e.g. "Features: FEATURES/morphology.csv" -> "FEATURES/morphology.csv")
+                raw = label.split(": ", 1)[-1] if ": " in label else label
+                artifact_path = project_path / raw
+                if artifact_path.exists():
+                    items.append(
+                        {
+                            "name": artifact_path.name,
+                            "path": str(artifact_path),
+                            "relative_path": raw,
+                            "item_type": "file",
+                        }
+                    )
+            return items
+
+        # Network copy
+        if network_base:
+            from .postprocessing.manifest_generator import copy_to_network, scan_zarr_outputs
+
+            zarr_items = _filter_by_selected_zarrs(
+                _filter_zarr_items(scan_zarr_outputs(str(zarr_output_base), recursive=True))
+            )
+            artifact_items = _build_artifact_items()
+            if not artifact_items and not selected_artifact_items:
+                # Auto-discover only when no explicit selection was provided
+                artifact_items = self._discover_project_artifacts(project_path)
+            copy_items = zarr_items + artifact_items
+            if copy_items:
+                print(f"{indent}  Copying {len(copy_items)} item(s) to network...")
+                copy_summary = copy_to_network(
+                    source_dir=str(project_path),
+                    network_path=network_base,
+                    zarr_items=copy_items,
+                    overwrite=overwrite,
+                    n_workers=copy_workers,
+                )
+                if copy_summary.get("failed", 0) > 0:
+                    print(f"{indent}  Network copy failed for {copy_summary['failed']} item(s)")
+                    for name, _reason in copy_summary.get("failed_items", []):
+                        failed_folders.append(f"copy:{name}")
+
+        # Manifest generation
+        if manifest_always or manifest_output or network_base:
+            from .postprocessing.manifest_generator import generate_manifest, scan_zarr_outputs
+
+            manifest_dir = Path(manifest_output) if manifest_output else project_path / "manifests"
+            manifest_dir.mkdir(parents=True, exist_ok=True)
+            zarr_items = _filter_by_selected_zarrs(
+                _filter_zarr_items(scan_zarr_outputs(str(zarr_output_base), recursive=True))
+            )
+
+            # Discover non-zarr artifacts (features, classification, tracking CSVs)
+            # so they are also catalogued in the manifest.
+            artifact_items = _build_artifact_items()
+            if not artifact_items and not selected_artifact_items:
+                # Auto-discover only when no explicit selection was provided
+                artifact_items = self._discover_project_artifacts(project_path)
+
+            all_manifest_items = zarr_items + artifact_items
+            if all_manifest_items:
+                mname = manifest_name or project_path.name
+                ext = ".yaml" if manifest_format == "yaml" else ".csv"
+
+                # Group items for separate manifests based on manifest_grouping
+                groups: dict[str, list[dict]] = {}
+                for item in all_manifest_items:
+                    if manifest_grouping == "per_type":
+                        key = str(item.get("artifact_group") or item.get("item_type") or "output")
+                    else:  # per_scene
+                        key = str(
+                            item.get("scene_name") or Path(str(item.get("relative_path", ""))).parts[0]
+                            if item.get("relative_path")
+                            else "output"
+                        )
+                    groups.setdefault(key, []).append(item)
+
+                if len(groups) <= 1:
+                    # Single group — generate one manifest as before
+                    out_file = manifest_dir / f"{mname}{ext}"
+                    generate_manifest(
+                        zarr_items=all_manifest_items,
+                        output_path=out_file,
+                        format=manifest_format,
+                        network_base_path=network_base if network_base else None,
+                        manifest_name=mname,
+                    )
+                    print(
+                        f"{indent}  Manifest generated: {out_file} ({len(zarr_items)} zarr + {len(artifact_items)} artifacts)"
+                    )
+                else:
+                    for group_name, items in groups.items():
+                        group_label = group_name.replace("/", "_").replace("\\", "_")
+                        group_mname = f"{mname}_{group_label}"
+                        out_file = manifest_dir / f"{group_mname}{ext}"
+                        generate_manifest(
+                            zarr_items=items,
+                            output_path=out_file,
+                            format=manifest_format,
+                            network_base_path=network_base if network_base else None,
+                            manifest_name=group_mname,
+                        )
+                    print(
+                        f"{indent}  Generated {len(groups)} manifests ({manifest_grouping}): "
+                        f"{len(zarr_items)} zarr + {len(artifact_items)} artifacts"
+                    )
+            else:
+                print(f"{indent}  Warning: No outputs found for manifest generation")
+
+        return not failed_folders
+
+    @staticmethod
+    def _discover_project_artifacts(project_path: Path) -> list[dict]:
+        """Discover non-zarr artifacts for manifest + network copy.
+
+        Covers ``FEATURES/``, ``features/``, ``CLASSIFICATION/``,
+        ``classifier_predictions/``, tracking CSVs, ``performance_reports/``,
+        ``configs/``, and every non-raster file under
+        ``plugin_output/<slug>/`` (tables, plots, metadata, arrays). Raster
+        plugin outputs (``images``, ``labels``) are handled by the zarr
+        conversion pass and are intentionally excluded here.
+        """
+        artifacts: list[dict] = []
+        seen_paths: set[Path] = set()
+
+        def _add_file(file_path: Path, group: str) -> None:
+            if not file_path.is_file() or file_path in seen_paths:
+                return
+            if any(part.endswith(".zarr") for part in file_path.parts):
+                return
+            rel_path = file_path.relative_to(project_path)
+            artifacts.append(
+                {
+                    "name": file_path.stem,
+                    "path": str(file_path),
+                    "relative_path": str(rel_path),
+                    "item_type": "file",
+                    "artifact_group": group,
+                    "source_label": group,
+                }
+            )
+            seen_paths.add(file_path)
+
+        # Features and classification outputs
+        for dirname, group in (
+            ("FEATURES", "features"),
+            ("features", "features"),
+            ("CLASSIFICATION", "classification"),
+            ("classifier_predictions", "classification"),
+        ):
+            root = project_path / dirname
+            if not root.exists():
+                continue
+            for file_path in sorted(root.rglob("*")):
+                if file_path.is_file():
+                    _add_file(file_path, group)
+
+        # Tracking CSV outputs
+        for file_path in sorted(project_path.rglob("*.csv")):
+            lower_parts = {part.lower() for part in file_path.parts}
+            # Skip files that belong to performance_reports or configs directories
+            if "performance_reports" in lower_parts or "configs" in lower_parts:
+                continue
+            if "track" in lower_parts or any("track" in part for part in lower_parts):
+                _add_file(file_path, "tracking")
+
+        # Performance reports
+        perf_root = project_path / "performance_reports"
+        if perf_root.exists():
+            for file_path in sorted(perf_root.rglob("*")):
+                if file_path.is_file():
+                    _add_file(file_path, "performance_reports")
+
+        # Config files
+        config_root = project_path / "configs"
+        if config_root.exists():
+            for file_path in sorted(config_root.rglob("*")):
+                if file_path.is_file():
+                    _add_file(file_path, "config")
+
+        # Plugin outputs (non-raster kinds only — images/labels are routed to
+        # the zarr conversion pass separately). This uses the same
+        # ``discover_plugin_outputs`` helper that manifest_generator consumes,
+        # so manifest and network copy stay in sync with plugin artifacts.
+        try:
+            from .postprocessing.plugin_manifest import discover_plugin_outputs
+
+            for entry in discover_plugin_outputs(project_path):
+                if entry["kind"] in ("images", "labels"):
+                    continue
+                group = f"plugin:{entry['plugin_id']}:{entry['kind']}"
+                for file_path in entry["files"]:
+                    _add_file(file_path, group)
+        except Exception as plugin_exc:
+            print(f"Warning: failed to discover plugin artifacts: {plugin_exc}")
+
+        return artifacts
+
+    def postprocess(
+        self,
+        project_dir: str,
+        output_dir_name: str = "ZarrOut",
+        xy_chunk: int = 1024,
+        z_chunk: int = 64,
+        clevel: int = 1,
+        threads: int = 8,
+        workers: int = 4,
+        zarr_format: int = 2,
+        network_base: str = "",
+        copy_workers: int = 8,
+        manifest_format: str = "yaml",
+        manifest_name: str = "",
+        pyramid_levels: int = 0,
+        enable_sharding: bool = False,
+        shard_z_blocks: int | None = None,
+    ) -> int:
+        """
+        Run postprocessing (OME-Zarr conversion, network copy, manifest).
+
+        Converts TIFF folders in project_dir to OME-Zarr format, optionally
+        copies to a network location and generates manifests.
+
+        Args:
+            project_dir: Project directory containing TIFF folders
+            output_dir_name: Subdirectory name for zarr output (default: ZarrOut)
+            xy_chunk: XY chunk size for zarr (default: 1024)
+            z_chunk: Z chunk size for zarr (default: 64)
+            clevel: Compression level 0-5 (default: 1)
+            threads: Threads per worker (default: 8)
+            workers: Parallel workers (default: 4)
+            zarr_format: Zarr format version 2 or 3 (default: 2)
+            network_base: Network path for copy (empty = skip)
+            copy_workers: Threads for network copy (default: 8)
+            manifest_format: Manifest format yaml or csv (default: yaml)
+            manifest_name: Short manifest name (default: project dir name)
+            pyramid_levels: Pyramid levels (0=none, -1=auto, N=specific)
+            enable_sharding: Enable chunk sharding (requires zarr v3)
+            shard_z_blocks: Z-chunk blocks per shard (None=full Z stack)
+
+        Returns:
+            Exit code (0 = success, 1 = failure)
+        """
+        project_path = Path(project_dir)
+        if not project_path.is_dir():
+            print(f"Error: Project directory not found: {project_dir}")
+            return 1
+
+        ok = self._do_postprocess(
+            project_path=project_path,
+            output_dir_name=output_dir_name,
+            xy_chunk=xy_chunk,
+            z_chunk=z_chunk,
+            clevel=clevel,
+            threads=threads,
+            workers=workers,
+            zarr_format=zarr_format,
+            network_base=network_base,
+            copy_workers=copy_workers,
+            manifest_format=manifest_format,
+            manifest_name=manifest_name,
+            manifest_always=True,
+            pyramid_levels=pyramid_levels,
+            enable_sharding=enable_sharding,
+            shard_z_blocks=shard_z_blocks,
+        )
+        if ok:
+            print("Postprocessing complete")
+            return 0
+        print("Postprocessing finished with errors")
+        return 1
+
+    def service(
+        self,
+        host: str = "0.0.0.0",
+        port: int = 8000,
+        reload: bool = False,
+        workers: int = 1,
+    ) -> None:
+        """
+        Start the BFS2 REST API server.
+
+        Args:
+            host: Host address to bind to
+            port: Port number to listen on
+            reload: Enable auto-reload for development
+            workers: Number of worker processes
+        """
+        try:
+            import uvicorn  # type: ignore[import-untyped]
+        except ImportError:
+            print("Error: uvicorn not installed.")
+            print("Install with: pip install bfs2[fastapi]")
+            sys.exit(1)
+
+        print(f"Starting BFS2 API server on http://{host}:{port}")
+        print("Press Ctrl+C to stop")
+
+        uvicorn.run(
+            "bfs2.service.app:app",
+            host=host,
+            port=port,
+            reload=reload,
+            workers=workers if not reload else 1,
+        )
+
+    def batch(
+        self,
+        params_csv: str,
+        dataset_csv: str,
+        stages: str = "preprocess,segment,features,classify,track",
+        output_dir: str = "project",
+        gpu: bool = True,
+        verbose: bool = False,
+        shard_index: int | None = None,
+        num_shards: int | None = None,
+    ) -> int:
+        """
+        Run batch processing from CSV files.
+
+        This is the main entry point for headless batch processing.
+        It reads parameters from a processing_parameter.csv file and
+        processes multiple files listed in a dataset CSV.
+
+        Stage order matches the GUI: preprocess → segment → features →
+        classify → track → plugins → postprocess.  Classification runs
+        before tracking so that phenotype predictions are available for
+        phenotype-based track splitting. Plugins run before postprocess
+        so plugin outputs are packaged into OME-Zarr and the project
+        manifest in the same batch run.
+
+        Args:
+            params_csv: Path to processing_parameter.csv
+            dataset_csv: Path to CSV with dataset paths (scene_path column)
+            stages: Comma-separated list of stages to run
+                    (preprocess, segment, features, classify, track, plugins, postprocess)
+            output_dir: Base output directory
+            gpu: Use GPU acceleration
+            verbose: Show detailed output
+            shard_index: Process only shard N of the dataset (0-based).
+                         Auto-detected from BEAKER_REPLICA_RANK env var if not set.
+            num_shards: Total number of shards to split dataset into.
+                        Auto-detected from BEAKER_REPLICA_COUNT env var if not set.
+
+        Examples:
+            bfs batch params.csv dataset.csv --stages preprocess,segment
+            bfs batch processing_parameter.csv dataset_paths.csv --output-dir /data/output
+            bfs batch params.csv dataset.csv --shard-index 0 --num-shards 4
+            bfs batch F:\\Project\\configs\\processing_parameters.csv F:\\Project\\paths_csv\\file_list.csv --stages preprocess,segment,features,classify,track,postprocess --output-dir F:\\Project --gpu
+
+        Returns:
+            Exit code (0 = success, 1 = failure)
+        """
+        import pandas as pd
+
+        params_path = Path(params_csv)
+        dataset_path = Path(dataset_csv)
+
+        if not params_path.exists():
+            print(f"Error: Parameters file not found: {params_csv}")
+            return 1
+
+        if not dataset_path.exists():
+            print(f"Error: Dataset file not found: {dataset_csv}")
+            return 1
+
+        # Load parameters through the same migration/loader path used by the GUI.
+        print(f"Loading parameters from: {params_csv}")
+        from .config.params_io import migrate_params_csv
+
+        migrate_params_csv(params_path)
+        params = load_params_csv(params_path)
+        params["input_mode"] = "CSV File of Paths"
+        params["file_list_csv"] = str(dataset_path)
+        params["raw"] = str(dataset_path)
+
+        # Load dataset
+        print(f"Loading dataset from: {dataset_csv}")
+        dataset_df = pd.read_csv(dataset_path)
+
+        # Find the scene_path or path column
+        path_column = None
+        for col in ["scene_path", "path", "file_path", "input_path"]:
+            if col in dataset_df.columns:
+                path_column = col
+                break
+
+        if path_column is None:
+            print("Error: No path column found. Expected one of: scene_path, path, file_path, input_path")
+            print(f"Found columns: {list(dataset_df.columns)}")
+            return 1
+
+        # Honor the filelist `selected` column if present. Excel-round-tripped
+        # CSVs store booleans as strings ("TRUE"/"FALSE"), so use coerce_bool_series
+        # — `df[df["selected"]]` would silently keep every row because
+        # bool("FALSE") is True in Python.
+        if "selected" in dataset_df.columns:
+            from .utils.scene_selection import coerce_bool_series
+
+            mask = coerce_bool_series(pd.Series(dataset_df["selected"]))
+            n_total = len(dataset_df)
+            dataset_df = dataset_df.loc[mask].reset_index(drop=True)
+            n_kept = len(dataset_df)
+            if n_kept < n_total:
+                print(f"  Filelist selection: keeping {n_kept}/{n_total} rows where selected=True")
+            if n_kept == 0:
+                print("Error: No rows in filelist have selected=True. Nothing to process.")
+                return 1
+
+        if isinstance(stages, (list, tuple)):
+            stage_list = [s.strip() for s in stages]
+        else:
+            stage_list = [s.strip() for s in str(stages).split(",")]
+
+        # --- Dataset sharding for multi-node (Beaker/distributed) ---
+        import os
+
+        if shard_index is None and "BEAKER_REPLICA_RANK" in os.environ:
+            shard_index = int(os.environ["BEAKER_REPLICA_RANK"])
+            num_shards = int(os.environ.get("BEAKER_REPLICA_COUNT", "1"))
+            print(f"  Auto-detected Beaker replica: rank={shard_index}, count={num_shards}")
+
+        if shard_index is not None and num_shards is not None:
+            if shard_index < 0 or shard_index >= num_shards:
+                print(f"Error: shard_index={shard_index} out of range [0, {num_shards})")
+                return 1
+            total_before = len(dataset_df)
+            dataset_df = dataset_df.iloc[shard_index::num_shards].reset_index(drop=True)
+            print(f"  Shard {shard_index}/{num_shards}: processing {len(dataset_df)} of {total_before} files")
+
+        total_files = len(dataset_df)
+
+        print("\nBatch Processing Configuration:")
+        print(f"  Parameters: {len(params)} settings")
+        print(f"  Files: {total_files}")
+        print(f"  Stages: {', '.join(stage_list)}")
+        print(f"  Output: {output_dir}")
+        print(f"  GPU: {gpu}")
+        if shard_index is not None:
+            print(f"  Shard: {shard_index}/{num_shards}")
+        print()
+
+        # Build per-file info list. Per-row columns override the global params for this
+        # file; keep this list in sync with
+        # bfs2.ui.streamlit_app.pages.pipeline._build_file_infos and the per-row branch
+        # in bfs2.preprocessing.orchestrator._process_file_row (which reads br_path and
+        # the crop_* fields off the file-list row).
+        per_row_columns = [
+            "tp_start",
+            "tp_end",
+            "scene",
+            "channels",
+            "br_path",
+            "crop_z_min",
+            "crop_z_max",
+            "crop_y_min",
+            "crop_y_max",
+            "crop_x_min",
+            "crop_x_max",
+            "crop_use_specific_timepoint",
+            "crop_timepoint",
+        ]
+        file_infos: list[dict] = []
+        for _idx, row in dataset_df.iterrows():
+            file_path = str(row[path_column])
+            file_params = params.copy()
+            for col in per_row_columns:
+                if col in row.index and bool(pd.notna(row[col])):
+                    value = row[col]
+                    if isinstance(value, float) and value.is_integer():
+                        file_params[col] = str(int(value))
+                    else:
+                        file_params[col] = str(value)
+            file_stem = Path(file_path).stem
+            file_infos.append(
+                {
+                    "input_path": file_path,
+                    "output_dir": str(Path(output_dir)),
+                    "params": file_params,
+                    "stem": file_stem,
+                    "masks_path": None,
+                    "features_path": None,
+                    "predictions_path": None,
+                }
+            )
+
+        failed_files = set()
+        stopped = False
+        last_processed_idx = -1
+
+        from .utils.checkpoint import checkpoint_summary, has_checkpoint, write_checkpoint
+        from .utils.stop_flag import StopProcessing, clear_stop, is_stop_requested
+
+        # Clear any stale stop flag from previous runs
+        clear_stop()
+
+        # Report checkpoint status on startup (helps see resume progress)
+        existing_checkpoints = checkpoint_summary(output_dir)
+        if existing_checkpoints:
+            print("  Resuming from checkpoints:")
+            for cp_stage, cp_count in existing_checkpoints.items():
+                print(f"    {cp_stage}: {cp_count} files already done")
+
+        for stage in stage_list:
+            if stopped or is_stop_requested():
+                print("\n  [STOP] Skipping remaining stages (stop requested)")
+                break
+
+            # Count how many files can be skipped via checkpoints
+            skip_count = sum(1 for info in file_infos if has_checkpoint(output_dir, stage, info["stem"]))
+            remaining = total_files - skip_count
+
+            print(f"\n{'=' * 60}")
+            if skip_count > 0:
+                print(f"Stage: {stage} ({remaining} remaining, {skip_count} checkpointed)")
+            else:
+                print(f"Stage: {stage} ({total_files} files)")
+            print(f"{'=' * 60}")
+
+            for file_idx, info in enumerate(file_infos):
+                if is_stop_requested():
+                    print(f"\n  [STOP] Stop requested — finishing after {file_idx}/{total_files} files")
+                    stopped = True
+                    break
+
+                if file_idx in failed_files:
+                    print(f"\n  [{file_idx + 1}/{total_files}] SKIPPED (prior failure): {info['stem']}")
+                    continue
+
+                # Skip files that already have a valid checkpoint
+                if has_checkpoint(output_dir, stage, info["stem"]):
+                    if verbose:
+                        print(f"\n  [{file_idx + 1}/{total_files}] SKIPPED (checkpointed): {info['stem']}")
+                    continue
+
+                print(f"\n  [{file_idx + 1}/{total_files}] {stage}: {info['stem']}")
+                _file_start = time.time()
+                try:
+                    result = self._run_batch_pipeline(
+                        input_path=info["input_path"],
+                        output_dir=info["output_dir"],
+                        stages=[stage],
+                        params=info["params"],
+                        gpu=gpu,
+                        verbose=verbose,
+                        masks_path_hint=info.get("masks_path"),
+                        features_path_hint=info.get("features_path"),
+                        predictions_path_hint=info.get("predictions_path"),
+                    )
+                    if isinstance(result, dict):
+                        if result.get("masks_path"):
+                            info["masks_path"] = result["masks_path"]
+                        if result.get("features_path"):
+                            info["features_path"] = result["features_path"]
+                        if result.get("predictions_path"):
+                            info["predictions_path"] = result["predictions_path"]
+                        last_processed_idx = file_idx
+                        # Write atomic checkpoint after successful completion
+                        write_checkpoint(
+                            output_dir,
+                            stage,
+                            info["stem"],
+                            duration_seconds=time.time() - _file_start,
+                        )
+                    elif not result:
+                        failed_files.add(file_idx)
+                    else:
+                        last_processed_idx = file_idx
+                        write_checkpoint(
+                            output_dir,
+                            stage,
+                            info["stem"],
+                            duration_seconds=time.time() - _file_start,
+                        )
+                except StopProcessing:
+                    print("    [STOP] Processing stopped by user")
+                    stopped = True
+                    break
+                except Exception as e:
+                    print(f"    Error: {e}")
+                    failed_files.add(file_idx)
+
+        # Count files that were actually processed vs stopped
+        if stopped:
+            stopped_count = sum(1 for idx in range(total_files) if idx not in failed_files and idx > last_processed_idx)
+        else:
+            stopped_count = 0
+        success_count = total_files - len(failed_files) - stopped_count
+        fail_count = len(failed_files)
+
+        print(f"\n{'=' * 60}")
+        summary = f"Batch Complete: {success_count}/{total_files} succeeded, {fail_count} failed"
+        if stopped_count > 0:
+            summary += f", {stopped_count} stopped"
+        print(summary)
+        print(f"{'=' * 60}")
+
+        return 0 if fail_count == 0 and stopped_count == 0 else 1
+
+    def _run_batch_pipeline(
+        self,
+        input_path: str,
+        output_dir: str,
+        stages: list[str],
+        params: dict,
+        gpu: bool,
+        verbose: bool,
+        masks_path_hint: Path | None = None,
+        features_path_hint: Path | None = None,
+        predictions_path_hint: Path | None = None,
+    ) -> bool | dict:
+        """Run pipeline for a single file in batch mode.
+
+        Returns True/False for success/failure, or a dict with
+        'success', 'masks_path', 'features_path', 'predictions_path' keys when paths are produced.
+        """
+        output_path = Path(output_dir)
+        output_path.mkdir(parents=True, exist_ok=True)
+
+        def _raw_param(*keys: str, allow_empty: bool = False) -> str | None:
+            for key in keys:
+                if not key:
+                    continue
+                if key not in params:
+                    continue
+                raw = params[key]
+                if raw is None:
+                    continue
+                value = str(raw).strip()
+                if value == "" and not allow_empty:
+                    continue
+                return value
+            return None
+
+        def require_param(*keys: str, allow_empty: bool = False) -> str:
+            value = _raw_param(*keys, allow_empty=allow_empty)
+            if value is None:
+                joined = ", ".join(keys)
+                raise ValueError(
+                    f"Missing required processing_parameters.csv value for: {joined}. "
+                    "Headless mode now requires explicit CSV values instead of falling back to hardcoded defaults."
+                )
+            return value
+
+        def optional_param(*keys: str, default: str | None = None, allow_empty: bool = False) -> str | None:
+            value = _raw_param(*keys, allow_empty=allow_empty)
+            return default if value is None else value
+
+        def require_param_bool(*keys: str) -> bool:
+            return require_param(*keys).lower() in ("true", "1", "yes")
+
+        def optional_param_bool(*keys: str, default: bool) -> bool:
+            value = _raw_param(*keys)
+            return default if value is None else value.lower() in ("true", "1", "yes")
+
+        def require_param_float(*keys: str) -> float:
+            raw = require_param(*keys)
+            try:
+                return float(raw)
+            except Exception as exc:
+                raise ValueError(f"Invalid float value for {', '.join(keys)}: {raw!r}") from exc
+
+        def optional_param_float(*keys: str, default: float | None = None) -> float | None:
+            raw = _raw_param(*keys)
+            if raw is None:
+                return default
+            try:
+                return float(raw)
+            except Exception as exc:
+                raise ValueError(f"Invalid float value for {', '.join(keys)}: {raw!r}") from exc
+
+        def require_param_int(*keys: str) -> int:
+            raw = require_param(*keys)
+            try:
+                return int(float(raw))
+            except Exception as exc:
+                raise ValueError(f"Invalid integer value for {', '.join(keys)}: {raw!r}") from exc
+
+        def optional_param_int(*keys: str, default: int | None = None) -> int | None:
+            raw = _raw_param(*keys)
+            if raw is None:
+                return default
+            try:
+                return int(float(raw))
+            except Exception as exc:
+                raise ValueError(f"Invalid integer value for {', '.join(keys)}: {raw!r}") from exc
+
+        def parse_gpu_devices_param(*keys: str) -> list[int] | None:
+            try:
+                return _parse_gpu_devices_param_raw(_raw_param(*keys))
+            except ValueError as exc:
+                raise ValueError(f"Invalid GPU device value for {', '.join(keys)}: {exc}") from exc
+
+        # Track features path produced in this run for use in classify stage
+        features_path_from_run: Path | None = features_path_hint
+        masks_path_from_run: Path | None = masks_path_hint
+        predictions_path_from_run: Path | None = predictions_path_hint
+
+        # Run preprocessing if in stages
+        if "preprocess" in stages:
+            print("  Running preprocessing...")
+            _lf_enabled = optional_param_bool("label_free_enabled", default=False)
+            _br_path_raw = optional_param("br_path", default="") or ""
+            request = PreprocessRequest(
+                input_path=Path(input_path),
+                output_dir=output_path,
+                scenes=self._parse_scene_indices(optional_param("scene")),
+                denoise=require_param_bool("denoise_enabled"),
+                black_reference=require_param_bool("blackref_enabled"),
+                black_reference_mode=cast(
+                    "Literal['offset', 'image']",
+                    require_param("blackref_mode"),
+                ),
+                black_reference_offset=require_param_int("blackref_pixel_offset"),
+                black_reference_path=Path(_br_path_raw) if _br_path_raw else None,
+                z_attenuation=require_param_bool("zatt_enabled"),
+                z_attenuation_method=cast(
+                    "Literal['exponential', 'linear', 'polynomial', 'exp', 'ma', 'none']",
+                    require_param("zatt_z_model"),
+                ),
+                crop_enabled=require_param_bool("crop_enabled"),
+                crop_percentage=require_param_int("crop_percentage"),
+                crop_roi_channel=optional_param_int("crop_roi_channel", default=0) or 0,
+                save_raw=require_param_bool("save_raw"),
+                gpu_devices=parse_gpu_devices_param("gpu_devices"),
+                gpu_slots_per_device=optional_param_int("gpu_slots_per_device"),
+                label_free_enabled=_lf_enabled,
+                label_free_backend=cast(
+                    "Literal['pytorch', 'tensorrt']",
+                    require_param("label_free_backend") if _lf_enabled else "pytorch",
+                ),
+                label_free_model_dir=self._resolve_path(require_param("label_free_model_dir"), output_path)
+                if _lf_enabled
+                else "",
+                label_free_model_variant=optional_param("lf_model_variant", default="") or "",
+                extra_params=params,
+            )
+
+            # Handle timepoint range — clamp tp_end to the file's actual
+            # timepoint count so files with fewer timepoints don't fail with
+            # "Coordinate for dimension 'T' is out-of-range".
+            tp_start = params.get("tp_start")
+            tp_end = params.get("tp_end")
+            if tp_start and tp_end:
+                _tp_s = int(tp_start)
+                _tp_e = int(tp_end)
+                # Query the file's actual timepoint count to clamp
+                try:
+                    from .io.metadata_extractor import extract_metadata
+
+                    _meta = extract_metadata(input_path)
+                    _actual_tp = getattr(_meta, "num_timepoints", None) or _tp_e
+                    if _actual_tp and _tp_e > int(_actual_tp):
+                        print(f"  Clamping tp_end from {_tp_e} to {_actual_tp} (file has {_actual_tp} timepoints)")
+                        _tp_e = int(_actual_tp)
+                except Exception as e:
+                    print(f"  Warning: could not query timepoint count for clamping: {e}")
+                if _tp_s <= _tp_e:
+                    request.timepoints = list(range(_tp_s, _tp_e + 1))
+
+            result = run_preprocessing(request, progress_callback=_progress_callback if verbose else None)
+            if not result.success:
+                print(f"  Preprocessing failed: {result.error_message}")
+                return False
+            print("  Preprocessing complete")
+
+        # Run segmentation if in stages
+        if "segment" in stages:
+            print("  Running segmentation...")
+
+            # Find the correct preprocessed subfolder containing TIFFs
+            seg_input = Path(input_path)
+            file_stem = Path(input_path).stem
+            preproc_dir = output_path / "preprocessed"
+            input_source = None
+            target_folder = ""
+            use_cropped = optional_param_bool("crop_enabled", default=False)
+            if preproc_dir.is_dir():
+                # Map seg_nuclei_input_source (from CSV) to folder name
+                _source_to_folder = {
+                    "Raw (no preprocessing)": "Raw",
+                    "Raw Denoised": "Raw_Denoised",
+                    "Fixed Offset Corrected": "FixedOffsetCorrected",
+                    "Fixed Offset Corrected Denoised": "FixedOffsetCorrected_Denoised",
+                    "Fixed Offset + Attenuation Corrected": "FixedOffsetCorrected_AttenuationCorrected",
+                    "Fixed Offset + Attenuation + Denoised": "FixedOffsetCorrected_AttenuationCorrected_Denoised",
+                    "Black Ref Subtracted": "BROffsetCorrected",
+                    "Black Ref Subtracted Denoised": "BROffsetCorrected_Denoised",
+                    "Black Ref + Attenuation Corrected": "BROffsetCorrected_AttenuationCorrected",
+                    "Black Ref + Attenuation + Denoised": "BROffsetCorrected_AttenuationCorrected_Denoised",
+                    "Label Free": "LabelFree",  # legacy alias: older CSVs use the space variant
+                    "Label-Free": "LabelFree",
+                }
+                input_source = require_param("seg_nuclei_input_source")
+                target_folder = _source_to_folder.get(input_source, "")
+
+                # Also check crop suffix
+                crop_enabled = require_param_bool("crop_enabled")
+                seg_use_cropped = require_param_bool("seg_use_cropped")
+                use_cropped = crop_enabled or seg_use_cropped
+
+                subdirs = [d for d in preproc_dir.iterdir() if d.is_dir()]
+                found = False
+
+                # Try exact match from CSV setting first
+                if target_folder:
+                    # Prefer the exact crop variant that matches the user's setting
+                    expected_name = f"{target_folder}_Crop" if use_cropped else target_folder
+                    fallback_name = target_folder if use_cropped else f"{target_folder}_Crop"
+                    for preferred in (expected_name, fallback_name):
+                        if found:
+                            break
+                        match_dir = next((d for d in subdirs if d.name == preferred), None)
+                        if match_dir is None:
+                            continue
+                        scene_dirs = self._resolve_batch_scene_inputs(
+                            match_dir,
+                            file_stem=file_stem,
+                            scene_value=optional_param("scene"),
+                        )
+                        if scene_dirs and any(
+                            f.suffix.lower() in (".tif", ".tiff")
+                            for d in scene_dirs
+                            for f in d.iterdir()
+                            if f.is_file()
+                        ):
+                            if len(scene_dirs) > 1 and optional_param("scene") is None:
+                                print(
+                                    f"  Warning: multiple scene directories matched for {file_stem}; "
+                                    f"using first match {scene_dirs[0].name}. "
+                                    f"Set 'scene' in CSV to target a specific scene."
+                                )
+                            seg_input = scene_dirs[0]
+                            print(f"  Segmentation input ({input_source}): {seg_input}")
+                            found = True
+
+                if not found:
+                    crop_suffix = "_Crop" if use_cropped else ""
+                    raise FileNotFoundError(
+                        f"Could not resolve segmentation input source '{input_source}' from processing_parameters.csv. "
+                        f"Expected a preprocessed folder matching '{target_folder}{crop_suffix}' under {preproc_dir}."
+                    )
+
+            # Accept both canonical "Label-Free" and legacy "Label Free" (space)
+            # the same way the Streamlit segment page does — older saved CSVs
+            # still carry the space variant and must route through LF logic,
+            # not silently fall through to fluorescent channel routing.
+            using_lf_nuclei = str(input_source).strip().lower() in {"label-free", "label free"}
+            if using_lf_nuclei:
+                nuclei_idx_raw = optional_param("lf_nuclei_channel_index")
+            else:
+                nuclei_idx_raw = optional_param("nuclei_channel_index")
+
+            if nuclei_idx_raw is None:
+                raise ValueError(
+                    "Missing required processing_parameters.csv value for nuclei_channel_index "
+                    "(or lf_nuclei_channel_index when using Label-Free input)."
+                )
+
+            nuclei_idx = int(nuclei_idx_raw)
+            channel = optional_param(f"ch{nuclei_idx}_name", default=f"C{nuclei_idx}") or f"C{nuclei_idx}"
+            nuclei_flow_threshold = require_param_float("seg_nuclei_flow_threshold")
+            nuclei_cellprob_threshold = require_param_float("seg_nuclei_cellprob_threshold")
+            nuclei_min_size = require_param_int("seg_nuclei_min_size")
+            nuclei_stitch_threshold = require_param_float("seg_nuclei_stitch_threshold")
+            anisotropy = (
+                require_param_float("seg_anisotropy_override_value")
+                if require_param_bool("seg_anisotropy_override")
+                else require_param_float("anisotropy_ratio")
+            )
+            nuclei_method = optional_param("seg_nuclei_method") or require_param("seg_method")
+            cell_method = optional_param("seg_cell_method") or nuclei_method
+            nuc_method_suffix = "stitch" if nuclei_method == "2d_stitched" else "flow"
+            nuc_preproc_prefix = f"seg_{nuc_method_suffix}_"
+            cell_method_suffix = "stitch" if cell_method == "2d_stitched" else "flow"
+            cell_preproc_prefix = f"seg_cell_{cell_method_suffix}_"
+
+            # Build segmentation output dir matching GUI structure:
+            # {project_root}/segmented/{preproc_folder}_{method}/{scene}/
+            from bfs2.utils.folder_naming import get_seg_folder_name
+
+            _preproc_folder = target_folder or "LabelFree"
+            if use_cropped:
+                _preproc_folder = f"{_preproc_folder}_Crop"
+            seg_folder_name = get_seg_folder_name(_preproc_folder, nuclei_method)
+            seg_output_dir = output_path / "segmented" / seg_folder_name
+
+            # Get cytoplasm channel index
+            if using_lf_nuclei:
+                cyto_idx = int(
+                    optional_param("lf_cell_channel_index", default=str(nuclei_idx + 1)) or str(nuclei_idx + 1)
+                )
+            else:
+                cyto_idx = int(optional_param("cyto_channel_index", default="1") or "1")
+
+            # Replicate EXACTLY what the GUI does (segment.py _process_single_file):
+            # 1. Discover nuclei + cyto files in the scene folder
+            # 2. Build SegmentationRequest per timepoint with scene_output_dir
+            # 3. Call run_segmentation() from API with shared model cache
+            nuclei_pattern = f"_C{nuclei_idx}_"
+            cyto_pattern = f"_C{cyto_idx}_"
+            seg_input_path = Path(seg_input)
+            seg_structure_enable = require_param_bool("seg_structure_enable")
+            seg_nellie_label_level = optional_param("seg_nellie_label_level", default="organelle") or "organelle"
+            structure_files: list[Path] = []
+
+            nuclei_files = sorted(f for f in seg_input_path.glob("*.tif") if nuclei_pattern in f.name)
+            cyto_files = sorted(f for f in seg_input_path.glob("*.tif") if cyto_pattern in f.name)
+
+            if not nuclei_files:
+                print(f"  No nuclei files matching {nuclei_pattern} in {seg_input_path}")
+                return False
+
+            # Scene output dir = segmented/{folder}/{scene_name}/
+            scene_name = seg_input_path.name  # e.g., STEM_S0
+            scene_output_dir = seg_output_dir / scene_name
+            seg_skip_existing = optional_param_bool("seg_skip_if_exists", "seg_skip_existing", default=False)
+            if seg_skip_existing and scene_output_dir.exists() and any(scene_output_dir.glob("*.tif*")):
+                masks_path_from_run = scene_output_dir
+                print(f"  Segmentation input: {seg_input_path}")
+                print(f"  Segmentation output: {scene_output_dir}")
+                print("  Segmentation output exists, skipping")
+            else:
+                scene_output_dir.mkdir(parents=True, exist_ok=True)
+                if seg_structure_enable:
+                    (output_path / "segmented" / "structure").mkdir(parents=True, exist_ok=True)
+
+                if seg_structure_enable:
+                    structure_source = optional_param("seg_structure_input_source", default="Raw (no preprocessing)")
+                    structure_target_folder = _source_to_folder.get(structure_source or "", "")
+                    structure_root = None
+                    if structure_target_folder:
+                        for subdir in subdirs:
+                            if subdir.is_dir() and subdir.name in (
+                                structure_target_folder,
+                                f"{structure_target_folder}_Crop",
+                            ):
+                                structure_root = subdir
+                                break
+                    if structure_root is None:
+                        print(
+                            f"  Warning: structure input source '{structure_source}' could not be resolved; "
+                            "Nellie structure segmentation will be skipped"
+                        )
+                        seg_structure_enable = False
+                    else:
+                        structure_scene_path = structure_root / scene_name
+                        if not structure_scene_path.exists():
+                            structure_scene_path = structure_root
+                        structure_files = sorted(structure_scene_path.glob("*.tif")) + sorted(
+                            structure_scene_path.glob("*.tiff")
+                        )
+                        try:
+                            structure_channel_idx = int(
+                                optional_param("seg_structure_channel_index", default="0") or "0"
+                            )
+                        except ValueError:
+                            structure_channel_idx = 0
+                        structure_pattern = f"_C{structure_channel_idx}_"
+                        structure_files = [f for f in structure_files if structure_pattern in f.name] or [
+                            f for f in structure_files if structure_pattern.lower() in f.name.lower()
+                        ]
+                        if structure_files:
+                            print(
+                                f"  Structure: C{structure_channel_idx} ({len(structure_files)} files) "
+                                f"from {structure_scene_path}"
+                            )
+                        else:
+                            print(
+                                f"  Warning: no structure files matching {structure_pattern} in {structure_scene_path}; "
+                                "Nellie structure segmentation will be skipped"
+                            )
+                            seg_structure_enable = False
+
+                print(f"  Segmentation input: {seg_input_path}")
+                print(f"  Segmentation output: {scene_output_dir}")
+                print(
+                    f"  Nuclei: C{nuclei_idx} ({len(nuclei_files)} files), Cyto: C{cyto_idx} ({len(cyto_files)} files)"
+                )
+                print(f"  Method: {nuclei_method}")
+
+                # Pre-load models + GPU scheduler (same as GUI segment.py lines 2055-2084)
+                from bfs2.segmentation.orchestrator import (
+                    extract_timepoint_from_filename,
+                    preload_segmentation_models,
+                )
+                from bfs2.utils.gpu_scheduler import (
+                    GPUDeviceScheduler,
+                    autotune_gpu_slots_per_device,
+                    resolve_gpu_devices,
+                )
+
+                seg_gpu_devices = parse_gpu_devices_param("seg_gpu_devices") or [0]
+                seg_gpu_devices = resolve_gpu_devices(seg_gpu_devices, fallback=0, use_gpu=gpu)
+                seg_slots = require_param_int("seg_gpu_slots_per_device")
+                seg_auto_tune = require_param_bool("seg_gpu_auto_tune")
+                # Use batch_workers from CSV (same as GUI segment.py) for autotune cap
+                seg_batch_workers = optional_param_int("seg_batch_workers", default=1) or 1
+                n_gpus = len(seg_gpu_devices) if gpu else 1
+                batch_workers = max(seg_batch_workers, 3 * n_gpus)
+                if gpu and seg_auto_tune and seg_gpu_devices:
+                    tuned = [autotune_gpu_slots_per_device(seg_slots, batch_workers, dev) for dev in seg_gpu_devices]
+                    if tuned:
+                        seg_slots = max(1, min(tuned))
+
+                shared_scheduler = GPUDeviceScheduler(
+                    devices=seg_gpu_devices,
+                    slots_per_device=seg_slots,
+                    use_gpu=gpu,
+                    label="cli_segmentation",
+                )
+                print(f"  GPU scheduler: {len(seg_gpu_devices)} GPU(s), {seg_slots} slots/device")
+
+                model_cache = None
+                try:
+                    nuclei_pool, cyto_pool = preload_segmentation_models(
+                        params=params,
+                        devices=seg_gpu_devices,
+                        use_gpu=gpu,
+                        slots_per_device=seg_slots,
+                    )
+                    model_cache = (nuclei_pool, cyto_pool)
+                    print(f"  Model cache: nuclei={list(nuclei_pool.keys())}, cyto={list(cyto_pool.keys())}")
+                except Exception as pool_err:
+                    print(f"  Warning: model pre-load failed, will load per-call: {pool_err}")
+
+                # Build work items (same as GUI segment.py Phase 1, lines 2319-2334)
+                from concurrent.futures import ThreadPoolExecutor, as_completed
+
+                work_items: list[tuple[int, Path, Path | None, Path | None]] = []
+                for file_idx, nuclei_file in enumerate(nuclei_files):
+                    cyto_file = None
+                    if cyto_files:
+                        nuc_tp = extract_timepoint_from_filename(nuclei_file.name)
+                        if nuc_tp is not None:
+                            for cf in cyto_files:
+                                if extract_timepoint_from_filename(cf.name) == nuc_tp:
+                                    cyto_file = cf
+                                    break
+                        elif file_idx < len(cyto_files):
+                            cyto_file = cyto_files[file_idx]
+                    structure_file = None
+                    if seg_structure_enable and structure_files:
+                        nuc_tp = extract_timepoint_from_filename(nuclei_file.name)
+                        if nuc_tp is not None:
+                            for sf in structure_files:
+                                if extract_timepoint_from_filename(sf.name) == nuc_tp:
+                                    structure_file = sf
+                                    break
+                        elif file_idx < len(structure_files):
+                            structure_file = structure_files[file_idx]
+                    work_items.append((file_idx, nuclei_file, cyto_file, structure_file))
+
+                # Worker function (identical to GUI _process_single_file)
+                def _seg_worker(
+                    file_idx: int,
+                    nuclei_file: Path,
+                    cyto_file: Path | None,
+                    structure_file: Path | None,
+                ):
+                    request = SegmentationRequest(
+                        input_path=seg_input_path,
+                        channel=channel,
+                        output_dir=scene_output_dir,
+                        seg_structure_enable=seg_structure_enable and structure_file is not None,
+                        nellie_label_level=cast("Literal['organelle', 'branch']", seg_nellie_label_level),
+                        nellie_device=cast(
+                            "Literal['auto', 'cpu', 'gpu']",
+                            optional_param("seg_nellie_device", default="auto") or "auto",
+                        ),
+                        nellie_low_memory=optional_param_bool("seg_nellie_low_memory", default=False),
+                        nellie_max_chunk_voxels=optional_param_int("seg_nellie_max_chunk_voxels", default=int(1e6))
+                        or int(1e6),
+                        nellie_filter_remove_edges=optional_param_bool("seg_nellie_filter_remove_edges", default=False),
+                        nellie_filter_min_radius_um=optional_param_float(
+                            "seg_nellie_filter_min_radius_um", default=0.25
+                        )
+                        or 0.25,
+                        nellie_filter_max_radius_um=optional_param_float("seg_nellie_filter_max_radius_um", default=1.0)
+                        or 1.0,
+                        nellie_filter_alpha_sq=optional_param_float("seg_nellie_filter_alpha_sq", default=0.5) or 0.5,
+                        nellie_filter_beta_sq=optional_param_float("seg_nellie_filter_beta_sq", default=0.5) or 0.5,
+                        nellie_filter_frob_thresh=optional_param_float("seg_nellie_filter_frob_thresh"),
+                        nellie_filter_frob_thresh_division=optional_param_float(
+                            "seg_nellie_filter_frob_thresh_division", default=2.0
+                        )
+                        or 2.0,
+                        nellie_filter_max_threshold_samples=optional_param_int(
+                            "seg_nellie_filter_max_threshold_samples", default=int(1e6)
+                        )
+                        or int(1e6),
+                        nellie_label_threshold=optional_param_float("seg_nellie_label_threshold"),
+                        nellie_label_otsu_thresh_intensity=optional_param_bool(
+                            "seg_nellie_label_otsu_thresh_intensity", default=False
+                        ),
+                        nellie_label_chunk_z=optional_param_int("seg_nellie_label_chunk_z"),
+                        nellie_label_flush_interval=optional_param_int("seg_nellie_label_flush_interval", default=1)
+                        or 1,
+                        nellie_label_min_radius_um=optional_param_float("seg_nellie_label_min_radius_um", default=0.25)
+                        or 0.25,
+                        nellie_label_threshold_sampling_pixels=optional_param_int(
+                            "seg_nellie_label_threshold_sampling_pixels", default=1_000_000
+                        )
+                        or 1_000_000,
+                        nellie_label_histogram_nbins=optional_param_int("seg_nellie_label_histogram_nbins", default=256)
+                        or 256,
+                        nellie_network_min_radius_um=optional_param_float(
+                            "seg_nellie_network_min_radius_um", default=0.20
+                        )
+                        or 0.20,
+                        nellie_network_max_radius_um=optional_param_float(
+                            "seg_nellie_network_max_radius_um", default=1.0
+                        )
+                        or 1.0,
+                        nuclei_input_override=nuclei_file,
+                        cyto_input_override=cyto_file,
+                        structure_input_override=structure_file,
+                        run_nuclei=require_param_bool("seg_run_nuclei"),
+                        run_cyto=require_param_bool("seg_run_cyto") if cyto_file else False,
+                        model_nuc=optional_param("seg_model_nuc", default="", allow_empty=True) or "",
+                        model_cyto=optional_param("seg_model_cyto", default="", allow_empty=True) or "",
+                        nuclei_method=nuclei_method,
+                        cell_method=cell_method,
+                        nuclei_flow_threshold=nuclei_flow_threshold,
+                        nuclei_cellprob_threshold=nuclei_cellprob_threshold,
+                        nuclei_flow3d_smooth_z=require_param_float("seg_nuclei_flow3d_smooth_z"),
+                        nuclei_flow3d_smooth_xy=require_param_float("seg_nuclei_flow3d_smooth_xy"),
+                        nuclei_min_size=nuclei_min_size,
+                        nuclei_stitch_threshold=nuclei_stitch_threshold,
+                        cell_flow_threshold=require_param_float("seg_cell_flow_threshold"),
+                        cell_cellprob_threshold=require_param_float("seg_cell_cellprob_threshold"),
+                        cell_flow3d_smooth_z=require_param_float("seg_cell_flow3d_smooth_z"),
+                        cell_flow3d_smooth_xy=require_param_float("seg_cell_flow3d_smooth_xy"),
+                        cell_min_size=require_param_int("seg_cell_min_size"),
+                        cell_stitch_threshold=require_param_float("seg_cell_stitch_threshold"),
+                        anisotropy=anisotropy,
+                        use_gpu=gpu and require_param_bool("seg_use_gpu"),
+                        gpu_device=(parse_gpu_devices_param("seg_gpu_devices") or [0])[0],
+                        gpu_devices=parse_gpu_devices_param("seg_gpu_devices"),
+                        gpu_slots_per_device=require_param_int("seg_gpu_slots_per_device"),
+                        gpu_auto_tune=require_param_bool("seg_gpu_auto_tune"),
+                        batch_size=require_param_int("seg_batch_size"),
+                        downsample=require_param_int("seg_downsample"),
+                        roi_enable=require_param_bool("seg_roi_enable"),
+                        roi_timeout=require_param_int("seg_roi_timeout"),
+                        roi_threshold_method=require_param("seg_roi_threshold_method"),
+                        roi_padding=require_param("seg_roi_padding"),
+                        multi_roi=optional_param_bool("seg_multi_roi_enable", default=True),
+                        max_rois=optional_param_int("seg_multi_roi_max_components", default=6) or 6,
+                        obj_filtering=require_param_bool("seg_obj_filtering"),
+                        min_z_slices=require_param_int("seg_min_z_slices"),
+                        min_object_volume=require_param_int("seg_min_object_volume"),
+                        do_merge_detection=require_param_bool("seg_enable_merged"),
+                        merged_volume_threshold=require_param_float("seg_merged_volume_threshold"),
+                        merged_z_peak_threshold=require_param_int("seg_merged_z_peak_threshold"),
+                        merged_score_threshold=require_param_float("seg_merged_score_threshold"),
+                        merged_smoothing_sigma=require_param_float("seg_merged_smoothing_sigma"),
+                        merged_peak_height_ratio=require_param_float("seg_merged_peak_height_ratio"),
+                        merged_peak_prominence_ratio=require_param_float("seg_merged_peak_prominence_ratio"),
+                        merged_peak_distance=require_param_int("seg_merged_peak_distance"),
+                        merged_padding=require_param("seg_merged_padding"),
+                        merged_min_overlap_ratio=require_param_float("seg_merged_min_overlap_ratio"),
+                        save_merged_analysis=require_param_bool("seg_save_merged_analysis"),
+                        save_merged_crops=require_param_bool("seg_save_merged_crops"),
+                        reseg_batch_size=require_param_int("seg_reseg_batch_size"),
+                        relabel_mode=optional_param("seg_relabel_mode", default="cell_by_nuclei") or "cell_by_nuclei",
+                        boundary_mode=optional_param("seg_boundary_mode", default="none") or "none",
+                        keep_unmatched=optional_param_bool("seg_keep_unmatched", default=False),
+                        ensure_sequential=optional_param_bool("seg_ensure_sequential", default=True),
+                        nuclei_percentile_low=optional_param_float(f"{nuc_preproc_prefix}percentile_low", default=1.0)
+                        or 1.0,
+                        nuclei_percentile_high=optional_param_float(
+                            f"{nuc_preproc_prefix}percentile_high", default=90.0
+                        )
+                        or 90.0,
+                        nuclei_norm3d=optional_param_bool(f"{nuc_preproc_prefix}norm3d", default=True),
+                        nuclei_invert=optional_param_bool(f"{nuc_preproc_prefix}invert", default=False),
+                        cell_percentile_low=optional_param_float(f"{cell_preproc_prefix}percentile_low", default=1.0)
+                        or 1.0,
+                        cell_percentile_high=optional_param_float(f"{cell_preproc_prefix}percentile_high", default=90.0)
+                        or 90.0,
+                        cell_norm3d=optional_param_bool(f"{cell_preproc_prefix}norm3d", default=True),
+                        cell_invert=optional_param_bool(f"{cell_preproc_prefix}invert", default=False),
+                        debug_mode=require_param_bool("seg_debug_mode"),
+                        verbose_logging=optional_param_bool("seg_verbose_logging", default=True),
+                        save_preprocess_crops=require_param_bool("seg_save_preprocess_crops"),
+                        save_preprocess_seg_crops=require_param_bool("seg_save_preprocess_seg_crops"),
+                        save_roi_visualization=optional_param_bool("seg_save_roi_visualization", default=False),
+                        save_roi_binary_mask=optional_param_bool("seg_save_roi_binary_mask", default=False),
+                        load_from_seg_crops=optional_param_bool("seg_load_from_seg_crops", default=False),
+                        fix_fragments_before=optional_param_bool("seg_fix_fragments_before", default=False),
+                        fix_fragments_after=optional_param_bool("seg_fix_fragments_after", default=False),
+                        fragment_max_pct=(optional_param_float("seg_fragment_max_pct", default=10.0) or 10.0) / 100.0,
+                        use_3d=nuclei_method == "3d_flows",
+                        use_tensorrt=optional_param_bool("seg_use_tensorrt", default=False),
+                        compile_model=optional_param_bool("seg_compile_model", default=False),
+                        generate_performance_report=optional_param_bool(
+                            "seg_generate_performance_report", default=False
+                        ),
+                        skip_existing=seg_skip_existing,
+                        extra_params=params,
+                    )
+
+                    result = run_segmentation(
+                        request,
+                        gpu_scheduler=shared_scheduler,
+                        model_cache=model_cache,
+                    )
+                    if result.success:
+                        return (file_idx, nuclei_file.name, True, result.num_objects, None)
+                    return (file_idx, nuclei_file.name, False, 0, result.error_message)
+
+                # Write project-level processing log for segmentation.
+                # (run_segmentation writes a per-scene log to scene_output_dir, but the
+                # user expects ALL stage logs under {project}/performance_reports/ProcessingLogs/.)
+                from .utils.processing_log import complete_processing_log, write_processing_log
+
+                _seg_log_request = SegmentationRequest(
+                    input_path=seg_input_path,
+                    channel=channel,
+                    output_dir=output_path,
+                    run_nuclei=require_param_bool("seg_run_nuclei"),
+                    run_cyto=require_param_bool("seg_run_cyto"),
+                    model_nuc=optional_param("seg_model_nuc", default="", allow_empty=True) or "",
+                    model_cyto=optional_param("seg_model_cyto", default="", allow_empty=True) or "",
+                    model_type=optional_param("seg_model_type", default="cpsam") or "cpsam",
+                    nuclei_method=nuclei_method,
+                    cell_method=cell_method,
+                    nuclei_flow_threshold=nuclei_flow_threshold,
+                    nuclei_cellprob_threshold=nuclei_cellprob_threshold,
+                    nuclei_flow3d_smooth_z=require_param_float("seg_nuclei_flow3d_smooth_z"),
+                    nuclei_flow3d_smooth_xy=require_param_float("seg_nuclei_flow3d_smooth_xy"),
+                    nuclei_min_size=nuclei_min_size,
+                    nuclei_stitch_threshold=nuclei_stitch_threshold,
+                    cell_flow_threshold=require_param_float("seg_cell_flow_threshold"),
+                    cell_cellprob_threshold=require_param_float("seg_cell_cellprob_threshold"),
+                    cell_flow3d_smooth_z=require_param_float("seg_cell_flow3d_smooth_z"),
+                    cell_flow3d_smooth_xy=require_param_float("seg_cell_flow3d_smooth_xy"),
+                    cell_min_size=require_param_int("seg_cell_min_size"),
+                    cell_stitch_threshold=require_param_float("seg_cell_stitch_threshold"),
+                    anisotropy=anisotropy,
+                    use_gpu=gpu and require_param_bool("seg_use_gpu"),
+                    gpu_device=(parse_gpu_devices_param("seg_gpu_devices") or [0])[0],
+                    gpu_devices=parse_gpu_devices_param("seg_gpu_devices"),
+                    gpu_slots_per_device=seg_slots,
+                    gpu_auto_tune=require_param_bool("seg_gpu_auto_tune"),
+                    batch_size=require_param_int("seg_batch_size"),
+                    downsample=require_param_int("seg_downsample"),
+                    roi_enable=require_param_bool("seg_roi_enable"),
+                    roi_timeout=require_param_int("seg_roi_timeout"),
+                    roi_threshold_method=require_param("seg_roi_threshold_method"),
+                    roi_padding=require_param("seg_roi_padding"),
+                    multi_roi=optional_param_bool("seg_multi_roi_enable", default=True),
+                    max_rois=optional_param_int("seg_multi_roi_max_components", default=6) or 6,
+                    obj_filtering=require_param_bool("seg_obj_filtering"),
+                    min_z_slices=require_param_int("seg_min_z_slices"),
+                    min_object_volume=require_param_int("seg_min_object_volume"),
+                    do_merge_detection=require_param_bool("seg_enable_merged"),
+                    merged_volume_threshold=require_param_float("seg_merged_volume_threshold"),
+                    merged_z_peak_threshold=require_param_int("seg_merged_z_peak_threshold"),
+                    merged_score_threshold=require_param_float("seg_merged_score_threshold"),
+                    merged_smoothing_sigma=require_param_float("seg_merged_smoothing_sigma"),
+                    merged_peak_height_ratio=require_param_float("seg_merged_peak_height_ratio"),
+                    merged_peak_prominence_ratio=require_param_float("seg_merged_peak_prominence_ratio"),
+                    merged_peak_distance=require_param_int("seg_merged_peak_distance"),
+                    merged_padding=require_param("seg_merged_padding"),
+                    merged_min_overlap_ratio=require_param_float("seg_merged_min_overlap_ratio"),
+                    save_merged_analysis=require_param_bool("seg_save_merged_analysis"),
+                    save_merged_crops=require_param_bool("seg_save_merged_crops"),
+                    reseg_batch_size=require_param_int("seg_reseg_batch_size"),
+                    relabel_mode=optional_param("seg_relabel_mode", default="cell_by_nuclei") or "cell_by_nuclei",
+                    boundary_mode=optional_param("seg_boundary_mode", default="none") or "none",
+                    keep_unmatched=optional_param_bool("seg_keep_unmatched", default=False),
+                    ensure_sequential=optional_param_bool("seg_ensure_sequential", default=True),
+                    nuclei_percentile_low=optional_param_float(f"{nuc_preproc_prefix}percentile_low", default=1.0)
+                    or 1.0,
+                    nuclei_percentile_high=optional_param_float(f"{nuc_preproc_prefix}percentile_high", default=90.0)
+                    or 90.0,
+                    nuclei_norm3d=optional_param_bool(f"{nuc_preproc_prefix}norm3d", default=True),
+                    nuclei_invert=optional_param_bool(f"{nuc_preproc_prefix}invert", default=False),
+                    cell_percentile_low=optional_param_float(f"{cell_preproc_prefix}percentile_low", default=1.0)
+                    or 1.0,
+                    cell_percentile_high=optional_param_float(f"{cell_preproc_prefix}percentile_high", default=90.0)
+                    or 90.0,
+                    cell_norm3d=optional_param_bool(f"{cell_preproc_prefix}norm3d", default=True),
+                    cell_invert=optional_param_bool(f"{cell_preproc_prefix}invert", default=False),
+                    debug_mode=require_param_bool("seg_debug_mode"),
+                    verbose_logging=optional_param_bool("seg_verbose_logging", default=True),
+                    save_preprocess_crops=require_param_bool("seg_save_preprocess_crops"),
+                    save_preprocess_seg_crops=require_param_bool("seg_save_preprocess_seg_crops"),
+                    save_roi_visualization=optional_param_bool("seg_save_roi_visualization", default=False),
+                    save_roi_binary_mask=optional_param_bool("seg_save_roi_binary_mask", default=False),
+                    load_from_seg_crops=optional_param_bool("seg_load_from_seg_crops", default=False),
+                    fix_fragments_before=optional_param_bool("seg_fix_fragments_before", default=False),
+                    fix_fragments_after=optional_param_bool("seg_fix_fragments_after", default=False),
+                    fragment_max_pct=(optional_param_float("seg_fragment_max_pct", default=10.0) or 10.0) / 100.0,
+                    use_3d=nuclei_method == "3d_flows",
+                    use_tensorrt=optional_param_bool("seg_use_tensorrt", default=False),
+                    compile_model=optional_param_bool("seg_compile_model", default=False),
+                    generate_performance_report=optional_param_bool("seg_generate_performance_report", default=False),
+                    skip_existing=seg_skip_existing,
+                    extra_params=params,
+                )
+                _seg_log_path = write_processing_log(_seg_log_request, "segmentation", output_path)
+                _seg_start_time = time.perf_counter()
+
+                # Phase 2: ThreadPoolExecutor (same as GUI segment.py lines 2337-2404)
+                # 3x GPU count workers: while one runs Cellpose, others do CPU pre/post
+                seg_gpu_devices = parse_gpu_devices_param("seg_gpu_devices") or [0]
+                n_gpus = len(seg_gpu_devices) if gpu else 1
+                n_workers = max(1, 3 * n_gpus) if len(work_items) > 1 else 1
+
+                print(f"  Processing {len(work_items)} timepoints with {n_workers} workers on {n_gpus} GPU(s)")
+
+                processed_count = 0
+                failed_count = 0
+
+                if n_workers > 1 and len(work_items) > 1:
+                    with ThreadPoolExecutor(max_workers=n_workers) as executor:
+                        futures = {
+                            executor.submit(_seg_worker, fi, nf, cf, sf): nf.name for fi, nf, cf, sf in work_items
+                        }
+                        for future in as_completed(futures):
+                            fi, fname, success, n_obj, err = future.result()
+                            if success:
+                                processed_count += 1
+                            else:
+                                failed_count += 1
+                                print(f"    FAILED: {fname}: {err}")
+                else:
+                    for fi, nf, cf, sf in work_items:
+                        fi_out, fname, success, n_obj, err = _seg_worker(fi, nf, cf, sf)
+                        if success:
+                            processed_count += 1
+                        else:
+                            failed_count += 1
+                            print(f"    FAILED: {fname}: {err}")
+
+                # Complete the project-level segmentation processing log
+                _seg_duration = time.perf_counter() - _seg_start_time
+                complete_processing_log(_seg_log_path, _seg_duration)
+
+                if processed_count == 0:
+                    print("  Segmentation failed: no files processed")
+                    return False
+                masks_path_from_run = scene_output_dir
+                if failed_count > 0:
+                    print(
+                        f"  Segmentation partially failed: {processed_count}/{len(work_items)} succeeded, "
+                        f"{failed_count} failed"
+                    )
+                    return False
+                print(f"  Segmentation complete: {processed_count}/{len(work_items)} timepoints")
+
+        # Run features if in stages (before classify and track, matching GUI order)
+        if "features" in stages:
+            print("  Running feature extraction...")
+            if masks_path_from_run:
+                masks_dir = Path(masks_path_from_run)
+            else:
+                # Use indexed mask params from GUI (feat_mask_dir_0, feat_mask_dir_1, ...)
+                # This ensures headless mode uses the same masks as the GUI
+                masks_count = optional_param_int("feat_masks_count", default=0) or 0
+                masks_dir = None
+                if masks_count > 0:
+                    for idx in range(masks_count):
+                        dir_name = optional_param(f"feat_mask_dir_{idx}", default="")
+                        if dir_name and (output_path / dir_name).is_dir():
+                            masks_dir = output_path / dir_name
+                            break  # Use first valid mask dir as primary
+
+                if masks_dir is None:
+                    # Fallback: find ALL segmentation subdirs (not just the first)
+                    seg_dir = output_path / "segmented"
+                    if seg_dir.is_dir():
+                        masks_dir = seg_dir
+                        # Prefer directories matching the segmentation input source
+                        for subdir in sorted(seg_dir.iterdir()):
+                            if subdir.is_dir() and any(subdir.rglob("*_cp_masks*.tif")):
+                                masks_dir = subdir
+                                break
+                    else:
+                        masks_dir = output_path / "masks"
+            feat_input_source = require_param("feat_input_source")
+            raw_dir = output_path / feat_input_source
+            feat_output_format = optional_param("feature_output_format", default="parquet") or "parquet"
+            feat_skip_existing = optional_param_bool("feat_skip_existing", default=False)
+            _skip_features = False
+            if feat_skip_existing:
+                existing_features = _find_existing_features_output(output_path, feat_input_source, feat_output_format)
+                if existing_features is not None:
+                    features_path_from_run = existing_features
+                    print(f"  Feature output exists at {existing_features}, skipping")
+                    _skip_features = True
+            if not _skip_features:
+                # Get channels
+                channels_str = (
+                    optional_param("feat_selected_channels", "feature_channels", default="", allow_empty=True) or ""
+                )
+                channels = [c.strip() for c in channels_str.split(",") if c.strip()]
+
+                request = FeatureRequest(
+                    masks_dir=masks_dir,
+                    raw_dir=raw_dir,
+                    channels=channels,
+                    output_dir=output_path,
+                    measurements=[
+                        m.strip()
+                        for m in optional_param("feature_measurements", default="intensity,shape").split(",")
+                        if m.strip()
+                    ],
+                    basic_metrics=optional_param("feat_basic_metrics", default="volume,surface_area,sphericity"),
+                    position_metrics=optional_param("feat_position_metrics", default="centroid,bbox"),
+                    percentiles=optional_param("feat_percentiles", default="p25,p50,p75"),
+                    shape_basic=optional_param("feat_shape_basic", default="volume,surface_area,sphericity"),
+                    shape_advanced=optional_param("feat_shape_advanced", default="major_axis,minor_axis"),
+                    cp_enabled=optional_param_bool("feat_cp_enabled", default=True),
+                    cp_use_gpu=optional_param_bool("cp_use_gpu", default=True),
+                    cp_enable_intensity=optional_param_bool("cp_enable_intensity", default=True),
+                    cp_enable_sizeshape=optional_param_bool("cp_enable_sizeshape", default=True),
+                    cp_enable_texture=optional_param_bool("cp_enable_texture", default=False),
+                    cp_enable_granularity=optional_param_bool("cp_enable_granularity", default=False),
+                    cp_enable_neighbors=optional_param_bool("cp_enable_neighbors", default=True),
+                    cp_enable_overlap=optional_param_bool("cp_enable_overlap", default=False),
+                    cp_enable_zernike=optional_param_bool("cp_enable_zernike", default=False),
+                    cp_enable_ferret=optional_param_bool("cp_enable_ferret", default=False),
+                    cp_enable_radial_distribution=optional_param_bool("cp_enable_radial_distribution", default=False),
+                    cp_enable_radial_zernikes=optional_param_bool("cp_enable_radial_zernikes", default=False),
+                    cp_enable_pearson=optional_param_bool("cp_enable_pearson", default=False),
+                    cp_enable_manders=optional_param_bool("cp_enable_manders", default=False),
+                    cp_enable_costes=optional_param_bool("cp_enable_costes", default=False),
+                    cp_enable_rwc=optional_param_bool("cp_enable_rwc", default=False),
+                    cp_intensity=optional_param("feat_cp_intensity", default="", allow_empty=True) or "",
+                    cp_areashape=optional_param("feat_cp_areashape", default="", allow_empty=True) or "",
+                    cp_texture=optional_param("feat_cp_texture", default="", allow_empty=True) or "",
+                    cp_neighbors=optional_param("feat_cp_neighbors", default="", allow_empty=True) or "",
+                    cp_texture_scale=optional_param_int("cp_texture_scales", default=3) or 3,
+                    cp_texture_gray_levels=optional_param_int("cp_texture_gray_levels", default=256) or 256,
+                    cp_granularity_subsample=optional_param_float("cp_granularity_subsample", default=0.25) or 0.25,
+                    cp_granularity_image_sample=optional_param_float("cp_granularity_image_sample", default=0.25)
+                    or 0.25,
+                    cp_granularity_element_size=optional_param_int("cp_granularity_element_size", default=10) or 10,
+                    cp_granularity_spectrum_length=optional_param_int("cp_granularity_spectrum_length", default=16)
+                    or 16,
+                    cp_sizeshape_advanced=optional_param_bool("cp_sizeshape_advanced", default=False),
+                    cp_sizeshape_new_features=optional_param_bool("cp_sizeshape_new_features", default=False),
+                    cp_zernike_degree=optional_param_int("cp_zernike_degree", default=9) or 9,
+                    cp_radial_scaled=optional_param_bool("cp_radial_scaled", default=True),
+                    cp_radial_bin_count=optional_param_int("cp_radial_bin_count", default=4) or 4,
+                    cp_radial_max_radius=optional_param_int("cp_radial_max_radius", default=100) or 100,
+                    cp_coloc_threshold=optional_param_int("cp_coloc_threshold", default=15) or 15,
+                    cp_neighbor_distance_method=optional_param("cp_neighbor_distance_method", default="centroid")
+                    or "centroid",
+                    cp_neighbor_expand_distance=optional_param_int("cp_neighbor_expand_distance", default=0) or 0,
+                    cp_neighbor_mask_path=optional_param("cp_neighbor_mask_path", default="", allow_empty=True) or "",
+                    cp_neighbor_mask_pattern=optional_param("cp_neighbor_mask_pattern", default="", allow_empty=True)
+                    or "",
+                    calc_neighbors=optional_param_bool("feat_neighbors", default=True),
+                    n_neighbors=optional_param_int("feat_n_neighbors", default=5) or 5,
+                    calc_radial=optional_param_bool("feat_radial", default=False),
+                    n_rings=optional_param_int("feat_n_rings", default=3) or 3,
+                    all_channels=optional_param_bool("feat_all_channels", default=True),
+                    selected_channels=optional_param("feat_selected_channels", default="", allow_empty=True) or "",
+                    selected_channel_indices=optional_param(
+                        "feat_selected_channel_indices", default="", allow_empty=True
+                    )
+                    or "",
+                    normalize_channel=optional_param_bool("feat_normalize_channel", default=False),
+                    channel_prefix=optional_param_bool("feat_channel_prefix", default=True),
+                    all_timepoints=optional_param_bool("feat_all_timepoints", default=True),
+                    start_timepoint=optional_param_int("feat_start_tp", default=1) or 1,
+                    end_timepoint=optional_param_int("feat_end_tp", default=999999) or 999999,
+                    timepoint_step=optional_param_int("feat_tp_step", default=1) or 1,
+                    voxel_xy_um=optional_param_float("voxel_xy_um"),
+                    voxel_z_um=optional_param_float("voxel_z_um"),
+                    physical_units=optional_param_bool("feat_physical_units", default=False),
+                    use_gpu=gpu and optional_param_bool("feature_use_gpu", default=True),
+                    gpu_device=(parse_gpu_devices_param("feat_gpu_device") or [0])[0],
+                    gpu_devices=parse_gpu_devices_param("feat_gpu_device"),
+                    gpu_slots_per_device=optional_param_int("feat_gpu_slots", default=2) or 2,
+                    gpu_auto_tune=optional_param_bool("feat_gpu_auto_tune", default=True),
+                    gpu_batch_size=optional_param_int("feat_gpu_batch", default=4) or 4,
+                    clear_cache=optional_param_bool("feat_clear_cache", default=True),
+                    batch_size=optional_param_int("feat_chunk_size", default=4) or 4,
+                    io_workers=optional_param_int("feat_io_workers", default=4) or 4,
+                    compute_workers=optional_param_int("feat_compute_workers", default=8) or 8,
+                    chunk_size=optional_param_int("feat_chunk_size", default=4) or 4,
+                    prefetch=optional_param_int("feat_prefetch", default=16) or 16,
+                    memory_limit_gb=optional_param_int("feat_memory_limit", default=32) or 32,
+                    output_format=feat_output_format,
+                    csv_compression=optional_param("feat_csv_compression", default="none") or "none",
+                    split_by_timepoint=optional_param_bool("feat_split_tp", default=False),
+                    split_by_scene=optional_param_bool("feat_split_scene", default=False),
+                    include_metadata=optional_param_bool("feat_include_meta", default=True),
+                    skip_existing=feat_skip_existing,
+                    input_source=feat_input_source,
+                    add_timestamp=optional_param_bool("feat_output_add_timestamp", default=True),
+                )
+
+                result = run_features(request, progress_callback=_progress_callback if verbose else None)
+                if not result.success:
+                    print(f"  Feature extraction failed: {result.error_message}")
+                    return False
+                features_path_from_run = getattr(result, "features_path", None)
+                print(f"  Features complete: {result.num_objects} objects, {result.num_features} features")
+
+        # Run classification if in stages
+        if "classify" in stages:
+            print("  Running classification...")
+            features_file = optional_param("cls_features_file", default="", allow_empty=True) or ""
+            # Prefer the artifact produced by the features stage in this run
+            if not features_file and features_path_from_run:
+                features_file = str(features_path_from_run)
+            if not features_file:
+                # Auto-detect features file from output using configured format
+                feat_dir = output_path / "FEATURES"
+                if feat_dir.exists():
+                    fmt = require_param("feature_output_format")
+                    ext_map = {"parquet": "*.parquet", "csv": "*.csv", "hdf5": "*.h5"}
+                    pattern = ext_map.get(fmt, "*.parquet")
+                    candidates = sorted(feat_dir.glob(pattern))
+                    if not candidates:
+                        # Fallback: try all supported formats
+                        for fallback_pattern in ("*.parquet", "*.csv", "*.h5"):
+                            candidates = sorted(feat_dir.glob(fallback_pattern))
+                            if candidates:
+                                break
+                    if candidates:
+                        features_file = str(candidates[-1])
+
+            if not features_file:
+                print("  Classification failed: no features file found in FEATURES/")
+                return False
+            else:
+                cls_request = ClassificationRequest(
+                    features_path=Path(features_file),
+                    output_dir=output_path,
+                    model_path=Path(optional_param("cls_model_file", default="", allow_empty=True) or "")
+                    if optional_param("cls_model_file", default="", allow_empty=True)
+                    else None,
+                    annotations_path=(
+                        Path(optional_param("cls_annotations_file", default="", allow_empty=True) or "")
+                        if optional_param("cls_annotations_file", default="", allow_empty=True)
+                        else None
+                    ),
+                    classifier_type=cast(
+                        "Literal['random_forest', 'gradient_boost', 'svm', 'ridge', 'logistic']",
+                        require_param("cls_model_type"),
+                    ),
+                    use_gpu=gpu and require_param_bool("classify_use_gpu"),
+                )
+
+                result = run_classification(cls_request, progress_callback=_progress_callback if verbose else None)
+                if not result.success:
+                    print(f"  Classification failed: {result.error_message}")
+                    return False
+                print("  Classification complete")
+                predictions_path_from_run = getattr(result, "predictions_path", None)
+
+        # Run tracking if in stages (after features and classify, matching GUI order)
+        if "track" in stages:
+            print("  Running tracking...")
+            masks_dir = _resolve_tracking_masks_dir(output_path, params, masks_path_from_run)
+            track_output_dir = _resolve_tracking_output_dir(output_path, masks_dir)
+            track_skip_existing = optional_param_bool("track_skip_existing", default=False)
+            _skip_track = False
+            if track_skip_existing and track_output_dir.exists():
+                existing_tracking = list(track_output_dir.rglob("tracking_data.json"))
+                if existing_tracking:
+                    print(f"  Tracking output exists in {track_output_dir}, skipping")
+                    _skip_track = True
+            if not _skip_track:
+                voxel_xy_um = optional_param_float("voxel_xy_um")
+                voxel_z_um = optional_param_float("voxel_z_um")
+                use_physical_units = optional_param_bool("track_physical_units", default=False)
+
+                if use_physical_units:
+                    if voxel_xy_um in (None, 0):
+                        raise ValueError(
+                            "track_physical_units is enabled, but voxel_xy_um is missing from processing_parameters.csv."
+                        )
+                    search_radius = require_param_float("track_search_radius_um") / voxel_xy_um
+                    max_gap_distance = require_param_float("track_max_gap_dist_um") / voxel_xy_um
+                else:
+                    search_radius_raw = require_param("track_search_radius")
+                    if search_radius_raw.lower() == "auto":
+                        search_radius = "auto"
+                    else:
+                        search_radius = require_param_float("track_search_radius")
+                    max_gap_distance = require_param_float("track_max_gap_dist")
+
+                # track_defaults is only used to read scalar field defaults; pass
+                # the real track_output_dir so BaseRequest's absolute-path validation
+                # doesn't reject the placeholder.
+                track_defaults = TrackingRequest(output_dir=track_output_dir)
+                request = TrackingRequest(
+                    masks_dir=masks_dir,
+                    output_dir=track_output_dir,
+                    nuclei_channel_index=optional_param_int(
+                        "track_mask_channel_index", default=optional_param_int("nuclei_channel_index")
+                    ),
+                    search_radius=search_radius,
+                    max_displacement=max_gap_distance,
+                    gap_frames=optional_param_int("track_gap_frames", default=track_defaults.gap_frames)
+                    or track_defaults.gap_frames,
+                    min_track_length=optional_param_int("track_min_length", default=track_defaults.min_track_length)
+                    or track_defaults.min_track_length,
+                    max_gap_distance=max_gap_distance,
+                    physical_units=use_physical_units,
+                    search_radius_um=(
+                        optional_param_float("track_search_radius_um", default=25.0) if use_physical_units else None
+                    ),
+                    voxel_xy_um=voxel_xy_um,
+                    voxel_z_um=voxel_z_um,
+                    anisotropy_enabled=optional_param_bool(
+                        "track_anisotropy", default=track_defaults.anisotropy_enabled
+                    ),
+                    anisotropy_ratio=optional_param_float("anisotropy_ratio", default=track_defaults.anisotropy_ratio)
+                    or track_defaults.anisotropy_ratio,
+                    auto_anisotropy=True,
+                    max_jump_factor=optional_param_float(
+                        "track_max_jump_factor", default=track_defaults.max_jump_factor
+                    )
+                    or track_defaults.max_jump_factor,
+                    max_z_step=optional_param_int("track_max_z_step", default=5),
+                    z_scale=optional_param_float("anisotropy_ratio", default=track_defaults.z_scale)
+                    or track_defaults.z_scale,
+                    dist_weight_in_cost=optional_param_float(
+                        "track_dist_weight_in_cost", default=track_defaults.dist_weight_in_cost
+                    )
+                    or track_defaults.dist_weight_in_cost,
+                    min_overlap_fraction=optional_param_float(
+                        "track_min_overlap_fraction", default=track_defaults.min_overlap_fraction
+                    )
+                    or track_defaults.min_overlap_fraction,
+                    size_weight=optional_param_float("track_size_weight", default=track_defaults.size_weight)
+                    or track_defaults.size_weight,
+                    motion_weight=optional_param_float("track_motion_weight", default=track_defaults.motion_weight)
+                    or track_defaults.motion_weight,
+                    allow_division=optional_param_bool("track_allow_division", default=track_defaults.allow_division),
+                    max_track_length=optional_param_int("track_max_length", default=track_defaults.max_track_length)
+                    or track_defaults.max_track_length,
+                    min_displacement=optional_param_float(
+                        "track_min_displacement", default=track_defaults.min_displacement
+                    )
+                    or track_defaults.min_displacement,
+                    max_displacement_filter=optional_param_float(
+                        "track_max_displacement", default=track_defaults.max_displacement_filter
+                    )
+                    or track_defaults.max_displacement_filter,
+                    must_start_before=optional_param_int("track_start_before", default=track_defaults.must_start_before)
+                    or track_defaults.must_start_before,
+                    must_end_after=optional_param_int("track_end_after", default=track_defaults.must_end_after)
+                    or track_defaults.must_end_after,
+                    max_gap_fraction=optional_param_float("track_max_gap_frac", default=track_defaults.max_gap_fraction)
+                    or track_defaults.max_gap_fraction,
+                    remove_edge=optional_param_bool("track_remove_edge", default=track_defaults.remove_edge),
+                    remove_incomplete=optional_param_bool(
+                        "track_remove_incomplete", default=track_defaults.remove_incomplete
+                    ),
+                    remove_division_artifacts=optional_param_bool(
+                        "track_remove_div_artifacts", default=track_defaults.remove_division_artifacts
+                    ),
+                    use_gpu=gpu and optional_param_bool("track_use_gpu", default=track_defaults.use_gpu),
+                    gpu_device=optional_param_int("track_gpu_device", default=track_defaults.gpu_device)
+                    or track_defaults.gpu_device,
+                    gpu_devices=parse_gpu_devices_param("track_gpu_devices"),
+                    gpu_slots_per_device=optional_param_int(
+                        "track_gpu_slots_per_device", default=track_defaults.gpu_slots_per_device or 1
+                    )
+                    or (track_defaults.gpu_slots_per_device or 1),
+                    gpu_auto_tune=optional_param_bool("track_gpu_auto_tune", default=track_defaults.gpu_auto_tune),
+                    use_features=optional_param_bool("track_use_features", default=track_defaults.use_features),
+                    num_workers=optional_param_int("track_workers", default=track_defaults.num_workers)
+                    or track_defaults.num_workers,
+                    chunk_frames=optional_param_int("track_chunk_frames", default=track_defaults.chunk_frames)
+                    or track_defaults.chunk_frames,
+                    prefetch=optional_param_int("track_prefetch", default=track_defaults.prefetch)
+                    or track_defaults.prefetch,
+                    output_format=optional_param("track_output_format", default=track_defaults.output_format)
+                    or track_defaults.output_format,
+                    save_lineage=optional_param_bool("track_save_lineage", default=track_defaults.save_lineage),
+                    save_cost_matrix=optional_param_bool("track_save_costs", default=track_defaults.save_cost_matrix),
+                    skip_existing=track_skip_existing,
+                    # Phenotype-based track splitting (uses classify stage output)
+                    phenotype_split=optional_param_bool("phenotype_split", default=False),
+                    phenotype_split_predictions=_resolve_predictions_path(
+                        output_path, params, predictions_artifact=predictions_path_from_run
+                    ),
+                    phenotype_split_transitions=optional_param(
+                        "phenotype_split_transitions", default="", allow_empty=True
+                    )
+                    or "",
+                    phenotype_split_confidence=optional_param_float("phenotype_split_confidence", default=0.5) or 0.5,
+                )
+
+                result = run_tracking(request, progress_callback=_progress_callback if verbose else None)
+                if not result.success:
+                    print(f"  Tracking failed: {result.error_message}")
+                    return False
+                print(f"  Tracking complete: {result.num_tracks} tracks")
+
+                # Write project-level manifest so it lands under
+                # {project}/manifest_logs/ instead of inside tracked/subfolder/.
+                from .io.manifest import write_run_manifest
+
+                try:
+                    write_run_manifest(request, result, output_dir=output_path)
+                except Exception as e:
+                    print(f"  Warning: failed to write tracking manifest: {e}")
+
+        # Run plugins BEFORE postprocess so plugin outputs are on disk when
+        # postprocess's discover_plugin_outputs/manifest pass walks
+        # plugin_output/. ``plugin_selected`` is stored in the CSV as a
+        # comma-separated list (a single name still works); discovery scans
+        # both the project's plugins/ dir and the installed bfs2/plugins/
+        # package dir so headless runs work even before any project-local
+        # plugin has been added.
+        if "plugins" in stages:
+            raw_selected = optional_param("plugin_selected", default=None)
+            selected_names = [n.strip() for n in str(raw_selected).split(",") if n.strip()] if raw_selected else []
+            if not selected_names:
+                print("  Skipping plugins: no plugin_selected in CSV")
+            else:
+                from bfs2.api import run_plugins
+                from bfs2.plugins import builtin_plugins_dir, discover_all_plugins
+                from bfs2.types.requests import PluginsRequest
+
+                project_plugins_dir = output_path / "plugins"
+                builtin_dir = builtin_plugins_dir()
+                discovered = discover_all_plugins(project_plugins_dir, builtin_dir)
+                if not discovered:
+                    print(f"  Error: no plugins discoverable in either {project_plugins_dir} or {builtin_dir}")
+                    return False
+
+                # Translate CSV plugin_<id>_<key> entries into per-plugin
+                # widget kwargs once (only for plugins we'll actually run).
+                plugin_params: dict[str, dict[str, Any]] = {}
+                for name in selected_names:
+                    if name in discovered:
+                        plugin = discovered[name]
+                        plugin_params[plugin.plugin_id] = _extract_plugin_params(plugin, params)
+
+                input_images = _collect_input_images_headless(output_path)
+                print(f"  Running {len(selected_names)} plugin(s): {', '.join(selected_names)}")
+
+                plugins_request = PluginsRequest(
+                    output_dir=output_path,
+                    plugin_names=selected_names,
+                    plugin_params=plugin_params,
+                    project_plugins_dir=project_plugins_dir,
+                    input_images=input_images,
+                    stop_on_error=False,
+                )
+                plugins_result = run_plugins(plugins_request)
+
+                for name in plugins_result.plugins_run:
+                    print(f"  Plugin '{name}' complete")
+                for name in plugins_result.plugins_failed:
+                    plugin_id = discovered[name].plugin_id if name in discovered else name
+                    pr = plugins_result.plugin_results.get(plugin_id)
+                    if pr is not None and getattr(pr, "error_message", None):
+                        print(f"  Plugin '{name}' failed: {pr.error_message}")
+                    else:
+                        print(f"  Plugin '{name}' failed")
+                if not plugins_result.success:
+                    return False
+
+        # Run postprocessing if in stages
+        if "postprocess" in stages:
+            print("  Running postprocessing (OME-Zarr conversion)...")
+            from .utils.processing_log import complete_processing_log as _complete_post_log
+
+            # Parse CSV postprocessing selections
+            _tiff_targets_raw = optional_param("post_selected_tiff_targets", default="", allow_empty=True) or ""
+            _selected_tiff_targets = [s.strip() for s in _tiff_targets_raw.split("|") if s.strip()] or None
+            _zarr_dirs_raw = optional_param("post_selected_zarr_dirs", default="", allow_empty=True) or ""
+            _selected_zarr_dirs = [s.strip() for s in _zarr_dirs_raw.split("|") if s.strip()] or None
+            _artifact_raw = optional_param("post_selected_artifact_items", default="", allow_empty=True) or ""
+            _selected_artifact_items = [s.strip() for s in _artifact_raw.split("|") if s.strip()] or None
+            _channels_raw = optional_param("post_selected_channel_indices", default="", allow_empty=True) or ""
+            _channels = None if not _channels_raw else ("all" if _channels_raw.lower() == "all" else _channels_raw)
+            _compression_backend = optional_param("post_compression_backend", default="blosc") or "blosc"
+            _nvcomp_devices = optional_param("post_nvcomp_devices", default="", allow_empty=True) or None
+            _prefetch_readers = optional_param_int("post_prefetch_readers", default=4) or 4
+            _chunk_mode = optional_param("post_chunk_mode", default="fixed") or "fixed"
+            _layer_components_raw = (
+                optional_param("post_layer_name_components", default="Subfolder|Position") or "Subfolder|Position"
+            )
+            _layer_name_components = [s.strip() for s in _layer_components_raw.split("|") if s.strip()]
+
+            # Build a lightweight log of postprocess parameters
+            _post_params = {
+                "output_dir_name": require_param("post_output_dir_name"),
+                "xy_chunk": require_param_int("post_xy_chunk"),
+                "z_chunk": require_param_int("post_z_chunk"),
+                "clevel": require_param_int("post_clevel"),
+                "threads": require_param_int("post_threads"),
+                "workers": require_param_int("post_workers"),
+                "zarr_format": require_param_int("post_zarr_format"),
+                "voxel_xy_um": optional_param_float("voxel_xy_um"),
+                "voxel_z_um": optional_param_float("voxel_z_um"),
+                "copy_workers": require_param_int("post_copy_workers"),
+                "overwrite": require_param_bool("post_overwrite"),
+                "selected_tiff_targets": _tiff_targets_raw,
+                "selected_zarr_dirs": _zarr_dirs_raw,
+                "selected_artifact_items": _artifact_raw,
+                "channels": _channels,
+                "compression_backend": _compression_backend,
+                "nvcomp_devices": _nvcomp_devices,
+                "chunk_mode": _chunk_mode,
+                "layer_name_components": _layer_components_raw,
+                "network_base": require_param("post_network_base", allow_empty=True),
+                "manifest_format": require_param("post_manifest_format"),
+                "manifest_name": require_param("post_manifest_name"),
+            }
+            _post_log_path = self._write_simple_processing_log(output_path, "postprocessing", _post_params, params)
+            _post_start = time.perf_counter()
+
+            ok = self._do_postprocess(
+                project_path=output_path,
+                output_dir_name=require_param("post_output_dir_name"),
+                xy_chunk=require_param_int("post_xy_chunk"),
+                z_chunk=require_param_int("post_z_chunk"),
+                clevel=require_param_int("post_clevel"),
+                threads=require_param_int("post_threads"),
+                workers=require_param_int("post_workers"),
+                zarr_format=require_param_int("post_zarr_format"),
+                voxel_xy_um=optional_param_float("voxel_xy_um"),
+                voxel_z_um=optional_param_float("voxel_z_um"),
+                network_base=require_param("post_network_base", allow_empty=True),
+                copy_workers=require_param_int("post_copy_workers"),
+                overwrite=require_param_bool("post_overwrite"),
+                manifest_always=True,
+                manifest_output=require_param("post_manifest_output", allow_empty=True),
+                manifest_format=require_param("post_manifest_format"),
+                manifest_name=require_param("post_manifest_name"),
+                include_image_folders=require_param_bool("post_include_image_folders"),
+                include_mask_folders=require_param_bool("post_include_mask_folders"),
+                include_image_zarrs=require_param_bool("post_include_image_zarrs"),
+                include_mask_zarrs=require_param_bool("post_include_mask_zarrs"),
+                indent="  ",
+                # New parameters matching GUI
+                selected_tiff_targets=_selected_tiff_targets,
+                channels=_channels,
+                compression_backend=_compression_backend,
+                nvcomp_devices=_nvcomp_devices,
+                prefetch_readers=_prefetch_readers,
+                chunk_mode=_chunk_mode,
+                layer_name_components=_layer_name_components,
+                selected_zarr_dirs=_selected_zarr_dirs,
+                selected_artifact_items=_selected_artifact_items,
+                manifest_grouping=optional_param("post_manifest_grouping", default="per_scene") or "per_scene",
+                pyramid_levels=(optional_param_int("post_pyramid_levels", default=0) or -1)
+                if optional_param_bool("post_pyramid_enabled", default=False)
+                else 0,
+                enable_sharding=optional_param_bool("post_sharding_enabled", default=False),
+                shard_z_blocks=optional_param_int("post_shard_z_blocks", default=0) or None,
+            )
+
+            _post_duration = time.perf_counter() - _post_start
+            _complete_post_log(_post_log_path, _post_duration)
+
+            if ok:
+                print("  Postprocessing complete")
+            else:
+                print("  Postprocessing finished with errors")
+                return False
+
+        return {
+            "success": True,
+            "masks_path": masks_path_from_run,
+            "features_path": features_path_from_run,
+            "predictions_path": predictions_path_from_run,
+        }
+
+    def query(
+        self,
+        project_dir: str,
+        sql: str | None = None,
+        run_id: str | None = None,
+        output: str = "table",
+        limit: int = 100,
+    ) -> None:
+        """
+        Query feature data using SQL.
+
+        Args:
+            project_dir: Project directory containing catalog
+            sql: SQL query to execute
+            run_id: Run ID to query (alternative to sql)
+            output: Output format (table, csv, json)
+            limit: Maximum rows to return
+
+        Examples:
+            bfs query project/ --sql "SELECT * FROM run_001 WHERE area > 100"
+            bfs query project/ --run-id run_001 --limit 50
+        """
+        try:
+            from .analytics import FeatureCatalog, FeatureQuery
+        except ImportError:
+            print("Error: DuckDB not installed.")
+            print("Install with: pip install duckdb")
+            sys.exit(1)
+
+        catalog = FeatureCatalog(project_dir)
+        query = FeatureQuery(catalog)
+
+        if sql:
+            result = query.execute(sql)
+            df = result.to_dataframe()
+        elif run_id:
+            result = query.filter_features(run_id, limit=limit)
+            df = result.to_dataframe()
+        else:
+            # Show catalog summary
+            summary = catalog.get_summary()
+            print(f"\nCatalog: {project_dir}")
+            print(f"Runs: {summary['num_runs']}")
+            print(f"Total rows: {summary['total_rows']}")
+            print(f"Total size: {summary['total_bytes_human']}")
+            print("\nRuns:")
+            for run in summary.get("runs", []):
+                print(f"  - {run['run_id']}: {run['total_rows']} rows")
+            return
+
+        if output == "csv":
+            print(df.to_csv(index=False))
+        elif output == "json":
+            print(df.to_json(orient="records", indent=2))
+        else:
+            # Table format
+            print(df.to_string(max_rows=limit))
+            print(f"\n({len(df)} rows)")
+
+
+class BeakerCommands:
+    """Beaker experiment management for running BFS2 on AI2 clusters.
+
+    Generate, submit, and monitor Beaker experiments that run the same
+    ``bfs batch`` pipeline used locally, with automatic multi-node
+    dataset sharding via replicas.
+
+    Examples:
+        bfs beaker spec params.csv dataset.csv --gpu-count 8 --num-nodes 4
+        bfs beaker submit beaker-spec.yaml --workspace ai2/bfs2
+        bfs beaker status 01HXYZ123
+    """
+
+    def spec(
+        self,
+        params_csv: str = "",
+        dataset_csv: str = "",
+        docker_image: str = "ghcr.io/allencell/bfs2-gpu:latest",
+        cluster: str = "",
+        budget: str = "",
+        gpu_count: int = 8,
+        gpu_type: str = "h100",
+        memory: str = "64GiB",
+        shared_memory: str = "16GiB",
+        cpu_count: float = 32.0,
+        num_nodes: int = 1,
+        stages: str = "preprocess,segment,features,track",
+        output: str = "beaker-spec.yaml",
+        input_data: str = "",
+        input_mount: str = "/input",
+        priority: str = "normal",
+        preemptible: bool = False,
+        description: str = "",
+        timeout_hours: float = 0,
+        max_retries: int = 3,
+        models_source: str = "",
+        models_mount: str = "/app/models",
+    ) -> None:
+        """Generate a Beaker experiment YAML spec.
+
+        Args:
+            params_csv: Beaker dataset ID containing params CSV (or host path).
+            dataset_csv: Beaker dataset ID containing dataset CSV (or host path).
+            docker_image: Docker image tag for BFS2.
+            cluster: Beaker cluster name (e.g. "ai2/jupiter-cirrascale-2").
+            budget: Beaker budget account.
+            gpu_count: GPUs per node.
+            gpu_type: GPU type (h100, a100, etc.).
+            memory: Memory per node.
+            shared_memory: Shared memory per node.
+            cpu_count: CPUs per node.
+            num_nodes: Number of parallel nodes (dataset auto-sharded).
+            stages: Pipeline stages to run.
+            output: Output YAML file path.
+            input_data: Beaker dataset ID, Weka bucket (weka://...), or host path for raw data.
+            input_mount: Mount point for input data.
+            priority: Task priority (normal, high, urgent, low, preemptible).
+            preemptible: Whether the job can be preempted.
+            description: Experiment description.
+            timeout_hours: Max runtime per node in hours (0 = no limit).
+            max_retries: Auto-retries on preemption/failure (0-10, default 3).
+            models_source: Beaker dataset ID, Weka URI (weka://...), or host path for models bundle.
+            models_mount: Container path where models_source is mounted (default: /app/models).
+        """
+        from .beaker import BeakerJobConfig, generate_beaker_yaml
+
+        config = BeakerJobConfig(
+            docker_image=docker_image,
+            cluster=cluster,
+            budget=budget or None,
+            priority=priority,
+            preemptible=preemptible,
+            gpu_count=gpu_count,
+            gpu_type=gpu_type,
+            memory=memory,
+            shared_memory=shared_memory,
+            cpu_count=cpu_count,
+            num_replicas=num_nodes,
+            params_csv_source=params_csv,
+            dataset_csv_source=dataset_csv,
+            input_data_source=input_data,
+            input_data_mount=input_mount,
+            stages=stages,
+            description=description,
+            timeout_hours=timeout_hours,
+            max_retries=max_retries if preemptible else 0,
+            models_source=models_source,
+            models_mount=models_mount,
+        )
+
+        out = generate_beaker_yaml(config, Path(output))
+        print(f"Beaker spec written to: {out}")
+        print("\nSubmit with:")
+        print(f"  beaker experiment create {out}")
+        if num_nodes > 1:
+            print(f"\n  ({num_nodes} replicas — dataset will be auto-sharded across nodes)")
+
+    @staticmethod
+    def submit(
+        spec_yaml: str,
+        workspace: str = "",
+        dry_run: bool = False,
+    ) -> None:
+        """Submit a Beaker experiment from a YAML spec.
+
+        Args:
+            spec_yaml: Path to the Beaker experiment YAML spec.
+            workspace: Beaker workspace (overrides default).
+            dry_run: Print the command without executing.
+        """
+        import subprocess
+
+        cmd = ["beaker", "experiment", "create", spec_yaml]
+        if workspace:
+            cmd.extend(["--workspace", workspace])
+
+        print(f"Command: {' '.join(cmd)}")
+
+        if dry_run:
+            print("(dry run — not submitting)")
+            return
+
+        result = subprocess.run(cmd, capture_output=True, text=True)
+        if result.returncode != 0:
+            print(f"Error: {result.stderr.strip()}")
+        else:
+            print(result.stdout.strip())
+
+    @staticmethod
+    def status(experiment_id: str) -> None:
+        """Check the status of a Beaker experiment.
+
+        Args:
+            experiment_id: Beaker experiment ID.
+        """
+        import subprocess
+
+        cmd = ["beaker", "experiment", "get", experiment_id, "--format", "json"]
+        result = subprocess.run(cmd, capture_output=True, text=True)
+        if result.returncode != 0:
+            print(f"Error: {result.stderr.strip()}")
+        else:
+            import json
+
+            try:
+                data = json.loads(result.stdout)
+                if isinstance(data, list):
+                    data = data[0]
+                status = data.get("status", {})
+                print(f"Experiment: {experiment_id}")
+                print(f"  Status: {status.get('current', 'unknown')}")
+                print(f"  Created: {data.get('created', 'unknown')}")
+                if "completed" in status:
+                    print(f"  Completed: {status['completed']}")
+            except (json.JSONDecodeError, KeyError):
+                print(result.stdout)
+
+
+def _install_signal_handlers():
+    """Install signal handlers for graceful shutdown in headless mode.
+
+    On first Ctrl+C: sets the stop flag so the current task finishes, then exits.
+    On second Ctrl+C: forces immediate exit.
+    """
+    from .utils.stop_flag import request_stop
+
+    _interrupted_once = {"value": False}
+
+    def _handler(signum, frame):
+        if _interrupted_once["value"]:
+            print("\nForce quit (second interrupt)")
+            sys.exit(130)
+        _interrupted_once["value"] = True
+        print("\n[STOP] Ctrl+C received — finishing current task, then stopping.")
+        print("[STOP] Press Ctrl+C again to force quit immediately.")
+        request_stop()
+
+    signal.signal(signal.SIGINT, _handler)
+
+
+def main():
+    """CLI entrypoint.
+
+    Routes through the parity-aware console surface (``bfs2.cli_entry.main``)
+    so that argument-driven and CSV-backed modes share a single entrypoint.
+    Console guards and signal handlers are installed here so they apply
+    regardless of which subcommand the parity console dispatches to.
+    """
+    from .cli_entry import main as _parity_main
+    from .utils.console_guard import install_console_guards
+
+    install_console_guards()
+    _install_signal_handlers()
+    try:
+        _parity_main()
+    except KeyboardInterrupt:
+        print("\nInterrupted by user")
+        sys.exit(130)
+    except Exception as e:
+        print(f"\nError: {e}", file=sys.stderr)
+        sys.exit(1)
+    finally:
+        from .utils.stop_flag import clear_stop
+
+        clear_stop()
+
+
+if __name__ == "__main__":
+    main()
