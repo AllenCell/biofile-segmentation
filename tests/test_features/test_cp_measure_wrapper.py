@@ -331,6 +331,47 @@ class TestConvertCpResultsToDataframe:
         assert "cp_SurfaceArea_um2" in df.columns
         assert "cp_SurfaceArea" not in df.columns
 
+    def test_physical_volume_columns_derived_from_spacing(self):
+        """Volume-like CP features should emit calibrated um3 columns."""
+        from bfs2.features.cp_measure_wrapper import convert_cp_results_to_dataframe
+
+        results = {
+            "Volume": np.array([100.0]),
+            "BoundingBoxVolume": np.array([250.0]),
+        }
+        labels = np.array([1])
+        df = convert_cp_results_to_dataframe(results, labels=labels, timepoint=0, spacing=(0.5, 0.1625, 0.1625))
+
+        voxel_um3 = 0.5 * 0.1625 * 0.1625
+        assert "cp_Volume_voxel" in df.columns
+        assert "cp_Volume_um3" in df.columns
+        assert "cp_BoundingBoxVolume_voxel" in df.columns
+        assert "cp_BoundingBoxVolume_um3" in df.columns
+        np.testing.assert_allclose(df["cp_Volume_um3"], [100.0 * voxel_um3])
+        np.testing.assert_allclose(df["cp_BoundingBoxVolume_um3"], [250.0 * voxel_um3])
+
+    def test_physical_centroid_columns_derived_from_spacing(self):
+        """Voxel geometric centroids should emit calibrated um columns."""
+        from bfs2.features.cp_measure_wrapper import convert_cp_results_to_dataframe
+
+        results = {
+            "Center_X": np.array([10.0]),
+            "Center_Y": np.array([20.0]),
+            "Center_Z": np.array([30.0]),
+        }
+        labels = np.array([1])
+        df = convert_cp_results_to_dataframe(results, labels=labels, timepoint=0, spacing=(0.5, 0.1625, 0.1625))
+
+        assert "cp_Center_X_voxel" in df.columns
+        assert "cp_Center_Y_voxel" in df.columns
+        assert "cp_Center_Z_voxel" in df.columns
+        assert "cp_Center_X_um" in df.columns
+        assert "cp_Center_Y_um" in df.columns
+        assert "cp_Center_Z_um" in df.columns
+        np.testing.assert_allclose(df["cp_Center_X_um"], [10.0 * 0.1625])
+        np.testing.assert_allclose(df["cp_Center_Y_um"], [20.0 * 0.1625])
+        np.testing.assert_allclose(df["cp_Center_Z_um"], [30.0 * 0.5])
+
     def test_sphericity_gets_unitless_suffix(self):
         """Sphericity should be tagged with _unitless."""
         from bfs2.features.cp_measure_wrapper import convert_cp_results_to_dataframe
