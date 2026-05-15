@@ -103,8 +103,8 @@ strategy:
 - name: Install dependencies
   run: |
     pip install uv
-    uv pip install --system -r requirements.txt
-    uv pip install --system -r requirements-dev.txt
+    uv pip install --system -r install/requirements/requirements.txt
+    uv pip install --system -r install/requirements/requirements-dev.txt
 
 - name: Run tests
   run: |
@@ -464,7 +464,7 @@ Once all checks pass:
 
 2. **Missing dependencies**
    ```yaml
-   # Add to requirements-dev.txt
+   # Add to install/requirements/requirements-dev.txt
    pytest-xdist>=3.3.1
    pytest-timeout>=2.1.0
    ```
@@ -706,7 +706,7 @@ pytest -m "not slow and not gpu"
   uses: actions/cache@v3
   with:
     path: ~/.cache/pip
-    key: ${{ runner.os }}-pip-${{ hashFiles('requirements.txt') }}
+    key: ${{ runner.os }}-pip-${{ hashFiles('install/requirements/requirements.txt') }}
 ```
 
  **Fail fast** when appropriate

@@ -212,7 +212,7 @@ See `docs/migration.md` (coming soon) for detailed migration guide.
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines on contributing to BFS2.
+See [CONTRIBUTING.md](contributing.md) for guidelines on contributing to BFS2.
 
 ## Support
 

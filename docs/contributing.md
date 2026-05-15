@@ -30,31 +30,39 @@ cd BFS
 
 ### 2. Set Up Development Environments
 
-BFS2 requires two separate conda environments:
+BFS2 uses a dual-environment architecture:
+
+| Environment | Purpose | Required? | When to Activate |
+|-------------|---------|-----------|------------------|
+| **bfs2** or **bfs2-gpu** | Main development environment (Cellpose 4, all processing) | **Always** | Your working environment for all development |
+| **bfs2-cp3** | Cellpose 3 for denoising only | Optional | **Never manually** - called as subprocess |
+
+**Important:** You always work in the `bfs2`/`bfs2-gpu` environment. The `bfs2-cp3` environment is only needed if you use denoising, and BFS2 calls it automatically as a subprocess - you never need to activate it manually.
 
 **Main BFS2 environment (for development):**
 ```bash
 # CPU-only
-conda env create -f environment-bfs2.yml
-conda activate BFS
+conda env create -f install/environments/environment-bfs2.yml
+conda activate bfs2
 
-# OR GPU-enabled
-conda env create -f environment-bfs2-gpu.yml
-conda activate BFS-gpu
+# OR GPU-enabled (recommended for segmentation)
+conda env create -f install/environments/environment-bfs2-gpu.yml
+conda activate bfs2-gpu
 ```
 
-**Cellpose 3 environment (for denoising):**
+**Cellpose 3 environment (optional, for denoising only):**
 ```bash
-conda env create -f environment-cp3.yml
-conda activate BFS-cp3
+# Only needed if using denoising feature
+conda env create -f install/environments/environment-cp3.yml
+# Do NOT activate - BFS2 calls it as a subprocess
 ```
 
 ### 3. Install Development Dependencies
 
 ```bash
-conda activate BFS
+conda activate bfs2  # or: conda activate bfs2-gpu
 pip install uv  # Fast package installer
-uv pip install --system -r requirements-dev.txt
+uv pip install --system -r install/requirements/requirements-dev.txt
 ```
 
 ### 4. Verify Installation
@@ -165,7 +173,7 @@ All new code should include tests. Follow these principles:
 - 100% coverage for critical functions (data I/O, parameter validation)
 - Use `pytest --cov-report=html` to identify gaps
 
-See [Testing Guide](testing/index.md) for comprehensive testing documentation.
+See [TESTING.md](TESTING.md) for comprehensive testing documentation.
 
 ## Code Style
 

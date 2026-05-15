@@ -5,9 +5,8 @@ on:
     branches: [main]
     paths:
       - 'bfs2/**'
-      - 'installer/**'
+      - 'install/**'
       - 'pyproject.toml'
-      - 'requirements*.txt'
       - '.github/workflows/build-installer.yml'
   release:
     types: [published]
@@ -42,7 +41,7 @@ jobs:
         run: pip install pyinstaller
 
       - name: Build installer
-        run: python installer/build_installer.py --bundle-source
+        run: python install/build_installer.py --bundle-source
 
       - name: Verify output exists
         shell: bash

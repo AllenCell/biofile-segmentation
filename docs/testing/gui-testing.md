@@ -61,7 +61,7 @@ graph TB
 uv pip install --system streamlit>=1.28.0
 
 # Or with dev dependencies
-uv pip install --system -r requirements-dev.txt
+uv pip install --system -r install/requirements/requirements-dev.txt
 ```
 
 ### Basic Usage

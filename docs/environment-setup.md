@@ -77,12 +77,12 @@ git clone https://github.com/AllenCell/biofile-segmentation.git
 cd BFS
 
 # 2. Create Cellpose 3 environment
-conda env create -f environment-cp3.yml
+conda env create -f install/environments/environment-cp3.yml
 
 # 3. Create main BFS2 environment
-conda env create -f environment-bfs2.yml
+conda env create -f install/environments/environment-bfs2.yml
 # OR for GPU support:
-conda env create -f environment-bfs2-gpu.yml
+conda env create -f install/environments/environment-bfs2-gpu.yml
 
 # 4. Verify installations
 conda activate BFS-cp3
@@ -142,7 +142,7 @@ The CP3 environment is used **only for denoising**.
 
 ```bash
 # Create environment from file
-conda env create -f environment-cp3.yml
+conda env create -f install/environments/environment-cp3.yml
 
 # This takes 5-10 minutes
 # Creates environment named: BFS-cp3
@@ -181,7 +181,7 @@ The main environment for all operations except denoising.
 **Option A: CPU-only (Most users)**
 
 ```bash
-conda env create -f environment-bfs2.yml
+conda env create -f install/environments/environment-bfs2.yml
 
 # This takes 10-15 minutes
 # Creates environment named: BFS
@@ -194,7 +194,7 @@ conda env create -f environment-bfs2.yml
 nvidia-smi  # Should show GPU info
 
 # Create GPU environment
-conda env create -f environment-bfs2-gpu.yml
+conda env create -f install/environments/environment-bfs2-gpu.yml
 
 # This takes 10-15 minutes
 # Creates environment named: BFS-gpu
@@ -286,11 +286,11 @@ conda env list
 ```bash
 # Update CP3 environment
 conda activate BFS-cp3
-conda env update -f environment-cp3.yml --prune
+conda env update -f install/environments/environment-cp3.yml --prune
 
 # Update main environment
 conda activate BFS
-conda env update -f environment-bfs2.yml --prune
+conda env update -f install/environments/environment-bfs2.yml --prune
 ```
 
 ### Removing Environments
@@ -388,7 +388,7 @@ conda clean --all
 **Solution 2: Use mamba (faster solver)**
 ```bash
 conda install mamba -n base
-mamba env create -f environment-bfs2.yml
+mamba env create -f install/environments/environment-bfs2.yml
 ```
 
 **Solution 3: Check internet connection**
@@ -409,7 +409,7 @@ conda search numpy -c conda-forge
 conda env remove -n BFS-cp3
 
 # Recreate from file
-conda env create -f environment-cp3.yml
+conda env create -f install/environments/environment-cp3.yml
 
 # Verify
 conda activate BFS-cp3
@@ -480,7 +480,7 @@ nvidia-smi | grep "CUDA Version"
 
 ```bash
 # Specify custom location
-conda env create -f environment-bfs2.yml -p /custom/path/BFS
+conda env create -f install/environments/environment-bfs2.yml -p /custom/path/BFS
 
 # Activate with full path
 conda activate /custom/path/BFS
@@ -510,7 +510,7 @@ python -c "from BFS.preprocessing import crop; print('OK')"
 conda activate BFS
 
 # Install development dependencies
-uv pip install --system -r requirements-dev.txt
+uv pip install --system -r install/requirements/requirements-dev.txt
 
 # Verify
 pytest --version
@@ -522,7 +522,7 @@ ruff --version
 
 ## Environment File Reference
 
-### environment-cp3.yml
+### install/environments/environment-cp3.yml
 
 ```yaml
 name: BFS-cp3
@@ -540,7 +540,7 @@ dependencies:
       - bioio>=3.0.0
 ```
 
-### environment-bfs2.yml
+### install/environments/environment-bfs2.yml
 
 ```yaml
 name: BFS
@@ -560,7 +560,7 @@ dependencies:
       - napari>=0.4.18
 ```
 
-### environment-bfs2-gpu.yml
+### install/environments/environment-bfs2-gpu.yml
 
 ```yaml
 name: BFS-gpu
@@ -596,7 +596,7 @@ dependencies:
  **Use environment files**
 ```bash
 # Reproducible installations
-conda env create -f environment-bfs2.yml
+conda env create -f install/environments/environment-bfs2.yml
 ```
 
  **Verify before running**
@@ -609,7 +609,7 @@ which python
  **Update regularly**
 ```bash
 # Keep environments up to date
-conda env update -f environment-bfs2.yml --prune
+conda env update -f install/environments/environment-bfs2.yml --prune
 ```
 
 ### DON'T:

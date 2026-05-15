@@ -6,7 +6,7 @@ on:
     paths:
       - 'bfs2/**'
       - 'tests/**'
-      - 'requirements*.txt'
+      - 'install/requirements/**'
       - 'pyproject.toml'
       - 'setup.py'
       - '.github/workflows/test.yml'
@@ -15,7 +15,7 @@ on:
     paths:
       - 'bfs2/**'
       - 'tests/**'
-      - 'requirements*.txt'
+      - 'install/requirements/**'
       - 'pyproject.toml'
       - 'setup.py'
       - '.github/workflows/test.yml'
@@ -56,6 +56,10 @@ jobs:
     - name: Install linting tools
       run: uv pip install --system ruff mypy
 
+    - name: Verify dependency files are in sync
+      run: |
+        python scripts/sync_deps.py --check
+
     - name: Run ruff linter
       run: ruff check bfs2/ --output-format=github
 
@@ -80,8 +84,8 @@ jobs:
         python-version: '3.13'
         cache: 'pip'
         cache-dependency-path: |
-          requirements-ci.txt
-          requirements-dev.txt
+          install/requirements/requirements-ci.txt
+          install/requirements/requirements-dev.txt
 
     - name: Install uv for fast package management
       run: pip install uv
@@ -89,8 +93,8 @@ jobs:
     - name: Install CI dependencies (lightweight, no GPU packages)
       run: |
         # Install lightweight CI requirements (excludes torch, cupy, napari)
-        uv pip install --system -r requirements-ci.txt
-        uv pip install --system -r requirements-dev.txt
+        uv pip install --system -r install/requirements/requirements-ci.txt
+        uv pip install --system -r install/requirements/requirements-dev.txt
 
     - name: Install package in development mode
       run: uv pip install --system -e . --no-deps
@@ -140,8 +144,8 @@ jobs:
         python-version: '3.13'
         cache: 'pip'
         cache-dependency-path: |
-          requirements-ci.txt
-          requirements-dev.txt
+          install/requirements/requirements-ci.txt
+          install/requirements/requirements-dev.txt
 
     - name: Install uv for fast package management
       run: pip install uv
@@ -149,8 +153,8 @@ jobs:
     - name: Install CI dependencies (lightweight, no GPU packages)
       run: |
         # Install lightweight CI requirements (excludes torch, cupy, napari)
-        uv pip install --system -r requirements-ci.txt
-        uv pip install --system -r requirements-dev.txt
+        uv pip install --system -r install/requirements/requirements-ci.txt
+        uv pip install --system -r install/requirements/requirements-dev.txt
 
     - name: Install package in development mode
       run: uv pip install --system -e . --no-deps
@@ -195,13 +199,13 @@ jobs:
       with:
         python-version: '3.13'
         cache: 'pip'
-        cache-dependency-path: requirements-docs.txt
+        cache-dependency-path: install/requirements/requirements-docs.txt
 
     - name: Install uv for fast package management
       run: pip install uv
 
     - name: Install documentation dependencies
-      run: uv pip install --system -r requirements-docs.txt
+      run: uv pip install --system -r install/requirements/requirements-docs.txt
 
     - name: Build documentation
       run: mkdocs build --strict

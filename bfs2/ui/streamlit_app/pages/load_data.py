@@ -704,7 +704,10 @@ def _run_lf_prediction_cached(
         discover_models,
     )
 
-    bf_ch = int(get_param(params, "bf_channel_index", 0))
+    bf_ch = int(get_param(params, "bf_channel_index", -1))
+    if bf_ch < 0:
+        print("[CROP LF] Brightfield channel not set — cannot run label-free prediction")
+        return None
     model_dir = get_param(params, "label_free_model_dir", "models/labelfree")
     variant = get_param(params, "lf_model_variant", "")
     backend = get_param(params, "label_free_backend", "pytorch")
@@ -2101,74 +2104,82 @@ def render_processing_params(meta: dict, params: dict, file_path: str = ""):
     st.markdown("**Channel Specification**")
     col1, col2 = st.columns(2)
 
+    # Use selectbox (not multiselect) for channel selectors to avoid the
+    # ambiguous empty-list state that multiselect produces when cleared.
+    # Selectbox always has exactly one value, so "None" is an explicit option
+    # that survives session-state resets from sync_widget_state_from_params.
+
+    # Capture names in local vars so lambdas bind to the correct list
+    _nuc_names = list(proc_channel_names)
+    _n_ch = num_channels
+
     with col1:
         current_nuc = int(get_param(params, "nuclei_channel_index", 0))
-        nuc_default = min(current_nuc, num_channels - 1)
-        # Pre-seed session state from CSV to ensure restore on fresh sessions
-        if "nuclei_channel_index_sel" not in st.session_state:
-            st.session_state["nuclei_channel_index_sel"] = [nuc_default]
-        nuclei_ch_sel = st.multiselect(
+        nuc_default = min(current_nuc, _n_ch - 1) if _n_ch > 0 else 0
+        nuc_options = list(range(_n_ch))
+        if (
+            "nuclei_channel_index_sel" not in st.session_state
+            or st.session_state["nuclei_channel_index_sel"] not in nuc_options
+        ):
+            st.session_state["nuclei_channel_index_sel"] = nuc_default if nuc_default in nuc_options else 0
+        nuclei_ch = st.selectbox(
             "Nuclei FL Channel",
-            options=list(range(num_channels)),
-            max_selections=1,
-            format_func=lambda x: proc_channel_names[x] if x < len(proc_channel_names) else f"Channel {x}",
+            options=nuc_options,
+            format_func=lambda x, _names=_nuc_names, _nc=_n_ch: _names[x] if x < len(_names) else f"Channel {x}",
             key="nuclei_channel_index_sel",
             help="Fluorescent channel containing nuclei signal (e.g., H2B, DAPI)",
         )
-        nuclei_ch = nuclei_ch_sel[0] if nuclei_ch_sel else current_nuc
         if nuclei_ch != current_nuc:
             set_param("nuclei_channel_index", nuclei_ch)
         # Keep session_state key for widget collector
         st.session_state["nuclei_channel_index"] = nuclei_ch
         set_state("nuclei_ch_idx", nuclei_ch)
 
+    _cyto_names = ["None"] + list(proc_channel_names)
+
     with col2:
         current_cyto = int(get_param(params, "cyto_channel_index", -1))
-        # Build options with -1 for "none"
-        cyto_options = [-1] + list(range(num_channels))
-        cyto_names = ["None"] + proc_channel_names
-        cyto_default = [current_cyto] if current_cyto in cyto_options else [-1]
-        # Pre-seed session state from CSV to ensure restore on fresh sessions
-        if "cyto_channel_index_sel" not in st.session_state:
+        cyto_options = [-1] + list(range(_n_ch))
+        cyto_default = current_cyto if current_cyto in cyto_options else -1
+        if (
+            "cyto_channel_index_sel" not in st.session_state
+            or st.session_state["cyto_channel_index_sel"] not in cyto_options
+        ):
             st.session_state["cyto_channel_index_sel"] = cyto_default
-        cyto_ch_sel = st.multiselect(
+        cyto_ch = st.selectbox(
             "Cytoplasm FL Channel",
             options=cyto_options,
-            max_selections=1,
-            format_func=lambda x: cyto_names[x + 1] if -1 <= x < num_channels else f"Channel {x}",
+            format_func=lambda x, _names=_cyto_names, _nc=_n_ch: _names[x + 1] if -1 <= x < _nc else f"Channel {x}",
             key="cyto_channel_index_sel",
-            help="Fluorescent channel containing cytoplasm signal (-1 = none)",
+            help="Fluorescent channel containing cytoplasm signal (None = not set)",
         )
-        # Empty selection must persist as "none" instead of falling back to the previous CSV value.
-        cyto_ch = cyto_ch_sel[0] if cyto_ch_sel else -1
+        # Store "" when not set so downstream code gating on None/"" works correctly
+        cyto_param = "" if cyto_ch == -1 else cyto_ch
         if cyto_ch != current_cyto:
-            set_param("cyto_channel_index", cyto_ch)
-        st.session_state["cyto_channel_index"] = cyto_ch
+            set_param("cyto_channel_index", cyto_param)
+        st.session_state["cyto_channel_index"] = cyto_param
 
     # Brightfield channel for label-free prediction
-    # Use same pattern as nuclei/cyto: always persist, never lose selection
-    current_bf = int(get_param(params, "bf_channel_index", -1))
-    bf_options = [-1] + list(range(num_channels))
-    bf_names = ["None (not set)"] + proc_channel_names
+    _bf_names = ["None (not set)"] + list(proc_channel_names)
 
-    bf_default = [current_bf] if current_bf in bf_options else [-1]
-    # Pre-seed session state from CSV to ensure restore on fresh sessions
-    if "bf_channel_index_sel" not in st.session_state:
+    current_bf = int(get_param(params, "bf_channel_index", -1))
+    bf_options = [-1] + list(range(_n_ch))
+    bf_default = current_bf if current_bf in bf_options else -1
+    if "bf_channel_index_sel" not in st.session_state or st.session_state["bf_channel_index_sel"] not in bf_options:
         st.session_state["bf_channel_index_sel"] = bf_default
-    bf_ch_sel = st.multiselect(
+    bf_ch = st.selectbox(
         "Brightfield Channel",
         options=bf_options,
-        max_selections=1,
-        format_func=lambda x: bf_names[x + 1] if -1 <= x < num_channels else f"Channel {x}",
+        format_func=lambda x, _names=_bf_names, _nc=_n_ch: _names[x + 1] if -1 <= x < _nc else f"Channel {x}",
         key="bf_channel_index_sel",
         help="Channel containing brightfield signal (required for label-free prediction)",
     )
-    # Empty selection must persist as "none" instead of falling back to the previous CSV value.
-    bf_ch = bf_ch_sel[0] if bf_ch_sel else -1
+    # Store "" when not set so downstream code gating on None/"" works correctly
+    bf_param = "" if bf_ch == -1 else bf_ch
     if bf_ch != current_bf:
-        set_param("bf_channel_index", bf_ch)
+        set_param("bf_channel_index", bf_param)
     # Always sync session_state for widget collector (even if value didn't change this render)
-    st.session_state["bf_channel_index"] = bf_ch
+    st.session_state["bf_channel_index"] = bf_param
     set_state("bf_ch_idx", bf_ch)
 
 

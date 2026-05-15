@@ -15,7 +15,7 @@ Complete testing guide for the BFS2 (Bioimage Feature Suite 2) project.
 pip install uv
 
 # Install test dependencies
-uv pip install --system -r requirements-dev.txt
+uv pip install --system -r install/requirements/requirements-dev.txt
 
 # Run all tests
 pytest
@@ -738,7 +738,7 @@ pytest -n 0
 pip install uv
 
 # Install test dependencies
-uv pip install --system -r requirements-dev.txt
+uv pip install --system -r install/requirements/requirements-dev.txt
 
 # Install package in dev mode
 uv pip install --system -e .

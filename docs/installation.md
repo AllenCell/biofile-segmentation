@@ -78,15 +78,15 @@ If you prefer using the shell-based install scripts (requires Git):
 ```powershell
 git clone https://github.com/AllenCell/biofile-segmentation.git
 cd BFS
-.\install.bat
+.\install\install.bat
 ```
 
 ### Linux/WSL
 ```bash
 git clone https://github.com/AllenCell/biofile-segmentation.git
 cd BFS
-chmod +x install.sh
-./install.sh
+chmod +x install/install.sh
+./install/install.sh
 ```
 
 The install scripts will:
@@ -100,10 +100,10 @@ The install scripts will:
 
 | Option | Windows | Linux | Description |
 |--------|---------|-------|-------------|
-| Specific Python | `.\install.ps1 -PythonVersion 3.13` | `./install.sh --python 3.13` | Choose Python version |
-| CPU only | `.\install.ps1 -NoGpu` | `./install.sh --no-gpu` | Skip GPU support |
-| Non-interactive | `.\install.ps1 -NoPrompt` | `./install.sh --no-prompt` | Use defaults (CI/CD) |
-| With dev tools | `.\install.ps1 -Dev` | `./install.sh --dev` | Include testing tools |
+| Specific Python | `.\install\install.ps1 -PythonVersion 3.13` | `./install/install.sh --python 3.13` | Choose Python version |
+| CPU only | `.\install\install.ps1 -NoGpu` | `./install/install.sh --no-gpu` | Skip GPU support |
+| Non-interactive | `.\install\install.ps1 -NoPrompt` | `./install/install.sh --no-prompt` | Use defaults (CI/CD) |
+| With dev tools | `.\install\install.ps1 -Dev` | `./install/install.sh --dev` | Include testing tools |
 
 #### Launching After Install Script
 
@@ -178,19 +178,19 @@ cd BFS
 
 **Main BFS2 environment (GPU-enabled):**
 ```bash
-conda env create -f environment-bfs2-gpu.yml
+conda env create -f install/environments/environment-bfs2-gpu.yml
 conda activate bfs2-gpu
 ```
 
 **OR Main BFS2 environment (CPU-only):**
 ```bash
-conda env create -f environment-bfs2.yml
+conda env create -f install/environments/environment-bfs2.yml
 conda activate bfs2
 ```
 
 **Cellpose 3 environment (for denoising):**
 ```bash
-conda env create -f environment-cp3.yml
+conda env create -f install/environments/environment-cp3.yml
 ```
 
 ### Step 4: Verify Installation
@@ -235,7 +235,7 @@ This method uses the provided YAML files for reproducible installation.
 
 ```bash
 # Create environment
-conda env create -f environment-bfs2.yml
+conda env create -f install/environments/environment-bfs2.yml
 
 # Activate
 conda activate bfs2
@@ -252,7 +252,7 @@ python -c "import cellpose; print(cellpose.__version__)"
 nvidia-smi
 
 # Create GPU environment
-conda env create -f environment-bfs2-gpu.yml
+conda env create -f install/environments/environment-bfs2-gpu.yml
 
 # Activate
 conda activate bfs2-gpu
@@ -269,7 +269,7 @@ python -c "import cupy; print(cupy.cuda.runtime.getDeviceCount())"
 
 ```bash
 # Create CP3 environment
-conda env create -f environment-cp3.yml
+conda env create -f install/environments/environment-cp3.yml
 
 # Activate
 conda activate bfs2-cp3
@@ -300,10 +300,10 @@ pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu13
 pip install uv
 
 # Install core dependencies
-uv pip install --system -r requirements.txt
+uv pip install --system -r install/requirements/requirements.txt
 
 # Install GPU dependencies (if GPU environment)
-uv pip install --system -r requirements-gpu.txt
+uv pip install --system -r install/requirements/requirements-gpu.txt
 
 # Install BFS2 in development mode
 uv pip install --system -e .
@@ -341,14 +341,14 @@ git clone https://github.com/AllenCell/biofile-segmentation.git
 cd BFS
 
 # Create environment
-conda env create -f environment-bfs2.yml
+conda env create -f install/environments/environment-bfs2.yml
 conda activate bfs2
 
 # Install uv for fast package management
 pip install uv
 
 # Install development dependencies
-uv pip install --system -r requirements-dev.txt
+uv pip install --system -r install/requirements/requirements-dev.txt
 
 # Install BFS2 in editable mode
 uv pip install --system -e .
@@ -373,8 +373,8 @@ ruff check bfs2/
 # Use Anaconda Prompt or PowerShell
 
 # Create environments
-conda env create -f environment-bfs2.yml
-conda env create -f environment-cp3.yml
+conda env create -f install/environments/environment-bfs2.yml
+conda env create -f install/environments/environment-cp3.yml
 
 # Activate
 conda activate bfs2
@@ -396,8 +396,8 @@ conda activate bfs2
 xcode-select --install
 
 # Create CPU environment only
-conda env create -f environment-bfs2.yml
-conda env create -f environment-cp3.yml
+conda env create -f install/environments/environment-bfs2.yml
+conda env create -f install/environments/environment-cp3.yml
 
 # Activate
 conda activate bfs2
@@ -424,8 +424,8 @@ sudo apt-get install build-essential
 **Installation:**
 ```bash
 # Create environments
-conda env create -f environment-bfs2-gpu.yml
-conda env create -f environment-cp3.yml
+conda env create -f install/environments/environment-bfs2-gpu.yml
+conda env create -f install/environments/environment-cp3.yml
 
 # Activate
 conda activate bfs2-gpu
@@ -514,7 +514,7 @@ conda update -n base conda
 
 # Try with mamba (faster solver)
 conda install mamba -n base
-mamba env create -f environment-bfs2.yml
+mamba env create -f install/environments/environment-bfs2.yml
 ```
 
 ### Import Errors
@@ -602,7 +602,7 @@ conda activate bfs2
 git pull origin main
 
 # Update dependencies
-conda env update -f environment-bfs2.yml --prune
+conda env update -f install/environments/environment-bfs2.yml --prune
 
 # Reinstall BFS2
 uv pip install --system -e .

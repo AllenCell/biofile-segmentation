@@ -1,12 +1,15 @@
-# BFS2 Main Environment (CPU-only)
-# This is the main environment for running the BFS2 pipeline and GUI
-# Install with: conda env create -f environment-bfs2.yml
-# Activate with: conda activate bfs2
+# BFS2 Main Environment (GPU-accelerated)
+# AUTO-GENERATED from pyproject.toml by scripts/sync_deps.py
+# Do not edit manually — run: python scripts/sync_deps.py
+#
+# Install with: conda env create -f install/environments/environment-bfs2-gpu.yml
+# Activate with: conda activate bfs2-gpu
 
-name: bfs2
+name: bfs2-gpu
 channels:
   - conda-forge
   - pytorch
+  - nvidia
   - defaults
 
 dependencies:
@@ -21,10 +24,10 @@ dependencies:
   - scikit-learn>=1.8
   - matplotlib>=3.10
 
-  # PyTorch (CPU version for Cellpose 4)
-  - pytorch>=2.10
-  - torchvision>=0.25
-  - cpuonly
+  # PyTorch (GPU version with CUDA)
+  - pytorch>=2.11
+  - torchvision>=0.26
+  - pytorch-cuda=13.0
 
   # Image I/O
   - tifffile>=2026.2
@@ -52,8 +55,12 @@ dependencies:
   # Pip dependencies
   - pip
   - pip:
-      # Cellpose 4 (for segmentation)
-      - cellpose>=4.0.9
+      # GPU acceleration
+      - cupy-cuda13x>=14.0
+      - nvidia-nvcomp-cu13>=5.1
+
+      # Cellpose 4 (for segmentation, will use GPU automatically)
+      - cellpose>=4.1.0
 
       # Organelle segmentation
       - nellie>=1.0.3
@@ -73,6 +80,8 @@ dependencies:
 
       # Feature extraction
       - cp_measure>=0.1.13
+      - centrosome>=1.3
+      - mahotas>=1.4
 
       # GUI and visualization
       - streamlit>=1.54
@@ -99,17 +108,8 @@ dependencies:
       - duckdb>=1.4
       - pyarrow>=23.0
 
-# Installation Instructions:
-# 1. Create environment: conda env create -f environment-bfs2.yml
-# 2. Activate: conda activate bfs2
-# 3. Verify: python -c "import cellpose; print(cellpose.__version__)"
-#    Expected output: 4.x.x
-
-# Usage:
-# This environment is for:
-#   - Running the Streamlit GUI: streamlit run BFS.py
-#   - Running the main pipeline: python -m bfs2.workflows.run_pipeline
-#   - Segmentation with Cellpose 4
-#   - All BFS2 operations EXCEPT Cellpose 3 denoising
-
-# For GPU acceleration, use environment-bfs2-gpu.yml instead
+# GPU Requirements:
+# - NVIDIA GPU with compute capability >= 6.0 (Pascal or newer)
+# - CUDA 12.x or 13.x drivers installed
+# - At least 6GB VRAM recommended for typical datasets
+# - For large 3D volumes, 8GB+ VRAM recommended

@@ -51,6 +51,12 @@ nav:
           - Examples: testing/examples.md
       - Environment Setup: environment-setup.md
       - Contributing: contributing.md
+      - Deployment: DEPLOY.md
+      - Testing Reference: TESTING.md
+  - Reference:
+      - Changelog: CHANGELOG.md
+      - Code Review: PUBLIC_RELEASE_CODE_REVIEW.md
+      - State Audit: STATE_AUDIT.md
   - About: about.md
 
 # Extensions
