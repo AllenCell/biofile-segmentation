@@ -7,6 +7,9 @@ Tests normalization, array conversion, and file path utilities.
 import pytest
 import numpy as np
 
+# Skip all tests in this module if required dependencies are not available
+pytest.importorskip("scipy", reason="scipy not installed")
+
 from bfs2.features.image_utils import (
     normalize,
     as_zyx_from_any,
@@ -16,6 +19,7 @@ from bfs2.features.image_utils import (
 )
 
 
+@pytest.mark.unit
 class TestNormalize:
     """Test normalize() function with different modes."""
 
@@ -49,6 +53,7 @@ class TestNormalize:
         # Values should be scaled accordingly
 
 
+@pytest.mark.unit
 class TestAsZyxFromAny:
     """Test as_zyx_from_any() array conversion."""
 
@@ -77,6 +82,7 @@ class TestAsZyxFromAny:
             as_zyx_from_any(arr, "test.tif")
 
 
+@pytest.mark.unit
 class TestFileTypeDetection:
     """Test TIFF type detection functions."""
 
@@ -95,15 +101,20 @@ class TestFileTypeDetection:
         assert not is_plain_tiff("data/image.nd2")
 
 
+@pytest.mark.unit
 class TestFormatDirPath:
     """Test format_dir_path() pattern formatting."""
 
     def test_pattern_with_t(self):
         """Test pattern with {t} placeholder."""
+        import os
         result = format_dir_path("/data", "volume_T{t:03d}.tif", t=5, c=None)
-        assert result == "/data/volume_T005.tif"
+        expected = os.path.join("/data", "volume_T005.tif")
+        assert result == expected
 
     def test_pattern_with_t_and_c(self):
         """Test pattern with {t} and {c} placeholders."""
+        import os
         result = format_dir_path("/data", "T{t:03d}_C{c}.tif", t=5, c=2)
-        assert result == "/data/T005_C2.tif"
+        expected = os.path.join("/data", "T005_C2.tif")
+        assert result == expected

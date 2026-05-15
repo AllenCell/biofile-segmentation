@@ -1,9 +1,9 @@
 # BFS2: Bioimage Feature Suite 2
 
-[![Tests](https://github.com/YOUR-USERNAME/bfs2/workflows/Tests/badge.svg)](https://github.com/YOUR-USERNAME/bfs2/actions)
-[![Coverage](https://codecov.io/gh/YOUR-USERNAME/bfs2/branch/main/graph/badge.svg)](https://codecov.io/gh/YOUR-USERNAME/bfs2)
-[![Documentation](https://github.com/YOUR-USERNAME/bfs2/workflows/Deploy%20Documentation/badge.svg)](https://YOUR-USERNAME.github.io/bfs2/)
-[![Python](https://img.shields.io/badge/python-3.9%20%7C%203.10%20%7C%203.11-blue)](https://www.python.org)
+[![Tests](https://github.com/AllenCell/biofile-segmentation/workflows/Tests/badge.svg)](https://github.com/AllenCell/biofile-segmentation/actions)
+[![Coverage](https://codecov.io/gh/AllenCell/biofile-segmentation/branch/main/graph/badge.svg)](https://codecov.io/gh/AllenCell/biofile-segmentation)
+[![Documentation](https://github.com/AllenCell/biofile-segmentation/workflows/Deploy%20Documentation/badge.svg)](https://allencell.github.io/biofile-segmentation/)
+[![Python](https://img.shields.io/badge/python-3.12-blue)](https://www.python.org)
 [![License](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](LICENSE)
 
 **BFS2** is a comprehensive pipeline for 3D bioimage analysis, specializing in nuclei and cell segmentation, tracking, and feature extraction from microscopy data.
@@ -88,8 +88,8 @@ tracks = tracker.track(
 
 ### Minimum Requirements
 - **OS**: Windows 10+, Ubuntu 20.04+, or macOS 11+
-- **Python**: 3.9, 3.10, or 3.11
-- **RAM**: 16GB (32GB recommended for large datasets)
+- **Python**: 3.12
+- **RAM**: 32GB recommended for large datasets
 - **Storage**: 10GB+ for software and models
 
 ### GPU Requirements (Recommended)
@@ -176,7 +176,7 @@ tracks = tracker.track(
 
 ##  Documentation
 
-- **[Full Documentation](https://YOUR-USERNAME.github.io/bfs2/)** - Complete guides and API reference
+- **[Full Documentation](https://allencell.github.io/biofile-segmentation/)** - Complete guides and API reference
 - **[Parameter Guide](docs/BFS2_Parameter_Guide.md)** - All 150+ parameters explained
 - **[Installation Guide](docs/installation.md)** - Detailed setup for all platforms
 - **[Quick Start Tutorial](docs/quickstart.md)** - 5-minute walkthrough
@@ -213,13 +213,19 @@ results = full_pipeline(
 )
 ```
 
-### Command-Line Interface (Coming Soon)
+### Command-Line Interface
+
+BFS 2.0 supports headless command-line execution for automated batch processing:
 
 ```bash
-bfs2 segment --input data/ --output results/ --model nuclei_model.pth
-bfs2 track --masks results/masks/ --method hybrid
-bfs2 features --tracks results/tracks.json --output features.csv
+# Run full pipeline from CSV configurations
+python BFS_cli.py configs/processing_parameters.csv data/dataset_paths.csv
+
+# With custom log file
+python BFS_cli.py params.csv paths.csv --log-file my_pipeline.log
 ```
+
+See [CLI_README.md](CLI_README.md) for detailed CLI documentation.
 
 ---
 
@@ -321,8 +327,8 @@ We welcome contributions! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for guid
 **Development Setup:**
 ```bash
 # Clone repository
-git clone https://github.com/YOUR-USERNAME/bfs2.git
-cd bfs2
+git clone https://github.com/AllenCell/biofile-segmentation.git
+cd BFS
 
 # Create development environment
 conda env create -f environment-bfs2-gpu.yml
@@ -361,7 +367,7 @@ pytest -m gui           # GUI tests
 - **Total Tests**: 151
 - **Coverage**: 92%
 - **Test Types**: Unit, Integration, GUI (AppTest + Selenium)
-- **CI/CD**: Multi-OS (Ubuntu, Windows, macOS), Multi-Python (3.9-3.11)
+- **CI/CD**: Multi-OS (Ubuntu, Windows, macOS), Python 3.12
 
 See [TESTING.md](TESTING.md) for detailed testing documentation.
 
@@ -373,10 +379,10 @@ If you use BFS2 in your research, please cite:
 
 ```bibtex
 @software{bfs2_2025,
-  author = {BFS2 Development Team},
+  author = {Thirstrup, Derek},
   title = {BFS2: Bioimage Feature Suite 2},
   year = {2025},
-  url = {https://github.com/YOUR-USERNAME/bfs2}
+  url = {https://github.com/AllenCell/biofile-segmentation}
 }
 ```
 
@@ -400,12 +406,11 @@ BFS2 is licensed under the **BSD 3-Clause License**. See [LICENSE](LICENSE) for 
 
 ---
 
-## 🆘 Support
+## Support
 
-- **Issues**: [GitHub Issues](https://github.com/YOUR-USERNAME/bfs2/issues)
-- **Discussions**: [GitHub Discussions](https://github.com/YOUR-USERNAME/bfs2/discussions)
-- **Documentation**: [Full Docs](https://YOUR-USERNAME.github.io/bfs2/)
-- **Contact**: [Your contact information]
+- **Issues**: [GitHub Issues](https://github.com/AllenCell/biofile-segmentation/issues)
+- **Discussions**: [GitHub Discussions](https://github.com/AllenCell/biofile-segmentation/discussions)
+- **Documentation**: [Full Docs](https://allencell.github.io/biofile-segmentation/)
 
 ---
 
@@ -422,23 +427,29 @@ BFS2 is licensed under the **BSD 3-Clause License**. See [LICENSE](LICENSE) for 
 ##  Roadmap
 
 ### Current Version (v2.0.0)
--  Complete refactored architecture
--  Dual environment support (CP3 + CP4)
--  Comprehensive testing (92% coverage)
--  Full documentation
+- Complete refactored architecture
+- Dual environment support (CP3 + CP4)
+- Comprehensive testing (92% coverage)
+- Full documentation
+- CLI interface for headless batch processing
+- OME-Zarr support (S3 and HTTPS URLs)
+- Image preview in GUI (single path and CSV modes)
+- Debug output options for preprocessed crops and segmentation masks
+- Pre-loaded model support for efficient batch processing
+- Improved preprocessing pipeline (apply before ROI crop to avoid edge artifacts)
+- Faster raw extraction with zstd compression and ProcessPoolExecutor
+- ROI minimum component size filtering
 
 ### Planned Features (v2.1.0)
--  CLI interface
--  PyPI publishing
--  Docker containers
--  OME-Zarr native support
--  Cloud processing integration
+- PyPI publishing
+- Docker containers
+- Cloud processing integration
 
 ### Future Enhancements (v2.2.0+)
--  Multi-object segmentation (nuclei + cytoplasm)
--  Advanced visualization (3D rendering)
--  Machine learning model training UI
--  Integration with OMERO
+- Multi-object segmentation (nuclei + cytoplasm)
+- Advanced visualization (3D rendering)
+- Machine learning model training UI
+- Integration with OMERO
 
 ---
 
@@ -460,6 +471,6 @@ BFS2 is licensed under the **BSD 3-Clause License**. See [LICENSE](LICENSE) for 
 
 **Ready to get started?** → [Installation Guide](docs/installation.md)
 
-**Questions?** → [GitHub Discussions](https://github.com/YOUR-USERNAME/bfs2/discussions)
+**Questions?** → [GitHub Discussions](https://github.com/AllenCell/biofile-segmentation/discussions)
 
-**Found a bug?** → [Report an Issue](https://github.com/YOUR-USERNAME/bfs2/issues/new/choose)
+**Found a bug?** → [Report an Issue](https://github.com/AllenCell/biofile-segmentation/issues/new/choose)

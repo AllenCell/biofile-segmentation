@@ -24,7 +24,7 @@ Guidelines for contributing tests to BFS2.
 
 ```bash
 # Install development dependencies
-conda activate bfs2
+conda activate BFS
 pip install -r requirements-dev.txt
 
 # Install BFS2 in editable mode
@@ -47,11 +47,11 @@ git checkout -b feature/your-feature
 pytest -m "unit and not slow" -v
 
 # 4. Check coverage
-pytest --cov=bfs2 --cov-report=html
+pytest --cov=BFS --cov-report=html
 
 # 5. Format and lint
-black bfs2/ tests/
-ruff check --fix bfs2/ tests/
+black BFS/ tests/
+ruff check --fix BFS/ tests/
 
 # 6. Commit and push
 git add .
@@ -109,8 +109,8 @@ tests/
 Each test file should mirror the source code structure:
 
 ```
-bfs2/preprocessing/crop.py  →  tests/test_preprocessing/test_crop.py
-bfs2/segmentation/segment.py  →  tests/test_segmentation/test_segment.py
+BFS/preprocessing/crop.py  →  tests/test_preprocessing/test_crop.py
+BFS/segmentation/segment.py  →  tests/test_segmentation/test_segment.py
 ```
 
 ---
@@ -186,7 +186,7 @@ class TestCropCoordinates:
 ```python
 import pytest
 import numpy as np
-from bfs2.module import function_to_test
+from BFS.module import function_to_test
 
 @pytest.mark.unit
 def test_function_basic_case():
@@ -331,7 +331,7 @@ def test_array_processing():
 ```python
 import pytest
 from pathlib import Path
-from bfs2.preprocessing.crop import run_crop
+from BFS.preprocessing.crop import run_crop
 
 @pytest.mark.integration
 def test_crop_reads_and_writes_file(tmp_path, synthetic_4d_volume):
@@ -390,7 +390,7 @@ def test_pipeline_multiple_steps(tmp_path, synthetic_4d_volume):
     }
 
     # Run pipeline
-    from bfs2.workflows.run_pipeline import run_pipeline
+    from BFS.workflows.run_pipeline import run_pipeline
     run_pipeline(params)
 
     # Verify each step's output
@@ -563,7 +563,7 @@ def mock_cellpose_model(monkeypatch):
 @pytest.mark.unit
 def test_with_mock_model(mock_cellpose_model, synthetic_3d_volume):
     """Test using mocked Cellpose model."""
-    from bfs2.segmentation.segment import run_segmentation
+    from BFS.segmentation.segment import run_segmentation
     # Test without actual Cellpose execution
 ```
 
@@ -675,7 +675,7 @@ def test_with_mock():
 
 ```python
 @pytest.mark.unit
-@patch('bfs2.preprocessing.denoise.subprocess.run')
+@patch('BFS.preprocessing.denoise.subprocess.run')
 def test_denoise_command_execution(mock_subprocess):
     """Test denoise executes correct command."""
     # Configure mock
@@ -703,7 +703,7 @@ def test_with_monkeypatch(monkeypatch):
 
     # Patch function
     monkeypatch.setattr(
-        "bfs2.utils.io.load_image",
+        "BFS.utils.io.load_image",
         lambda path: np.zeros((10, 128, 128))
     )
 
@@ -816,4 +816,4 @@ See [examples.md](examples.md) for complete test examples and templates.
 - Review existing tests in `tests/` directory
 - Check [test-types.md](test-types.md) for marker guidelines
 - See [test-fixtures.md](test-fixtures.md) for fixture reference
-- Ask in [GitHub Discussions](https://github.com/YOUR_USERNAME/bfs2_refactor/discussions)
+- Ask in [GitHub Discussions](https://github.com/AllenCell/biofile-segmentation/discussions)

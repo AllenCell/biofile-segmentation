@@ -1,0 +1,45 @@
+# Codecov Configuration for BFS2 Project
+
+coverage:
+  precision: 2
+  round: down
+  range: "70...100"
+
+  status:
+    project:
+      default:
+        target: 80%
+        threshold: 2%  # Allow 2% drop before failing
+        if_ci_failed: error
+
+    patch:
+      default:
+        target: 70%  # New code should have decent coverage
+        if_ci_failed: error
+
+  ignore:
+    - "tests/"
+    - "docs/"
+    - "examples/"
+    - "scripts/"
+    - "bfs2_previousscriptversions/"
+    - "original_scripts/"
+    - "refactoredcode/"
+    - "**/__init__.py"
+    - "**/conftest.py"
+
+comment:
+  layout: "reach,diff,flags,tree"
+  behavior: default
+  require_changes: false
+  require_base: false
+  require_head: true
+
+github_checks:
+  annotations: true
+
+flags:
+  unittests:
+    paths:
+      - bfs2/
+    carryforward: true

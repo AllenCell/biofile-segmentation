@@ -34,7 +34,7 @@ graph LR
 
 ### Configuration File
 
-Located at [.github/workflows/test.yml](../../.github/workflows/test.yml)
+Located at [.github/workflows/test.yml](https://github.com/AllenCell/biofile-segmentation/blob/main/.github/workflows/test.yml)
 
 ### Workflow Triggers
 
@@ -64,18 +64,18 @@ on:
 strategy:
   matrix:
     os: [ubuntu-latest, windows-latest, macos-latest]
-    python-version: ['3.10', '3.11', '3.12']
+    python-version: ['3.12']
 ```
 
-**Runs 9 parallel jobs:**
--  Ubuntu 22.04 × Python 3.10, 3.11, 3.12
--  Windows Server 2022 × Python 3.10, 3.11, 3.12
--  macOS 12 × Python 3.10, 3.11, 3.12
+**Runs 3 parallel jobs:**
+-  Ubuntu 22.04 × Python 3.12
+-  Windows Server 2022 × Python 3.12
+-  macOS 12 × Python 3.12
 
 ### Why Matrix Testing?
 
 - **Cross-Platform:** Catch platform-specific issues
-- **Python Versions:** Ensure compatibility with multiple Python versions
+- **Python Versions:** Ensure compatibility with Python 3.12
 - **Dependency Variations:** Different platforms may have different dependency versions
 
 ---
@@ -107,7 +107,7 @@ strategy:
 
 - name: Run tests
   run: |
-    pytest -m "not gpu and not slow" --cov=bfs2 --cov-report=xml -v
+    pytest -m "not gpu and not slow" --cov=BFS --cov-report=xml -v
 ```
 
 **Duration:** ~3-5 minutes
@@ -150,10 +150,10 @@ gpu-tests:
 **Steps:**
 ```yaml
 - name: Run Ruff
-  run: ruff check bfs2/ tests/
+  run: ruff check BFS/ tests/
 
 - name: Check Black formatting
-  run: black --check bfs2/ tests/
+  run: black --check BFS/ tests/
 ```
 
 **Duration:** ~30 seconds
@@ -173,7 +173,7 @@ gpu-tests:
 **Steps:**
 ```yaml
 - name: Run mypy
-  run: mypy bfs2/ --ignore-missing-imports
+  run: mypy BFS/ --ignore-missing-imports
 ```
 
 **Duration:** ~1 minute
@@ -229,19 +229,19 @@ gpu-tests:
 
 ```bash
 # Activate environment
-conda activate bfs2
+conda activate BFS
 
 # Run exact tests CI runs
-pytest -m "not gpu and not slow" --cov=bfs2 --cov-report=xml -v
+pytest -m "not gpu and not slow" --cov=BFS --cov-report=xml -v
 
 # Check linting
-ruff check bfs2/ tests/
+ruff check BFS/ tests/
 
 # Check formatting
-black --check bfs2/ tests/
+black --check BFS/ tests/
 
 # Type check
-mypy bfs2/ --ignore-missing-imports
+mypy BFS/ --ignore-missing-imports
 
 # Build docs
 mkdocs build --strict
@@ -298,7 +298,7 @@ git checkout -b feature/your-feature
 Write code and tests:
 ```bash
 # Edit files
-vim bfs2/preprocessing/new_feature.py
+vim BFS/preprocessing/new_feature.py
 vim tests/test_preprocessing/test_new_feature.py
 ```
 
@@ -309,14 +309,14 @@ vim tests/test_preprocessing/test_new_feature.py
 pytest -m "unit and not slow" -v
 
 # Full check (before push)
-pytest -m "not gpu" --cov=bfs2 --cov-report=html
+pytest -m "not gpu" --cov=BFS --cov-report=html
 ```
 
 ### 4. Format and Lint
 
 ```bash
-black bfs2/ tests/
-ruff check --fix bfs2/ tests/
+black BFS/ tests/
+ruff check --fix BFS/ tests/
 ```
 
 ### 5. Commit and Push
@@ -348,9 +348,9 @@ GitHub Actions will:
 Check the "Checks" tab on your PR:
 
 ```
- test (ubuntu-latest, 3.10)
- test (ubuntu-latest, 3.11)
- test (windows-latest, 3.10)
+ test (ubuntu-latest, 3.12)
+ test (windows-latest, 3.12)
+ test (macos-latest, 3.12)
  lint
  type-check
  docs-build
@@ -396,7 +396,7 @@ Once all checks pass:
 - Disk: 14 GB SSD
 
 **Pre-installed:**
-- Python 3.10, 3.11, 3.12
+- Python 3.12
 - Git
 - Docker
 - Common build tools
@@ -415,7 +415,7 @@ Once all checks pass:
 - Disk: 14 GB SSD
 
 **Pre-installed:**
-- Python 3.10, 3.11, 3.12
+- Python 3.12
 - Visual Studio Build Tools
 - Git for Windows
 
@@ -433,7 +433,7 @@ Once all checks pass:
 - Disk: 14 GB SSD
 
 **Pre-installed:**
-- Python 3.10, 3.11, 3.12
+- Python 3.12
 - Xcode Command Line Tools
 - Homebrew
 
@@ -489,10 +489,10 @@ Once all checks pass:
 **Fix:**
 ```bash
 # Auto-fix issues
-ruff check --fix bfs2/ tests/
+ruff check --fix BFS/ tests/
 
 # Verify
-ruff check bfs2/ tests/
+ruff check BFS/ tests/
 ```
 
 ### Formatting Failures
@@ -502,10 +502,10 @@ ruff check bfs2/ tests/
 **Fix:**
 ```bash
 # Auto-format
-black bfs2/ tests/
+black BFS/ tests/
 
 # Verify
-black --check bfs2/ tests/
+black --check BFS/ tests/
 ```
 
 ### Coverage Decrease
@@ -515,14 +515,14 @@ black --check bfs2/ tests/
 **Fix:**
 ```bash
 # Check what's not covered
-pytest --cov=bfs2 --cov-report=html
+pytest --cov=BFS --cov-report=html
 open htmlcov/index.html
 
 # Add tests for uncovered lines
 # ...
 
 # Verify coverage improved
-pytest --cov=bfs2 --cov-report=term
+pytest --cov=BFS --cov-report=term
 ```
 
 ### Documentation Build Failure
@@ -629,19 +629,19 @@ Add badges to README.md:
 ### Tests Badge
 
 ```markdown
-![Tests](https://github.com/YOUR_USERNAME/bfs2_refactor/actions/workflows/test.yml/badge.svg)
+![Tests](https://github.com/AllenCell/biofile-segmentation/actions/workflows/test.yml/badge.svg)
 ```
 
 ### Coverage Badge
 
 ```markdown
-[![codecov](https://codecov.io/gh/YOUR_USERNAME/bfs2_refactor/branch/main/graph/badge.svg)](https://codecov.io/gh/YOUR_USERNAME/bfs2_refactor)
+[![codecov](https://codecov.io/gh/AllenCell/biofile-segmentation/branch/main/graph/badge.svg)](https://codecov.io/gh/AllenCell/biofile-segmentation)
 ```
 
 ### Documentation Badge
 
 ```markdown
-[![Documentation Status](https://readthedocs.org/projects/bfs2/badge/?version=latest)](https://bfs2.readthedocs.io/en/latest/)
+[![Documentation Status](https://readthedocs.org/projects/BFS/badge/?version=latest)](https://BFS.readthedocs.io/en/latest/)
 ```
 
 ---
@@ -669,7 +669,7 @@ Add badges to README.md:
    curl -o actions-runner-linux-x64-2.309.0.tar.gz -L \
      https://github.com/actions/runner/releases/download/v2.309.0/actions-runner-linux-x64-2.309.0.tar.gz
    tar xzf ./actions-runner-linux-x64-2.309.0.tar.gz
-   ./config.sh --url https://github.com/YOUR_USERNAME/bfs2_refactor --token YOUR_TOKEN
+   ./config.sh --url https://github.com/AllenCell/biofile-segmentation --token YOUR_TOKEN
    ./run.sh
    ```
 

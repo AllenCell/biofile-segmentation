@@ -1,0 +1,888 @@
+"""
+Napari viewer initialization and layer management for tracked nuclei visualization.
+
+Provides functions for creating Napari layers with optimal settings for 4D
+microscopy data, including lazy-loaded images, tracked labels, and track lines.
+
+Original source: view_tracked_nuclei_magicgui_fast_nojson_ViewSingleTrack_SetBlending_additive2.py
+Lines: 226-450, 883-1111, 1185-1433
+"""
+
+import glob
+import json
+import os
+from typing import Optional
+
+import numpy as np
+from scipy import ndimage
+
+from .dask_loaders import create_lazy_stack, extract_timepoint, validate_file_alignment
+
+
+def load_tracks_from_json(json_path: str) -> Optional[np.ndarray]:
+    """
+    Load tracks from tracking_data.json and format for Napari Tracks layer.
+
+    Parameters
+    ----------
+    json_path : str
+        Path to tracking_data.json file
+
+    Returns
+    -------
+    tracks : np.ndarray or None
+        Array with shape (N, 5) and columns: [track_id, time, z, y, x]
+        Returns None if file not found or parsing fails
+
+    Notes
+    -----
+    Original function: tracks_from_json() at line 226
+
+    Time values are converted from 1-based (file naming) to 0-based (Napari).
+    Includes diagnostic logging for coverage gaps.
+
+    Examples
+    --------
+    >>> tracks = load_tracks_from_json("data/pos1/tracking_data.json")
+    >>> print(tracks.shape)
+    (45890, 5)
+    >>> print(tracks[0])  # First point: [track_id, t, z, y, x]
+    [1.0, 0.0, 50.5, 700.2, 820.1]
+    """
+    if not os.path.exists(json_path):
+        return None
+
+    with open(json_path) as fh:
+        data = json.load(fh)
+
+    rows = []
+    timepoints_seen = set()
+
+    # Parse all track points (line 238)
+    for tid, nuclei in data.get("tracks", {}).items():
+        for n in nuclei:
+            try:
+                track_id = int(tid)
+                t = int(n.get("timepoint", 0)) - 1  # Napari is 0-based
+                centroid = n.get("centroid", [0, 0, 0])
+                if len(centroid) != 3:
+                    continue
+                z, y, x = centroid
+                rows.append([track_id, t, z, y, x])
+                timepoints_seen.add(t)
+            except Exception:
+                continue
+
+    if not rows:
+        print("[WARN] No track rows parsed from JSON")
+        return None
+
+    # Coverage diagnostics (line 257)
+    if timepoints_seen:
+        tmin, tmax = min(timepoints_seen), max(timepoints_seen)
+        print(f"[INFO] JSON time coverage (napari 0-based): t={tmin}..{tmax}")
+        for tt in range(tmin, tmax + 1):
+            if tt not in timepoints_seen:
+                print(f"[WARN] JSON time coverage gap at napari t={tt} (1-based={tt+1})")
+                break
+    else:
+        print("[WARN] No timepoints found in JSON")
+
+    return np.asarray(rows, float)
+
+
+def load_lineage_graph_from_json(json_path: str) -> dict[int, list[int]]:
+    """
+    Build lineage graph (child -> [parent_ids]) from tracking_data.json.
+
+    Parameters
+    ----------
+    json_path : str
+        Path to tracking_data.json file
+
+    Returns
+    -------
+    graph : Dict[int, List[int]]
+        Dictionary mapping child_track_id -> list of parent_track_ids
+
+    Notes
+    -----
+    Original function: lineage_graph_from_json() at line 342
+
+    Used by Napari Tracks layer to visualize cell division relationships.
+    Compatible with napari-arboretum plugin for interactive lineage browsing.
+
+    Examples
+    --------
+    >>> graph = load_lineage_graph_from_json("tracking_data.json")
+    >>> print(graph[150])  # Parents of track 150
+    [75]
+    """
+    if not os.path.exists(json_path):
+        return {}
+
+    try:
+        with open(json_path) as fh:
+            data = json.load(fh)
+    except Exception as e:
+        print(f"[WARN] Could not read JSON for graph: {e}")
+        return {}
+
+    graph = {}
+
+    # Method 1: child -> parent using child.parent_id (line 354)
+    for tid_str, nuclei in data.get("tracks", {}).items():
+        child_tid = int(tid_str)
+        parents = set()
+        for n in nuclei:
+            p = n.get("parent_id", None)
+            if p is not None:
+                try:
+                    parents.add(int(p))
+                except Exception:
+                    pass
+        if parents:
+            graph[child_tid] = sorted(parents)
+
+    # Method 2: derive from parent.children_ids for robustness (line 369)
+    for tid_str, nuclei in data.get("tracks", {}).items():
+        parent_tid = int(tid_str)
+        for n in nuclei:
+            child_list = n.get("children_ids", []) or []
+            for c in child_list:
+                try:
+                    c_id = int(c)
+                except Exception:
+                    continue
+                graph.setdefault(c_id, [])
+                if parent_tid not in graph[c_id]:
+                    graph[c_id].append(parent_tid)
+
+    # Ensure lists are sorted and ints (line 383)
+    for k in list(graph.keys()):
+        graph[k] = sorted(int(v) for v in graph[k])
+
+    print(f"[INFO] Built lineage graph with {len(graph)} child nodes")
+    return graph
+
+
+def extract_tracks_from_masks_fast(
+    mask_files: list[str],
+    max_timepoints: int = 3
+) -> Optional[np.ndarray]:
+    """
+    Extract track data directly from mask files (fast, limited timepoints).
+
+    Parameters
+    ----------
+    mask_files : List[str]
+        List of mask file paths (sorted by timepoint)
+    max_timepoints : int, default=3
+        Maximum number of timepoints to process for speed
+
+    Returns
+    -------
+    tracks : np.ndarray or None
+        Array with shape (N, 5) and columns: [track_id, time, z, y, x]
+        Returns None if extraction fails
+
+    Notes
+    -----
+    Original function: tracks_from_masks_files_fast() at line 451
+
+    This is a fast fallback when JSON tracking data is unavailable.
+    Only processes first few timepoints for instant startup.
+    Uses scipy.ndimage.center_of_mass for efficient centroid calculation.
+
+    For complete tracking visualization, use JSON file instead.
+
+    Examples
+    --------
+    >>> mask_files = sorted(glob.glob("masks/*_tracked.tif"))
+    >>> tracks = extract_tracks_from_masks_fast(mask_files, max_timepoints=5)
+    >>> print(f"Extracted {len(tracks)} track points from 5 timepoints")
+    """
+    print(f"[INFO] Fast track extraction from mask files "
+          f"(processing {max_timepoints} timepoints for instant startup)...")
+
+    # Limit processing for speed (line 463)
+    n_timepoints = min(len(mask_files), max_timepoints)
+    files_to_process = mask_files[:n_timepoints]
+
+    if len(mask_files) > max_timepoints:
+        print(f"[INFO] Processing only first {max_timepoints} timepoints for instant startup")
+        print("[INFO] This is enough to visualize tracks. Use JSON file for complete tracking data.")
+
+    tracks = []
+
+    print(f"[INFO] Extracting centroids from {n_timepoints} mask files...")
+
+    # Process each timepoint (line 474)
+    for t_idx, mask_file in enumerate(files_to_process):
+        try:
+            print(f"[DEBUG] Processing T{t_idx+1:03d}...", end="", flush=True)
+
+            # Load mask file directly
+            import tifffile
+            mask_3d = tifffile.imread(mask_file)
+
+            # Get unique labels (excluding background 0)
+            labels = np.unique(mask_3d)
+            labels = labels[labels > 0]
+
+            # Calculate all centroids at once (much faster than individual calculations)
+            if len(labels) > 0:
+                centroids = ndimage.center_of_mass(mask_3d > 0, mask_3d, labels)
+
+                # Convert to track format (line 492)
+                for label_id, centroid in zip(labels, centroids):
+                    if len(centroid) == 3:  # (z, y, x)
+                        z_center, y_center, x_center = centroid
+                        # Add to tracks: [track_id, time, z, y, x]
+                        tracks.append([int(label_id), t_idx, z_center, y_center, x_center])
+
+            print(f" {len(labels)} nuclei")
+
+        except Exception as e:
+            print(f"[ERROR] Failed to process {mask_file}: {e}")
+            continue
+
+    if tracks:
+        track_array = np.array(tracks, dtype=float)
+        print(f"[INFO] Extracted {len(track_array)} track points from {n_timepoints} timepoints")
+        print(f"[INFO] Track ID range: {track_array[:, 0].min():.0f} to {track_array[:, 0].max():.0f}")
+        print(f"[INFO] Time range: {track_array[:, 1].min():.0f} to {track_array[:, 1].max():.0f}")
+        print("[INFO] For complete tracking visualization, use the JSON tracking file")
+        return track_array
+    else:
+        print("[WARN] No tracks extracted from mask files")
+        return None
+
+
+def discover_channels(
+    raw_dir: str,
+    mask_dir: str,
+    position: Optional[str] = None
+) -> tuple[list[int], list[int]]:
+    """
+    Discover available image and mask channels by scanning directories.
+
+    Parameters
+    ----------
+    raw_dir : str
+        Directory containing raw TIFF files
+    mask_dir : str
+        Root directory containing position subdirectories with tracked masks
+    position : str, optional
+        Specific position to scan. If None, scans all positions.
+
+    Returns
+    -------
+    image_channels : List[int]
+        List of available image channel numbers (e.g., [0, 1, 2])
+    mask_channels : List[int]
+        List of available mask channel numbers (e.g., [0, 1])
+
+    Notes
+    -----
+    Auto-detects folder structure (flat vs subfolder) for raw files.
+    Scans for patterns like:
+    - Raw: *_C{N}_T*.tif (flat) or <pos>/<pos>_C{N}_T*.tif (subfolder)
+    - Mask: <pos>/*_C{N}_tracked.tif or <pos>/*_C{N}_cyto.tif
+
+    Examples
+    --------
+    >>> img_ch, mask_ch = discover_channels("/data/raw", "/data/masks")
+    >>> print(f"Found image channels: {img_ch}, mask channels: {mask_ch}")
+    Found image channels: [0, 1, 2], mask channels: [0, 1]
+    """
+    import re
+
+    image_channels = set()
+    mask_channels = set()
+
+    # Discover mask channels from mask_dir
+    if os.path.exists(mask_dir):
+        if position:
+            # Scan specific position
+            pos_dirs = [os.path.join(mask_dir, position)]
+        else:
+            # Scan all position subdirectories
+            pos_dirs = [os.path.join(mask_dir, d) for d in os.listdir(mask_dir)
+                       if os.path.isdir(os.path.join(mask_dir, d))]
+
+        for pos_dir in pos_dirs:
+            if os.path.exists(pos_dir):
+                # Look for mask files with channel patterns
+                mask_files = glob.glob(os.path.join(pos_dir, "*_C*_*.tif"))
+                for f in mask_files:
+                    basename = os.path.basename(f)
+                    # Match patterns like: pos_C0_T001_tracked.tif or pos_C1_cyto.tif
+                    match = re.search(r'_C(\d+)_', basename)
+                    if match:
+                        mask_channels.add(int(match.group(1)))
+
+    # Discover image channels from raw_dir
+    if os.path.exists(raw_dir):
+        # Try to detect folder structure
+        raw_files = []
+
+        if position:
+            # Check if position has subfolder
+            pos_subdir = os.path.join(raw_dir, position)
+            if os.path.exists(pos_subdir) and os.path.isdir(pos_subdir):
+                # Subfolder structure
+                raw_files = glob.glob(os.path.join(pos_subdir, "*_C*_T*.tif"))
+                print("[DEBUG] Detected subfolder structure for raw files")
+            else:
+                # Flat structure
+                raw_files = glob.glob(os.path.join(raw_dir, f"{position}_C*_T*.tif"))
+                print("[DEBUG] Detected flat structure for raw files")
+        else:
+            # Scan all files (try both structures)
+            # First try subfolders
+            subdirs = [d for d in os.listdir(raw_dir)
+                      if os.path.isdir(os.path.join(raw_dir, d))]
+            if subdirs:
+                for subdir in subdirs:
+                    raw_files.extend(glob.glob(os.path.join(raw_dir, subdir, "*_C*_T*.tif")))
+                if raw_files:
+                    print("[DEBUG] Detected subfolder structure for raw files")
+
+            # If no files found in subfolders, try flat
+            if not raw_files:
+                raw_files = glob.glob(os.path.join(raw_dir, "*_C*_T*.tif"))
+                if raw_files:
+                    print("[DEBUG] Detected flat structure for raw files")
+
+        # Extract channel numbers
+        for f in raw_files:
+            basename = os.path.basename(f)
+            # Match patterns like: pos_C0_T001.tif or pos_C1_T002.tif
+            match = re.search(r'_C(\d+)_T', basename)
+            if match:
+                image_channels.add(int(match.group(1)))
+
+    image_channels_list = sorted(image_channels)
+    mask_channels_list = sorted(mask_channels)
+
+    print(f"[INFO] Discovered image channels: {image_channels_list}")
+    print(f"[INFO] Discovered mask channels: {mask_channels_list}")
+
+    return image_channels_list, mask_channels_list
+
+
+def load_position_data(
+    position: str,
+    raw_dir: str,
+    mask_dir: str,
+    voxel_size: tuple[float, float, float] = (0.50, 0.16, 0.16),
+    image_channels: Optional[list[int]] = None,
+    mask_channels: Optional[list[int]] = None
+) -> dict[int, tuple[Optional[object], Optional[object], Optional[np.ndarray]]]:
+    """
+    Load all data for a specific position using Dask for lazy loading.
+
+    Parameters
+    ----------
+    position : str
+        Position identifier (e.g., "3500006851_B3_P0")
+    raw_dir : str
+        Directory containing raw TIFF files
+    mask_dir : str
+        Root directory containing position subdirectories with tracked masks
+    voxel_size : Tuple[float, float, float], default=(0.50, 0.16, 0.16)
+        Voxel dimensions in microns (Z, Y, X)
+    image_channels : List[int], optional
+        List of image channel numbers to load. If None, discovers and loads all available.
+    mask_channels : List[int], optional
+        List of mask channel numbers to load. If None, discovers and loads all available.
+
+    Returns
+    -------
+    channel_data : Dict[int, Tuple[Optional[object], Optional[object], Optional[np.ndarray]]]
+        Dictionary mapping channel number to (img_dask, lbl_dask, tracks).
+        img_dask: Lazy 4D raw intensity array (T, Z, Y, X)
+        lbl_dask: Lazy 4D tracked labels array (T, Z, Y, X)
+        tracks: Track data array (N, 5): [track_id, time, z, y, x]
+
+    Notes
+    -----
+    Original function: load_position_data() at line 883
+
+    This function handles:
+    - File discovery and pattern matching
+    - Timepoint alignment between raw and mask files
+    - Track loading (JSON preferred, mask extraction fallback)
+    - Dask array creation for memory efficiency
+    - Multi-channel loading with auto-detection of folder structure
+
+    Examples
+    --------
+    >>> data = load_position_data(
+    ...     "plate123_B4_P1", "/data/raw", "/data/masks",
+    ...     image_channels=[0, 1], mask_channels=[0]
+    ... )
+    >>> for ch, (img, lbl, tracks) in data.items():
+    ...     print(f"Channel {ch}: {img.shape}, {lbl.shape}")
+    """
+
+    # Auto-detect channels if not specified
+    if image_channels is None or mask_channels is None:
+        print("[INFO] Auto-detecting channels...")
+        detected_img_ch, detected_mask_ch = discover_channels(raw_dir, mask_dir, position)
+        if image_channels is None:
+            image_channels = detected_img_ch if detected_img_ch else [0]
+        if mask_channels is None:
+            mask_channels = detected_mask_ch if detected_mask_ch else [0]
+
+    print(f"[INFO] Loading channels - Image: {image_channels}, Mask: {mask_channels}")
+
+    # Detect folder structure for raw files
+    pos_subdir = os.path.join(raw_dir, position)
+    use_raw_subfolders = os.path.exists(pos_subdir) and os.path.isdir(pos_subdir)
+
+    if use_raw_subfolders:
+        print(f"[INFO] Using subfolder structure for raw files: {pos_subdir}")
+    else:
+        print(f"[INFO] Using flat structure for raw files in: {raw_dir}")
+
+    # Mask directory is always in subfolders
+    pos_mask_dir = os.path.join(mask_dir, position)
+    if not os.path.exists(pos_mask_dir):
+        print(f"[ERROR] Mask directory not found: {pos_mask_dir}")
+        return {}
+
+    print(f"[DEBUG] Looking for masks in: {pos_mask_dir}")
+
+    # Load tracks once (shared across all channels)
+    tr_data = None
+    tr_json = os.path.join(pos_mask_dir, "tracking_data.json")
+    print(f"[DEBUG] Looking for JSON tracking data at: {tr_json}")
+
+    if os.path.exists(tr_json):
+        tr_data = load_tracks_from_json(tr_json)
+        if tr_data is not None:
+            print(f"[INFO] Loaded {len(tr_data)} track points from JSON")
+            tr_source = "JSON"
+        else:
+            print("[WARN] JSON file exists but could not load tracks")
+            tr_source = "none"
+    else:
+        print("[INFO] No JSON tracks available")
+        tr_source = "none"
+
+    # Dictionary to store results for each channel
+    channel_data = {}
+
+    # Process each channel combination
+    # We'll iterate over the union of image and mask channels
+    all_channels = sorted(set(image_channels) | set(mask_channels))
+
+    for channel in all_channels:
+        print(f"\n[INFO] ========== Processing Channel {channel} ==========")
+
+        img_dask = None
+        lbl_dask = None
+
+        try:
+            # Load image channel if requested
+            if channel in image_channels:
+                # Build raw file pattern based on folder structure
+                if use_raw_subfolders:
+                    raw_pattern = os.path.join(pos_subdir, f"*_C{channel}_T*.tif")
+                else:
+                    raw_pattern = os.path.join(raw_dir, f"{position}_C{channel}_T*.tif")
+
+                print(f"[DEBUG] Raw pattern: {raw_pattern}")
+                raw_files = sorted(glob.glob(raw_pattern), key=extract_timepoint)
+
+                if raw_files:
+                    print(f"[INFO] Found {len(raw_files)} raw files for channel {channel}")
+                    print(f"[DEBUG] First: {os.path.basename(raw_files[0])}")
+                    print(f"[DEBUG] Last: {os.path.basename(raw_files[-1])}")
+
+                    # Create Dask array for raw
+                    img_dask = create_lazy_stack(raw_files)
+                    if img_dask is not None:
+                        print(f"[INFO] Created raw Dask array: {img_dask.shape}")
+                else:
+                    print(f"[WARN] No raw files found for channel {channel}")
+
+            # Load mask channel if requested
+            if channel in mask_channels:
+                # Look for mask files with channel pattern
+                # Support both *_C{N}_tracked.tif and *_C{N}_cyto.tif patterns
+                mask_patterns = [
+                    os.path.join(pos_mask_dir, f"*_C{channel}_*_tracked.tif"),
+                    os.path.join(pos_mask_dir, f"*_C{channel}_tracked.tif"),
+                    os.path.join(pos_mask_dir, f"*_C{channel}_cyto.tif"),
+                ]
+
+                mask_files = []
+                for mask_pattern in mask_patterns:
+                    found = glob.glob(mask_pattern)
+                    if found:
+                        mask_files = sorted(found, key=extract_timepoint)
+                        print(f"[DEBUG] Mask pattern matched: {mask_pattern}")
+                        break
+
+                if mask_files:
+                    print(f"[INFO] Found {len(mask_files)} mask files for channel {channel}")
+                    print(f"[DEBUG] First: {os.path.basename(mask_files[0])}")
+                    print(f"[DEBUG] Last: {os.path.basename(mask_files[-1])}")
+
+                    # If we have both raw and mask, align timepoints
+                    if img_dask is not None and raw_files:
+                        try:
+                            raw_files_aligned, mask_files = validate_file_alignment(raw_files, mask_files)
+                            # Recreate raw stack with aligned files
+                            img_dask = create_lazy_stack(raw_files_aligned)
+                            print(f"[INFO] Aligned to {len(raw_files_aligned)} common timepoints")
+                        except ValueError as e:
+                            print(f"[WARN] Could not align files: {e}")
+
+                    # Create Dask array for masks
+                    lbl_dask = create_lazy_stack(mask_files)
+                    if lbl_dask is not None:
+                        print(f"[INFO] Created mask Dask array: {lbl_dask.shape}")
+
+                    # Extract tracks from masks if no JSON available
+                    if tr_data is None and tr_source == "none":
+                        print("[INFO] Extracting tracks from mask files...")
+                        tr_data = extract_tracks_from_masks_fast(mask_files, max_timepoints=3)
+                        if tr_data is not None:
+                            print(f"[INFO] Extracted {len(tr_data)} track points")
+                            tr_source = "masks"
+                else:
+                    print(f"[WARN] No mask files found for channel {channel}")
+
+            # Store data for this channel
+            if img_dask is not None or lbl_dask is not None:
+                channel_data[channel] = (img_dask, lbl_dask, tr_data)
+                print(f"[INFO] Channel {channel} loaded successfully")
+            else:
+                print(f"[WARN] No data loaded for channel {channel}")
+
+        except Exception as e:
+            print(f"[ERROR] Failed to load channel {channel}: {e}")
+            import traceback
+            traceback.print_exc()
+            continue
+
+    if not channel_data:
+        print("[ERROR] No data loaded for any channel")
+        return {}
+
+    # Final summary
+    print("\n[INFO] ========== LOAD SUMMARY ==========")
+    print(f"[INFO] Loaded {len(channel_data)} channel(s): {sorted(channel_data.keys())}")
+    print(f"[INFO] Track data: {'None' if tr_data is None else f'{len(tr_data)} points from {tr_source}'}")
+
+    for ch, (img, lbl, _) in channel_data.items():
+        if img is not None:
+            print(f"[INFO] Channel {ch} image: {img.shape}")
+        if lbl is not None:
+            print(f"[INFO] Channel {ch} labels: {lbl.shape}")
+
+    print("[INFO] Data will load on-demand as you navigate timepoints")
+    print("[INFO] Ready for visualization!")
+
+    return channel_data
+
+
+def add_image_layer(
+    viewer,
+    img_dask,
+    position: str,
+    scale: tuple[float, float, float],
+    blending: str = 'additive'
+):
+    """
+    Add raw image layer to Napari viewer with optimized 3D settings.
+
+    Parameters
+    ----------
+    viewer : napari.Viewer
+        Napari viewer instance
+    img_dask : da.Array
+        Lazy 4D raw intensity array (T, Z, Y, X)
+    position : str
+        Position name for layer identification
+    scale : Tuple[float, float, float]
+        Voxel dimensions (Z, Y, X) in microns
+    blending : str, default='additive'
+        Blending mode ('additive', 'translucent', 'opaque')
+
+    Returns
+    -------
+    img_layer : napari.layers.Image
+        Created image layer
+
+    Notes
+    -----
+    Original implementation at lines 1196-1203
+
+    Uses conservative contrast limits and MIP rendering for 3D compatibility.
+    Disables thumbnail generation to prevent scipy dimension errors.
+    """
+    print("[INFO] Using conservative contrast limits for 3D compatibility...")
+    contrast_min = 0
+    contrast_max = 65535  # 16-bit max
+    print(f"[INFO] Default contrast limits: [{contrast_min}, {contrast_max}]")
+
+    # Add Image layer with minimal parameters (line 1196)
+    img_layer = viewer.add_image(
+        img_dask,
+        name=f"{position} raw",
+        scale=scale,
+        cache=False,
+        colormap="gray",
+        contrast_limits=[contrast_min, contrast_max],
+        multiscale=False
+    )
+
+    # Set 3D-friendly properties post-creation (line 1215)
+    try:
+        img_layer.rendering = 'mip'  # Maximum Intensity Projection
+        img_layer.blending = blending
+        print(f"[DEBUG] Applied 3D rendering settings and {blending} blending")
+    except Exception as e:
+        print(f"[DEBUG] Could not apply 3D settings: {e}")
+
+    # Disable thumbnail generation (line 1224)
+    try:
+        img_layer.thumbnail = None
+        print("[DEBUG] Disabled thumbnail generation")
+    except Exception as e:
+        print(f"[DEBUG] Could not disable thumbnails: {e}")
+
+    print("[INFO] Successfully added image layer")
+    return img_layer
+
+
+def add_labels_layer(
+    viewer,
+    lbl_dask,
+    position: str,
+    scale: tuple[float, float, float],
+    blending: str = 'additive'
+):
+    """
+    Add tracked labels layer to Napari viewer with optimized 3D settings.
+
+    Parameters
+    ----------
+    viewer : napari.Viewer
+        Napari viewer instance
+    lbl_dask : da.Array
+        Lazy 4D tracked labels array (T, Z, Y, X)
+    position : str
+        Position name for layer identification
+    scale : Tuple[float, float, float]
+        Voxel dimensions (Z, Y, X) in microns
+    blending : str, default='additive'
+        Blending mode ('additive', 'translucent', 'opaque')
+
+    Returns
+    -------
+    lbl_layer : napari.layers.Labels
+        Created labels layer
+
+    Notes
+    -----
+    Original implementation at lines 1206-1227
+
+    No contrast limits applied to preserve original segmentation values.
+    Uses translucent rendering for better 3D viewing.
+    """
+    # Add Labels layer (line 1206)
+    lbl_layer = viewer.add_labels(
+        lbl_dask,
+        name=f"{position} tracked",
+        scale=scale,
+        cache=False,
+        multiscale=False
+    )
+
+    # Set 3D-friendly properties (line 1217)
+    try:
+        lbl_layer.rendering = 'translucent'
+        lbl_layer.blending = blending
+        print(f"[DEBUG] Applied 3D rendering settings and {blending} blending")
+    except Exception as e:
+        print(f"[DEBUG] Could not apply 3D settings: {e}")
+
+    # Disable thumbnail generation (line 1227)
+    try:
+        lbl_layer.thumbnail = None
+        print("[DEBUG] Disabled thumbnail generation")
+    except Exception as e:
+        print(f"[DEBUG] Could not disable thumbnails: {e}")
+
+    print("[INFO] Successfully added labels layer (preserving original label values)")
+    return lbl_layer
+
+
+def add_tracks_layer(
+    viewer,
+    track_data: np.ndarray,
+    position: str,
+    scale: tuple[float, float, float],
+    mask_dir: str,
+    blending: str = 'additive'
+):
+    """
+    Add tracks layer to Napari viewer with lineage graph.
+
+    Parameters
+    ----------
+    viewer : napari.Viewer
+        Napari viewer instance
+    track_data : np.ndarray
+        Track data array (N, 5): [track_id, time, z, y, x]
+    position : str
+        Position name for layer identification
+    scale : Tuple[float, float, float]
+        Voxel dimensions (Z, Y, X) in microns
+    mask_dir : str
+        Root mask directory for finding tracking_data.json
+    blending : str, default='additive'
+        Blending mode
+
+    Returns
+    -------
+    tracks_layer : napari.layers.Tracks
+        Created tracks layer
+
+    Notes
+    -----
+    Original implementation at lines 1287-1389
+
+    Creates track properties for filtering and adds lineage graph for
+    compatibility with napari-arboretum plugin.
+    """
+    print(f"[INFO] Adding tracks layer with {len(track_data)} track points...")
+    print(f"[DEBUG] Track data shape: {track_data.shape}")
+
+    # Add track properties (line 1294)
+    track_properties = {
+        'z_position': track_data[:, 2].copy(),
+        'track_id': track_data[:, 0].astype(int),
+        'time': track_data[:, 1].copy()
+    }
+
+    # Ensure integer track IDs (line 1302)
+    tr_data_int = track_data.copy()
+    tr_data_int[:, 0] = track_data[:, 0].astype(int)
+
+    # Build lineage graph (line 1308)
+    try:
+        graph = load_lineage_graph_from_json(
+            os.path.join(mask_dir, position, "tracking_data.json")
+        )
+    except Exception:
+        graph = {}
+
+    # Add tracks layer (line 1313)
+    tracks_layer = viewer.add_tracks(
+        tr_data_int,
+        name=f"{position} tracks",
+        scale=scale,
+        properties=track_properties,
+        tail_length=10,
+        tail_width=2,
+        head_length=0,
+        color_by='track_id',
+        graph=graph if graph else None,
+        blending=blending
+    )
+
+    print("[INFO] Successfully added tracks layer")
+
+    # Make selection predictable (line 1329)
+    try:
+        viewer.layers.selection.active = tracks_layer
+        tracks_layer.mode = 'select'
+        tracks_layer.pickable = True
+    except Exception:
+        pass
+
+    # Create pandas-backed features for features table widget (line 1338)
+    try:
+        import pandas as pd
+        feats_df = pd.DataFrame({
+            'track_id': tr_data_int[:, 0].astype(int),
+            'time': tr_data_int[:, 1].astype(int),
+            'z_position': tr_data_int[:, 2],
+        })
+        tracks_layer.features = feats_df
+        print(f"[DEBUG] Set Tracks.features DataFrame with {len(feats_df)} rows")
+    except Exception as e:
+        print(f"[DEBUG] Could not set pandas-backed features: {e}")
+
+    # Lineage diagnostics (line 1351)
+    try:
+        num_nodes = len(graph) if graph else 0
+        num_branch = sum(1 for v in (graph or {}).values() if len(v) > 1)
+        print(f"[INFO] Tracks points={tr_data_int.shape[0]}, graph nodes={num_nodes}, "
+              f"branching nodes={num_branch}")
+    except Exception:
+        pass
+
+    # Try to attach napari-arboretum (line 1361)
+    try:
+        from napari_arboretum.plugin import Arboretum
+        arb = Arboretum()
+        # Best-effort wiring depending on plugin version
+        if hasattr(arb, 'set_tracks_layer'):
+            arb.set_tracks_layer(tracks_layer)
+        elif hasattr(arb, 'tracks_layer'):
+            arb.tracks_layer = tracks_layer
+        elif hasattr(arb, 'tracks'):
+            arb.tracks = tracks_layer
+        viewer.window.add_dock_widget(arb, area='right', name='Arboretum')
+        print("[INFO] Added napari-arboretum dock and bound current Tracks layer")
+    except Exception as e:
+        print(f"[DEBUG] napari-arboretum not available: {e}")
+
+    return tracks_layer
+
+
+def discover_positions(mask_dir: str) -> list[str]:
+    """
+    Discover all available positions that have tracking data.
+
+    Parameters
+    ----------
+    mask_dir : str
+        Root directory containing position subdirectories
+
+    Returns
+    -------
+    positions : List[str]
+        Sorted list of valid position identifiers
+
+    Notes
+    -----
+    Original function: discover_positions() at line 869
+
+    Only includes positions with *_tracked.tif files present.
+
+    Examples
+    --------
+    >>> positions = discover_positions("/data/tracked_masks")
+    >>> print(positions)
+    ['plate1_A1_P0', 'plate1_A1_P1', 'plate1_B2_P0']
+    """
+    pos_folders = [d for d in os.listdir(mask_dir)
+                   if os.path.isdir(os.path.join(mask_dir, d))]
+
+    valid_positions = []
+    for pos in sorted(pos_folders):
+        pos_mask_dir = os.path.join(mask_dir, pos)
+        mask_files = glob.glob(os.path.join(pos_mask_dir, "*_tracked.tif"))
+        if mask_files:  # Only include positions with mask files
+            valid_positions.append(pos)
+
+    return valid_positions

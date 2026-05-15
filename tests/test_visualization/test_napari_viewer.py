@@ -13,6 +13,10 @@ import numpy as np
 import pytest
 import tifffile
 
+# Skip all tests in this module if scipy or dask are not available
+scipy = pytest.importorskip("scipy", reason="scipy not installed")
+dask = pytest.importorskip("dask", reason="dask not installed")
+
 from bfs2.visualization.napari_viewer import (
     discover_positions,
     extract_tracks_from_masks_fast,
@@ -21,6 +25,7 @@ from bfs2.visualization.napari_viewer import (
 )
 
 
+@pytest.mark.unit
 class TestTrackLoading:
     """Test track data loading from JSON."""
 
@@ -82,6 +87,7 @@ class TestTrackLoading:
             os.unlink(tmp_path)
 
 
+@pytest.mark.unit
 class TestLineageGraph:
     """Test lineage graph loading."""
 
@@ -143,6 +149,7 @@ class TestLineageGraph:
         assert graph == {}
 
 
+@pytest.mark.unit
 class TestMaskExtraction:
     """Test track extraction from mask files."""
 
@@ -194,6 +201,7 @@ class TestMaskExtraction:
             assert tracks is None or len(tracks) == 0
 
 
+@pytest.mark.unit
 class TestPositionDiscovery:
     """Test position discovery from directory structure."""
 
@@ -229,6 +237,7 @@ class TestPositionDiscovery:
             assert positions == []
 
 
+@pytest.mark.unit
 class TestDataLoading:
     """Test complete position data loading.
 
@@ -240,16 +249,14 @@ class TestDataLoading:
         """Test loading with missing directory."""
         from bfs2.visualization.napari_viewer import load_position_data
 
-        img, lbl, tracks = load_position_data(
+        result = load_position_data(
             "nonexistent_position",
             "/nonexistent/raw",
             "/nonexistent/masks"
         )
 
-        # Should return None for all
-        assert img is None
-        assert lbl is None
-        assert tracks is None
+        # Should return empty dict when mask directory doesn't exist
+        assert result == {}
 
 
 if __name__ == "__main__":

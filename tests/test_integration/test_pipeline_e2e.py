@@ -422,11 +422,9 @@ def test_pipeline_diagnostics_output_organization(temp_output_dir):
     input_dir.mkdir(parents=True, exist_ok=True)
     output_dir = temp_output_dir / "output"
 
-    # Mock the z-norm module
-    with patch('bfs2.preprocessing.z_attenuation._load_z_norm_module') as mock_load:
-        mock_module = MagicMock()
-        mock_module.run = MagicMock()
-        mock_load.return_value = mock_module
+    # Mock the internal z-normalization function to avoid actual processing
+    with patch('bfs2.preprocessing.z_attenuation._run_z_normalization') as mock_run:
+        mock_run.return_value = None
 
         run_z_attenuation_correction(
             input_dir=str(input_dir),
@@ -436,14 +434,15 @@ def test_pipeline_diagnostics_output_organization(temp_output_dir):
             save_z_fits=True
         )
 
-        # Verify QC_Diagnostics directory structure
+        # Verify QC_Diagnostics directory structure was created
         qc_dir = output_dir / "QC_Diagnostics"
         assert qc_dir.exists()
 
-        # Verify diagnostic paths were configured
-        call_args = mock_module.run.call_args[1]
-        assert "QC_Diagnostics" in call_args['plots_pdf_name']
-        assert "QC_Diagnostics" in call_args['time_params_csv']
+        # Verify _run_z_normalization was called with proper paths
+        assert mock_run.called
+        call_kwargs = mock_run.call_args[1]
+        assert "QC_Diagnostics" in str(call_kwargs.get('plots_pdf_name', ''))
+        assert "QC_Diagnostics" in str(call_kwargs.get('time_params_csv', ''))
 
 
 @pytest.mark.integration

@@ -1,0 +1,587 @@
+"""
+GPU-accelerated merged nuclei detection (CROWN JEWEL).
+
+This module implements sophisticated multi-criteria detection of merged/touching nuclei
+using volume analysis, Z-intensity profile peak detection, and shape features.
+
+Algorithm:
+1. Calculate per-object volumes using GPU bincount
+2. Compute median volume for normalization
+3. For each object exceeding volume threshold:
+   a. Extract Z-intensity profile (mean intensity per slice within mask)
+   b. Apply Gaussian smoothing (sigma=1.0)
+   c. Find peaks with height/prominence/distance thresholds
+   d. Calculate valley depths between peaks
+   e. Compute shape features (Z-elongation, XY diameter)
+   f. Calculate composite merge score
+   g. Classify as merged if meets criteria
+
+Classification Logic:
+is_merged = (normalized_volume >= 2.0) AND (z_peak_count >= 2 OR merge_score >= 0.4)
+
+Original source: lines 1996-2677
+"""
+
+import logging
+from typing import Any, Optional
+
+import numpy as np
+
+logger = logging.getLogger(__name__)
+
+
+def find_peaks_gpu(
+    signal_gpu,
+    height_ratio: float = 0.15,
+    prominence_ratio: float = 0.1,
+    distance: int = 4
+):
+    """
+    GPU-accelerated peak finding using CuPy.
+
+    Parameters
+    ----------
+    signal_gpu : cupy.ndarray
+        Input signal on GPU
+    height_ratio : float, optional
+        Minimum peak height as ratio of signal max (default: 0.15)
+    prominence_ratio : float, optional
+        Minimum prominence as ratio of signal max (default: 0.1)
+    distance : int, optional
+        Minimum distance between peaks in slices (default: 4)
+
+    Returns
+    -------
+    peaks : cupy.ndarray
+        Array of peak indices (int32)
+
+    Notes
+    -----
+    Original implementation: lines 2029-2064
+
+    Falls back to CPU scipy.signal.find_peaks if GPU fails.
+
+    Examples
+    --------
+    >>> import cupy as cp
+    >>> signal = cp.array([0, 1, 0, 2, 0, 3, 0], dtype=cp.float32)
+    >>> peaks = find_peaks_gpu(signal, height_ratio=0.5, distance=2)
+    >>> cp.asnumpy(peaks)
+    array([5], dtype=int32)
+    """
+    try:
+        import cupy as cp
+        from cupyx.scipy.signal import find_peaks as cp_find_peaks
+
+        signal_max = cp.max(signal_gpu)
+        if signal_max == 0:
+            return cp.array([], dtype=cp.int32)
+
+        height = float(height_ratio) * float(signal_max)
+        prominence = float(prominence_ratio) * float(signal_max)
+
+        peaks, _ = cp_find_peaks(signal_gpu, height=height, distance=distance, prominence=prominence)
+        return peaks.astype(cp.int32)
+
+    except Exception as e:
+        logger.warning(f"GPU peak finding failed: {e}, using fallback")
+        # Fallback to SciPy (CPU)
+        import cupy as cp
+        signal_cpu = cp.asnumpy(signal_gpu)
+        from scipy.signal import find_peaks
+
+        peaks, _ = find_peaks(
+            signal_cpu,
+            height=height_ratio * np.max(signal_cpu),
+            distance=distance,
+            prominence=prominence_ratio * np.max(signal_cpu)
+        )
+        return cp.asarray(peaks)
+
+
+def analyze_z_intensity_profile_gpu(
+    volume_gpu,
+    mask_gpu,
+    obj_id: int,
+    merged_smoothing_sigma: float = 1.0,
+    merged_peak_height_ratio: float = 0.15,
+    merged_peak_prominence_ratio: float = 0.1,
+    merged_peak_distance: int = 4
+) -> Optional[dict[str, Any]]:
+    """
+    GPU-accelerated Z-intensity profile analysis for a specific object.
+
+    Parameters
+    ----------
+    volume_gpu : cupy.ndarray
+        Input 3D volume on GPU (Z,Y,X)
+    mask_gpu : cupy.ndarray
+        Segmentation mask on GPU (Z,Y,X)
+    obj_id : int
+        Object ID to analyze
+    merged_smoothing_sigma : float, optional
+        Gaussian smoothing sigma for Z-profile (default: 1.0)
+    merged_peak_height_ratio : float, optional
+        Minimum peak height ratio (default: 0.15)
+    merged_peak_prominence_ratio : float, optional
+        Minimum peak prominence ratio (default: 0.1)
+    merged_peak_distance : int, optional
+        Minimum distance between peaks (default: 4)
+
+    Returns
+    -------
+    z_stats : dict or None
+        Dictionary with analysis results (CPU arrays for compatibility):
+        - z_profile: Mean intensity per slice
+        - z_profile_smooth: Smoothed profile
+        - peaks: Peak indices
+        - peak_count: Number of peaks
+        - mean_peak_distance: Mean distance between peaks
+        - max_valley_depth: Maximum valley depth between peaks
+        - mean_valley_depth: Mean valley depth
+        - z_min, z_max: Z range of object
+
+    Notes
+    -----
+    Original implementation: lines 2066-2151
+
+    Valley depth = (lower_peak - valley_min) / lower_peak
+
+    Examples
+    --------
+    >>> import cupy as cp
+    >>> vol = cp.random.randint(0, 10000, (50, 512, 512), dtype=cp.uint16)
+    >>> mask = cp.random.randint(0, 100, (50, 512, 512), dtype=cp.uint16)
+    >>> z_stats = analyze_z_intensity_profile_gpu(vol, mask, obj_id=42)
+    >>> if z_stats is not None:
+    ...     print(f"Peaks found: {z_stats['peak_count']}")
+    """
+    try:
+        import cupy as cp
+        import cupyx.scipy.ndimage as cp_ndimage
+
+        # Extract object mask and z-range
+        obj_mask = (mask_gpu == obj_id)
+        z_indices = cp.where(obj_mask)[0]
+        if z_indices.size == 0:
+            return None
+
+        z_min, z_max = int(z_indices.min()), int(z_indices.max())
+
+        # Vectorized per-slice mean within mask
+        # Sum over (y,x)
+        masked = volume_gpu[z_min:z_max + 1] * obj_mask[z_min:z_max + 1]
+        sum_xy = masked.sum(axis=(1, 2)).astype(cp.float32)
+        cnt_xy = obj_mask[z_min:z_max + 1].sum(axis=(1, 2)).astype(cp.float32)
+
+        # Safe division
+        z_profile = cp.zeros_like(sum_xy, dtype=cp.float32)
+        valid = cnt_xy > 0
+        z_profile[valid] = sum_xy[valid] / cnt_xy[valid]
+
+        if z_profile.size < 3:
+            return None
+
+        # Apply Gaussian smoothing on GPU
+        z_profile_smooth = cp_ndimage.gaussian_filter1d(z_profile, sigma=merged_smoothing_sigma)
+
+        # Find peaks using GPU implementation
+        peaks = find_peaks_gpu(
+            z_profile_smooth,
+            merged_peak_height_ratio,
+            merged_peak_prominence_ratio,
+            merged_peak_distance
+        )
+
+        # Calculate peak statistics
+        peak_count = len(peaks)
+        mean_peak_distance = 0
+        if peak_count > 1:
+            peak_distances = cp.diff(peaks)
+            mean_peak_distance = float(cp.mean(peak_distances))
+
+        # Calculate valley depths
+        valley_depths = []
+        if peak_count > 1:
+            for i in range(peak_count - 1):
+                start_idx = int(peaks[i])
+                end_idx = int(peaks[i + 1])
+                valley_region = z_profile_smooth[start_idx:end_idx + 1]
+                valley_min = float(cp.min(valley_region))
+
+                peak_values = [float(z_profile_smooth[peaks[i]]), float(z_profile_smooth[peaks[i + 1]])]
+                lower_peak = min(peak_values)
+                if lower_peak > 0:
+                    valley_depth = (lower_peak - valley_min) / lower_peak
+                    valley_depths.append(valley_depth)
+
+        max_valley_depth = max(valley_depths) if valley_depths else 0
+        mean_valley_depth = np.mean(valley_depths) if valley_depths else 0
+
+        # Transfer results to CPU for compatibility
+        return {
+            'z_profile': cp.asnumpy(z_profile),
+            'z_profile_smooth': cp.asnumpy(z_profile_smooth),
+            'peaks': cp.asnumpy(peaks),
+            'peak_count': peak_count,
+            'mean_peak_distance': mean_peak_distance,
+            'max_valley_depth': max_valley_depth,
+            'mean_valley_depth': mean_valley_depth,
+            'z_min': z_min,
+            'z_max': z_max
+        }
+
+    except Exception as e:
+        logger.warning(f"GPU Z-profile analysis failed: {e}")
+        return None
+
+
+def calculate_merge_score_gpu(
+    volume_stats: dict[str, Any],
+    z_stats: dict[str, Any],
+    normalized_volume: float
+) -> float:
+    """
+    Calculate merge score indicating likelihood of merged nuclei.
+
+    Merge Score Formula:
+    - volume_component = max(0, (normalized_volume - 1.0) * 0.4)
+    - peak_component = min(1.0, (peak_count - 1) * 0.5 + valley_depth * 5 + distance_ratio)
+    - shape_component = min(0.5, (elongation_ratio - 1.2) * 0.5)
+    - merge_score = volume_component + peak_component + shape_component
+
+    Parameters
+    ----------
+    volume_stats : dict
+        Dictionary with volume statistics:
+        - area: Voxel count
+        - bbox: Bounding box
+        - xy_diameter: XY diameter
+        - z_elongation_ratio: Z height / XY diameter
+    z_stats : dict
+        Dictionary with Z-profile analysis results:
+        - peak_count: Number of Z-intensity peaks
+        - mean_peak_distance: Mean distance between peaks
+        - max_valley_depth: Maximum valley depth
+    normalized_volume : float
+        Volume normalized by median
+
+    Returns
+    -------
+    merge_score : float
+        Composite merge score (0-2+ scale, typical range 0-1.5)
+
+    Notes
+    -----
+    Original implementation: lines 2275-2319
+
+    Higher scores indicate higher likelihood of merged nuclei.
+
+    Examples
+    --------
+    >>> volume_stats = {'z_elongation_ratio': 1.5, 'xy_diameter': 20}
+    >>> z_stats = {'peak_count': 3, 'max_valley_depth': 0.4, 'mean_peak_distance': 8}
+    >>> normalized_volume = 2.5
+    >>> score = calculate_merge_score_gpu(volume_stats, z_stats, normalized_volume)
+    >>> score > 0.4  # Likely merged
+    True
+    """
+    if z_stats is None:
+        return 0.0
+
+    # Component 1: Volume-based score
+    volume_component = max(0, (normalized_volume - 1.0) * 0.4)
+
+    # Component 2: Z-peak analysis
+    peak_component = 0
+    peak_count = z_stats['peak_count']
+
+    if peak_count > 1:
+        peak_component = min(1.0, (peak_count - 1) * 0.5)
+
+        # Add valley depth contribution
+        valley_depth = z_stats['max_valley_depth']
+        if valley_depth > 0:
+            peak_component += min(0.5, valley_depth * 5)
+
+        # Add peak distance contribution
+        mean_peak_distance = z_stats['mean_peak_distance']
+        xy_diameter = volume_stats.get('xy_diameter', 1)
+        if mean_peak_distance > 0 and xy_diameter > 0:
+            distance_ratio = mean_peak_distance / xy_diameter
+            peak_component += min(0.5, distance_ratio)
+
+        peak_component = min(1.0, peak_component)
+
+    # Component 3: Shape analysis
+    shape_component = 0
+    elongation_ratio = volume_stats.get('z_elongation_ratio', 1.0)
+    if elongation_ratio > 1.2:
+        shape_component = min(0.5, (elongation_ratio - 1.2) * 0.5)
+
+    return volume_component + peak_component + shape_component
+
+
+def detect_merged_nuclei_gpu(
+    volume: np.ndarray,
+    mask: np.ndarray,
+    merged_volume_threshold: float = 2.0,
+    merged_z_peak_threshold: int = 2,
+    merged_score_threshold: float = 0.4,
+    merged_smoothing_sigma: float = 1.0,
+    merged_peak_height_ratio: float = 0.15,
+    merged_peak_prominence_ratio: float = 0.1,
+    merged_peak_distance: int = 4
+) -> list[dict[str, Any]]:
+    """
+    GPU-accelerated detection of merged nuclei in a segmentation mask.
+
+    This is the CROWN JEWEL algorithm combining volume, Z-intensity, and shape analysis.
+
+    Parameters
+    ----------
+    volume : np.ndarray
+        Input 3D volume (downsampled) (Z,Y,X)
+    mask : np.ndarray
+        Segmentation mask (downsampled) (Z,Y,X)
+    merged_volume_threshold : float, optional
+        Minimum volume ratio vs median (default: 2.0)
+    merged_z_peak_threshold : int, optional
+        Minimum Z-intensity peaks required (default: 2)
+    merged_score_threshold : float, optional
+        Minimum merge score (default: 0.4)
+    merged_smoothing_sigma : float, optional
+        Gaussian smoothing sigma for Z-profiles (default: 1.0)
+    merged_peak_height_ratio : float, optional
+        Peak height threshold (default: 0.15)
+    merged_peak_prominence_ratio : float, optional
+        Peak prominence threshold (default: 0.1)
+    merged_peak_distance : int, optional
+        Minimum distance between peaks (default: 4)
+
+    Returns
+    -------
+    merged_nuclei : list of dict
+        List of dictionaries with merged nuclei information:
+        - obj_id: Object ID
+        - bbox: Bounding box (z_min, y_min, x_min, z_max, y_max, x_max)
+        - volume: Voxel count
+        - normalized_volume: Volume / median_volume
+        - merge_score: Composite merge score
+        - z_stats: Z-profile analysis results
+        - volume_stats: Volume and shape statistics
+
+    Notes
+    -----
+    Original implementation: lines 2153-2273
+
+    Classification Logic:
+    is_merged = (normalized_volume >= 2.0) AND (z_peak_count >= 2 OR merge_score >= 0.4)
+
+    Examples
+    --------
+    >>> vol = np.random.randint(0, 10000, (50, 512, 512), dtype=np.uint16)
+    >>> mask = np.random.randint(0, 100, (50, 512, 512), dtype=np.uint16)
+    >>> merged = detect_merged_nuclei_gpu(vol, mask)
+    >>> len(merged)  # Number of merged nuclei detected
+    """
+    try:
+        import cupy as cp
+
+        logger.info("GPU-accelerated merged nuclei detection...")
+
+        # Transfer to GPU
+        volume_gpu = cp.asarray(volume)
+        mask_gpu = cp.asarray(mask)
+
+        # Get unique object IDs
+        unique_ids = cp.unique(mask_gpu)
+        unique_ids = unique_ids[unique_ids > 0]  # Remove background
+
+        if len(unique_ids) == 0:
+            logger.info("No objects found in mask")
+            return []
+
+        # Calculate volumes for all objects at once
+        volumes = []
+        bboxes = []
+
+        for obj_id in unique_ids:
+            obj_mask = (mask_gpu == obj_id)
+            volume_pixels = int(cp.sum(obj_mask))
+
+            # Calculate bounding box
+            coords = cp.where(obj_mask)
+            if len(coords[0]) > 0:
+                z_min, z_max = int(cp.min(coords[0])), int(cp.max(coords[0]))
+                y_min, y_max = int(cp.min(coords[1])), int(cp.max(coords[1]))
+                x_min, x_max = int(cp.min(coords[2])), int(cp.max(coords[2]))
+                bbox = (z_min, y_min, x_min, z_max + 1, y_max + 1, x_max + 1)
+            else:
+                bbox = None
+
+            volumes.append(volume_pixels)
+            bboxes.append(bbox)
+
+        # Calculate median volume for normalization (on GPU)
+        volumes_gpu = cp.array(volumes)
+        median_volume = float(cp.median(volumes_gpu))
+
+        logger.info(f"Found {len(unique_ids)} objects, median volume: {median_volume:.1f}")
+
+        merged_nuclei = []
+
+        for i, obj_id in enumerate(unique_ids):
+            obj_id = int(obj_id)
+            volume_pixels = volumes[i]
+            bbox = bboxes[i]
+
+            if bbox is None:
+                continue
+
+            normalized_volume = volume_pixels / median_volume if median_volume > 0 else 1.0
+
+            # Quick volume-based filter
+            if normalized_volume < merged_volume_threshold:
+                continue
+
+            # Calculate basic statistics
+            z_min, y_min, x_min, z_max, y_max, x_max = bbox
+            z_height = z_max - z_min
+            y_height = y_max - y_min
+            x_width = x_max - x_min
+            xy_diameter = np.sqrt((x_width ** 2 + y_height ** 2) / 2)
+            z_elongation_ratio = z_height / xy_diameter if xy_diameter > 0 else 1.0
+
+            volume_stats = {
+                'area': volume_pixels,
+                'bbox': bbox,
+                'xy_diameter': xy_diameter,
+                'z_elongation_ratio': z_elongation_ratio
+            }
+
+            # Analyze Z-intensity profile on GPU
+            z_stats = analyze_z_intensity_profile_gpu(
+                volume_gpu,
+                mask_gpu,
+                obj_id,
+                merged_smoothing_sigma=merged_smoothing_sigma,
+                merged_peak_height_ratio=merged_peak_height_ratio,
+                merged_peak_prominence_ratio=merged_peak_prominence_ratio,
+                merged_peak_distance=merged_peak_distance
+            )
+
+            if z_stats is None:
+                continue
+
+            # Calculate merge score
+            merge_score = calculate_merge_score_gpu(volume_stats, z_stats, normalized_volume)
+
+            # Check if meets criteria for merged nucleus
+            is_merged = (
+                (normalized_volume >= merged_volume_threshold) and
+                (z_stats['peak_count'] >= merged_z_peak_threshold or merge_score >= merged_score_threshold)
+            )
+
+            if is_merged:
+                logger.info(
+                    f"Detected merged nucleus: ID={obj_id}, volume={normalized_volume:.2f}x median, "
+                    f"peaks={z_stats['peak_count']}, score={merge_score:.2f}"
+                )
+
+                merged_nuclei.append({
+                    'obj_id': obj_id,
+                    'bbox': bbox,
+                    'volume': volume_pixels,
+                    'normalized_volume': normalized_volume,
+                    'merge_score': merge_score,
+                    'z_stats': z_stats,
+                    'volume_stats': volume_stats
+                })
+
+        logger.info(f"Found {len(merged_nuclei)} merged nuclei candidates")
+        return merged_nuclei
+
+    except Exception as e:
+        logger.error(f"GPU merged nuclei detection failed: {e}")
+        return []
+
+
+def save_merged_analysis(
+    merged_nuclei: list[dict[str, Any]],
+    output_path: str,
+    base_name: str,
+    save_merged_analysis: bool = True
+) -> None:
+    """
+    Save analysis results of GPU-based merged nuclei detection to dedicated subfolder.
+
+    Parameters
+    ----------
+    merged_nuclei : list of dict
+        List of merged nuclei information dictionaries
+    output_path : str
+        Main output directory path
+    base_name : str
+        Original file base name (without extension)
+    save_merged_analysis : bool, optional
+        Whether to save analysis (default: True)
+
+    Notes
+    -----
+    Original implementation: lines 2500-2540
+
+    Creates MergedNucleiAnalysis/ subdirectory and saves CSV with columns:
+    - obj_id, volume, normalized_volume, merge_score
+    - z_peak_count, mean_peak_distance, max_valley_depth
+    - z_elongation_ratio, xy_diameter
+    - new_object_ids, split_success, split_count
+
+    Examples
+    --------
+    >>> merged = [{'obj_id': 42, 'volume': 10000, ...}]
+    >>> save_merged_analysis(merged, '/output', 'volume_001')
+    # Creates /output/MergedNucleiAnalysis/volume_001_merged_analysis.csv
+    """
+    if not save_merged_analysis or not merged_nuclei:
+        return
+
+    try:
+        import os
+
+        import pandas as pd
+
+        # Create MergedNucleiAnalysis subdirectory
+        analysis_dir = os.path.join(output_path, "MergedNucleiAnalysis")
+        os.makedirs(analysis_dir, exist_ok=True)
+
+        analysis_data = []
+        for merged_info in merged_nuclei:
+            # Get new object IDs (if re-segmentation was successful)
+            new_ids = merged_info.get('new_object_ids', [])
+            new_ids_str = ','.join(map(str, new_ids)) if new_ids else 'failed'
+
+            analysis_data.append({
+                'obj_id': merged_info['obj_id'],
+                'volume': merged_info['volume'],
+                'normalized_volume': merged_info['normalized_volume'],
+                'merge_score': merged_info['merge_score'],
+                'z_peak_count': merged_info['z_stats']['peak_count'],
+                'mean_peak_distance': merged_info['z_stats']['mean_peak_distance'],
+                'max_valley_depth': merged_info['z_stats']['max_valley_depth'],
+                'z_elongation_ratio': merged_info['volume_stats']['z_elongation_ratio'],
+                'xy_diameter': merged_info['volume_stats']['xy_diameter'],
+                'new_object_ids': new_ids_str,
+                'split_success': 'yes' if new_ids else 'no',
+                'split_count': len(new_ids)
+            })
+
+        if analysis_data:
+            df = pd.DataFrame(analysis_data)
+            csv_filename = f"{base_name}_merged_analysis.csv"
+            csv_path = os.path.join(analysis_dir, csv_filename)
+            df.to_csv(csv_path, index=False)
+            logger.info(f"Saved merged nuclei analysis: {csv_filename}")
+
+    except Exception as e:
+        logger.warning(f"Could not save merged analysis: {e}")

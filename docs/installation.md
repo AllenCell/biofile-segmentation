@@ -5,9 +5,9 @@ Complete installation instructions for BFS2, including dual environment setup fo
 ## System Requirements
 
 ### Minimum Requirements
-- **OS:** Windows 10/11, macOS 10.14+, or Linux (Ubuntu 20.04+)
-- **Python:** 3.10 or 3.11
-- **RAM:** 16GB minimum
+- **OS:** Windows 10/11 or Linux (Ubuntu 20.04+)
+- **Python:** 3.12
+- **RAM:** 32GB minimum
 - **Disk Space:** 10GB for environments and dependencies
 
 ### Recommended Requirements
@@ -69,8 +69,8 @@ If you don't have conda installed:
 ### Step 2: Clone Repository
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/bfs2_refactor.git
-cd bfs2_refactor
+git clone https://github.com/AllenCell/biofile-segmentation.git
+cd BFS
 ```
 
 ### Step 3: Create Environments
@@ -186,7 +186,7 @@ If you need to customize the installation:
 
 ```bash
 # Create base environment
-conda create -n bfs2 python=3.10 -y
+conda create -n bfs2 python=3.12 -y
 conda activate bfs2
 
 # Install PyTorch (CPU)
@@ -209,7 +209,7 @@ pip install -e .
 
 ```bash
 # Create CP3 environment
-conda create -n bfs2-cp3 python=3.10 -y
+conda create -n bfs2-cp3 python=3.12 -y
 conda activate bfs2-cp3
 
 # Install PyTorch
@@ -230,8 +230,8 @@ For contributing to BFS2:
 
 ```bash
 # Clone repository
-git clone https://github.com/YOUR_USERNAME/bfs2_refactor.git
-cd bfs2_refactor
+git clone https://github.com/AllenCell/biofile-segmentation.git
+cd BFS
 
 # Create environment
 conda env create -f environment-bfs2.yml
@@ -526,6 +526,6 @@ conda clean --all
 
 If you encounter issues:
 - Check [troubleshooting.md](troubleshooting.md)
-- Search [GitHub Issues](https://github.com/YOUR_USERNAME/bfs2_refactor/issues)
-- Ask in [GitHub Discussions](https://github.com/YOUR_USERNAME/bfs2_refactor/discussions)
+- Search [GitHub Issues](https://github.com/AllenCell/biofile-segmentation/issues)
+- Ask in [GitHub Discussions](https://github.com/AllenCell/biofile-segmentation/discussions)
 - Contact the development team

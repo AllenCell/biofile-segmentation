@@ -31,13 +31,13 @@ CondaError: Downloaded bytes did not match Content-Length
 ```bash
 conda update -n base conda
 conda clean --all
-conda env create -f environment-bfs2.yml
+conda env create -f environment-BFS.yml
 ```
 
 **Solution 2: Use Mamba (Faster Solver)**
 ```bash
 conda install mamba -n base -c conda-forge
-mamba env create -f environment-bfs2.yml
+mamba env create -f environment-BFS.yml
 ```
 
 **Solution 3: Try Different Channels**
@@ -58,15 +58,15 @@ The following packages are incompatible:
 
 **Solution:**
 This is expected! BFS2 requires **two separate environments**:
-- `bfs2-cp3` for Cellpose 3 (denoising only)
-- `bfs2` for Cellpose 4 (main pipeline)
+- `BFS-cp3` for Cellpose 3 (denoising only)
+- `BFS` for Cellpose 4 (main pipeline)
 
 Never try to install both versions in one environment.
 
 ```bash
 # Correct setup
 conda env create -f environment-cp3.yml  # CP3 environment
-conda env create -f environment-bfs2.yml  # CP4 environment
+conda env create -f environment-BFS.yml  # CP4 environment
 ```
 
 ### pip Installation Fails
@@ -78,7 +78,7 @@ ERROR: Could not find a version that satisfies the requirement
 
 **Solution 1: Update pip**
 ```bash
-conda activate bfs2
+conda activate BFS
 pip install --upgrade pip setuptools wheel
 ```
 
@@ -117,16 +117,16 @@ print(cellpose.__version__)
 conda info --envs
 
 # Activate correct environment
-conda activate bfs2  # For main pipeline
+conda activate BFS  # For main pipeline
 # OR
-conda activate bfs2-cp3  # For denoising only
+conda activate BFS-cp3  # For denoising only
 ```
 
 ### Environment Not Found
 
 **Symptom:**
 ```
-EnvironmentLocationNotFound: Not a conda environment: bfs2
+EnvironmentLocationNotFound: Not a conda environment: BFS
 ```
 
 **Solution:**
@@ -135,7 +135,7 @@ EnvironmentLocationNotFound: Not a conda environment: bfs2
 conda env list
 
 # Create missing environment
-conda env create -f environment-bfs2.yml
+conda env create -f environment-BFS.yml
 ```
 
 ### Switching Between Environments
@@ -144,31 +144,31 @@ conda env create -f environment-bfs2.yml
 
 ```bash
 # 1. Denoising requires CP3 environment
-conda activate bfs2-cp3
-python -m bfs2.preprocessing.denoise --params_csv params.csv
+conda activate BFS-cp3
+python -m BFS.preprocessing.denoise --params_csv params.csv
 
 # 2. Everything else uses main environment
-conda activate bfs2
-python -m bfs2.segmentation.segment --params_csv params.csv
-python -m bfs2.tracking.track --params_csv params.csv
+conda activate BFS
+python -m BFS.segmentation.segment --params_csv params.csv
+python -m BFS.tracking.track --params_csv params.csv
 ```
 
 ---
 
 ## Import Errors
 
-### ModuleNotFoundError: No module named 'bfs2'
+### ModuleNotFoundError: No module named 'BFS'
 
 **Symptom:**
 ```python
-import bfs2
-# ModuleNotFoundError: No module named 'bfs2'
+import BFS
+# ModuleNotFoundError: No module named 'BFS'
 ```
 
 **Solution 1: Install in Editable Mode**
 ```bash
-conda activate bfs2
-cd /path/to/bfs2_refactor
+conda activate BFS
+cd /path/to/BFS
 pip install -e .
 ```
 
@@ -176,12 +176,12 @@ pip install -e .
 ```python
 import sys
 print(sys.path)
-# Ensure /path/to/bfs2_refactor is in the path
+# Ensure /path/to/BFS is in the path
 ```
 
 **Solution 3: Add to PYTHONPATH**
 ```bash
-export PYTHONPATH="/path/to/bfs2_refactor:$PYTHONPATH"
+export PYTHONPATH="/path/to/BFS:$PYTHONPATH"
 ```
 
 ### ImportError: DLL load failed (Windows)
@@ -216,9 +216,9 @@ python -c "import cellpose; print(cellpose.__version__)"
 
 # Reinstall correct version
 pip uninstall cellpose
-pip install cellpose==4.0.7  # For bfs2 environment
+pip install cellpose==4.0.7  # For BFS environment
 # OR
-pip install cellpose==3.0.11  # For bfs2-cp3 environment
+pip install cellpose==3.0.11  # For BFS-cp3 environment
 ```
 
 ---
@@ -253,7 +253,7 @@ echo %CUDA_PATH%  # Windows
 
 **Solution 3: Reinstall PyTorch with CUDA**
 ```bash
-conda activate bfs2-gpu
+conda activate BFS-gpu
 
 # Uninstall existing PyTorch
 pip uninstall torch torchvision
@@ -336,7 +336,7 @@ for t in range(n_timepoints):
 **4. Use CPU Mode**
 ```bash
 # Switch to CPU environment
-conda activate bfs2  # Not bfs2-gpu
+conda activate BFS  # Not BFS-gpu
 
 # CPU will be used automatically (slower but uses system RAM)
 ```
@@ -662,7 +662,7 @@ for file in files:
 
 **1. Use GPU**
 ```bash
-conda activate bfs2-gpu
+conda activate BFS-gpu
 # 5-10x speedup for segmentation
 ```
 
@@ -726,7 +726,7 @@ streamlit: command not found
 
 **Solution:**
 ```bash
-conda activate bfs2
+conda activate BFS
 pip install streamlit>=1.28.0
 streamlit run BFS.py
 ```
@@ -759,7 +759,7 @@ del %USERPROFILE%\.streamlit\cache  # Windows
 streamlit run BFS.py
 
 # Terminal 2: Run heavy processing
-python -m bfs2.workflows.run_pipeline
+python -m BFS.workflows.run_pipeline
 ```
 
 **Solution 2: Restart Streamlit**
@@ -807,7 +807,7 @@ pytest: command not found
 
 **Solution:**
 ```bash
-conda activate bfs2
+conda activate BFS
 pip install -r requirements-dev.txt
 pytest
 ```
@@ -825,7 +825,7 @@ ImportError: cannot import name 'run_crop'
 pip install -e .
 
 # Verify
-python -c "from bfs2.preprocessing import crop; print('OK')"
+python -c "from BFS.preprocessing import crop; print('OK')"
 ```
 
 ### GPU Tests Fail on CPU-Only System
@@ -865,7 +865,7 @@ pytest -n auto
 If you're still stuck:
 
 1. **Search Existing Issues:**
-   - [GitHub Issues](https://github.com/YOUR_USERNAME/bfs2_refactor/issues)
+   - [GitHub Issues](https://github.com/AllenCell/biofile-segmentation/issues)
    - Look for similar problems
 
 2. **Check Documentation:**
@@ -879,7 +879,7 @@ If you're still stuck:
    - Share minimal reproducible example
 
 4. **Join Discussions:**
-   - [GitHub Discussions](https://github.com/YOUR_USERNAME/bfs2_refactor/discussions)
+   - [GitHub Discussions](https://github.com/AllenCell/biofile-segmentation/discussions)
    - Ask questions, share experiences
 
 5. **Contact Developers:**

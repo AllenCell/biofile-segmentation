@@ -1,8 +1,7 @@
 """Tests for bfs2/preprocessing/z_attenuation.py module.
 
 Tests the z-attenuation and photobleaching correction wrapper including:
-- Module loading
-- Parameter routing to external script
+- Parameter routing to internal z-normalization function
 - QC diagnostics directory creation
 - Batch processing
 """
@@ -15,17 +14,6 @@ import pandas as pd
 
 
 @pytest.mark.unit
-def test_load_z_norm_module_missing_script():
-    """Test module loading when script doesn't exist."""
-    from bfs2.preprocessing.z_attenuation import _load_z_norm_module, SCRIPT_PATH
-
-    # If script doesn't exist, should raise ImportError
-    if not SCRIPT_PATH.exists():
-        with pytest.raises(ImportError, match="Z-normalization script not found"):
-            _load_z_norm_module()
-
-
-@pytest.mark.unit
 def test_run_z_attenuation_correction_creates_qc_dir(temp_output_dir, tmp_path):
     """Test that QC_Diagnostics directory is created."""
     from bfs2.preprocessing.z_attenuation import run_z_attenuation_correction
@@ -35,11 +23,9 @@ def test_run_z_attenuation_correction_creates_qc_dir(temp_output_dir, tmp_path):
 
     output_dir = temp_output_dir / "output"
 
-    # Mock the module loading and run function
-    with patch('bfs2.preprocessing.z_attenuation._load_z_norm_module') as mock_load:
-        mock_module = MagicMock()
-        mock_module.run = MagicMock()
-        mock_load.return_value = mock_module
+    # Mock the internal z-normalization function
+    with patch('bfs2.preprocessing.z_attenuation._run_z_normalization') as mock_run:
+        mock_run.return_value = None
 
         result = run_z_attenuation_correction(
             input_dir=str(input_dir),
@@ -55,17 +41,15 @@ def test_run_z_attenuation_correction_creates_qc_dir(temp_output_dir, tmp_path):
 
 @pytest.mark.unit
 def test_run_z_attenuation_correction_parameter_routing(temp_output_dir):
-    """Test that parameters are correctly routed to z-norm script."""
+    """Test that parameters are correctly routed to z-norm function."""
     from bfs2.preprocessing.z_attenuation import run_z_attenuation_correction
 
     input_dir = temp_output_dir / "input"
     input_dir.mkdir(parents=True, exist_ok=True)
     output_dir = temp_output_dir / "output"
 
-    with patch('bfs2.preprocessing.z_attenuation._load_z_norm_module') as mock_load:
-        mock_module = MagicMock()
-        mock_module.run = MagicMock()
-        mock_load.return_value = mock_module
+    with patch('bfs2.preprocessing.z_attenuation._run_z_normalization') as mock_run:
+        mock_run.return_value = None
 
         run_z_attenuation_correction(
             input_dir=str(input_dir),
@@ -78,9 +62,9 @@ def test_run_z_attenuation_correction_parameter_routing(temp_output_dir):
             workers=4
         )
 
-        # Check that run() was called with correct parameters
-        mock_module.run.assert_called_once()
-        call_args = mock_module.run.call_args[1]
+        # Check that _run_z_normalization was called with correct parameters
+        mock_run.assert_called_once()
+        call_args = mock_run.call_args[1]
 
         assert call_args['input_dir'] == str(input_dir)
         assert call_args['output_dir'] == str(output_dir)
@@ -101,10 +85,8 @@ def test_run_z_attenuation_correction_diagnostic_paths(temp_output_dir):
     input_dir.mkdir(parents=True, exist_ok=True)
     output_dir = temp_output_dir / "output"
 
-    with patch('bfs2.preprocessing.z_attenuation._load_z_norm_module') as mock_load:
-        mock_module = MagicMock()
-        mock_module.run = MagicMock()
-        mock_load.return_value = mock_module
+    with patch('bfs2.preprocessing.z_attenuation._run_z_normalization') as mock_run:
+        mock_run.return_value = None
 
         run_z_attenuation_correction(
             input_dir=str(input_dir),
@@ -114,7 +96,7 @@ def test_run_z_attenuation_correction_diagnostic_paths(temp_output_dir):
             save_z_fits=True
         )
 
-        call_args = mock_module.run.call_args[1]
+        call_args = mock_run.call_args[1]
         qc_dir = output_dir / "QC_Diagnostics"
 
         # Check diagnostic paths
@@ -134,10 +116,8 @@ def test_run_z_attenuation_correction_default_parameters(temp_output_dir):
     input_dir.mkdir(parents=True, exist_ok=True)
     output_dir = temp_output_dir / "output"
 
-    with patch('bfs2.preprocessing.z_attenuation._load_z_norm_module') as mock_load:
-        mock_module = MagicMock()
-        mock_module.run = MagicMock()
-        mock_load.return_value = mock_module
+    with patch('bfs2.preprocessing.z_attenuation._run_z_normalization') as mock_run:
+        mock_run.return_value = None
 
         # Call with minimal parameters
         run_z_attenuation_correction(
@@ -145,7 +125,7 @@ def test_run_z_attenuation_correction_default_parameters(temp_output_dir):
             output_dir=str(output_dir)
         )
 
-        call_args = mock_module.run.call_args[1]
+        call_args = mock_run.call_args[1]
 
         # Check defaults
         assert call_args['pattern'] == "*_T*.tif"
@@ -169,10 +149,8 @@ def test_run_z_attenuation_correction_z_model_options(temp_output_dir):
     input_dir.mkdir(parents=True, exist_ok=True)
     output_dir = temp_output_dir / "output"
 
-    with patch('bfs2.preprocessing.z_attenuation._load_z_norm_module') as mock_load:
-        mock_module = MagicMock()
-        mock_module.run = MagicMock()
-        mock_load.return_value = mock_module
+    with patch('bfs2.preprocessing.z_attenuation._run_z_normalization') as mock_run:
+        mock_run.return_value = None
 
         # Test exp model
         run_z_attenuation_correction(
@@ -180,7 +158,7 @@ def test_run_z_attenuation_correction_z_model_options(temp_output_dir):
             output_dir=str(output_dir),
             z_model="exp"
         )
-        assert mock_module.run.call_args[1]['z_model'] == "exp"
+        assert mock_run.call_args[1]['z_model'] == "exp"
 
         # Test ma model
         run_z_attenuation_correction(
@@ -188,7 +166,7 @@ def test_run_z_attenuation_correction_z_model_options(temp_output_dir):
             output_dir=str(output_dir),
             z_model="ma"
         )
-        assert mock_module.run.call_args[1]['z_model'] == "ma"
+        assert mock_run.call_args[1]['z_model'] == "ma"
 
         # Test none
         run_z_attenuation_correction(
@@ -196,7 +174,7 @@ def test_run_z_attenuation_correction_z_model_options(temp_output_dir):
             output_dir=str(output_dir),
             z_model="none"
         )
-        assert mock_module.run.call_args[1]['z_model'] == "none"
+        assert mock_run.call_args[1]['z_model'] == "none"
 
 
 @pytest.mark.unit
@@ -208,10 +186,8 @@ def test_run_z_attenuation_correction_time_model_options(temp_output_dir):
     input_dir.mkdir(parents=True, exist_ok=True)
     output_dir = temp_output_dir / "output"
 
-    with patch('bfs2.preprocessing.z_attenuation._load_z_norm_module') as mock_load:
-        mock_module = MagicMock()
-        mock_module.run = MagicMock()
-        mock_load.return_value = mock_module
+    with patch('bfs2.preprocessing.z_attenuation._run_z_normalization') as mock_run:
+        mock_run.return_value = None
 
         # Test auto
         run_z_attenuation_correction(
@@ -219,7 +195,7 @@ def test_run_z_attenuation_correction_time_model_options(temp_output_dir):
             output_dir=str(output_dir),
             time_model="auto"
         )
-        assert mock_module.run.call_args[1]['time_model'] == "auto"
+        assert mock_run.call_args[1]['time_model'] == "auto"
 
         # Test exp
         run_z_attenuation_correction(
@@ -227,7 +203,7 @@ def test_run_z_attenuation_correction_time_model_options(temp_output_dir):
             output_dir=str(output_dir),
             time_model="exp"
         )
-        assert mock_module.run.call_args[1]['time_model'] == "exp"
+        assert mock_run.call_args[1]['time_model'] == "exp"
 
         # Test ma
         run_z_attenuation_correction(
@@ -235,7 +211,7 @@ def test_run_z_attenuation_correction_time_model_options(temp_output_dir):
             output_dir=str(output_dir),
             time_model="ma"
         )
-        assert mock_module.run.call_args[1]['time_model'] == "ma"
+        assert mock_run.call_args[1]['time_model'] == "ma"
 
         # Test none
         run_z_attenuation_correction(
@@ -243,7 +219,7 @@ def test_run_z_attenuation_correction_time_model_options(temp_output_dir):
             output_dir=str(output_dir),
             time_model="none"
         )
-        assert mock_module.run.call_args[1]['time_model'] == "none"
+        assert mock_run.call_args[1]['time_model'] == "none"
 
 
 @pytest.mark.unit
@@ -255,10 +231,8 @@ def test_run_z_attenuation_correction_gpu_usage(temp_output_dir):
     input_dir.mkdir(parents=True, exist_ok=True)
     output_dir = temp_output_dir / "output"
 
-    with patch('bfs2.preprocessing.z_attenuation._load_z_norm_module') as mock_load:
-        mock_module = MagicMock()
-        mock_module.run = MagicMock()
-        mock_load.return_value = mock_module
+    with patch('bfs2.preprocessing.z_attenuation._run_z_normalization') as mock_run:
+        mock_run.return_value = None
 
         # GPU enabled
         run_z_attenuation_correction(
@@ -266,7 +240,7 @@ def test_run_z_attenuation_correction_gpu_usage(temp_output_dir):
             output_dir=str(output_dir),
             use_gpu=True
         )
-        assert mock_module.run.call_args[1]['use_gpu'] is True
+        assert mock_run.call_args[1]['use_gpu'] is True
 
         # GPU disabled
         run_z_attenuation_correction(
@@ -274,7 +248,7 @@ def test_run_z_attenuation_correction_gpu_usage(temp_output_dir):
             output_dir=str(output_dir),
             use_gpu=False
         )
-        assert mock_module.run.call_args[1]['use_gpu'] is False
+        assert mock_run.call_args[1]['use_gpu'] is False
 
 
 @pytest.mark.unit
@@ -286,10 +260,8 @@ def test_run_z_attenuation_correction_kwargs_passthrough(temp_output_dir):
     input_dir.mkdir(parents=True, exist_ok=True)
     output_dir = temp_output_dir / "output"
 
-    with patch('bfs2.preprocessing.z_attenuation._load_z_norm_module') as mock_load:
-        mock_module = MagicMock()
-        mock_module.run = MagicMock()
-        mock_load.return_value = mock_module
+    with patch('bfs2.preprocessing.z_attenuation._run_z_normalization') as mock_run:
+        mock_run.return_value = None
 
         # Pass custom kwargs
         run_z_attenuation_correction(
@@ -299,24 +271,22 @@ def test_run_z_attenuation_correction_kwargs_passthrough(temp_output_dir):
             custom_param2=42
         )
 
-        call_args = mock_module.run.call_args[1]
+        call_args = mock_run.call_args[1]
         assert call_args['custom_param1'] == "value1"
         assert call_args['custom_param2'] == 42
 
 
 @pytest.mark.unit
 def test_run_z_attenuation_correction_error_handling(temp_output_dir):
-    """Test error handling when z-norm script fails."""
+    """Test error handling when z-norm function fails."""
     from bfs2.preprocessing.z_attenuation import run_z_attenuation_correction
 
     input_dir = temp_output_dir / "input"
     input_dir.mkdir(parents=True, exist_ok=True)
     output_dir = temp_output_dir / "output"
 
-    with patch('bfs2.preprocessing.z_attenuation._load_z_norm_module') as mock_load:
-        mock_module = MagicMock()
-        mock_module.run.side_effect = RuntimeError("Z-norm failed")
-        mock_load.return_value = mock_module
+    with patch('bfs2.preprocessing.z_attenuation._run_z_normalization') as mock_run:
+        mock_run.side_effect = RuntimeError("Z-norm failed")
 
         # Should raise RuntimeError
         with pytest.raises(RuntimeError, match="Z-attenuation correction failed"):
@@ -327,19 +297,19 @@ def test_run_z_attenuation_correction_error_handling(temp_output_dir):
 
 
 @pytest.mark.unit
-def test_run_z_attenuation_correction_import_error(temp_output_dir):
-    """Test handling when module cannot be loaded."""
+def test_run_z_attenuation_correction_exception_propagation(temp_output_dir):
+    """Test handling when internal function raises exception."""
     from bfs2.preprocessing.z_attenuation import run_z_attenuation_correction
 
     input_dir = temp_output_dir / "input"
     input_dir.mkdir(parents=True, exist_ok=True)
     output_dir = temp_output_dir / "output"
 
-    with patch('bfs2.preprocessing.z_attenuation._load_z_norm_module') as mock_load:
-        mock_load.side_effect = ImportError("Cannot load module")
+    with patch('bfs2.preprocessing.z_attenuation._run_z_normalization') as mock_run:
+        mock_run.side_effect = ValueError("Invalid parameter")
 
-        # Should raise ImportError
-        with pytest.raises(ImportError, match="Cannot load module"):
+        # Should raise RuntimeError wrapping the original exception
+        with pytest.raises(RuntimeError, match="Z-attenuation correction failed"):
             run_z_attenuation_correction(
                 input_dir=str(input_dir),
                 output_dir=str(output_dir)
@@ -355,10 +325,8 @@ def test_run_z_attenuation_correction_advanced_params(temp_output_dir):
     input_dir.mkdir(parents=True, exist_ok=True)
     output_dir = temp_output_dir / "output"
 
-    with patch('bfs2.preprocessing.z_attenuation._load_z_norm_module') as mock_load:
-        mock_module = MagicMock()
-        mock_module.run = MagicMock()
-        mock_load.return_value = mock_module
+    with patch('bfs2.preprocessing.z_attenuation._run_z_normalization') as mock_run:
+        mock_run.return_value = None
 
         run_z_attenuation_correction(
             input_dir=str(input_dir),
@@ -373,7 +341,7 @@ def test_run_z_attenuation_correction_advanced_params(temp_output_dir):
             xy_stride=8
         )
 
-        call_args = mock_module.run.call_args[1]
+        call_args = mock_run.call_args[1]
         assert call_args['z_fit_auto'] == "max_stat"
         assert call_args['z_boost_min_auto'] == "max_hi"
         assert call_args['time_window'] == 5
@@ -393,10 +361,8 @@ def test_run_z_attenuation_correction_boost_only_flags(temp_output_dir):
     input_dir.mkdir(parents=True, exist_ok=True)
     output_dir = temp_output_dir / "output"
 
-    with patch('bfs2.preprocessing.z_attenuation._load_z_norm_module') as mock_load:
-        mock_module = MagicMock()
-        mock_module.run = MagicMock()
-        mock_load.return_value = mock_module
+    with patch('bfs2.preprocessing.z_attenuation._run_z_normalization') as mock_run:
+        mock_run.return_value = None
 
         # Test with boost_only disabled
         run_z_attenuation_correction(
@@ -406,7 +372,7 @@ def test_run_z_attenuation_correction_boost_only_flags(temp_output_dir):
             boost_only_t=False
         )
 
-        call_args = mock_module.run.call_args[1]
+        call_args = mock_run.call_args[1]
         assert call_args['boost_only_z'] is False
         assert call_args['boost_only_t'] is False
 
@@ -416,7 +382,7 @@ def test_z_atten_batch_from_csv_mock(temp_output_dir):
     """Test batch z-attenuation from CSV with mocking."""
     from bfs2.preprocessing.z_attenuation import z_atten_batch_from_csv
 
-    # Create mock CSV data
+    # Create mock CSV data - filenames without extension become subdirectory names
     csv_data = pd.DataFrame({
         'path': [str(temp_output_dir / "file1.nd2"), str(temp_output_dir / "file2.nd2")],
         'valid': [True, True]
@@ -427,9 +393,18 @@ def test_z_atten_batch_from_csv_mock(temp_output_dir):
         'zatt_z_model': 'exp',
         'zatt_time_model': 'auto',
         'zatt_workers': 2,
+        'blackref_enabled': False,  # Use Raw folder as input
     }
 
-    output_base_dir = temp_output_dir / "output"
+    # Create output_base_dir as sibling to Raw
+    project_dir = temp_output_dir / "project"
+    output_base_dir = project_dir / "AttenuationCorrected"
+    raw_dir = project_dir / "Raw"
+
+    # Create the expected input directories (Raw/file1, Raw/file2)
+    # The batch function looks for input in: input_base / sanitize_dirname(filepath)
+    (raw_dir / "file1").mkdir(parents=True, exist_ok=True)
+    (raw_dir / "file2").mkdir(parents=True, exist_ok=True)
 
     # Mock the run function
     with patch('bfs2.preprocessing.z_attenuation.run_z_attenuation_correction') as mock_run:
@@ -444,9 +419,9 @@ def test_z_atten_batch_from_csv_mock(temp_output_dir):
         # Should have processed 2 files
         assert mock_run.call_count == 2
 
-        # Check logger summary
+        # Check logger summary includes count
         summary = logger.get_summary()
-        assert "2" in summary
+        assert "2" in summary or "success" in summary.lower()
 
 
 @pytest.mark.unit
@@ -459,8 +434,19 @@ def test_z_atten_batch_error_handling(temp_output_dir):
         'valid': [True, True]
     })
 
-    params = {'zatt_use_gpu': False}
-    output_base_dir = temp_output_dir / "output"
+    params = {
+        'zatt_use_gpu': False,
+        'blackref_enabled': False,  # Use Raw folder as input
+    }
+
+    # Create project structure
+    project_dir = temp_output_dir / "project"
+    output_base_dir = project_dir / "AttenuationCorrected"
+    raw_dir = project_dir / "Raw"
+
+    # Create the expected input directories
+    (raw_dir / "file1").mkdir(parents=True, exist_ok=True)
+    (raw_dir / "file2").mkdir(parents=True, exist_ok=True)
 
     # Mock: first succeeds, second fails
     with patch('bfs2.preprocessing.z_attenuation.run_z_attenuation_correction') as mock_run:
@@ -555,10 +541,8 @@ def test_run_z_attenuation_correction_diagnostic_flags(temp_output_dir):
     input_dir.mkdir(parents=True, exist_ok=True)
     output_dir = temp_output_dir / "output"
 
-    with patch('bfs2.preprocessing.z_attenuation._load_z_norm_module') as mock_load:
-        mock_module = MagicMock()
-        mock_module.run = MagicMock()
-        mock_load.return_value = mock_module
+    with patch('bfs2.preprocessing.z_attenuation._run_z_normalization') as mock_run:
+        mock_run.return_value = None
 
         # Disable diagnostics
         run_z_attenuation_correction(
@@ -569,38 +553,38 @@ def test_run_z_attenuation_correction_diagnostic_flags(temp_output_dir):
             save_z_fits=False
         )
 
-        call_args = mock_module.run.call_args[1]
+        call_args = mock_run.call_args[1]
         assert call_args['save_plots'] is False
         assert call_args['save_fits'] is False
         assert call_args['save_z_fits'] is False
 
 
 @pytest.mark.unit
-def test_run_z_attenuation_correction_overwrite_flag(temp_output_dir):
-    """Test overwrite flag."""
+def test_run_z_attenuation_correction_skip_if_exists_flag(temp_output_dir):
+    """Test skip_if_exists flag (inverted as overwrite internally)."""
     from bfs2.preprocessing.z_attenuation import run_z_attenuation_correction
 
     input_dir = temp_output_dir / "input"
     input_dir.mkdir(parents=True, exist_ok=True)
     output_dir = temp_output_dir / "output"
 
-    with patch('bfs2.preprocessing.z_attenuation._load_z_norm_module') as mock_load:
-        mock_module = MagicMock()
-        mock_module.run = MagicMock()
-        mock_load.return_value = mock_module
+    with patch('bfs2.preprocessing.z_attenuation._run_z_normalization') as mock_run:
+        mock_run.return_value = None
 
-        # Test overwrite=True
+        # Test skip_if_exists=False (overwrite=True)
         run_z_attenuation_correction(
             input_dir=str(input_dir),
             output_dir=str(output_dir),
-            overwrite=True
+            skip_if_exists=False
         )
-        assert mock_module.run.call_args[1]['overwrite'] is True
+        assert mock_run.call_args[1]['overwrite'] is True
+        assert mock_run.call_args[1]['skip_if_exists'] is False
 
-        # Test overwrite=False
+        # Test skip_if_exists=True (overwrite=False)
         run_z_attenuation_correction(
             input_dir=str(input_dir),
             output_dir=str(output_dir),
-            overwrite=False
+            skip_if_exists=True
         )
-        assert mock_module.run.call_args[1]['overwrite'] is False
+        assert mock_run.call_args[1]['overwrite'] is False
+        assert mock_run.call_args[1]['skip_if_exists'] is True

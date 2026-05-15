@@ -5,7 +5,7 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.0.0] - 2025-12-02
 
 ### Added
 - Complete refactored codebase with modular architecture
@@ -20,8 +20,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Parallel processing capabilities with pytest-xdist
 - Code quality tools (Ruff, Black, mypy)
 - Coverage reporting with Codecov integration
+- **CLI interface for headless batch processing** (BFS_cli.py)
+- **OME-Zarr support from S3 and HTTPS URLs**
+- **Image preview feature** in GUI for single path and CSV modes
+- **Checkbox selection** for CSV loaded images
+- **Lazy loading** with dask for efficient 4D volume handling
+- **Merged nuclei detection and re-segmentation**
+- **GPU-accelerated tracking** with CuPy
+- **Debug output options** for saving preprocessed crops and segmentation masks (`seg_save_preprocess_crops`, `seg_save_preprocess_seg_crops`)
+- **Pre-loaded model support** for batch processing efficiency (avoids reloading Cellpose models per file)
+- **ROI minimum component size filtering** (`seg_roi_min_component_size` parameter)
 
 ### Changed
+- Raw extraction now uses **zstd compression** (level 3) for faster I/O with similar compression ratio
+- Raw extraction switched from ThreadPoolExecutor to **ProcessPoolExecutor** for better thread-safety with ND2 readers
+- Default raw extraction workers increased from 8 to 16
+- Preprocessing now applied **before ROI crop** to avoid edge artifacts at crop boundaries
+- Project root in GUI now properly syncs with session state and CSV parameters
 - Migrated from Cellpose 2 to Cellpose 4 for segmentation
 - Refactored preprocessing pipeline into modular components
 - Improved parameter management with CSV-based configuration
@@ -33,6 +48,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Channel metadata reading from various file formats
 - Parameter type conversion in Streamlit interface
 - Crop coordinate calculation edge cases
+- ROI-relative crop coordinate conversion for mid-slice mode
+- Invalid `detect_roi_gpu()` parameters in crop.py
+- Auto-calculation of crop coordinates in CSV preview mode
+- Channel name extraction with NotImplementedError handling
+- Performance regression with lazy dask array loading for preview
 
 ## [2.0.0-alpha] - 2025-01-XX
 
@@ -94,7 +114,7 @@ This is the first alpha release of BFS2, a complete refactor of the BFS (Biophys
 - Some file formats require specific bioio plugins
 
 #### System Requirements
-- Python 3.10+
+- Python 3.12
 - 16GB RAM minimum (32GB recommended for large datasets)
 - GPU with 6GB+ VRAM recommended for GPU acceleration
 - Windows 10/11, macOS 10.14+, or Linux (Ubuntu 20.04+)
@@ -141,6 +161,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines on contributing to BFS2.
 
 ## Support
 
-- Report bugs: [GitHub Issues](https://github.com/YOUR_USERNAME/bfs2_refactor/issues)
-- Ask questions: [GitHub Discussions](https://github.com/YOUR_USERNAME/bfs2_refactor/discussions)
-- Documentation: [ReadTheDocs](https://bfs2.readthedocs.io/)
+- Report bugs: [GitHub Issues](https://github.com/AllenCell/biofile-segmentation/issues)
+- Ask questions: [GitHub Discussions](https://github.com/AllenCell/biofile-segmentation/discussions)
+- Documentation: [GitHub Pages](https://allencell.github.io/biofile-segmentation/)
