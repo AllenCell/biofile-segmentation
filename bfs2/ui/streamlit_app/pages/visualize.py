@@ -365,6 +365,17 @@ def scan_mask_directories(project_root: Path) -> list[tuple[str, str]]:
     if masks_path.exists():
         available.append(("Masks", "Masks"))
 
+    # Plugin output masks (one entry per plugin subfolder that contains
+    # at least one label/mask TIFF). Keeps plugin-generated colony and
+    # classification masks discoverable from the napari launcher.
+    plugin_output_root = project_root / "plugin_output"
+    if plugin_output_root.is_dir():
+        for sub in sorted(plugin_output_root.iterdir()):
+            if not sub.is_dir():
+                continue
+            if any(sub.rglob("*.tif")) or any(sub.rglob("*.tiff")):
+                available.append((f"Plugin - {sub.name}", f"plugin_output/{sub.name}"))
+
     # Check for OME-Zarr postprocessing output (ZarrOut/{tracked,segment,...})
     zarr_out = project_root / "ZarrOut"
     if zarr_out.exists():
@@ -2254,28 +2265,30 @@ napari.run()
         log_dir.mkdir(parents=True, exist_ok=True)
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         log_file = log_dir / f"napari_launch_{timestamp}.log"
-        log_fh = open(log_file, "w", encoding="utf-8")
-
-        if platform.system() == "Windows":
-            proc = subprocess.Popen(
-                [sys.executable, "-c", script],
-                stdout=log_fh,
-                stderr=subprocess.STDOUT,
-                creationflags=subprocess.CREATE_NEW_CONSOLE,
-            )
-        else:
-            proc = subprocess.Popen(
-                [sys.executable, "-c", script],
-                stdout=log_fh,
-                stderr=subprocess.STDOUT,
-            )
+        # The child process inherits its own handle via Popen(stdout=...),
+        # so close ours immediately after spawn to avoid locking the log
+        # file (and its parent folder) for the lifetime of the Streamlit
+        # process on Windows.
+        with open(log_file, "w", encoding="utf-8") as log_fh:
+            if platform.system() == "Windows":
+                proc = subprocess.Popen(
+                    [sys.executable, "-c", script],
+                    stdout=log_fh,
+                    stderr=subprocess.STDOUT,
+                    creationflags=subprocess.CREATE_NEW_CONSOLE,
+                )
+            else:
+                proc = subprocess.Popen(
+                    [sys.executable, "-c", script],
+                    stdout=log_fh,
+                    stderr=subprocess.STDOUT,
+                )
 
         # Brief poll to detect immediate crashes
         time.sleep(1.5)
         exit_code = proc.poll()
 
         if exit_code is not None:
-            log_fh.close()
             log_contents = log_file.read_text(encoding="utf-8", errors="replace")
             st.error("Napari exited immediately (likely a crash).")
             st.info(f"Exit code: {exit_code}")

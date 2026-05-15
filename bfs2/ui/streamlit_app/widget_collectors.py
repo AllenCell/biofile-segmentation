@@ -75,6 +75,7 @@ def _collect_from_session(keys: list[str]) -> dict[str, str]:
         "post_selected_zarr_dirs",
         "post_selected_artifact_items",
         "post_layer_name_components",
+        "feat_input_source",
     }
     params = st.session_state.get("params", {})
 
