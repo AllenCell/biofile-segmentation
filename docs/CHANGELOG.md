@@ -5,6 +5,19 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.8.2](https://github.com/AllenCell/biofile-segmentation/compare/v2.8.1...v2.8.2) (2026-04-19)
+
+
+### Fixed
+
+* **segmentation:** address CodeRabbit review — unambiguous model resolution and per-model TRT cache ([4660268](https://github.com/AllenCell/biofile-segmentation/commit/4660268719338f407067e33f9874f2a25c6da2fb))
+* **segmentation:** clarify Cellpose model labels and store resolved weights path ([045fbaa](https://github.com/AllenCell/biofile-segmentation/commit/045fbaae4aa987173b61a8d1b6b87c180a5b3958))
+
+
+### Testing
+
+* **segmentation:** fix Windows-incompatible absolute-path test ([b7d9be5](https://github.com/AllenCell/biofile-segmentation/commit/b7d9be583edb4855f520235940482330074ae4b8))
+
 ## [2.8.1](https://github.com/AllenCell/biofile-segmentation/compare/v2.8.0...v2.8.1) (2026-04-19)
 
 
