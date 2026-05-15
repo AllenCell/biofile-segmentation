@@ -20,11 +20,6 @@ def _find_install_root() -> Path:
     if root_candidate.name.lower() == "scripts" and root_candidate.parent.name.lower().startswith(".venv"):
         return root_candidate.parent.parent
 
-    # Case 3: In .venv/Lib/site-packages/bfs2/ (pip-installed package)
-    for ancestor in script_path.parents:
-        if ancestor.name.lower() == ".venv":
-            return ancestor.parent
-
     fallback = Path.cwd()
     warnings.warn(
         f"Could not detect BFS2 install root from {script_path}; "
