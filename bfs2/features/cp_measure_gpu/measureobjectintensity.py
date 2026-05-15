@@ -168,70 +168,89 @@ def get_intensity_gpu(masks: np.ndarray, pixels: np.ndarray, use_gpu: bool | Non
     masks_flat = masks_gpu.ravel().astype(cp.int32, copy=False)
     pixels_flat = pixels_gpu.ravel().astype(cp.float32, copy=False)
 
-    # Create valid mask (non-NaN, non-Inf) and apply to pixels
-    valid_flat = cp.isfinite(pixels_flat)
-    pixels_valid = cp.where(valid_flat, pixels_flat, 0.0)
-
-    # =========================================================================
-    # VECTORIZED STATISTICS using bincount - ALL labels at once
-    # =========================================================================
-
-    # Count pixels per label (minlength ensures we have slots for all labels)
-    counts = cp.bincount(masks_flat, minlength=max_label + 1).astype(cp.float32)
-
-    # Sum of pixel values per label
-    sums = cp.bincount(masks_flat, weights=pixels_valid, minlength=max_label + 1)
-
-    # Sum of squared pixel values per label (for std calculation)
-    sums2 = cp.bincount(masks_flat, weights=pixels_valid * pixels_valid, minlength=max_label + 1)
-
     # Safe division helper
     def safe_div(a, b, default=0.0):
         return cp.where(b > 0, a / b, default)
 
-    # Mean intensity = sum / count
-    means = safe_div(sums, counts)
+    # =========================================================================
+    # VECTORIZED STATISTICS — Z/flat-chunked to bound transient memory.
+    #
+    # Input contract: `pixels_gpu` is finite. The CP wrapper normalizes uint16
+    # images via `astype(float32) / 65535`, which cannot produce NaN/Inf. If
+    # that invariant ever breaks we'd rather see NaN features for the affected
+    # label than allocate a ~10 GB full-volume `pixels_valid` copy here.
+    #
+    # Previously the body/edge stats materialized ~4× full-volume float32
+    # intermediates (pixels_valid, pixels_valid**2, edge_masks_flat, boundaries),
+    # which cost ~40 GB at ~2 G-voxel scenes and OOMed on multi-worker GPUs.
+    # We now accumulate counts/sums/sums2/mins/maxs by streaming ~256 MB chunks
+    # of masks_flat/pixels_flat; the edge pass reuses the same chunk window
+    # against a boundaries view.
+    # =========================================================================
+    n_bins = max_label + 1
+    target_chunk_voxels = 64_000_000  # ≈ 256 MB of float32 per chunk
+    total_voxels = pixels_flat.size
+    chunk_sz = max(1, min(total_voxels, target_chunk_voxels))
 
-    # Std intensity = sqrt(E[X^2] - E[X]^2)
+    counts = cp.zeros(n_bins, dtype=cp.float32)
+    sums = cp.zeros(n_bins, dtype=cp.float64)
+    sums2 = cp.zeros(n_bins, dtype=cp.float64)
+    mins = cp.full(n_bins, cp.inf, dtype=cp.float32)
+    maxs = cp.full(n_bins, -cp.inf, dtype=cp.float32)
+
+    for c_off in range(0, total_voxels, chunk_sz):
+        c_end = min(c_off + chunk_sz, total_voxels)
+        m_chunk = masks_flat[c_off:c_end]
+        p_chunk = pixels_flat[c_off:c_end]
+        counts += cp.bincount(m_chunk, minlength=n_bins).astype(cp.float32)
+        sums += cp.bincount(m_chunk, weights=p_chunk, minlength=n_bins)
+        sums2 += cp.bincount(m_chunk, weights=p_chunk * p_chunk, minlength=n_bins)
+        fg_chunk_mask = m_chunk > 0
+        if bool(fg_chunk_mask.any()):
+            cp.minimum.at(mins, m_chunk[fg_chunk_mask], p_chunk[fg_chunk_mask])
+            cp.maximum.at(maxs, m_chunk[fg_chunk_mask], p_chunk[fg_chunk_mask])
+
+    sums = sums.astype(cp.float32)
+    sums2 = sums2.astype(cp.float32)
+
+    means = safe_div(sums, counts)
     variance = safe_div(sums2, counts) - means * means
     stds = cp.sqrt(cp.maximum(variance, 0.0))
 
-    # Min/Max using scatter operations
-    mins = cp.full(max_label + 1, cp.inf, dtype=cp.float32)
-    maxs = cp.full(max_label + 1, -cp.inf, dtype=cp.float32)
-    # Only process foreground pixels
-    fg_mask = masks_flat > 0
-    if cp.any(fg_mask):
-        fg_labels = masks_flat[fg_mask]
-        fg_pixels = pixels_valid[fg_mask]
-        cp.minimum.at(mins, fg_labels, fg_pixels)
-        cp.maximum.at(maxs, fg_labels, fg_pixels)
-
-    # Replace inf with 0 for labels with no pixels
     mins = cp.where(cp.isinf(mins), 0.0, mins)
     maxs = cp.where(cp.isinf(maxs), 0.0, maxs)
 
     # =========================================================================
-    # EDGE STATISTICS - vectorized
+    # EDGE STATISTICS — same chunking pattern, operating on boundaries view.
     # =========================================================================
     boundaries = _find_boundaries_gpu(masks_gpu)
     edge_flat = boundaries.ravel()
-    edge_masks_flat = cp.where(edge_flat, masks_flat, 0)
 
-    edge_counts = cp.bincount(edge_masks_flat, minlength=max_label + 1).astype(cp.float32)
-    edge_sums = cp.bincount(edge_masks_flat, weights=pixels_valid, minlength=max_label + 1)
-    edge_sums2 = cp.bincount(edge_masks_flat, weights=pixels_valid * pixels_valid, minlength=max_label + 1)
+    edge_counts = cp.zeros(n_bins, dtype=cp.float32)
+    edge_sums = cp.zeros(n_bins, dtype=cp.float64)
+    edge_sums2 = cp.zeros(n_bins, dtype=cp.float64)
+    edge_mins = cp.full(n_bins, cp.inf, dtype=cp.float32)
+    edge_maxs = cp.full(n_bins, -cp.inf, dtype=cp.float32)
 
+    for c_off in range(0, total_voxels, chunk_sz):
+        c_end = min(c_off + chunk_sz, total_voxels)
+        m_chunk = masks_flat[c_off:c_end]
+        p_chunk = pixels_flat[c_off:c_end]
+        e_chunk = edge_flat[c_off:c_end]
+        em_chunk = cp.where(e_chunk, m_chunk, 0)  # small chunk int32
+        edge_counts += cp.bincount(em_chunk, minlength=n_bins).astype(cp.float32)
+        edge_sums += cp.bincount(em_chunk, weights=p_chunk, minlength=n_bins)
+        edge_sums2 += cp.bincount(em_chunk, weights=p_chunk * p_chunk, minlength=n_bins)
+        efg_chunk = em_chunk > 0
+        if bool(efg_chunk.any()):
+            cp.minimum.at(edge_mins, em_chunk[efg_chunk], p_chunk[efg_chunk])
+            cp.maximum.at(edge_maxs, em_chunk[efg_chunk], p_chunk[efg_chunk])
+
+    edge_sums = edge_sums.astype(cp.float32)
+    edge_sums2 = edge_sums2.astype(cp.float32)
     edge_means = safe_div(edge_sums, edge_counts)
     edge_variance = safe_div(edge_sums2, edge_counts) - edge_means * edge_means
     edge_stds = cp.sqrt(cp.maximum(edge_variance, 0.0))
-
-    edge_mins = cp.full(max_label + 1, cp.inf, dtype=cp.float32)
-    edge_maxs = cp.full(max_label + 1, -cp.inf, dtype=cp.float32)
-    edge_fg = edge_masks_flat > 0
-    if cp.any(edge_fg):
-        cp.minimum.at(edge_mins, edge_masks_flat[edge_fg], pixels_valid[edge_fg])
-        cp.maximum.at(edge_maxs, edge_masks_flat[edge_fg], pixels_valid[edge_fg])
     edge_mins = cp.where(cp.isinf(edge_mins), 0.0, edge_mins)
     edge_maxs = cp.where(cp.isinf(edge_maxs), 0.0, edge_maxs)
 
@@ -247,11 +266,10 @@ def get_intensity_gpu(masks: np.ndarray, pixels: np.ndarray, use_gpu: bool | Non
     # =========================================================================
     Z, Y, X = masks_gpu.shape
     plane = Y * X
-    n_bins = max_label + 1
     # Compute chunk_z dynamically so peak GPU memory stays bounded.
     # Each chunk allocates 3 float32 arrays of size n*plane (z_vals, y_chunk, x_chunk).
-    target_chunk_voxels = 16_000_000
-    chunk_z = max(1, min(Z, target_chunk_voxels // max(1, plane)))
+    com_chunk_voxels = 16_000_000
+    chunk_z = max(1, min(Z, com_chunk_voxels // max(1, plane)))
 
     # Y/X coordinate templates — reused for every chunk (~4.5 MB each)
     y_template = (cp.arange(plane, dtype=cp.int32) // X).astype(cp.float32)
@@ -272,8 +290,10 @@ def get_intensity_gpu(masks: np.ndarray, pixels: np.ndarray, use_gpu: bool | Non
         length = n * plane
 
         m = masks_flat[off : off + length]
-        fg_chunk = fg_mask[off : off + length].astype(cp.float32)
-        w = pixels_valid[off : off + length] * fg_chunk
+        # Derive fg mask per chunk (float32, 1.0 on foreground) instead of
+        # materializing a full-volume fg_mask — saves ~2.5 GB on big scenes.
+        fg_chunk = (m > 0).astype(cp.float32)
+        w = pixels_flat[off : off + length] * fg_chunk
 
         z_vals = cp.repeat(cp.arange(z0, z1, dtype=cp.float32), plane)
         y_chunk = cp.tile(y_template, n)
@@ -331,11 +351,15 @@ def get_intensity_gpu(masks: np.ndarray, pixels: np.ndarray, use_gpu: bool | Non
     max_pos_y.fill(0)
     max_pos_z.fill(0)
 
-    # Get foreground pixel indices
-    fg_indices = cp.where(fg_mask)[0]
+    # Get foreground pixel indices. `masks_flat > 0` allocates a full-volume
+    # bool (~N bytes) which we free as soon as cp.where has extracted the
+    # sparse index list.
+    fg_mask_tmp = masks_flat > 0
+    fg_indices = cp.where(fg_mask_tmp)[0]
+    del fg_mask_tmp
     if len(fg_indices) > 0:
         fg_labels_arr = masks_flat[fg_indices]
-        fg_pixels_arr = pixels_valid[fg_indices]
+        fg_pixels_arr = pixels_flat[fg_indices]
 
         # Sort by (label, pixel_value) using lexsort: sorts by last key first
         sort_order = cp.lexsort(cp.stack([fg_pixels_arr, fg_labels_arr]))
