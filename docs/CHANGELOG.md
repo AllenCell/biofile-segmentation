@@ -5,15 +5,6 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [2.7.1](https://github.com/AllenCell/biofile-segmentation/compare/v2.7.0...v2.7.1) (2026-04-16)
-
-
-### Fixed
-
-* **installer,segmentation:** include label-free extras in standalone installer; harden LF-only segmentation path ([f3101a9](https://github.com/AllenCell/biofile-segmentation/commit/f3101a998267a4f11f8321c4cd341366f71a7d48))
-* **installer,segmentation:** include label-free extras in standalone installer; harden LF-only segmentation path ([44ad278](https://github.com/AllenCell/biofile-segmentation/commit/44ad2789ab4c15212ca5091365965b0d93eadc19))
-* **ui:** close napari launch log handle and add uninstaller ([98cea44](https://github.com/AllenCell/biofile-segmentation/commit/98cea44bca5c52338c1c740a4a6ee13d1393c360))
-
 ## [2.7.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.6.1...v2.7.0) (2026-04-15)
 
 
