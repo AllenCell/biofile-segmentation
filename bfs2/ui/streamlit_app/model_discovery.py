@@ -17,11 +17,14 @@ Classification models live as ``.pkl`` files directly under
 
 from __future__ import annotations
 
+import logging
 import os
 from pathlib import Path
 from typing import Literal
 
 from bfs2.classification.model_paths import resolve_classification_model as _resolve_classification_model
+
+logger = logging.getLogger(__name__)
 
 Role = Literal["nuclei", "cell"]
 
@@ -172,6 +175,14 @@ def list_cellpose_models(
     base = _resolve_models_root(cellpose_model_dir)
     role_dir = (base / variant / role) if variant else (base / role)
     if not role_dir.is_dir():
+        logger.warning(
+            "No bundled %s models discovered: %s does not exist. "
+            "Configure cellpose_model_dir in processing_parameters.csv or drop "
+            "models under <cellpose_model_dir>/%s/.",
+            role,
+            role_dir,
+            role,
+        )
         return options
 
     for entry in sorted(role_dir.iterdir(), key=lambda p: p.name.lower()):

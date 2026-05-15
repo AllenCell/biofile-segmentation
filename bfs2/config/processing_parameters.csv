@@ -32,7 +32,7 @@ seg_use_denoised,False,segment,Use denoised output as input
 seg_use_raw,True,segment,Use raw output directory as input
 seg_model_nuc,,segment,Absolute path to Cellpose nuclei weights file (empty = built-in 'cpsam')
 seg_model_cyto,,segment,Absolute path to Cellpose cell weights file (empty = built-in 'cpsam')
-cellpose_model_dir,models/cellpose,segment,Root folder for bundled Cellpose models (relative to repo root)
+cellpose_model_dir,models/segmentation_models,segment,Root folder for bundled Cellpose models (relative to repo root)
 cellpose_variant,,segment,Selected Cellpose model variant folder under cellpose_model_dir (empty = flat layout)
 classification_model_dir,models/classification,classify,Root folder for bundled classification .pkl models (relative to repo root)
 classification_model,,classify,Selected classifier: bare name resolved via classification_model_dir or absolute .pkl path

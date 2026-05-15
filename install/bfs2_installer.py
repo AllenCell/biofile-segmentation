@@ -438,7 +438,7 @@ class BFS2Installer:
 
         # Report what was discovered so the user can sanity-check the copy.
         for role in ("nuclei", "cell"):
-            role_dir = bfs_dir / "models" / "cellpose" / role
+            role_dir = bfs_dir / "models" / "segmentation_models" / role
             if role_dir.is_dir():
                 count = sum(1 for p in role_dir.iterdir() if not p.name.startswith("."))
                 self.log(f"  Found {count} {role} model(s) at {role_dir}")
