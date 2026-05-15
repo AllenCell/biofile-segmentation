@@ -5,6 +5,17 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.8.3](https://github.com/AllenCell/biofile-segmentation/compare/v2.8.2...v2.8.3) (2026-04-19)
+
+
+### Fixed
+
+* **installer:** cd into bfs_dir in UI launchers so model discovery works ([0617344](https://github.com/AllenCell/biofile-segmentation/commit/0617344741927a3c5341506514bbeed0918afa34))
+* **installer:** cd into bfs_dir in UI launchers so model discovery works ([2dc379c](https://github.com/AllenCell/biofile-segmentation/commit/2dc379c05f894d276b9194564ffcc3f131f7ebf6))
+* resolve CodeRabbit and Codecov issues from PR [#190](https://github.com/AllenCell/biofile-segmentation/issues/190) ([b502265](https://github.com/AllenCell/biofile-segmentation/commit/b502265f30992b05ad6871b91b3562cd2b957b79))
+* **segmentation:** unify flow_threshold defaults to 0.0 across all layers ([a0be136](https://github.com/AllenCell/biofile-segmentation/commit/a0be13672191883433fd0c25703c424b277586de))
+* **segment:** default to cpsam, 3d_flows, flow_threshold 0.0 ([31d024a](https://github.com/AllenCell/biofile-segmentation/commit/31d024adf3c0bd5260ae8ec906353a367e8122ca))
+
 ## [2.8.2](https://github.com/AllenCell/biofile-segmentation/compare/v2.8.1...v2.8.2) (2026-04-19)
 
 
