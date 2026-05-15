@@ -507,10 +507,6 @@ class TrackingRequest(BaseRequest):
     phenotype_split_transitions: str = ""  # e.g. "mitotic:interphase"
     phenotype_split_confidence: float = 0.5
 
-    # Filelist scene selection: when set, the orchestrator processes only
-    # position groups whose full_position is in this list. None = all.
-    selected_scene_keys: list[str] | None = None
-
     def __post_init__(self):
         super().__post_init__()
         if isinstance(self.masks_dir, str):
@@ -660,10 +656,6 @@ class FeatureRequest(BaseRequest):
     # Filename options
     input_source: str = ""  # Input source name for output filename prefix
     add_timestamp: bool = False  # Append timestamp to output filename
-
-    # Filelist scene selection: when set, the pipeline processes only
-    # scene subdirectories whose name is in this list. None = all.
-    selected_scene_keys: list[str] | None = None
 
     def __post_init__(self):
         super().__post_init__()

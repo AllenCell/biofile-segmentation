@@ -1614,23 +1614,6 @@ class BFS2CLI:
             print(f"Found columns: {list(dataset_df.columns)}")
             return 1
 
-        # Honor the filelist `selected` column if present. Excel-round-tripped
-        # CSVs store booleans as strings ("TRUE"/"FALSE"), so use coerce_bool_series
-        # — `df[df["selected"]]` would silently keep every row because
-        # bool("FALSE") is True in Python.
-        if "selected" in dataset_df.columns:
-            from .utils.scene_selection import coerce_bool_series
-
-            mask = coerce_bool_series(pd.Series(dataset_df["selected"]))
-            n_total = len(dataset_df)
-            dataset_df = dataset_df.loc[mask].reset_index(drop=True)
-            n_kept = len(dataset_df)
-            if n_kept < n_total:
-                print(f"  Filelist selection: keeping {n_kept}/{n_total} rows where selected=True")
-            if n_kept == 0:
-                print("Error: No rows in filelist have selected=True. Nothing to process.")
-                return 1
-
         if isinstance(stages, (list, tuple)):
             stage_list = [s.strip() for s in stages]
         else:

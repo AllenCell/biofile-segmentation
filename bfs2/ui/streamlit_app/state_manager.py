@@ -466,14 +466,8 @@ class StateManager:
         raw = get_param(params, csv_name, None)
         if raw is not None and str(raw).strip():
             parsed = [v.strip() for v in str(raw).split(",") if v.strip()]
-            # Type-tolerant filter: typed options (e.g., int) won't match raw
-            # CSV strings under strict membership, so resolve each parsed value
-            # back to its original option object.
-            loaded: list[Any] = []
-            for raw_v in parsed:
-                match = _find_matching_option(raw_v, options)
-                if match is not None:
-                    loaded.append(match)
+            # Filter to valid options
+            loaded = [v for v in parsed if v in options]
             current_val = loaded if loaded else fallback
         else:
             current_val = st.session_state.get(key, fallback)
