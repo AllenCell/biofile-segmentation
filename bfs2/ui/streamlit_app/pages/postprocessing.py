@@ -1028,6 +1028,7 @@ def render_postprocessing_page():
                 else 0,
                 enable_sharding=bool(sm.get("post_sharding_enabled", False)),
                 shard_z_blocks=int(sm.get("post_shard_z_blocks", 0)) or None,
+                source_image_path=(get_param(params, "raw", "") or None),
             )
 
     st.divider()
@@ -1323,6 +1324,7 @@ def render_postprocessing_page():
                 selected_zarr_dirs=[
                     s.strip() for s in str(get_param(params, "post_selected_zarr_dirs", "")).split("|") if s.strip()
                 ],
+                source_image_path=(get_param(params, "raw", "") or None),
             )
             # Step 2: Network copy
             _network_base = sm.get("post_network_base", "")
@@ -1389,6 +1391,7 @@ def _run_zarr_conversion(
     pyramid_levels: int = 0,
     enable_sharding: bool = False,
     shard_z_blocks: int | None = None,
+    source_image_path: str | None = None,
 ) -> None:
     """Run OME-Zarr conversion for selected TIFF folders."""
     from bfs2.postprocessing.omezarr_converter import convert_folder
@@ -1510,6 +1513,16 @@ def _run_zarr_conversion(
             built_prefix = "_".join(prefix_parts) if prefix_parts else ""
             include_position = "Position" in layer_name_components
 
+            # Infer pipeline step names from the selected folder hierarchy
+            # so the BFS provenance block in zarr.json records what was
+            # applied (e.g. "BROffsetCorrection", "Denoising", "Cropping").
+            pipeline_steps: list[str] = []
+            folder_name_val = target.get("folder_name")
+            if folder_name_val:
+                pipeline_steps.append(str(folder_name_val))
+            if input_dir.name and input_dir.name not in pipeline_steps:
+                pipeline_steps.append(input_dir.name)
+
             try:
                 result = convert_folder(
                     input_dir=str(input_dir),
@@ -1538,6 +1551,8 @@ def _run_zarr_conversion(
                     is_mask=target.get("folder_type") == "mask",
                     enable_sharding=enable_sharding,
                     shard_z_blocks=shard_z_blocks,
+                    source_image_path=source_image_path,
+                    pipeline_steps=pipeline_steps,
                 )
                 n_converted = result.get("success", result.get("total", 0))
                 status.update(

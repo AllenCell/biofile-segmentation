@@ -1301,3 +1301,306 @@ def test_convert_position_no_pyramid_when_disabled(tmp_path):
     root = zarr.open_group(str(out_path), mode="r")
     assert "0" in root
     assert "1" not in root  # No pyramid levels
+
+
+# =============================================================================
+# OME-Zarr v0.5 metadata builder tests
+# =============================================================================
+
+
+@pytest.mark.unit
+def test_build_pyramid_metadata_intensity():
+    """Intensity pyramids use local-mean downsampling."""
+    from bfs2.postprocessing.omezarr_converter import build_pyramid_metadata
+
+    pyramid_type, metadata = build_pyramid_metadata(is_mask=False)
+    assert pyramid_type == "mean"
+    assert metadata["method"] == "bfs2.postprocessing.omezarr_converter.downsample_volume"
+    assert metadata["kwargs"] == {"method": "mean", "factor_per_level": 2}
+    assert "version" in metadata
+
+
+@pytest.mark.unit
+def test_build_pyramid_metadata_mask():
+    """Mask pyramids use nearest-neighbor downsampling."""
+    from bfs2.postprocessing.omezarr_converter import build_pyramid_metadata
+
+    pyramid_type, metadata = build_pyramid_metadata(is_mask=True)
+    assert pyramid_type == "nearest"
+    assert metadata["kwargs"] == {"method": "nearest", "factor_per_level": 2}
+
+
+@pytest.mark.unit
+def test_build_omero_channel_required_fields():
+    """Built channel dicts include all required OME-Zarr fields and a hex color."""
+    from bfs2.postprocessing.omezarr_converter import build_omero_channel
+
+    ch = build_omero_channel(label="488_GFP", dtype=np.dtype("uint16"), index=0)
+    assert ch["label"] == "488_GFP"
+    # Color is 6-char hex (required by spec)
+    assert isinstance(ch["color"], str) and len(ch["color"]) == 6
+    # Window has all four required keys
+    assert set(ch["window"].keys()) >= {"min", "max", "start", "end"}
+    assert ch["window"]["min"] == 0
+    assert ch["window"]["max"] == 65535
+    # SHOULD fields present
+    for field in ("active", "blending", "coefficient", "family", "inverted"):
+        assert field in ch
+
+
+@pytest.mark.unit
+def test_build_omero_channel_merges_extra():
+    """Extra channel metadata (excitation/emission/fluor) merges into the dict."""
+    from bfs2.postprocessing.omezarr_converter import build_omero_channel
+
+    extra = {
+        "fluor": "EGFP",
+        "excitation_wavelength": 488.0,
+        "emission_wavelength": 525.0,
+        "exposure_time_ms": 30.0,
+        "detector_gain": 700.0,
+        "laser_power": 0.25,
+        "pinhole_size_um": 1.0,
+    }
+    ch = build_omero_channel(label="C0", dtype=np.dtype("uint16"), index=0, extra=extra)
+    assert ch["fluor"] == "EGFP"
+    assert ch["excitation_wavelength"] == 488.0
+    assert ch["emission_wavelength"] == 525.0
+    assert ch["exposure_time_ms"] == 30.0
+    assert ch["detector_gain"] == 700.0
+    assert ch["laser_power"] == 0.25
+    assert ch["pinhole_size_um"] == 1.0
+
+
+@pytest.mark.unit
+def test_build_omero_channel_extra_does_not_override_label():
+    """Extra metadata cannot override the user-chosen label or color."""
+    from bfs2.postprocessing.omezarr_converter import build_omero_channel
+
+    ch = build_omero_channel(
+        label="my_layer",
+        dtype=np.dtype("uint16"),
+        index=0,
+        extra={"label": "NOT_USED", "color": "000000"},
+    )
+    assert ch["label"] == "my_layer"
+    # Color comes from wavelength mapping, not from extra
+    assert ch["color"] != "000000"
+
+
+@pytest.mark.unit
+def test_build_omero_channel_dtype_window_uint8():
+    """uint8 channels get a 0-255 window."""
+    from bfs2.postprocessing.omezarr_converter import build_omero_channel
+
+    ch = build_omero_channel(label="C0", dtype=np.dtype("uint8"))
+    assert ch["window"]["max"] == 255
+    assert ch["window"]["min"] == 0
+
+
+@pytest.mark.unit
+def test_build_bfs_provenance_minimal():
+    """Minimal provenance always has version + processing_date."""
+    from bfs2.postprocessing.omezarr_converter import build_bfs_provenance
+
+    bfs = build_bfs_provenance()
+    assert "version" in bfs
+    assert "processing_date" in bfs
+
+
+@pytest.mark.unit
+def test_build_bfs_provenance_full():
+    """Full provenance block propagates all supplied fields."""
+    from bfs2.postprocessing.omezarr_converter import build_bfs_provenance
+
+    bfs = build_bfs_provenance(
+        pipeline_steps=["BROffsetCorrection", "Denoising", "Cropping"],
+        source_file="/data/experiment_001.czi",
+        acquisition_date="2025-11-18T10:20:30Z",
+        instrument="Nikon1",
+        objective="Plan-Apo 40x/1.3 Oil",
+    )
+    assert bfs["pipeline_steps"] == ["BROffsetCorrection", "Denoising", "Cropping"]
+    assert bfs["source_file"] == "/data/experiment_001.czi"
+    assert bfs["acquisition_date"] == "2025-11-18T10:20:30Z"
+    assert bfs["instrument"] == "Nikon1"
+    assert bfs["objective"] == "Plan-Apo 40x/1.3 Oil"
+
+
+@pytest.mark.unit
+def test_build_bfs_provenance_drops_none():
+    """None values are omitted so the JSON stays compact."""
+    from bfs2.postprocessing.omezarr_converter import build_bfs_provenance
+
+    bfs = build_bfs_provenance(source_file=None, acquisition_date=None)
+    assert "source_file" not in bfs
+    assert "acquisition_date" not in bfs
+
+
+# =============================================================================
+# End-to-end OME-Zarr v0.5 metadata + validator tests
+# =============================================================================
+
+
+@pytest.mark.unit
+def test_convert_position_writes_full_ngff_metadata(tmp_path):
+    """End-to-end: produced zarr has ome.multiscales.type/metadata + rich channel data + bfs block."""
+    import tifffile
+    import zarr
+
+    from bfs2.postprocessing.omezarr_converter import _convert_position_to_zarr
+
+    z, y, x = 16, 64, 64
+    vol = np.random.randint(0, 1000, (z, y, x), dtype=np.uint16)
+    tifffile.imwrite(str(tmp_path / "img_T000_C0_cp_masks.tif"), vol)
+
+    channel_metadata = [
+        {
+            "label": "EGFP",
+            "fluor": "EGFP",
+            "excitation_wavelength": 488.0,
+            "emission_wavelength": 525.0,
+            "exposure_time_ms": 30.0,
+        }
+    ]
+    acquisition_metadata = {
+        "objective": "Plan-Apo 40x/1.3 Oil",
+        "instrument": "Nikon1",
+        "acquisition_date": "2025-11-18T10:20:30Z",
+    }
+
+    _convert_position_to_zarr(
+        organized={(0, 0): str(tmp_path / "img_T000_C0_cp_masks.tif")},
+        out_path=tmp_path / "enriched.zarr",
+        chunk_mode="fixed",
+        xy_chunk=64,
+        z_chunk=16,
+        clevel=1,
+        compression_backend="blosc",
+        threads=2,
+        pyramid_levels=1,
+        is_mask=False,
+        voxel_size_um=(2.0, 0.5, 0.5),
+        channel_labels=["488"],
+        source_image_path="/data/experiment_001.czi",
+        pipeline_steps=["BROffsetCorrection", "Denoising"],
+        channel_metadata=channel_metadata,
+        acquisition_metadata=acquisition_metadata,
+        zarr_format=3,
+    )
+
+    root = zarr.open_group(str(tmp_path / "enriched.zarr"), mode="r")
+    attrs = dict(root.attrs)
+
+    # Zarr v3 wraps under "ome"
+    ome = attrs.get("ome", {})
+    assert ome.get("version") == "0.5"
+
+    # Multiscales SHOULD fields populated
+    ms0 = ome["multiscales"][0]
+    assert ms0["name"] == "enriched"
+    assert ms0["type"] == "mean"  # intensity pyramid
+    assert ms0["metadata"]["kwargs"]["method"] == "mean"
+    assert "version" in ms0["metadata"]
+
+    # Axes and datasets preserved
+    assert [ax["name"] for ax in ms0["axes"]] == ["t", "c", "z", "y", "x"]
+    assert len(ms0["datasets"]) >= 2  # level 0 and level 1
+
+    # OMERO channel has rich provenance
+    channels = ome["omero"]["channels"]
+    assert len(channels) == 1
+    ch0 = channels[0]
+    assert len(ch0["color"]) == 6
+    assert ch0["fluor"] == "EGFP"
+    assert ch0["excitation_wavelength"] == 488.0
+    assert ch0["emission_wavelength"] == 525.0
+    assert ch0["exposure_time_ms"] == 30.0
+    assert set(ch0["window"].keys()) >= {"min", "max", "start", "end"}
+
+    # BFS provenance block
+    bfs = ome["bfs"]
+    assert bfs["pipeline_steps"] == ["BROffsetCorrection", "Denoising"]
+    assert bfs["source_file"] == "/data/experiment_001.czi"
+    assert bfs["objective"] == "Plan-Apo 40x/1.3 Oil"
+    assert bfs["instrument"] == "Nikon1"
+    assert "version" in bfs
+    assert "processing_date" in bfs
+
+
+@pytest.mark.unit
+def test_validate_ome_zarr_metadata_on_enriched_output(tmp_path):
+    """validate_ome_zarr_metadata reports no warnings on a fully-compliant output."""
+    import tifffile
+
+    from bfs2.postprocessing.omezarr_converter import (
+        _convert_position_to_zarr,
+        validate_ome_zarr_metadata,
+    )
+
+    z, y, x = 16, 64, 64
+    vol = np.random.randint(0, 1000, (z, y, x), dtype=np.uint16)
+    tifffile.imwrite(str(tmp_path / "img_T000_C0_cp_masks.tif"), vol)
+
+    _convert_position_to_zarr(
+        organized={(0, 0): str(tmp_path / "img_T000_C0_cp_masks.tif")},
+        out_path=tmp_path / "compliant.zarr",
+        chunk_mode="fixed",
+        xy_chunk=64,
+        z_chunk=16,
+        clevel=1,
+        compression_backend="blosc",
+        threads=2,
+        pyramid_levels=1,
+        is_mask=False,
+        voxel_size_um=(2.0, 0.5, 0.5),
+        channel_labels=["488"],
+        source_image_path="/data/test.czi",
+        pipeline_steps=["Preprocessing"],
+        zarr_format=3,
+    )
+
+    warnings = validate_ome_zarr_metadata(str(tmp_path / "compliant.zarr"))
+    assert warnings == [], f"Expected zero warnings, got: {warnings}"
+
+
+@pytest.mark.unit
+def test_validate_ome_zarr_metadata_flags_missing_path(tmp_path):
+    """validate_ome_zarr_metadata reports an error for a non-existent path."""
+    from bfs2.postprocessing.omezarr_converter import validate_ome_zarr_metadata
+
+    warnings = validate_ome_zarr_metadata(str(tmp_path / "nonexistent.zarr"))
+    assert warnings
+    assert "Could not open zarr group" in warnings[0]
+
+
+@pytest.mark.unit
+def test_convert_position_dimension_names_match_axes(tmp_path):
+    """Level arrays' zarr.json dimension_names match multiscales axes."""
+    import tifffile
+    import zarr
+
+    from bfs2.postprocessing.omezarr_converter import _convert_position_to_zarr
+
+    z, y, x = 8, 32, 32
+    vol = np.zeros((z, y, x), dtype=np.uint16)
+    tifffile.imwrite(str(tmp_path / "img_T000_C0.tif"), vol)
+
+    _convert_position_to_zarr(
+        organized={(0, 0): str(tmp_path / "img_T000_C0.tif")},
+        out_path=tmp_path / "dims.zarr",
+        chunk_mode="fixed",
+        xy_chunk=32,
+        z_chunk=8,
+        clevel=1,
+        compression_backend="blosc",
+        threads=1,
+        voxel_size_um=(1.0, 1.0, 1.0),
+        channel_labels=["488"],
+        zarr_format=3,
+    )
+
+    root = zarr.open_group(str(tmp_path / "dims.zarr"), mode="r")
+    dim_names = getattr(root["0"].metadata, "dimension_names", None)
+    assert dim_names is not None
+    assert list(dim_names) == ["t", "c", "z", "y", "x"]

@@ -1991,6 +1991,17 @@ state.track_filter_widget = track_filter_widget
 state.viewer.window.add_dock_widget(position_selector_widget, area="left", name="Position Selector")
 state.viewer.window.add_dock_widget(track_filter_widget, area="left", name="Track Filter")
 
+# Resolution scale widget — lets the user pick which pyramid level gets
+# rendered in 3D volume mode so napari does not default to the coarsest
+# level. Safe to attach before layers are loaded; it reacts to layer
+# insertions automatically.
+try:
+    from bfs2.visualization.resolution_scale_widget import add_resolution_widget
+    add_resolution_widget(state.viewer, area="right")
+    print("[INFO] Resolution scale widget attached")
+except Exception as _rs_exc:
+    print(f"[WARN] Could not attach resolution scale widget: {{_rs_exc}}")
+
 # Load the first position by default (line 264-272 of launch_annotator.py)
 if state.available_positions:
     print(f"[INFO] Loading default position: {{state.available_positions[0]}}")

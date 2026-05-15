@@ -18,6 +18,17 @@ _LAZY_IMPORTS = {
     "ImageMetadata": (".metadata_extractor", "ImageMetadata"),
     "extract_metadata": (".metadata_extractor", "extract_metadata"),
     "auto_populate_config_from_file": (".metadata_extractor", "auto_populate_config_from_file"),
+    # CZI channel metadata (rich provenance for OME-Zarr)
+    "CZIChannelMetadata": (".czi_channel_metadata", "CZIChannelMetadata"),
+    "CZIAcquisitionMetadata": (".czi_channel_metadata", "CZIAcquisitionMetadata"),
+    "parse_czi_xml_metadata": (".czi_channel_metadata", "parse_czi_xml_metadata"),
+    "extract_czi_metadata": (".czi_channel_metadata", "extract_czi_metadata"),
+    "merge_channel_metadata": (".czi_channel_metadata", "merge_channel_metadata"),
+    # ND2 channel metadata (rich provenance for OME-Zarr)
+    "ND2ChannelMetadata": (".nd2_channel_metadata", "ND2ChannelMetadata"),
+    "ND2AcquisitionMetadata": (".nd2_channel_metadata", "ND2AcquisitionMetadata"),
+    "extract_nd2_metadata": (".nd2_channel_metadata", "extract_nd2_metadata"),
+    "merge_nd2_channel_metadata": (".nd2_channel_metadata", "merge_nd2_channel_metadata"),
     # Remote file utilities
     "get_remote_path_and_kwargs": (".remote_file_utils", "get_remote_path_and_kwargs"),
     "get_bioimage_kwargs": (".remote_file_utils", "get_bioimage_kwargs"),
@@ -50,6 +61,13 @@ _LAZY_IMPORTS = {
 }
 
 if TYPE_CHECKING:
+    from .czi_channel_metadata import (
+        CZIAcquisitionMetadata,
+        CZIChannelMetadata,
+        extract_czi_metadata,
+        merge_channel_metadata,
+        parse_czi_xml_metadata,
+    )
     from .feature_schema import (
         EVENT_SCHEMA,
         KEY_COLUMNS,
@@ -80,6 +98,12 @@ if TYPE_CHECKING:
         ImageMetadata,
         auto_populate_config_from_file,
         extract_metadata,
+    )
+    from .nd2_channel_metadata import (
+        ND2AcquisitionMetadata,
+        ND2ChannelMetadata,
+        extract_nd2_metadata,
+        merge_nd2_channel_metadata,
     )
     from .remote_file_utils import (
         RemoteND2Reader,
