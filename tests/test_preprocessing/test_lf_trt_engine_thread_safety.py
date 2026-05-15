@@ -133,5 +133,6 @@ def test_concurrent_forward_calls_are_serialized() -> None:
     assert fake_ctx.max_in_critical_section == 1, (
         f"TRT context was entered concurrently by up to {fake_ctx.max_in_critical_section} threads — lock is broken"
     )
-    # Each call records exactly 3 mutating events; for 8 calls that's 24
-    assert len(fake_ctx.calls) == 24
+    # Each forward records exactly 4 mutating events on the context
+    # (set_input_shape, set_tensor_address×2, execute_async_v3); 8×4=32.
+    assert len(fake_ctx.calls) == 32
