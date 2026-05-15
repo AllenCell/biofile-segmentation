@@ -19,136 +19,12 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
-# ==================== AVAILABILITY CHECKS ====================
-# ==================== ANALYTICS CATALOG HELPERS ====================
-from .._analytics_pool import (
-    load_pooled_features as _load_pooled_features,
-)
-from .._analytics_pool import (
-    open_global_catalog as _open_global_catalog,
-)
-from .._analytics_pool import (
-    safe_multiselect_default as _safe_multiselect_default,
-)
 from ..model_discovery import ensure_option_for_value, list_classification_models
 from ..params import get_param, get_params, set_param
 from ..state import add_completed_stage, get_state, is_stage_completed, restore_completed_stages_from_disk, set_state
 from ..state_manager import sm
 
-
-def _render_catalog_pool_panel(project_root: Path) -> None:
-    """Render the catalog multi-select that pools runs into one training file.
-
-    When the user pools >=1 runs, writes a Parquet to
-    {project_root}/classification/pooled_training.parquet and sets
-    cls_features_path to that file. The existing single-file selectbox is
-    disabled while a pool is active.
-    """
-    catalog, error = _open_global_catalog()
-    with st.expander("Pool runs from feature catalog (cross-run training)", expanded=False):
-        if error or catalog is None:
-            st.info(error or "Analytics catalog unavailable.")
-            if st.button("Disable catalog pool", key="cls_pool_disable_unavail"):
-                set_state("cls_features_pool_active", False)
-                set_state("cls_selected_runs", [])
-            return
-
-        run_ids = sorted(info.run_id for info in catalog.list_runs())
-        if not run_ids:
-            st.info(
-                "No runs registered in the global feature catalog yet. Run "
-                "feature extraction (it auto-registers) or call `bfs analytics register`."
-            )
-            return
-
-        existing_tags = sorted(catalog.list_tags().keys())
-        if existing_tags:
-            tag_options = ["(no filter)", *existing_tags]
-            # Guard against stale session state for dynamic options
-            if (
-                "cls_pool_tag_filter" not in st.session_state
-                or st.session_state["cls_pool_tag_filter"] not in tag_options
-            ):
-                st.session_state["cls_pool_tag_filter"] = "(no filter)"
-            tag_filter = st.selectbox(
-                "Filter runs by tag",
-                options=tag_options,
-                key="cls_pool_tag_filter",
-            )
-            if tag_filter != "(no filter)":
-                run_ids = [info.run_id for info in catalog.list_runs(tag=tag_filter)]
-
-        saved = get_state("cls_selected_runs", []) or []
-        default = _safe_multiselect_default(run_ids, saved)
-        selected = st.multiselect(
-            "Pool these runs into one training set",
-            options=run_ids,
-            default=default,
-            key="cls_selected_runs_widget",
-            help="Select one or more registered feature runs. Their rows are unioned "
-            "into a single training file used by Train Model and Predict below.",
-        )
-        set_state("cls_selected_runs", list(selected))
-
-        union_mode = st.radio(
-            "Schema mode",
-            options=["by_name", "intersect", "all"],
-            index=0,
-            key="cls_pool_union_mode",
-            horizontal=True,
-            help=(
-                "by_name: keep every column; missing values become NaN. "
-                "intersect: keep only columns present in every selected run. "
-                "all: assume identical schemas (fails on mismatch)."
-            ),
-        )
-
-        col_a, col_b, col_c = st.columns(3)
-        with col_a:
-            do_pool = st.button("Build pooled training set", key="cls_pool_build")
-        with col_b:
-            save_tag = st.text_input("Save selection as tag", key="cls_pool_save_tag")
-            apply_tag = st.button("Apply tag", key="cls_pool_apply_tag")
-        with col_c:
-            if st.button("Disable pool", key="cls_pool_disable") and get_state("cls_features_pool_active", False):
-                set_state("cls_features_pool_active", False)
-                set_state("cls_features_path", None)
-                st.success("Pool disabled; falling back to single-file selection.")
-
-        if apply_tag:
-            tag_name = (save_tag or "").strip()
-            if not tag_name:
-                st.warning("Enter a tag name before applying.")
-            elif not selected:
-                st.warning("Select at least one run before applying a tag.")
-            else:
-                try:
-                    for rid in selected:
-                        catalog.tag_run(rid, tag_name)
-                    st.success(f"Tagged {len(selected)} run(s) with '{tag_name}'.")
-                except Exception as e:
-                    st.error(f"Could not tag runs: {e}")
-
-        if do_pool:
-            if not selected:
-                st.warning("Select at least one run to pool.")
-            else:
-                try:
-                    df = _load_pooled_features(catalog, list(selected), union_mode=union_mode)
-                    out_dir = project_root / "classification"
-                    out_dir.mkdir(parents=True, exist_ok=True)
-                    pooled_path = out_dir / "pooled_training.parquet"
-                    df.to_parquet(pooled_path, index=False)
-                    set_state("cls_features_path", str(pooled_path))
-                    set_state("cls_features_pool_active", True)
-                    st.success(
-                        f"Pooled {len(selected)} run(s): {len(df)} rows, {len(df.columns)} columns -> {pooled_path}"
-                    )
-                except Exception as e:
-                    st.error(f"Failed to pool features: {e}")
-
-        if get_state("cls_features_pool_active", False):
-            st.info(f"Pool active. Training/Predict tabs will use: {get_state('cls_features_path')}")
+# ==================== AVAILABILITY CHECKS ====================
 
 
 def check_cuml_available():
@@ -1025,8 +901,6 @@ def render_training_data_tab(params: dict, project_root: Path):
     """Render training data loading tab."""
     st.markdown("### Training Data")
 
-    _render_catalog_pool_panel(project_root)
-
     col1, col2 = st.columns(2)
 
     with col1:
@@ -1054,15 +928,11 @@ def render_training_data_tab(params: dict, project_root: Path):
                 if f.name == selected_feature_file:
                     features_path = f
                     break
-            # Only set cls_features_path from this selectbox if the catalog pool
-            # hasn't already set it. The pool panel takes precedence.
-            if not get_state("cls_features_pool_active", False):
-                set_state("cls_features_path", str(features_path))
+            set_state("cls_features_path", str(features_path))
             set_param("cls_features_file", selected_feature_file, save=True)
         else:
             st.warning("No feature files found. Run feature extraction first.")
-            if not get_state("cls_features_pool_active", False):
-                set_state("cls_features_path", None)
+            set_state("cls_features_path", None)
 
     with col2:
         annotations_dir = project_root / "annotations"
