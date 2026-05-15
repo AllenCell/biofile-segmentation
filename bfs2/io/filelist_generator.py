@@ -315,7 +315,14 @@ def _expand_single_file(
     n_scenes = meta.n_scenes
     scene_names = list(meta.scene_names) if meta.scene_names else [f"Scene {i}" for i in range(n_scenes)]
 
-    selected_indices = set(resolve_selected_scenes(selected, n_scenes=n_scenes, scene_names=scene_names))
+    # A skeleton CSV row marked selected=False short-circuits scene selection
+    # for that file regardless of --selected. Default (None) is "selected".
+    # Skip resolve_selected_scenes entirely for deselected files so --selected
+    # name tokens that don't appear in this file's scene_names don't error.
+    file_selected = True if file_row.pre_selected is None else file_row.pre_selected
+    selected_indices = (
+        set(resolve_selected_scenes(selected, n_scenes=n_scenes, scene_names=scene_names)) if file_selected else set()
+    )
 
     br_path_value = file_row.br_path if file_row.br_path is not None else (cli_br_path or "")
     tp_start_value = file_row.tp_start if file_row.tp_start is not None else cli_tp_start
@@ -330,7 +337,7 @@ def _expand_single_file(
 
     for scene_idx in range(n_scenes):
         scene_label = scene_names[scene_idx] if scene_idx < len(scene_names) else f"Scene {scene_idx}"
-        is_selected = scene_idx in selected_indices
+        is_selected = file_selected and scene_idx in selected_indices
 
         coords: tuple[int, int, int, int, int, int] | None = None
         if pre_supplied_coords is not None:

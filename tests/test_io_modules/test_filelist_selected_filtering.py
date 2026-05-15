@@ -120,15 +120,94 @@ class TestBatchSelectedFiltering:
 class TestPreprocessingOrchestratorSelectedFiltering:
     """Verify ``_process_csv_batch`` parses bool strings via ``coerce_bool_series``."""
 
-    def test_coerce_bool_series_used_at_csv_filter_site(self):
+    class _CaptureSentinel(RuntimeError):
+        """Raised inside the patched crop pre-calc to short-circuit the function."""
+
+    def _make_csv(self, tmp_path: Path, rows: list[dict]) -> Path:
+        csv = tmp_path / "filelist.csv"
+        pd.DataFrame(rows).to_csv(csv, index=False)
+        return csv
+
+    def _params(self) -> dict:
+        # crop_enabled=True puts execution onto the _precalculate_crop_coords branch,
+        # which we patch to capture the post-filter dataframe.
+        return {"crop_enabled": "true"}
+
+    def _call_with_capture(self, csv_path: Path, captured: list, monkeypatch):
+        """Drive ``_process_csv_batch`` until just after the selected-filter step.
+
+        Patches ``_precalculate_crop_coords`` to record the filtered df then raise
+        ``_CaptureSentinel`` so we can assert without running the rest of the pipeline.
+        """
         from bfs2.preprocessing import orchestrator
 
-        # Sanity-check: the import the new code relies on lives at the expected name.
-        assert hasattr(orchestrator, "_process_csv_batch")
+        def _capture(df, *_args, **_kwargs):
+            captured.append(df.reset_index(drop=True))
+            raise self._CaptureSentinel("captured")
 
-    def test_string_false_filtered_out(self):
-        # Build a dataset that would have been mis-handled by the old code:
-        # bool("FALSE") is True in Python, so naive .astype(bool) keeps every row.
+        monkeypatch.setattr(orchestrator, "_precalculate_crop_coords", _capture)
+
+        with pytest.raises(self._CaptureSentinel):
+            orchestrator._process_csv_batch(
+                csv_path=csv_path,
+                output_dir=csv_path.parent,
+                params=self._params(),
+                black_reference=False,
+                black_reference_mode="auto",
+                black_reference_offset=0,
+                black_reference_path=None,
+                z_attenuation=False,
+                z_attenuation_model="",
+                denoise=False,
+                denoise_model="",
+            )
+
+    def test_process_csv_batch_filters_string_booleans_via_coerce_bool_series(self, tmp_path: Path, monkeypatch):
+        """Real call into ``_process_csv_batch`` — only TRUE/True rows reach the post-filter step."""
+        csv = self._make_csv(
+            tmp_path,
+            [
+                {"path": "/a.czi", "selected": "TRUE"},
+                {"path": "/b.czi", "selected": "FALSE"},
+                {"path": "/c.czi", "selected": "false"},
+                {"path": "/d.czi", "selected": "True"},
+            ],
+        )
+        captured: list[pd.DataFrame] = []
+        self._call_with_capture(csv, captured, monkeypatch)
+
+        assert len(captured) == 1, "patched crop pre-calc should fire exactly once"
+        kept = captured[0]["path"].tolist()
+        assert kept == ["/a.czi", "/d.czi"], f"got {kept}"
+
+    def test_process_csv_batch_raises_when_all_rows_deselected(self, tmp_path: Path):
+        """All ``selected=FALSE`` rows must short-circuit before the crop pre-calc step."""
+        from bfs2.preprocessing import orchestrator
+
+        csv = self._make_csv(
+            tmp_path,
+            [
+                {"path": "/a.czi", "selected": "FALSE"},
+                {"path": "/b.czi", "selected": "false"},
+            ],
+        )
+        with pytest.raises(ValueError, match="No files selected"):
+            orchestrator._process_csv_batch(
+                csv_path=csv,
+                output_dir=csv.parent,
+                params=self._params(),
+                black_reference=False,
+                black_reference_mode="auto",
+                black_reference_offset=0,
+                black_reference_path=None,
+                z_attenuation=False,
+                z_attenuation_model="",
+                denoise=False,
+                denoise_model="",
+            )
+
+    def test_coerce_bool_series_unit_behavior(self):
+        """Direct unit check that the helper rejects ``\"FALSE\"`` correctly."""
         df = pd.DataFrame(
             [
                 {"path": "/a.czi", "selected": "TRUE"},
@@ -137,7 +216,5 @@ class TestPreprocessingOrchestratorSelectedFiltering:
                 {"path": "/d.czi", "selected": "True"},
             ]
         )
-
         mask = coerce_bool_series(pd.Series(df["selected"]))
-        kept = df.loc[mask, "path"].tolist()
-        assert kept == ["/a.czi", "/d.czi"]
+        assert df.loc[mask, "path"].tolist() == ["/a.czi", "/d.czi"]

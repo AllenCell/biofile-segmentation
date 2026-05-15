@@ -503,6 +503,72 @@ class TestGenerateFilelistFromPathsCsv:
         assert df.iloc[0]["tp_start"] == 5
         assert df.iloc[1]["tp_start"] == 99
 
+    def test_per_file_pre_selected_false_deselects_all_scenes(self, tmp_path: Path):
+        """Skeleton CSV row marked selected=False keeps all scenes deselected even with --selected."""
+        a = tmp_path / "a.czi"
+        a.write_bytes(b"")
+        b = tmp_path / "b.czi"
+        b.write_bytes(b"")
+        skel = self._write_skel(tmp_path, f"path,selected\n{a},True\n{b},False\n")
+        meta = _fake_metadata(3, ["s0", "s1", "s2"])
+        with patch("bfs2.io.filelist_generator.extract_metadata", return_value=meta):
+            result = generate_filelist_from_paths_csv(
+                paths_csv=skel,
+                output_dir=tmp_path / "out",
+            )
+        df = result.dataframe
+        # File a (selected=True): all three scenes selected.
+        assert df.iloc[0]["selected"] is True or df.iloc[0]["selected"]  # numpy/python bool
+        assert bool(df.loc[df["path"] == str(a), "selected"].all())
+        # File b (selected=False): all three scenes deselected.
+        assert not bool(df.loc[df["path"] == str(b), "selected"].any())
+
+    def test_per_file_pre_selected_false_overrides_explicit_selected(self, tmp_path: Path):
+        """Even with --selected naming a scene, a row marked selected=False stays deselected."""
+        a = tmp_path / "a.czi"
+        a.write_bytes(b"")
+        skel = self._write_skel(tmp_path, f"path,selected\n{a},False\n")
+        meta = _fake_metadata(3, ["s0", "s1", "s2"])
+        with patch("bfs2.io.filelist_generator.extract_metadata", return_value=meta):
+            result = generate_filelist_from_paths_csv(
+                paths_csv=skel,
+                output_dir=tmp_path / "out",
+                selected="0,2",
+            )
+        assert not bool(result.dataframe["selected"].any())
+
+    def test_pre_selected_false_skips_selected_name_resolution(self, tmp_path: Path):
+        """Deselected files must not run --selected name resolution.
+
+        Regression: --selected referencing a scene name that exists in some files
+        but not in a deselected file would previously raise SceneSelectionError
+        before the per-file deselection gate had a chance to short-circuit.
+        """
+        a = tmp_path / "a.czi"
+        a.write_bytes(b"")
+        b = tmp_path / "b.czi"
+        b.write_bytes(b"")
+        skel = self._write_skel(tmp_path, f"path,selected\n{a},True\n{b},False\n")
+
+        # File A has the scene name the user requested; file B does not.
+        meta_a = _fake_metadata(2, ["wanted_scene", "other"])
+        meta_b = _fake_metadata(2, ["completely_different", "scene"])
+
+        def _meta_for(path):
+            return meta_a if str(a) in str(path) else meta_b
+
+        with patch("bfs2.io.filelist_generator.extract_metadata", side_effect=_meta_for):
+            result = generate_filelist_from_paths_csv(
+                paths_csv=skel,
+                output_dir=tmp_path / "out",
+                selected="wanted_scene",
+            )
+        df = result.dataframe
+        # File A: the named scene is selected.
+        assert bool(df.loc[(df["path"] == str(a)) & (df["scenes"] == "wanted_scene"), "selected"].iloc[0])
+        # File B: every row deselected — no SceneSelectionError raised.
+        assert not bool(df.loc[df["path"] == str(b), "selected"].any())
+
     def test_input_row_dataclass_fields(self):
         row = FilelistInputRow(path="/a.czi", br_path="/bg.czi", tp_start=1)
         assert row.path == "/a.czi"
