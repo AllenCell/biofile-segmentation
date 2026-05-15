@@ -75,7 +75,6 @@ class PluginWidget:
         "slider",
         "checkbox",
         "selectbox",
-        "multiselect",
         "text_input",
         "file_path",
     ] = "number_input"
@@ -173,28 +172,6 @@ class BFS2Plugin(ABC):
             List of PluginWidget instances defining the plugin's parameters.
         """
         ...
-
-    def get_widgets_for_render(
-        self,
-        project_root: Path | None = None,
-    ) -> list[PluginWidget]:
-        """Return widgets with options populated from project context.
-
-        Override this to dynamically populate widget ``options`` (e.g.
-        populate a multiselect from classifier predictions discovered
-        under ``project_root``). The default implementation delegates to
-        :meth:`get_widgets` so plugins that don't need context-aware
-        widgets do not need to override it.
-
-        Args:
-            project_root: Path to the current project directory, or
-                ``None`` when rendering outside a project (e.g. CLI).
-
-        Returns:
-            List of PluginWidget instances defining the plugin's parameters.
-        """
-        del project_root  # unused in default implementation
-        return self.get_widgets()
 
     @abstractmethod
     def run(

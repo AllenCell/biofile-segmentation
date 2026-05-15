@@ -315,7 +315,10 @@ class LabelFreePredictor:
             if ckpt_roi and cfg_roi and list(ckpt_roi) != list(cfg_roi):
                 if roi_size_override is not None:
                     # User explicitly set roi_size — keep it
-                    logger.info(f"Using user roi_size_override={cfg_roi} (checkpoint has {ckpt_roi})")
+                    logger.info(
+                        f"Using user roi_size_override={cfg_roi} "
+                        f"(checkpoint has {ckpt_roi})"
+                    )
                 else:
                     # No user override — checkpoint is authoritative
                     logger.warning(
@@ -974,7 +977,8 @@ def preload_lf_models(
 
         with ThreadPoolExecutor(max_workers=max(1, len(device_list))) as executor:
             futures = {
-                executor.submit(_build_predictor, name, cfg, dev): (name, dev) for name, cfg, dev in remaining_tasks
+                executor.submit(_build_predictor, name, cfg, dev): (name, dev)
+                for name, cfg, dev in remaining_tasks
             }
             for future in as_completed(futures):
                 name, dev = futures[future]
@@ -985,18 +989,8 @@ def preload_lf_models(
                 except Exception as e:
                     logger.error(f"Failed to load LF model '{name}' on device {dev}: {e}")
 
-    for name in list(model_pool.keys()):
-        total = sum(q.qsize() for q in model_pool[name].values())
-        if total == 0:
-            logger.error(
-                f"Label-free model '{name}' pool is empty — every build failed. "
-                f"Disabling this model. Check earlier 'Failed to build LF model' errors "
-                f"(common cause: missing 'label-free' extra — install with "
-                f'`uv pip install -e ".[label-free]"`).'
-            )
-            del model_pool[name]
-        else:
-            logger.info(f"Label-free model '{name}' pool ready ({total} predictor(s))")
+    for name in configs:
+        logger.info(f"Label-free model '{name}' pool ready")
 
     return model_pool
 

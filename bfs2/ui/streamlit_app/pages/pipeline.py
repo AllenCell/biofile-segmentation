@@ -446,13 +446,13 @@ def render_steps_tab(params: dict):
     col1, col2, col3 = st.columns(3)
 
     with col1:
-        if st.button("Full Pipeline", width="stretch"):
+        if st.button("Full Pipeline", use_container_width=True):
             for param_name, _, _ in steps:
                 set_param(param_name, "true", save=True)
             st.rerun()
 
     with col2:
-        if st.button("Seg + Track Only", width="stretch"):
+        if st.button("Seg + Track Only", use_container_width=True):
             set_param("pipeline_run_preprocess", "true", save=True)
             set_param("pipeline_run_segment", "true", save=True)
             set_param("pipeline_run_features", "false", save=True)
@@ -462,7 +462,7 @@ def render_steps_tab(params: dict):
             st.rerun()
 
     with col3:
-        if st.button("Features Only", width="stretch"):
+        if st.button("Features Only", use_container_width=True):
             set_param("pipeline_run_preprocess", "true", save=True)
             set_param("pipeline_run_segment", "true", save=True)
             set_param("pipeline_run_features", "true", save=True)
@@ -622,14 +622,14 @@ def render_run_tab(params: dict, project_root: Path):
     col1, col2, col3, col4 = st.columns(4)
 
     with col1:
-        if st.button("Save Parameters", key="save_params_pipeline", width="stretch"):
+        if st.button("Save Parameters", key="save_params_pipeline", use_container_width=True):
             from ..params import save_params_csv_simple
 
             save_params_csv_simple()
             st.success("Parameters saved")
 
     with col2:
-        if st.button("Save & Run Pipeline", type="primary", width="stretch"):
+        if st.button("Save & Run Pipeline", type="primary", use_container_width=True):
             from ..params import save_params_csv_simple
 
             save_params_csv_simple()
@@ -639,13 +639,13 @@ def render_run_tab(params: dict, project_root: Path):
                 run_full_pipeline(params, project_root, continue_from, force_rerun)
 
     with col3:
-        if st.button("Reset Progress", width="stretch"):
+        if st.button("Reset Progress", use_container_width=True):
             reset_all_stages()
             st.success("Pipeline progress reset")
             st.rerun()
 
     with col4:
-        if st.button("Stop Pipeline", width="stretch", type="secondary"):
+        if st.button("Stop Pipeline", use_container_width=True, type="secondary"):
             set_state("pipeline_stop_requested", True)
             st.warning("Stop requested - will stop after current stage")
 
@@ -705,7 +705,7 @@ def render_progress_tab(params: dict, project_root: Path):
         st.caption("No log messages yet")
 
     # Refresh button
-    if st.button("Refresh Status", width="stretch"):
+    if st.button("Refresh Status", use_container_width=True):
         st.rerun()
 
 

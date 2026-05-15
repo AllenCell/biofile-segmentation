@@ -2437,20 +2437,17 @@ def run_segmentation(
                         # First, try to get base_name from nuclei input file
                         if nuclei_override_path:
                             raw_stem = nuclei_override_path.stem
-                            # Extract timepoint suffix if present
+                            # Extract channel and timepoint suffixes if present
+                            channel_match = re.search(r"(_C\d+)", raw_stem)
+                            channel_suffix = channel_match.group(1) if channel_match else ""
                             tp_match = re.search(r"(_T\d+)$", raw_stem)
                             timepoint_suffix = tp_match.group(1) if tp_match else ""
                             # Strip channel and timepoint to get base
                             base_name = re.sub(r"(_C\d+(_T\d+)?|_T\d+)$", "", raw_stem)
                         else:
                             base_name = P(raw_path).stem
+                            channel_suffix = ""
                             timepoint_suffix = ""
-
-                        # Use the ROI detection channel index (not nuclei's) so the
-                        # filename reflects the channel that was actually rendered
-                        # in the visualization. _roi_ch_idx is set above during
-                        # ROI source selection.
-                        channel_suffix = f"_C{_roi_ch_idx}"
 
                         # Check if raw_path (input folder) has scene suffix - if so, ensure base_name includes it
                         scene_match = re.search(r"_[Ss](\d+)$", scene_folder_name)
@@ -2482,14 +2479,12 @@ def run_segmentation(
                             viz_percentile_low = float(params.get("seg_flow_percentile_low", "1.0"))
                             viz_percentile_high = float(params.get("seg_flow_percentile_high", "90.0"))
 
-                        # Extract ROI subvolume from the SAME channel that was used
-                        # for ROI detection, so the visualization overlay reflects
-                        # what the detector actually saw.
-                        roi_subvol = _roi_primary_vol[z_min:z_max, y_min:y_max, x_min:x_max]
+                        # Extract ROI subvolume for better percentile statistics in visualization
+                        roi_subvol = nuclei_vol[z_min:z_max, y_min:y_max, x_min:x_max]
 
-                        logger.info(f"Generating ROI visualization (C{_roi_ch_idx})...")
+                        logger.info("Generating ROI visualization...")
                         visualize_roi(
-                            volume=_roi_primary_vol,
+                            volume=nuclei_vol,
                             roi=roi,
                             base_name=base_name,
                             output_dir=output_dir,

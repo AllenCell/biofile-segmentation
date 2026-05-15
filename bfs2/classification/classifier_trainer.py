@@ -471,37 +471,6 @@ elif HAS_SKLEARN and SKLEARN_VERSION >= (1, 8):
     }
 
 
-# Models whose sklearn constructor accepts class_weight="balanced"
-SUPPORTS_CLASS_WEIGHT: set[str] = {
-    "random_forest",
-    "extra_trees",
-    "svm",
-    "logistic_regression",
-    "lightgbm",
-    "ridge",
-    "ridge_gpu",
-}
-
-
-def inject_balanced_class_weight(
-    model_type: str,
-    model_params: dict[str, Any] | None,
-) -> tuple[dict[str, Any] | None, str | None]:
-    """Inject class_weight='balanced' for models that support it.
-
-    Returns (updated_params, info_message).
-    info_message is None if class_weight was injected, or a string
-    explaining why it was skipped.
-    """
-    if model_type in SUPPORTS_CLASS_WEIGHT:
-        params = dict(model_params) if model_params else {}
-        params["class_weight"] = "balanced"
-        return params, None
-    return model_params, (
-        f"{model_type} does not support class_weight. Training will proceed without balanced class weights."
-    )
-
-
 def check_sklearn_available() -> bool:
     """Check if sklearn is available for CPU classification."""
     return HAS_SKLEARN

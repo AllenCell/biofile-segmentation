@@ -107,34 +107,6 @@ def _discover_tiff_folders(project_root: Path) -> list[dict[str, Any]]:
         ):
             continue
 
-        # plugin_output holds one subfolder per plugin (colony masks,
-        # classification labels, etc.) — surface each as its own target
-        # so the conversion UI can pick them individually and the outputs
-        # flow through OME-Zarr conversion like any other pipeline stage.
-        if child.name == "plugin_output":
-            for plugin_child in sorted(child.iterdir()):
-                if not plugin_child.is_dir():
-                    continue
-                plugin_tif_count = sum(
-                    1 for f in plugin_child.rglob("*") if f.is_file() and f.suffix.lower() in (".tif", ".tiff")
-                )
-                if plugin_tif_count == 0:
-                    continue
-                folders.append(
-                    {
-                        # Prefix keeps the path unambiguous vs top-level folders.
-                        "name": f"plugin_output/{plugin_child.name}",
-                        "path": str(plugin_child),
-                        "file_count": plugin_tif_count,
-                        # Plugin outputs are overwhelmingly label/mask TIFFs
-                        # (colony CC, classification, cell interface), so
-                        # default them to the mask type for downstream
-                        # Zarr writers.
-                        "folder_type": "mask",
-                    }
-                )
-            continue
-
         # Count TIFF files (including in position subfolders)
         tif_count = sum(1 for f in child.rglob("*") if f.is_file() and f.suffix.lower() in (".tif", ".tiff"))
         if tif_count == 0:
@@ -1272,7 +1244,7 @@ def render_postprocessing_page():
         if st.button(
             "Copy to Network",
             key="btn_copy_network",
-            width="stretch",
+            use_container_width=True,
         ):
             save_params_csv_simple()
             _run_network_copy(
@@ -1288,7 +1260,7 @@ def render_postprocessing_page():
         if st.button(
             "Generate Manifest",
             key="btn_gen_manifest",
-            width="stretch",
+            use_container_width=True,
         ):
             save_params_csv_simple()
             _run_manifest_generation(
@@ -1306,7 +1278,7 @@ def render_postprocessing_page():
     btn_s1, btn_s2 = st.columns(2)
 
     with btn_s1:
-        if st.button("Save Parameters", key="save_params_postproc", width="stretch"):
+        if st.button("Save Parameters", key="save_params_postproc", use_container_width=True):
             save_params_csv_simple()
             st.success("Parameters saved to processing_parameters.csv")
 
@@ -1315,7 +1287,7 @@ def render_postprocessing_page():
             "Run All Postprocessing",
             key="btn_run_all_postproc",
             type="primary",
-            width="stretch",
+            use_container_width=True,
         ):
             save_params_csv_simple()
             # Step 1: OME-Zarr conversion — abort early if channel selection invalid
@@ -1891,28 +1863,6 @@ def _render_plugin_widget(widget: Any, plugin: Any, params: dict) -> Any:
             default=widget.default,
             help=widget.help,
         )
-    elif widget.widget_type == "multiselect":
-        options = widget.options or []
-        # Default may be a list (from code) or a comma-separated string
-        # (when the plugin pre-seeded it from CSV).  Normalise to a list.
-        raw_default = widget.default if widget.default is not None else []
-        if isinstance(raw_default, str):
-            default_list = [v.strip() for v in raw_default.split(",") if v.strip()]
-        elif isinstance(raw_default, (list, tuple)):
-            default_list = [str(v) for v in raw_default]
-        else:
-            default_list = []
-        # Keep only defaults that are still in the options list so the widget
-        # doesn't crash when options change between renders (e.g. predictions
-        # CSV was regenerated with different class names).
-        default_list = [v for v in default_list if v in options]
-        sm.multiselect(
-            widget.label,
-            csv_key,
-            options=options,
-            default=default_list,
-            help=widget.help,
-        )
     elif widget.widget_type in ("text_input", "file_path"):
         sm.text_input(
             widget.label,
@@ -2048,19 +1998,9 @@ def _render_plugins_tab() -> None:
             if plugin.description:
                 st.markdown(plugin.description)
 
-            # Show metric definitions dropdown when plugin exposes them.
-            metric_defs = getattr(plugin, "metric_definitions", None)
-            if metric_defs:
-                with st.expander("Metric Reference", expanded=False):
-                    for col_name, col_desc in metric_defs.items():
-                        st.markdown(f"**`{col_name}`** — {col_desc}")
-
             st.markdown("**Parameters:**")
             widget_params: dict[str, Any] = {}
-            # get_widgets_for_render() lets plugins populate widget options
-            # from project context (e.g. classifier predictions CSV).
-            # Defaults to get_widgets() for plugins that don't override it.
-            all_widgets = plugin.get_widgets_for_render(project_root)
+            all_widgets = plugin.get_widgets()
             normal_widgets = [w for w in all_widgets if not getattr(w, "advanced", False)]
             advanced_widgets = [w for w in all_widgets if getattr(w, "advanced", False)]
             for widget in normal_widgets:
@@ -2085,7 +2025,7 @@ def _render_plugins_tab() -> None:
     if st.button(
         run_label,
         type="primary",
-        width="stretch",
+        use_container_width=True,
         disabled=any_validation_error,
         key="run_plugin_btn",
     ):

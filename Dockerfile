@@ -62,7 +62,7 @@ COPY install/ install/
 # which would double disk usage and exhaust the GitHub Actions runner.
 # --relocatable makes venv use relative paths so it works after COPY to runtime stage.
 RUN uv venv .venv --python ${PYTHON_VERSION} --relocatable && \
-    uv pip install --no-cache --python /app/.venv/bin/python -e ".[headless,label-free]" && \
+    uv pip install --no-cache --python /app/.venv/bin/python -e ".[headless]" && \
     uv pip install --no-cache --python /app/.venv/bin/python fsspec[s3] s3fs boto3 && \
     /app/.venv/bin/python -m compileall -q bfs2/ && \
     /app/.venv/bin/python -c "import cellpose, bfs2; assert cellpose.version.startswith('4'), f'FATAL: main venv got cellpose {cellpose.version}, expected 4.x'; print(f'[OK] main venv: bfs2 {bfs2.__version__}, cellpose {cellpose.version}')"
