@@ -232,26 +232,22 @@ def render_segment_page():
     preprocessed_dir = project_root / "preprocessed"
     has_preprocessed = preprocessed_dir.exists() and any(preprocessed_dir.rglob("*.tif"))
 
-    _data_loaded = bool(raw_path or has_preprocessed)
-
-    if not _data_loaded:
-        st.info(
-            "No data loaded yet — you can still configure segmentation settings below. "
-            "Load data in the **Load Data** tab before running."
-        )
+    if not raw_path and not has_preprocessed:
+        st.warning("Please load data in the Load Data tab first")
+        st.info("Set the project root and enter the path to your microscopy file, then click 'Save & Mark Complete'")
 
         # Provide button to restore state from disk
         if st.button("Scan Project for Existing Data", key="scan_project_seg"):
             restore_completed_stages_from_disk(project_root)
             st.rerun()
+        return
 
     # If we have preprocessed data but no raw path, show info about using existing data
     if not raw_path and has_preprocessed:
         st.info("Detected existing preprocessed data. You can proceed with segmentation.")
         raw_path = str(preprocessed_dir)
 
-    if raw_path:
-        st.info(f"Input: {Path(raw_path).name}")
+    st.info(f"Input: {Path(raw_path).name}")
 
     # Debug mode and skip existing at top
     col_top1, col_top2 = st.columns(2)
@@ -2987,10 +2983,6 @@ def run_segmentation_action(params: dict):
 
     # --- Phase 2: Process all work items (parallel across scenes + GPUs) ---
     _disc_log.info(f"Work item discovery complete: {len(all_work_items)} item(s) from {len(paths_to_process)} path(s)")
-
-    if not all_work_items:
-        st.error("No segmentation inputs found. Ensure preprocessing has been run and input files exist.")
-        return
 
     # Cap workers to total GPU slots: each worker needs a model from the
     # pool, so more workers than slots just blocks on _borrow_model_from_pool.

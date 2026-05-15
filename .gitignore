@@ -35,10 +35,6 @@ MANIFEST
 pip-log.txt
 pip-delete-this-directory.txt
 
-# Temporary uv directories (created by installer, cleaned up after)
-.uv-python/
-.uv-cache/
-
 # Unit test / coverage reports
 htmlcov/
 .tox/

@@ -946,11 +946,6 @@ def run_tracking(
                     # Debug mask export
                     "save_merged_masks": getattr(request, "save_merged_masks", False),
                     "save_mitosis_masks": getattr(request, "save_mitosis_masks", False),
-                    # Phenotype-based track splitting
-                    "phenotype_split": getattr(request, "phenotype_split", False),
-                    "phenotype_split_predictions": getattr(request, "phenotype_split_predictions", None),
-                    "phenotype_split_transitions": getattr(request, "phenotype_split_transitions", ""),
-                    "phenotype_split_confidence": getattr(request, "phenotype_split_confidence", 0.5),
                 }
 
                 def _run_group(
@@ -1203,12 +1198,6 @@ def run_features(
                         progress_callback("features", current, total, msg)
 
                 # Build params dict for feature extraction
-                _cp_zernike_3d_mode = str(getattr(request, "cp_zernike_3d_mode", "projections")).strip().lower()
-                if _cp_zernike_3d_mode not in {"projections", "full3d"}:
-                    raise ValueError(
-                        f"Invalid cp_zernike_3d_mode: {_cp_zernike_3d_mode!r}. "
-                        f"Valid values are: projections, full3d."
-                    )
                 feat_params = {
                     # Compartments and mask patterns
                     "compartments": getattr(request, "compartments", ["nuclei"]),
@@ -1255,7 +1244,6 @@ def run_features(
                     "cp_sizeshape_advanced": getattr(request, "cp_sizeshape_advanced", True),
                     "cp_sizeshape_new_features": getattr(request, "cp_sizeshape_new_features", True),
                     "cp_zernike_degree": getattr(request, "cp_zernike_degree", 9),
-                    "cp_zernike_3d_mode": _cp_zernike_3d_mode,
                     # Radial distribution parameters
                     "cp_radial_scaled": getattr(request, "cp_radial_scaled", True),
                     "cp_radial_bin_count": getattr(request, "cp_radial_bin_count", 4),
