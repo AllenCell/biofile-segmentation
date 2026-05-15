@@ -4,9 +4,13 @@
 #
 # NOTE: This environment uses Python 3.13 and Cellpose 3.x
 # because Cellpose 3 and 4 have conflicting dependencies.
-# Last updated: 2026-03-23
+# Last updated: 2026-05-14 (torch 2.12.0 + CUDA 13.2 default; CP3 matches main env)
 
---index-url https://download.pytorch.org/whl/cu130
+# CP3 defaults to cu132 (matches main env). The bfs2_installer.py detects
+# the NVIDIA driver version at install time and substitutes the cu130 index
+# below if the driver is R570 (cu132 needs R580+). Both wheel sets ship
+# torch 2.12.0 / torchvision 0.27.0 — only the CUDA runtime differs.
+--index-url https://download.pytorch.org/whl/cu132
 --extra-index-url https://pypi.org/simple
 
 # Core scientific stack
@@ -17,9 +21,9 @@ tifffile>=2026.2
 tqdm>=4.67
 psutil>=7.2
 
-# PyTorch GPU (CUDA 13.x) from PyTorch index
-torch>=2.11
-torchvision>=0.26
+# PyTorch GPU (CUDA 13.2 default, cu130 fallback installed via bfs2_installer.py)
+torch==2.12.0
+torchvision==0.27.0
 
 # Cellpose 3 denoising + BioIO readers
 cellpose>=3.1,<4.0

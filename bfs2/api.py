@@ -144,6 +144,94 @@ def _write_processing_log(request: BaseRequest, stage: str) -> Path | None:
         return None
 
 
+def _auto_register_features(
+    request: Any,
+    result: Any,
+    manifest_path: Path | None,
+) -> Any | None:
+    """Best-effort auto-registration of a feature run into the global catalog.
+
+    No-op if duckdb is missing, auto-register is disabled in config, the run
+    failed, or no parquet output exists. Failures are logged but never raised.
+    """
+    log = _get_logger()
+    try:
+        if not getattr(result, "success", False):
+            return None
+
+        from .analytics.catalog import HAS_DUCKDB, FeatureCatalog
+
+        if not HAS_DUCKDB:
+            log.debug("Skipping auto-register: duckdb not installed")
+            return None
+
+        config = None
+        csv_path = _get_config_csv_path(request)
+        if csv_path:
+            try:
+                from .config.parameter_manager import ParameterManager
+
+                config = ParameterManager.load_csv(csv_path)
+            except Exception as e:
+                log.debug("Could not load config for auto-register: %s", e)
+
+        if config is not None:
+            analytics_cfg = getattr(config, "analytics", None)
+            if analytics_cfg is not None and not getattr(analytics_cfg, "analytics_auto_register", True):
+                log.debug("Skipping auto-register: disabled in config")
+                return None
+
+        features_path = getattr(result, "features_path", None)
+        if features_path is None:
+            features_path = Path(request.output_dir) / "features"
+        else:
+            features_path = Path(features_path)
+
+        if not features_path.exists():
+            log.debug("Skipping auto-register: features_path does not exist (%s)", features_path)
+            return None
+
+        # Accept either a directory of parquet files or a direct parquet file.
+        if features_path.is_file():
+            if features_path.suffix.lower() != ".parquet":
+                log.debug("Skipping auto-register: not a parquet file (%s)", features_path)
+                return None
+            register_path = features_path.parent
+        else:
+            if not any(features_path.glob("*.parquet")):
+                log.debug("Skipping auto-register: no parquet output at %s", features_path)
+                return None
+            register_path = features_path
+
+        metadata: dict[str, Any] = {
+            "analysis_id": getattr(request, "analysis_id", None),
+            "output_dir": str(request.output_dir),
+            "manifest_path": str(manifest_path) if manifest_path else None,
+            "channels": list(getattr(request, "channels", []) or []),
+            "auto_registered": True,
+        }
+        if manifest_path is not None:
+            try:
+                import json
+
+                with open(manifest_path) as f:
+                    mf = json.load(f)
+                metadata["config_hash"] = mf.get("config", {}).get("config_hash")
+                metadata["git_commit"] = mf.get("git", {}).get("commit")
+            except Exception:
+                pass
+
+        catalog = FeatureCatalog.from_global(config=config)
+        return catalog.register_run(
+            run_id=request.run_id,
+            features_path=register_path,
+            metadata=metadata,
+        )
+    except Exception as e:
+        log.warning("auto-register failed: %s", e)
+        return None
+
+
 def _complete_processing_log(log_path: Path | None, duration_seconds: float, result: Any = None) -> None:
     """Append runtime summary to a processing log."""
     try:
@@ -1451,6 +1539,9 @@ def run_features(
 
     # Write manifest
     result.manifest_path = _write_manifest(request, result)
+
+    # Auto-register the completed feature run with the global analytics catalog
+    _auto_register_features(request, result, result.manifest_path)
 
     return result
 

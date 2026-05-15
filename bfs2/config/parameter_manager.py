@@ -194,6 +194,7 @@ class ParameterManager:
             ("classification", self.config.classification),
             ("plugins", self.config.plugins),
             ("postprocess", self.config.postprocess),
+            ("analytics", self.config.analytics),
         ]:
             add_stage(stage_name, stage_obj, stage_descriptions.get(stage_name, {}))
 
@@ -286,6 +287,7 @@ class ParameterManager:
             ("classification", config.classification),
             ("plugins", config.plugins),
             ("postprocess", config.postprocess),
+            ("analytics", config.analytics),
         ]:
             if stage_name in params_by_stage:
                 set_fields(stage_obj, params_by_stage[stage_name])
@@ -332,6 +334,11 @@ class ParameterManager:
                 "gpu_metrics": "List of metrics to compute on GPU",
                 "norm": "Intensity normalization mode",
                 "workers": "Number of parallel workers",
+            },
+            "analytics": {
+                "analytics_catalog_dir": "Override location for the global feature catalog (default: ~/.bfs2/catalog)",
+                "analytics_auto_register": "Auto-register feature runs to the catalog after run_features() completes",
+                "analytics_default_union_mode": "DuckDB union mode for cross-run aggregation: all | by_name | intersect",
             },
         }
 
