@@ -983,6 +983,24 @@ def run_cp_measurements(
         image_gpu = image_norm
     _log_timing("transfer_to_gpu", t0)
 
+    # GPU memory debug helper
+    def _log_gpu_mem(label: str):  # pragma: no cover
+        try:
+            import cupy as _cp_mem
+
+            pool = _cp_mem.get_default_memory_pool()
+            used_gb = pool.used_bytes() / (1024**3)
+            total_gb = pool.total_bytes() / (1024**3)
+            free_blocks = pool.n_free_blocks()
+            sys.stderr.write(
+                f"[gpu-mem] {label}: used={used_gb:.2f}GB, pool={total_gb:.2f}GB, free_blocks={free_blocks}\n"
+            )
+        except Exception:
+            pass
+
+    if config.use_gpu:  # pragma: no cover
+        _log_gpu_mem("before_measurements")
+
     # Run core measurements (3D supported via our patched get_intensity)
     if config.enable_intensity and "intensity" in core_funcs:
         t_stage = time.perf_counter()
@@ -995,6 +1013,8 @@ def run_cp_measurements(
             logger.warning(f"Intensity measurement failed: {e}\n{traceback.format_exc()}")
         finally:
             _log_timing("intensity", t_stage)
+            if config.use_gpu:  # pragma: no cover
+                _log_gpu_mem("after_intensity")
 
     if config.enable_sizeshape and "sizeshape" in core_funcs:
         t_stage = time.perf_counter()
@@ -1045,6 +1065,8 @@ def run_cp_measurements(
             logger.warning(f"SizeShape measurement failed: {e}")
         finally:
             _log_timing("sizeshape", t_stage)
+            if config.use_gpu:  # pragma: no cover
+                _log_gpu_mem("after_sizeshape")
 
     if config.enable_texture:
         if "texture" not in core_funcs:
@@ -1121,6 +1143,8 @@ def run_cp_measurements(
 
     if config.enable_zernike and "zernike" in core_funcs:
         t_stage = time.perf_counter()
+        if config.use_gpu:  # pragma: no cover
+            _log_gpu_mem("before_zernike")
         try:
             zernike_results = core_funcs["zernike"](
                 mask_gpu,
@@ -1133,6 +1157,16 @@ def run_cp_measurements(
             logger.warning(f"Zernike measurement failed: {e}")
         finally:
             _log_timing("zernike", t_stage)
+            # Zernike (especially full3d) allocates many temp GPU arrays;
+            # free them immediately to prevent OOM in subsequent measurements
+            if config.use_gpu:  # pragma: no cover
+                try:
+                    import cupy as _cp_z
+
+                    _cp_z.get_default_memory_pool().free_all_blocks()
+                except Exception:
+                    pass
+                _log_gpu_mem("after_zernike_cleanup")
 
     if config.enable_ferret and "ferret" in core_funcs:
         t_stage = time.perf_counter()
@@ -1143,6 +1177,8 @@ def run_cp_measurements(
             logger.warning(f"Ferret measurement failed: {e}")
         finally:
             _log_timing("ferret", t_stage)
+            if config.use_gpu:  # pragma: no cover
+                _log_gpu_mem("after_ferret")
 
     # Run colocalization measurements (require second image)
     if second_image_gpu is not None:
@@ -1355,20 +1391,39 @@ def convert_cp_results_to_dataframe(
     _UM2_UNIT_FEATURES = {"SurfaceArea"}  # Uses voxel spacing → µm²
     _UNITLESS_FEATURES = {"Sphericity"}  # Dimensionless ratio (µm³/µm² derived)
 
+    def _is_cupy(arr) -> bool:
+        """Check if array is a CuPy array (not a dict or other object with .get)."""
+        return hasattr(arr, "__cuda_array_interface__")
+
+    def _to_numpy(arr):
+        """Convert to numpy, handling CuPy arrays safely."""
+        if _is_cupy(arr):
+            return arr.get()
+        return np.asarray(arr)
+
+    def _unit_tag(name: str) -> str:
+        if name in _VOXEL_UNIT_FEATURES:
+            return "_voxel"
+        if name in _UM2_UNIT_FEATURES:
+            return "_um2"
+        if name in _UNITLESS_FEATURES:
+            return "_unitless"
+        return ""
+
     for feature_name, values in results.items():
         if isinstance(values, (list, np.ndarray)) and len(values) == n_objects:
-            if feature_name in _VOXEL_UNIT_FEATURES:
-                unit_tag = "_voxel"
-            elif feature_name in _UM2_UNIT_FEATURES:
-                unit_tag = "_um2"
-            elif feature_name in _UNITLESS_FEATURES:
-                unit_tag = "_unitless"
-            else:
-                unit_tag = ""
-            data[f"cp_{feature_name}{unit_tag}{suffix}"] = np.asarray(values)
+            tag = _unit_tag(feature_name)
+            data[f"cp_{feature_name}{tag}{suffix}"] = _to_numpy(values)
+        elif _is_cupy(values) and len(values) == n_objects:
+            tag = _unit_tag(feature_name)
+            data[f"cp_{feature_name}{tag}{suffix}"] = values.get()
         elif isinstance(values, dict):
             for sub_key, sub_values in values.items():
                 if isinstance(sub_values, (list, np.ndarray)) and len(sub_values) == n_objects:
-                    data[f"cp_{feature_name}_{sub_key}{suffix}"] = np.asarray(sub_values)
+                    tag = _unit_tag(feature_name)
+                    data[f"cp_{feature_name}_{sub_key}{tag}{suffix}"] = _to_numpy(sub_values)
+                elif _is_cupy(sub_values) and len(sub_values) == n_objects:
+                    tag = _unit_tag(feature_name)
+                    data[f"cp_{feature_name}_{sub_key}{tag}{suffix}"] = sub_values.get()
 
     return pd.DataFrame(data)
