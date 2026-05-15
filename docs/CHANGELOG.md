@@ -5,6 +5,26 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.1](https://github.com/AllenCell/biofile-segmentation/compare/v2.1.0...v2.1.1) (2026-04-07)
+
+
+### Fixed
+
+* **io:** filter phantom ND2 scenes not acquired during imaging ([9a0e34a](https://github.com/AllenCell/biofile-segmentation/commit/9a0e34a89f5e1c18fe064ef71db2d4e2e4d1c2c9))
+* **io:** filter phantom ND2 scenes not acquired during imaging ([79341d9](https://github.com/AllenCell/biofile-segmentation/commit/79341d9ecea41003b009f0305e4c534eae847c11))
+* **io:** use continue instead of break for non-contiguous scene filtering ([9419f26](https://github.com/AllenCell/biofile-segmentation/commit/9419f2605cffcbb2ed581d6c124a4e5a8a3615fc))
+
+
+### Testing
+
+* **io:** add test for partial NaN scene chunk positions ([647e3ff](https://github.com/AllenCell/biofile-segmentation/commit/647e3ff9656ca0cf1d75742c68fb1aee95b37565))
+
+
+### CI/CD
+
+* **release:** include version in installer filenames ([0771578](https://github.com/AllenCell/biofile-segmentation/commit/0771578bfc4996e6f0b30c00c43da1b57df70c5a))
+* **release:** include version in installer filenames ([0c4d745](https://github.com/AllenCell/biofile-segmentation/commit/0c4d745a0b66c071ea5378915dc23c14eb9bc501))
+
 ## [2.1.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.0.0...v2.1.0) (2026-04-07)
 
 
