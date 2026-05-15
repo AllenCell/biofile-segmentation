@@ -1346,6 +1346,7 @@ def convert_cp_results_to_dataframe(
     channel: int | None = None,
     mask_type: str | None = None,
     scene_id: str | None = None,
+    spacing: tuple[float, float, float] | None = None,
 ):
     """
     Convert cp_measure results to a pandas DataFrame.
@@ -1364,6 +1365,10 @@ def convert_cp_results_to_dataframe(
         Mask type used (e.g., 'nuclei', 'cytoplasm') - added as metadata column
     scene_id : str, optional
         Scene identifier for merging with GPU features
+    spacing : tuple[float, float, float], optional
+        Physical voxel spacing as ``(z, y, x)`` in micrometers. When real
+        calibration is available, additional physical-unit columns are emitted
+        for geometric centroids and volume-like metrics.
 
     Returns
     -------
@@ -1484,5 +1489,36 @@ def convert_cp_results_to_dataframe(
                 elif _is_cupy(sub_values) and len(sub_values) == n_objects:
                     tag = _unit_tag(feature_name)
                     data[f"cp_{feature_name}_{sub_key}{tag}{suffix}"] = sub_values.get()
+
+    def _normalize_spacing_zyx(raw_spacing: tuple[float, float, float] | None) -> tuple[float, float, float]:
+        if not raw_spacing or len(raw_spacing) != 3:
+            return (1.0, 1.0, 1.0)
+        try:
+            z_um, y_um, x_um = (float(raw_spacing[0]), float(raw_spacing[1]), float(raw_spacing[2]))
+        except Exception:
+            return (1.0, 1.0, 1.0)
+        if z_um <= 0 or y_um <= 0 or x_um <= 0:
+            return (1.0, 1.0, 1.0)
+        return (z_um, y_um, x_um)
+
+    spacing_zyx = _normalize_spacing_zyx(spacing)
+    has_calibration = spacing_zyx != (1.0, 1.0, 1.0)
+    if has_calibration:
+        z_um, y_um, x_um = spacing_zyx
+        voxel_um3 = z_um * y_um * x_um
+
+        # Add physical-unit geometric centroids even if the backend only emitted voxel centroids.
+        for axis, scale in (("X", x_um), ("Y", y_um), ("Z", z_um)):
+            voxel_col = f"cp_Center_{axis}_voxel{suffix}"
+            um_col = f"cp_Center_{axis}_um{suffix}"
+            if voxel_col in data and um_col not in data:
+                data[um_col] = np.asarray(data[voxel_col], dtype=np.float64) * scale
+
+        # Add physical volumes derived from voxel counts.
+        for base_name in ("Volume", "BoundingBoxVolume"):
+            voxel_col = f"cp_{base_name}_voxel{suffix}"
+            um3_col = f"cp_{base_name}_um3{suffix}"
+            if voxel_col in data and um3_col not in data:
+                data[um3_col] = np.asarray(data[voxel_col], dtype=np.float64) * voxel_um3
 
     return pd.DataFrame(data)
