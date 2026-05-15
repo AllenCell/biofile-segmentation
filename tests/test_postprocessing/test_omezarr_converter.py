@@ -1138,6 +1138,117 @@ def test_convert_position_with_pyramid(tmp_path):
 
 
 @pytest.mark.unit
+def test_convert_position_uint32_mask_downcast(tmp_path):
+    """uint32 masks downcast to uint16 and labels round-trip exactly."""
+    import tifffile
+    import zarr
+
+    from bfs2.postprocessing.omezarr_converter import _convert_position_to_zarr
+
+    z, y, x = 4, 32, 32
+    rng = np.random.default_rng(0)
+    vol = rng.integers(0, 660, size=(z, y, x), dtype=np.uint32)
+    tifffile.imwrite(str(tmp_path / "mask.tif"), vol)
+
+    organized = {(0, 0): str(tmp_path / "mask.tif")}
+    out_path = tmp_path / "mask.zarr"
+
+    _convert_position_to_zarr(
+        organized=organized,
+        out_path=out_path,
+        chunk_mode="fixed",
+        xy_chunk=32,
+        z_chunk=4,
+        clevel=0,  # uncompressed: avoid CI-only blosc/uint32 decompression quirks
+        compression_backend="blosc",
+        threads=1,
+        is_mask=True,
+    )
+
+    root = zarr.open_group(str(out_path), mode="r")
+    assert root["0"].dtype == np.uint16
+    stored = np.asarray(root["0"][0, 0])  # (z, y, x) after stripping (t, c)
+    assert stored.shape == vol.shape
+    np.testing.assert_array_equal(stored, vol.astype(np.uint16))
+
+
+@pytest.mark.unit
+def test_convert_position_uint32_preserved_when_labels_exceed_uint16(tmp_path):
+    """Genuinely large label counts (>65535) keep uint32 and round-trip exactly."""
+    import tifffile
+    import zarr
+
+    from bfs2.postprocessing.omezarr_converter import _convert_position_to_zarr
+
+    z, y, x = 2, 8, 8
+    vol = np.zeros((z, y, x), dtype=np.uint32)
+    vol[0, 0, 0] = 70_000  # exceeds uint16 max
+    vol[1, 4, 4] = 65_535  # boundary value
+    tifffile.imwrite(str(tmp_path / "mask.tif"), vol)
+
+    _convert_position_to_zarr(
+        organized={(0, 0): str(tmp_path / "mask.tif")},
+        out_path=tmp_path / "mask.zarr",
+        chunk_mode="fixed",
+        xy_chunk=8,
+        z_chunk=2,
+        clevel=0,  # uncompressed: avoid blosc/uint32 decompression issue on CI
+        compression_backend="blosc",
+        threads=1,
+        is_mask=True,
+    )
+
+    root = zarr.open_group(str(tmp_path / "mask.zarr"), mode="r")
+    assert root["0"].dtype == np.uint32
+    stored = np.asarray(root["0"][0, 0])
+    np.testing.assert_array_equal(stored, vol)
+
+
+@pytest.mark.unit
+def test_convert_position_mask_dtype_uses_global_max_not_first_file(tmp_path):
+    """Per-position dtype must reflect ALL files, not just the first one.
+
+    Regression for the case where file 0 fits in uint16 but a later
+    timepoint contains a label > 65535. Naively trusting the first file's
+    range would silently truncate the larger labels on write.
+    """
+    import tifffile
+    import zarr
+
+    from bfs2.postprocessing.omezarr_converter import _convert_position_to_zarr
+
+    # First timepoint: small labels (would naively allow uint16 downcast).
+    vol_t0 = np.zeros((2, 8, 8), dtype=np.uint32)
+    vol_t0[0, 0, 0] = 100
+    # Second timepoint: label exceeds uint16 — must keep uint32 globally.
+    vol_t1 = np.zeros((2, 8, 8), dtype=np.uint32)
+    vol_t1[0, 0, 0] = 70_000
+
+    p_t0 = tmp_path / "t0.tif"
+    p_t1 = tmp_path / "t1.tif"
+    tifffile.imwrite(str(p_t0), vol_t0)
+    tifffile.imwrite(str(p_t1), vol_t1)
+
+    _convert_position_to_zarr(
+        organized={(0, 0): str(p_t0), (0, 1): str(p_t1)},
+        out_path=tmp_path / "out.zarr",
+        chunk_mode="fixed",
+        xy_chunk=8,
+        z_chunk=2,
+        clevel=0,
+        compression_backend="blosc",
+        threads=1,
+        is_mask=True,
+    )
+
+    root = zarr.open_group(str(tmp_path / "out.zarr"), mode="r")
+    assert root["0"].dtype == np.uint32, "Global max exceeds uint16 — must not downcast"
+    arr = np.asarray(root["0"])  # (t, c, z, y, x)
+    assert int(arr[0, 0, 0, 0, 0]) == 100
+    assert int(arr[1, 0, 0, 0, 0]) == 70_000
+
+
+@pytest.mark.unit
 def test_generate_pyramid_levels_empty_when_single_level():
     """_generate_pyramid_levels returns empty list when only level 0 exists."""
     import zarr

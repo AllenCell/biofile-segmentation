@@ -23,11 +23,7 @@ class TestLoadPreprocessCrop:
         """Test that None is returned when file doesn't exist."""
         from bfs2.segmentation.orchestrator import load_preprocess_crop
 
-        result = load_preprocess_crop(
-            output_dir=tmp_path,
-            base_name="nonexistent",
-            suffix="_nuclei_masks"
-        )
+        result = load_preprocess_crop(output_dir=tmp_path, base_name="nonexistent", suffix="_nuclei_masks")
 
         assert result is None
 
@@ -46,16 +42,9 @@ class TestLoadPreprocessCrop:
         test_mask[2:8, 10:40, 10:40] = 1
 
         # Save with expected naming convention
-        tifffile.imwrite(
-            str(preprocess_dir / "test_file_nuclei_masks_preprocessed.tif"),
-            test_mask
-        )
+        tifffile.imwrite(str(preprocess_dir / "test_file_nuclei_masks_preprocessed.tif"), test_mask)
 
-        result = load_preprocess_crop(
-            output_dir=tmp_path,
-            base_name="test_file",
-            suffix="_nuclei_masks"
-        )
+        result = load_preprocess_crop(output_dir=tmp_path, base_name="test_file", suffix="_nuclei_masks")
 
         assert result is not None
         assert result.shape == test_mask.shape
@@ -65,11 +54,7 @@ class TestLoadPreprocessCrop:
         """Test that None is returned when PreprocessCrops dir doesn't exist."""
         from bfs2.segmentation.orchestrator import load_preprocess_crop
 
-        result = load_preprocess_crop(
-            output_dir=tmp_path,
-            base_name="test_file",
-            suffix="_masks"
-        )
+        result = load_preprocess_crop(output_dir=tmp_path, base_name="test_file", suffix="_masks")
 
         assert result is None
 
@@ -83,16 +68,9 @@ class TestLoadPreprocessCrop:
         preprocess_dir.mkdir()
 
         test_mask = np.ones((5, 20, 20), dtype=np.uint16)
-        tifffile.imwrite(
-            str(preprocess_dir / "test_preprocessed.tif"),
-            test_mask
-        )
+        tifffile.imwrite(str(preprocess_dir / "test_preprocessed.tif"), test_mask)
 
-        result = load_preprocess_crop(
-            output_dir=tmp_path,
-            base_name="test",
-            suffix=""
-        )
+        result = load_preprocess_crop(output_dir=tmp_path, base_name="test", suffix="")
 
         assert result is not None
         assert result.shape == (5, 20, 20)
@@ -174,12 +152,7 @@ class TestSavePreprocessCrop:
 
         test_volume = np.ones((5, 20, 20), dtype=np.uint16)
 
-        save_preprocess_crop(
-            volume=test_volume,
-            output_dir=tmp_path,
-            base_name="test",
-            suffix="_masks"
-        )
+        save_preprocess_crop(volume=test_volume, output_dir=tmp_path, base_name="test", suffix="_masks")
 
         preprocess_dir = tmp_path / "PreprocessCrops"
         assert preprocess_dir.exists()
@@ -190,15 +163,132 @@ class TestSavePreprocessCrop:
 
         test_volume = np.ones((5, 20, 20), dtype=np.uint16)
 
-        save_preprocess_crop(
-            volume=test_volume,
-            output_dir=tmp_path,
-            base_name="test_file",
-            suffix="_nuclei_masks"
-        )
+        save_preprocess_crop(volume=test_volume, output_dir=tmp_path, base_name="test_file", suffix="_nuclei_masks")
 
         expected_path = tmp_path / "PreprocessCrops" / "test_file_nuclei_masks_preprocessed.tif"
         assert expected_path.exists()
+
+
+@pytest.mark.unit
+class TestSaveSegmentationResultsDtype:
+    """Save path downcasts oversized integer masks so downstream zarr/TIFF
+    readers don't get surprised by uint32 files with 16-bit-range labels."""
+
+    def test_uint32_mask_downcast_to_uint16_when_labels_fit(self, tmp_path):
+        """Cellpose-returned uint32 masks with small labels save as uint16."""
+        import tifffile
+
+        from bfs2.segmentation.orchestrator import save_segmentation_results
+
+        masks = np.zeros((4, 16, 16), dtype=np.uint32)
+        masks[1, 4:8, 4:8] = 1
+        masks[2, 8:12, 8:12] = 660  # well within uint16
+
+        save_segmentation_results(
+            nuclei_masks=masks,
+            cyto_masks=None,
+            output_dir=str(tmp_path),
+            nuclei_filename="test_stem",
+        )
+
+        out = tmp_path / "test_stem_cp_masks.tif"
+        assert out.exists()
+        saved = tifffile.imread(str(out))
+        assert saved.dtype == np.uint16
+        assert saved.max() == 660
+
+    def test_int32_mask_downcast_to_uint16(self, tmp_path):
+        """int32 masks also downcast when labels fit."""
+        import tifffile
+
+        from bfs2.segmentation.orchestrator import save_segmentation_results
+
+        masks = np.zeros((4, 16, 16), dtype=np.int32)
+        masks[1, 4:8, 4:8] = 240
+
+        save_segmentation_results(
+            nuclei_masks=masks,
+            cyto_masks=None,
+            output_dir=str(tmp_path),
+            nuclei_filename="test_stem",
+        )
+
+        saved = tifffile.imread(str(tmp_path / "test_stem_cp_masks.tif"))
+        assert saved.dtype == np.uint16
+
+    def test_uint32_preserved_when_labels_exceed_uint16(self, tmp_path):
+        """Genuinely large label counts (>65535) keep uint32."""
+        import tifffile
+
+        from bfs2.segmentation.orchestrator import save_segmentation_results
+
+        masks = np.zeros((2, 8, 8), dtype=np.uint32)
+        masks[0, 0, 0] = 70000  # exceeds uint16 max
+
+        save_segmentation_results(
+            nuclei_masks=masks,
+            cyto_masks=None,
+            output_dir=str(tmp_path),
+            nuclei_filename="test_stem",
+        )
+
+        saved = tifffile.imread(str(tmp_path / "test_stem_cp_masks.tif"))
+        assert saved.dtype == np.uint32
+        assert saved.max() == 70000
+
+    def test_int32_with_large_labels_promoted_to_uint32(self, tmp_path):
+        """Signed int32 mask with labels > uint16 max gets stored as uint32.
+
+        Covers the int32 -> uint32 branch in _narrow_label_dtype: positive
+        labels too big for uint16 must promote to uint32, not silently
+        truncate to uint16 and not stay int32.
+        """
+        import tifffile
+
+        from bfs2.segmentation.orchestrator import save_segmentation_results
+
+        masks = np.zeros((2, 8, 8), dtype=np.int32)
+        masks[0, 0, 0] = 80_000  # exceeds uint16 max
+        masks[1, 4, 4] = 1  # also a small label
+
+        save_segmentation_results(
+            nuclei_masks=masks,
+            cyto_masks=None,
+            output_dir=str(tmp_path),
+            nuclei_filename="test_stem",
+        )
+
+        saved = tifffile.imread(str(tmp_path / "test_stem_cp_masks.tif"))
+        assert saved.dtype == np.uint32
+        assert int(saved.max()) == 80_000
+        assert int(saved.min()) == 0
+
+    def test_signed_mask_with_negative_values_not_silently_wrapped(self, tmp_path):
+        """Signed masks containing negative values are preserved as-is.
+
+        The dtype helper must never wrap a negative into a huge unsigned. We
+        don't expect cellpose to emit negatives, but the helper should be safe.
+        """
+        import tifffile
+
+        from bfs2.segmentation.orchestrator import save_segmentation_results
+
+        masks = np.zeros((2, 8, 8), dtype=np.int32)
+        masks[0, 0, 0] = -1
+        masks[1, 4, 4] = 5
+
+        save_segmentation_results(
+            nuclei_masks=masks,
+            cyto_masks=None,
+            output_dir=str(tmp_path),
+            nuclei_filename="test_stem",
+        )
+
+        saved = tifffile.imread(str(tmp_path / "test_stem_cp_masks.tif"))
+        # Should remain int32 (not silently wrapped to uint16/uint32)
+        assert saved.dtype == np.int32
+        assert int(saved.min()) == -1
+        assert int(saved.max()) == 5
 
 
 if __name__ == "__main__":
