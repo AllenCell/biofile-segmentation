@@ -181,15 +181,13 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#5-minute-quickstart">5-Minute Quickstart</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="#1-activate-environment">1. Activate Environment</a>
+    <li class="toctree-l3"><a class="reference internal" href="#1-launch-the-gui">1. Launch the GUI</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="#2-launch-gui">2. Launch GUI</a>
+    <li class="toctree-l3"><a class="reference internal" href="#2-configure-parameters">2. Configure Parameters</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="#3-configure-parameters">3. Configure Parameters</a>
+    <li class="toctree-l3"><a class="reference internal" href="#3-run-pipeline-headless">3. Run Pipeline (Headless)</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="#4-run-pipeline">4. Run Pipeline</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="#5-view-results">5. View Results</a>
+    <li class="toctree-l3"><a class="reference internal" href="#4-view-results">4. View Results</a>
     </li>
         </ul>
     </li>
@@ -201,13 +199,11 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#common-workflows">Common Workflows</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="#workflow-1-simple-2d-segmentation">Workflow 1: Simple 2D Segmentation</a>
+    <li class="toctree-l3"><a class="reference internal" href="#workflow-1-gui-to-headless-recommended">Workflow 1: GUI-to-Headless (Recommended)</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="#workflow-2-3d-volume-segmentation-no-time">Workflow 2: 3D Volume Segmentation (No Time)</a>
+    <li class="toctree-l3"><a class="reference internal" href="#workflow-2-single-file-processing">Workflow 2: Single File Processing</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="#workflow-3-time-lapse-with-tracking">Workflow 3: Time-Lapse with Tracking</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="#workflow-4-multi-channel-feature-extraction">Workflow 4: Multi-Channel Feature Extraction</a>
+    <li class="toctree-l3"><a class="reference internal" href="#workflow-3-multi-channel-feature-extraction">Workflow 3: Multi-Channel Feature Extraction</a>
     </li>
         </ul>
     </li>
@@ -215,27 +211,15 @@
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="#bfs-cli-commands">BFS CLI Commands</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="#legacy-module-commands">Legacy Module Commands</a>
-    </li>
     <li class="toctree-l3"><a class="reference internal" href="#remote-file-support-s3https">Remote File Support (S3/HTTPS)</a>
     </li>
         </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#gpu-acceleration">GPU Acceleration</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="#enable-gpu-for-segmentation">Enable GPU for Segmentation</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="#verify-gpu-usage">Verify GPU Usage</a>
+    <li class="toctree-l3"><a class="reference internal" href="#verify-gpu-setup">Verify GPU Setup</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#gpu-vs-cpu-performance">GPU vs CPU Performance</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="#batch-processing">Batch Processing</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="#process-multiple-files">Process Multiple Files</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="#parallel-batch-processing">Parallel Batch Processing</a>
     </li>
         </ul>
     </li>
@@ -243,25 +227,13 @@
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="#1-start-small">1. Start Small</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="#2-monitor-progress">2. Monitor Progress</a>
+    <li class="toctree-l3"><a class="reference internal" href="#2-check-outputs-incrementally">2. Check Outputs Incrementally</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="#3-check-outputs-incrementally">3. Check Outputs Incrementally</a>
+    <li class="toctree-l3"><a class="reference internal" href="#3-save-quality-control-outputs">3. Save Quality Control Outputs</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="#4-save-quality-control-outputs">4. Save Quality Control Outputs</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="#5-optimize-parameters-iteratively">5. Optimize Parameters Iteratively</a>
+    <li class="toctree-l3"><a class="reference internal" href="#4-optimize-parameters-iteratively">4. Optimize Parameters Iteratively</a>
     </li>
         </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="#example-datasets">Example Datasets</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="#download-test-data">Download Test Data</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="#provided-examples">Provided Examples</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="#next-steps">Next Steps</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#common-issues">Common Issues</a>
         <ul>
@@ -272,6 +244,8 @@
     <li class="toctree-l3"><a class="reference internal" href="#out-of-memory">"Out of memory"</a>
     </li>
         </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#next-steps">Next Steps</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#support">Support</a>
     </li>
@@ -534,35 +508,95 @@
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#81-overview">8.1 Overview</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#82-core-parameters">8.2 Core Parameters</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#82-input-selection">8.2 Input Selection</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#83-gap-closing">8.3 Gap Closing</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#83-core-parameters">8.3 Core Parameters</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#84-division-detection">8.4 Division Detection</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#84-cost-function">8.4 Cost Function</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#85-post-filtering">8.5 Post-Filtering</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#85-global-optimization">8.5 Global Optimization</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#86-plausibility-gates">8.6 Plausibility Gates</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#87-gap-closing">8.7 Gap Closing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#88-mitosis-detection">8.8 Mitosis Detection</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#89-post-filtering">8.9 Post-Filtering</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#810-performance">8.10 Performance</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#811-output">8.11 Output</a>
     </li>
         </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#9-feature-extraction-parameters">9. Feature Extraction Parameters</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#91-pixel-size-critical">9.1 Pixel Size (CRITICAL!)</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#91-overview">9.1 Overview</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#92-feature-categories">9.2 Feature Categories</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#92-gpu-metrics">9.2 GPU Metrics</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#93-normalization">9.3 Normalization</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#94-channel-selection">9.4 Channel Selection</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#95-performance">9.5 Performance</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#96-output">9.6 Output</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#97-cellprofiler-measurements">9.7 CellProfiler Measurements</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#10-parameter-tuning-guide">10. Parameter Tuning Guide</a>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#10-classification-parameters">10. Classification Parameters</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#101-by-sample-type">10.1 By Sample Type</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#101-overview">10.1 Overview</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#102-by-imaging-quality">10.2 By Imaging Quality</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#102-core-parameters">10.2 Core Parameters</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#103-by-performance-needs">10.3 By Performance Needs</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#103-feature-selection">10.3 Feature Selection</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#104-templates-annotations">10.4 Templates &amp; Annotations</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#11-common-issues-solutions">11. Common Issues &amp; Solutions</a>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#11-postprocessing-parameters">11. Postprocessing Parameters</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#111-overview">11.1 Overview</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#112-ome-zarr-export">11.2 OME-Zarr Export</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#113-conversion-settings">11.3 Conversion Settings</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#114-folder-selection">11.4 Folder Selection</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#115-network-copy">11.5 Network Copy</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#116-manifest-generation">11.6 Manifest Generation</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#12-visualization-parameters">12. Visualization Parameters</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#121-overview">12.1 Overview</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#122-core-parameters">12.2 Core Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#123-track-visualization">12.3 Track Visualization</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#13-parameter-tuning-guide">13. Parameter Tuning Guide</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#131-by-sample-type">13.1 By Sample Type</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#132-by-imaging-quality">13.2 By Imaging Quality</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#133-by-performance-needs">13.3 By Performance Needs</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#14-common-issues-solutions">14. Common Issues &amp; Solutions</a>
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#over-segmentation-too-many-cells">Over-segmentation (too many cells)</a>
     </li>
@@ -580,15 +614,15 @@
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#12-appendices">12. Appendices</a>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#15-appendices">15. Appendices</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#12a-parameter-quick-reference">12.A Parameter Quick Reference</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#15a-parameter-quick-reference">15.A Parameter Quick Reference</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#12b-file-format-specifications">12.B File Format Specifications</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#15b-file-format-specifications">15.B File Format Specifications</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#12c-computational-requirements">12.C Computational Requirements</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#15c-computational-requirements">15.C Computational Requirements</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#12d-glossary">12.D Glossary</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#15d-glossary">15.D Glossary</a>
     </li>
         </ul>
     </li>
@@ -664,11 +698,27 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#quick-start">Quick Start</a>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../cli/#arguments">Arguments</a>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#commands">Commands</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../cli/#required">Required</a>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-batch-batch-processing-from-csv">bfs batch - Batch Processing from CSV</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../cli/#optional">Optional</a>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-segment-segmentation">bfs segment - Segmentation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-track-tracking">bfs track - Tracking</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-features-feature-extraction">bfs features - Feature Extraction</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-classify-classification">bfs classify - Classification</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-postprocess-ome-zarr-conversion-manifest">bfs postprocess - OME-Zarr Conversion &amp; Manifest</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-pipeline-pipeline-execution">bfs pipeline - Pipeline Execution</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-query-query-feature-data">bfs query - Query Feature Data</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-service-rest-api-server">bfs service - REST API Server</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-info-bfs-version">bfs info / bfs version</a>
     </li>
         </ul>
     </li>
@@ -680,31 +730,19 @@
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../cli/#features">Features</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../cli/#batch-preprocessing">Batch Preprocessing</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../cli/#stage-selection">Stage Selection</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../cli/#3d-crop-support">3D Crop Support</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../cli/#progress-tracking">Progress Tracking</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../cli/#logging">Logging</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../cli/#error-handling">Error Handling</a>
-    </li>
-        </ul>
-    </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#integration-with-gui">Integration with GUI</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#workflow-examples">Workflow Examples</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../cli/#example-1-full-pipeline-with-preprocessing">Example 1: Full Pipeline with Preprocessing</a>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#example-1-full-pipeline">Example 1: Full Pipeline</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../cli/#example-2-segmentation-and-tracking-only">Example 2: Segmentation and Tracking Only</a>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#example-2-segmentation-tracking-only">Example 2: Segmentation + Tracking Only</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../cli/#example-3-batch-preprocessing-only">Example 3: Batch Preprocessing Only</a>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#example-3-postprocessing-only">Example 3: Postprocessing Only</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#example-4-classification-after-features">Example 4: Classification After Features</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#example-5-standalone-commands">Example 5: Standalone Commands</a>
     </li>
         </ul>
     </li>
@@ -712,7 +750,7 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#troubleshooting">Troubleshooting</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../cli/#cli-not-working">CLI Not Working</a>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#cli-not-found">CLI Not Found</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../cli/#parameters-not-loading">Parameters Not Loading</a>
     </li>
@@ -720,17 +758,85 @@
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../cli/#advanced-usage">Advanced Usage</a>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#support">Support</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../PLUGINS/">Plugin System</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../PLUGINS/#quick-start">Quick Start</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../PLUGINS/#writing-a-plugin">Writing a Plugin</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../cli/#using-urls-ome-zarr-and-nd2">Using URLs (OME-ZARR and ND2)</a>
+    <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#minimal-example">Minimal Example</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../cli/#custom-output-directories">Custom Output Directories</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../cli/#parallel-processing">Parallel Processing</a>
+    <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#naming-convention">Naming Convention</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../cli/#support">Support</a>
+    <li class="toctree-l2"><a class="reference internal" href="../PLUGINS/#plugin-template-api">Plugin Template API</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#bfs2plugin-base-class">BFS2Plugin (Base Class)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#pluginwidget-parameter-definition">PluginWidget (Parameter Definition)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#pluginresult-return-value">PluginResult (Return Value)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#run-method-signature">run() Method Signature</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#validate_inputs-optional">validate_inputs() (Optional)</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../PLUGINS/#parameter-csv-persistence">Parameter CSV Persistence</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#csv-format">CSV Format</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#reading-plugin-params-in-cliheadless-mode">Reading Plugin Params in CLI/Headless Mode</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../PLUGINS/#included-example-plugins">Included Example Plugins</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#1-intensity-statistics-plugin_intensity_statspy">1. Intensity Statistics (plugin_intensity_stats.py)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#2-threshold-filter-plugin_threshold_filterpy">2. Threshold Filter (plugin_threshold_filter.py)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#3-mask-overlay-export-plugin_mask_overlay_exportpy">3. Mask Overlay Export (plugin_mask_overlay_export.py)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#4-cell-sorting-kinetics-plugin_cell_sorting_kineticspy">4. Cell Sorting Kinetics (plugin_cell_sorting_kinetics.py)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#5-spheroid-fluidization-metrics-plugin_spheroid_fluidizationpy">5. Spheroid Fluidization Metrics (plugin_spheroid_fluidization.py)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#6-spheroid-thickness-metrics-plugin_spheroid_thicknesspy">6. Spheroid Thickness Metrics (plugin_spheroid_thickness.py)</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../PLUGINS/#plugin-discovery-and-validation">Plugin Discovery and Validation</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#how-discovery-works">How Discovery Works</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#validation-checks">Validation Checks</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#debugging-plugin-issues">Debugging Plugin Issues</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../PLUGINS/#best-practices">Best Practices</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#output-directory-convention">Output Directory Convention</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#error-handling">Error Handling</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#using-pipeline-outputs">Using Pipeline Outputs</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#dependencies">Dependencies</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#helper-modules">Helper Modules</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../PLUGINS/#architecture-overview">Architecture Overview</a>
     </li>
     </ul>
                   </li>
@@ -1109,11 +1215,11 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../environment-setup/#environment-file-reference">Environment File Reference</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#environment-cp3yml">environment-cp3.yml</a>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#installenvironmentsenvironment-cp3yml">install/environments/environment-cp3.yml</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#environment-bfs2yml">environment-bfs2.yml</a>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#installenvironmentsenvironment-bfs2yml">install/environments/environment-bfs2.yml</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#environment-bfs2-gpuyml">environment-bfs2-gpu.yml</a>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#installenvironmentsenvironment-bfs2-gpuyml">install/environments/environment-bfs2-gpu.yml</a>
     </li>
         </ul>
     </li>
@@ -1215,6 +1321,303 @@
     </li>
     </ul>
                   </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../DEPLOY/">Deployment</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../DEPLOY/#prerequisites">Prerequisites</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../DEPLOY/#quick-install-interactive">Quick Install (Interactive)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../DEPLOY/#windows-powershell">Windows (PowerShell)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../DEPLOY/#windows-cmd">Windows (CMD)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../DEPLOY/#linux-wsl">Linux / WSL</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../DEPLOY/#interactive-dialogs">Interactive Dialogs</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../DEPLOY/#python-version-selection">Python Version Selection</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../DEPLOY/#gpu-configuration">GPU Configuration</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../DEPLOY/#python-version-options">Python Version Options</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../DEPLOY/#free-threading-python-314t">Free-Threading Python (3.14t)</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../DEPLOY/#non-interactive-installation">Non-Interactive Installation</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../DEPLOY/#windows-powershell_1">Windows (PowerShell)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../DEPLOY/#windows-cmd_1">Windows (CMD)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../DEPLOY/#linux-wsl_1">Linux / WSL</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../DEPLOY/#installation-options-reference">Installation Options Reference</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../DEPLOY/#post-installation">Post-Installation</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../DEPLOY/#activate-environment">Activate Environment</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../DEPLOY/#verify-installation">Verify Installation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../DEPLOY/#run-bfs2">Run BFS2</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../DEPLOY/#troubleshooting">Troubleshooting</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../DEPLOY/#uv-not-found-after-installation">uv not found after installation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../DEPLOY/#python-version-not-available">Python version not available</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../DEPLOY/#cudagpu-not-detected">CUDA/GPU not detected</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../DEPLOY/#import-errors">Import errors</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../DEPLOY/#permission-errors-on-windows">Permission errors on Windows</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../DEPLOY/#free-threading-compatibility-issues">Free-threading compatibility issues</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../DEPLOY/#manual-installation-without-scripts">Manual Installation (without scripts)</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../DEPLOY/#networkoffline-installation">Network/Offline Installation</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../DEPLOY/#cicd-integration">CI/CD Integration</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../TESTING/">Testing Reference</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../TESTING/#quick-start-30-seconds">Quick Start (30 seconds)</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../TESTING/#test-infrastructure-overview">Test Infrastructure Overview</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../TESTING/#test-categories">Test Categories</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../TESTING/#test-structure">Test Structure</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../TESTING/#running-tests">Running Tests</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../TESTING/#basic-commands">Basic Commands</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../TESTING/#filter-by-test-type-markers">Filter by Test Type (Markers)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../TESTING/#coverage-options">Coverage Options</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../TESTING/#advanced-options">Advanced Options</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../TESTING/#understanding-coverage-reports">Understanding Coverage Reports</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../TESTING/#terminal-output">Terminal Output</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../TESTING/#html-report">HTML Report</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../TESTING/#coverage-thresholds">Coverage Thresholds</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../TESTING/#gui-testing-hybrid-approach">GUI Testing (Hybrid Approach)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../TESTING/#1-streamlit-apptest-widget-logic">1. Streamlit AppTest (Widget Logic)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../TESTING/#2-selenium-full-browser-automation">2. Selenium (Full Browser Automation)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../TESTING/#when-to-use-each">When to Use Each</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../TESTING/#performance-benchmarks">Performance Benchmarks</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../TESTING/#by-category">By Category</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../TESTING/#parallel-speedup">Parallel Speedup</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../TESTING/#cicd-performance">CI/CD Performance</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../TESTING/#cicd-integration">CI/CD Integration</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../TESTING/#github-actions-workflow">GitHub Actions Workflow</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../TESTING/#jobs-breakdown">Jobs Breakdown</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../TESTING/#triggering-workflows">Triggering Workflows</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../TESTING/#viewing-results">Viewing Results</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../TESTING/#status-badges">Status Badges</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../TESTING/#writing-tests">Writing Tests</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../TESTING/#test-structure-aaa-pattern">Test Structure (AAA Pattern)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../TESTING/#using-fixtures">Using Fixtures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../TESTING/#parametrized-tests">Parametrized Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../TESTING/#mocking-external-dependencies">Mocking External Dependencies</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../TESTING/#gpu-tests">GPU Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../TESTING/#best-practices">Best Practices</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../TESTING/#troubleshooting">Troubleshooting</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../TESTING/#common-issues">Common Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../TESTING/#platform-specific-issues">Platform-Specific Issues</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../TESTING/#complete-command-reference">Complete Command Reference</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../TESTING/#installation">Installation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../TESTING/#running-tests_1">Running Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../TESTING/#coverage">Coverage</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../TESTING/#pre-commit">Pre-commit</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../TESTING/#cicd">CI/CD</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../TESTING/#additional-resources">Additional Resources</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../TESTING/#documentation">Documentation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../TESTING/#tools-documentation">Tools Documentation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../TESTING/#contributing">Contributing</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../TESTING/#summary">Summary</a>
+    </li>
+    </ul>
+                  </li>
+              </ul>
+              <p class="caption"><span class="caption-text">Reference</span></p>
+              <ul>
+                  <li class="toctree-l1"><a class="reference internal" href="../CHANGELOG/">Changelog</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../CHANGELOG/#unreleased">[Unreleased]</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#breaking-changes">Breaking Changes</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#added">Added</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#fixed">Fixed</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#changed">Changed</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#performance">Performance</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#documentation">Documentation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#testing">Testing</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../CHANGELOG/#200-2025-12-02">[2.0.0] - 2025-12-02</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#added_1">Added</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#changed_1">Changed</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#fixed_1">Fixed</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../CHANGELOG/#200-alpha-2025-01-xx">[2.0.0-alpha] - 2025-01-XX</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#initial-alpha-release">Initial Alpha Release</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../CHANGELOG/#100-legacy">[1.0.0] - Legacy</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#previous-features">Previous Features</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../CHANGELOG/#version-history-summary">Version History Summary</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../CHANGELOG/#migration-guide">Migration Guide</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#from-bfs-v1-to-v2">From BFS v1 to v2</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../CHANGELOG/#contributing">Contributing</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../CHANGELOG/#support">Support</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../PUBLIC_RELEASE_CODE_REVIEW/">Code Review</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../PUBLIC_RELEASE_CODE_REVIEW/#findings">Findings</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../PUBLIC_RELEASE_CODE_REVIEW/#residual-risks">Residual Risks</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../PUBLIC_RELEASE_CODE_REVIEW/#recommended-cleanup-order">Recommended Cleanup Order</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../PUBLIC_RELEASE_CODE_REVIEW/#notes-for-merge-planning">Notes For Merge Planning</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../STATE_AUDIT/">State Audit</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../STATE_AUDIT/#executive-summary">Executive Summary</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../STATE_AUDIT/#current-architecture">Current Architecture</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../STATE_AUDIT/#data-flow-current-broken">Data Flow (Current - Broken)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../STATE_AUDIT/#csv-format">CSV Format</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../STATE_AUDIT/#state-stores-current-too-many">State Stores (Current - Too Many)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../STATE_AUDIT/#initialization-flow">Initialization Flow</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../STATE_AUDIT/#anti-pattern-details">Anti-Pattern Details</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../STATE_AUDIT/#save-buttons">Save Buttons</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../STATE_AUDIT/#widget-collectors-widget_collectorspy">Widget Collectors (widget_collectors.py)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../STATE_AUDIT/#key-functions-in-paramspy">Key Functions in params.py</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../STATE_AUDIT/#key-functions-in-statepy">Key Functions in state.py</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../STATE_AUDIT/#cli-parity">CLI Parity</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../STATE_AUDIT/#files-to-modify">Files to Modify</a>
+    </li>
+    </ul>
+                  </li>
               </ul>
               <ul>
                 <li class="toctree-l1"><a class="reference internal" href="../about/">About</a>
@@ -1231,6 +1634,10 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../about/#feature-extraction">Feature Extraction</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../about/#classification">Classification</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../about/#postprocessing">Postprocessing</a>
+    </li>
         </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../about/#supported-formats">Supported Formats</a>
@@ -1245,7 +1652,7 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../about/#version-history">Version History</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../about/#v200-2025-11-01">v2.0.0 (2025-11-01)</a>
+    <li class="toctree-l3"><a class="reference internal" href="../about/#v200-current">v2.0.0 (Current)</a>
     </li>
         </ul>
     </li>
@@ -1290,302 +1697,203 @@
 <h2 id="prerequisites">Prerequisites<a class="headerlink" href="#prerequisites" title="Permanent link">&para;</a></h2>
 <ul>
 <li>BFS2 installed (<a href="../installation/">installation.md</a>)</li>
-<li>Both environments created (bfs2 and bfs2-cp3)</li>
 <li>Sample microscopy data (ND2, CZI, or OME-TIFF format)</li>
 </ul>
 <hr />
 <h2 id="5-minute-quickstart">5-Minute Quickstart<a class="headerlink" href="#5-minute-quickstart" title="Permanent link">&para;</a></h2>
-<h3 id="1-activate-environment">1. Activate Environment<a class="headerlink" href="#1-activate-environment" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>conda<span class="w"> </span>activate<span class="w"> </span>bfs2
-</code></pre></div>
-<h3 id="2-launch-gui">2. Launch GUI<a class="headerlink" href="#2-launch-gui" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="nb">cd</span><span class="w"> </span>BFS
-<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>streamlit<span class="w"> </span>run<span class="w"> </span>BFS.py
+<h3 id="1-launch-the-gui">1. Launch the GUI<a class="headerlink" href="#1-launch-the-gui" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="c1"># If installed via the standalone installer:</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>./bfs2-ui.sh<span class="w">          </span><span class="c1"># Linux</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="c1"># bfs2-ui.bat          # Windows</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="c1"># Or manually with a virtual environment:</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="nb">source</span><span class="w"> </span>.venv/bin/activate<span class="w">   </span><span class="c1"># Linux/WSL</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="c1"># .venv\Scripts\activate    # Windows</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>streamlit<span class="w"> </span>run<span class="w"> </span>BFS.py
 </code></pre></div>
 <p>The GUI will open in your browser at <code>http://localhost:8501</code></p>
-<h3 id="3-configure-parameters">3. Configure Parameters<a class="headerlink" href="#3-configure-parameters" title="Permanent link">&para;</a></h3>
+<h3 id="2-configure-parameters">2. Configure Parameters<a class="headerlink" href="#2-configure-parameters" title="Permanent link">&para;</a></h3>
 <p>In the GUI:</p>
 <ol>
-<li><strong>Input Data:</strong></li>
-<li>Set <code>raw_path</code> to your microscopy file (e.g., <code>/path/to/data.nd2</code>)</li>
+<li><strong>Load Data:</strong></li>
+<li>Select your microscopy file (ND2, CZI, TIFF)</li>
+<li>Set timepoint range and scene selection</li>
 <li>
-<p>Set <code>project_path</code> to output directory</p>
+<p>Configure 3D bounding box crop (optional, speeds up testing)</p>
 </li>
 <li>
-<p><strong>Enable Pipeline Steps:</strong></p>
+<p><strong>Preprocess:</strong></p>
 </li>
 <li>
-<p>Check boxes for desired steps (Crop, Denoise, etc.)</p>
+<p>Enable black reference subtraction, Z-attenuation correction, denoising as needed</p>
 </li>
 <li>
-<p><strong>Set Basic Parameters:</strong></p>
+<p><strong>Segment:</strong></p>
 </li>
-<li><code>seg_method</code>: "2d_stitched" (for 3D data) or "3d"</li>
-<li><code>seg_workers</code>: 4-8 (based on your CPU cores)</li>
+<li>Choose Cellpose model (default: <code>cpsam</code> generalist)</li>
+<li>Adjust flow/cellprob thresholds</li>
 <li>
-<p><code>denoise_channels</code>: Channels to denoise (e.g., "0,1")</p>
+<p>Configure ROI detection channel</p>
+</li>
+<li>
+<p><strong>Track &amp; Features:</strong></p>
+</li>
+<li>Configure tracking method and search radius</li>
+<li>
+<p>Select feature channels and metrics</p>
 </li>
 <li>
 <p><strong>Save Parameters:</strong></p>
 </li>
-<li>Click "Save Parameters to CSV"</li>
-<li>File saved to <code>project_path/parameters.csv</code></li>
+<li>Click "Save" in the sidebar</li>
+<li>Settings are written to <code>{project}/configs/processing_parameters.csv</code></li>
 </ol>
-<h3 id="4-run-pipeline">4. Run Pipeline<a class="headerlink" href="#4-run-pipeline" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="c1"># Still in bfs2 environment</span>
-<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>python<span class="w"> </span>-m<span class="w"> </span>bfs2.workflows.run_pipeline<span class="w"> </span>--params_csv<span class="w"> </span>/path/to/parameters.csv
+<h3 id="3-run-pipeline-headless">3. Run Pipeline (Headless)<a class="headerlink" href="#3-run-pipeline-headless" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="nb">source</span><span class="w"> </span>.venv/bin/activate<span class="w">   </span><span class="c1"># Linux/WSL</span>
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="c1"># Run the batch pipeline with the saved parameters</span>
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>bfs<span class="w"> </span>batch<span class="w"> </span>configs/processing_parameters.csv<span class="w"> </span>data/file_list.csv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,track,features<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="w">  </span>--output-dir<span class="w"> </span>project/<span class="w"> </span>--gpu
 </code></pre></div>
-<h3 id="5-view-results">5. View Results<a class="headerlink" href="#5-view-results" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="c1"># Results are in project_path/</span>
-<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>ls<span class="w"> </span>project_path/
-<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="c1"># SEG/          - Segmentation masks</span>
-<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="c1"># TRACK/        - Tracking results</span>
-<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="c1"># FEATURES/     - Extracted features</span>
-<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="c1"># QC/           - Quality control outputs</span>
+<h3 id="4-view-results">4. View Results<a class="headerlink" href="#4-view-results" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="c1"># Results are in your project directory</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>ls<span class="w"> </span>project/
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="c1"># preprocessed/    - Preprocessed images</span>
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="c1"># segmented/       - Segmentation masks</span>
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="c1"># tracked/         - Tracking results</span>
+<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a><span class="c1"># features/        - Extracted features</span>
 </code></pre></div>
 <hr />
 <h2 id="detailed-walkthrough">Detailed Walkthrough<a class="headerlink" href="#detailed-walkthrough" title="Permanent link">&para;</a></h2>
 <h3 id="example-complete-3d-cell-segmentation">Example: Complete 3D Cell Segmentation<a class="headerlink" href="#example-complete-3d-cell-segmentation" title="Permanent link">&para;</a></h3>
 <p>Let's segment cells in a 3D time-lapse ND2 file.</p>
 <h4 id="step-1-prepare-data">Step 1: Prepare Data<a class="headerlink" href="#step-1-prepare-data" title="Permanent link">&para;</a></h4>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="c1"># Example data structure</span>
-<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>/data/
-<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="w">  </span>└──<span class="w"> </span>experiment_001.nd2<span class="w">  </span><span class="c1"># 4D data: (T=10, Z=40, Y=512, X=512, C=2)</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="c1"># Example data structure</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>/data/
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="w">  </span>└──<span class="w"> </span>experiment_001.nd2<span class="w">  </span><span class="c1"># 4D data: (T=10, Z=40, Y=512, X=512, C=2)</span>
 </code></pre></div>
-<h4 id="step-2-create-parameters-file">Step 2: Create Parameters File<a class="headerlink" href="#step-2-create-parameters-file" title="Permanent link">&para;</a></h4>
-<p><strong>Option A: Using GUI (Recommended)</strong></p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>conda<span class="w"> </span>activate<span class="w"> </span>bfs2
-<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>streamlit<span class="w"> </span>run<span class="w"> </span>BFS.py
+<h4 id="step-2-configure-via-gui-recommended">Step 2: Configure via GUI (Recommended)<a class="headerlink" href="#step-2-configure-via-gui-recommended" title="Permanent link">&para;</a></h4>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="nb">source</span><span class="w"> </span>.venv/bin/activate
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>streamlit<span class="w"> </span>run<span class="w"> </span>BFS.py
 </code></pre></div>
-<p>Configure in GUI:
-- <code>raw_path</code>: <code>/data/experiment_001.nd2</code>
-- <code>project_path</code>: <code>/data/experiment_001_output</code>
-- <code>crop_enabled</code>: True
-- <code>crop_mode</code>: "xy_only"
-- <code>denoise_enabled</code>: True
-- <code>denoise_channels</code>: "0,1"
-- <code>denoise_method</code>: "Dynamic"
-- <code>seg_enabled</code>: True
-- <code>seg_method</code>: "2d_stitched"
-- <code>seg_channels</code>: "0"
-- <code>seg_diameter</code>: 30.0
-- <code>track_enabled</code>: True</p>
-<p><strong>Option B: Using CSV Template</strong></p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="c1"># Copy template</span>
-<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>cp<span class="w"> </span>docs/examples/parameters_template.csv<span class="w"> </span>my_parameters.csv
-<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a>
-<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="c1"># Edit with your values</span>
-<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a>nano<span class="w"> </span>my_parameters.csv
+<p>In the GUI:
+- <strong>Load Data</strong>: Select your ND2 file, set timepoint range
+- <strong>Preprocess</strong>: Enable denoising and any corrections needed
+- <strong>Segment</strong>: Choose model, tune flow/cellprob thresholds on 1-2 timepoints
+- <strong>Track</strong>: Configure search radius and gap closing
+- <strong>Features</strong>: Select channels and metrics
+- <strong>Save</strong>: Click "Save" to export all settings to <code>processing_parameters.csv</code></p>
+<h4 id="step-3-run-via-python-api">Step 3: Run via Python API<a class="headerlink" href="#step-3-run-via-python-api" title="Permanent link">&para;</a></h4>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">bfs2.api</span><span class="w"> </span><span class="kn">import</span> <span class="n">run_segmentation</span><span class="p">,</span> <span class="n">run_tracking</span><span class="p">,</span> <span class="n">run_features</span>
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">bfs2.types.requests</span><span class="w"> </span><span class="kn">import</span> <span class="n">SegmentationRequest</span><span class="p">,</span> <span class="n">TrackingRequest</span><span class="p">,</span> <span class="n">FeatureRequest</span>
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
+<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a>
+<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="c1"># Segment nuclei</span>
+<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="n">seg_request</span> <span class="o">=</span> <span class="n">SegmentationRequest</span><span class="p">(</span>
+<a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a>    <span class="n">input_path</span><span class="o">=</span><span class="n">Path</span><span class="p">(</span><span class="s2">&quot;data/experiment_001.nd2&quot;</span><span class="p">),</span>
+<a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a>    <span class="n">output_dir</span><span class="o">=</span><span class="n">Path</span><span class="p">(</span><span class="s2">&quot;output/segmentation&quot;</span><span class="p">),</span>
+<a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a>    <span class="n">channel</span><span class="o">=</span><span class="s2">&quot;DAPI&quot;</span><span class="p">,</span>
+<a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a>    <span class="n">use_gpu</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+<a id="__codelineno-5-11" name="__codelineno-5-11" href="#__codelineno-5-11"></a><span class="p">)</span>
+<a id="__codelineno-5-12" name="__codelineno-5-12" href="#__codelineno-5-12"></a><span class="n">seg_result</span> <span class="o">=</span> <span class="n">run_segmentation</span><span class="p">(</span><span class="n">seg_request</span><span class="p">)</span>
+<a id="__codelineno-5-13" name="__codelineno-5-13" href="#__codelineno-5-13"></a>
+<a id="__codelineno-5-14" name="__codelineno-5-14" href="#__codelineno-5-14"></a><span class="k">if</span> <span class="n">seg_result</span><span class="o">.</span><span class="n">success</span><span class="p">:</span>
+<a id="__codelineno-5-15" name="__codelineno-5-15" href="#__codelineno-5-15"></a>    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;Segmented </span><span class="si">{</span><span class="n">seg_result</span><span class="o">.</span><span class="n">num_objects</span><span class="si">}</span><span class="s2"> objects&quot;</span><span class="p">)</span>
+<a id="__codelineno-5-16" name="__codelineno-5-16" href="#__codelineno-5-16"></a>
+<a id="__codelineno-5-17" name="__codelineno-5-17" href="#__codelineno-5-17"></a><span class="c1"># Track nuclei over time</span>
+<a id="__codelineno-5-18" name="__codelineno-5-18" href="#__codelineno-5-18"></a><span class="n">track_request</span> <span class="o">=</span> <span class="n">TrackingRequest</span><span class="p">(</span>
+<a id="__codelineno-5-19" name="__codelineno-5-19" href="#__codelineno-5-19"></a>    <span class="n">input_path</span><span class="o">=</span><span class="n">Path</span><span class="p">(</span><span class="s2">&quot;output/segmentation&quot;</span><span class="p">),</span>
+<a id="__codelineno-5-20" name="__codelineno-5-20" href="#__codelineno-5-20"></a>    <span class="n">output_dir</span><span class="o">=</span><span class="n">Path</span><span class="p">(</span><span class="s2">&quot;output/tracking&quot;</span><span class="p">),</span>
+<a id="__codelineno-5-21" name="__codelineno-5-21" href="#__codelineno-5-21"></a><span class="p">)</span>
+<a id="__codelineno-5-22" name="__codelineno-5-22" href="#__codelineno-5-22"></a><span class="n">track_result</span> <span class="o">=</span> <span class="n">run_tracking</span><span class="p">(</span><span class="n">track_request</span><span class="p">)</span>
+<a id="__codelineno-5-23" name="__codelineno-5-23" href="#__codelineno-5-23"></a>
+<a id="__codelineno-5-24" name="__codelineno-5-24" href="#__codelineno-5-24"></a><span class="c1"># Extract features</span>
+<a id="__codelineno-5-25" name="__codelineno-5-25" href="#__codelineno-5-25"></a><span class="n">feat_request</span> <span class="o">=</span> <span class="n">FeatureRequest</span><span class="p">(</span>
+<a id="__codelineno-5-26" name="__codelineno-5-26" href="#__codelineno-5-26"></a>    <span class="n">input_path</span><span class="o">=</span><span class="n">Path</span><span class="p">(</span><span class="s2">&quot;output/tracking&quot;</span><span class="p">),</span>
+<a id="__codelineno-5-27" name="__codelineno-5-27" href="#__codelineno-5-27"></a>    <span class="n">output_dir</span><span class="o">=</span><span class="n">Path</span><span class="p">(</span><span class="s2">&quot;output/features&quot;</span><span class="p">),</span>
+<a id="__codelineno-5-28" name="__codelineno-5-28" href="#__codelineno-5-28"></a><span class="p">)</span>
+<a id="__codelineno-5-29" name="__codelineno-5-29" href="#__codelineno-5-29"></a><span class="n">feat_result</span> <span class="o">=</span> <span class="n">run_features</span><span class="p">(</span><span class="n">feat_request</span><span class="p">)</span>
 </code></pre></div>
-<h4 id="step-3-run-preprocessing-steps">Step 3: Run Preprocessing Steps<a class="headerlink" href="#step-3-run-preprocessing-steps" title="Permanent link">&para;</a></h4>
-<p><strong>3.1 Crop (Optional but Recommended)</strong></p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>conda<span class="w"> </span>activate<span class="w"> </span>bfs2
-<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>python<span class="w"> </span><span class="s">&lt;&lt; EOF</span>
-<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="s">from bfs2.preprocessing.crop import run_crop</span>
-<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="s">from bfs2.utils.io import load_parameters</span>
-<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a>
-<a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a><span class="s">params = load_parameters(&quot;my_parameters.csv&quot;)</span>
-<a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a><span class="s">run_crop(params)</span>
-<a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a><span class="s">EOF</span>
-</code></pre></div>
-<p>Output: <code>project_path/Cropped/experiment_001_cropped.ome.tiff</code></p>
-<p><strong>3.2 Denoise with Cellpose 3</strong></p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="c1"># Switch to CP3 environment!</span>
-<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>conda<span class="w"> </span>activate<span class="w"> </span>bfs2-cp3
-<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a>
-<a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a>python<span class="w"> </span><span class="s">&lt;&lt; EOF</span>
-<a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a><span class="s">from bfs2.preprocessing.denoise import run_denoise</span>
-<a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a><span class="s">from bfs2.utils.io import load_parameters</span>
-<a id="__codelineno-8-7" name="__codelineno-8-7" href="#__codelineno-8-7"></a>
-<a id="__codelineno-8-8" name="__codelineno-8-8" href="#__codelineno-8-8"></a><span class="s">params = load_parameters(&quot;my_parameters.csv&quot;)</span>
-<a id="__codelineno-8-9" name="__codelineno-8-9" href="#__codelineno-8-9"></a><span class="s">run_denoise(params)</span>
-<a id="__codelineno-8-10" name="__codelineno-8-10" href="#__codelineno-8-10"></a><span class="s">EOF</span>
-</code></pre></div>
-<p>Output: <code>project_path/Denoised/experiment_001_denoised.ome.tiff</code></p>
-<p><strong>3.3 Black Reference Subtraction (if needed)</strong></p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>conda<span class="w"> </span>activate<span class="w"> </span>bfs2<span class="w">  </span><span class="c1"># Switch back to main environment</span>
-<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a>
-<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a>python<span class="w"> </span><span class="s">&lt;&lt; EOF</span>
-<a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a><span class="s">from bfs2.preprocessing.black_reference import run_black_reference</span>
-<a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a><span class="s">from bfs2.utils.io import load_parameters</span>
-<a id="__codelineno-9-6" name="__codelineno-9-6" href="#__codelineno-9-6"></a>
-<a id="__codelineno-9-7" name="__codelineno-9-7" href="#__codelineno-9-7"></a><span class="s">params = load_parameters(&quot;my_parameters.csv&quot;)</span>
-<a id="__codelineno-9-8" name="__codelineno-9-8" href="#__codelineno-9-8"></a><span class="s">run_black_reference(params)</span>
-<a id="__codelineno-9-9" name="__codelineno-9-9" href="#__codelineno-9-9"></a><span class="s">EOF</span>
-</code></pre></div>
-<h4 id="step-4-run-segmentation">Step 4: Run Segmentation<a class="headerlink" href="#step-4-run-segmentation" title="Permanent link">&para;</a></h4>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a>conda<span class="w"> </span>activate<span class="w"> </span>bfs2
-<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a>
-<a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a>python<span class="w"> </span><span class="s">&lt;&lt; EOF</span>
-<a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a><span class="s">from bfs2.segmentation.segment import run_segmentation</span>
-<a id="__codelineno-10-5" name="__codelineno-10-5" href="#__codelineno-10-5"></a><span class="s">from bfs2.utils.io import load_parameters</span>
-<a id="__codelineno-10-6" name="__codelineno-10-6" href="#__codelineno-10-6"></a>
-<a id="__codelineno-10-7" name="__codelineno-10-7" href="#__codelineno-10-7"></a><span class="s">params = load_parameters(&quot;my_parameters.csv&quot;)</span>
-<a id="__codelineno-10-8" name="__codelineno-10-8" href="#__codelineno-10-8"></a><span class="s">run_segmentation(params)</span>
-<a id="__codelineno-10-9" name="__codelineno-10-9" href="#__codelineno-10-9"></a><span class="s">EOF</span>
-</code></pre></div>
-<p>Output: <code>project_path/SEG/experiment_001_seg.tiff</code></p>
-<h4 id="step-5-run-tracking">Step 5: Run Tracking<a class="headerlink" href="#step-5-run-tracking" title="Permanent link">&para;</a></h4>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>python<span class="w"> </span><span class="s">&lt;&lt; EOF</span>
-<a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a><span class="s">from bfs2.tracking.track import run_tracking</span>
-<a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a><span class="s">from bfs2.utils.io import load_parameters</span>
-<a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a>
-<a id="__codelineno-11-5" name="__codelineno-11-5" href="#__codelineno-11-5"></a><span class="s">params = load_parameters(&quot;my_parameters.csv&quot;)</span>
-<a id="__codelineno-11-6" name="__codelineno-11-6" href="#__codelineno-11-6"></a><span class="s">run_tracking(params)</span>
-<a id="__codelineno-11-7" name="__codelineno-11-7" href="#__codelineno-11-7"></a><span class="s">EOF</span>
-</code></pre></div>
-<p>Output: <code>project_path/TRACK/experiment_001_tracked.tiff</code></p>
-<h4 id="step-6-extract-features">Step 6: Extract Features<a class="headerlink" href="#step-6-extract-features" title="Permanent link">&para;</a></h4>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a>python<span class="w"> </span><span class="s">&lt;&lt; EOF</span>
-<a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a><span class="s">from bfs2.features.extract import run_feature_extraction</span>
-<a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a><span class="s">from bfs2.utils.io import load_parameters</span>
-<a id="__codelineno-12-4" name="__codelineno-12-4" href="#__codelineno-12-4"></a>
-<a id="__codelineno-12-5" name="__codelineno-12-5" href="#__codelineno-12-5"></a><span class="s">params = load_parameters(&quot;my_parameters.csv&quot;)</span>
-<a id="__codelineno-12-6" name="__codelineno-12-6" href="#__codelineno-12-6"></a><span class="s">run_feature_extraction(params)</span>
-<a id="__codelineno-12-7" name="__codelineno-12-7" href="#__codelineno-12-7"></a><span class="s">EOF</span>
-</code></pre></div>
-<p>Output: <code>project_path/FEATURES/experiment_001_features.csv</code></p>
-<h4 id="step-7-visualize-results">Step 7: Visualize Results<a class="headerlink" href="#step-7-visualize-results" title="Permanent link">&para;</a></h4>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="c1"># Launch Napari viewer</span>
-<a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a>python<span class="w"> </span><span class="s">&lt;&lt; EOF</span>
-<a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a><span class="s">from bfs2.visualization.viewer import view_results</span>
-<a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a><span class="s">from bioio import BioImage</span>
-<a id="__codelineno-13-5" name="__codelineno-13-5" href="#__codelineno-13-5"></a>
-<a id="__codelineno-13-6" name="__codelineno-13-6" href="#__codelineno-13-6"></a><span class="s"># Load data</span>
-<a id="__codelineno-13-7" name="__codelineno-13-7" href="#__codelineno-13-7"></a><span class="s">raw = BioImage(&quot;project_path/Cropped/experiment_001_cropped.ome.tiff&quot;)</span>
-<a id="__codelineno-13-8" name="__codelineno-13-8" href="#__codelineno-13-8"></a><span class="s">seg = BioImage(&quot;project_path/SEG/experiment_001_seg.tiff&quot;)</span>
-<a id="__codelineno-13-9" name="__codelineno-13-9" href="#__codelineno-13-9"></a><span class="s">tracked = BioImage(&quot;project_path/TRACK/experiment_001_tracked.tiff&quot;)</span>
-<a id="__codelineno-13-10" name="__codelineno-13-10" href="#__codelineno-13-10"></a>
-<a id="__codelineno-13-11" name="__codelineno-13-11" href="#__codelineno-13-11"></a><span class="s"># View in Napari</span>
-<a id="__codelineno-13-12" name="__codelineno-13-12" href="#__codelineno-13-12"></a><span class="s">view_results(raw, seg, tracked)</span>
-<a id="__codelineno-13-13" name="__codelineno-13-13" href="#__codelineno-13-13"></a><span class="s">EOF</span>
+<h4 id="step-4-or-run-via-cli">Step 4: Or Run via CLI<a class="headerlink" href="#step-4-or-run-via-cli" title="Permanent link">&para;</a></h4>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="c1"># Full pipeline on a single file</span>
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>bfs<span class="w"> </span>pipeline<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="w">  </span>--input-path<span class="w"> </span>data/experiment_001.nd2<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,track,features<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="w">  </span>--output-dir<span class="w"> </span>output/
+<a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a>
+<a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a><span class="c1"># Or batch process multiple files</span>
+<a id="__codelineno-6-8" name="__codelineno-6-8" href="#__codelineno-6-8"></a>bfs<span class="w"> </span>batch<span class="w"> </span>configs/processing_parameters.csv<span class="w"> </span>configs/file_list.csv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-6-9" name="__codelineno-6-9" href="#__codelineno-6-9"></a><span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,track,features<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-6-10" name="__codelineno-6-10" href="#__codelineno-6-10"></a><span class="w">  </span>--output-dir<span class="w"> </span>output/<span class="w"> </span>--gpu
 </code></pre></div>
 <hr />
 <h2 id="common-workflows">Common Workflows<a class="headerlink" href="#common-workflows" title="Permanent link">&para;</a></h2>
-<h3 id="workflow-1-simple-2d-segmentation">Workflow 1: Simple 2D Segmentation<a class="headerlink" href="#workflow-1-simple-2d-segmentation" title="Permanent link">&para;</a></h3>
-<p>For 2D data or z-projected data:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">bfs2.utils.io</span><span class="w"> </span><span class="kn">import</span> <span class="n">load_parameters</span>
-<a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">bfs2.segmentation.segment</span><span class="w"> </span><span class="kn">import</span> <span class="n">run_segmentation</span>
-<a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a>
-<a id="__codelineno-14-4" name="__codelineno-14-4" href="#__codelineno-14-4"></a><span class="c1"># Minimal parameters</span>
-<a id="__codelineno-14-5" name="__codelineno-14-5" href="#__codelineno-14-5"></a><span class="n">params</span> <span class="o">=</span> <span class="p">{</span>
-<a id="__codelineno-14-6" name="__codelineno-14-6" href="#__codelineno-14-6"></a>    <span class="s2">&quot;raw_path&quot;</span><span class="p">:</span> <span class="s2">&quot;/data/2d_image.tif&quot;</span><span class="p">,</span>
-<a id="__codelineno-14-7" name="__codelineno-14-7" href="#__codelineno-14-7"></a>    <span class="s2">&quot;project_path&quot;</span><span class="p">:</span> <span class="s2">&quot;/data/output&quot;</span><span class="p">,</span>
-<a id="__codelineno-14-8" name="__codelineno-14-8" href="#__codelineno-14-8"></a>    <span class="s2">&quot;seg_enabled&quot;</span><span class="p">:</span> <span class="s2">&quot;True&quot;</span><span class="p">,</span>
-<a id="__codelineno-14-9" name="__codelineno-14-9" href="#__codelineno-14-9"></a>    <span class="s2">&quot;seg_method&quot;</span><span class="p">:</span> <span class="s2">&quot;2d&quot;</span><span class="p">,</span>
-<a id="__codelineno-14-10" name="__codelineno-14-10" href="#__codelineno-14-10"></a>    <span class="s2">&quot;seg_channels&quot;</span><span class="p">:</span> <span class="s2">&quot;0&quot;</span><span class="p">,</span>
-<a id="__codelineno-14-11" name="__codelineno-14-11" href="#__codelineno-14-11"></a>    <span class="s2">&quot;seg_diameter&quot;</span><span class="p">:</span> <span class="mf">25.0</span><span class="p">,</span>
-<a id="__codelineno-14-12" name="__codelineno-14-12" href="#__codelineno-14-12"></a><span class="p">}</span>
-<a id="__codelineno-14-13" name="__codelineno-14-13" href="#__codelineno-14-13"></a>
-<a id="__codelineno-14-14" name="__codelineno-14-14" href="#__codelineno-14-14"></a><span class="n">run_segmentation</span><span class="p">(</span><span class="n">params</span><span class="p">)</span>
+<h3 id="workflow-1-gui-to-headless-recommended">Workflow 1: GUI-to-Headless (Recommended)<a class="headerlink" href="#workflow-1-gui-to-headless-recommended" title="Permanent link">&para;</a></h3>
+<p>Optimize parameters interactively, then run headlessly on full dataset:</p>
+<ol>
+<li><strong>Tune in GUI</strong> on a few timepoints</li>
+<li><strong>Save parameters</strong> to CSV</li>
+<li><strong>Create file list</strong> CSV with all files to process</li>
+<li><strong>Run headless</strong>: <code>bfs batch params.csv files.csv --stages preprocess,segment,track,features</code></li>
+</ol>
+<h3 id="workflow-2-single-file-processing">Workflow 2: Single File Processing<a class="headerlink" href="#workflow-2-single-file-processing" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="c1"># Individual stages</span>
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>bfs<span class="w"> </span>preprocess<span class="w"> </span>data/image.nd2<span class="w"> </span>--output-dir<span class="w"> </span>project/
+<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>bfs<span class="w"> </span>segment<span class="w"> </span>--input-path<span class="w"> </span>data/image.nd2<span class="w"> </span>--channel<span class="w"> </span>DAPI<span class="w"> </span>--model<span class="w"> </span>cpsam<span class="w"> </span>--use-3d
+<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a>bfs<span class="w"> </span>track<span class="w"> </span>--masks-dir<span class="w"> </span>project/masks/DAPI
+<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a>bfs<span class="w"> </span>features<span class="w"> </span>--masks-dir<span class="w"> </span>project/masks<span class="w"> </span>--raw-dir<span class="w"> </span>project/raw<span class="w"> </span>--channels<span class="w"> </span>DAPI,GFP
 </code></pre></div>
-<h3 id="workflow-2-3d-volume-segmentation-no-time">Workflow 2: 3D Volume Segmentation (No Time)<a class="headerlink" href="#workflow-2-3d-volume-segmentation-no-time" title="Permanent link">&para;</a></h3>
-<p>For single 3D volumes:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a><span class="n">params</span> <span class="o">=</span> <span class="p">{</span>
-<a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a>    <span class="s2">&quot;raw_path&quot;</span><span class="p">:</span> <span class="s2">&quot;/data/3d_volume.nd2&quot;</span><span class="p">,</span>
-<a id="__codelineno-15-3" name="__codelineno-15-3" href="#__codelineno-15-3"></a>    <span class="s2">&quot;project_path&quot;</span><span class="p">:</span> <span class="s2">&quot;/data/output&quot;</span><span class="p">,</span>
-<a id="__codelineno-15-4" name="__codelineno-15-4" href="#__codelineno-15-4"></a>    <span class="s2">&quot;seg_enabled&quot;</span><span class="p">:</span> <span class="s2">&quot;True&quot;</span><span class="p">,</span>
-<a id="__codelineno-15-5" name="__codelineno-15-5" href="#__codelineno-15-5"></a>    <span class="s2">&quot;seg_method&quot;</span><span class="p">:</span> <span class="s2">&quot;3d&quot;</span><span class="p">,</span>  <span class="c1"># True 3D segmentation</span>
-<a id="__codelineno-15-6" name="__codelineno-15-6" href="#__codelineno-15-6"></a>    <span class="s2">&quot;seg_channels&quot;</span><span class="p">:</span> <span class="s2">&quot;0&quot;</span><span class="p">,</span>
-<a id="__codelineno-15-7" name="__codelineno-15-7" href="#__codelineno-15-7"></a>    <span class="s2">&quot;seg_diameter&quot;</span><span class="p">:</span> <span class="mf">30.0</span><span class="p">,</span>
-<a id="__codelineno-15-8" name="__codelineno-15-8" href="#__codelineno-15-8"></a>    <span class="s2">&quot;seg_anisotropy&quot;</span><span class="p">:</span> <span class="mf">2.0</span><span class="p">,</span>  <span class="c1"># Z anisotropy</span>
-<a id="__codelineno-15-9" name="__codelineno-15-9" href="#__codelineno-15-9"></a><span class="p">}</span>
-<a id="__codelineno-15-10" name="__codelineno-15-10" href="#__codelineno-15-10"></a>
-<a id="__codelineno-15-11" name="__codelineno-15-11" href="#__codelineno-15-11"></a><span class="n">run_segmentation</span><span class="p">(</span><span class="n">params</span><span class="p">)</span>
-</code></pre></div>
-<h3 id="workflow-3-time-lapse-with-tracking">Workflow 3: Time-Lapse with Tracking<a class="headerlink" href="#workflow-3-time-lapse-with-tracking" title="Permanent link">&para;</a></h3>
-<p>For 4D data (T, Z, Y, X):</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a><span class="n">params</span> <span class="o">=</span> <span class="p">{</span>
-<a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a>    <span class="s2">&quot;raw_path&quot;</span><span class="p">:</span> <span class="s2">&quot;/data/timelapse.nd2&quot;</span><span class="p">,</span>
-<a id="__codelineno-16-3" name="__codelineno-16-3" href="#__codelineno-16-3"></a>    <span class="s2">&quot;project_path&quot;</span><span class="p">:</span> <span class="s2">&quot;/data/output&quot;</span><span class="p">,</span>
-<a id="__codelineno-16-4" name="__codelineno-16-4" href="#__codelineno-16-4"></a>    <span class="s2">&quot;seg_enabled&quot;</span><span class="p">:</span> <span class="s2">&quot;True&quot;</span><span class="p">,</span>
-<a id="__codelineno-16-5" name="__codelineno-16-5" href="#__codelineno-16-5"></a>    <span class="s2">&quot;seg_method&quot;</span><span class="p">:</span> <span class="s2">&quot;2d_stitched&quot;</span><span class="p">,</span>
-<a id="__codelineno-16-6" name="__codelineno-16-6" href="#__codelineno-16-6"></a>    <span class="s2">&quot;seg_channels&quot;</span><span class="p">:</span> <span class="s2">&quot;0&quot;</span><span class="p">,</span>
-<a id="__codelineno-16-7" name="__codelineno-16-7" href="#__codelineno-16-7"></a>    <span class="s2">&quot;seg_diameter&quot;</span><span class="p">:</span> <span class="mf">28.0</span><span class="p">,</span>
-<a id="__codelineno-16-8" name="__codelineno-16-8" href="#__codelineno-16-8"></a>    <span class="s2">&quot;track_enabled&quot;</span><span class="p">:</span> <span class="s2">&quot;True&quot;</span><span class="p">,</span>
-<a id="__codelineno-16-9" name="__codelineno-16-9" href="#__codelineno-16-9"></a>    <span class="s2">&quot;track_max_distance&quot;</span><span class="p">:</span> <span class="mf">50.0</span><span class="p">,</span>
-<a id="__codelineno-16-10" name="__codelineno-16-10" href="#__codelineno-16-10"></a>    <span class="s2">&quot;track_max_gap&quot;</span><span class="p">:</span> <span class="mi">2</span><span class="p">,</span>
-<a id="__codelineno-16-11" name="__codelineno-16-11" href="#__codelineno-16-11"></a><span class="p">}</span>
-<a id="__codelineno-16-12" name="__codelineno-16-12" href="#__codelineno-16-12"></a>
-<a id="__codelineno-16-13" name="__codelineno-16-13" href="#__codelineno-16-13"></a><span class="kn">from</span><span class="w"> </span><span class="nn">bfs2.workflows.run_pipeline</span><span class="w"> </span><span class="kn">import</span> <span class="n">main</span>
-<a id="__codelineno-16-14" name="__codelineno-16-14" href="#__codelineno-16-14"></a><span class="n">main</span><span class="p">(</span><span class="n">params_csv</span><span class="o">=</span><span class="s2">&quot;my_params.csv&quot;</span><span class="p">)</span>
-</code></pre></div>
-<h3 id="workflow-4-multi-channel-feature-extraction">Workflow 4: Multi-Channel Feature Extraction<a class="headerlink" href="#workflow-4-multi-channel-feature-extraction" title="Permanent link">&para;</a></h3>
-<p>Extract features from multiple channels:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a><span class="n">params</span> <span class="o">=</span> <span class="p">{</span>
-<a id="__codelineno-17-2" name="__codelineno-17-2" href="#__codelineno-17-2"></a>    <span class="s2">&quot;raw_path&quot;</span><span class="p">:</span> <span class="s2">&quot;/data/multichannel.nd2&quot;</span><span class="p">,</span>
-<a id="__codelineno-17-3" name="__codelineno-17-3" href="#__codelineno-17-3"></a>    <span class="s2">&quot;project_path&quot;</span><span class="p">:</span> <span class="s2">&quot;/data/output&quot;</span><span class="p">,</span>
-<a id="__codelineno-17-4" name="__codelineno-17-4" href="#__codelineno-17-4"></a>    <span class="s2">&quot;seg_channels&quot;</span><span class="p">:</span> <span class="s2">&quot;0&quot;</span><span class="p">,</span>  <span class="c1"># Segment on nuclear channel</span>
-<a id="__codelineno-17-5" name="__codelineno-17-5" href="#__codelineno-17-5"></a>    <span class="s2">&quot;feature_channels&quot;</span><span class="p">:</span> <span class="s2">&quot;0,1,2&quot;</span><span class="p">,</span>  <span class="c1"># Extract from all channels</span>
-<a id="__codelineno-17-6" name="__codelineno-17-6" href="#__codelineno-17-6"></a>    <span class="s2">&quot;feature_morphology&quot;</span><span class="p">:</span> <span class="s2">&quot;True&quot;</span><span class="p">,</span>
-<a id="__codelineno-17-7" name="__codelineno-17-7" href="#__codelineno-17-7"></a>    <span class="s2">&quot;feature_intensity&quot;</span><span class="p">:</span> <span class="s2">&quot;True&quot;</span><span class="p">,</span>
-<a id="__codelineno-17-8" name="__codelineno-17-8" href="#__codelineno-17-8"></a><span class="p">}</span>
-<a id="__codelineno-17-9" name="__codelineno-17-9" href="#__codelineno-17-9"></a>
-<a id="__codelineno-17-10" name="__codelineno-17-10" href="#__codelineno-17-10"></a><span class="kn">from</span><span class="w"> </span><span class="nn">bfs2.features.extract</span><span class="w"> </span><span class="kn">import</span> <span class="n">run_feature_extraction</span>
-<a id="__codelineno-17-11" name="__codelineno-17-11" href="#__codelineno-17-11"></a><span class="n">run_feature_extraction</span><span class="p">(</span><span class="n">params</span><span class="p">)</span>
+<h3 id="workflow-3-multi-channel-feature-extraction">Workflow 3: Multi-Channel Feature Extraction<a class="headerlink" href="#workflow-3-multi-channel-feature-extraction" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">bfs2.api</span><span class="w"> </span><span class="kn">import</span> <span class="n">run_features</span>
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">bfs2.types.requests</span><span class="w"> </span><span class="kn">import</span> <span class="n">FeatureRequest</span>
+<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
+<a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a>
+<a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a><span class="n">feat_request</span> <span class="o">=</span> <span class="n">FeatureRequest</span><span class="p">(</span>
+<a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a>    <span class="n">input_path</span><span class="o">=</span><span class="n">Path</span><span class="p">(</span><span class="s2">&quot;project/masks&quot;</span><span class="p">),</span>
+<a id="__codelineno-8-7" name="__codelineno-8-7" href="#__codelineno-8-7"></a>    <span class="n">output_dir</span><span class="o">=</span><span class="n">Path</span><span class="p">(</span><span class="s2">&quot;project/features&quot;</span><span class="p">),</span>
+<a id="__codelineno-8-8" name="__codelineno-8-8" href="#__codelineno-8-8"></a>    <span class="n">channels</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;DAPI&quot;</span><span class="p">,</span> <span class="s2">&quot;GFP&quot;</span><span class="p">,</span> <span class="s2">&quot;mCherry&quot;</span><span class="p">],</span>
+<a id="__codelineno-8-9" name="__codelineno-8-9" href="#__codelineno-8-9"></a><span class="p">)</span>
+<a id="__codelineno-8-10" name="__codelineno-8-10" href="#__codelineno-8-10"></a><span class="n">result</span> <span class="o">=</span> <span class="n">run_features</span><span class="p">(</span><span class="n">feat_request</span><span class="p">)</span>
 </code></pre></div>
 <hr />
 <h2 id="using-the-command-line">Using the Command Line<a class="headerlink" href="#using-the-command-line" title="Permanent link">&para;</a></h2>
 <h3 id="bfs-cli-commands">BFS CLI Commands<a class="headerlink" href="#bfs-cli-commands" title="Permanent link">&para;</a></h3>
 <p>BFS2 provides a unified <code>bfs</code> CLI entry point:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a><span class="c1"># Full pipeline</span>
-<a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a>bfs<span class="w"> </span>pipeline<span class="w"> </span>input.nd2<span class="w"> </span>--stages<span class="w"> </span>preprocess,segment,track,features<span class="w"> </span>--output-dir<span class="w"> </span>output/
-<a id="__codelineno-18-3" name="__codelineno-18-3" href="#__codelineno-18-3"></a>
-<a id="__codelineno-18-4" name="__codelineno-18-4" href="#__codelineno-18-4"></a><span class="c1"># Individual stages</span>
-<a id="__codelineno-18-5" name="__codelineno-18-5" href="#__codelineno-18-5"></a>bfs<span class="w"> </span>preprocess<span class="w"> </span>input.nd2<span class="w"> </span>--output-dir<span class="w"> </span>output/
-<a id="__codelineno-18-6" name="__codelineno-18-6" href="#__codelineno-18-6"></a>bfs<span class="w"> </span>segment<span class="w"> </span>output/<span class="w"> </span>--channel<span class="w"> </span><span class="m">0</span>
-<a id="__codelineno-18-7" name="__codelineno-18-7" href="#__codelineno-18-7"></a>bfs<span class="w"> </span>track<span class="w"> </span>output/<span class="w"> </span>--max-distance<span class="w"> </span><span class="m">50</span>
-<a id="__codelineno-18-8" name="__codelineno-18-8" href="#__codelineno-18-8"></a>
-<a id="__codelineno-18-9" name="__codelineno-18-9" href="#__codelineno-18-9"></a><span class="c1"># Batch processing with CSV configuration</span>
-<a id="__codelineno-18-10" name="__codelineno-18-10" href="#__codelineno-18-10"></a>bfs<span class="w"> </span>batch<span class="w"> </span>params.csv<span class="w"> </span>dataset.csv<span class="w"> </span>--stages<span class="w"> </span>preprocess,segment,track,features<span class="w"> </span>--output-dir<span class="w"> </span>output/
+<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="c1"># Full pipeline</span>
+<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a>bfs<span class="w"> </span>pipeline<span class="w"> </span>input.nd2<span class="w"> </span>--stages<span class="w"> </span>preprocess,segment,track,features<span class="w"> </span>--output-dir<span class="w"> </span>output/
+<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a>
+<a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a><span class="c1"># Individual stages</span>
+<a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a>bfs<span class="w"> </span>preprocess<span class="w"> </span>input.nd2<span class="w"> </span>--output-dir<span class="w"> </span>output/
+<a id="__codelineno-9-6" name="__codelineno-9-6" href="#__codelineno-9-6"></a>bfs<span class="w"> </span>segment<span class="w"> </span>--input-path<span class="w"> </span>output/<span class="w"> </span>--channel<span class="w"> </span>DAPI
+<a id="__codelineno-9-7" name="__codelineno-9-7" href="#__codelineno-9-7"></a>bfs<span class="w"> </span>track<span class="w"> </span>--masks-dir<span class="w"> </span>output/masks/DAPI
+<a id="__codelineno-9-8" name="__codelineno-9-8" href="#__codelineno-9-8"></a>
+<a id="__codelineno-9-9" name="__codelineno-9-9" href="#__codelineno-9-9"></a><span class="c1"># Batch processing with CSV configuration</span>
+<a id="__codelineno-9-10" name="__codelineno-9-10" href="#__codelineno-9-10"></a>bfs<span class="w"> </span>batch<span class="w"> </span>params.csv<span class="w"> </span>dataset.csv<span class="w"> </span>--stages<span class="w"> </span>preprocess,segment,track,features<span class="w"> </span>--output-dir<span class="w"> </span>output/
+<a id="__codelineno-9-11" name="__codelineno-9-11" href="#__codelineno-9-11"></a>
+<a id="__codelineno-9-12" name="__codelineno-9-12" href="#__codelineno-9-12"></a><span class="c1"># System info and querying</span>
+<a id="__codelineno-9-13" name="__codelineno-9-13" href="#__codelineno-9-13"></a>bfs<span class="w"> </span>info
+<a id="__codelineno-9-14" name="__codelineno-9-14" href="#__codelineno-9-14"></a>bfs<span class="w"> </span>version
+<a id="__codelineno-9-15" name="__codelineno-9-15" href="#__codelineno-9-15"></a>bfs<span class="w"> </span>query<span class="w"> </span>project/<span class="w"> </span>--sql<span class="w"> </span><span class="s2">&quot;SELECT * FROM features LIMIT 10&quot;</span>
 </code></pre></div>
-<h3 id="legacy-module-commands">Legacy Module Commands<a class="headerlink" href="#legacy-module-commands" title="Permanent link">&para;</a></h3>
-<p>The pipeline modules can also be run directly:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a><span class="c1"># Crop only</span>
-<a id="__codelineno-19-2" name="__codelineno-19-2" href="#__codelineno-19-2"></a>python<span class="w"> </span>-m<span class="w"> </span>bfs2.preprocessing.crop<span class="w"> </span>--params_csv<span class="w"> </span>parameters.csv
-<a id="__codelineno-19-3" name="__codelineno-19-3" href="#__codelineno-19-3"></a>
-<a id="__codelineno-19-4" name="__codelineno-19-4" href="#__codelineno-19-4"></a><span class="c1"># Denoise only (requires bfs2-cp3 environment!)</span>
-<a id="__codelineno-19-5" name="__codelineno-19-5" href="#__codelineno-19-5"></a>conda<span class="w"> </span>activate<span class="w"> </span>bfs2-cp3
-<a id="__codelineno-19-6" name="__codelineno-19-6" href="#__codelineno-19-6"></a>python<span class="w"> </span>-m<span class="w"> </span>bfs2.preprocessing.denoise<span class="w"> </span>--params_csv<span class="w"> </span>parameters.csv
-<a id="__codelineno-19-7" name="__codelineno-19-7" href="#__codelineno-19-7"></a>conda<span class="w"> </span>activate<span class="w"> </span>bfs2<span class="w">  </span><span class="c1"># Switch back</span>
-<a id="__codelineno-19-8" name="__codelineno-19-8" href="#__codelineno-19-8"></a>
-<a id="__codelineno-19-9" name="__codelineno-19-9" href="#__codelineno-19-9"></a><span class="c1"># Segment only</span>
-<a id="__codelineno-19-10" name="__codelineno-19-10" href="#__codelineno-19-10"></a>python<span class="w"> </span>-m<span class="w"> </span>bfs2.segmentation.segment<span class="w"> </span>--params_csv<span class="w"> </span>parameters.csv
-<a id="__codelineno-19-11" name="__codelineno-19-11" href="#__codelineno-19-11"></a>
-<a id="__codelineno-19-12" name="__codelineno-19-12" href="#__codelineno-19-12"></a><span class="c1"># Track only</span>
-<a id="__codelineno-19-13" name="__codelineno-19-13" href="#__codelineno-19-13"></a>python<span class="w"> </span>-m<span class="w"> </span>bfs2.tracking.track<span class="w"> </span>--params_csv<span class="w"> </span>parameters.csv
-<a id="__codelineno-19-14" name="__codelineno-19-14" href="#__codelineno-19-14"></a>
-<a id="__codelineno-19-15" name="__codelineno-19-15" href="#__codelineno-19-15"></a><span class="c1"># Extract features only</span>
-<a id="__codelineno-19-16" name="__codelineno-19-16" href="#__codelineno-19-16"></a>python<span class="w"> </span>-m<span class="w"> </span>bfs2.features.extract<span class="w"> </span>--params_csv<span class="w"> </span>parameters.csv
-</code></pre></div>
+<p>See <a href="../cli/">CLI Reference</a> for the full CLI documentation.</p>
 <h3 id="remote-file-support-s3https">Remote File Support (S3/HTTPS)<a class="headerlink" href="#remote-file-support-s3https" title="Permanent link">&para;</a></h3>
 <p>BFS2 supports streaming ND2/CZI files directly from remote URLs:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-20-1" name="__codelineno-20-1" href="#__codelineno-20-1"></a><span class="c1"># Process file from S3 (no download required)</span>
-<a id="__codelineno-20-2" name="__codelineno-20-2" href="#__codelineno-20-2"></a>bfs<span class="w"> </span>pipeline<span class="w"> </span><span class="s2">&quot;s3://bucket/data.nd2&quot;</span><span class="w"> </span>--stages<span class="w"> </span>preprocess,segment<span class="w"> </span>--output-dir<span class="w"> </span>output/
-<a id="__codelineno-20-3" name="__codelineno-20-3" href="#__codelineno-20-3"></a>
-<a id="__codelineno-20-4" name="__codelineno-20-4" href="#__codelineno-20-4"></a><span class="c1"># Process file from HTTPS</span>
-<a id="__codelineno-20-5" name="__codelineno-20-5" href="#__codelineno-20-5"></a>bfs<span class="w"> </span>pipeline<span class="w"> </span><span class="s2">&quot;https://server.com/data.nd2&quot;</span><span class="w"> </span>--stages<span class="w"> </span>segment<span class="w"> </span>--output-dir<span class="w"> </span>output/
+<div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="c1"># Process file from S3 (no download required)</span>
+<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a>bfs<span class="w"> </span>pipeline<span class="w"> </span><span class="s2">&quot;s3://bucket/data.nd2&quot;</span><span class="w"> </span>--stages<span class="w"> </span>preprocess,segment<span class="w"> </span>--output-dir<span class="w"> </span>output/
+<a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a>
+<a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a><span class="c1"># Process file from HTTPS</span>
+<a id="__codelineno-10-5" name="__codelineno-10-5" href="#__codelineno-10-5"></a>bfs<span class="w"> </span>pipeline<span class="w"> </span><span class="s2">&quot;https://server.com/data.nd2&quot;</span><span class="w"> </span>--stages<span class="w"> </span>segment<span class="w"> </span>--output-dir<span class="w"> </span>output/
 </code></pre></div>
 <p><strong>Bandwidth Optimization:</strong> When using 3D bounding box cropping with remote files, BFS2 automatically minimizes network I/O by only fetching Z-slices within the crop region (see <a href="../BFS2_Parameter_Guide/#35-bandwidth-optimization-for-remote-files">Parameter Guide - Bandwidth Optimization</a>).</p>
 <hr />
 <h2 id="gpu-acceleration">GPU Acceleration<a class="headerlink" href="#gpu-acceleration" title="Permanent link">&para;</a></h2>
-<h3 id="enable-gpu-for-segmentation">Enable GPU for Segmentation<a class="headerlink" href="#enable-gpu-for-segmentation" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-21-1" name="__codelineno-21-1" href="#__codelineno-21-1"></a><span class="c1"># Use GPU environment</span>
-<a id="__codelineno-21-2" name="__codelineno-21-2" href="#__codelineno-21-2"></a>conda<span class="w"> </span>activate<span class="w"> </span>bfs2-gpu
-<a id="__codelineno-21-3" name="__codelineno-21-3" href="#__codelineno-21-3"></a>
-<a id="__codelineno-21-4" name="__codelineno-21-4" href="#__codelineno-21-4"></a><span class="c1"># GPU will be auto-detected by Cellpose</span>
-<a id="__codelineno-21-5" name="__codelineno-21-5" href="#__codelineno-21-5"></a>python<span class="w"> </span>-m<span class="w"> </span>bfs2.segmentation.segment<span class="w"> </span>--params_csv<span class="w"> </span>parameters.csv
-</code></pre></div>
-<h3 id="verify-gpu-usage">Verify GPU Usage<a class="headerlink" href="#verify-gpu-usage" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-22-1" name="__codelineno-22-1" href="#__codelineno-22-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">torch</span>
-<a id="__codelineno-22-2" name="__codelineno-22-2" href="#__codelineno-22-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">cellpose</span><span class="w"> </span><span class="kn">import</span> <span class="n">core</span>
-<a id="__codelineno-22-3" name="__codelineno-22-3" href="#__codelineno-22-3"></a>
-<a id="__codelineno-22-4" name="__codelineno-22-4" href="#__codelineno-22-4"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;PyTorch GPU: </span><span class="si">{</span><span class="n">torch</span><span class="o">.</span><span class="n">cuda</span><span class="o">.</span><span class="n">is_available</span><span class="p">()</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
-<a id="__codelineno-22-5" name="__codelineno-22-5" href="#__codelineno-22-5"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;Cellpose GPU: </span><span class="si">{</span><span class="n">core</span><span class="o">.</span><span class="n">use_gpu</span><span class="p">()</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
-<a id="__codelineno-22-6" name="__codelineno-22-6" href="#__codelineno-22-6"></a>
-<a id="__codelineno-22-7" name="__codelineno-22-7" href="#__codelineno-22-7"></a><span class="c1"># Expected output:</span>
-<a id="__codelineno-22-8" name="__codelineno-22-8" href="#__codelineno-22-8"></a><span class="c1"># PyTorch GPU: True</span>
-<a id="__codelineno-22-9" name="__codelineno-22-9" href="#__codelineno-22-9"></a><span class="c1"># Cellpose GPU: True</span>
+<h3 id="verify-gpu-setup">Verify GPU Setup<a class="headerlink" href="#verify-gpu-setup" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">torch</span>
+<a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">cellpose</span><span class="w"> </span><span class="kn">import</span> <span class="n">core</span>
+<a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a>
+<a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;PyTorch GPU: </span><span class="si">{</span><span class="n">torch</span><span class="o">.</span><span class="n">cuda</span><span class="o">.</span><span class="n">is_available</span><span class="p">()</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+<a id="__codelineno-11-5" name="__codelineno-11-5" href="#__codelineno-11-5"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;Cellpose GPU: </span><span class="si">{</span><span class="n">core</span><span class="o">.</span><span class="n">use_gpu</span><span class="p">()</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
 </code></pre></div>
 <h3 id="gpu-vs-cpu-performance">GPU vs CPU Performance<a class="headerlink" href="#gpu-vs-cpu-performance" title="Permanent link">&para;</a></h3>
 <table>
@@ -1619,133 +1927,45 @@
 </tbody>
 </table>
 <hr />
-<h2 id="batch-processing">Batch Processing<a class="headerlink" href="#batch-processing" title="Permanent link">&para;</a></h2>
-<h3 id="process-multiple-files">Process Multiple Files<a class="headerlink" href="#process-multiple-files" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-23-1" name="__codelineno-23-1" href="#__codelineno-23-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
-<a id="__codelineno-23-2" name="__codelineno-23-2" href="#__codelineno-23-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">bfs2.workflows.run_pipeline</span><span class="w"> </span><span class="kn">import</span> <span class="n">main</span>
-<a id="__codelineno-23-3" name="__codelineno-23-3" href="#__codelineno-23-3"></a>
-<a id="__codelineno-23-4" name="__codelineno-23-4" href="#__codelineno-23-4"></a><span class="c1"># Find all ND2 files</span>
-<a id="__codelineno-23-5" name="__codelineno-23-5" href="#__codelineno-23-5"></a><span class="n">data_dir</span> <span class="o">=</span> <span class="n">Path</span><span class="p">(</span><span class="s2">&quot;/data/experiment/&quot;</span><span class="p">)</span>
-<a id="__codelineno-23-6" name="__codelineno-23-6" href="#__codelineno-23-6"></a><span class="n">nd2_files</span> <span class="o">=</span> <span class="nb">list</span><span class="p">(</span><span class="n">data_dir</span><span class="o">.</span><span class="n">glob</span><span class="p">(</span><span class="s2">&quot;*.nd2&quot;</span><span class="p">))</span>
-<a id="__codelineno-23-7" name="__codelineno-23-7" href="#__codelineno-23-7"></a>
-<a id="__codelineno-23-8" name="__codelineno-23-8" href="#__codelineno-23-8"></a><span class="k">for</span> <span class="n">nd2_file</span> <span class="ow">in</span> <span class="n">nd2_files</span><span class="p">:</span>
-<a id="__codelineno-23-9" name="__codelineno-23-9" href="#__codelineno-23-9"></a>    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;Processing </span><span class="si">{</span><span class="n">nd2_file</span><span class="o">.</span><span class="n">name</span><span class="si">}</span><span class="s2">...&quot;</span><span class="p">)</span>
-<a id="__codelineno-23-10" name="__codelineno-23-10" href="#__codelineno-23-10"></a>
-<a id="__codelineno-23-11" name="__codelineno-23-11" href="#__codelineno-23-11"></a>    <span class="c1"># Create output directory</span>
-<a id="__codelineno-23-12" name="__codelineno-23-12" href="#__codelineno-23-12"></a>    <span class="n">output_dir</span> <span class="o">=</span> <span class="n">data_dir</span> <span class="o">/</span> <span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">nd2_file</span><span class="o">.</span><span class="n">stem</span><span class="si">}</span><span class="s2">_output&quot;</span>
-<a id="__codelineno-23-13" name="__codelineno-23-13" href="#__codelineno-23-13"></a>    <span class="n">output_dir</span><span class="o">.</span><span class="n">mkdir</span><span class="p">(</span><span class="n">exist_ok</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
-<a id="__codelineno-23-14" name="__codelineno-23-14" href="#__codelineno-23-14"></a>
-<a id="__codelineno-23-15" name="__codelineno-23-15" href="#__codelineno-23-15"></a>    <span class="c1"># Update parameters</span>
-<a id="__codelineno-23-16" name="__codelineno-23-16" href="#__codelineno-23-16"></a>    <span class="n">params</span> <span class="o">=</span> <span class="p">{</span>
-<a id="__codelineno-23-17" name="__codelineno-23-17" href="#__codelineno-23-17"></a>        <span class="s2">&quot;raw_path&quot;</span><span class="p">:</span> <span class="nb">str</span><span class="p">(</span><span class="n">nd2_file</span><span class="p">),</span>
-<a id="__codelineno-23-18" name="__codelineno-23-18" href="#__codelineno-23-18"></a>        <span class="s2">&quot;project_path&quot;</span><span class="p">:</span> <span class="nb">str</span><span class="p">(</span><span class="n">output_dir</span><span class="p">),</span>
-<a id="__codelineno-23-19" name="__codelineno-23-19" href="#__codelineno-23-19"></a>        <span class="c1"># ... other params ...</span>
-<a id="__codelineno-23-20" name="__codelineno-23-20" href="#__codelineno-23-20"></a>    <span class="p">}</span>
-<a id="__codelineno-23-21" name="__codelineno-23-21" href="#__codelineno-23-21"></a>
-<a id="__codelineno-23-22" name="__codelineno-23-22" href="#__codelineno-23-22"></a>    <span class="c1"># Run pipeline</span>
-<a id="__codelineno-23-23" name="__codelineno-23-23" href="#__codelineno-23-23"></a>    <span class="n">main</span><span class="p">(</span><span class="n">params_dict</span><span class="o">=</span><span class="n">params</span><span class="p">)</span>
-</code></pre></div>
-<h3 id="parallel-batch-processing">Parallel Batch Processing<a class="headerlink" href="#parallel-batch-processing" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-24-1" name="__codelineno-24-1" href="#__codelineno-24-1"></a><span class="c1"># Use GNU Parallel (Linux/macOS)</span>
-<a id="__codelineno-24-2" name="__codelineno-24-2" href="#__codelineno-24-2"></a>find<span class="w"> </span>/data/<span class="w"> </span>-name<span class="w"> </span><span class="s2">&quot;*.nd2&quot;</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>parallel<span class="w"> </span>-j<span class="w"> </span><span class="m">4</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-24-3" name="__codelineno-24-3" href="#__codelineno-24-3"></a><span class="w">    </span>python<span class="w"> </span>-m<span class="w"> </span>bfs2.workflows.run_pipeline<span class="w"> </span>--raw_path<span class="w"> </span><span class="o">{}</span><span class="w"> </span>--project_path<span class="w"> </span><span class="o">{</span>.<span class="o">}</span>_output
-<a id="__codelineno-24-4" name="__codelineno-24-4" href="#__codelineno-24-4"></a>
-<a id="__codelineno-24-5" name="__codelineno-24-5" href="#__codelineno-24-5"></a><span class="c1"># Or use Python multiprocessing</span>
-<a id="__codelineno-24-6" name="__codelineno-24-6" href="#__codelineno-24-6"></a>python<span class="w"> </span><span class="s">&lt;&lt; EOF</span>
-<a id="__codelineno-24-7" name="__codelineno-24-7" href="#__codelineno-24-7"></a><span class="s">from multiprocessing import Pool</span>
-<a id="__codelineno-24-8" name="__codelineno-24-8" href="#__codelineno-24-8"></a><span class="s">from pathlib import Path</span>
-<a id="__codelineno-24-9" name="__codelineno-24-9" href="#__codelineno-24-9"></a><span class="s">from bfs2.workflows.run_pipeline import main</span>
-<a id="__codelineno-24-10" name="__codelineno-24-10" href="#__codelineno-24-10"></a>
-<a id="__codelineno-24-11" name="__codelineno-24-11" href="#__codelineno-24-11"></a><span class="s">def process_file(nd2_path):</span>
-<a id="__codelineno-24-12" name="__codelineno-24-12" href="#__codelineno-24-12"></a><span class="s">    main(raw_path=str(nd2_path), project_path=f&quot;{nd2_path.stem}_output&quot;)</span>
-<a id="__codelineno-24-13" name="__codelineno-24-13" href="#__codelineno-24-13"></a>
-<a id="__codelineno-24-14" name="__codelineno-24-14" href="#__codelineno-24-14"></a><span class="s">nd2_files = list(Path(&quot;/data&quot;).glob(&quot;*.nd2&quot;))</span>
-<a id="__codelineno-24-15" name="__codelineno-24-15" href="#__codelineno-24-15"></a><span class="s">with Pool(4) as p:</span>
-<a id="__codelineno-24-16" name="__codelineno-24-16" href="#__codelineno-24-16"></a><span class="s">    p.map(process_file, nd2_files)</span>
-<a id="__codelineno-24-17" name="__codelineno-24-17" href="#__codelineno-24-17"></a><span class="s">EOF</span>
-</code></pre></div>
-<hr />
 <h2 id="tips-and-tricks">Tips and Tricks<a class="headerlink" href="#tips-and-tricks" title="Permanent link">&para;</a></h2>
 <h3 id="1-start-small">1. Start Small<a class="headerlink" href="#1-start-small" title="Permanent link">&para;</a></h3>
-<p>Test on a subset before processing full dataset:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-25-1" name="__codelineno-25-1" href="#__codelineno-25-1"></a><span class="c1"># Process only first 5 timepoints</span>
-<a id="__codelineno-25-2" name="__codelineno-25-2" href="#__codelineno-25-2"></a><span class="n">params</span><span class="p">[</span><span class="s2">&quot;seg_timepoints&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="s2">&quot;0-4&quot;</span>
-</code></pre></div>
-<h3 id="2-monitor-progress">2. Monitor Progress<a class="headerlink" href="#2-monitor-progress" title="Permanent link">&para;</a></h3>
-<p>BFS2 shows progress bars for long operations:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-26-1" name="__codelineno-26-1" href="#__codelineno-26-1"></a>Processing timepoint 5/100: 100%|████████| 512/512 [00:23&lt;00:00, 21.5 slices/s]
-</code></pre></div>
-<h3 id="3-check-outputs-incrementally">3. Check Outputs Incrementally<a class="headerlink" href="#3-check-outputs-incrementally" title="Permanent link">&para;</a></h3>
-<p>Visualize intermediate results:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-27-1" name="__codelineno-27-1" href="#__codelineno-27-1"></a><span class="c1"># After cropping</span>
-<a id="__codelineno-27-2" name="__codelineno-27-2" href="#__codelineno-27-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">bioio</span><span class="w"> </span><span class="kn">import</span> <span class="n">BioImage</span>
-<a id="__codelineno-27-3" name="__codelineno-27-3" href="#__codelineno-27-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">napari</span>
-<a id="__codelineno-27-4" name="__codelineno-27-4" href="#__codelineno-27-4"></a>
-<a id="__codelineno-27-5" name="__codelineno-27-5" href="#__codelineno-27-5"></a><span class="n">img</span> <span class="o">=</span> <span class="n">BioImage</span><span class="p">(</span><span class="s2">&quot;project_path/Cropped/data_cropped.ome.tiff&quot;</span><span class="p">)</span>
-<a id="__codelineno-27-6" name="__codelineno-27-6" href="#__codelineno-27-6"></a><span class="n">viewer</span> <span class="o">=</span> <span class="n">napari</span><span class="o">.</span><span class="n">view_image</span><span class="p">(</span><span class="n">img</span><span class="o">.</span><span class="n">data</span><span class="p">)</span>
-</code></pre></div>
-<h3 id="4-save-quality-control-outputs">4. Save Quality Control Outputs<a class="headerlink" href="#4-save-quality-control-outputs" title="Permanent link">&para;</a></h3>
-<p>Enable QC diagnostics:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-28-1" name="__codelineno-28-1" href="#__codelineno-28-1"></a><span class="n">params</span><span class="p">[</span><span class="s2">&quot;qc_enabled&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="s2">&quot;True&quot;</span>
-<a id="__codelineno-28-2" name="__codelineno-28-2" href="#__codelineno-28-2"></a><span class="c1"># Creates project_path/QC/ with diagnostic plots</span>
-</code></pre></div>
-<h3 id="5-optimize-parameters-iteratively">5. Optimize Parameters Iteratively<a class="headerlink" href="#5-optimize-parameters-iteratively" title="Permanent link">&para;</a></h3>
-<p>Use GUI to test parameter combinations:</p>
+<p>Use 3D bounding box cropping or limit timepoints for fast testing:
+- Enable crop in the GUI Load Data page
+- Or set timepoint range to <code>"1-5"</code> for quick iteration</p>
+<h3 id="2-check-outputs-incrementally">2. Check Outputs Incrementally<a class="headerlink" href="#2-check-outputs-incrementally" title="Permanent link">&para;</a></h3>
+<p>Visualize intermediate results in the GUI before running the full pipeline.</p>
+<h3 id="3-save-quality-control-outputs">3. Save Quality Control Outputs<a class="headerlink" href="#3-save-quality-control-outputs" title="Permanent link">&para;</a></h3>
+<p>Enable diagnostic plots in preprocessing and segmentation settings to verify corrections and ROI detection.</p>
+<h3 id="4-optimize-parameters-iteratively">4. Optimize Parameters Iteratively<a class="headerlink" href="#4-optimize-parameters-iteratively" title="Permanent link">&para;</a></h3>
 <ol>
-<li>Load data in Streamlit</li>
+<li>Load data in the Streamlit GUI</li>
 <li>Adjust parameters</li>
-<li>Run segmentation</li>
-<li>View results</li>
-<li>Iterate until satisfied</li>
-</ol>
-<hr />
-<h2 id="example-datasets">Example Datasets<a class="headerlink" href="#example-datasets" title="Permanent link">&para;</a></h2>
-<h3 id="download-test-data">Download Test Data<a class="headerlink" href="#download-test-data" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-29-1" name="__codelineno-29-1" href="#__codelineno-29-1"></a><span class="c1"># Small test dataset (50MB)</span>
-<a id="__codelineno-29-2" name="__codelineno-29-2" href="#__codelineno-29-2"></a>wget<span class="w"> </span>https://example.com/bfs2_test_small.nd2
-<a id="__codelineno-29-3" name="__codelineno-29-3" href="#__codelineno-29-3"></a>
-<a id="__codelineno-29-4" name="__codelineno-29-4" href="#__codelineno-29-4"></a><span class="c1"># Medium dataset (500MB)</span>
-<a id="__codelineno-29-5" name="__codelineno-29-5" href="#__codelineno-29-5"></a>wget<span class="w"> </span>https://example.com/bfs2_test_medium.nd2
-</code></pre></div>
-<h3 id="provided-examples">Provided Examples<a class="headerlink" href="#provided-examples" title="Permanent link">&para;</a></h3>
-<p>The repository includes example data in <code>tests/data/</code>:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-30-1" name="__codelineno-30-1" href="#__codelineno-30-1"></a>tests/data/
-<a id="__codelineno-30-2" name="__codelineno-30-2" href="#__codelineno-30-2"></a>├──<span class="w"> </span>small_3d.tif<span class="w">          </span><span class="c1"># 10 × 128 × 128 (Z, Y, X)</span>
-<a id="__codelineno-30-3" name="__codelineno-30-3" href="#__codelineno-30-3"></a>├──<span class="w"> </span>small_4d.tif<span class="w">          </span><span class="c1"># 5 × 10 × 128 × 128 (T, Z, Y, X)</span>
-<a id="__codelineno-30-4" name="__codelineno-30-4" href="#__codelineno-30-4"></a>├──<span class="w"> </span>multichannel.nd2<span class="w">      </span><span class="c1"># 2 channels</span>
-<a id="__codelineno-30-5" name="__codelineno-30-5" href="#__codelineno-30-5"></a>└──<span class="w"> </span>parameters_template.csv
-</code></pre></div>
-<p>Run examples:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-31-1" name="__codelineno-31-1" href="#__codelineno-31-1"></a>pytest<span class="w"> </span>tests/test_integration/test_pipeline_e2e.py<span class="w"> </span>-v<span class="w"> </span>-s
-</code></pre></div>
-<hr />
-<h2 id="next-steps">Next Steps<a class="headerlink" href="#next-steps" title="Permanent link">&para;</a></h2>
-<p>Now that you've run your first analysis:</p>
-<ol>
-<li><strong>Learn Parameters:</strong> Read <a href="../BFS2_Parameter_Guide/">BFS2_Parameter_Guide.md</a></li>
-<li><strong>Optimize Settings:</strong> Experiment with segmentation parameters</li>
-<li><strong>Batch Process:</strong> Scale up to multiple datasets</li>
-<li><strong>Extract Features:</strong> Analyze feature outputs in Python/R</li>
-<li><strong>Contribute:</strong> See <a href="https://github.com/AllenCell/biofile-segmentation/blob/main/CONTRIBUTING.md">CONTRIBUTING.md</a></li>
+<li>Run on 1-2 timepoints</li>
+<li>Verify results</li>
+<li>Iterate until satisfied, then run headless on full dataset</li>
 </ol>
 <hr />
 <h2 id="common-issues">Common Issues<a class="headerlink" href="#common-issues" title="Permanent link">&para;</a></h2>
 <h3 id="module-not-found-bfs2">"Module not found: bfs2"<a class="headerlink" href="#module-not-found-bfs2" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-32-1" name="__codelineno-32-1" href="#__codelineno-32-1"></a><span class="c1"># Install in editable mode</span>
-<a id="__codelineno-32-2" name="__codelineno-32-2" href="#__codelineno-32-2"></a>conda<span class="w"> </span>activate<span class="w"> </span>bfs2
-<a id="__codelineno-32-3" name="__codelineno-32-3" href="#__codelineno-32-3"></a>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--system<span class="w"> </span>-e<span class="w"> </span>.
+<div class="highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="c1"># Install in editable mode</span>
+<a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a><span class="nb">source</span><span class="w"> </span>.venv/bin/activate
+<a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--system<span class="w"> </span>-e<span class="w"> </span>.
 </code></pre></div>
 <h3 id="cellpose-version-conflict">"Cellpose version conflict"<a class="headerlink" href="#cellpose-version-conflict" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-33-1" name="__codelineno-33-1" href="#__codelineno-33-1"></a><span class="c1"># Ensure correct environment for each step:</span>
-<a id="__codelineno-33-2" name="__codelineno-33-2" href="#__codelineno-33-2"></a><span class="c1"># Denoising → bfs2-cp3</span>
-<a id="__codelineno-33-3" name="__codelineno-33-3" href="#__codelineno-33-3"></a><span class="c1"># Everything else → bfs2</span>
-</code></pre></div>
+<p>BFS2 uses separate environments for Cellpose 3 (denoising) and Cellpose 4 (segmentation). The main environment handles CP4; CP3 denoising is called as a subprocess automatically.</p>
 <h3 id="out-of-memory">"Out of memory"<a class="headerlink" href="#out-of-memory" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-34-1" name="__codelineno-34-1" href="#__codelineno-34-1"></a><span class="c1"># Reduce workers or batch size</span>
-<a id="__codelineno-34-2" name="__codelineno-34-2" href="#__codelineno-34-2"></a><span class="n">params</span><span class="p">[</span><span class="s2">&quot;seg_workers&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="mi">2</span>  <span class="c1"># Instead of 8</span>
-<a id="__codelineno-34-3" name="__codelineno-34-3" href="#__codelineno-34-3"></a><span class="n">params</span><span class="p">[</span><span class="s2">&quot;seg_batch_size&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="mi">8</span>  <span class="c1"># Instead of 32</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="c1"># Reduce batch size or workers in parameters CSV</span>
+<a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a><span class="c1"># Or use 3D bounding box cropping for testing</span>
 </code></pre></div>
 <p>For more troubleshooting, see <a href="../troubleshooting/">troubleshooting.md</a>.</p>
+<hr />
+<h2 id="next-steps">Next Steps<a class="headerlink" href="#next-steps" title="Permanent link">&para;</a></h2>
+<ol>
+<li><strong>Learn Parameters:</strong> Read the <a href="../BFS2_Parameter_Guide/">Parameter Guide</a></li>
+<li><strong>CLI Reference:</strong> See <a href="../cli/">CLI Usage</a> for headless workflows</li>
+<li><strong>Plugins:</strong> Write custom postprocessing with the <a href="../PLUGINS/">Plugin System</a></li>
+<li><strong>Contribute:</strong> See <a href="../contributing/">Contributing</a></li>
+</ol>
 <hr />
 <h2 id="support">Support<a class="headerlink" href="#support" title="Permanent link">&para;</a></h2>
 <ul>
