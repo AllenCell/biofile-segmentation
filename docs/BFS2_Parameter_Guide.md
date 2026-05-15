@@ -1914,6 +1914,32 @@ Postprocessing converts pipeline outputs to OME-Zarr format for visualization an
 
 ---
 
+## 11A. Analytics Parameters
+
+Cross-run feature catalog and training-set parameters. See
+`workflows/analytics.md` for the full workflow.
+
+### `analytics_catalog_dir` (str)
+- **Default:** `""` (resolved via `BFS2_CATALOG_DIR` env var or `~/.bfs2/catalog`)
+- **Purpose:** Override the global feature catalog location. Set this when
+  running on shared/networked infrastructure (e.g., Beaker) so all replicas
+  register into a common catalog.
+
+### `analytics_auto_register` (bool)
+- **Default:** `True`
+- **Purpose:** When `True`, every successful `run_features()` registers its
+  output into the global catalog. Set to `False` to opt out (e.g., when
+  iterating locally and you don't want noise in the catalog).
+
+### `analytics_default_union_mode` (str)
+- **Default:** `"by_name"`
+- **Values:** `all` | `by_name` | `intersect`
+- **Purpose:** DuckDB union strategy for cross-run aggregation. `by_name`
+  fills missing columns with NULL; `intersect` keeps only common columns; `all`
+  is positional (fails on mismatch).
+
+---
+
 ## 12. Visualization Parameters
 
 ### 12.1 Overview

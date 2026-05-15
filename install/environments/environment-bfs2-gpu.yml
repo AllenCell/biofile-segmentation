@@ -24,10 +24,10 @@ dependencies:
   - scikit-learn>=1.8
   - matplotlib>=3.10
 
-  # PyTorch (GPU version with CUDA)
-  - pytorch>=2.11
-  - torchvision>=0.26
-  - pytorch-cuda=13.0
+  # PyTorch (GPU version with CUDA 13.2 — needs NVIDIA driver R580+)
+  - pytorch==2.12.0
+  - torchvision==0.27.0
+  - pytorch-cuda=13.2
 
   # Image I/O
   - tifffile>=2026.2
@@ -110,6 +110,6 @@ dependencies:
 
 # GPU Requirements:
 # - NVIDIA GPU with compute capability >= 6.0 (Pascal or newer)
-# - CUDA 12.x or 13.x drivers installed
+# - NVIDIA driver R570 or newer (R580+ for CUDA 13.2 default; R570-R579 uses CUDA 13.0 fallback)
 # - At least 6GB VRAM recommended for typical datasets
 # - For large 3D volumes, 8GB+ VRAM recommended

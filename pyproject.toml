@@ -109,24 +109,30 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# GPU acceleration (CUDA 13.x)
+# GPU acceleration (CUDA 13.2 — default, recommended for Blackwell GPUs)
+# Requires NVIDIA driver R580 or newer.
 # Pinned to match install/requirements/requirements.txt lockfile so that
-# Docker images and installers use identical CuPy versions.
+# Docker images and installers use identical versions.
+# Install torch wheels via: --index-url https://download.pytorch.org/whl/cu132
 gpu = [
     "cupy-cuda13x==14.0.1",
     "cuda-pathfinder>=1.5",
-    "torch>=2.11",
-    "torchvision>=0.26",
+    "torch==2.12.0",
+    "torchvision==0.27.0",
     "nvidia-nvcomp-cu13>=5.1",
 ]
 
-# Alternative: GPU acceleration (CUDA 12.x)
-gpu-cuda12 = [
-    "cupy-cuda12x==14.0.1",
+# Alternative: GPU acceleration (CUDA 13.0 — for users on NVIDIA driver R570
+# who can't yet upgrade to R580). Cellpose 4 Blackwell optimizations still
+# work; some kernel improvements only present in cu132 are not available.
+# Same torch version as the cu132 default; only the CUDA runtime differs.
+# Install torch wheels via: --index-url https://download.pytorch.org/whl/cu130
+gpu-cu130 = [
+    "cupy-cuda13x==14.0.1",
     "cuda-pathfinder>=1.5",
-    "torch>=2.11",
-    "torchvision>=0.26",
-    "nvidia-nvcomp-cu12>=5.1",
+    "torch==2.12.0",
+    "torchvision==0.27.0",
+    "nvidia-nvcomp-cu13>=5.1",
 ]
 
 # Headless mode (Docker/Beaker - no GUI dependencies)

@@ -627,13 +627,24 @@ if [ "$INSTALL_CP3" = true ]; then
     # Install packages - cellpose<4.0 gets Cellpose 3.x
     uv pip install --python .venv-cp3 "cellpose>=3.0,<4.0" bioio tifffile numpy psutil
 
-    # Install PyTorch for GPU support if requested
+    # Install PyTorch for GPU support if requested.
+    # Default to cu132 (CUDA 13.2 — needs NVIDIA driver R580+). If nvidia-smi
+    # reports an older driver, fall back to cu130 (R570+).
     if [ "$INSTALL_GPU" = true ]; then
         echo -e "${BLUE}  Installing PyTorch with CUDA for CP3...${NC}"
-        uv pip install --python .venv-cp3 torch torchvision --index-url https://download.pytorch.org/whl/cu130
+        TORCH_INDEX="https://download.pytorch.org/whl/cu132"
+        if command -v nvidia-smi >/dev/null 2>&1; then
+            DRIVER_VER=$(nvidia-smi --query-gpu=driver_version --format=csv,noheader 2>/dev/null | head -n 1)
+            DRIVER_MAJOR=${DRIVER_VER%%.*}
+            if [ -n "$DRIVER_MAJOR" ] && [ "$DRIVER_MAJOR" -lt 580 ] 2>/dev/null; then
+                echo -e "${BLUE}    Driver ${DRIVER_VER} < R580 — using cu130 fallback for CP3${NC}"
+                TORCH_INDEX="https://download.pytorch.org/whl/cu130"
+            fi
+        fi
+        uv pip install --python .venv-cp3 torch==2.12.0 torchvision==0.27.0 --index-url "$TORCH_INDEX"
     else
         echo -e "${BLUE}  Installing PyTorch CPU-only for CP3...${NC}"
-        uv pip install --python .venv-cp3 torch torchvision
+        uv pip install --python .venv-cp3 torch==2.12.0 torchvision==0.27.0
     fi
 
     # Get absolute path to CP3 environment
