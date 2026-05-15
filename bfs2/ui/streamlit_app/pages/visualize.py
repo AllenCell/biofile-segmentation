@@ -326,7 +326,12 @@ def export_annotations_for_training(
 
 
 def scan_mask_directories(project_root: Path) -> list[tuple[str, str]]:
-    """Scan project for available mask directories."""
+    """Scan project for available mask directories.
+
+    Returns a list of (display_name, relative_path) tuples. OME-Zarr mask
+    directories are prefixed with "OME-Zarr" so the launcher can distinguish
+    them from local TIF folders.
+    """
     available = []
 
     # Check for tracked masks in tracked/ folder
@@ -349,11 +354,29 @@ def scan_mask_directories(project_root: Path) -> list[tuple[str, str]]:
     if masks_path.exists():
         available.append(("Masks", "Masks"))
 
+    # Check for OME-Zarr postprocessing output (ZarrOut/{tracked,segment,...})
+    zarr_out = project_root / "ZarrOut"
+    if zarr_out.exists():
+        zarr_mask_subdirs = ["tracked", "segment", "segmented", "masks", "TRACK_zarr", "SEG_zarr"]
+        for sub_name in zarr_mask_subdirs:
+            sub_path = zarr_out / sub_name
+            if sub_path.exists() and any(p.suffix == ".zarr" for p in sub_path.iterdir() if p.is_dir()):
+                available.append((f"OME-Zarr {sub_name}", f"ZarrOut/{sub_name}"))
+        # Also check root-level zarr mask dirs (TRACK_zarr/, SEG_zarr/)
+        for sub_name in ["TRACK_zarr", "SEG_zarr"]:
+            sub_path = project_root / sub_name
+            if sub_path.exists() and any(p.suffix == ".zarr" for p in sub_path.iterdir() if p.is_dir()):
+                available.append((f"OME-Zarr {sub_name}", sub_name))
+
     return available
 
 
 def scan_image_directories(project_root: Path) -> list[tuple[str, str]]:
-    """Scan project for available image/raw directories."""
+    """Scan project for available image/raw directories.
+
+    Includes both local TIF folders and OME-Zarr postprocessed datasets
+    under ``ZarrOut/``.
+    """
     available = []
 
     # Check preprocessed directory for image subdirs
@@ -374,6 +397,20 @@ def scan_image_directories(project_root: Path) -> list[tuple[str, str]]:
         dir_path = project_root / dir_name
         if dir_path.exists() and any(dir_path.rglob("*.tif")):
             available.append((display_name, dir_name))
+
+    # Check for OME-Zarr postprocessing output (ZarrOut/{Raw,FixedOffsetCorrected,...})
+    zarr_out = project_root / "ZarrOut"
+    if zarr_out.exists():
+        for subdir in zarr_out.iterdir():
+            if not subdir.is_dir():
+                continue
+            # Skip mask subdirs (handled by scan_mask_directories)
+            name_lower = subdir.name.lower()
+            if name_lower in ("tracked", "segment", "segmented", "masks", "track_zarr", "seg_zarr"):
+                continue
+            # Must contain .zarr folders
+            if any(p.suffix == ".zarr" for p in subdir.iterdir() if p.is_dir()):
+                available.append((f"OME-Zarr {subdir.name}", f"ZarrOut/{subdir.name}"))
 
     return available
 
@@ -413,55 +450,156 @@ def render_napari_tab(params: dict, project_root: Path):
     st.markdown("### Launch Napari Viewer")
     st.caption("Uses the BFS2 visualization module with position selector and track filter widgets")
 
+    # ==================== DATA SOURCE TYPE ====================
+    # Detect what's available locally vs as OME-Zarr postprocessed output
+    zarr_out_root = project_root / "ZarrOut"
+    has_zarr = False
+    if zarr_out_root.exists():
+        try:
+            has_zarr = any(
+                any(p.suffix == ".zarr" for p in sub.iterdir() if p.is_dir())
+                for sub in zarr_out_root.iterdir()
+                if sub.is_dir()
+            )
+        except OSError:
+            has_zarr = False
+
+    source_options = ["Local TIFs", "OME-Zarr (Postprocessed)", "Network OME-Zarr Path"]
+    default_source = "OME-Zarr (Postprocessed)" if has_zarr else "Local TIFs"
+
+    sm.radio(
+        "Data Source",
+        "viz_data_source",
+        options=source_options,
+        default=default_source,
+        help=(
+            "Local TIFs: scan project for .tif folders. "
+            "OME-Zarr: use postprocessed .zarr files in this project's ZarrOut/. "
+            "Network: enter a custom path to OME-Zarr files (e.g., on a network drive)."
+        ),
+    )
+    data_source_choice = sm.get("viz_data_source") or default_source
+    is_zarr_mode = data_source_choice in ("OME-Zarr (Postprocessed)", "Network OME-Zarr Path")
+
+    # Network path input
+    network_zarr_raw = ""
+    network_zarr_mask = ""
+    if data_source_choice == "Network OME-Zarr Path":
+        st.caption("Enter the network path to a ZarrOut-style directory")
+        sm.text_input(
+            "Network ZarrOut root (auto-discovers Raw/ and tracked/)",
+            "viz_network_zarr_root",
+            default="",
+            placeholder=r"\\server\share\project\ZarrOut",
+            help="Will auto-discover Raw/ and tracked/ subdirectories",
+        )
+        network_root = sm.get("viz_network_zarr_root") or ""
+        if network_root:
+            from bfs2.visualization.zarr_loaders import discover_zarr_subdirs
+
+            try:
+                discovered = discover_zarr_subdirs(network_root)
+                network_zarr_raw = discovered["raw_dir"]
+                network_zarr_mask = discovered["mask_dir"]
+                if network_zarr_raw or network_zarr_mask:
+                    st.success(
+                        f"Discovered: raw={Path(network_zarr_raw).name if network_zarr_raw else 'none'}, "
+                        f"mask={Path(network_zarr_mask).name if network_zarr_mask else 'none'}"
+                    )
+                else:
+                    st.warning(f"No .zarr subdirectories found in {network_root}")
+            except Exception as e:
+                st.error(f"Error scanning network path: {e}")
+
     # ==================== DATA SOURCES ====================
     st.markdown("**Data Sources**")
     col_src1, col_src2 = st.columns(2)
 
-    with col_src1:
-        # Image/Raw source selector
-        available_image_dirs = scan_image_directories(project_root)
+    def _is_zarr_option(name: str) -> bool:
+        return name.startswith("OME-Zarr")
 
-        if available_image_dirs:
-            image_options = dict(available_image_dirs)
-            image_option_keys = list(image_options.keys())
-            # Default to first option if nothing in CSV
-            default_selections = [image_option_keys[0]] if image_option_keys else []
-            sm.multiselect(
-                "Image Sources",
-                "viz_image_sources",
-                options=image_option_keys,
-                default=default_selections,
-                help="Select one or more directories containing raw/preprocessed images",
-            )
-            selected_images = sm.get("viz_image_sources") or []
-            image_dirs = [project_root / image_options[img] for img in selected_images]
-        else:
+    with col_src1:
+        if data_source_choice == "Network OME-Zarr Path":
+            if network_zarr_raw:
+                st.info(f"Image source: {network_zarr_raw}")
+            image_dirs = [Path(network_zarr_raw)] if network_zarr_raw else []
             selected_images = []
-            image_dirs = []
-            st.warning("No image directories found")
+        else:
+            # Image/Raw source selector
+            all_image_dirs = scan_image_directories(project_root)
+            available_image_dirs = [(n, p) for n, p in all_image_dirs if _is_zarr_option(n) == is_zarr_mode]
+
+            if available_image_dirs:
+                image_options = dict(available_image_dirs)
+                image_option_keys = list(image_options.keys())
+                default_selections = [image_option_keys[0]] if image_option_keys else []
+                # Sanitize stale session-state selections *before* constructing
+                # the multiselect. After switching TIF/Zarr/network modes the
+                # stored values can reference options that no longer exist,
+                # which would make Streamlit raise InvalidOptionValue while
+                # building the widget. Filtering afterward is too late.
+                current_image_selection = sm.get("viz_image_sources") or []
+                valid_image_selection = [v for v in current_image_selection if v in image_options]
+                if valid_image_selection != current_image_selection:
+                    st.session_state["viz_image_sources"] = valid_image_selection
+                sm.multiselect(
+                    "Image Sources",
+                    "viz_image_sources",
+                    options=image_option_keys,
+                    default=valid_image_selection or default_selections,
+                    help="Select one or more directories containing raw/preprocessed images",
+                )
+                selected_images = sm.get("viz_image_sources") or []
+                # Belt-and-suspenders: still filter after the widget in case
+                # the current rerun somehow surfaces a stale value.
+                selected_images = [s for s in selected_images if s in image_options]
+                image_dirs = [project_root / image_options[img] for img in selected_images]
+            else:
+                selected_images = []
+                image_dirs = []
+                if is_zarr_mode:
+                    st.warning("No OME-Zarr image directories found in ZarrOut/")
+                else:
+                    st.warning("No TIF image directories found")
 
     with col_src2:
-        # Mask source selector - multiselect for multiple mask layers
-        available_mask_dirs = scan_mask_directories(project_root)
-
-        if available_mask_dirs:
-            mask_options = dict(available_mask_dirs)
-            mask_option_keys = list(mask_options.keys())
-            # Default to first option if nothing in CSV
-            default_selections = [mask_option_keys[0]] if mask_option_keys else []
-            sm.multiselect(
-                "Mask Sources",
-                "viz_mask_sources",
-                options=mask_option_keys,
-                default=default_selections,
-                help="Select one or more mask directories (tracked and/or segmented)",
-            )
-            selected_masks = sm.get("viz_mask_sources") or []
-            mask_dirs = [project_root / mask_options[msk] for msk in selected_masks]
-        else:
+        if data_source_choice == "Network OME-Zarr Path":
+            if network_zarr_mask:
+                st.info(f"Mask source: {network_zarr_mask}")
+            mask_dirs = [Path(network_zarr_mask)] if network_zarr_mask else []
             selected_masks = []
-            mask_dirs = []
-            st.warning("No mask directories found. Run segmentation or tracking first.")
+        else:
+            # Mask source selector
+            all_mask_dirs = scan_mask_directories(project_root)
+            available_mask_dirs = [(n, p) for n, p in all_mask_dirs if _is_zarr_option(n) == is_zarr_mode]
+
+            if available_mask_dirs:
+                mask_options = dict(available_mask_dirs)
+                mask_option_keys = list(mask_options.keys())
+                default_selections = [mask_option_keys[0]] if mask_option_keys else []
+                # Sanitize stale session-state selections *before* constructing
+                # the multiselect (see Image Sources above for rationale).
+                current_mask_selection = sm.get("viz_mask_sources") or []
+                valid_mask_selection = [v for v in current_mask_selection if v in mask_options]
+                if valid_mask_selection != current_mask_selection:
+                    st.session_state["viz_mask_sources"] = valid_mask_selection
+                sm.multiselect(
+                    "Mask Sources",
+                    "viz_mask_sources",
+                    options=mask_option_keys,
+                    default=valid_mask_selection or default_selections,
+                    help="Select one or more mask directories (tracked and/or segmented)",
+                )
+                selected_masks = sm.get("viz_mask_sources") or []
+                selected_masks = [s for s in selected_masks if s in mask_options]
+                mask_dirs = [project_root / mask_options[msk] for msk in selected_masks]
+            else:
+                selected_masks = []
+                mask_dirs = []
+                if is_zarr_mode:
+                    st.warning("No OME-Zarr mask directories found in ZarrOut/")
+                else:
+                    st.warning("No TIF mask directories found. Run segmentation or tracking first.")
 
     if not mask_dirs:
         st.error("Cannot launch visualization without mask data. Select at least one mask source.")
@@ -825,6 +963,7 @@ def render_napari_tab(params: dict, project_root: Path):
             annotation_add_timestamp=ann_add_timestamp,
             image_dirs=image_dirs,
             mask_dirs=mask_dirs,
+            source_type="zarr" if is_zarr_mode else "tif",
         )
 
 
@@ -1582,6 +1721,7 @@ def launch_napari_subprocess(
     annotation_add_timestamp: bool = True,
     image_dirs: list[Path] | None = None,
     mask_dirs: list[Path] | None = None,
+    source_type: str = "tif",
 ):
     """Launch Napari in a separate process using the BFS2 visualization module.
 
@@ -1750,6 +1890,7 @@ from bfs2.visualization import (
     discover_positions,
     load_additional_layers,
 )
+from bfs2.visualization.zarr_loaders import discover_positions_zarr
 
 # Configuration - primary directories for VisualizationState
 raw_dir = r"{safe_raw_dir}"
@@ -1758,11 +1899,13 @@ voxel_size = ({voxel_z}, {voxel_xy}, {voxel_xy})
 enable_annotations = {str(enable_annotations)}
 annotations_file = r"{annotations_file}"
 annotation_classes_str = "{safe_annotation_classes}"
+source_type = "{source_type}"
 
 # Additional directories to load as extra layers
 additional_raw_dirs = {safe_additional_raw_dirs}
 additional_mask_dirs = {safe_additional_mask_dirs}
 
+print(f"[INFO] Source type: {{source_type}}")
 print(f"[INFO] Primary raw dir: {{raw_dir}}")
 print(f"[INFO] Primary mask dir: {{mask_dir}}")
 if additional_raw_dirs:
@@ -1774,28 +1917,30 @@ print(f"[INFO] Annotations enabled: {{enable_annotations}}")
 if annotation_classes_str:
     print(f"[INFO] Custom annotation classes: {{annotation_classes_str}}")
 
-# Debug: Check for tracking_data.json files
-print("[DEBUG] Searching for tracking_data.json files...")
-import glob
-json_files = glob.glob(os.path.join(mask_dir, "**/tracking_data.json"), recursive=True)
-if json_files:
-    print(f"[INFO] Found {{len(json_files)}} tracking_data.json files:")
-    for jf in json_files[:5]:
-        print(f"  - {{jf}}")
-else:
-    print("[WARN] No tracking_data.json files found in mask_dir")
-    # List structure to help debug
-    try:
-        for pos_dir in os.listdir(mask_dir)[:3]:
-            pos_path = os.path.join(mask_dir, pos_dir)
-            if os.path.isdir(pos_path):
-                contents = os.listdir(pos_path)[:10]
-                print(f"[DEBUG] {{pos_dir}}/: {{contents}}")
-    except Exception as e:
-        print(f"[DEBUG] Error listing directories: {{e}}")
+# Debug: Check for tracking_data.json files (only for TIF; zarr loader handles its own search)
+if source_type != "zarr":
+    print("[DEBUG] Searching for tracking_data.json files...")
+    import glob
+    json_files = glob.glob(os.path.join(mask_dir, "**/tracking_data.json"), recursive=True)
+    if json_files:
+        print(f"[INFO] Found {{len(json_files)}} tracking_data.json files:")
+        for jf in json_files[:5]:
+            print(f"  - {{jf}}")
+    else:
+        print("[WARN] No tracking_data.json files found in mask_dir")
+        # List structure to help debug
+        try:
+            for pos_dir in os.listdir(mask_dir)[:3]:
+                pos_path = os.path.join(mask_dir, pos_dir)
+                if os.path.isdir(pos_path):
+                    contents = os.listdir(pos_path)[:10]
+                    print(f"[DEBUG] {{pos_dir}}/: {{contents}}")
+        except Exception as e:
+            print(f"[DEBUG] Error listing directories: {{e}}")
 
 # Initialize state (line 196-200 of launch_annotator.py)
 state = VisualizationState(voxel_size=voxel_size)
+state.source_type = source_type
 state.raw_dir = raw_dir
 state.mask_dir = mask_dir
 state.image_channels = None  # Load all
@@ -1803,8 +1948,13 @@ state.mask_channels = None   # Load all
 state.additional_mask_dirs = additional_mask_dirs
 state.additional_raw_dirs = additional_raw_dirs
 
-# Discover available positions (line 225 of launch_annotator.py)
-all_positions = discover_positions(mask_dir)
+if source_type == "zarr":
+    state.zarr_raw_dir = raw_dir
+    state.zarr_mask_dir = mask_dir
+    all_positions = discover_positions_zarr(mask_dir)
+else:
+    # Discover available positions (line 225 of launch_annotator.py)
+    all_positions = discover_positions(mask_dir)
 
 if not all_positions:
     print(f"[ERROR] No valid positions found in {{mask_dir}}")

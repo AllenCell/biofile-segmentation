@@ -93,6 +93,12 @@ class VisualizationState:
         self.on_scene_loaded_callbacks: list = []  # Callbacks fired after scene loads
         self._class_colors: dict = {}  # Class name -> hex color, populated by launch_annotator
         self._predictions_df = None  # pd.DataFrame or None, populated by launch_annotator
+        # OME-Zarr source support
+        # source_type: "tif" (legacy folder of TIFs), "zarr" (OME-Zarr postprocessed),
+        # or "auto" (detect from contents)
+        self.source_type: str = "tif"
+        self.zarr_raw_dir: str = ""
+        self.zarr_mask_dir: str = ""
 
 
 def create_position_selector_widget(state: VisualizationState, available_scene_ids: list[str]):
@@ -191,15 +197,41 @@ def create_position_selector_widget(state: VisualizationState, available_scene_i
         print("[DEBUG] Layers cleared, loading new scene...")
 
         # Load data for selected scene (line 1146)
+        # Dispatch to TIF or Zarr loader based on state.source_type
+        zarr_tracking_json_path: str | None = None
         try:
-            channel_data = load_position_data(
-                scene_id,
-                state.raw_dir,
-                state.mask_dir,
-                state.voxel_size,
-                image_channels=state.image_channels,
-                mask_channels=state.mask_channels,
-            )
+            if state.source_type == "zarr":
+                from .napari_viewer import load_position_data_auto
+                from .zarr_loaders import find_tracking_json_for_zarr
+
+                raw_source = state.zarr_raw_dir or state.raw_dir
+                mask_source = state.zarr_mask_dir or state.mask_dir
+                channel_data, resolved_voxel_size = load_position_data_auto(
+                    position=scene_id,
+                    raw_source=raw_source,
+                    mask_source=mask_source,
+                    source_type="zarr",
+                    voxel_size=state.voxel_size,
+                    image_channels=state.image_channels,
+                    mask_channels=state.mask_channels,
+                )
+                # Update state's voxel size from zarr metadata
+                state.voxel_size = resolved_voxel_size
+                # Resolve the tracking JSON path for this zarr position so
+                # the lineage graph can be built below. The legacy
+                # ``{mask_dir}/{position}/tracking_data.json`` layout used by
+                # the TIF loader does not exist for Zarr outputs.
+                if mask_source:
+                    zarr_tracking_json_path = find_tracking_json_for_zarr(mask_source, scene_id)
+            else:
+                channel_data = load_position_data(
+                    scene_id,
+                    state.raw_dir,
+                    state.mask_dir,
+                    state.voxel_size,
+                    image_channels=state.image_channels,
+                    mask_channels=state.mask_channels,
+                )
         except Exception as e:
             print(f"[ERROR] Exception in load_position_data: {e}")
             import traceback
@@ -278,7 +310,13 @@ def create_position_selector_widget(state: VisualizationState, available_scene_i
             try:
                 print(f"[DIAG] Calling add_tracks_layer for scene={scene_id}, scale={scale}, mask_dir={state.mask_dir}")
                 tracks_layer = add_tracks_layer(
-                    state.viewer, tr_data, scene_id, scale, state.mask_dir, blending="additive"
+                    state.viewer,
+                    tr_data,
+                    scene_id,
+                    scale,
+                    state.mask_dir,
+                    blending="additive",
+                    tracking_json_path=zarr_tracking_json_path,
                 )
 
                 # Store track data and layer globally (line 1377)
