@@ -709,6 +709,15 @@ class PostprocessParameters:
     post_include_mask_zarrs: bool = True
 
 
+@dataclass
+class AnalyticsParameters:
+    """Analytics catalog and training-set parameters."""
+
+    analytics_catalog_dir: str = ""  # empty -> resolve via env / ~/.bfs2/catalog
+    analytics_auto_register: bool = True
+    analytics_default_union_mode: Literal["all", "by_name", "intersect"] = "by_name"
+
+
 # ============================================================================
 # COMPLETE CONFIGURATION
 # ============================================================================
@@ -744,6 +753,7 @@ class BFS2Configuration:
     classification: ClassificationParameters = field(default_factory=ClassificationParameters)
     plugins: PluginsParameters = field(default_factory=PluginsParameters)
     postprocess: PostprocessParameters = field(default_factory=PostprocessParameters)
+    analytics: AnalyticsParameters = field(default_factory=AnalyticsParameters)
 
     @classmethod
     def from_defaults(cls, config_name: str = "standard") -> BFS2Configuration:
@@ -829,6 +839,13 @@ class BFS2Configuration:
             messages.append(
                 f"ERROR: tracking.phenotype_split_confidence={self.tracking.phenotype_split_confidence} is out of range. "
                 "Set a value between 0.0 and 1.0 inclusive."
+            )
+
+        valid_union_modes = {"all", "by_name", "intersect"}
+        if self.analytics.analytics_default_union_mode not in valid_union_modes:
+            messages.append(
+                f"ERROR: analytics.analytics_default_union_mode={self.analytics.analytics_default_union_mode!r} "
+                f"is invalid. Set it to one of: {sorted(valid_union_modes)}."
             )
 
         return messages
