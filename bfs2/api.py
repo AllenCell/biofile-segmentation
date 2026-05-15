@@ -297,6 +297,13 @@ def run_preprocessing(
                     },
                 )
 
+                summary_metrics: dict[str, Any] = {
+                    "stages_run": preproc_result.get("stages_run", []),
+                }
+                if "merged_nuclei_channel_index" in preproc_result:
+                    summary_metrics["merged_nuclei_channel_index"] = preproc_result["merged_nuclei_channel_index"]
+                    summary_metrics["nuclei_merge_method"] = preproc_result.get("nuclei_merge_method", "sum")
+
                 result = PreprocessResult(
                     analysis_id=request.analysis_id,
                     run_id=request.run_id,
@@ -304,9 +311,7 @@ def run_preprocessing(
                     output_dir=output_dir,
                     channels_processed=channels_processed,
                     artifacts=artifacts,
-                    summary_metrics={
-                        "stages_run": preproc_result.get("stages_run", []),
-                    },
+                    summary_metrics=summary_metrics,
                     started_at=started_at,
                     completed_at=datetime.now().isoformat(),
                     duration_seconds=time.perf_counter() - start_time,
@@ -1206,8 +1211,7 @@ def run_features(
                 _cp_zernike_3d_mode = str(getattr(request, "cp_zernike_3d_mode", "projections")).strip().lower()
                 if _cp_zernike_3d_mode not in {"projections", "full3d"}:
                     raise ValueError(
-                        f"Invalid cp_zernike_3d_mode: {_cp_zernike_3d_mode!r}. "
-                        f"Valid values are: projections, full3d."
+                        f"Invalid cp_zernike_3d_mode: {_cp_zernike_3d_mode!r}. Valid values are: projections, full3d."
                     )
                 feat_params = {
                     # Compartments and mask patterns

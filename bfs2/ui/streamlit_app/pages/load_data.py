@@ -2286,6 +2286,53 @@ def render_processing_params(meta: dict, params: dict, file_path: str = ""):
         st.session_state["nuclei_channel_index"] = nuclei_ch
         set_state("nuclei_ch_idx", nuclei_ch)
 
+        # Secondary nuclei channel for dual H2B experiments.
+        # -1 (None) is the default — preserves single-channel behavior.
+        # Uses selectbox (not multiselect) per CLAUDE.md to avoid stale empty-list state.
+        current_nuc2 = int(get_param(params, "nuclei_channel_index_secondary", -1))
+        nuc2_options = [-1] + [i for i in nuc_options if i != nuclei_ch]
+        nuc2_default = current_nuc2 if current_nuc2 in nuc2_options else -1
+        if (
+            "nuclei_channel_index_secondary_sel" not in st.session_state
+            or st.session_state["nuclei_channel_index_secondary_sel"] not in nuc2_options
+        ):
+            st.session_state["nuclei_channel_index_secondary_sel"] = nuc2_default
+        nuclei_ch2 = st.selectbox(
+            "Nuclei FL Channel 2 (dual H2B)",
+            options=nuc2_options,
+            format_func=lambda x, _names=_nuc_names, _nc=_n_ch: (
+                "— None —" if x == -1 else (_names[x] if x < len(_names) else f"Channel {x}")
+            ),
+            key="nuclei_channel_index_secondary_sel",
+            help=(
+                "Optional second nuclei channel for dual H2B sorting experiments. "
+                "Both channels are preprocessed independently, then summed into a "
+                "merged channel used for segmentation/tracking. Per-channel "
+                "intensities remain available for classification."
+            ),
+        )
+        if nuclei_ch2 != current_nuc2:
+            set_param("nuclei_channel_index_secondary", nuclei_ch2)
+        st.session_state["nuclei_channel_index_secondary"] = nuclei_ch2
+        set_state("nuclei_ch_idx_secondary", nuclei_ch2)
+
+        if nuclei_ch2 != -1:
+            merged_idx = int(get_param(params, "channel_count", _n_ch))
+            st.info(
+                f"Dual nuclei mode active: C{nuclei_ch} + C{nuclei_ch2} will be "
+                f"preprocessed independently and merged into C{merged_idx} "
+                f"(nuclei_merged) for segmentation."
+            )
+            # Auto-enable the merge flag when a secondary channel is chosen.
+            # get_param may return a string ("false"), so normalise to bool.
+            _merge_already_on = str(get_param(params, "nuclei_merge_enabled", False)).strip().lower() in (
+                "true",
+                "1",
+                "yes",
+            )
+            if not _merge_already_on:
+                set_param("nuclei_merge_enabled", True)
+
     _cyto_names = ["None"] + list(proc_channel_names)
 
     with col2:

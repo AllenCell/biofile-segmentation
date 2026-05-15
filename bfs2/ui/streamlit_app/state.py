@@ -377,6 +377,7 @@ def sync_widget_state_from_params(params: dict[str, str]) -> None:
         r"^post_channel_select_-?\d+$",
         r"^step_.+$",
         r"^nuclei_channel_index_sel$",
+        r"^nuclei_channel_index_secondary_sel$",
         r"^cyto_channel_index_sel$",
         r"^bf_channel_index_sel$",
         r"^csv_crop_roi_channel_sel$",

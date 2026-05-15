@@ -963,6 +963,35 @@ def render_preprocessing_page():
     params = get_params()
     _sync_preprocessing_widget_state_from_params(params)
 
+    # Dual nuclei mode banner
+    try:
+        _primary_nuc = int(get_param(params, "nuclei_channel_index", 0))
+        _secondary_nuc = int(get_param(params, "nuclei_channel_index_secondary", -1))
+    except (TypeError, ValueError):
+        _primary_nuc, _secondary_nuc = 0, -1
+    if _secondary_nuc >= 0 and _secondary_nuc != _primary_nuc:
+        _merge_method = get_param(params, "nuclei_merge_method", "sum")
+        _merge_enabled = str(get_param(params, "nuclei_merge_enabled", False)).strip().lower() in (
+            "true",
+            "1",
+            "yes",
+        )
+        if _merge_enabled:
+            st.info(
+                f"**Dual nuclei mode active.** Channels C{_primary_nuc} and C{_secondary_nuc} "
+                f"will be processed through every enabled stage (black reference, "
+                f"z-attenuation, denoise) and then merged ({_merge_method}) into a "
+                f"synthetic nuclei channel for segmentation and tracking. Both channels "
+                f"are auto-included in each stage's channel list."
+            )
+        else:
+            st.warning(
+                f"Secondary nuclei channel C{_secondary_nuc} is set, but "
+                f"`nuclei_merge_enabled` is off. The second channel will be "
+                f"preprocessed but not merged. Enable merging in Load Data or set "
+                f"`nuclei_merge_enabled=True`."
+            )
+
     # Check if data is loaded
     raw_path = get_param(params, "raw", "")
 
@@ -2461,6 +2490,32 @@ def run_preprocessing_action(params: dict):
                 # Store the preprocessing folder name for downstream steps
                 set_param("preproc_output_folder", output_folder)
                 set_state("preproc_output_folder", output_folder)
+
+                # Dual nuclei merge: register the synthetic merged channel so
+                # segmentation / features pages can see it and default to it.
+                merged_idx = (result.summary_metrics or {}).get("merged_nuclei_channel_index")
+                if merged_idx is not None:
+                    merged_idx = int(merged_idx)
+                    method = (result.summary_metrics or {}).get("nuclei_merge_method", "sum")
+                    from ..params import batch_update_params
+
+                    current_count = int(get_param(params, "channel_count", 0))
+                    new_count = max(current_count, merged_idx + 1)
+                    updates: dict[str, str] = {
+                        f"ch{merged_idx}_name": "nuclei_merged",
+                        f"ch{merged_idx}_description": f"Merged nuclei channel (method={method})",
+                        "seg_nuclei_channel_index": str(merged_idx),
+                    }
+                    if new_count != current_count:
+                        updates["channel_count"] = str(new_count)
+                    # Persist all merged-channel metadata in a single CSV write
+                    batch_update_params(updates, save=True, backup=False)
+                    st.info(
+                        f"Dual nuclei merge complete: merged channel is C{merged_idx} "
+                        f"(nuclei_merged, method={method}). Segmentation will default "
+                        f"to this channel. Per-channel originals remain available for "
+                        f"classification."
+                    )
 
                 # Store label-free virtual channel indices if LabelFree output exists
                 if get_param(params, "label_free_enabled", False):

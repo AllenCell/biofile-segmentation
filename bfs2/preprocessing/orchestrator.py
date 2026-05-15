@@ -2092,6 +2092,48 @@ def _run_stage_row(
     return stage_fn(row_data, stage_name, None)
 
 
+def _ensure_dual_nuclei_stage_channels(params: dict) -> None:
+    """When dual nuclei merge is enabled, force both nuclei channels into every
+    per-stage channel list so neither is accidentally excluded from preprocessing.
+
+    Operates in place on ``params``. No-op if the feature is disabled, the
+    secondary channel is unset, or the user explicitly requested ``all``.
+    """
+    merge_enabled = str(params.get("nuclei_merge_enabled", "False")).lower() in (
+        "true",
+        "1",
+        "yes",
+    )
+    if not merge_enabled:
+        return
+    try:
+        primary = int(params.get("nuclei_channel_index", 0) or 0)
+        secondary = int(params.get("nuclei_channel_index_secondary", -1) or -1)
+    except (TypeError, ValueError):
+        return
+    if secondary < 0 or secondary == primary:
+        return
+
+    required = {primary, secondary}
+    for key in ("blackref_channels", "zatt_channels", "denoise_channels"):
+        current = str(params.get(key, "")).strip()
+        if not current or current.lower() == "all":
+            continue
+        try:
+            existing = {int(x.strip()) for x in current.split(",") if x.strip()}
+        except ValueError:
+            # Unparseable — leave untouched, user edited manually.
+            continue
+        if required.issubset(existing):
+            continue
+        merged = sorted(existing | required)
+        params[key] = ",".join(str(i) for i in merged)
+        logger.info(
+            f"[dual-nuclei] Auto-included nuclei channels {sorted(required)} "
+            f"in {key} (was: {current}, now: {params[key]})"
+        )
+
+
 def _process_single_raw_file(
     raw_path: str,
     output_dir: Path,
@@ -2119,6 +2161,13 @@ def _process_single_raw_file(
     raw_path = get_zarr_parent_if_resolution_level(raw_path)
 
     stages_run = []
+
+    # Dual nuclei auto-injection: when nuclei_merge_enabled and a secondary
+    # nuclei channel is set, ensure BOTH primary and secondary channels appear
+    # in every per-stage channel list (blackref/zatt/denoise). This guarantees
+    # both channels are preprocessed independently before merging, without
+    # requiring the user to manually tick both boxes in each stage's UI.
+    _ensure_dual_nuclei_stage_channels(params)
 
     # Determine scene selection
     scenes = scene_override or params.get("scene", "all")
@@ -3013,14 +3062,78 @@ def _process_single_raw_file(
         current_input = dn_output
         stages_run.append("denoise")
 
+    # --- Dual nuclei channel merge (runs after ALL preprocessing stages) ---
+    merged_nuclei_channel_index: int | None = None
+    nuclei_merge_method: str | None = None
+    if str(params.get("nuclei_merge_enabled", "False")).lower() in ("true", "1", "yes"):
+        try:
+            primary_nuc = int(params.get("nuclei_channel_index", 0) or 0)
+            secondary_nuc = int(params.get("nuclei_channel_index_secondary", -1) or -1)
+        except (TypeError, ValueError):
+            primary_nuc, secondary_nuc = 0, -1
+
+        if secondary_nuc >= 0 and secondary_nuc != primary_nuc:
+            from bfs2.preprocessing.channel_merger import (
+                iter_scene_dirs,
+                merge_nuclei_channels,
+            )
+
+            try:
+                channel_count = int(params.get("channel_count", 0) or 0)
+            except (TypeError, ValueError):
+                channel_count = 0
+            merged_idx = max(channel_count, primary_nuc + 1, secondary_nuc + 1)
+            method = str(params.get("nuclei_merge_method", "sum")).lower()
+            if method not in ("sum", "max", "mean"):
+                logger.warning(f"Unknown nuclei_merge_method '{method}', falling back to 'sum'")
+                method = "sum"
+
+            logger.info(
+                f"[dual-nuclei] Merging C{primary_nuc} + C{secondary_nuc} -> "
+                f"C{merged_idx} (method={method}) in {current_input}"
+            )
+
+            scene_dirs = iter_scene_dirs(current_input)
+            if not scene_dirs:
+                logger.warning(f"[dual-nuclei] No scene directories or TIFFs found in {current_input}; skipping merge.")
+            else:
+                merged_any = False
+                for scene_dir in scene_dirs:
+                    try:
+                        written = merge_nuclei_channels(
+                            scene_dir=scene_dir,
+                            primary_channel_idx=primary_nuc,
+                            secondary_channel_idx=secondary_nuc,
+                            merged_channel_idx=merged_idx,
+                            method=method,
+                        )
+                        if written:
+                            merged_any = True
+                            logger.info(f"[dual-nuclei] Wrote {len(written)} merged TIFF(s) in {scene_dir.name}")
+                    except ValueError as e:
+                        logger.error(f"[dual-nuclei] Merge failed for scene {scene_dir.name}: {e}")
+                if merged_any:
+                    merged_nuclei_channel_index = merged_idx
+                    nuclei_merge_method = method
+                    stages_run.append("dual_nuclei_merge")
+        else:
+            logger.info(
+                "[dual-nuclei] nuclei_merge_enabled but secondary channel not set "
+                f"(primary={primary_nuc}, secondary={secondary_nuc}); skipping merge."
+            )
+
     logger.info(f"Preprocessing complete: {current_input}")
 
-    return {
+    result: dict[str, Any] = {
         "output_dir": current_input,
         "stages_run": stages_run,
         "channels_processed": [],
         "success": True,
     }
+    if merged_nuclei_channel_index is not None:
+        result["merged_nuclei_channel_index"] = merged_nuclei_channel_index
+        result["nuclei_merge_method"] = nuclei_merge_method
+    return result
 
 
 def _process_tiff_directory(
