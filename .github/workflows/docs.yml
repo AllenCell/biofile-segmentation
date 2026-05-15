@@ -83,7 +83,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
       - name: Deploy versioned docs (dev → latest)
-        run: mike deploy --push --update-aliases dev latest
+        run: mike deploy --push --update-aliases --alias-type=redirect dev latest
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

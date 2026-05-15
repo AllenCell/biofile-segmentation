@@ -23,8 +23,13 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 REPO_ROOT = Path(__file__).resolve().parent.parent
 WORKFLOWS_DIR = REPO_ROOT / "docs" / "workflows"
 TRAINING_DIR = WORKFLOWS_DIR / "training"
+DOCS_DIR = REPO_ROOT / "docs"
 TEMPLATES_DIR = REPO_ROOT / "scripts" / "templates"
 MANIFEST_PATH = REPO_ROOT / ".release-please-manifest.json"
+
+# Base URL of the published GitHub Pages site. Used to construct the
+# permalink stored in the audit trail of every workflow-feedback issue.
+PAGES_BASE_URL = "https://allencell.github.io/biofile-segmentation/latest/workflows"
 
 # Set to True once the repo enables GitHub Discussions with a
 # `workflow-feedback` category. While False, the build omits the
@@ -199,17 +204,27 @@ _MD_LINK_RE = re.compile(
 
 
 def rewrite_md_links_to_html(html: str, *, current_md: Path, html_targets: set[Path]) -> str:
-    """Rewrite relative ``*.md`` links to ``*.html`` *only* when the target
-    has a sibling HTML page in this build (i.e. its path resolves to one of
-    ``html_targets``). Links to MDs without HTML twins (e.g. cross-links
-    into the rest of the docs site like ``../BFS2_Parameter_Guide.md``)
-    stay as ``.md`` so they keep working on GitHub or via the published
-    docs site.
+    """Rewrite relative ``*.md`` links so they resolve correctly on the
+    deployed GitHub Pages site.
 
-    Special case: ``index.md`` inside docs/workflows/ maps to ``home.html``
-    rather than ``index.html`` (we generate the workflows landing page as
-    ``home.html`` to avoid conflicting with mkdocs's auto-render of
-    ``index.md`` under ``--strict``)."""
+    Three cases:
+
+    1. **Workflow sibling** (target has a sibling HTML in this build) →
+       rewrite to ``*.html`` so the design-system page links to its peer.
+    2. **Cross-doc into the rest of the docs tree** (e.g.
+       ``../PLUGINS.md``, ``../cli.md``) → rewrite to a trailing-slash
+       mkdocs directory URL (``../PLUGINS/``). mkdocs serves
+       ``docs/PLUGINS.md`` as ``PLUGINS/index.html`` with the default
+       ``use_directory_urls: true``; the raw ``.md`` extension 404s.
+    3. **Outside the docs tree or unresolvable** → leave the link
+       untouched so we never silently mangle a working link.
+
+    Special case: ``index.md`` inside ``docs/workflows/`` maps to
+    ``home.html`` rather than ``index.html`` (we generate the workflows
+    landing page as ``home.html`` to avoid conflicting with mkdocs's
+    auto-render of ``index.md`` under ``--strict``)."""
+
+    docs_root = DOCS_DIR.resolve()
 
     def repl(m):
         path = m.group(1)
@@ -229,7 +244,13 @@ def rewrite_md_links_to_html(html: str, *, current_md: Path, html_targets: set[P
         target_html = target.with_suffix(".html")
         if target_html in html_targets:
             return f'href="{path}.html{anchor}"'
-        return m.group(0)
+        # Cross-doc link into the rest of the docs tree → mkdocs serves it
+        # as a directory URL. Without this, ../PLUGINS.md 404s on Pages.
+        try:
+            target.relative_to(docs_root)
+        except ValueError:
+            return m.group(0)
+        return f'href="{path}/{anchor}"'
 
     return _MD_LINK_RE.sub(repl, html)
 
@@ -378,6 +399,10 @@ def render_workflow_page(
     body_html = render_markdown(body_md, current_md=md_path, html_targets=html_targets)
     changelog = git_changelog(md_path)
     md_filename = md_filename_override or md_path.relative_to(WORKFLOWS_DIR).as_posix()
+    html_rel = md_path.relative_to(WORKFLOWS_DIR).with_suffix(".html").as_posix()
+    page_url = f"{PAGES_BASE_URL}/{html_rel}"
+    last_commit_sha = changelog[0]["sha"] if changelog else ""
+    last_commit_full = changelog[0]["full_sha"] if changelog else ""
     return template.render(
         title=title,
         eyebrow=eyebrow,
@@ -390,6 +415,9 @@ def render_workflow_page(
         changelog=changelog,
         include_suggest_widget=include_suggest_widget,
         assets_root=assets_root,
+        page_url=page_url,
+        last_commit_sha=last_commit_sha,
+        last_commit_full=last_commit_full,
     )
 
 
@@ -412,6 +440,9 @@ def render_workflows_home(env, version: str, html_targets: set[Path]) -> str:
         body_md = "\n".join(body_lines[1:]).lstrip("\n")
     body_html = render_markdown(body_md, current_md=md_path, html_targets=html_targets)
     template = env.get_template("workflow.html.j2")
+    changelog = git_changelog(md_path)
+    last_commit_sha = changelog[0]["sha"] if changelog else ""
+    last_commit_full = changelog[0]["full_sha"] if changelog else ""
     return template.render(
         title=title,
         eyebrow="BFS2 · workflows",
@@ -421,9 +452,12 @@ def render_workflows_home(env, version: str, html_targets: set[Path]) -> str:
         version=version,
         md_filename="index.md",
         slug="index",
-        changelog=git_changelog(md_path),
+        changelog=changelog,
         include_suggest_widget=False,
         assets_root=".",
+        page_url=f"{PAGES_BASE_URL}/home.html",
+        last_commit_sha=last_commit_sha,
+        last_commit_full=last_commit_full,
     )
 
 

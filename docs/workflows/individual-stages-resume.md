@@ -1,7 +1,7 @@
 # Individual Stages and Resume
 
 <!-- bfs:md-only-banner-start -->
-> 🌐 **Prefer the styled version?** View it rendered: [interactive HTML page](https://htmlpreview.github.io/?https://github.com/AllenCell/biofile-segmentation/blob/main/docs/workflows/individual-stages-resume.html). The live [docs site](https://allencell.github.io/biofile-segmentation/workflows/individual-stages-resume/) deploys after each merge to `main`.
+> 🌐 **Prefer the styled version?** View it rendered: [interactive HTML page](https://allencell.github.io/biofile-segmentation/latest/workflows/individual-stages-resume.html). The live [docs site](https://allencell.github.io/biofile-segmentation/workflows/individual-stages-resume/) deploys after each merge to `main`.
 <!-- bfs:md-only-banner-end -->
 
 Run one stage at a time, debug an intermediate output, or pick up after a failure mid-pipeline. Each stage is a first-class CLI subcommand that reads from the previous stage's output directory.

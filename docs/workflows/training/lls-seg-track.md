@@ -15,7 +15,7 @@ outcome: |
 # Lattice light sheet — segmentation and tracking
 
 <!-- bfs:md-only-banner-start -->
-> 🌐 **Prefer the styled version?** View it rendered: [interactive HTML page](https://htmlpreview.github.io/?https://github.com/AllenCell/biofile-segmentation/blob/main/docs/workflows/training/lls-seg-track.html) · [training board](https://htmlpreview.github.io/?https://github.com/AllenCell/biofile-segmentation/blob/main/docs/workflows/training/board.html). Live docs site at <https://allencell.github.io/biofile-segmentation/workflows/training/lls-seg-track/> after the next deploy.
+> 🌐 **Prefer the styled version?** View it rendered: [interactive HTML page](https://allencell.github.io/biofile-segmentation/latest/workflows/training/lls-seg-track.html) · [training board](https://allencell.github.io/biofile-segmentation/latest/workflows/training/board.html). Live docs site at <https://allencell.github.io/biofile-segmentation/workflows/training/lls-seg-track/> after the next deploy.
 <!-- bfs:md-only-banner-end -->
 
 A recipe for LLS data after deskewing/deconvolution. LLS volumes are typically larger and more Z-anisotropic than confocal, so the segmentation and tracking parameters need to be different from the [40x spinning-disk recipe](40x-spinning-disk-seg-track.md).
