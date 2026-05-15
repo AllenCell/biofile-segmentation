@@ -469,8 +469,8 @@ def main():
     # Load Cellpose model
     logger.info(f"Loading Cellpose model from: {args.model}")
     try:
-        models.CellposeModel(gpu=True, pretrained_model=args.model)
-        logger.info("Model loaded successfully")
+        cp_model = models.CellposeModel(gpu=True, pretrained_model=args.model)
+        logger.info(f"Model loaded successfully: {type(cp_model).__name__}")
     except Exception as e:
         logger.error(f"Failed to load model: {e}")
         sys.exit(1)
@@ -523,10 +523,14 @@ def main():
 
             # Note: Full processing logic would be implemented here
             # For now, this is a simplified version showing the structure
+            # TODO: Use cp_model.eval() to segment the volume
 
             # Save output
-            output_path / f"{base_name}_cp_mask.tif"
+            output_file = output_path / f"{base_name}_cp_mask.tif"
+            # TODO: Implement actual segmentation using cp_model and save
+            # masks, flows, styles = cp_model.eval(volume, ...)
             # tifffile.imwrite(output_file, masks, compression='zlib')
+            logger.debug(f"Output would be saved to: {output_file} (using {type(cp_model).__name__})")
 
             success_count += 1
             logger.info(f"Successfully processed {base_name}")

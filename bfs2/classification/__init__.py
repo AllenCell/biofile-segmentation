@@ -70,29 +70,35 @@ from .classifier import (
 
 # Imports that require sklearn (may fail gracefully)
 try:
+    from .batch_classifier import BatchClassifier
     from .classifier_trainer import (
         AVAILABLE_CLASSIFIERS,
         ClassifierTrainer,
         GPURidgeClassifierCV,
         check_gpu_ridge_available,
-        check_sklearn_available as check_sklearn_trainer_available,
         validate_class_distribution,
     )
-    from .feature_loader import FeatureLoader
-    from .batch_classifier import BatchClassifier
+    from .classifier_trainer import (
+        check_sklearn_available as check_sklearn_trainer_available,
+    )
     from .diagnostics import (
         ClassifierDiagnostics,
         plot_class_distribution,
         plot_confusion_matrix,
         plot_feature_importance,
     )
-    from .report_generator import ClassificationReport, ReportGenerator
+    from .feature_loader import FeatureLoader
+    from .report_generator import (
+        ClassificationReport,
+        ReportGenerator,
+    )
 except ImportError:
     # sklearn not available - set these to None or empty
     AVAILABLE_CLASSIFIERS = {}
     ClassifierTrainer = None
     GPURidgeClassifierCV = None
-    check_gpu_ridge_available = lambda: False
+    def check_gpu_ridge_available() -> bool:
+        return False
     validate_class_distribution = None
     FeatureLoader = None
     BatchClassifier = None

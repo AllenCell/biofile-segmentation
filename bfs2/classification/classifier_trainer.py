@@ -120,6 +120,7 @@ class GPURidgeClassifierCV:
         self._model = None
         self._use_gpu = False
         self._classes = None
+        self._label_encoder = None  # For encoding string labels on GPU
         self.coef_ = None
         self.alpha_ = None
 
@@ -150,9 +151,20 @@ class GPURidgeClassifierCV:
         """Fit using GPU via CuPy and sklearn Array API."""
         logger.info("Training RidgeClassifierCV on GPU via CuPy")
 
+        # Encode string labels to integers if necessary
+        # CuPy doesn't support string arrays, so we need to convert labels
+        y_arr = np.asarray(y)
+        if y_arr.dtype.kind in ('U', 'S', 'O'):  # Unicode, byte string, or object
+            from sklearn.preprocessing import LabelEncoder
+            self._label_encoder = LabelEncoder()
+            y_encoded = self._label_encoder.fit_transform(y_arr)
+        else:
+            self._label_encoder = None
+            y_encoded = y_arr
+
         # Convert to CuPy arrays
         X_gpu = cp.asarray(X, dtype=cp.float32)
-        y_gpu = cp.asarray(y)
+        y_gpu = cp.asarray(y_encoded, dtype=cp.int32)
 
         # Create model
         self._model = RidgeClassifierCV(
@@ -198,11 +210,19 @@ class GPURidgeClassifierCV:
                 X_gpu = cp.asarray(X, dtype=cp.float32)
                 with sklearn.config_context(array_api_dispatch=True):
                     pred = self._model.predict(X_gpu)
-                return cp.asnumpy(pred) if hasattr(pred, 'get') else pred
+                pred = cp.asnumpy(pred) if hasattr(pred, 'get') else pred
+                # Inverse transform if labels were encoded
+                if self._label_encoder is not None:
+                    pred = self._label_encoder.inverse_transform(pred)
+                return pred
             except Exception as e:
                 logger.warning(f"GPU predict failed, using CPU: {e}")
 
-        return self._model.predict(X)
+        pred = self._model.predict(X)
+        # Inverse transform if labels were encoded (shouldn't happen for CPU, but be safe)
+        if self._label_encoder is not None:
+            pred = self._label_encoder.inverse_transform(pred)
+        return pred
 
     def decision_function(self, X):
         """Compute decision function (confidence scores)."""

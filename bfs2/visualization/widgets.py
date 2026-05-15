@@ -87,7 +87,7 @@ class VisualizationState:
 
 def create_position_selector_widget(
     state: VisualizationState,
-    available_positions: list[str]
+    available_scene_ids: list[str]
 ):
     """
     Create scene ID selector widget with magicgui.
@@ -96,7 +96,7 @@ def create_position_selector_widget(
     ----------
     state : VisualizationState
         Visualization state manager
-    available_positions : List[str]
+    available_scene_ids : List[str]
         List of valid scene identifiers
 
     Returns
@@ -115,22 +115,22 @@ def create_position_selector_widget(
     --------
     >>> state = VisualizationState()
     >>> state.viewer = napari.Viewer()
-    >>> positions = ["pos1", "pos2", "pos3"]
-    >>> widget = create_position_selector_widget(state, positions)
+    >>> scene_ids = ["pos1", "pos2", "pos3"]
+    >>> widget = create_position_selector_widget(state, scene_ids)
     >>> viewer.window.add_dock_widget(widget, area='left')
     """
     @magicgui(
-        scene_id={"widget_type": "ComboBox", "choices": available_positions, "label": "Scene ID"},
+        scene_id={"widget_type": "ComboBox", "choices": available_scene_ids, "label": "Scene ID"},
         call_button="Load Scene",
         layout="vertical"
     )
     def scene_id_selector_widget(
-        scene_id: str = available_positions[0] if available_positions else ""
+        scene_id: str = available_scene_ids[0] if available_scene_ids else ""
     ):
         """Select and load a specific scene for visualization."""
         print(f"[DEBUG] scene_id_selector called with: '{scene_id}'")
 
-        if not scene_id or scene_id not in available_positions:
+        if not scene_id or scene_id not in available_scene_ids:
             print(f"[DEBUG] Skipping invalid scene_id: '{scene_id}'")
             return
 
@@ -207,7 +207,7 @@ def create_position_selector_widget(
 
         # Add layers for each channel (line 1196)
         try:
-            for channel, (img, lbl, tr) in channel_data.items():
+            for channel, (img, lbl, tr, is_tracked) in channel_data.items():
                 # Store track data from first channel that has it
                 if tr_data is None and tr is not None:
                     tr_data = tr
@@ -233,9 +233,11 @@ def create_position_selector_widget(
                         continue
 
                     lbl_layer = add_labels_layer(
-                        state.viewer, lbl, f"{scene_id}_C{channel}", scale, blending='additive'
+                        state.viewer, lbl, f"{scene_id}_C{channel}", scale,
+                        blending='additive', is_tracked=is_tracked
                     )
-                    print(f"[INFO] Added labels layer: {scene_id}_C{channel} labels")
+                    layer_type = "tracked" if is_tracked else "masks"
+                    print(f"[INFO] Added labels layer: {scene_id}_C{channel} {layer_type}")
 
                     # Store first labels layer for track color synchronization
                     if first_lbl_layer is None:

@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-def create_annotation_summary_widget(state: "AnnotationState", template: Any):
+def create_annotation_summary_widget(state: AnnotationState, template: Any):
     """
     Create a summary widget showing annotations table and class totals.
 
@@ -58,7 +58,7 @@ def create_annotation_summary_widget(state: "AnnotationState", template: Any):
     # Configure table to expand and show more rows
     try:
         native = annotations_table.native
-        from qtpy.QtWidgets import QSizePolicy, QAbstractItemView
+        from qtpy.QtWidgets import QAbstractItemView, QSizePolicy
         # Set minimum height but allow expanding
         native.setMinimumHeight(200)
         # Enable stretching to fill available space
@@ -296,69 +296,91 @@ def create_annotation_widgets(
     # Create load widget
     @magicgui(call_button="Load Annotations")
     def load_widget():
-        """Load annotations from file."""
-        # Determine which file to load
-        load_path = None
-        if state.annotation_manager.save_path and state.annotation_manager.save_path.exists():
-            load_path = state.annotation_manager.save_path
-        elif save_path and Path(save_path).exists():
-            load_path = Path(save_path)
-        else:
-            # Try to open a file dialog
-            try:
-                from qtpy.QtWidgets import QFileDialog
-                file_path, _ = QFileDialog.getOpenFileName(
-                    None,
-                    "Load Annotations",
-                    str(save_path.parent) if save_path else "",
-                    "JSON Files (*.json);;All Files (*)"
-                )
-                if file_path:
-                    load_path = Path(file_path)
-            except Exception as e:
-                print(f"[WARN] Could not open file dialog: {e}")
+        """Load annotations from file via file dialog."""
+        from qtpy.QtWidgets import QApplication, QFileDialog
 
-        if load_path is None or not load_path.exists():
-            print(f"[WARN] No annotations file found. Expected: {save_path}")
-            print("[INFO] Use 'Save Annotations' first to create an annotations file, or use the file dialog.")
+        # Ensure Qt app is processing events
+        app = QApplication.instance()
+        if app:
+            app.processEvents()
+
+        # Determine starting directory for file dialog
+        start_dir = ""
+        if state.annotation_manager.save_path:
+            start_dir = str(state.annotation_manager.save_path.parent)
+        elif save_path:
+            start_dir = str(Path(save_path).parent)
+
+        print(f"[INFO] Opening file dialog from: {start_dir}")
+
+        # Open file dialog - always let user choose
+        file_path, _ = QFileDialog.getOpenFileName(
+            None,
+            "Load Annotations",
+            start_dir,
+            "JSON Files (*.json);;All Files (*)"
+        )
+
+        # User cancelled dialog
+        if not file_path:
+            print("[INFO] Load cancelled - no file selected")
             return
 
-        state.annotation_manager = AnnotationManager.load(load_path)
-        state.annotation_manager.save_path = save_path  # Preserve save path for future saves
+        load_path = Path(file_path)
+
+        # Check file exists
+        if not load_path.exists():
+            print(f"[ERROR] File does not exist: {load_path}")
+            return
+
+        print(f"[INFO] Loading annotations from: {load_path}")
+
+        # Load the new annotation manager
+        try:
+            new_manager = AnnotationManager.load(load_path)
+        except Exception as e:
+            print(f"[ERROR] Failed to load annotations: {e}")
+            return
+
+        # Replace the annotation manager
+        state.annotation_manager = new_manager
+        # Update save_path to the loaded file (so Save will save to the same file)
+        state.annotation_manager.save_path = load_path
+
         n_annotations = len(state.annotation_manager)
-        print(f"[INFO] Loaded {n_annotations} annotations from {load_path}")
+        print(f"[INFO] Successfully loaded {n_annotations} annotations from {load_path}")
 
         # Restore class colors from annotation_manager to state
-        # Handle both annotation_manager.py format (class_colors attr) and
-        # annotations.py format (template.colors property)
         class_colors = getattr(state.annotation_manager, 'class_colors', None)
         if class_colors is None:
-            # Try annotations.py format - uses template.colors
             class_colors = getattr(state.annotation_manager, 'colors', {})
         if class_colors:
             if not hasattr(state, '_class_colors'):
                 state._class_colors = {}
             state._class_colors.update(class_colors)
-            print(f"[INFO] Restored class colors: {list(state._class_colors.keys())}")
+            print(f"[INFO] Restored {len(class_colors)} class colors: {class_colors}")
+        else:
+            print("[INFO] No class colors found in loaded file")
 
         # Update class dropdown with loaded class names
         loaded_classes = [c for c in state.annotation_manager.class_names if c != "unlabeled"]
         if loaded_classes:
             try:
                 annotation_widget.selected_class.choices = loaded_classes
-                # Keep current selection if still valid, otherwise use first class
                 if annotation_widget.selected_class.value not in loaded_classes:
                     annotation_widget.selected_class.value = loaded_classes[0]
                 print(f"[INFO] Updated class dropdown with: {loaded_classes}")
             except Exception as e:
                 print(f"[WARN] Could not update class dropdown: {e}")
 
-        # Update summary display - use state._update_summary since update_summary_func may be None
+        # Update summary display
         summary_update = getattr(state, '_update_summary', None)
         if summary_update is None:
             summary_update = update_summary_func
         if summary_update:
             summary_update()
+
+        print(f"[INFO] Annotation manager now has {len(state.annotation_manager)} annotations")
 
     # Create clear widget
     @magicgui(call_button="Clear Annotation")
@@ -540,7 +562,13 @@ def create_annotation_widgets(
     class_choices_for_color = [c.name for c in template.classes]
 
     # Create a custom widget with color picker button
-    from magicgui.widgets import ComboBox, PushButton, Container as MagicContainer
+    from magicgui.widgets import (
+        ComboBox,
+        PushButton,
+    )
+    from magicgui.widgets import (
+        Container as MagicContainer,
+    )
 
     class_selector = ComboBox(
         value=class_choices_for_color[0] if class_choices_for_color else "",
@@ -586,8 +614,8 @@ def create_annotation_widgets(
 
     def _open_color_picker():
         """Open Qt color picker dialog."""
-        from qtpy.QtWidgets import QColorDialog
         from qtpy.QtGui import QColor
+        from qtpy.QtWidgets import QColorDialog
 
         selected_class = class_selector.value
         if not selected_class:
@@ -787,7 +815,7 @@ def create_predictions_viewer_widget(
     labels_layer : napari.layers.Labels
         Labels layer to color
     predictions_df : DataFrame
-        Predictions DataFrame with columns: track_id, timepoint, predicted_class
+        Predictions DataFrame with columns: object_id, timepoint, predicted_class
     state : AnnotationState
         Annotation state for accessing class colors
 
@@ -796,8 +824,8 @@ def create_predictions_viewer_widget(
     widget : Container
         Widget container with predictions controls
     """
-    from magicgui.widgets import Container, Label, PushButton, CheckBox, Table
     import numpy as np
+    from magicgui.widgets import CheckBox, Container, Label, PushButton, Table
 
     # Store predictions in state for later access
     state._predictions_df = predictions_df
@@ -819,7 +847,7 @@ def create_predictions_viewer_widget(
 
     # Create predictions table - include scene_id if available
     table_data = {
-        "Track ID": predictions_df["track_id"].astype(str).tolist()[:100],  # Limit to first 100 for performance
+        "Object ID": predictions_df["object_id"].astype(str).tolist()[:100],  # Limit to first 100 for performance
         "Timepoint": predictions_df["timepoint"].astype(str).tolist()[:100],
         "Predicted Class": predictions_df["predicted_class"].tolist()[:100],
         "Confidence": [f"{c:.2f}" for c in predictions_df["confidence"].tolist()[:100]],
@@ -829,7 +857,7 @@ def create_predictions_viewer_widget(
         # Reorder to put Scene ID first
         table_data = {
             "Scene ID": table_data["Scene ID"],
-            "Track ID": table_data["Track ID"],
+            "Object ID": table_data["Object ID"],
             "Timepoint": table_data["Timepoint"],
             "Predicted Class": table_data["Predicted Class"],
             "Confidence": table_data["Confidence"],
@@ -839,7 +867,7 @@ def create_predictions_viewer_widget(
     # Configure table
     try:
         native = pred_table.native
-        from qtpy.QtWidgets import QSizePolicy, QAbstractItemView
+        from qtpy.QtWidgets import QAbstractItemView, QSizePolicy
         native.setMinimumHeight(150)
         native.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         header = native.horizontalHeader()
@@ -923,10 +951,10 @@ def create_predictions_viewer_widget(
             t_predictions = predictions_df[predictions_df["timepoint"] == storage_t]
 
             for _, row in t_predictions.iterrows():
-                track_id = int(row["track_id"])
+                object_id = int(row["object_id"])
                 pred_class = row["predicted_class"]
                 color = class_colors.get(pred_class, (1.0, 1.0, 0.0, 1.0))  # Yellow default
-                color_map[track_id] = np.array(color, dtype=np.float32)
+                color_map[object_id] = np.array(color, dtype=np.float32)
 
             # Add default color for unlisted labels
             color_map[None] = np.array([0.5, 0.5, 0.5, 0.3], dtype=np.float32)
@@ -989,7 +1017,7 @@ def create_predictions_viewer_widget(
         if len(t_predictions) == 0:
             info_label.value = f"No predictions at t={storage_t}"
             empty_data = {
-                "Track ID": [],
+                "Object ID": [],
                 "Timepoint": [],
                 "Predicted Class": [],
                 "Confidence": [],
@@ -1000,7 +1028,7 @@ def create_predictions_viewer_widget(
         else:
             info_label.value = f"{len(t_predictions)} predictions at t={storage_t}"
             new_data = {
-                "Track ID": t_predictions["track_id"].astype(str).tolist(),
+                "Object ID": t_predictions["object_id"].astype(str).tolist(),
                 "Timepoint": t_predictions["timepoint"].astype(str).tolist(),
                 "Predicted Class": t_predictions["predicted_class"].tolist(),
                 "Confidence": [f"{c:.2f}" for c in t_predictions["confidence"].tolist()],
@@ -1016,8 +1044,8 @@ def create_predictions_viewer_widget(
 
         Non-selected objects are made semi-transparent gray.
         """
-        from napari.utils.colormaps import DirectLabelColormap
         import numpy as np
+        from napari.utils.colormaps import DirectLabelColormap
 
         if labels_layer is None or not selected_object_ids:
             return
@@ -1069,7 +1097,7 @@ def create_predictions_viewer_widget(
             # Get unique rows from all selected indexes (more reliable method)
             all_selected = selection_model.selectedIndexes()
             if all_selected:
-                selected_rows = sorted(set(idx.row() for idx in all_selected))
+                selected_rows = sorted({idx.row() for idx in all_selected})
             else:
                 # No selection - if we were showing selected rows, restore based on checkbox state
                 if _showing_selected_rows[0]:
@@ -1089,9 +1117,9 @@ def create_predictions_viewer_widget(
             first_timepoint = None
 
             # Determine how to access data based on table_data format
-            if isinstance(table_data, dict) and "Track ID" in table_data:
+            if isinstance(table_data, dict) and "Object ID" in table_data:
                 # Dict format with column names as keys
-                track_ids = table_data["Track ID"]
+                object_ids = table_data["Object ID"]
                 timepoints_list = table_data["Timepoint"]
                 pred_classes = table_data["Predicted Class"]
             elif isinstance(table_data, dict) and "data" in table_data:
@@ -1099,10 +1127,10 @@ def create_predictions_viewer_widget(
                 columns = table_data.get("columns", [])
                 data = table_data.get("data", [])
                 try:
-                    track_id_idx = columns.index("Track ID")
+                    object_id_idx = columns.index("Object ID")
                     timepoint_idx = columns.index("Timepoint")
                     pred_class_idx = columns.index("Predicted Class")
-                    track_ids = [row[track_id_idx] for row in data]
+                    object_ids = [row[object_id_idx] for row in data]
                     timepoints_list = [row[timepoint_idx] for row in data]
                     pred_classes = [row[pred_class_idx] for row in data]
                 except (ValueError, IndexError):
@@ -1111,14 +1139,14 @@ def create_predictions_viewer_widget(
                 return
 
             for row_idx in selected_rows:
-                if row_idx >= len(track_ids):
+                if row_idx >= len(object_ids):
                     continue
                 try:
-                    track_id = int(track_ids[row_idx])
+                    object_id = int(object_ids[row_idx])
                     timepoint = int(timepoints_list[row_idx])
                     pred_class = pred_classes[row_idx]
 
-                    selected_object_ids.append(track_id)
+                    selected_object_ids.append(object_id)
                     selected_class_labels.append(pred_class)
 
                     if first_timepoint is None:
@@ -1221,7 +1249,7 @@ def create_full_annotation_interface(
     visualization_state : VisualizationState, optional
         Visualization state for tracking current position (scene_id)
     predictions_df : DataFrame, optional
-        Predictions DataFrame with columns: track_id, timepoint, predicted_class
+        Predictions DataFrame with columns: object_id, timepoint, predicted_class
         Used for viewing predicted cell classes with class-specific colors
 
     Returns
@@ -1273,10 +1301,9 @@ def create_full_annotation_interface(
 
         # Connect to viewer layer events to detect scene changes
         # The scene_id is updated after loading, so we can check on label selection
-        original_update_object_id = None
         for widget in annotation_widget:
             if hasattr(widget, 'name') and widget.name == 'object_id':
-                # Store the original change handler and wrap it
+                # Found the object_id widget - scene updates are handled via state
                 break
 
         # Store update function reference for later use
@@ -1588,7 +1615,7 @@ def create_full_annotation_interface(
                     # In newer napari, this should work with a dict
                     try:
                         labels_layer.color = color_map
-                        print(f"[DEBUG] Applied color dict directly")
+                        print("[DEBUG] Applied color dict directly")
                     except Exception as color_err:
                         print(f"[DEBUG] Direct color dict failed: {color_err}")
 
@@ -1662,8 +1689,9 @@ def create_full_annotation_interface(
                 # Update annotation widget fields with first selection
                 annotation_widget.object_id.value = str(selected_object_ids[0])
                 # Convert 1-based storage timepoint to 0-based viewer timepoint
+                # Ensure non-negative (handle both 0-based and 1-based storage)
                 if first_timepoint is not None:
-                    viewer_timepoint = first_timepoint - 1
+                    viewer_timepoint = max(0, first_timepoint - 1)
                     annotation_widget.timepoint.value = viewer_timepoint
 
                 # Update scene_id field if available
@@ -1672,8 +1700,9 @@ def create_full_annotation_interface(
 
                 # Update timepoint slider in napari viewer (navigate to first selected)
                 # Convert 1-based storage timepoint to 0-based viewer timepoint
+                # Ensure non-negative
                 if first_timepoint is not None and viewer.dims.ndim >= 1:
-                    viewer_t = first_timepoint - 1
+                    viewer_t = max(0, first_timepoint - 1)
                     viewer.dims.set_current_step(axis=0, value=viewer_t)
 
                 # Highlight all selected objects with class-specific colors
@@ -1807,7 +1836,7 @@ def create_full_annotation_interface(
     print(f"[INFO] Created annotation interface with {len(template.classes)} classes")
     print(f"[INFO] Keyboard shortcuts: {template.shortcuts}")
     print(f"[INFO] Default class for bulk annotation: '{template.class_names[0]}'")
-    print(f"[INFO] Class colors can be edited in 'Edit Class Colors' panel")
+    print("[INFO] Class colors can be edited in 'Edit Class Colors' panel")
 
     logger.info("Created annotation interface")
 

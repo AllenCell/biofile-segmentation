@@ -61,6 +61,10 @@ _LAZY_IMPORTS = {
     # Outlier splitter
     "add_outlier_splitter_method": (".outlier_splitter", "add_outlier_splitter_method"),
     "split_tracks_on_outlier_steps": (".outlier_splitter", "split_tracks_on_outlier_steps"),
+    # Phenotype splitter (classification-based track splitting)
+    "split_tracks_on_phenotype_transition": (".phenotype_splitter", "split_tracks_on_phenotype_transition"),
+    "analyze_track_phenotypes": (".phenotype_splitter", "analyze_track_phenotypes"),
+    "MITOTIC_SPLIT_TRANSITIONS": (".phenotype_splitter", "MITOTIC_SPLIT_TRANSITIONS"),
     # Track post-processing
     "TrackFilter": (".track_postprocessing", "TrackFilter"),
     "run_post_filter": (".track_postprocessing", "run_post_filter"),
@@ -74,6 +78,9 @@ __all__ = [
     'run_post_filter',
     'split_tracks_on_outlier_steps',
     'add_outlier_splitter_method',
+    'split_tracks_on_phenotype_transition',
+    'analyze_track_phenotypes',
+    'MITOTIC_SPLIT_TRANSITIONS',
     'evaluate_time_intervals',
     'parse_filename',
     'extract_timepoint_from_filename',
@@ -119,4 +126,9 @@ if TYPE_CHECKING:
     from .nucleus_tracker import Nucleus, NucleusTracker, extract_nuclei_from_mask
     from .orchestrator import process_position_group, run_tracking
     from .outlier_splitter import add_outlier_splitter_method, split_tracks_on_outlier_steps
+    from .phenotype_splitter import (
+        MITOTIC_SPLIT_TRANSITIONS,
+        analyze_track_phenotypes,
+        split_tracks_on_phenotype_transition,
+    )
     from .track_postprocessing import TrackFilter, run_post_filter

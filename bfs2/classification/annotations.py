@@ -200,7 +200,7 @@ class Annotation:
         }
 
     @classmethod
-    def from_dict(cls, d: dict[str, Any]) -> "Annotation":
+    def from_dict(cls, d: dict[str, Any]) -> Annotation:
         """Create Annotation from dictionary, filtering to valid fields only."""
         # Handle backwards compatibility: 'position' -> 'scene_id'
         data = dict(d)

@@ -90,7 +90,7 @@ class BatchClassifier:
     def predict(
         self,
         features: FeatureLoader | pd.DataFrame | str | Path,
-        track_id_col: str = "track_id",
+        id_col: str = "auto",
         timepoint_col: str = "timepoint",
         scene_id_col: str = "scene_id",
         min_confidence: float = 0.0,
@@ -102,8 +102,9 @@ class BatchClassifier:
         ----------
         features : FeatureLoader, DataFrame, or path
             Feature data to classify
-        track_id_col : str
-            Column name for track ID
+        id_col : str
+            Column name for object identifier. Use "auto" to auto-detect
+            (tries track_id, object_id, label_id in order)
         timepoint_col : str
             Column name for timepoint
         scene_id_col : str
@@ -114,8 +115,10 @@ class BatchClassifier:
         Returns
         -------
         pd.DataFrame
-            Predictions with columns: scene_id, track_id, timepoint, predicted_class,
-            predicted_class_id, confidence, and probabilities for each class
+            Predictions with columns: scene_id, object_id, timepoint, predicted_class,
+            predicted_class_id, confidence, and probabilities for each class.
+            Note: object_id column preserves the original ID column name semantics
+            (track_id for tracked data, object_id/label_id for non-tracked)
         """
         # Load features if needed
         if isinstance(features, (str, Path)):
@@ -123,13 +126,19 @@ class BatchClassifier:
             features_df = loader.data
             feature_cols = loader.feature_columns
         elif isinstance(features, FeatureLoader):
+            loader = features
             features_df = features.data
             feature_cols = features.feature_columns
         else:
             features_df = features
             # Detect feature columns
-            temp_loader = FeatureLoader(features_df)
-            feature_cols = temp_loader.feature_columns
+            loader = FeatureLoader(features_df)
+            feature_cols = loader.feature_columns
+
+        # Auto-detect ID column if needed
+        if id_col == "auto":
+            id_col = loader.get_primary_id_column()
+            logger.info(f"Auto-detected ID column: {id_col}")
 
         # Ensure feature columns match training
         missing_cols = set(self.trainer.feature_names) - set(feature_cols)
@@ -160,8 +169,13 @@ class BatchClassifier:
         elif "position" in features_df.columns:
             result_df["scene_id"] = features_df["position"].values
 
-        if track_id_col in features_df.columns:
-            result_df["track_id"] = features_df[track_id_col].values
+        # Include object ID - use generic "object_id" column name for consistency
+        # but store the actual ID values from the detected column
+        if id_col in features_df.columns:
+            result_df["object_id"] = features_df[id_col].values
+            # Also store which type of ID this is (for downstream processing)
+            result_df.attrs["id_column_source"] = id_col
+
         if timepoint_col in features_df.columns:
             result_df["timepoint"] = features_df[timepoint_col].values
 
@@ -182,9 +196,11 @@ class BatchClassifier:
                 # Class exists in class_names but not in model (had 0 training samples)
                 result_df[f"prob_{class_name}"] = 0.0
 
-        # Mark low-confidence predictions
+        # Mark low-confidence predictions (update both class and class_id for consistency)
         if min_confidence > 0:
-            result_df.loc[result_df["confidence"] < min_confidence, "predicted_class"] = "uncertain"
+            low_conf_mask = result_df["confidence"] < min_confidence
+            result_df.loc[low_conf_mask, "predicted_class"] = "uncertain"
+            result_df.loc[low_conf_mask, "predicted_class_id"] = -1
 
         logger.info(
             f"Generated predictions for {len(result_df)} samples, "
@@ -196,7 +212,7 @@ class BatchClassifier:
     def predict_to_annotations(
         self,
         features: FeatureLoader | pd.DataFrame | str | Path,
-        track_id_col: str = "track_id",
+        id_col: str = "auto",
         timepoint_col: str = "timepoint",
         min_confidence: float = 0.5,
     ) -> AnnotationManager:
@@ -207,8 +223,9 @@ class BatchClassifier:
         ----------
         features : FeatureLoader, DataFrame, or path
             Feature data to classify
-        track_id_col : str
-            Column name for track ID
+        id_col : str
+            Column name for object identifier. Use "auto" to auto-detect
+            (tries track_id, object_id, label_id in order)
         timepoint_col : str
             Column name for timepoint
         min_confidence : float
@@ -221,7 +238,7 @@ class BatchClassifier:
         """
         predictions_df = self.predict(
             features,
-            track_id_col=track_id_col,
+            id_col=id_col,
             timepoint_col=timepoint_col,
             min_confidence=0.0,  # We'll filter later
         )
@@ -233,7 +250,7 @@ class BatchClassifier:
         for _, row in predictions_df.iterrows():
             if row["confidence"] >= min_confidence and row["predicted_class"] != "uncertain":
                 manager.annotate(
-                    track_id=int(row.get("track_id", 0)),
+                    track_id=int(row.get("object_id", 0)),
                     timepoint=int(row.get("timepoint", -1)),
                     class_label=row["predicted_class"],
                     confidence=float(row["confidence"]),
@@ -286,9 +303,10 @@ class BatchClassifier:
         predictions_df = self.predict(features)
 
         # Create lookup for predictions
+        # Note: predict() outputs 'object_id' column, which contains the ID values
         pred_lookup = {}
         for _, row in predictions_df.iterrows():
-            key = (int(row.get("track_id", 0)), int(row.get("timepoint", 0)))
+            key = (int(row.get("object_id", 0)), int(row.get("timepoint", 0)))
             pred_lookup[key] = {
                 "class": row["predicted_class"],
                 "class_id": int(row["predicted_class_id"]),
@@ -336,7 +354,7 @@ class BatchClassifier:
         self,
         feature_paths: list[str | Path],
         output_dir: str | Path,
-        track_id_col: str = "track_id",
+        id_col: str = "auto",
         timepoint_col: str = "timepoint",
         position_col: str = "position",
     ) -> pd.DataFrame:
@@ -349,8 +367,9 @@ class BatchClassifier:
             Paths to feature CSV files
         output_dir : str or Path
             Output directory
-        track_id_col : str
-            Column name for track ID
+        id_col : str
+            Column name for object identifier. Use "auto" to auto-detect
+            (tries track_id, object_id, label_id in order)
         timepoint_col : str
             Column name for timepoint
         position_col : str
@@ -373,7 +392,7 @@ class BatchClassifier:
             try:
                 predictions_df = self.predict(
                     path,
-                    track_id_col=track_id_col,
+                    id_col=id_col,
                     timepoint_col=timepoint_col,
                 )
 

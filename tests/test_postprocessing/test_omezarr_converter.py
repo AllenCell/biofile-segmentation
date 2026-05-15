@@ -472,6 +472,7 @@ def test_convert_folder_parallel(temp_output_dir, synthetic_3d_volume):
     The parallel code path (ProcessPoolExecutor) is tested in integration tests.
     """
     import os
+
     import tifffile
 
     input_dir = temp_output_dir / "input"
