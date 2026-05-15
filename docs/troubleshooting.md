@@ -300,8 +300,8 @@ import cupy
 
 **Solution:**
 ```bash
-# Install CuPy for CUDA 12.x
-pip install cupy-cuda12x
+# Install CuPy for CUDA 13.x
+pip install cupy-cuda13x
 
 # Verify
 python -c "import cupy as cp; print(cp.cuda.runtime.getDeviceCount())"

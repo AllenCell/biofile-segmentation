@@ -2,7 +2,7 @@
 ## Comprehensive Reference for Image Processing Parameters
 
 **Version:** 2.0.0
-**Last Updated:** 2025-11-01
+**Last Updated:** 2026-04-01
 **Author:** Derek Thirstrup
 
 ---
@@ -18,9 +18,12 @@
 7. [Segmentation Parameters](#7-segmentation-parameters)
 8. [Tracking Parameters](#8-tracking-parameters)
 9. [Feature Extraction Parameters](#9-feature-extraction-parameters)
-10. [Parameter Tuning Guide](#10-parameter-tuning-guide)
-11. [Common Issues & Solutions](#11-common-issues-solutions)
-12. [Appendices](#12-appendices)
+10. [Classification Parameters](#10-classification-parameters)
+11. [Postprocessing Parameters](#11-postprocessing-parameters)
+12. [Visualization Parameters](#12-visualization-parameters)
+13. [Parameter Tuning Guide](#13-parameter-tuning-guide)
+14. [Common Issues & Solutions](#14-common-issues--solutions)
+15. [Appendices](#15-appendices)
 
 ---
 
@@ -1377,99 +1380,572 @@ Post-segmentation filters to remove artifacts:
 
 ### 8.1 Overview
 
-Tracking links segmented cells across timepoints using distance-based assignment with optional gap closing and division detection.
+Tracking links segmented cells across timepoints using overlap-based Hungarian assignment with optional gap closing, mitosis detection, and global optimization.
 
-### 8.2 Core Parameters
+### 8.2 Input Selection
 
-#### `track_max_distance` (float)
-- **Default:** `30.0`
-- **Range:** 10.0-100.0 (µm or pixels, depending on calibration)
-- **Purpose:** Maximum distance a cell can move between frames
-- **Critical:** Depends on frame rate and cell speed
-- **Formula:** `max_distance = max_cell_speed × time_interval × safety_factor`
-- **Example:**
-  - Cell speed: 0.5 µm/min
-  - Frame interval: 10 min
-  - Movement: 5 µm
-  - Recommend: 10 µm (2× safety)
+#### `track_masks_folder` (str)
+- **Default:** `None` (auto-detect)
+- **Purpose:** Path to masks folder for tracking input
 
-#### `track_z_scale` (float)
-- **Default:** Auto from anisotropy
-- **Purpose:** Z-scaling for distance calculations
+#### `track_input_source` (str)
+- **Default:** `"Raw_Denoised_2d_stitched"`
+- **Purpose:** Legacy folder name for mask input selection
+
+### 8.3 Core Parameters
+
+#### `search_radius` (float or "auto")
+- **Default:** `"auto"`
+- **Range:** 10.0-100.0 (pixels) or `"auto"` for automatic calculation
+- **Purpose:** Maximum search distance for matching cells between frames
+- **Auto mode:** Calculated from median cell diameter
+- **Manual:** Set based on expected cell displacement per frame
+
+#### `tracking_method` (str)
+- **Default:** `"overlap"`
+- **Options:** `"overlap"` | `"legacy"`
+- **Purpose:** Matching strategy
+  - **`"overlap"`**: IoU + distance Hungarian assignment (recommended)
+  - **`"legacy"`**: KD-tree + greedy matching
+
+#### `z_scale` (float)
+- **Default:** `3.125`
+- **Purpose:** Z anisotropy weight for distance calculations
 - **Must match:** `anisotropy_ratio` from segmentation
-- **Critical:** Wrong Z-scale → incorrect distances!
+- **Critical:** Wrong Z-scale → incorrect 3D distances!
 
-#### `track_min_track_length` (int)
+### 8.4 Cost Function
+
+#### `cost_weights` (list[float])
+- **Default:** `[0.7, 0.2, 0.1]`
+- **Purpose:** Weights for [distance, area, shape] in cost calculation
+- **Higher distance weight:** Prefer nearest neighbors
+- **Higher area weight:** Prefer similar-sized cells
+
+#### `dist_weight_in_cost` (float)
+- **Default:** `0.03`
+- **Purpose:** Distance weight factor in IoU-based cost
+
+### 8.5 Global Optimization
+
+#### `global_window` (int)
+- **Default:** `6`
+- **Range:** 0-20
+- **Purpose:** Sliding window size for global optimization (CP-SAT solver)
+- **0:** Local matching only (faster)
+- **6+:** Consider multiple frames for better assignments
+
+#### `solver_time_limit` (float)
+- **Default:** `0.1`
+- **Purpose:** Time limit (seconds) for the CP-SAT solver per window
+
+### 8.6 Plausibility Gates
+
+#### `max_jump_factor` (float)
+- **Default:** `1.8`
+- **Purpose:** Maximum displacement as multiple of average cell diameter
+- **Higher:** Allow larger jumps (fast-moving cells)
+- **Lower:** Stricter displacement limits
+
+#### `max_z_step` (float)
+- **Default:** `6.0`
+- **Purpose:** Maximum Z-index change per frame
+- **None:** No Z-step limit
+
+### 8.7 Gap Closing
+
+#### `enable_gap_closing` (bool)
+- **Default:** `True`
+- **Purpose:** Enable re-linking tracks across missing detections
+
+#### `max_gap_length` (int)
+- **Default:** `3`
+- **Range:** 1-10
+- **Purpose:** Maximum frames to bridge for gap closing
+- **Example:** `3` = cell can disappear for 3 frames, still linked
+
+### 8.8 Mitosis Detection
+
+#### `enable_mitosis` (bool)
+- **Default:** `True`
+- **Purpose:** Enable cell division detection and lineage tracking
+
+#### `mitosis_cost_threshold` (float)
+- **Default:** `0.7`
+- **Range:** 0.3-1.0
+- **Purpose:** Maximum cost for accepting a mitosis event
+- **Lower:** Stricter criteria (fewer false divisions)
+
+### 8.9 Post-Filtering
+
+#### `split_on_outlier_step` (bool)
+- **Default:** `False`
+- **Purpose:** Split tracks at outlier displacement steps
+
+#### `outlier_k_sigma` (float)
+- **Default:** `4.0`
+- **Purpose:** Threshold for outlier detection (standard deviations)
+
+#### `post_filter` (bool)
+- **Default:** `False`
+- **Purpose:** Enable post-tracking filter to remove spurious tracks
+
+#### `post_filter_min_track_len` (int)
 - **Default:** `3`
 - **Range:** 2-20
 - **Purpose:** Minimum frames a track must span to keep
 - **Larger value:** Remove transient false detections
-- **Smaller value:** Keep short-lived cells
 
-### 8.3 Gap Closing
+#### `post_filter_max_dpf` (float)
+- **Default:** `30.0`
+- **Purpose:** Maximum displacement per frame (pixels)
 
-#### `track_gap_frames` (int)
+#### `post_filter_max_total` (float)
+- **Default:** `150.0`
+- **Purpose:** Maximum total track displacement (pixels)
+
+#### `post_filter_max_area_cv` (float)
+- **Default:** `0.5`
+- **Purpose:** Maximum coefficient of variation for cell area along track
+
+#### `post_filter_max_disp_cv` (float)
+- **Default:** `2.5`
+- **Purpose:** Maximum coefficient of variation for displacement
+
+### 8.10 Performance
+
+#### `max_workers` (int)
+- **Default:** `4`
+- **Range:** 1-16
+- **Purpose:** Parallel workers for tracking
+
+#### `async_io` (bool)
+- **Default:** `True`
+- **Purpose:** Enable async I/O for reading/writing masks
+
+### 8.11 Output
+
+#### `save_tracking_data` (bool)
+- **Default:** `True`
+- **Purpose:** Save tracked mask arrays
+
+#### `save_tracking_csv` (bool)
+- **Default:** `True`
+- **Purpose:** Save tracking results as CSV
+
+#### `save_tracking_visualization` (bool)
+- **Default:** `False`
+- **Purpose:** Save tracking visualization images
+
+#### `min_track_length` (int)
 - **Default:** `2`
-- **Range:** 0-10
-- **Purpose:** Max frames allowed to skip for gap closing
-- **Example:** `2` = cell can disappear for 2 frames, still linked
-
-#### `track_gap_distance` (float)
-- **Default:** `50.0`
-- **Purpose:** Max distance for gap closing (typically > max_distance)
-
-### 8.4 Division Detection
-
-#### `track_enable_division` (bool)
-- **Default:** `False`
-- **Purpose:** Enable cell division detection
-- **Set to `True` when:**
-  - Imaging dividing cells
-  - Need lineage information
-  - Cell proliferation analysis
-
-#### `track_division_distance` (float)
-- **Default:** `40.0`
-- **Purpose:** Max distance for mother-daughter assignment
-
-### 8.5 Post-Filtering
-
-#### `track_outlier_filter` (bool)
-- **Default:** `False`
-- **Purpose:** Remove tracks with outlier movements
-- **Set to `True`:** Noisy tracking, jumpy trajectories
+- **Purpose:** Minimum track length to include in output
 
 ---
 
 ## 9. Feature Extraction Parameters
 
-### 9.1 Pixel Size (CRITICAL!)
+### 9.1 Overview
 
-#### `voxel_xy_um` (float)
-#### `voxel_z_um` (float)
-- **Must match:** Load Data calibration
-- **Purpose:** Convert voxel counts to physical units
-- **Impact:** All volume, area, distance features!
+Feature extraction computes per-object measurements (morphology, intensity, texture) from masks and raw images. Supports GPU acceleration via CuPy and CellProfiler-compatible measurements.
 
-### 9.2 Feature Categories
+### 9.2 GPU Metrics
 
-#### `feat_morphology` (bool)
-- **Default:** `True`
-- **Features:** Volume, surface area, sphericity, etc.
+#### `gpu_metrics` (list[str])
+- **Default:** `["voxels", "int_mean"]`
+- **Options:** `"voxels"`, `"int_mean"`, `"int_median"`, `"int_std"`, `"int_min"`, `"int_max"`, `"centroid"`, `"bbox"`, `"surface_area"`, `"sphericity"`, `"elongation"`
+- **Purpose:** Which metrics to compute on GPU
+- **Performance:** GPU metrics are 5-50x faster than CPU equivalents
 
-#### `feat_intensity` (bool)
-- **Default:** `True`
-- **Features:** Mean, median, std intensity per channel
+### 9.3 Normalization
 
-#### `feat_texture` (bool)
+#### `norm` (str)
+- **Default:** `"none"`
+- **Options:** `"none"` | `"percentile"` | `"minmax"`
+- **Purpose:** Intensity normalization before feature extraction
+
+#### `p_low` (float)
+- **Default:** `1.0`
+- **Purpose:** Lower percentile for percentile normalization
+
+#### `p_high` (float)
+- **Default:** `99.0`
+- **Purpose:** Upper percentile for percentile normalization
+
+### 9.4 Channel Selection
+
+#### `measure_channels` (list[int])
+- **Default:** `[0]`
+- **Purpose:** Which channels to measure intensity features on
+- **Example:** `[0, 1]` for dual-channel intensity measurements
+
+### 9.5 Performance
+
+#### `workers` (int)
+- **Default:** `8`
+- **Range:** 1-32
+- **Purpose:** Parallel workers for feature extraction
+
+#### `gpu_slots` (int)
+- **Default:** `4`
+- **Purpose:** Max concurrent GPU operations
+
+#### `mem_budget_gb` (float)
+- **Default:** `None` (auto)
+- **Purpose:** Memory budget in GB (auto-detected if None)
+
+#### `free_gpu_between_tp` (bool)
 - **Default:** `False`
-- **Features:** Haralick textures (slower, advanced)
+- **Purpose:** Free GPU memory between timepoints (reduces peak memory)
+
+### 9.6 Output
+
+#### `features_output_file` (str)
+- **Default:** `"features.csv"`
+- **Purpose:** Output filename for feature table
+
+#### `features_append` (bool)
+- **Default:** `False`
+- **Purpose:** Append to existing feature file (vs overwrite)
+
+### 9.7 CellProfiler Measurements
+
+BFS2 integrates with CellProfiler-compatible measurements via the `cp_measure` package. Enable individual measurement types:
+
+#### Core Measurements
+
+#### `cp_enable_intensity` (bool)
+- **Default:** `False`
+- **Purpose:** Intensity statistics (mean, median, std, MAD, percentiles)
+
+#### `cp_enable_sizeshape` (bool)
+- **Default:** `False`
+- **Purpose:** Size/shape morphology (area, perimeter, eccentricity, form factor)
+
+#### `cp_enable_texture` (bool)
+- **Default:** `False`
+- **Purpose:** Haralick texture features (contrast, correlation, entropy, homogeneity)
+
+#### `cp_enable_granularity` (bool)
+- **Default:** `False`
+- **Purpose:** Granular spectrum analysis
+
+#### `cp_enable_radial_distribution` (bool)
+- **Default:** `False`
+- **Purpose:** Radial intensity distribution (binned from center to edge)
+
+#### `cp_enable_zernike` (bool)
+- **Default:** `False`
+- **Purpose:** Zernike shape moments
+
+#### `cp_enable_ferret` (bool)
+- **Default:** `False`
+- **Purpose:** Feret diameter measurements (min/max caliper diameters)
+
+#### Colocalization Measurements
+
+#### `cp_enable_pearson` (bool)
+- **Default:** `False`
+- **Purpose:** Pearson correlation coefficient between channels
+
+#### `cp_enable_manders` (bool)
+- **Default:** `False`
+- **Purpose:** Manders overlap coefficients (M1/M2)
+
+#### `cp_enable_costes` (bool)
+- **Default:** `False`
+- **Purpose:** Costes automatic threshold correlation
+
+#### `cp_enable_rwc` (bool)
+- **Default:** `False`
+- **Purpose:** Rank-weighted colocalization
+
+#### Multi-Mask Measurements
+
+#### `cp_enable_overlap` (bool)
+- **Default:** `False`
+- **Purpose:** Overlap metrics between mask types
+
+#### `cp_enable_neighbors` (bool)
+- **Default:** `False`
+- **Purpose:** Neighbor relationships (count, distances)
+
+#### Channel & Mask Selection
+
+#### `cp_intensity_channel` (int)
+- **Default:** `0`
+- **Purpose:** Primary channel for intensity measurements
+
+#### `cp_second_channel` (int)
+- **Default:** `1`
+- **Purpose:** Secondary channel (for colocalization)
+
+#### `cp_primary_mask` (str)
+- **Default:** `"tracked"`
+- **Purpose:** Primary mask type (tracked, segmented)
+
+#### `cp_secondary_mask` (str)
+- **Default:** `"cytoplasm"`
+- **Purpose:** Secondary mask type (for multi-mask measurements)
+
+#### Advanced CellProfiler Settings
+
+#### `cp_texture_scale` (int)
+- **Default:** `3`
+- **Purpose:** Distance scale for Haralick texture computation
+
+#### `cp_texture_gray_levels` (int)
+- **Default:** `256`
+- **Purpose:** Gray level quantization for texture GLCM
+
+#### `cp_granularity_spectrum_length` (int)
+- **Default:** `16`
+- **Purpose:** Number of bins in granular spectrum
+
+#### `cp_radial_bin_count` (int)
+- **Default:** `4`
+- **Purpose:** Number of radial bins for distribution
+
+#### `cp_zernike_degree` (int)
+- **Default:** `9`
+- **Purpose:** Maximum Zernike polynomial degree
+
+#### `cp_coloc_threshold` (int)
+- **Default:** `15`
+- **Purpose:** Threshold percentile for colocalization
 
 ---
 
-## 10. Parameter Tuning Guide
+## 10. Classification Parameters
 
-### 10.1 By Sample Type
+### 10.1 Overview
+
+BFS2 includes a built-in cell classification system that uses extracted features to classify cells (e.g., mitotic stages). Classification uses random forest models trained from user annotations.
+
+### 10.2 Core Parameters
+
+#### `classify_type` (str)
+- **Default:** `"random_forest"`
+- **Purpose:** Classifier type
+- **Options:** `"random_forest"` (currently the only supported type)
+
+#### `classify_n_estimators` (int)
+- **Default:** `100`
+- **Range:** 50-500
+- **Purpose:** Number of trees in the random forest
+- **Higher:** More accurate but slower
+
+#### `cls_cv_folds` (int)
+- **Default:** `5`
+- **Range:** 3-10
+- **Purpose:** Cross-validation folds for model evaluation
+
+#### `cls_normalize` (str)
+- **Default:** `"standard"`
+- **Options:** `"standard"` | `"minmax"` | `"none"`
+- **Purpose:** Feature normalization before classification
+
+#### `cls_min_confidence` (float)
+- **Default:** `0.5`
+- **Range:** 0.1-0.9
+- **Purpose:** Minimum prediction confidence threshold
+- **Higher:** Only include high-confidence predictions
+
+### 10.3 Feature Selection
+
+#### `cls_use_top_features` (bool)
+- **Default:** `False`
+- **Purpose:** Use only the top N most important features
+
+#### `cls_n_top_features` (int)
+- **Default:** `50`
+- **Range:** 10-200
+- **Purpose:** Number of top features to use (if `cls_use_top_features=True`)
+
+### 10.4 Templates & Annotations
+
+#### `cls_template_source` (str)
+- **Default:** `"Mitotic Stages (Default)"`
+- **Purpose:** Classification template defining class labels
+- **Built-in:** Mitotic stages template with predefined cell cycle classes
+
+#### `cls_custom_classes` (str)
+- **Default:** `""`
+- **Purpose:** Comma-separated custom class names (overrides template)
+- **Example:** `"interphase,prophase,metaphase,anaphase,telophase"`
+
+#### `cls_model_file` (str)
+- **Default:** `""`
+- **Purpose:** Path to pre-trained model file for prediction
+
+#### `cls_features_file` (str)
+- **Default:** `""`
+- **Purpose:** Path to features file for classification input
+
+#### `cls_annotations_file` (str)
+- **Default:** `""`
+- **Purpose:** Path to annotations CSV for training
+
+---
+
+## 11. Postprocessing Parameters
+
+### 11.1 Overview
+
+Postprocessing converts pipeline outputs to OME-Zarr format for visualization and archival, generates manifests cataloguing all outputs, and optionally copies to network storage.
+
+### 11.2 OME-Zarr Export
+
+#### `post_zarr_export` (bool)
+- **Default:** `True`
+- **Purpose:** Enable OME-Zarr conversion of output folders
+
+#### `post_zarr_chunk` (str)
+- **Default:** `"auto"`
+- **Options:** `"auto"` | `"64"` | `"128"` | `"256"` | `"512"`
+- **Purpose:** Chunk size for zarr arrays
+
+#### `post_zarr_compression` (str)
+- **Default:** `"blosc"`
+- **Options:** `"blosc"` | `"zlib"` | `"none"`
+- **Purpose:** Compression algorithm for zarr arrays
+
+#### `post_zarr_pyramid` (int)
+- **Default:** `4`
+- **Range:** 1-6
+- **Purpose:** Number of resolution pyramid levels
+
+#### `post_zarr_format` (int)
+- **Default:** `2`
+- **Options:** `2` | `3`
+- **Purpose:** Zarr format version (v2 for broad compatibility, v3 for latest spec)
+
+### 11.3 Conversion Settings
+
+#### `post_xy_chunk` (int)
+- **Default:** `1024`
+- **Purpose:** XY chunk size for zarr arrays
+
+#### `post_z_chunk` (int)
+- **Default:** `64`
+- **Purpose:** Z chunk size for zarr arrays
+
+#### `post_clevel` (int)
+- **Default:** `1`
+- **Range:** 0-5
+- **Purpose:** Compression level (0=none, 5=maximum)
+
+#### `post_threads` (int)
+- **Default:** `8`
+- **Purpose:** Threads per worker for compression
+
+#### `post_workers` (int)
+- **Default:** `4`
+- **Purpose:** Parallel workers for conversion
+
+#### `post_output_dir_name` (str)
+- **Default:** `"ZarrOut"`
+- **Purpose:** Subdirectory name for zarr output
+
+### 11.4 Folder Selection
+
+#### `post_export_raw` (bool)
+- **Default:** `True`
+- **Purpose:** Include raw image folders in zarr conversion
+
+#### `post_export_preprocessed` (bool)
+- **Default:** `True`
+- **Purpose:** Include preprocessed image folders
+
+#### `post_export_masks` (bool)
+- **Default:** `True`
+- **Purpose:** Include segmentation/tracking mask folders
+
+### 11.5 Network Copy
+
+#### `post_network_base` (str)
+- **Default:** `""` (skip network copy)
+- **Purpose:** Network path for copying zarr outputs
+- **Example:** `"\\\\server\\shared\\experiments\\"`
+
+#### `post_copy_workers` (int)
+- **Default:** `8`
+- **Purpose:** Parallel threads for network copy
+
+#### `post_overwrite` (bool)
+- **Default:** `False`
+- **Purpose:** Overwrite existing files on network
+
+### 11.6 Manifest Generation
+
+#### `post_manifest` (bool)
+- **Default:** `True`
+- **Purpose:** Generate output manifest
+
+#### `post_manifest_format` (str)
+- **Default:** `"yaml"`
+- **Options:** `"yaml"` | `"json"` | `"csv"`
+- **Purpose:** Manifest file format
+
+#### `post_manifest_params` (bool)
+- **Default:** `True`
+- **Purpose:** Include pipeline parameters in manifest
+
+#### `post_manifest_metadata` (bool)
+- **Default:** `True`
+- **Purpose:** Include file metadata in manifest
+
+#### `post_manifest_provenance` (bool)
+- **Default:** `True`
+- **Purpose:** Include provenance (git info, timestamps) in manifest
+
+---
+
+## 12. Visualization Parameters
+
+### 12.1 Overview
+
+Visualization parameters control Napari 3D viewer integration for interactive inspection of results.
+
+### 12.2 Core Parameters
+
+#### `enable_visualization` (bool)
+- **Default:** `False`
+- **Purpose:** Enable Napari 3D visualization
+
+#### `colormap` (str)
+- **Default:** `"gray"`
+- **Purpose:** Colormap for image display
+
+#### `rendering` (str)
+- **Default:** `"mip"`
+- **Options:** `"mip"` | `"translucent"` | `"iso"` | `"attenuated_mip"`
+- **Purpose:** 3D rendering mode
+  - **`"mip"`**: Maximum intensity projection (default, fast)
+  - **`"translucent"`**: Semi-transparent volume rendering
+  - **`"iso"`**: Isosurface rendering
+  - **`"attenuated_mip"`**: Attenuated MIP (depth-aware)
+
+#### `blending` (str)
+- **Default:** `"additive"`
+- **Options:** `"opaque"` | `"translucent"` | `"additive"`
+- **Purpose:** Layer blending mode
+
+### 12.3 Track Visualization
+
+#### `track_tail_length` (int)
+- **Default:** `10`
+- **Purpose:** Number of frames to show in track tail
+
+#### `track_tail_width` (int)
+- **Default:** `2`
+- **Purpose:** Width of track tail lines
+
+---
+
+## 13. Parameter Tuning Guide
+
+### 13.1 By Sample Type
 
 #### Tall Spheroids (300+ Z-planes)
 
@@ -1525,7 +2001,7 @@ seg_roi_percentile_value: 97    # High - only tissue
 seg_cellprob_threshold: -2.0    # Lower - detect dim cells
 ```
 
-### 10.2 By Imaging Quality
+### 13.2 By Imaging Quality
 
 #### Low SNR
 
@@ -1556,7 +2032,7 @@ seg_flow_threshold: 0.5         # Higher - less merging
 seg_cellprob_threshold: 0.0     # Standard
 ```
 
-### 10.3 By Performance Needs
+### 13.3 By Performance Needs
 
 #### Fast Testing
 
@@ -1599,7 +2075,7 @@ seg_verbose_logging: True
 
 ---
 
-## 11. Common Issues & Solutions
+## 14. Common Issues & Solutions
 
 ### Over-segmentation (too many cells)
 
@@ -1677,11 +2153,11 @@ seg_verbose_logging: True
 
 ---
 
-## 12. Appendices
+## 15. Appendices
 
-### 12.A Parameter Quick Reference
+### 15.A Parameter Quick Reference
 
-**Load Data (7 parameters)**
+**Load Data (14 parameters)**
 | Parameter | Default | Range/Options |
 |-----------|---------|---------------|
 | `raw` | `""` | File path |
@@ -1737,16 +2213,61 @@ seg_verbose_logging: True
 
 **Segmentation (60+ parameters - see Section 7)**
 
-**Tracking (10 parameters)**
+**Tracking (30+ parameters)**
+
 | Parameter | Default | Range/Options |
 |-----------|---------|---------------|
-| `track_max_distance` | `30.0` | 10.0-100.0 |
-| `track_z_scale` | Auto | Match anisotropy |
-| `track_min_track_length` | `3` | 2-20 |
-| `track_gap_frames` | `2` | 0-10 |
-| `track_enable_division` | `False` | Boolean |
+| `search_radius` | `"auto"` | 10.0-100.0 or `"auto"` |
+| `tracking_method` | `"overlap"` | `overlap`, `legacy` |
+| `z_scale` | `3.125` | Match anisotropy |
+| `enable_gap_closing` | `True` | Boolean |
+| `max_gap_length` | `3` | 1-10 |
+| `enable_mitosis` | `True` | Boolean |
+| `global_window` | `6` | 0-20 |
+| `post_filter` | `False` | Boolean |
+| `post_filter_min_track_len` | `3` | 2-20 |
 
-### 12.B File Format Specifications
+**Features (40+ parameters)**
+
+| Parameter | Default | Range/Options |
+|-----------|---------|---------------|
+| `gpu_metrics` | `["voxels", "int_mean"]` | List of metric names |
+| `measure_channels` | `[0]` | Channel indices |
+| `norm` | `"none"` | `none`, `percentile`, `minmax` |
+| `workers` | `8` | 1-32 |
+| `cp_enable_intensity` | `False` | Boolean |
+| `cp_enable_texture` | `False` | Boolean |
+| `cp_enable_sizeshape` | `False` | Boolean |
+
+**Classification (15 parameters)**
+
+| Parameter | Default | Range/Options |
+|-----------|---------|---------------|
+| `classify_type` | `"random_forest"` | `random_forest` |
+| `classify_n_estimators` | `100` | 50-500 |
+| `cls_normalize` | `"standard"` | `standard`, `minmax`, `none` |
+| `cls_min_confidence` | `0.5` | 0.1-0.9 |
+
+**Postprocessing (20+ parameters)**
+
+| Parameter | Default | Range/Options |
+|-----------|---------|---------------|
+| `post_zarr_export` | `True` | Boolean |
+| `post_zarr_format` | `2` | 2 or 3 |
+| `post_xy_chunk` | `1024` | Integer |
+| `post_clevel` | `1` | 0-5 |
+| `post_manifest` | `True` | Boolean |
+| `post_manifest_format` | `"yaml"` | `yaml`, `json`, `csv` |
+
+**Visualization (10 parameters)**
+
+| Parameter | Default | Range/Options |
+|-----------|---------|---------------|
+| `enable_visualization` | `False` | Boolean |
+| `rendering` | `"mip"` | `mip`, `translucent`, `iso`, `attenuated_mip` |
+| `track_tail_length` | `10` | Integer |
+
+### 15.B File Format Specifications
 
 **Supported input formats:**
 - **ND2** (Nikon): Multi-scene, multi-channel, timeseries
@@ -1760,7 +2281,7 @@ seg_verbose_logging: True
 - Tracking: CSV with track IDs
 - QC plots: PDF
 
-### 12.C Computational Requirements
+### 15.C Computational Requirements
 
 **Minimum:**
 - CPU: 4 cores, 16 GB RAM
@@ -1780,7 +2301,7 @@ seg_verbose_logging: True
 | Track | 10 min | 10 min |
 | Features | 20 min | 20 min |
 
-### 12.D Glossary
+### 15.D Glossary
 
 - **Anisotropy:** Ratio of Z-step to XY pixel size
 - **Black Reference (BR):** Camera fixed pattern noise image
@@ -1797,13 +2318,22 @@ seg_verbose_logging: True
 ## Document Information
 
 **Version:** 2.0.0
-**Document Date:** 2025-11-01
+**Document Date:** 2026-04-01
 **Software:** BFS2 (Bioimage Feature Suite 2)
 **Contact:** See repository documentation for support
 
-**Citation:** If you use BFS2 in your research, please cite [publication details].
+**Citation:** If you use BFS2 in your research, please cite:
 
-**License:** [License information]
+```bibtex
+@software{bfs2_2025,
+  author = {Thirstrup, Derek},
+  title = {BFS2: Bioimage Feature Suite 2},
+  year = {2025},
+  url = {https://github.com/AllenCell/biofile-segmentation}
+}
+```
+
+**License:** BSD 3-Clause License. See [LICENSE](https://github.com/AllenCell/biofile-segmentation/blob/main/LICENSE) for details.
 
 ---
 

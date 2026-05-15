@@ -67,7 +67,7 @@ BFS2 requires **two separate conda environments** due to conflicting Cellpose ve
 - Conda or Mamba installed
 - Windows 10/11, macOS 10.14+, or Linux (Ubuntu 20.04+)
 - 10GB+ free disk space
-- (Optional) NVIDIA GPU with CUDA 12.x for GPU acceleration
+- (Optional) NVIDIA GPU with CUDA 13.x for GPU acceleration
 
 ### Installation
 
@@ -468,7 +468,7 @@ nvidia-smi | grep "CUDA Version"
 
 # Install matching PyTorch
 # CUDA 13.x: pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu130
-# CUDA 12.x: pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu121
+# CUDA 12.x (legacy): pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu121
 # CUDA 11.x: pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu118
 ```
 

@@ -36,6 +36,7 @@ nav:
       - Parameter Guide: BFS2_Parameter_Guide.md
       - Nellie Structure Tuning: nellie_structure_tuning.md
       - CLI Usage: cli.md
+      - Plugin System: PLUGINS.md
   - Developer Guide:
       - Testing:
           - Overview: testing/index.md

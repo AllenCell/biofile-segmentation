@@ -31,7 +31,7 @@ bfs batch --help
 bfs postprocess --help
 ```
 
-> **Note**: The legacy `python BFS_cli.py` entry point is deprecated. Use `bfs` instead.
+> **Note**: The `bfs` command is the only supported CLI entry point. It is installed automatically when BFS2 is installed via `pip install -e .` or the standalone installer.
 
 ## Commands
 
@@ -53,7 +53,7 @@ bfs batch <params_csv> <dataset_csv> [options]
 - `--gpu`: Use GPU acceleration (default: True)
 - `--verbose`: Show detailed output
 
-**Supported stages**: `preprocess`, `segment`, `track`, `features`, `classify`, `postprocess`
+**Supported stages**: `preprocess`, `segment`, `track`, `features`, `classify`, `postprocess`, `plugins`
 
 ### `bfs segment` - Segmentation
 
@@ -108,10 +108,43 @@ Run pipeline stages on a single input file:
 bfs pipeline --input-path data/image.nd2 --stages preprocess,segment,track,features,classify,postprocess
 ```
 
+### `bfs query` - Query Feature Data
+
+Query feature data using SQL via DuckDB:
+
+```bash
+bfs query project/ --sql "SELECT * FROM features WHERE area > 100" --limit 50
+bfs query project/ --output csv
+```
+
+**Options**:
+- `--sql`: SQL query to run (optional, defaults to SELECT *)
+- `--run-id`: Filter by specific run ID
+- `--output`: Output format: `table`, `csv`, or `json` (default: table)
+- `--limit`: Max rows to return
+
+**Note**: Requires optional `duckdb` dependency (`pip install duckdb`).
+
+### `bfs service` - REST API Server
+
+Start a FastAPI REST API server:
+
+```bash
+bfs service --host 0.0.0.0 --port 8000 --workers 4
+```
+
+**Options**:
+- `--host`: Bind address (default: 0.0.0.0)
+- `--port`: Port number (default: 8000)
+- `--reload`: Enable auto-reload for development
+- `--workers`: Number of worker processes
+
+**Note**: Requires optional `fastapi` dependency.
+
 ### `bfs info` / `bfs version`
 
 ```bash
-bfs info      # System info, GPU status
+bfs info      # System info, GPU status, CUDA version
 bfs version   # Version number
 ```
 
@@ -129,24 +162,24 @@ This file contains all pipeline settings and is automatically created/managed by
 
 | Stage | Key Parameters |
 |-------|---------------|
-| **Preprocessing** | `blackref_enabled`, `blackref_mode`, `blackref_pixel_offset`, `zatt_enabled`, `zatt_z_model`, `zatt_max_gain`, `denoise_enabled`, `denoise_model` |
-| **Segmentation** | `seg_model_nuc`, `seg_nuclei_method`, `seg_nuclei_flow_threshold`, `seg_nuclei_cellprob_threshold`, `seg_nuclei_min_size`, `seg_use_gpu` |
-| **Tracking** | `track_method`, `track_search_radius`, `track_gap_frames`, `track_min_track_length`, `track_use_gpu` |
-| **Features** | `feat_gpu_basic_enabled`, `feat_basic_metrics`, `feat_channels`, `feat_cp_enabled`, `feature_output_format` |
+| **Preprocessing** | `enable_black_ref`, `enable_z_correction`, `enable_time_correction`, `enable_denoise`, `denoise_mode`, `max_gain` |
+| **Segmentation** | `nuclei_seg_model`, `seg_method`, `flow_threshold`, `cellprob_threshold`, `diameter`, `seg_channel`, `seg_gpu` |
+| **Tracking** | `tracking_method`, `search_radius`, `max_gap_length`, `enable_mitosis`, `enable_gap_closing`, `post_filter_min_track_len` |
+| **Features** | `gpu_metrics`, `measure_channels`, `norm`, `cp_enable_intensity`, `cp_enable_texture`, `features_output_file` |
 | **Classification** | `cls_model_type`, `cls_model_file`, `cls_annotations_file`, `cls_min_confidence`, `cls_normalize` |
 | **Postprocessing** | `post_xy_chunk`, `post_z_chunk`, `post_clevel`, `post_workers`, `post_zarr_format`, `post_output_dir_name`, `post_network_base`, `post_manifest_format` |
 
 **Example**:
 ```csv
 Parameter,Value,Stage,Description
-blackref_enabled,True,preprocessing,Enable black reference correction
-denoise_enabled,True,denoise,Run CP3 denoising
-seg_model_nuc,cyto3,segment,Cellpose nuclei model
-seg_nuclei_method,3d_flows,segment,Segmentation method
-track_search_radius,50.0,tracking,Max search distance
+enable_black_ref,True,preprocessing,Enable black reference correction
+enable_denoise,True,denoise,Run CP3 denoising
+nuclei_seg_model,cpsam,segment,Cellpose nuclei model
+seg_method,3d,segment,Segmentation method
+search_radius,50.0,tracking,Max search distance
 post_xy_chunk,1024,postprocessing,XY chunk size for zarr
-cls_model_type,random_forest,classification,Classifier type
-project_root,/projects/my_experiment,io,Root folder for outputs
+classify_type,random_forest,classification,Classifier type
+output_base_dir,/projects/my_experiment,io,Root folder for outputs
 ```
 
 ### Dataset Paths CSV

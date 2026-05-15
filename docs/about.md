@@ -2,7 +2,7 @@
 
 ## Overview
 
-BFS2 (Bioimage Feature Suite 2) is a comprehensive pipeline for processing 3D+time microscopy data.
+BFS2 (Bioimage Feature Suite 2) is a comprehensive pipeline for processing 3D+time microscopy data, specializing in nuclei and cell segmentation, tracking, and feature extraction.
 
 ## Features
 
@@ -10,23 +10,42 @@ BFS2 (Bioimage Feature Suite 2) is a comprehensive pipeline for processing 3D+ti
 - **Black Reference Subtraction**: Remove camera fixed pattern noise
 - **Z-Attenuation Correction**: Correct depth-dependent signal loss
 - **Photobleaching Correction**: Correct time-dependent signal decay
-- **Cellpose 3 Denoising**: Deep learning-based noise suppression
+- **Cellpose 3 Denoising**: Deep learning-based noise suppression (separate environment)
+- **3D Bounding Box Cropping**: GPU-accelerated ROI detection for fast testing
+- **Label-Free Prediction**: Brightfield-to-fluorescence virtual staining using CytoDL DynUNet models
 
 ### Segmentation
 - **Cellpose 4**: State-of-the-art instance segmentation with CP-SAM generalist model
+- **Nellie Structure Segmentation**: Multi-scale Frangi filtering for organelle/branch-level labels
 - **3D Methods**: 2D-stitched and true 3D flow-based segmentation
-- **ROI Detection**: Automatic tissue region detection
+- **ROI Detection**: Automatic tissue region detection with multi-ROI support
 - **Merged Detection**: Re-segment touching/dividing cells
+- **Dual-GPU Support**: Per-stage device selection
 
 ### Tracking
-- **Distance-based**: Hungarian algorithm for optimal assignment
-- **Gap Closing**: Handle temporary disappearances
-- **Division Detection**: Track cell divisions and lineages
+- **Overlap-based Tracking**: IoU + distance Hungarian assignment
+- **Global Optimization**: Sliding window CP-SAT solver
+- **Gap Closing**: Handle temporary disappearances across frames
+- **Mitosis Detection**: Track cell divisions and lineages
+- **Physical Units**: Distance metrics in micrometers
+- **Post-filtering**: Outlier detection, track length filtering
 
 ### Feature Extraction
-- **Morphology**: Volume, surface area, sphericity, orientation
-- **Intensity**: Mean, median, std per channel
-- **Texture**: Haralick features (optional)
+- **50+ Measurements**: Morphology, intensity, texture per nucleus
+- **CellProfiler Integration**: Intensity, size/shape, texture, granularity, radial distribution, Zernike
+- **Colocalization**: Pearson, Manders, Costes, RWC metrics
+- **GPU Acceleration**: CuPy-based computation with custom CUDA kernels
+
+### Classification
+- **Random Forest Classifier**: Built-in cell classification
+- **Annotation Tools**: GUI-based cell annotation for training
+- **Template System**: Predefined classification templates (e.g., mitotic stages)
+
+### Postprocessing
+- **OME-Zarr Conversion**: Auto-discovery and conversion of all output folders
+- **Manifest Generation**: YAML/CSV cataloguing of pipeline outputs
+- **Network Copy**: Parallel copy to shared storage
+- **Plugin System**: Custom postprocessing analyses with GUI and CLI integration
 
 ## Supported Formats
 
@@ -34,28 +53,35 @@ BFS2 (Bioimage Feature Suite 2) is a comprehensive pipeline for processing 3D+ti
 - **CZI** (Zeiss)
 - **OME-TIFF** (Open Microscopy Environment)
 - **Multi-page TIFF**
-- **S3 URLs** (cloud storage)
+- **S3/HTTPS URLs** (cloud storage, streamed via byte-range requests)
 
 ## System Requirements
 
 ### Minimum
-- CPU: 4 cores, 16 GB RAM
-- GPU: Optional (10×+ speedup)
-- Storage: 2× input size
+- **OS**: Windows 10+, Ubuntu 20.04+
+- **Python**: 3.12 - 3.14
+- **RAM**: 32GB minimum
+- **Storage**: 10GB+ for software and models
 
 ### Recommended
-- CPU: 8+ cores, 64 GB RAM
-- GPU: NVIDIA 8+ GB VRAM (RTX 3070+)
-- Storage: 5× input size (with QC outputs)
+- **RAM**: 64-128GB (for large 3D datasets)
+- **GPU**: NVIDIA 6GB+ VRAM (RTX 3070+, compute capability >= 6.0)
+- **CUDA**: 13.x drivers
+- **Storage**: 50GB+ (with data and outputs)
 
 ## Version History
 
-### v2.0.0 (2025-11-01)
-- **NEW**: 3D bounding box cropping for faster development
-- **NEW**: Comprehensive parameter documentation
-- Refactored codebase into modular structure
-- Streamlit UI for interactive processing
-- Batch CSV processing support
+### v2.0.0 (Current)
+- Complete refactored architecture with typed request/result pattern
+- Dual environment support (CP3 for denoising + CP4 for segmentation)
+- Label-free prediction (brightfield-to-fluorescence) with TensorRT acceleration
+- Nellie structure segmentation (organelle/branch-level labels)
+- GUI-to-headless parity — all GUI settings saved to CSV and read by CLI
+- Headless batch processing with per-file timepoint clamping
+- OME-Zarr postprocessing with auto-discovery of all output folders
+- Plugin system for custom postprocessing analyses
+- Dual-GPU support with per-stage device selection
+- 700+ tests with CI on Linux and Windows
 
 ## License
 
