@@ -5,6 +5,14 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.7.6](https://github.com/AllenCell/biofile-segmentation/compare/v2.7.5...v2.7.6) (2026-04-17)
+
+
+### Fixed
+
+* **logging:** prevent Windows console Quick Edit stalls ([b7a2c21](https://github.com/AllenCell/biofile-segmentation/commit/b7a2c21b6c423a2c82302b45519262fcb20a367d))
+* **logging:** prevent Windows console Quick Edit stalls ([94b54e1](https://github.com/AllenCell/biofile-segmentation/commit/94b54e1a7620a359f9f866d1c8f2cb8fc2c1aadf))
+
 ## [2.7.5](https://github.com/AllenCell/biofile-segmentation/compare/v2.7.4...v2.7.5) (2026-04-17)
 
 
