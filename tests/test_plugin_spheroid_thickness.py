@@ -22,6 +22,7 @@ from bfs2.plugins.plugin_spheroid_thickness import (
     _auto_discover_spacing,
     _build_classification_volume,
     _classify_cells_by_interface_contact,
+    _clean_colony_mask,
     _compute_metrics_for_label,
     _connected_component_labels,
     _ensure_labeled_volume,
@@ -307,7 +308,7 @@ class TestEnsureLabeledVolume:
 
         result = _ensure_labeled_volume(arr, source_path=str(src), outdir=str(outdir))
 
-        assert result.dtype == np.int32
+        assert result.dtype == np.uint8
         assert set(np.unique(result).tolist()) == {0, 1, 2}
         saved = outdir / "scene_colony_mask_3d_cc_labels.tif"
         assert saved.is_file()
@@ -335,7 +336,7 @@ class TestEnsureLabeledVolume:
             outdir=str(tmp_path),
             save_labels_tif=False,
         )
-        assert result.dtype == np.int32
+        assert result.dtype == np.uint8
         assert not any(p.name.endswith("_cc_labels.tif") for p in tmp_path.iterdir())
 
 
@@ -378,6 +379,24 @@ class TestSurfaceNormalThickness:
         finite = tmap[np.isfinite(tmap)]
         assert finite.size > 0
         assert 6.0 <= float(np.mean(finite)) <= 8.0
+
+    def test_heatmaps_are_dense_for_spherical_shell(self):
+        """Both radial and surface-normal heatmaps should have >90% coverage
+        for a well-resolved spherical shell (no patchy NaN gaps).
+        """
+        mask = _make_spherical_shell(grid=60, r_inner=15.0, r_outer=22.0)
+        sph = _spherical_thickness_map(mask, spacing=(1.0, 1.0, 1.0), n_theta=91, n_phi=180)
+
+        radial = sph["radial_thickness"]
+        normal = sph["thickness"]
+
+        radial_coverage = np.isfinite(radial).sum() / radial.size
+        normal_coverage = np.isfinite(normal).sum() / normal.size
+
+        # Poles will always have some NaN bins (solid angle → 0 at θ=0,π),
+        # but >90% of the map should be populated.
+        assert radial_coverage > 0.90, f"radial coverage {radial_coverage:.1%}"
+        assert normal_coverage > 0.90, f"normal coverage {normal_coverage:.1%}"
 
     def test_thickness_respects_anisotropic_spacing(self):
         """Shell thickness is independent of direction, but anisotropic voxels
@@ -641,7 +660,7 @@ class TestClassificationVolume:
 
         reloaded = tiff.imread(str(out))
         assert reloaded.shape == labels.shape
-        assert reloaded.dtype == np.int32
+        assert reloaded.dtype == np.uint8
         # Must contain the three expected label values.
         assert set(np.unique(reloaded).tolist()) == {1, 2, 3}
 
@@ -848,7 +867,7 @@ class TestSplitCellsAndColonies:
             arr, source_path=str(tmp_path / "binary.tif"), outdir=str(tmp_path), save_labels_tif=False
         )
         assert cell_mask is None
-        assert colony_labels.dtype == np.int32
+        assert colony_labels.dtype == np.uint8
         # Single-cuboid shell → exactly one colony CC.
         assert int(colony_labels.max()) == 1
 
@@ -1066,3 +1085,64 @@ class TestUseGpuWidgetDefault:
         assert w.widget_type == "selectbox"
         assert w.default == "auto"
         assert w.options == ["auto", "on", "off"]
+
+
+@pytest.mark.unit
+class TestCleanColonyMask:
+    """Verify morphological cleanup removes debris and fills holes."""
+
+    def test_remove_small_objects(self):
+        vol = np.zeros((20, 20, 20), dtype=bool)
+        # Large colony
+        vol[5:15, 5:15, 5:15] = True
+        # Small debris (8 voxels)
+        vol[0, 0, 0:2] = True
+        vol[0, 1, 0:2] = True
+        vol[1, 0, 0:2] = True
+        vol[1, 1, 0:2] = True
+
+        cleaned = _clean_colony_mask(vol, min_size=100)
+        assert cleaned[7, 7, 7]  # Colony preserved
+        assert not cleaned[0, 0, 0]  # Debris removed
+
+    def test_morphological_opening_detaches_barnacle(self):
+        vol = np.zeros((20, 20, 20), dtype=bool)
+        vol[5:15, 5:15, 5:15] = True  # Main colony
+        # Barnacle: connected by 1-voxel bridge then 3x3 blob
+        vol[15, 7, 7] = True  # bridge voxel
+        vol[16:18, 6:9, 6:9] = True  # blob
+
+        cleaned = _clean_colony_mask(vol, opening_radius=2, min_size=5)
+        assert cleaned[7, 7, 7]  # Colony preserved
+        assert not cleaned[17, 7, 7]  # Barnacle removed
+
+    def test_fill_holes_2d_fills_enclosed_interior(self):
+        vol = np.zeros((5, 20, 20), dtype=bool)
+        # Solid ring (wall) with enclosed hollow center per slice.
+        for z in range(5):
+            vol[z, 5:15, 5:15] = True
+            vol[z, 7:13, 7:13] = False  # hollow center (enclosed by wall)
+
+        # Before cleanup, interior is empty.
+        assert not vol[2, 10, 10]
+
+        cleaned = _clean_colony_mask(vol, fill_holes_2d=True)
+        # 2D fill_holes fills the enclosed interior per slice.
+        assert cleaned[2, 10, 10]
+        # Wall is preserved.
+        assert cleaned[2, 6, 6]
+
+    def test_no_cleanup_when_all_zero(self):
+        vol = np.zeros((5, 5, 5), dtype=bool)
+        cleaned = _clean_colony_mask(vol, min_size=10, opening_radius=1, fill_holes_2d=True)
+        assert not cleaned.any()
+
+    def test_cleanup_widgets_exist(self):
+        plugin = SpheroidThicknessPlugin()
+        widgets = {w.key: w for w in plugin.get_widgets()}
+        assert "min_colony_voxels" in widgets
+        assert widgets["min_colony_voxels"].advanced is True
+        assert "opening_radius" in widgets
+        assert widgets["opening_radius"].advanced is True
+        assert "fill_holes_2d" in widgets
+        assert widgets["fill_holes_2d"].advanced is True

@@ -293,6 +293,46 @@ class SpheroidThicknessPlugin(BFS2Plugin):
                 ),
             ),
             PluginWidget(
+                key="min_colony_voxels",
+                label="Min Colony Size (voxels)",
+                widget_type="number_input",
+                default=0,
+                min_value=0,
+                max_value=1000000,
+                step=100,
+                help=(
+                    "Remove connected components smaller than this many voxels "
+                    "before analysis (debris, apoptotic fragments). 0 = no filtering."
+                ),
+                advanced=True,
+            ),
+            PluginWidget(
+                key="opening_radius",
+                label="Morphological Opening Radius",
+                widget_type="number_input",
+                default=0,
+                min_value=0,
+                max_value=10,
+                step=1,
+                help=(
+                    "Radius for 3D morphological opening to detach small "
+                    "protrusions ('barnacles') from the colony shell. "
+                    "0 = no opening. 1-2 is typical."
+                ),
+                advanced=True,
+            ),
+            PluginWidget(
+                key="fill_holes_2d",
+                label="Fill holes per Z-slice",
+                widget_type="checkbox",
+                default=False,
+                help=(
+                    "Apply 2D binary_fill_holes on each Z-slice to seal small "
+                    "gaps in the shell wall before lumen detection."
+                ),
+                advanced=True,
+            ),
+            PluginWidget(
                 key="cells_csv",
                 label="Cells CSV (optional)",
                 widget_type="file_path",
@@ -326,11 +366,14 @@ class SpheroidThicknessPlugin(BFS2Plugin):
                 key="workers",
                 label="Batch Workers",
                 widget_type="number_input",
-                default=0,
+                default=4,
                 min_value=0,
                 max_value=32,
                 step=1,
-                help="Number of parallel workers for batch mode (0 = sequential)",
+                help=(
+                    "Parallel workers for batch mode: GPU uses thread pool "
+                    "(shared CUDA context), CPU uses process pool. 0 = sequential."
+                ),
             ),
         ]
 
@@ -396,6 +439,9 @@ class SpheroidThicknessPlugin(BFS2Plugin):
         classify_cells_by_interface = bool(params.get("classify_cells_by_interface", True))
         min_cell_contact_voxels = int(params.get("min_cell_contact_voxels", 3))
         use_gpu_value = str(params.get("use_gpu", "auto")).strip().lower() or "auto"
+        min_colony_voxels = int(params.get("min_colony_voxels", 0))
+        opening_radius = int(params.get("opening_radius", 0))
+        fill_holes_2d = bool(params.get("fill_holes_2d", False))
         cells_csv = (params.get("cells_csv") or "").strip() or None
         if cells_csv:
             cells_csv = str(_resolve_path(cells_csv, project_root))
@@ -425,6 +471,9 @@ class SpheroidThicknessPlugin(BFS2Plugin):
                     classify_cells_by_interface=classify_cells_by_interface,
                     min_cell_contact_voxels=min_cell_contact_voxels,
                     use_gpu=use_gpu_value,
+                    min_colony_voxels=min_colony_voxels,
+                    opening_radius=opening_radius,
+                    fill_holes_2d=fill_holes_2d,
                 )
             else:
                 # Single file mode
@@ -444,6 +493,9 @@ class SpheroidThicknessPlugin(BFS2Plugin):
                     classify_cells_by_interface=classify_cells_by_interface,
                     min_cell_contact_voxels=min_cell_contact_voxels,
                     use_gpu=use_gpu_value,
+                    min_colony_voxels=min_colony_voxels,
+                    opening_radius=opening_radius,
+                    fill_holes_2d=fill_holes_2d,
                 )
         except Exception as exc:
             logger.exception("Spheroid thickness analysis failed")
@@ -621,8 +673,8 @@ def _load_labels(path: str) -> np.ndarray:
     if arr.dtype == bool:
         arr = arr.astype(np.uint8, copy=False)
     elif not np.issubdtype(arr.dtype, np.integer):
-        warnings.warn(f"Labels are not integer dtype (got {arr.dtype}). Casting to int32.", stacklevel=2)
-        arr = arr.astype(np.int32, copy=False)
+        warnings.warn(f"Labels are not integer dtype (got {arr.dtype}). Casting to uint16.", stacklevel=2)
+        arr = arr.astype(np.uint16, copy=False)
     return arr
 
 
@@ -649,6 +701,15 @@ def _is_binary_mask(arr: np.ndarray) -> bool:
     return int(nonzero.size) <= 1
 
 
+def _cc_label_dtype(n: int, xp: Any = np) -> Any:
+    """Return the smallest unsigned int dtype that fits *n* labels."""
+    if n <= 255:
+        return xp.uint8
+    if n <= 65535:
+        return xp.uint16
+    return xp.uint32
+
+
 def _connected_component_labels(
     mask: np.ndarray,
     *,
@@ -663,7 +724,8 @@ def _connected_component_labels(
             the conservative choice and matches ``scipy.ndimage.label`` defaults.
 
     Returns:
-        (labels, n_components) — labels is an int32 volume with background 0.
+        (labels, n_components) — labels is a uint8/uint16/uint32 volume
+        with background 0, using the smallest dtype that fits.
     """
     xp = get_array_module_from_array(mask)
     xndi = get_scipy_ndimage(mask)
@@ -673,7 +735,7 @@ def _connected_component_labels(
     else:
         structure = xndi.generate_binary_structure(3, 1)  # 6-connectivity
     labels, n = xndi.label(binary, structure=structure)
-    return labels.astype(xp.int32, copy=False), int(n)
+    return labels.astype(_cc_label_dtype(int(n), xp), copy=False), int(n)
 
 
 def _build_classification_volume(labels: np.ndarray) -> np.ndarray:
@@ -692,7 +754,7 @@ def _build_classification_volume(labels: np.ndarray) -> np.ndarray:
     """
     xp = get_array_module_from_array(labels)
     xndi = get_scipy_ndimage(labels)
-    out = xp.full(labels.shape, 1, dtype=xp.int32)  # exterior everywhere by default
+    out = xp.full(labels.shape, 1, dtype=xp.uint8)  # exterior everywhere by default
 
     shell_ids = sorted(int(v) for v in asnumpy(xp.unique(labels)) if int(v) != 0)
     for idx, lid in enumerate(shell_ids):
@@ -765,6 +827,64 @@ def _ensure_labeled_volume(
     return labels
 
 
+def _clean_colony_mask(
+    binary: np.ndarray,
+    *,
+    min_size: int = 0,
+    opening_radius: int = 0,
+    fill_holes_2d: bool = False,
+) -> np.ndarray:
+    """Morphologically clean a binary colony mask before CC labelling.
+
+    Steps applied in order:
+
+    1. **Morphological opening** (``opening_radius > 0``): erode then dilate
+       with a ball structuring element to detach small protrusions
+       ("barnacles") connected to the main shell by only a few voxels.
+    2. **Remove small objects** (``min_size > 0``): discard connected
+       components with fewer than ``min_size`` voxels (debris, apoptotic
+       cells, detached fragments).
+    3. **Fill holes slice-wise** (``fill_holes_2d``): apply 2D
+       ``binary_fill_holes`` on each Z-slice independently to seal gaps in
+       the shell wall that would prevent 3D lumen detection.
+
+    Operations run on GPU (cupyx.scipy.ndimage) when the input is a cupy
+    array, otherwise on CPU (scipy.ndimage). The 2D hole-fill step always
+    runs on CPU because cupyx lacks ``binary_fill_holes``.
+    """
+    xp = get_array_module_from_array(binary)
+    xndi = get_scipy_ndimage(binary)
+    result = binary.astype(bool, copy=True)
+
+    # 1. Morphological opening — detach barnacles.
+    if opening_radius > 0:
+        selem = xndi.generate_binary_structure(3, 1)
+        for _ in range(opening_radius - 1):
+            selem = xndi.binary_dilation(selem)
+        result = xndi.binary_opening(result, structure=selem)
+
+    # 2. Remove small connected components (vectorized via bincount).
+    if min_size > 0:
+        labels_cc, n_cc = xndi.label(result)
+        if n_cc > 0:
+            sizes = xp.bincount(labels_cc.ravel(), minlength=int(n_cc) + 1)
+            keep = sizes >= min_size
+            keep[0] = False  # background always removed
+            result = keep[labels_cc]
+
+    # 3. Fill holes per Z-slice. cupyx.scipy.ndimage does not provide
+    #    binary_fill_holes, so this step runs on CPU.
+    if fill_holes_2d:
+        from scipy import ndimage as _ndi_cpu
+
+        result_np = asnumpy(result)
+        for z in range(result_np.shape[0]):
+            result_np[z] = _ndi_cpu.binary_fill_holes(result_np[z])
+        result = xp.asarray(result_np) if xp is not np else result_np
+
+    return asnumpy(result)
+
+
 def _split_cells_and_colonies(
     arr: np.ndarray,
     *,
@@ -772,6 +892,9 @@ def _split_cells_and_colonies(
     outdir: str,
     connectivity: int = 1,
     save_labels_tif: bool = True,
+    min_colony_voxels: int = 0,
+    opening_radius: int = 0,
+    fill_holes_2d: bool = False,
 ) -> tuple[np.ndarray, np.ndarray | None]:
     """Return (colony_labels, cell_mask) for a loaded input volume.
 
@@ -790,7 +913,13 @@ def _split_cells_and_colonies(
     colony labels to the same filename so downstream tooling can always
     find the colony-level CC volume.
     """
+    needs_cleanup = min_colony_voxels > 0 or opening_radius > 0 or fill_holes_2d
+
     if _is_binary_mask(arr):
+        if needs_cleanup:
+            arr = _clean_colony_mask(
+                arr, min_size=min_colony_voxels, opening_radius=opening_radius, fill_holes_2d=fill_holes_2d
+            )
         colony_labels = _ensure_labeled_volume(
             arr,
             source_path=source_path,
@@ -802,8 +931,19 @@ def _split_cells_and_colonies(
 
     # Multi-label: preserve cell identities, derive colony CCs from the union.
     xp = get_array_module_from_array(arr)
-    cell_mask = arr.astype(xp.int32, copy=False)
+    # Use the smallest dtype that fits all cell IDs.
+    max_id = int(asnumpy(arr.max()))
+    cell_dtype = xp.uint8 if max_id <= 255 else (xp.uint16 if max_id <= 65535 else xp.uint32)
+    cell_mask = arr.astype(cell_dtype, copy=False)
     binary_union = cell_mask > 0
+    if needs_cleanup:
+        binary_union = xp.asarray(
+            _clean_colony_mask(
+                binary_union, min_size=min_colony_voxels, opening_radius=opening_radius, fill_holes_2d=fill_holes_2d
+            )
+        )
+        # Zero out cell IDs for voxels removed by cleanup.
+        cell_mask[~binary_union] = 0
     colony_labels, n = _connected_component_labels(binary_union, connectivity=connectivity)
     n_cells = int(xp.unique(cell_mask).size - 1)
     logger.info(
@@ -1137,6 +1277,22 @@ def _bin_stat_max(values: np.ndarray, ii: np.ndarray, jj: np.ndarray, shape: tup
     return arr
 
 
+def _fill_nan_nearest(arr: np.ndarray) -> np.ndarray:
+    """Fill NaN bins in a 2-D heatmap with the nearest finite neighbour.
+
+    Uses the Euclidean distance transform to find the nearest populated
+    bin for every NaN cell, giving smooth gap-free heatmaps even when the
+    object is small relative to the angular resolution.
+    """
+    from scipy.ndimage import distance_transform_edt as _dt_edt_cpu
+
+    valid = np.isfinite(arr)
+    if valid.all() or not valid.any():
+        return arr
+    _, nearest_idx = _dt_edt_cpu(~valid, return_indices=True)
+    return arr[tuple(nearest_idx)]
+
+
 def _spherical_thickness_map(
     mask: np.ndarray,
     spacing: tuple[float, float, float],
@@ -1145,7 +1301,7 @@ def _spherical_thickness_map(
 ) -> dict[str, Any]:
     xndi = get_scipy_ndimage(mask)
     lumen = _find_lumen(mask)
-    inner_b, outer_b = _boundary_voxels(mask, lumen)
+    inner_b, _outer_b = _boundary_voxels(mask, lumen)
 
     if bool(lumen.any()):
         center_zyx_raw = xndi.center_of_mass(lumen)
@@ -1158,75 +1314,72 @@ def _spherical_thickness_map(
     if any(math.isnan(c) for c in center_zyx):
         center_zyx = tuple(float(s) / 2.0 for s in mask.shape)  # type: ignore[assignment]
 
-    # Boundary voxel coordinates. We do the subsequent trig / binning on
-    # numpy because (a) the boundary voxel count is small (O(N^{2/3}) for
-    # a bulk shell), (b) ``_bin_stat_min`` uses ``np.minimum.at`` which has
-    # no direct cupy equivalent, and (c) keeping the angular binning on
-    # numpy lets us return numpy heatmaps to the save path directly.
-    iz_x, iy_x, ix_x = inner_b.nonzero()
-    oz_x, oy_x, ox_x = outer_b.nonzero()
-    iz_np = asnumpy(iz_x)
-    iy_np = asnumpy(iy_x)
-    ix_np = asnumpy(ix_x)
-    oz_np = asnumpy(oz_x)
-    oy_np = asnumpy(oy_x)
-    ox_np = asnumpy(ox_x)
+    # --- Use ALL shell voxels for dense (θ, φ) heatmaps ---
+    #
+    # Previous approach binned only boundary voxels (1-voxel-thick surfaces),
+    # which left most angular bins empty for small or irregularly shaped
+    # spheroids.  Using the full shell gives orders of magnitude more samples.
+    # Remaining empty bins are filled via nearest-neighbour interpolation so
+    # the heatmap is contiguous over all angles.
+    sz_x, sy_x, sx_x = mask.nonzero()
+    sz_np = asnumpy(sz_x)
+    sy_np = asnumpy(sy_x)
+    sx_np = asnumpy(sx_x)
 
-    iX, iY, iZ = _coords_to_physical(iz_np, iy_np, ix_np, spacing, center_zyx)
-    oX, oY, oZ = _coords_to_physical(oz_np, oy_np, ox_np, spacing, center_zyx)
+    sX, sY, sZ = _coords_to_physical(sz_np, sy_np, sx_np, spacing, center_zyx)
+    sR = np.sqrt(sX**2 + sY**2 + sZ**2)
 
-    iR = np.sqrt(iX**2 + iY**2 + iZ**2)
-    oR = np.sqrt(oX**2 + oY**2 + oZ**2)
-
-    ith = np.arccos(np.clip(iZ / np.maximum(iR, 1e-12), -1.0, 1.0))
-    iph = np.arctan2(iY, iX)
-    oth = np.arccos(np.clip(oZ / np.maximum(oR, 1e-12), -1.0, 1.0))
-    oph = np.arctan2(oY, oX)
+    sth = np.arccos(np.clip(sZ / np.maximum(sR, 1e-12), -1.0, 1.0))
+    sph_arr = np.arctan2(sY, sX)
 
     theta_edges = np.linspace(0, np.pi, n_theta + 1, dtype=np.float64)
     phi_edges = np.linspace(-np.pi, np.pi, n_phi + 1, dtype=np.float64)
 
-    ii_th = np.clip(np.digitize(ith, theta_edges) - 1, 0, n_theta - 1)
-    ii_ph = np.clip(np.digitize(iph, phi_edges) - 1, 0, n_phi - 1)
-    oi_th = np.clip(np.digitize(oth, theta_edges) - 1, 0, n_theta - 1)
-    oi_ph = np.clip(np.digitize(oph, phi_edges) - 1, 0, n_phi - 1)
+    si_th = np.clip(np.digitize(sth, theta_edges) - 1, 0, n_theta - 1)
+    si_ph = np.clip(np.digitize(sph_arr, phi_edges) - 1, 0, n_phi - 1)
 
-    R_inner = _bin_stat_min(iR, ii_th, ii_ph, (n_theta, n_phi))
-    R_outer = _bin_stat_max(oR, oi_th, oi_ph, (n_theta, n_phi))
+    # Radial thickness: min-R shell voxel = ray entry, max-R = ray exit.
+    R_inner = _bin_stat_min(sR, si_th, si_ph, (n_theta, n_phi))
+    R_outer = _bin_stat_max(sR, si_th, si_ph, (n_theta, n_phi))
 
     radial_thickness = R_outer - R_inner
     radial_thickness[~np.isfinite(R_inner) | ~np.isfinite(R_outer)] = np.nan
+    radial_thickness = _fill_nan_nearest(radial_thickness)
 
     # --- Surface-normal thickness via Euclidean distance transform ---
     #
-    # For each voxel inside the filled colony (shell + lumen), the Euclidean
-    # distance transform gives the shortest distance to any voxel OUTSIDE the
-    # colony. Evaluated at an inner-surface (lumen wall) voxel, that distance
-    # is the length of the shortest chord through the shell to the outer
-    # boundary — i.e. the surface-normal thickness at that inner-surface
-    # point. This is independent of the centroid and handles non-spherical
-    # shells correctly, unlike R_outer − R_inner which only measures a ray
-    # cast from the geometric centre. On GPU this is the single biggest win
-    # for large volumes — cupyx.scipy.ndimage.distance_transform_edt is
-    # fully GPU-accelerated.
+    # For each voxel inside the filled colony, the DT gives the shortest
+    # distance to any exterior voxel.  At inner-surface (lumen wall) voxels,
+    # this equals the wall thickness.  We bin inner-boundary DT values into
+    # the (θ, φ) grid (correct per-bin) and fill remaining empty bins via
+    # nearest-neighbour interpolation for full angular coverage.
     solid = xndi.binary_fill_holes(mask)
     dt_from_exterior = xndi.distance_transform_edt(solid, sampling=spacing)
+
+    iz_x, iy_x, ix_x = inner_b.nonzero()
+    iz_np = asnumpy(iz_x)
+    iy_np = asnumpy(iy_x)
+    ix_np = asnumpy(ix_x)
 
     normal_thickness = np.full((n_theta, n_phi), np.nan, dtype=np.float64)
     normal_inner_samples = np.asarray([], dtype=np.float64)
     if iz_np.size > 0:
-        # Pull the inner-boundary DT samples back to numpy for the binning.
         samples_dev = dt_from_exterior[inner_b]
         normal_inner_samples = asnumpy(samples_dev).astype(np.float64, copy=False)
-        # Bin the per-voxel thickness into the same (θ, φ) grid as the radial
-        # heatmap using a mean so multiple inner-surface voxels in the same
-        # angular bin are averaged.
+        # Bin inner-boundary voxels by angle for the heatmap.
+        iX, iY, iZ = _coords_to_physical(iz_np, iy_np, ix_np, spacing, center_zyx)
+        iR = np.sqrt(iX**2 + iY**2 + iZ**2)
+        ith = np.arccos(np.clip(iZ / np.maximum(iR, 1e-12), -1.0, 1.0))
+        iph = np.arctan2(iY, iX)
+        ii_th = np.clip(np.digitize(ith, theta_edges) - 1, 0, n_theta - 1)
+        ii_ph = np.clip(np.digitize(iph, phi_edges) - 1, 0, n_phi - 1)
         sum_map = np.zeros((n_theta, n_phi), dtype=np.float64)
         cnt_map = np.zeros((n_theta, n_phi), dtype=np.int64)
         np.add.at(sum_map, (ii_th, ii_ph), normal_inner_samples)
         np.add.at(cnt_map, (ii_th, ii_ph), 1)
         with np.errstate(invalid="ignore"):
             normal_thickness = np.where(cnt_map > 0, sum_map / np.maximum(cnt_map, 1), np.nan)
+    normal_thickness = _fill_nan_nearest(normal_thickness)
 
     return {
         "theta_edges": theta_edges,
@@ -1261,7 +1414,6 @@ def _compute_metrics_for_label(
     cell_mask: np.ndarray | None = None,
     min_cell_contact_voxels: int = 1,
 ) -> dict[str, Any]:
-    xp = get_array_module_from_array(labels)
     xndi = get_scipy_ndimage(labels)
     mask_all = labels == label_id
     if not bool(mask_all.any()):
@@ -1275,7 +1427,7 @@ def _compute_metrics_for_label(
     # colony even when the full-volume cell mask spans many colonies.
     cell_mask_local: np.ndarray | None = None
     if cell_mask is not None:
-        cell_mask_local = cell_mask[slz, sly, slx].astype(xp.int32, copy=True)
+        cell_mask_local = cell_mask[slz, sly, slx].copy()
         cell_mask_local[~mask] = 0
 
     vox_um3 = _voxel_volume_um3(spacing)
@@ -1602,6 +1754,9 @@ def _process_file(
     classify_cells_by_interface: bool = True,
     min_cell_contact_voxels: int = 1,
     use_gpu: str | bool = "auto",
+    min_colony_voxels: int = 0,
+    opening_radius: int = 0,
+    fill_holes_2d: bool = False,
 ) -> tuple[str, list[dict[str, Any]]]:
     if spacing is not None:
         sp = _parse_spacing(spacing)
@@ -1628,7 +1783,14 @@ def _process_file(
     # Split the input into (colony CCs, optional per-cell instance mask).
     # Binary inputs yield colony labels only; multi-label Cellpose inputs
     # preserve the cell instance IDs for the multilayering classification.
-    colony_labels, cell_mask = _split_cells_and_colonies(raw, source_path=labels_path, outdir=outdir)
+    colony_labels, cell_mask = _split_cells_and_colonies(
+        raw,
+        source_path=labels_path,
+        outdir=outdir,
+        min_colony_voxels=min_colony_voxels,
+        opening_radius=opening_radius,
+        fill_holes_2d=fill_holes_2d,
+    )
     if cell_mask is not None and not classify_cells_by_interface:
         logger.info(
             "Multi-label input provided but classify_cells_by_interface=False; skipping per-cell classification for %s",
@@ -1642,6 +1804,23 @@ def _process_file(
     if labels_max is not None:
         label_ids_host = label_ids_host[label_ids_host <= labels_max]
     label_ids = [int(x) for x in label_ids_host if int(x) != 0]
+
+    # Pre-filter by colony volume BEFORE the expensive per-label thickness
+    # computation.  Uses a single vectorized bincount to measure all colony
+    # sizes in one pass — avoids running DT / ray-binning on tiny debris.
+    if min_colony_voxels > 0 and label_ids:
+        vox_um3 = _voxel_volume_um3(sp)
+        flat = asnumpy(colony_labels).ravel()
+        sizes = np.bincount(flat, minlength=max(label_ids) + 1)
+        n_before = len(label_ids)
+        label_ids = [lid for lid in label_ids if float(sizes[lid]) * vox_um3 >= min_colony_voxels]
+        logger.info(
+            "Min colony volume filter (%g µm³): %d → %d colonies",
+            min_colony_voxels,
+            n_before,
+            len(label_ids),
+        )
+
     logger.info("%s: %d colony labels (excluding 0)", labels_path, len(label_ids))
 
     rows: list[dict[str, Any]] = []
@@ -1771,6 +1950,9 @@ def _batch_process(
     classify_cells_by_interface: bool = True,
     min_cell_contact_voxels: int = 1,
     use_gpu: str | bool = "auto",
+    min_colony_voxels: int = 0,
+    opening_radius: int = 0,
+    fill_holes_2d: bool = False,
 ) -> tuple[str, list[dict[str, Any]]]:
     import glob as _glob
 
@@ -1797,12 +1979,27 @@ def _batch_process(
             raise FileNotFoundError(f"No files matched {glob_pattern or _KNOWN_MASK_GLOBS} in {in_dir}")
 
     # Resolve the backend once at batch level so the log message is printed
-    # once and we can pick the right executor (thread pool on GPU to share
-    # the CUDA context across workers, process pool on CPU for parallelism).
+    # once and we can pick the right executor.
     _, _, backend_label = _resolve_backend(use_gpu)
     on_gpu = backend_label == "cupy"
 
-    logger.info("Found %d files. Writing to: %s (backend=%s)", len(paths), outdir, backend_label)
+    # Detect available GPUs and assign files round-robin across devices.
+    n_gpus = 1
+    if on_gpu:
+        try:
+            import cupy as _cp
+
+            n_gpus = _cp.cuda.runtime.getDeviceCount()
+        except Exception:
+            n_gpus = 1
+
+    logger.info(
+        "Found %d files. Writing to: %s (backend=%s, %d GPU(s))",
+        len(paths),
+        outdir,
+        backend_label,
+        n_gpus,
+    )
     args_list = [
         (
             p,
@@ -1820,6 +2017,9 @@ def _batch_process(
             classify_cells_by_interface,
             min_cell_contact_voxels,
             use_gpu,
+            min_colony_voxels,
+            opening_radius,
+            fill_holes_2d,
         )
         for p in paths
     ]
@@ -1828,15 +2028,38 @@ def _batch_process(
 
     if workers and workers > 1:
         if on_gpu:
-            # ProcessPoolExecutor would fork new CUDA contexts per worker
-            # and fight for memory on a single GPU. Use threads so one CUDA
-            # context is shared across workers; GIL is released by cupy
-            # kernels, so we still get useful overlap on I/O and small ops.
             from concurrent.futures import ThreadPoolExecutor, as_completed
 
-            logger.info("Using %d GPU worker threads (shared CUDA context)", workers)
-            with ThreadPoolExecutor(max_workers=workers) as ex:
-                futs = [ex.submit(_process_file_mp, a) for a in args_list]
+            if n_gpus > 1:
+                # Multi-GPU: one thread pool per device, files distributed
+                # round-robin so each GPU processes its share concurrently.
+                workers_per_gpu = max(1, workers // n_gpus)
+                logger.info(
+                    "Multi-GPU: %d devices × %d threads each (%d files)",
+                    n_gpus,
+                    workers_per_gpu,
+                    len(paths),
+                )
+
+                def _run_on_device(device_id: int, args: tuple[Any, ...]) -> tuple[str, list[dict[str, Any]]]:
+                    import cupy as _cp2
+
+                    with _cp2.cuda.Device(device_id):
+                        return _process_file(*args)
+
+                # Partition files across GPUs round-robin.
+                gpu_buckets: list[list[tuple[int, tuple[Any, ...]]]] = [[] for _ in range(n_gpus)]
+                for idx, a in enumerate(args_list):
+                    gpu_buckets[idx % n_gpus].append((idx, a))
+
+                futs: list[Any] = []
+                executors = []
+                for dev_id in range(n_gpus):
+                    ex = ThreadPoolExecutor(max_workers=workers_per_gpu)
+                    executors.append(ex)
+                    for _orig_idx, a in gpu_buckets[dev_id]:
+                        futs.append(ex.submit(_run_on_device, dev_id, a))
+
                 for i, fut in enumerate(as_completed(futs), 1):
                     try:
                         csv_path, rows = fut.result()
@@ -1844,6 +2067,20 @@ def _batch_process(
                         all_rows.extend(rows)
                     except Exception as e:
                         warnings.warn(f"One file failed in pool: {e}", stacklevel=2)
+                for ex in executors:
+                    ex.shutdown(wait=False)
+            else:
+                # Single GPU: shared CUDA context via thread pool.
+                logger.info("Using %d GPU worker threads (shared CUDA context)", workers)
+                with ThreadPoolExecutor(max_workers=workers) as ex:
+                    futs = [ex.submit(_process_file_mp, a) for a in args_list]
+                    for i, fut in enumerate(as_completed(futs), 1):
+                        try:
+                            csv_path, rows = fut.result()
+                            logger.info("[%d/%d] Done: %s", i, len(paths), csv_path)
+                            all_rows.extend(rows)
+                        except Exception as e:
+                            warnings.warn(f"One file failed in pool: {e}", stacklevel=2)
         else:
             from concurrent.futures import ProcessPoolExecutor, as_completed
 
