@@ -78,6 +78,7 @@ class MaskOverlayExportPlugin(BFS2Plugin):
     """
 
     name = "Mask Overlay Export"
+    output_slug = "mask_overlay"
     description = (
         "Overlay segmentation mask contours on images and export as PNG. "
         "Useful for visual QC and publication-quality figures."
@@ -220,8 +221,8 @@ class MaskOverlayExportPlugin(BFS2Plugin):
                 error_message=f"No .tif files found in {mask_dir}",
             )
 
-        output_dir = project_root / "plugin_output" / "mask_overlay"
-        output_dir.mkdir(parents=True, exist_ok=True)
+        layout = self.output_layout(project_root)
+        layout.ensure("plots")
 
         files_processed = 0
 
@@ -264,16 +265,16 @@ class MaskOverlayExportPlugin(BFS2Plugin):
                 rgb[contours] = colors
 
             # Save as PNG
-            out_path = output_dir / f"{img_path.stem}_overlay.png"
+            out_path = layout.plots / f"{img_path.stem}_overlay.png"
             _save_png(rgb, out_path)
             files_processed += 1
 
         return PluginResult(
             success=True,
-            output_paths={"overlays": output_dir},
+            output_paths={"overlays": layout.plots},
             summary={
                 "files_processed": files_processed,
-                "output_dir": str(output_dir),
+                "output_dir": str(layout.root),
             },
         )
 

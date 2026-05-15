@@ -38,6 +38,7 @@ from typing import Any
 import numpy as np
 
 from bfs2.plugins.base import BFS2Plugin, PluginResult, PluginWidget
+from bfs2.plugins.output_layout import PluginOutputLayout
 from bfs2.utils.xp import (
     HAS_CUPY,
     asnumpy,
@@ -71,7 +72,7 @@ METRIC_DEFINITIONS: dict[str, str] = {
     "source_path": "Full filesystem path to the input TIFF.",
     "source_name": "Filename portion of source_path.",
     "timepoint_index": "Integer timepoint extracted from the filename via _T(\\d+) regex. NaN if not found.",
-    "timepoint_str": "Raw matched string of the timepoint (e.g. '005'). Empty if not found.",
+    "scene_id": "Scene identifier parsed from the filename via _S(\\d+) regex. Empty if not found.",
     "spacing_z_um": "Voxel spacing along Z (um) used for this file.",
     "spacing_y_um": "Voxel spacing along Y (um) used for this file.",
     "spacing_x_um": "Voxel spacing along X (um) used for this file.",
@@ -241,6 +242,7 @@ class SpheroidThicknessPlugin(BFS2Plugin):
     """
 
     name = "Spheroid Thickness Metrics"
+    output_slug = "spheroid_thickness"
     description = (
         "Compute spheroid volumes, thickness maps, asymmetry, principal "
         "axes, and optional cell-based inner diameter predictions from "
@@ -374,6 +376,45 @@ class SpheroidThicknessPlugin(BFS2Plugin):
                 ),
             ),
             PluginWidget(
+                key="measure_compartment_intensity",
+                label="Measure intensity in basal/apical/both/neither compartments",
+                widget_type="checkbox",
+                default=False,
+                help=(
+                    "After the per-cell interface classification, run GPU-vectorized "
+                    "intensity statistics (mean/std/min/max/voxels) per compartment "
+                    "(basal_only=1, apical_only=2, both=3, neither=4) × per colony × "
+                    "per channel. Emits <stem>_compartment_intensity.csv into tables/. "
+                    "Requires 'Classify cells by interface' enabled and intensity TIFFs "
+                    "in the directory below. Matches intensity files to the labels file "
+                    "by the shared _S<n>_T<n> tags."
+                ),
+            ),
+            PluginWidget(
+                key="intensity_preproc_subdir",
+                label="Intensity image source (preprocessing stage)",
+                widget_type="selectbox",
+                default="",
+                options=[],
+                help=(
+                    "Which subdirectory of project/preprocessed/ to pull intensity "
+                    "TIFFs from (e.g. BROffsetCorrected_Crop for the black-reference "
+                    "corrected crop). Intensity files are paired to each labels file "
+                    "by matching _S<scene>_T<time> tags."
+                ),
+            ),
+            PluginWidget(
+                key="intensity_channels_selected",
+                label="Channels to measure",
+                widget_type="multiselect",
+                default=[],
+                options=[],
+                help=(
+                    "Which C# channels to aggregate per compartment. Defaults to the "
+                    "cyto channel configured in processing_parameters.csv."
+                ),
+            ),
+            PluginWidget(
                 key="use_gpu",
                 label="Array backend",
                 widget_type="selectbox",
@@ -405,14 +446,15 @@ class SpheroidThicknessPlugin(BFS2Plugin):
                 key="min_colony_volume_um3",
                 label="Min colony volume (µm³)",
                 widget_type="number_input",
-                default=1000,
+                default=10000,
                 min_value=0,
                 max_value=10000000,
                 step=100,
                 help=(
                     "Discard connected-component colonies smaller than this volume. "
-                    "Removes tiny fragments that are segmentation noise, not real "
-                    "spheroids. Set to 0 to keep all colonies."
+                    "Typical spheroids are >50k µm³ (tens of cells); one cell is "
+                    "≈1–5k µm³. Lowering this admits debris that produces NaN "
+                    "thickness metrics. Set to 0 to keep all colonies."
                 ),
             ),
             PluginWidget(
@@ -588,11 +630,42 @@ class SpheroidThicknessPlugin(BFS2Plugin):
             logger.warning("Failed to auto-discover prediction classes: %s", exc)
             classes = []
 
+        # Populate intensity-source selectors from the preprocessed/ tree.
+        # Channel options are formatted as "<idx>: <name>" using channel
+        # names from configs/processing_parameters.csv — same format as
+        # the Load Data page channel multiselect (e.g. "0: 488", "1: 640").
+        preproc_subdirs = _list_preproc_subdirs(project_root)
+        preproc_default = _pick_default_preproc_subdir(preproc_subdirs)
+        channel_labels: list[str] = []
+        if preproc_default:
+            channel_labels = _discover_channel_labels(
+                project_root / "preprocessed" / preproc_default,
+                project_root,
+            )
+        cyto_filter = _auto_discover_cyto_channel(project_root) or ""
+        cyto_label: str | None = None
+        if cyto_filter:
+            m = re.search(r"C(\d+)", cyto_filter)
+            if m:
+                cyto_idx = int(m.group(1))
+                for lbl in channel_labels:
+                    if _channel_index_from_label(lbl) == cyto_idx:
+                        cyto_label = lbl
+                        break
+
         for w in widgets:
             if w.key == "classifier_version":
                 w.options = version_options
             elif w.key in ("mitotic_classes", "apoptotic_classes"):
                 w.options = classes
+            elif w.key == "intensity_preproc_subdir":
+                w.options = preproc_subdirs
+                if preproc_default and not w.default:
+                    w.default = preproc_default
+            elif w.key == "intensity_channels_selected":
+                w.options = channel_labels
+                if cyto_label:
+                    w.default = [cyto_label]
         return widgets
 
     def validate_inputs(
@@ -656,15 +729,127 @@ class SpheroidThicknessPlugin(BFS2Plugin):
         classify_cells_by_interface = bool(params.get("classify_cells_by_interface", True))
         min_cell_contact_voxels = int(params.get("min_cell_contact_voxels", 3))
         use_gpu_value = str(params.get("use_gpu", "auto")).strip().lower() or "auto"
-        min_colony_volume_um3 = float(params.get("min_colony_volume_um3", 1000))
+        min_colony_volume_um3 = float(params.get("min_colony_volume_um3", 10000))
         exclude_edge_colonies = bool(params.get("exclude_edge_colonies", False))
         opening_radius = int(params.get("opening_radius", 0))
         fill_holes_2d = bool(params.get("fill_holes_2d", False))
         max_gap_area_um2 = float(params.get("max_gap_area_um2", 10.0))
         cap_open_z_for_lumen = bool(params.get("cap_open_z_for_lumen", False))
+        measure_compartment_intensity = bool(params.get("measure_compartment_intensity", False))
         channel_filter = _auto_discover_cyto_channel(project_root) or ""
         if channel_filter:
             logger.info("Auto-detected cytoplasm channel filter: %s", channel_filter)
+
+        # Mask filenames (which files to process) and intensity filenames
+        # (which files to measure on) use different channel conventions, so
+        # mask discovery gets its own filter:
+        #   * FL labels live in folders like ``FixedOffsetCorrected_Crop_3d_flows``
+        #     with ``_C{cyto}_`` in the filename — cyto_channel_index picks
+        #     the cell-mask files out of a co-located nuclei-mask set.
+        #   * LF labels live under ``LabelFree_Crop_3d_flows`` with
+        #     ``_C{lf_nuclei}_`` (nuclei predictions) and ``_C{lf_cell}_``
+        #     (cell predictions) side-by-side. ``cyto_channel_index`` does
+        #     not map to either; we must use ``lf_cell_channel_index``.
+        #
+        # Detect LF from multiple signals in this order of reliability:
+        #   1. ``seg_*_input_source`` in processing_parameters.csv — the
+        #      authoritative record of what the segmentation run used.
+        #   2. The labels path itself — only helps when the path already
+        #      encodes "LabelFree".
+        #   3. A zero-match fallback below that scans the actual on-disk
+        #      filenames when the picked filter removes every file.
+        labels_is_label_free = _segmentation_was_label_free(project_root) or _labels_path_is_label_free(labels_path)
+        lf_cell_filter = _auto_discover_lf_cell_channel(project_root) or ""
+        if labels_is_label_free:
+            mask_channel_filter = lf_cell_filter
+            if mask_channel_filter:
+                logger.info(
+                    "Segmentation used label-free; using LF cell channel filter %r for "
+                    "mask discovery (intensity measurement still uses %r).",
+                    mask_channel_filter,
+                    channel_filter or "(none)",
+                )
+            elif channel_filter:
+                logger.warning(
+                    "Segmentation used label-free but no lf_cell_channel_index in "
+                    "processing_parameters.csv; mask discovery will include every "
+                    "channel (LF nuclei + LF cells). Set lf_cell_channel_index to "
+                    "select the cell masks."
+                )
+        else:
+            mask_channel_filter = channel_filter
+
+        # Last-resort safety: if the chosen filter would eliminate every
+        # ``*_cp_masks.tif`` under ``labels_path`` but the LF cell filter
+        # would match, switch to LF. Covers the case where the CSV signal
+        # and the path heuristic both missed (e.g. labels discovered from a
+        # generic ``segmented/`` root for a mixed/LF project) without
+        # hard-failing the way ``_batch_process`` does when the filter
+        # empties the file list.
+        if mask_channel_filter and lf_cell_filter and mask_channel_filter != lf_cell_filter and labels_path.exists():
+            mask_files = list(labels_path.rglob("*_cp_masks.tif"))
+            if mask_files:
+                fl_hits = sum(1 for f in mask_files if mask_channel_filter in f.name)
+                lf_hits = sum(1 for f in mask_files if lf_cell_filter in f.name)
+                if fl_hits == 0 and lf_hits > 0:
+                    logger.warning(
+                        "Channel filter %r matched 0/%d mask files under %s; "
+                        "switching to LF cell filter %r which matches %d files. "
+                        "Check seg_cell_input_source in processing_parameters.csv "
+                        "if this is unexpected.",
+                        mask_channel_filter,
+                        len(mask_files),
+                        labels_path,
+                        lf_cell_filter,
+                        lf_hits,
+                    )
+                    mask_channel_filter = lf_cell_filter
+
+        # Resolve the intensity image source from the new selector widgets.
+        # When no stage subdir is selected (CLI runs, older configs, tests),
+        # pick the widget's canonical default stage rather than recursing the
+        # entire ``preprocessed/`` tree — the recursive fallback was measuring
+        # every stage copy (``Raw/``, ``BROffsetCorrected/`` …) and duplicating
+        # rows silently. Fall back to the parent only when there is exactly
+        # one candidate stage, so downstream behavior matches the widget.
+        intensity_preproc_subdir = str(params.get("intensity_preproc_subdir") or "").strip()
+        intensity_dir_param: str | None
+        preproc_root = project_root / "preprocessed"
+        if intensity_preproc_subdir:
+            intensity_dir_param = str(preproc_root / intensity_preproc_subdir)
+        elif preproc_root.is_dir():
+            candidate_stages = _list_preproc_subdirs(project_root)
+            if len(candidate_stages) == 1:
+                intensity_dir_param = str(preproc_root / candidate_stages[0])
+            elif candidate_stages:
+                default_stage = _pick_default_preproc_subdir(candidate_stages)
+                if default_stage:
+                    intensity_dir_param = str(preproc_root / default_stage)
+                    logger.info(
+                        "intensity_preproc_subdir unset; defaulting to %s (candidates: %s)",
+                        default_stage,
+                        candidate_stages,
+                    )
+                else:
+                    intensity_dir_param = str(preproc_root)
+            else:
+                intensity_dir_param = str(preproc_root)
+        else:
+            intensity_dir_param = None
+
+        intensity_channel_labels = params.get("intensity_channels_selected") or []
+        if isinstance(intensity_channel_labels, str):
+            intensity_channel_labels = [intensity_channel_labels]
+        chan_idxs: set[int] = set()
+        for lbl in intensity_channel_labels:
+            idx = _channel_index_from_label(lbl)
+            if idx is not None:
+                chan_idxs.add(idx)
+        if not chan_idxs and channel_filter:
+            cyto_m = re.search(r"C(\d+)", channel_filter)
+            if cyto_m:
+                chan_idxs.add(int(cyto_m.group(1)))
+        intensity_channels_param = ",".join(str(i) for i in sorted(chan_idxs))
         cells_csv = _auto_discover_cells_csv(project_root)
         if cells_csv:
             logger.info("Auto-detected cells CSV: %s", cells_csv)
@@ -694,15 +879,15 @@ class SpheroidThicknessPlugin(BFS2Plugin):
                 available_classes,
             )
 
-        output_dir = project_root / "plugin_output" / "spheroid_thickness"
-        output_dir.mkdir(parents=True, exist_ok=True)
+        layout = self.output_layout(project_root)
+        layout.ensure("labels", "tables", "metadata")
 
         try:
             if labels_path.is_dir():
                 # Batch mode
-                result_csv, all_rows = _batch_process(
+                result_csv, all_rows, all_compartment_rows = _batch_process(
                     in_dir=str(labels_path),
-                    outdir=str(output_dir),
+                    layout=layout,
                     glob_pattern=batch_glob,
                     spacing=spacing_str,
                     theta=theta,
@@ -721,19 +906,22 @@ class SpheroidThicknessPlugin(BFS2Plugin):
                     exclude_edge_colonies=exclude_edge_colonies,
                     opening_radius=opening_radius,
                     fill_holes_2d=fill_holes_2d,
-                    channel_filter=channel_filter,
+                    channel_filter=mask_channel_filter,
                     scene_filter=scene_filter,
                     max_gap_area_um2=max_gap_area_um2,
                     predictions=predictions,
                     mitotic_classes=mitotic_classes or None,
                     apoptotic_classes=apoptotic_classes or None,
                     cap_open_z_for_lumen=cap_open_z_for_lumen,
+                    measure_compartment_intensity=measure_compartment_intensity,
+                    intensity_dir=intensity_dir_param,
+                    intensity_channels=intensity_channels_param,
                 )
             else:
                 # Single file mode
-                result_csv, all_rows = _process_file(
+                result_csv, all_rows, all_compartment_rows = _process_file(
                     labels_path=str(labels_path),
-                    outdir=str(output_dir),
+                    layout=layout,
                     spacing=spacing_str,
                     theta=theta,
                     phi=phi,
@@ -756,20 +944,33 @@ class SpheroidThicknessPlugin(BFS2Plugin):
                     mitotic_classes=mitotic_classes or None,
                     apoptotic_classes=apoptotic_classes or None,
                     cap_open_z_for_lumen=cap_open_z_for_lumen,
+                    measure_compartment_intensity=measure_compartment_intensity,
+                    intensity_dir=intensity_dir_param,
+                    intensity_channels=intensity_channels_param,
                 )
         except Exception as exc:
             logger.exception("Spheroid thickness analysis failed")
             return PluginResult(success=False, error_message=str(exc))
 
         output_paths: dict[str, Path] = {"metrics_csv": Path(result_csv)}
+        if all_compartment_rows:
+            if labels_path.is_dir():
+                output_paths["compartment_intensity_csv"] = layout.tables / "compartment_intensity_all.csv"
+            else:
+                # Single-file mode: _process_file writes <_safe_basename(labels_path)>_compartment_intensity.csv.
+                # Path(result_csv).stem yields <base>_spheroid_metrics, which does not match the
+                # filename _process_file actually wrote, so the exposed path would be wrong.
+                base = _safe_basename(str(labels_path))
+                output_paths["compartment_intensity_csv"] = layout.tables / f"{base}_compartment_intensity.csv"
 
         return PluginResult(
             success=True,
             output_paths=output_paths,
             summary={
                 "labels_processed": len(all_rows),
+                "compartment_intensity_rows": len(all_compartment_rows),
                 "output_csv": result_csv,
-                "output_dir": str(output_dir),
+                "output_dir": str(layout.root),
                 "batch_mode": labels_path.is_dir(),
             },
         )
@@ -831,6 +1032,219 @@ def _auto_discover_spacing(project_root: Path) -> str | None:
         return None
 
     return f"{z},{xy},{xy}"
+
+
+_PREPROC_SUBDIR_PRIORITY = (
+    "BROffsetCorrected_Crop",
+    "BROffsetCorrected_AttenuationCorrected_Crop",
+    "BROffsetCorrected_AttenuationCorrected_Denoised_Crop",
+    "Raw_Crop",
+)
+
+
+def _list_preproc_subdirs(project_root: Path) -> list[str]:
+    """Return names of direct subdirs of ``<project_root>/preprocessed/`` containing at least one per-channel TIFF.
+
+    Checks for ``_C<n>`` and ``_T<n>`` tokens independently so filenames like
+    ``..._T0001_C4.tif`` (uncommon but valid) also qualify — the old
+    ``_C<n>_T<n>`` composite pattern would have silently dropped them.
+    """
+    root = project_root / "preprocessed"
+    if not root.is_dir():
+        return []
+    out: list[str] = []
+    for child in sorted(root.iterdir()):
+        if not child.is_dir() or child.name.startswith((".", "_")):
+            continue
+        # Require at least one _C#* and _T#* file somewhere beneath the subdir
+        # (order-independent) so we don't offer dead/empty folders in the
+        # selector. Accepts both ``.tif`` and ``.tiff`` — ``_find_intensity_files``
+        # consumes both, so restricting this probe to ``.tif`` only would
+        # falsely hide valid ``.tiff`` stages and trigger the multi-stage
+        # fallback in ``run()``.
+        for tif in child.rglob("*"):
+            if not tif.is_file() or tif.suffix.lower() not in {".tif", ".tiff"}:
+                continue
+            stem = tif.stem
+            if re.search(r"_C\d+", stem) and re.search(r"_T\d+", stem):
+                out.append(child.name)
+                break
+    return out
+
+
+def _pick_default_preproc_subdir(candidates: list[str]) -> str:
+    """Choose a sensible default preprocessing stage for intensity measurements."""
+    for name in _PREPROC_SUBDIR_PRIORITY:
+        if name in candidates:
+            return name
+    return candidates[0] if candidates else ""
+
+
+def _read_channel_names(project_root: Path) -> dict[int, str]:
+    """Return ``{channel_index: channel_name}`` from ``configs/processing_parameters.csv``.
+
+    Reads entries named ``ch<i>_name`` (populated by the Load Data page from
+    the original ND2/CZI metadata) so plugin widgets can show ``"0: 488"`` /
+    ``"1: 640"`` the same way the Load Data channel multiselect does.
+    """
+    out: dict[int, str] = {}
+    csv_path = project_root / "configs" / "processing_parameters.csv"
+    if not csv_path.is_file():
+        return out
+    try:
+        with open(csv_path, newline="", encoding="utf-8") as f:
+            reader = csv.DictReader(f)
+            for row in reader:
+                key = (row.get("Parameter") or "").strip()
+                value = (row.get("Value") or "").strip()
+                m = re.fullmatch(r"ch(\d+)_name", key)
+                if m and value:
+                    out[int(m.group(1))] = value
+    except Exception as exc:  # pragma: no cover - defensive
+        logger.warning("Failed to read channel names from %s: %s", csv_path, exc)
+    return out
+
+
+def _channel_index_from_label(label: str) -> int | None:
+    """Extract the leading integer from a ``"<idx>: <name>"`` channel label."""
+    s = str(label).strip()
+    if not s:
+        return None
+    head = s.split(":", 1)[0].strip().lstrip("Cc")
+    return int(head) if head.isdigit() else None
+
+
+def _format_channel_label(idx: int, name_map: dict[int, str]) -> str:
+    """Format ``"<idx>: <name>"`` with a ``C<idx>`` fallback when the name is missing."""
+    return f"{idx}: {name_map.get(idx, f'C{idx}')}"
+
+
+def _channel_index_from_stem(stem: str) -> int | None:
+    """Return the trailing ``_C<n>`` channel index from ``stem``, or ``None``.
+
+    Matches the last ``_C<n>`` followed by ``_T<n>`` / extension separator /
+    end-of-string, so dataset names containing an earlier ``_C<k>`` (e.g.
+    ``h2b_C2-1_S0_C4_T0001``) do NOT misclassify the real channel. Mirrors
+    the end-anchored regex applied at every mask-stem site in
+    ``bfs2/segmentation/orchestrator.py``.
+    """
+    matches = re.findall(r"_C(\d+)(?=[_.]|$)", stem)
+    return int(matches[-1]) if matches else None
+
+
+def _discover_channel_labels(preproc_subdir: Path, project_root: Path | None = None) -> list[str]:
+    """Return channel display labels (``"<idx>: <name>"``) for ``preproc_subdir``.
+
+    Scans the subdir for the trailing ``_C<n>`` token of each TIFF (see
+    :func:`_channel_index_from_stem`) and pairs it with the project-global
+    channel names from ``processing_parameters.csv`` when ``project_root``
+    is given. Falls back to ``"<idx>: C<idx>"`` for channels that have no
+    saved name.
+    """
+    if not preproc_subdir.is_dir():
+        return []
+    seen: set[int] = set()
+    # Same ``.tif``/``.tiff`` tolerance as :func:`_list_preproc_subdirs`.
+    for tif in preproc_subdir.rglob("*"):
+        if not tif.is_file() or tif.suffix.lower() not in {".tif", ".tiff"}:
+            continue
+        idx = _channel_index_from_stem(tif.stem)
+        if idx is not None:
+            seen.add(idx)
+    name_map = _read_channel_names(project_root) if project_root is not None else {}
+    return [_format_channel_label(i, name_map) for i in sorted(seen)]
+
+
+def _labels_path_is_label_free(labels_path: Path) -> bool:
+    """Return True if any component of ``labels_path`` names a label-free folder.
+
+    Label-free cell masks are written as ``*_cp_masks.tif`` with no ``_C<n>_``
+    channel marker (LF segmentation is channel-agnostic). A cyto-channel
+    filename filter would wipe them out, so callers should suppress that
+    filter when the selected labels path is label-free. Mirrors the helper
+    used in ``bfs2/cli.py`` and ``bfs2/ui/streamlit_app/pages/postprocessing.py``.
+    """
+
+    def _is_lf(name: str) -> bool:
+        n = name.lower()
+        return "labelfree" in n or "label_free" in n or "label-free" in n
+
+    if _is_lf(labels_path.name):
+        return True
+    return any(_is_lf(p.name) for p in labels_path.parents)
+
+
+def _read_int_param(project_root: Path, name: str) -> int | None:
+    """Read an integer-valued parameter from processing_parameters.csv, or None."""
+    csv_path = project_root / "configs" / "processing_parameters.csv"
+    if not csv_path.is_file():
+        return None
+    try:
+        with open(csv_path, newline="", encoding="utf-8") as f:
+            reader = csv.DictReader(f)
+            for row in reader:
+                if (row.get("Parameter") or "").strip() == name:
+                    value = (row.get("Value") or "").strip()
+                    if value:
+                        return int(value)
+    except Exception as exc:
+        logger.warning("Failed to read %s from %s: %s", name, csv_path, exc)
+    return None
+
+
+def _read_str_param(project_root: Path, name: str) -> str | None:
+    """Read a string-valued parameter from processing_parameters.csv, or None."""
+    csv_path = project_root / "configs" / "processing_parameters.csv"
+    if not csv_path.is_file():
+        return None
+    try:
+        with open(csv_path, newline="", encoding="utf-8") as f:
+            reader = csv.DictReader(f)
+            for row in reader:
+                if (row.get("Parameter") or "").strip() == name:
+                    value = (row.get("Value") or "").strip()
+                    return value if value else None
+    except Exception as exc:
+        logger.warning("Failed to read %s from %s: %s", name, csv_path, exc)
+    return None
+
+
+def _segmentation_was_label_free(project_root: Path) -> bool:
+    """Return True when the segmentation run that produced the masks used LF.
+
+    Reads ``seg_nuclei_input_source`` / ``seg_cell_input_source`` from
+    ``processing_parameters.csv`` and accepts both the canonical
+    ``"Label-Free"`` and the legacy ``"Label Free"`` spellings (same
+    normalisation as the Streamlit segment page). This signal is the
+    authoritative way to tell that masks under a generic labels root
+    like ``<project>/segmented`` came from the LF pipeline — relying on
+    the labels-path string alone misses that case whenever the root
+    doesn't itself advertise "LabelFree".
+    """
+    for key in ("seg_cell_input_source", "seg_nuclei_input_source"):
+        value = _read_str_param(project_root, key)
+        if value and value.strip().lower() in {"label-free", "label free"}:
+            return True
+    return False
+
+
+def _auto_discover_lf_cell_channel(project_root: Path) -> str | None:
+    """Return the label-free cell channel filename substring (e.g. ``"_C4_"``).
+
+    Pipeline convention (see ``bfs2/cli.py``): LF segmentation writes masks
+    labelled by the *virtual* channel used as LF input — C3 for LF-predicted
+    nuclei, C4 for LF-predicted cells. The ``lf_cell_channel_index`` CSV
+    parameter names the cells channel; if absent it defaults to
+    ``lf_nuclei_channel_index + 1``. Returns ``None`` when neither is set.
+    """
+    idx = _read_int_param(project_root, "lf_cell_channel_index")
+    if idx is None:
+        nuc = _read_int_param(project_root, "lf_nuclei_channel_index")
+        if nuc is not None:
+            idx = nuc + 1
+    if idx is None:
+        return None
+    return f"_C{idx}_"
 
 
 def _auto_discover_cyto_channel(project_root: Path) -> str | None:
@@ -1500,6 +1914,412 @@ def _save_cell_interface_mask(
     return out_path
 
 
+_COMPARTMENT_CLASSES = (1, 2, 3, 4)  # basal_only, apical_only, both, neither
+_EXTERIOR_CLASS = 5
+_LUMEN_CLASS = 6
+_COMPARTMENT_LABEL_TO_NAME: dict[int, str] = {
+    **{v: k for k, v in _INTERFACE_CLASS_TO_LABEL.items()},
+    _EXTERIOR_CLASS: "exterior",
+    _LUMEN_CLASS: "lumen",
+}
+
+# Bits in the classification volume produced by _build_classification_volume:
+# 1 = exterior voxels (outside every colony), 2 = merged lumen voxels.
+_CLASSIFICATION_EXTERIOR_VALUE = 1
+_CLASSIFICATION_LUMEN_VALUE = 2
+
+
+def _build_compartment_label_mask(
+    cell_mask: np.ndarray,
+    all_cell_rows: list[dict[str, Any]],
+    classification_volume: np.ndarray | None = None,
+    original_cells_binary: np.ndarray | None = None,
+) -> tuple[np.ndarray, list[tuple[int, int]]]:
+    """Build a combined (colony × interface-class) label volume.
+
+    Cell voxels get remapped to ``(colony_idx * 4 + class)`` so a single
+    GPU bincount aggregates per-colony × per-compartment statistics in
+    one pass. When ``classification_volume`` is supplied, two additional
+    whole-volume regions are appended:
+
+    * exterior voxels (the volume outside every colony) → compartment 5
+    * lumen voxels (interior cavities across all colonies) → compartment 6
+
+    Both are reported with ``colony_id = 0`` since they are not per-colony
+    partitions.
+
+    Parameters
+    ----------
+    cell_mask : (Z, Y, X) integer array
+        Cellpose-style instance mask with one unique positive label per cell.
+    all_cell_rows : list of dict
+        Rows from ``_classify_cells_by_interface_contact`` carrying
+        ``cell_id``, ``colony_id`` and ``interface_class``.
+    classification_volume : (Z, Y, X) integer array or None
+        Output of :func:`_build_classification_volume` aligned to
+        ``cell_mask`` (values ``1=exterior``, ``2=lumen``, ``>=3`` colony
+        shells). Exterior and lumen entries are only appended when this
+        volume is provided and shape-matches ``cell_mask``.
+    original_cells_binary : (Z, Y, X) boolean array or None
+        Pre-filter binary union of every cell in the input TIFF (before
+        apoptotic exclusion or small-colony cleanup). When provided,
+        voxels flagged here are EXCLUDED from the exterior and lumen slot
+        assignments so dead-cell / debris fluorescence doesn't pollute
+        those aggregates. Cell-class slots (1–4) are unaffected.
+
+    Returns
+    -------
+    combined : (Z, Y, X) int32 array
+        Volume with labels ``1..M`` where ``M = 4*N_colonies`` plus two
+        more slots for exterior/lumen when those are included. Zero elsewhere.
+    mapping : list of (colony_id, compartment_class)
+        Position ``i`` in the list maps to combined label ``i + 1``.
+    """
+    cell_np = asnumpy(cell_mask).astype(np.int64, copy=False)
+    max_cell_id = int(cell_np.max()) if cell_np.size else 0
+
+    colony_ids = sorted({int(r["colony_id"]) for r in all_cell_rows})
+    colony_idx: dict[int, int] = {cid: i for i, cid in enumerate(colony_ids)}
+
+    lut = np.zeros(max_cell_id + 1, dtype=np.int32)
+    for row in all_cell_rows:
+        cid = int(row["cell_id"])
+        if cid <= 0 or cid > max_cell_id:
+            continue
+        colony_id = int(row["colony_id"])
+        cls_name = row.get("interface_class", "neither")
+        cls_int = _INTERFACE_CLASS_TO_LABEL.get(cls_name)
+        if cls_int is None:
+            continue
+        lut[cid] = colony_idx[colony_id] * 4 + cls_int
+
+    combined = lut[cell_np].astype(np.int32, copy=False)
+    mapping: list[tuple[int, int]] = []
+    for cid in colony_ids:
+        for cls in _COMPARTMENT_CLASSES:
+            mapping.append((cid, cls))
+
+    if classification_volume is not None:
+        cv = asnumpy(classification_volume)
+        if cv.shape != combined.shape:
+            logger.warning(
+                "Classification volume shape %s != cell mask %s; skipping exterior/lumen compartments",
+                cv.shape,
+                combined.shape,
+            )
+        else:
+            # Only fill voxels that don't already carry a cell-class label so
+            # we never overwrite cell-level assignments.
+            empty = combined == 0
+            exclude = empty
+
+            if original_cells_binary is not None:
+                ocb = asnumpy(original_cells_binary).astype(bool, copy=False)
+                if ocb.shape == combined.shape:
+                    n_ext_polluted = int(((cv == _CLASSIFICATION_EXTERIOR_VALUE) & empty & ocb).sum())
+                    n_lum_polluted = int(((cv == _CLASSIFICATION_LUMEN_VALUE) & empty & ocb).sum())
+                    if n_ext_polluted or n_lum_polluted:
+                        logger.info(
+                            "Purified compartments: %d exterior + %d lumen voxel(s) "
+                            "removed (apoptotic / small-colony filtered cells)",
+                            n_ext_polluted,
+                            n_lum_polluted,
+                        )
+                    exclude = empty & ~ocb
+                else:
+                    logger.warning(
+                        "original_cells_binary shape %s != mask %s; skipping purification",
+                        ocb.shape,
+                        combined.shape,
+                    )
+
+            ext_slot = len(mapping) + 1
+            lum_slot = len(mapping) + 2
+            combined[(cv == _CLASSIFICATION_EXTERIOR_VALUE) & exclude] = ext_slot
+            combined[(cv == _CLASSIFICATION_LUMEN_VALUE) & exclude] = lum_slot
+            mapping.append((0, _EXTERIOR_CLASS))
+            mapping.append((0, _LUMEN_CLASS))
+    return combined, mapping
+
+
+def _parse_channel_filter(spec: str) -> set[int] | None:
+    """Parse a channel selector like ``"0,1"`` → ``{0, 1}``. Empty → None."""
+    spec = (spec or "").strip()
+    if not spec:
+        return None
+    out: set[int] = set()
+    for tok in spec.split(","):
+        tok = tok.strip()
+        if not tok:
+            continue
+        try:
+            out.add(int(tok))
+        except ValueError:
+            logger.warning("Ignoring non-integer channel token: %r", tok)
+    return out or None
+
+
+def _find_intensity_files(
+    labels_path: str,
+    intensity_dir: Path | None,
+    channels_filter: set[int] | None,
+) -> list[tuple[int, Path]]:
+    """Locate intensity TIFFs whose filename shares the labels file's S/T tags.
+
+    Returns a list of ``(channel_index, path)`` tuples. Channels are read
+    from ``_C(\\d+)`` tokens; files without a ``_C`` tag are assigned to
+    channel 0 so single-channel datasets still match.
+    """
+    labels_p = Path(labels_path)
+    search_dir = Path(intensity_dir) if intensity_dir else labels_p.parent
+
+    if not search_dir.is_dir():
+        logger.warning("Intensity dir not found: %s", search_dir)
+        return []
+
+    scene_m = re.search(r"_S(\d+)", labels_p.stem)
+    time_m = re.search(r"_T(\d+)", labels_p.stem)
+    if scene_m is None or time_m is None:
+        logger.warning(
+            "Labels file %s has no _S## / _T#### tags; cannot pair intensities",
+            labels_p.name,
+        )
+        return []
+
+    # Match _S<n> / _T<n> at digit boundaries so scene "1" doesn't also
+    # match scenes 10–19 (and likewise for timepoints). The trailing
+    # lookahead `(?!\d)` anchors the end of the tag; the leading `_` is
+    # an explicit literal character.
+    scene_pat = re.compile(rf"_S{scene_m.group(1)}(?!\d)")
+    time_pat = re.compile(rf"_T{time_m.group(1)}(?!\d)")
+
+    candidates: list[Path] = []
+    for p in sorted(search_dir.rglob("*")):
+        if not p.is_file() or p.suffix.lower() not in {".tif", ".tiff"}:
+            continue
+        stem = p.stem
+        if not scene_pat.search(stem) or not time_pat.search(stem):
+            continue
+        if "_cp_masks" in stem or "_tracked" in stem or "_classification" in stem or "_cell_interface_mask" in stem:
+            continue
+        candidates.append(p)
+
+    pairs: list[tuple[int, Path]] = []
+    for p in candidates:
+        ch = _channel_index_from_stem(p.stem) or 0
+        if channels_filter is not None and ch not in channels_filter:
+            continue
+        pairs.append((ch, p))
+
+    pairs.sort(key=lambda item: (item[0], item[1].name))
+    return pairs
+
+
+def _resolve_project_root_for_csv(labels_path: str) -> Path | None:
+    """Walk up from ``labels_path`` looking for ``configs/processing_parameters.csv``.
+
+    Returns the project root directory (the parent of ``configs/``) or
+    ``None`` if we hit the filesystem root without finding the CSV.
+    """
+    p = Path(labels_path).resolve().parent
+    for ancestor in [p, *p.parents]:
+        if (ancestor / "configs" / "processing_parameters.csv").is_file():
+            return ancestor
+    return None
+
+
+def _measure_compartment_intensities(
+    cell_mask: np.ndarray,
+    all_cell_rows: list[dict[str, Any]],
+    labels_path: str,
+    intensity_dir: Path | None,
+    channels_filter: set[int] | None,
+    spacing: tuple[float, float, float],
+    time_regex: str | None = None,
+    classification_volume: np.ndarray | None = None,
+    original_cells_binary: np.ndarray | None = None,
+) -> list[dict[str, Any]]:
+    """Compute per-colony × per-compartment intensity stats via GPU bincount.
+
+    Delegates to :func:`bfs2.features.gpu_measurements.gpu_label_reductions`,
+    the same vectorized kernel the Features tab uses. Falls back to CPU
+    aggregation when CuPy is not available.
+
+    Returns a list of rows suitable for ``csv.DictWriter``.
+    """
+    if not all_cell_rows or cell_mask is None:
+        return []
+
+    combined, mapping = _build_compartment_label_mask(
+        cell_mask,
+        all_cell_rows,
+        classification_volume=classification_volume,
+        original_cells_binary=original_cells_binary,
+    )
+    if not mapping:
+        return []
+
+    intensity_files = _find_intensity_files(labels_path, intensity_dir, channels_filter)
+    if not intensity_files:
+        logger.warning(
+            "No intensity TIFFs paired with %s; skipping compartment intensities",
+            Path(labels_path).name,
+        )
+        return []
+
+    labels_sorted = np.arange(1, len(mapping) + 1, dtype=np.int32)
+
+    try:
+        from bfs2.features.gpu_measurements import gpu_label_reductions
+    except ImportError as exc:
+        logger.warning("gpu_label_reductions unavailable (%s); skipping", exc)
+        return []
+
+    metrics = ["voxels", "int_mean", "int_std", "min", "max"]
+
+    tp_int, _tp_str = _extract_timepoint_from_name(labels_path, time_regex)
+    scene_m = re.search(r"_S(\d+)", Path(labels_path).stem)
+    scene_id = scene_m.group(1) if scene_m else ""
+
+    # Look up channel names (e.g. 488/640) from the project's
+    # processing_parameters.csv so the output CSV carries a human-readable
+    # tag alongside the channel index.
+    project_root_for_names = _resolve_project_root_for_csv(labels_path)
+    channel_name_map = _read_channel_names(project_root_for_names) if project_root_for_names else {}
+
+    rows: list[dict[str, Any]] = []
+    import tifffile as _tf
+
+    for channel, img_path in intensity_files:
+        try:
+            img = _tf.imread(str(img_path))
+        except Exception as exc:
+            logger.warning("Failed to read intensity TIFF %s: %s", img_path, exc)
+            continue
+
+        if img.ndim == 2 and combined.ndim == 3 and combined.shape[0] == 1:
+            img = img[None, ...]
+        if img.shape != combined.shape:
+            # BFS2 stores intensity TIFFs at the segmentation (downsampled)
+            # resolution but the compartment mask is the full-resolution
+            # upsampled labels. Upsample the intensity by the integer scale
+            # factor when it's clean — mean/std/min/max are invariant under
+            # integer replication so aggregate stats stay correct and the
+            # voxel-count volume uses the mask's own spacing.
+            if img.ndim == combined.ndim and all(m >= i > 0 for m, i in zip(combined.shape, img.shape)):
+                factors = tuple(m // i for m, i in zip(combined.shape, img.shape))
+                if tuple(i * f for i, f in zip(img.shape, factors)) == combined.shape:
+                    img = np.kron(img, np.ones(factors, dtype=img.dtype))
+                    logger.info(
+                        "Upsampled %s by %s to match mask shape %s",
+                        img_path.name,
+                        factors,
+                        combined.shape,
+                    )
+                else:
+                    logger.warning(
+                        "Intensity %s shape %s not an integer multiple of mask %s; skipping",
+                        img_path.name,
+                        img.shape,
+                        combined.shape,
+                    )
+                    continue
+            else:
+                logger.warning(
+                    "Intensity %s shape %s incompatible with mask %s; skipping",
+                    img_path.name,
+                    img.shape,
+                    combined.shape,
+                )
+                continue
+
+        try:
+            result = gpu_label_reductions(combined, img, labels_sorted, metrics)
+        except Exception as exc:
+            logger.warning("GPU compartment intensity failed for %s: %s", img_path, exc)
+            continue
+
+        if not result:
+            # CuPy unavailable — bincount-based CPU fallback via numpy.
+            result = _cpu_label_reductions(combined, img, labels_sorted, metrics)
+
+        voxels = result["gpu_voxels"]
+        means = result["gpu_int_mean"]
+        stds = result["gpu_int_std"]
+        mins = result["gpu_int_min"]
+        maxs = result["gpu_int_max"]
+
+        for i, (colony_id, cls) in enumerate(mapping):
+            n_vox = int(voxels[i])
+            if n_vox == 0:
+                continue
+            rows.append(
+                {
+                    "source_name": Path(labels_path).name,
+                    "source_path": labels_path,
+                    "scene_id": scene_id,
+                    "timepoint_index": tp_int,
+                    "channel": channel,
+                    "channel_name": channel_name_map.get(channel, ""),
+                    "colony_id": int(colony_id),
+                    "compartment_class": int(cls),
+                    "compartment_name": _COMPARTMENT_LABEL_TO_NAME.get(cls, "unknown"),
+                    "intensity_name": img_path.name,
+                    "intensity_path": str(img_path),
+                    "voxels": n_vox,
+                    "volume_um3": n_vox * _voxel_volume_um3(spacing),
+                    "int_mean": float(means[i]),
+                    "int_std": float(stds[i]),
+                    "int_min": float(mins[i]),
+                    "int_max": float(maxs[i]),
+                }
+            )
+
+    return rows
+
+
+def _cpu_label_reductions(
+    mask: np.ndarray,
+    img: np.ndarray,
+    labels_sorted: np.ndarray,
+    metrics: list[str],
+) -> dict[str, np.ndarray]:
+    """CPU numpy equivalent of ``gpu_label_reductions`` for CuPy-less hosts."""
+    lab = mask.ravel().astype(np.int64, copy=False)
+    val = img.ravel().astype(np.float32, copy=False)
+    N = int(len(labels_sorted))
+    Lmax = max(int(lab.max()) if lab.size else 0, N)
+
+    out: dict[str, np.ndarray] = {}
+    counts = np.bincount(lab, minlength=Lmax + 1)
+    sums = np.bincount(lab, weights=val, minlength=Lmax + 1)
+    sums2 = np.bincount(lab, weights=val * val, minlength=Lmax + 1)
+
+    idx = np.arange(1, N + 1, dtype=np.int64)
+    if "voxels" in metrics:
+        out["gpu_voxels"] = counts[idx].astype(np.int64, copy=False)
+    if "int_mean" in metrics:
+        safe = np.where(counts[idx] != 0, counts[idx], 1)
+        out["gpu_int_mean"] = (sums[idx] / safe).astype(np.float32, copy=False)
+    if "int_std" in metrics:
+        safe = np.where(counts[idx] != 0, counts[idx], 1)
+        mean = sums[idx] / safe
+        var = np.maximum(sums2[idx] / safe - mean * mean, 0.0)
+        out["gpu_int_std"] = np.sqrt(var).astype(np.float32, copy=False)
+
+    if "min" in metrics or "max" in metrics:
+        vmin = np.full(Lmax + 1, np.inf, dtype=np.float32)
+        vmax = np.full(Lmax + 1, -np.inf, dtype=np.float32)
+        np.minimum.at(vmin, lab, val)
+        np.maximum.at(vmax, lab, val)
+        if "min" in metrics:
+            out["gpu_int_min"] = np.where(counts[idx] > 0, vmin[idx], np.float32(0.0)).astype(np.float32, copy=False)
+        if "max" in metrics:
+            out["gpu_int_max"] = np.where(counts[idx] > 0, vmax[idx], np.float32(0.0)).astype(np.float32, copy=False)
+
+    return out
+
+
 def _ensure_labeled_volume(
     arr: np.ndarray,
     *,
@@ -1712,7 +2532,7 @@ def _split_cells_and_colonies(
     colony_labels, n = _connected_component_labels(binary_union, connectivity=connectivity)
     n_cells = int(xp.unique(cell_mask).size - 1)
     logger.info(
-        "Multi-label input %s (%d unique cell IDs) → %d colony CC(s) from binary union",
+        "Multi-label input %s (%d unique cell IDs) -> %d colony CC(s) from binary union",
         source_path,
         n_cells,
         n,
@@ -2403,18 +3223,35 @@ def _spherical_thickness_map(
     n_theta: int = 181,
     n_phi: int = 360,
     log_label: int | None = None,
+    lumen: np.ndarray | None = None,
 ) -> dict[str, Any]:
+    """Compute radial + surface-normal thickness maps.
+
+    ``lumen`` may be passed in when the caller has already detected it (for
+    example with ``cap_open_z_for_lumen`` applied to a Z-clipped half-spheroid
+    mask). When omitted, lumen is derived from ``mask`` alone, which cannot
+    close open Z faces and yields zero lumen voxels for half-spheroid inputs —
+    causing all-NaN surface-normal thickness and dropped rows downstream.
+    """
     lbl = log_label if log_label is not None else 0
     xndi = get_scipy_ndimage(mask)
-    t0 = time.perf_counter()
-    lumen = _find_lumen(mask)
-    logger.info(
-        "colony %d: [thickness] find_lumen done in %.2fs (lumen_voxels=%d, mask_shape=%s)",
-        lbl,
-        time.perf_counter() - t0,
-        int(lumen.sum()),
-        tuple(int(s) for s in mask.shape),
-    )
+    if lumen is None:
+        t0 = time.perf_counter()
+        lumen = _find_lumen(mask)
+        logger.info(
+            "colony %d: [thickness] find_lumen done in %.2fs (lumen_voxels=%d, mask_shape=%s)",
+            lbl,
+            time.perf_counter() - t0,
+            int(lumen.sum()),
+            tuple(int(s) for s in mask.shape),
+        )
+    else:
+        logger.info(
+            "colony %d: [thickness] using caller-provided lumen (lumen_voxels=%d, mask_shape=%s)",
+            lbl,
+            int(lumen.sum()),
+            tuple(int(s) for s in mask.shape),
+        )
     t0 = time.perf_counter()
     inner_b, _outer_b = _boundary_voxels(mask, lumen)
     logger.info(
@@ -2596,7 +3433,9 @@ def _compute_metrics_for_label(
     spacing: tuple[float, float, float],
     n_theta: int,
     n_phi: int,
-    save_png_dir: str | None = None,
+    layout: PluginOutputLayout | None = None,
+    scene: str | None = None,
+    base: str | None = None,
     cell_volumes: dict[int, float] | None = None,
     plot_opts: PlotOptions | None = None,
     cell_mask: np.ndarray | None = None,
@@ -2742,8 +3581,11 @@ def _compute_metrics_for_label(
 
     # Spherical thickness — both the centroid-ray (radial) map and the true
     # surface-normal thickness computed from the 3D distance transform.
+    # Pass ``lumen`` through so half-spheroid inputs (cap_open_z_for_lumen=True)
+    # keep their detected cavity instead of re-detecting on the uncapped mask
+    # and producing all-NaN thickness.
     t0 = time.perf_counter()
-    sph = _spherical_thickness_map(mask, spacing, n_theta=n_theta, n_phi=n_phi, log_label=label_id)
+    sph = _spherical_thickness_map(mask, spacing, n_theta=n_theta, n_phi=n_phi, log_label=label_id, lumen=lumen)
     logger.info(
         "colony %d: spherical_thickness_map done in %.2fs",
         label_id,
@@ -2827,14 +3669,16 @@ def _compute_metrics_for_label(
 
     # Save per-plot figures and arrays (each toggle is independent).
     opts = plot_opts if plot_opts is not None else PlotOptions()
-    if save_png_dir is not None and opts.any_enabled:
+    if opts.any_enabled and layout is not None and scene is not None and base is not None:
         _save_thickness_pngs(
             label_id,
             thickness,
             theta_edges,
             R_in,
             R_out,
-            save_png_dir,
+            layout=layout,
+            scene=scene,
+            base=base,
             radial_thickness=radial_thickness,
             plot_opts=opts,
         )
@@ -2947,11 +3791,19 @@ def _save_thickness_pngs(
     theta_edges: np.ndarray,
     R_in: np.ndarray,
     R_out: np.ndarray,
-    save_png_dir: str,
     *,
+    layout: PluginOutputLayout,
+    scene: str,
+    base: str,
     radial_thickness: np.ndarray | None = None,
     plot_opts: PlotOptions | None = None,
 ) -> None:
+    """Write per-colony thickness plots and arrays into per-kind/per-scene dirs.
+
+    Each toggle routes to its own ``<artifact>/<kind>/<scene>/`` subfolder so
+    that packaging to OME-Zarr stays clean — all timepoints for one scene
+    end up side by side in one folder per kind.
+    """
     opts = plot_opts if plot_opts is not None else PlotOptions()
     if not opts.any_enabled:
         return
@@ -2973,13 +3825,17 @@ def _save_thickness_pngs(
     except ImportError:
         return
 
-    os.makedirs(save_png_dir, exist_ok=True)
-
     def _new_figure(figsize: tuple[float, float]) -> tuple[Figure, Any]:
         fig = Figure(figsize=figsize)
         FigureCanvasAgg(fig)
         ax = fig.add_subplot(111)
         return fig, ax
+
+    def _plot_path(kind: str) -> str:
+        return str(layout.kind_scene_dir("plots", kind, scene) / f"{base}_label_{label_id:04d}_{kind}.png")
+
+    def _array_path(kind: str) -> str:
+        return str(layout.kind_scene_dir("arrays", kind, scene) / f"{base}_label_{label_id:04d}_{kind}.npy")
 
     # Matplotlib's global font manager / backend state is not thread-safe.
     # Multi-GPU mode saves plots from two worker threads at once, so guard the
@@ -2995,7 +3851,7 @@ def _save_thickness_pngs(
             ax.set_ylabel("theta bins (0deg=top -> 180deg=bottom)")
             ax.set_title(f"Label {label_id}: Surface-Normal Thickness Map")
             fig.tight_layout()
-            fig.savefig(os.path.join(save_png_dir, f"label_{label_id:04d}_thickness_map.png"), dpi=200)
+            fig.savefig(_plot_path("thickness_map"), dpi=200)
 
         if opts.theta_profile:
             theta_centers = np.degrees(0.5 * (theta_edges[:-1] + theta_edges[1:]))
@@ -3009,7 +3865,7 @@ def _save_thickness_pngs(
             ax.set_ylabel("Mean surface-normal thickness (um)")
             ax.set_title(f"Label {label_id}: Theta Profile")
             fig.tight_layout()
-            fig.savefig(os.path.join(save_png_dir, f"label_{label_id:04d}_theta_profile.png"), dpi=200)
+            fig.savefig(_plot_path("theta_profile"), dpi=200)
 
         # Secondary heatmap: centroid-ray (radial) thickness for comparison.
         if opts.radial_heatmap and radial_thickness is not None:
@@ -3020,20 +3876,14 @@ def _save_thickness_pngs(
             ax.set_ylabel("theta bins (0deg=top -> 180deg=bottom)")
             ax.set_title(f"Label {label_id}: Radial (centroid-ray) Thickness Map")
             fig.tight_layout()
-            fig.savefig(
-                os.path.join(save_png_dir, f"label_{label_id:04d}_radial_thickness_map.png"),
-                dpi=200,
-            )
+            fig.savefig(_plot_path("radial_thickness_map"), dpi=200)
 
     if opts.npy_arrays:
-        np.save(os.path.join(save_png_dir, f"label_{label_id:04d}_thickness.npy"), thickness)
-        np.save(os.path.join(save_png_dir, f"label_{label_id:04d}_R_inner.npy"), R_in)
-        np.save(os.path.join(save_png_dir, f"label_{label_id:04d}_R_outer.npy"), R_out)
+        np.save(_array_path("thickness"), thickness)
+        np.save(_array_path("R_inner"), R_in)
+        np.save(_array_path("R_outer"), R_out)
         if radial_thickness is not None:
-            np.save(
-                os.path.join(save_png_dir, f"label_{label_id:04d}_radial_thickness.npy"),
-                radial_thickness,
-            )
+            np.save(_array_path("radial_thickness"), radial_thickness)
 
 
 # ---------------------------------------------------------------------------
@@ -3058,21 +3908,96 @@ def _safe_basename(path: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "_", base)
 
 
+def _scene_from_labels_path(labels_path: str | Path) -> str:
+    """Derive the scene subfolder name for ``<artifact>/<kind>/<scene>/`` routing.
+
+    Prefers the TIF's immediate parent directory (matches the
+    ``preprocessed/<kind>/<scene>/<file>`` layout where each scene lives in
+    its own subfolder). Falls back to parsing ``_S<digits>`` out of the
+    filename stem when the TIF lives without a scene wrapper, and returns
+    ``"scene_unknown"`` as a last resort so routing never crashes.
+    """
+    p = Path(labels_path)
+    parent = p.parent.name
+    if re.search(r"_S\d+", parent):
+        return parent
+    m = re.search(r"_S(\d+)", p.stem)
+    if m:
+        return f"scene_{int(m.group(1))}"
+    return "scene_unknown"
+
+
 def _row_with_context(
     row: dict[str, Any],
     labels_path: str,
     spacing: tuple[float, float, float],
     time_regex: str | None = None,
 ) -> dict[str, Any]:
-    tp_int, tp_str = _extract_timepoint_from_name(labels_path, time_regex)
-    row["source_path"] = os.fspath(labels_path)
+    tp_int, _tp_str = _extract_timepoint_from_name(labels_path, time_regex)
+    scene_m = re.search(r"_S(\d+)", os.path.basename(labels_path))
     row["source_name"] = os.path.basename(labels_path)
+    row["source_path"] = os.fspath(labels_path)
     row["timepoint_index"] = tp_int
-    row["timepoint_str"] = tp_str if tp_str is not None else ""
+    row["scene_id"] = scene_m.group(1) if scene_m else ""
     row["spacing_z_um"] = float(spacing[0])
     row["spacing_y_um"] = float(spacing[1])
     row["spacing_x_um"] = float(spacing[2])
     return row
+
+
+_METADATA_COLUMN_ORDER: tuple[str, ...] = (
+    "source_name",
+    "source_path",
+    "scene_id",
+    "timepoint_index",
+    "label",
+    "colony_id",
+    "compartment_class",
+    "compartment_name",
+    "channel",
+    "channel_name",
+    "intensity_name",
+    "intensity_path",
+    "spacing_z_um",
+    "spacing_y_um",
+    "spacing_x_um",
+)
+
+
+def _ordered_fieldnames(rows: list[dict[str, Any]]) -> list[str]:
+    """Return CSV fieldnames with identifying metadata columns first."""
+    all_keys: set[str] = set()
+    for r in rows:
+        all_keys.update(r.keys())
+    leading = [k for k in _METADATA_COLUMN_ORDER if k in all_keys]
+    trailing = sorted(all_keys - set(leading))
+    return leading + trailing
+
+
+_CORE_METRIC_FIELDS: tuple[str, ...] = (
+    "bottom_mean_thickness_um",
+    "shell_volume_um3",
+    "outer_eq_diam_um",
+)
+
+
+def _has_valid_core_metrics(row: dict[str, Any]) -> bool:
+    """True if the row carries finite values for the core thickness/geometry fields.
+
+    A spheroid whose lumen / thickness couldn't be computed (too small, open
+    shell, etc.) returns NaN for these, so the row is noise-only and should
+    not land in the output CSV.
+    """
+    for key in _CORE_METRIC_FIELDS:
+        val = row.get(key)
+        if val is None:
+            return False
+        try:
+            if not np.isfinite(float(val)):
+                return False
+        except (TypeError, ValueError):
+            return False
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -3082,7 +4007,7 @@ def _row_with_context(
 
 def _process_file(
     labels_path: str,
-    outdir: str,
+    layout: PluginOutputLayout,
     spacing: str | None,
     theta: int,
     phi: int,
@@ -3105,7 +4030,10 @@ def _process_file(
     apoptotic_classes: set[str] | None = None,
     cap_open_z_for_lumen: bool = False,
     exclude_edge_colonies: bool = False,
-) -> tuple[str, list[dict[str, Any]]]:
+    measure_compartment_intensity: bool = False,
+    intensity_dir: str | None = None,
+    intensity_channels: str = "",
+) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]]]:
     if spacing is not None:
         sp = _parse_spacing(spacing)
     elif prefer_ome_spacing:
@@ -3118,7 +4046,9 @@ def _process_file(
     # Convert µm² threshold to pixels for the gap-filling step.
     pixel_area_um2 = sp[1] * sp[2]  # Y * X spacing
     max_gap_area = int(max_gap_area_um2 / pixel_area_um2) if pixel_area_um2 > 0 else 0
-    logger.info("Max gap area: %.1f µm² → %d px² (pixel area %.4f µm²)", max_gap_area_um2, max_gap_area, pixel_area_um2)
+    logger.info(
+        "Max gap area: %.1f um^2 -> %d px^2 (pixel area %.4f um^2)", max_gap_area_um2, max_gap_area, pixel_area_um2
+    )
 
     cell_volumes = _load_cells_csv(cells_csv) if cells_csv else {}
 
@@ -3133,6 +4063,20 @@ def _process_file(
     raw_np = _load_labels(labels_path)
     raw = xp.asarray(raw_np)
     del raw_np  # free the numpy copy immediately
+
+    # Snapshot the PRE-filter binary union on CPU, but only when compartment
+    # intensity measurement will consume it. Otherwise this is a full
+    # device→host copy of the whole labels volume for every file and can
+    # blow out peak host memory on long time-series. The snapshot captures
+    # every voxel that was a cell in the input TIFF — including apoptotic
+    # cells (later zeroed by _split_cells_and_colonies) and small-colony
+    # voxels (later zeroed by _clean_colony_mask). Used to carve those
+    # voxels out of the exterior/lumen compartment aggregates so dead-cell
+    # and debris-cell fluorescence doesn't leak into the "media" /
+    # "cavity fluid" stats.
+    original_cells_binary: np.ndarray | None = None
+    if measure_compartment_intensity:
+        original_cells_binary = asnumpy(raw > 0)
 
     # Convert µm³ threshold to voxels for the morphological cleanup step.
     vox_um3 = _voxel_volume_um3(sp)
@@ -3177,14 +4121,23 @@ def _process_file(
                 sample_tps or "(none)",
             )
 
+    # Route every write through per-kind/per-scene subfolders so plugin
+    # outputs mirror the ``preprocessed/<kind>/<scene>/`` layout and package
+    # cleanly to OME-Zarr. ``_scene_from_labels_path`` prefers the file's
+    # parent directory name (e.g. ``..._S0``) and falls back to the ``_S<n>``
+    # token from the filename.
+    scene = _scene_from_labels_path(labels_path)
+    base = _safe_basename(labels_path)
+
     # Split the input into (colony CCs, optional per-cell instance mask,
     # optional pre-exclusion binary union for lumen detection).
     # Binary inputs yield colony labels only; multi-label Cellpose inputs
     # preserve the cell instance IDs for the multilayering classification.
+    cc_labels_dir = layout.kind_scene_dir("labels", "cc_labels", scene)
     colony_labels, cell_mask, lumen_reference_union = _split_cells_and_colonies(
         raw,
         source_path=labels_path,
-        outdir=outdir,
+        outdir=str(cc_labels_dir),
         min_colony_voxels=min_colony_voxels,
         opening_radius=opening_radius,
         fill_holes_2d=fill_holes_2d,
@@ -3216,7 +4169,7 @@ def _process_file(
         n_before = len(label_ids)
         label_ids = [lid for lid in label_ids if float(sizes[lid]) * vox_um3 >= min_colony_volume_um3]
         logger.info(
-            "Min colony volume filter (%.0f µm³): %d → %d colonies",
+            "Min colony volume filter (%.0f um^3): %d -> %d colonies",
             min_colony_volume_um3,
             n_before,
             len(label_ids),
@@ -3227,7 +4180,7 @@ def _process_file(
         n_before = len(label_ids)
         label_ids = [lid for lid in label_ids if lid not in edge_ids]
         logger.info(
-            "Edge-touching colony filter: %d → %d colonies (removed %d touching FOV)",
+            "Edge-touching colony filter: %d -> %d colonies (removed %d touching FOV)",
             n_before,
             len(label_ids),
             n_before - len(label_ids),
@@ -3236,11 +4189,6 @@ def _process_file(
     logger.info("%s: %d colony labels (excluding 0)", labels_path, len(label_ids))
 
     rows: list[dict[str, Any]] = []
-    os.makedirs(outdir, exist_ok=True)
-    base = _safe_basename(labels_path)
-    png_dir = os.path.join(outdir, "per_label", base) if plot_opts.any_enabled else None
-    if png_dir is not None:
-        os.makedirs(png_dir, exist_ok=True)
 
     # Per-cell rows across all colonies in this file (only populated when
     # cell_mask is not None). Each row carries the owning colony_id so the
@@ -3255,7 +4203,9 @@ def _process_file(
                 sp,
                 n_theta=theta,
                 n_phi=phi,
-                save_png_dir=png_dir,
+                layout=layout,
+                scene=scene,
+                base=base,
                 cell_volumes=cell_volumes,
                 plot_opts=plot_opts,
                 cell_mask=cell_mask,
@@ -3275,11 +4225,27 @@ def _process_file(
         except Exception as e:
             warnings.warn(f"{labels_path} label {lid} failed: {e}", stacklevel=2)
 
+    # Drop rows that survived the volume filter but still produced NaN
+    # core metrics (lumen undetectable, open shell, etc.). Cell rows whose
+    # colony just got dropped are pruned below so the two CSVs stay in sync.
+    n_rows_before_nan = len(rows)
+    valid_rows = [r for r in rows if _has_valid_core_metrics(r)]
+    dropped_nan = n_rows_before_nan - len(valid_rows)
+    if dropped_nan:
+        logger.info(
+            "Dropped %d colony row(s) with NaN core metrics (below thickness viability)",
+            dropped_nan,
+        )
+    rows = valid_rows
+    if all_cell_rows:
+        valid_colony_ids = {int(r.get("label", -1)) for r in rows}
+        all_cell_rows = [cr for cr in all_cell_rows if int(cr.get("colony_id", -1)) in valid_colony_ids]
+
     if not rows:
         raise RuntimeError(f"No labels processed for {labels_path}")
 
-    csv_path = os.path.join(outdir, f"{base}_spheroid_metrics.csv")
-    keys = sorted(rows[0].keys())
+    csv_path = str(layout.kind_scene_dir("tables", "spheroid_metrics", scene) / f"{base}_spheroid_metrics.csv")
+    keys = _ordered_fieldnames(rows)
     with open(csv_path, "w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=keys)
         writer.writeheader()
@@ -3289,8 +4255,11 @@ def _process_file(
     # supplied cell instance labels (otherwise there is nothing to write).
     cell_csv_path: str | None = None
     if all_cell_rows:
-        cell_csv_path = os.path.join(outdir, f"{base}_cell_interface_classification.csv")
-        cell_keys = sorted(all_cell_rows[0].keys())
+        cell_csv_path = str(
+            layout.kind_scene_dir("tables", "cell_interface_classification", scene)
+            / f"{base}_cell_interface_classification.csv"
+        )
+        cell_keys = _ordered_fieldnames(all_cell_rows)
         with open(cell_csv_path, "w", newline="") as f:
             writer = csv.DictWriter(f, fieldnames=cell_keys)
             writer.writeheader()
@@ -3301,17 +4270,32 @@ def _process_file(
             cell_csv_path,
         )
 
-    if save_classification_tif:
+    # Build the classification volume (exterior=1, lumen=2, shell>=3) once
+    # if either the TIFF save or the compartment-intensity pass needs it.
+    # Recomputing twice would re-run lumen fill-holes per colony for no reason.
+    classification_volume: np.ndarray | None = None
+    needs_classification = save_classification_tif or (
+        measure_compartment_intensity and bool(all_cell_rows) and cell_mask is not None
+    )
+    if needs_classification:
         try:
-            _save_classification_volume(
-                colony_labels,
-                outdir,
-                base,
+            labels_np = asnumpy(colony_labels)
+            lumen_ref_np = asnumpy(lumen_reference_union) if lumen_reference_union is not None else None
+            classification_volume = _build_classification_volume(
+                labels_np,
                 max_gap_area=max_gap_area,
-                spacing=sp,
-                lumen_reference_union=lumen_reference_union,
+                lumen_reference_union=lumen_ref_np,
                 cap_open_z_for_lumen=cap_open_z_for_lumen,
             )
+        except Exception as exc:
+            logger.warning("Failed to build classification volume for %s: %s", labels_path, exc)
+            classification_volume = None
+
+    if save_classification_tif and classification_volume is not None:
+        try:
+            out_path = layout.kind_scene_dir("labels", "classification", scene) / f"{base}_classification.tif"
+            _write_labels_tif(out_path, classification_volume, spacing=sp)
+            logger.info("Saved classification TIFF to %s", out_path)
         except Exception as exc:
             logger.warning("Failed to save classification TIFF for %s: %s", labels_path, exc)
 
@@ -3319,11 +4303,19 @@ def _process_file(
     #   0=background, 1=basal_only, 2=apical_only, 3=both, 4=neither
     if all_cell_rows and cell_mask is not None:
         try:
-            _save_cell_interface_mask(cell_mask, all_cell_rows, outdir, base, spacing=sp)
+            _save_cell_interface_mask(
+                cell_mask,
+                all_cell_rows,
+                str(layout.kind_scene_dir("labels", "cell_interface_mask", scene)),
+                base,
+                spacing=sp,
+            )
         except Exception as exc:
             logger.warning("Failed to save cell interface mask for %s: %s", labels_path, exc)
 
-    with open(os.path.join(outdir, f"{base}_meta.json"), "w") as f:
+    meta_dir = layout.metadata / scene
+    meta_dir.mkdir(parents=True, exist_ok=True)
+    with open(meta_dir / f"{base}_meta.json", "w") as f:
         json.dump(
             {
                 "labels_path": labels_path,
@@ -3359,6 +4351,45 @@ def _process_file(
     # cross-thread / process-wide cupy API (set_allocator, deviceReset)
     # races with the concurrent worker on the other GPU and has
     # historically hung the whole batch after one scene.
+    # GPU-vectorized per-colony × per-compartment intensity stats using the
+    # cell interface classification mask. Runs on the same device backend
+    # as the rest of this file so the labels volume stays hot; for now the
+    # kernel itself lives in bfs2.features and always re-uploads to GPU, but
+    # the data path is clean and preferable to a Python per-label loop.
+    compartment_rows: list[dict[str, Any]] = []
+    if measure_compartment_intensity and all_cell_rows and cell_mask is not None:
+        try:
+            compartment_rows = _measure_compartment_intensities(
+                cell_mask=cell_mask,
+                all_cell_rows=all_cell_rows,
+                labels_path=labels_path,
+                intensity_dir=Path(intensity_dir) if intensity_dir else None,
+                channels_filter=_parse_channel_filter(intensity_channels),
+                spacing=sp,
+                time_regex=time_regex,
+                classification_volume=classification_volume,
+                original_cells_binary=original_cells_binary,
+            )
+            if compartment_rows:
+                comp_csv = str(
+                    layout.kind_scene_dir("tables", "compartment_intensity", scene)
+                    / f"{base}_compartment_intensity.csv"
+                )
+                comp_keys = _ordered_fieldnames(compartment_rows)
+                with open(comp_csv, "w", newline="") as f:
+                    writer = csv.DictWriter(f, fieldnames=comp_keys)
+                    writer.writeheader()
+                    writer.writerows(compartment_rows)
+                logger.info(
+                    "Wrote %d compartment-intensity row(s) to %s",
+                    len(compartment_rows),
+                    comp_csv,
+                )
+            else:
+                logger.info("Compartment-intensity measurement produced no rows for %s", labels_path)
+        except Exception as exc:
+            logger.warning("Compartment-intensity measurement failed for %s: %s", labels_path, exc)
+
     try:
         del colony_labels, cell_mask, lumen_reference_union
     except Exception:
@@ -3368,7 +4399,7 @@ def _process_file(
     gc.collect()
 
     logger.info("Done: %s -> %s", labels_path, csv_path)
-    return csv_path, rows
+    return csv_path, rows, compartment_rows
 
 
 # ---------------------------------------------------------------------------
@@ -3376,13 +4407,15 @@ def _process_file(
 # ---------------------------------------------------------------------------
 
 
-def _process_file_mp(args: tuple[Any, ...]) -> tuple[str, list[dict[str, Any]]]:
+def _process_file_mp(
+    args: tuple[Any, ...],
+) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]]]:
     return _process_file(*args)
 
 
 def _batch_process(
     in_dir: str,
-    outdir: str,
+    layout: PluginOutputLayout,
     glob_pattern: str,
     spacing: str | None,
     theta: int,
@@ -3408,13 +4441,16 @@ def _batch_process(
     apoptotic_classes: set[str] | None = None,
     cap_open_z_for_lumen: bool = False,
     exclude_edge_colonies: bool = False,
-) -> tuple[str, list[dict[str, Any]]]:
+    measure_compartment_intensity: bool = False,
+    intensity_dir: str | None = None,
+    intensity_channels: str = "",
+) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]]]:
     import glob as _glob
 
     def _tiff_only(file_paths: list[str]) -> list[str]:
         return [p for p in file_paths if os.path.splitext(p)[1].lower() in {".tif", ".tiff"}]
 
-    os.makedirs(outdir, exist_ok=True)
+    layout.ensure("tables")
 
     def _find_files(pattern: str, directory: str) -> list[str]:
         """Try flat glob first, then recursive to handle scene subfolders."""
@@ -3445,7 +4481,7 @@ def _batch_process(
         before = len(paths)
         paths = [p for p in paths if channel_filter in os.path.basename(p)]
         if before != len(paths):
-            logger.info("Channel filter '%s': %d → %d files", channel_filter, before, len(paths))
+            logger.info("Channel filter '%s': %d -> %d files", channel_filter, before, len(paths))
         if not paths:
             raise FileNotFoundError(f"Channel filter '{channel_filter}' removed all {before} files in {in_dir}")
 
@@ -3453,7 +4489,7 @@ def _batch_process(
         before = len(paths)
         paths = [p for p in paths if any(sf in os.path.basename(p) for sf in scene_filter)]
         if before != len(paths):
-            logger.info("Scene filter %s: %d → %d files", scene_filter, before, len(paths))
+            logger.info("Scene filter %s: %d -> %d files", scene_filter, before, len(paths))
         if not paths:
             raise FileNotFoundError(f"Scene filter removed all {before} files in {in_dir}")
 
@@ -3479,14 +4515,14 @@ def _batch_process(
 
         if os.environ.get("BFS2_SPHEROID_SINGLE_GPU", "").strip() == "1":
             n_gpus = 1
-            logger.info("BFS2_SPHEROID_SINGLE_GPU=1 → forcing sequential single-GPU mode")
+            logger.info("BFS2_SPHEROID_SINGLE_GPU=1 -> forcing sequential single-GPU mode")
         gpu_devices_env = os.environ.get("BFS2_SPHEROID_GPU_DEVICES", "").strip()
         if gpu_devices_env:
             try:
                 allowed_devices = [int(x) for x in gpu_devices_env.split(",") if x.strip() != ""]
                 n_gpus = len(allowed_devices)
                 logger.info(
-                    "BFS2_SPHEROID_GPU_DEVICES=%s → restricting to %d device(s): %s",
+                    "BFS2_SPHEROID_GPU_DEVICES=%s -> restricting to %d device(s): %s",
                     gpu_devices_env,
                     n_gpus,
                     allowed_devices,
@@ -3498,7 +4534,7 @@ def _batch_process(
     logger.info(
         "Found %d files. Writing to: %s (backend=%s, %d GPU(s))",
         len(paths),
-        outdir,
+        layout.root,
         backend_label,
         n_gpus,
     )
@@ -3537,7 +4573,7 @@ def _batch_process(
     args_list = [
         (
             p,
-            outdir,
+            layout,
             spacing,
             theta,
             phi,
@@ -3560,21 +4596,35 @@ def _batch_process(
             apoptotic_classes,
             cap_open_z_for_lumen,
             exclude_edge_colonies,
+            measure_compartment_intensity,
+            intensity_dir,
+            intensity_channels,
         )
         for p in paths
     ]
 
     all_rows: list[dict[str, Any]] = []
-    combined_csv = os.path.join(outdir, "spheroid_metrics_all.csv")
+    all_compartment_rows: list[dict[str, Any]] = []
+    combined_csv = str(layout.tables / "spheroid_metrics_all.csv")
+    combined_compartment_csv = str(layout.tables / "compartment_intensity_all.csv")
 
     def _flush_combined_csv() -> None:
         if not all_rows:
             return
-        keys = sorted({k for r in all_rows for k in r.keys()})
+        keys = _ordered_fieldnames(all_rows)
         with open(combined_csv, "w", newline="") as f:
             writer = csv.DictWriter(f, fieldnames=keys)
             writer.writeheader()
             writer.writerows(all_rows)
+
+    def _flush_compartment_csv() -> None:
+        if not all_compartment_rows:
+            return
+        keys = _ordered_fieldnames(all_compartment_rows)
+        with open(combined_compartment_csv, "w", newline="") as f:
+            writer = csv.DictWriter(f, fieldnames=keys)
+            writer.writeheader()
+            writer.writerows(all_compartment_rows)
 
     # No-progress timeout (seconds). If no future completes within this
     # window the batch abandons the pending files, flushes what it has,
@@ -3609,10 +4659,12 @@ def _batch_process(
             for fut in done:
                 done_count += 1
                 try:
-                    csv_path, rows = fut.result()
+                    csv_path, rows, compartment_rows = fut.result()
                     logger.info("[%d/%d] Done: %s", done_count, len(paths), csv_path)
                     all_rows.extend(rows)
+                    all_compartment_rows.extend(compartment_rows)
                     _flush_combined_csv()
+                    _flush_compartment_csv()
                 except Exception as e:
                     warnings.warn(f"One file failed in pool: {e}", stacklevel=2)
 
@@ -3653,7 +4705,9 @@ def _batch_process(
                     len(paths),
                 )
 
-                def _run_on_device(device_id: int, args: tuple[Any, ...]) -> tuple[str, list[dict[str, Any]]]:
+                def _run_on_device(
+                    device_id: int, args: tuple[Any, ...]
+                ) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]]]:
                     with _cp.cuda.Device(device_id):
                         try:
                             return _process_file(*args)
@@ -3684,7 +4738,7 @@ def _batch_process(
                                 except Exception:
                                     dev_mb = -1.0
                                 logger.info(
-                                    "GPU%d pool: used %.0f→%.0f MB, total %.0f→%.0f MB, device %.0f MB",
+                                    "GPU%d pool: used %.0f->%.0f MB, total %.0f->%.0f MB, device %.0f MB",
                                     device_id,
                                     before_mb,
                                     after_mb,
@@ -3732,8 +4786,9 @@ def _batch_process(
                 for i, a in enumerate(args_list, 1):
                     csv_path: str | None = None
                     rows: list[dict[str, Any]] = []
+                    compartment_rows: list[dict[str, Any]] = []
                     try:
-                        csv_path, rows = _process_file(*a)
+                        csv_path, rows, compartment_rows = _process_file(*a)
                     finally:
                         try:
                             _cp.get_default_memory_pool().free_all_blocks()
@@ -3743,7 +4798,9 @@ def _batch_process(
                         continue
                     logger.info("[%d/%d] Done: %s", i, len(paths), csv_path)
                     all_rows.extend(rows)
+                    all_compartment_rows.extend(compartment_rows)
                     _flush_combined_csv()
+                    _flush_compartment_csv()
         else:
             from concurrent.futures import ProcessPoolExecutor
 
@@ -3764,11 +4821,16 @@ def _batch_process(
                 ex.shutdown(wait=False)
     else:
         for i, a in enumerate(args_list, 1):
-            csv_path, rows = _process_file(*a)
+            csv_path, rows, compartment_rows = _process_file(*a)
             logger.info("[%d/%d] Done: %s", i, len(paths), csv_path)
             all_rows.extend(rows)
+            all_compartment_rows.extend(compartment_rows)
             _flush_combined_csv()
+            _flush_compartment_csv()
 
     _flush_combined_csv()
+    _flush_compartment_csv()
     logger.info("Combined CSV -> %s", combined_csv)
-    return combined_csv, all_rows
+    if all_compartment_rows:
+        logger.info("Combined compartment intensity CSV -> %s", combined_compartment_csv)
+    return combined_csv, all_rows, all_compartment_rows

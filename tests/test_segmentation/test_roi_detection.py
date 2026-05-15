@@ -113,6 +113,115 @@ def test_roi_detection_returns_valid_bounds():
 
 
 @pytest.mark.unit
+def test_find_z_bounds_from_signal_profile_handles_nonzero_tail_floor():
+    """A nonzero top-of-stack floor should not force the helper to return full stack."""
+    from bfs2.segmentation.roi_detection import _find_z_bounds_from_signal_profile
+
+    profile = np.concatenate(
+        [
+            np.full(55, 0.58, dtype=float),
+            np.linspace(0.58, 0.26, 18, dtype=float),
+            np.full(47, 0.26, dtype=float),
+        ]
+    )
+
+    z0, z1 = _find_z_bounds_from_signal_profile(profile, dropoff_fraction=0.05)
+
+    assert z0 == 0
+    assert 60 <= z1 <= 78
+
+
+@pytest.mark.unit
+def test_find_z_bounds_from_signal_profile_returns_full_stack_for_flat_profile():
+    """If no real edge exists, the helper should still return the full stack."""
+    from bfs2.segmentation.roi_detection import _find_z_bounds_from_signal_profile
+
+    profile = np.full(120, 0.31, dtype=float)
+
+    z0, z1 = _find_z_bounds_from_signal_profile(profile, dropoff_fraction=0.05)
+
+    assert (z0, z1) == (0, len(profile))
+
+
+@pytest.mark.unit
+def test_find_z_bounds_from_signal_profile_preserves_strong_boundary_signal():
+    """Do not trim a stack edge when the boundary signal is still close to the core signal."""
+    from bfs2.segmentation.roi_detection import _find_z_bounds_from_signal_profile
+
+    profile = np.concatenate(
+        [
+            np.full(18, 0.55, dtype=float),
+            np.linspace(0.55, 0.80, 20, dtype=float),
+            np.full(44, 0.80, dtype=float),
+            np.linspace(0.80, 0.57, 18, dtype=float),
+            np.full(20, 0.57, dtype=float),
+        ]
+    )
+
+    z0, z1 = _find_z_bounds_from_signal_profile(profile, dropoff_fraction=0.05)
+
+    assert (z0, z1) == (0, len(profile))
+
+
+@pytest.mark.unit
+def test_find_z_bounds_from_signal_profile_keeps_more_of_gradual_top_tail():
+    """A gradual top tail should extend beyond the old aggressive edge cutoff without using full stack."""
+    from scipy.ndimage import gaussian_filter1d
+
+    from bfs2.segmentation.roi_detection import _find_z_bounds_from_signal_profile
+
+    profile = np.concatenate(
+        [
+            np.full(20, 0.34, dtype=float),
+            np.linspace(0.34, 0.33, 30, dtype=float),
+            np.linspace(0.33, 0.325, 30, dtype=float),
+            np.linspace(0.325, 0.02, 138, dtype=float),
+            np.linspace(0.02, 0.0, 87, dtype=float),
+        ]
+    )[:305]
+
+    smoothed = gaussian_filter1d(profile.astype(float), sigma=2)
+    n_peak = max(3, len(profile) // 10)
+    reference = float(np.median(smoothed[np.argsort(smoothed)[-n_peak:]]))
+    raw_cutoff = 0.05 * reference
+    raw_z1 = int(np.where(smoothed >= raw_cutoff)[0][-1]) + 1
+
+    z0, z1 = _find_z_bounds_from_signal_profile(profile, dropoff_fraction=0.05)
+
+    assert z0 == 0
+    assert z1 > raw_z1
+    assert 231 <= z1 <= 255
+
+
+@pytest.mark.unit
+def test_select_br_subtracted_z_bounds_caps_extra_channel_haze():
+    """A contaminated extra channel should not inflate Z max far beyond the primary channel."""
+    from bfs2.segmentation.roi_detection import _select_br_subtracted_z_bounds
+
+    primary = np.concatenate(
+        [
+            np.full(25, 0.65, dtype=float),
+            np.linspace(0.65, 0.55, 25, dtype=float),
+            np.linspace(0.55, 0.01, 60, dtype=float),
+            np.full(195, 0.01, dtype=float),
+        ]
+    )[:305]
+    combined = np.concatenate(
+        [
+            np.full(25, 0.66, dtype=float),
+            np.linspace(0.66, 0.58, 25, dtype=float),
+            np.linspace(0.58, 0.18, 120, dtype=float),
+            np.full(135, 0.18, dtype=float),
+        ]
+    )[:305]
+
+    z0, z1 = _select_br_subtracted_z_bounds(primary, combined_nz_fracs=combined, dropoff_fraction=0.05)
+
+    assert z0 == 0
+    assert 120 <= z1 <= 140
+
+
+@pytest.mark.unit
 def test_multi_roi_detection_returns_list():
     """Test multi-ROI detection returns list of ROIs."""
     from bfs2.segmentation.roi_detection import detect_multi_roi_connected_components

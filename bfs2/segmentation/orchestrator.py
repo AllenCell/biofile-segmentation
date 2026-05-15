@@ -1965,7 +1965,7 @@ def run_segmentation(
         if nuclei_override_path_early:
             raw_stem = nuclei_override_path_early.stem
             # Extract channel and timepoint suffixes
-            channel_match = re.search(r"(_C\d+)", raw_stem)
+            channel_match = re.search(r"(_C\d+)(?:_T\d+)?$", raw_stem)
             channel_suffix = channel_match.group(1) if channel_match else ""
             tp_match = re.search(r"(_T\d+)$", raw_stem)
             timepoint_suffix = tp_match.group(1) if tp_match else ""
@@ -2013,7 +2013,7 @@ def run_segmentation(
             cyto_override_path_early = Path(cyto_input_override) if cyto_input_override else None
             if cyto_override_path_early:
                 cyto_raw_stem = cyto_override_path_early.stem
-                cyto_channel_match = re.search(r"(_C\d+)", cyto_raw_stem)
+                cyto_channel_match = re.search(r"(_C\d+)(?:_T\d+)?$", cyto_raw_stem)
                 cyto_channel_suffix = cyto_channel_match.group(1) if cyto_channel_match else ""
                 cyto_tp_match = re.search(r"(_T\d+)$", cyto_raw_stem)
                 cyto_timepoint_suffix = cyto_tp_match.group(1) if cyto_tp_match else ""
@@ -2452,22 +2452,61 @@ def run_segmentation(
                 # Select the correct volume for ROI detection based on GUI setting.
                 # Volumes are loaded as separate 3D arrays (nuclei_vol, cyto_vol),
                 # so we pick the one matching seg_roi_source_channel_index.
-                # NOTE: Use param-based channel indices (seg_nuclei_channel_index /
-                # seg_cyto_channel_index) — the function args nuclei_channel/cyto_channel
-                # may be wrong when override paths are used.
                 _roi_source = params.get("seg_roi_source", "channel")
                 _roi_ch_idx = int(params.get("seg_roi_source_channel_index", "0"))
-                _nuc_ch_idx = int(params.get("seg_nuclei_channel_index", "1"))
-                _cyto_ch_idx = int(params.get("seg_cyto_channel_index", "0"))
-                if _roi_source == "channel" and _roi_ch_idx == _cyto_ch_idx and cyto_vol is not None:
+
+                # Determine the ACTUAL channel index for each loaded volume.
+                # The function arguments nuclei_channel / cyto_channel are
+                # unreliable here: the api.run_segmentation bridge hardcodes
+                # nuclei_channel=0 and relies on nuclei_input_override /
+                # cyto_input_override to dictate the real channel, and
+                # seg_nuclei_channel_index / seg_cyto_channel_index are
+                # removed as "legacy duplicates" by the UI migration.
+                # The override TIFF filenames are the source of truth —
+                # they carry _C<n>_ tokens written by raw extraction and
+                # label-free prediction. Parse those first; fall back to
+                # the function arguments only when no override is set.
+                def _channel_from_path(p, default: int) -> int:
+                    if p is None:
+                        return default
+                    # End-anchored to match the trailing channel token right
+                    # before ``_T<n>`` or end-of-stem, not the first ``_C<n>``
+                    # that may appear inside dataset metadata (e.g. ``_C2-1_``).
+                    m = re.search(r"_C(\d+)(?:_T\d+)?$", Path(p).stem)
+                    return int(m.group(1)) if m else default
+
+                _nuc_ch_idx = _channel_from_path(nuclei_override_path, nuclei_channel)
+                _cyto_ch_idx = _channel_from_path(cyto_override_path, cyto_channel) if cyto_vol is not None else None
+                if _roi_source == "channel" and _cyto_ch_idx is not None and _roi_ch_idx == _cyto_ch_idx:
                     _roi_primary_vol = cyto_vol
                     z_extra_vols = [nuclei_vol]
                     logger.info(f"ROI detection using cytoplasm channel (C{_cyto_ch_idx})")
-                else:
+                elif _roi_source == "channel" and _roi_ch_idx == _nuc_ch_idx:
                     _roi_primary_vol = nuclei_vol
                     z_extra_vols = [cyto_vol] if cyto_vol is not None else None
-                    if _roi_source == "channel":
-                        logger.info(f"ROI detection using nuclei channel (C{_nuc_ch_idx})")
+                    logger.info(f"ROI detection using nuclei channel (C{_nuc_ch_idx})")
+                elif _roi_source == "channel":
+                    # ROI channel matches neither loaded volume. Likely the
+                    # user picked a channel that wasn't included in the
+                    # segmentation request. Fall back to nuclei but surface
+                    # the mismatch loudly so roi_viz isn't silently wrong.
+                    _roi_primary_vol = nuclei_vol
+                    z_extra_vols = [cyto_vol] if cyto_vol is not None else None
+                    _cyto_repr = f"C{_cyto_ch_idx}" if _cyto_ch_idx is not None else "<not loaded>"
+                    logger.warning(
+                        f"ROI Detection Channel C{_roi_ch_idx} matches neither the loaded "
+                        f"nuclei channel (C{_nuc_ch_idx}) nor cyto channel ({_cyto_repr}). "
+                        f"Falling back to nuclei volume; roi_viz and ROI bounds will reflect "
+                        f"C{_nuc_ch_idx}, not C{_roi_ch_idx}. "
+                        f"Fix: pick an ROI channel that matches the nuclei or cell channel "
+                        f"you configured for this segmentation run."
+                    )
+                else:
+                    # Non-"channel" source (e.g. "max" projection). The
+                    # downstream extract_roi_source_volume call handles the
+                    # source-specific logic; seed with nuclei_vol as the base.
+                    _roi_primary_vol = nuclei_vol
+                    z_extra_vols = [cyto_vol] if cyto_vol is not None else None
 
                 roi_vol = extract_roi_source_volume(
                     _roi_primary_vol,
@@ -2651,6 +2690,7 @@ def run_segmentation(
                                 noise_floor_scale=stitch_noise_floor_scale,
                                 noise_floor_min=stitch_noise_floor_min,
                                 precomputed_noise_floor=precomputed_noise_floor,
+                                gpu_device=gpu_device,
                             )
                     else:  # 3d_flows or both
                         if flow_preprocess_enable:
@@ -2669,6 +2709,7 @@ def run_segmentation(
                                 noise_floor_scale=flow_noise_floor_scale,
                                 noise_floor_min=flow_noise_floor_min,
                                 precomputed_noise_floor=precomputed_noise_floor,
+                                gpu_device=gpu_device,
                             )
 
                 if run_cyto and cyto_vol is not None:
@@ -2712,6 +2753,7 @@ def run_segmentation(
                                 noise_floor_scale=stitch_noise_floor_scale,
                                 noise_floor_min=stitch_noise_floor_min,
                                 precomputed_noise_floor=precomputed_noise_floor,
+                                gpu_device=gpu_device,
                             )
                     else:  # 3d_flows or both
                         if flow_preprocess_enable:
@@ -2730,6 +2772,7 @@ def run_segmentation(
                                 noise_floor_scale=flow_noise_floor_scale,
                                 noise_floor_min=flow_noise_floor_min,
                                 precomputed_noise_floor=precomputed_noise_floor,
+                                gpu_device=gpu_device,
                             )
 
                 # Crop preprocessed volumes to ROI for faster segmentation
@@ -2775,6 +2818,7 @@ def run_segmentation(
                         noise_floor_scale=stitch_noise_floor_scale,
                         noise_floor_min=stitch_noise_floor_min,
                         precomputed_noise_floor=None,
+                        gpu_device=gpu_device,
                     )
             else:  # 3d_flows or both
                 if flow_preprocess_enable:
@@ -2792,6 +2836,7 @@ def run_segmentation(
                         noise_floor_scale=flow_noise_floor_scale,
                         noise_floor_min=flow_noise_floor_min,
                         precomputed_noise_floor=None,
+                        gpu_device=gpu_device,
                     )
 
         # Save preprocessed nuclei crop for debugging if enabled
@@ -2809,7 +2854,7 @@ def run_segmentation(
             if nuclei_override_path:
                 raw_stem = nuclei_override_path.stem
                 # Extract channel and timepoint suffixes if present
-                channel_match = re.search(r"(_C\d+)", raw_stem)
+                channel_match = re.search(r"(_C\d+)(?:_T\d+)?$", raw_stem)
                 channel_suffix = channel_match.group(1) if channel_match else ""
                 tp_match = re.search(r"(_T\d+)$", raw_stem)
                 timepoint_suffix = tp_match.group(1) if tp_match else ""
@@ -2859,6 +2904,7 @@ def run_segmentation(
                                 noise_floor_scale=stitch_noise_floor_scale,
                                 noise_floor_min=stitch_noise_floor_min,
                                 precomputed_noise_floor=None,
+                                gpu_device=_cyto_device,
                             )
                     elif flow_preprocess_enable:
                         cyto_vol = preprocess_flow_volume(
@@ -2874,6 +2920,7 @@ def run_segmentation(
                             noise_floor_scale=flow_noise_floor_scale,
                             noise_floor_min=flow_noise_floor_min,
                             precomputed_noise_floor=None,
+                            gpu_device=_cyto_device,
                         )
 
                 composite = create_composite_image(nuclei_vol, cyto_vol)
@@ -3074,7 +3121,7 @@ def run_segmentation(
 
             if nuclei_override_path:
                 raw_stem = nuclei_override_path.stem
-                channel_match = re.search(r"(_C\d+)", raw_stem)
+                channel_match = re.search(r"(_C\d+)(?:_T\d+)?$", raw_stem)
                 channel_suffix = channel_match.group(1) if channel_match else ""
                 tp_match = re.search(r"(_T\d+)$", raw_stem)
                 timepoint_suffix = tp_match.group(1) if tp_match else ""
@@ -3152,6 +3199,7 @@ def run_segmentation(
                                 noise_floor_scale=stitch_noise_floor_scale,
                                 noise_floor_min=stitch_noise_floor_min,
                                 precomputed_noise_floor=None,
+                                gpu_device=gpu_device,
                             )
                     else:  # 3d_flows or both
                         if flow_preprocess_enable:
@@ -3169,6 +3217,7 @@ def run_segmentation(
                                 noise_floor_scale=flow_noise_floor_scale,
                                 noise_floor_min=flow_noise_floor_min,
                                 precomputed_noise_floor=None,
+                                gpu_device=gpu_device,
                             )
 
                 # Save preprocessed cyto crop for debugging if enabled
@@ -3184,7 +3233,7 @@ def run_segmentation(
                     if source_path:
                         raw_stem = source_path.stem
                         # Extract channel and timepoint suffixes if present
-                        channel_match = re.search(r"(_C\d+)", raw_stem)
+                        channel_match = re.search(r"(_C\d+)(?:_T\d+)?$", raw_stem)
                         channel_suffix = channel_match.group(1) if channel_match else ""
                         tp_match = re.search(r"(_T\d+)$", raw_stem)
                         timepoint_suffix = tp_match.group(1) if tp_match else ""
@@ -3224,6 +3273,7 @@ def run_segmentation(
                                 noise_floor_scale=stitch_noise_floor_scale,
                                 noise_floor_min=stitch_noise_floor_min,
                                 precomputed_noise_floor=None,
+                                gpu_device=gpu_device,
                             )
                     else:  # 3d_flows
                         if flow_preprocess_enable:
@@ -3241,6 +3291,7 @@ def run_segmentation(
                                 noise_floor_scale=flow_noise_floor_scale,
                                 noise_floor_min=flow_noise_floor_min,
                                 precomputed_noise_floor=None,
+                                gpu_device=gpu_device,
                             )
 
                 # Create composite (nuclei + cyto) - results in 4D (Z, 2, Y, X)
@@ -3364,7 +3415,7 @@ def run_segmentation(
                 source_path = cyto_override_path if cyto_override_path else nuclei_override_path
                 if source_path:
                     raw_stem = source_path.stem
-                    channel_match = re.search(r"(_C\d+)", raw_stem)
+                    channel_match = re.search(r"(_C\d+)(?:_T\d+)?$", raw_stem)
                     channel_suffix = channel_match.group(1) if channel_match else ""
                     tp_match = re.search(r"(_T\d+)$", raw_stem)
                     timepoint_suffix = tp_match.group(1) if tp_match else ""
@@ -3488,7 +3539,7 @@ def run_segmentation(
     # Derive base stem from nuclei input file, including scene, channel, and timepoint
     nuclei_stem_raw = nuclei_input_path.stem
     # Extract channel and timepoint suffixes if present
-    nuc_channel_match = re.search(r"(_C\d+)", nuclei_stem_raw)
+    nuc_channel_match = re.search(r"(_C\d+)(?:_T\d+)?$", nuclei_stem_raw)
     nuc_channel_suffix = nuc_channel_match.group(1) if nuc_channel_match else ""
     tp_match = re.search(r"(_T\d+)$", nuclei_stem_raw)
     timepoint_suffix = tp_match.group(1) if tp_match else ""
@@ -3504,7 +3555,7 @@ def run_segmentation(
     if cyto_input_path is not None:
         cyto_stem_raw = cyto_input_path.stem
         # Extract channel and timepoint suffixes if present
-        cyto_channel_match = re.search(r"(_C\d+)", cyto_stem_raw)
+        cyto_channel_match = re.search(r"(_C\d+)(?:_T\d+)?$", cyto_stem_raw)
         cyto_channel_suffix = cyto_channel_match.group(1) if cyto_channel_match else ""
         cyto_tp_match = re.search(r"(_T\d+)$", cyto_stem_raw)
         cyto_timepoint_suffix = cyto_tp_match.group(1) if cyto_tp_match else ""
@@ -3793,6 +3844,161 @@ def extract_timepoint_from_filename(filename: str) -> int | None:
     return None
 
 
+def _scene_from_filename(name: str) -> str:
+    """Return the '_S<n>' scene token (uppercased) from a filename, or ''.
+
+    Case-insensitive so filenames like ``..._s0_C0_T0001.tif`` tokenize
+    the same as ``..._S0_C0_T0001.tif`` — the rest of the batch code
+    already accepts lowercase ``_s<n>``, and returning ``''`` for those
+    would let unrelated scenes collide on the empty-string scene key in
+    :func:`_index_by_timepoint`.
+    """
+    m = re.search(r"(_S\d+)(?:_|$)", name, re.IGNORECASE)
+    return m.group(1).upper() if m else ""
+
+
+def _scene_from_path(path: Path) -> str:
+    """Return the scene token for ``path``, falling back to the parent dir.
+
+    Prefers the ``_S<n>`` token in the filename but accepts it in the parent
+    directory name when the basename doesn't carry one. Without the fallback,
+    files discovered from per-scene subfolders (``.../scene_S0/x.tif``,
+    ``.../scene_S1/x.tif``) that lack a scene token in the basename would
+    collide on the empty-string key in :func:`_index_by_timepoint` and
+    falsely raise "duplicate timepoint" across unrelated scenes. Matching
+    is case-insensitive; the returned token is always uppercase so the
+    ``(scene, tp)`` keys stay canonical.
+    """
+    name_scene = _scene_from_filename(path.name)
+    if name_scene:
+        return name_scene
+    parent_match = re.search(r"(_S\d+)$", path.parent.name, re.IGNORECASE)
+    return parent_match.group(1).upper() if parent_match else ""
+
+
+def _index_by_timepoint(files: list[Path], label: str) -> dict[tuple[str, int], Path]:
+    """
+    Build a {(scene, timepoint): path} map from a list of channel-specific input files.
+
+    Every file must carry a ``_T<n>`` token parseable by
+    :func:`extract_timepoint_from_filename`; duplicates for the same
+    (scene, timepoint) pair are a hard error. The scene token (``_S<n>``) is
+    extracted from the filename — or, as a fallback, from the parent
+    directory name — so that files from different scenes with the same
+    timepoint number do not collide when a multi-scene batch is submitted
+    as a flat queue or discovered from per-scene subfolders.
+
+    Raises
+    ------
+    ValueError
+        If any file lacks a ``_T`` token, or two files share the same
+        (scene, timepoint) key.
+    """
+    indexed: dict[tuple[str, int], Path] = {}
+    for f in files:
+        tp = extract_timepoint_from_filename(f.name)
+        if tp is None:
+            raise ValueError(
+                f"{label} file has no _T<n> timepoint token: {f.name}. "
+                f"Segmentation requires every input file to have a _T suffix for pairing."
+            )
+        scene = _scene_from_path(f)
+        key = (scene, tp)
+        if key in indexed:
+            raise ValueError(
+                f"Duplicate {label} files for timepoint T{tp} scene {scene!r}: "
+                f"{indexed[key].name} and {f.name}. Clean up the input directory."
+            )
+        indexed[key] = f
+    return indexed
+
+
+def _filter_skip_if_exists(
+    nuclei_files: list[Path],
+    cyto_files: list[Path],
+    output_dir: Path,
+    run_cyto: bool,
+) -> tuple[list[Path], list[Path], list[tuple[str, int]]]:
+    """Filter input files whose mask outputs already exist on disk.
+
+    Groups both sides by ``(scene, timepoint)`` and walks the union of keys.
+    A key is dropped only when every required side has exactly one input
+    with a matching ``{stem}_cp_masks.tif`` already on disk. Unmatched
+    keys (nuclei-only, cyto-only) and duplicates are preserved so the
+    pairing validator in :func:`_index_by_timepoint` can still surface
+    them with specific error messages — this helper intentionally does
+    not enforce pairing itself.
+
+    Files without a parseable ``_T<n>`` token are carried through
+    untouched; the pairing validator is the one responsible for flagging
+    them.
+
+    Returns
+    -------
+    (nuclei_out, cyto_out, skipped_keys)
+        ``nuclei_out`` / ``cyto_out`` are the post-filter lists.
+        ``skipped_keys`` is the sorted list of ``(scene, tp)`` tuples
+        that were dropped because every required mask already exists.
+    """
+    bucketed_nuc: dict[tuple[str, int], list[Path]] = {}
+    unindexed_nuc: list[Path] = []
+    for f in nuclei_files:
+        tp = extract_timepoint_from_filename(f.name)
+        if tp is None:
+            unindexed_nuc.append(f)
+            continue
+        bucketed_nuc.setdefault((_scene_from_path(f), tp), []).append(f)
+
+    bucketed_cyto: dict[tuple[str, int], list[Path]] = {}
+    unindexed_cyto: list[Path] = []
+    for f in cyto_files:
+        tp = extract_timepoint_from_filename(f.name)
+        if tp is None:
+            unindexed_cyto.append(f)
+            continue
+        bucketed_cyto.setdefault((_scene_from_path(f), tp), []).append(f)
+
+    nuclei_out: list[Path] = list(unindexed_nuc)
+    cyto_out: list[Path] = list(unindexed_cyto)
+    skipped_keys: list[tuple[str, int]] = []
+
+    def _scene_output_dir_for(p: Path) -> Path:
+        """Mirror the scene-scoping logic used at save-time.
+
+        In a flat multi-scene queue, masks are written to
+        ``<output_dir>/<scene>/{stem}_cp_masks.tif`` — resolving the
+        existence check against the bare ``output_dir`` would let
+        scene A's finished mask falsely skip scene B's pending work
+        when the stems collide on filename only.
+        """
+        scene_name = _scene_from_path(p) or p.parent.name
+        if output_dir.name == scene_name:
+            return output_dir
+        return output_dir / scene_name
+
+    def _mask_exists(p: Path) -> bool:
+        return (_scene_output_dir_for(p) / f"{p.stem}_cp_masks.tif").exists()
+
+    for key in sorted(bucketed_nuc.keys() | bucketed_cyto.keys()):
+        nuc_entries = bucketed_nuc.get(key, [])
+        cyto_entries = bucketed_cyto.get(key, [])
+
+        nuc_done = len(nuc_entries) == 1 and _mask_exists(nuc_entries[0])
+        if run_cyto:
+            cyto_done = len(cyto_entries) == 1 and _mask_exists(cyto_entries[0])
+        else:
+            cyto_done = True
+
+        if nuc_done and cyto_done:
+            skipped_keys.append(key)
+            continue
+
+        nuclei_out.extend(nuc_entries)
+        cyto_out.extend(cyto_entries)
+
+    return nuclei_out, cyto_out, skipped_keys
+
+
 def run_segmentation_batch(
     raw_path: str,
     project_root: str,
@@ -3895,29 +4101,6 @@ def run_segmentation_batch(
 
     logger.info(f"Processing {len(nuclei_files)} files for nuclei channel {nuclei_channel}")
 
-    # Skip-if-exists pre-filtering: remove files that already have mask outputs
-    skip_if_exists = str(params.get("seg_skip_if_exists", "False")).lower() in ("true", "1", "yes")
-    if skip_if_exists:
-        original_count = len(nuclei_files)
-        filtered_nuclei_files = []
-        skipped_files = []
-
-        for f in nuclei_files:
-            # Check if nuclei mask already exists
-            nuclei_mask_path = output_dir / f"{f.stem}_cp_masks.tif"
-            if nuclei_mask_path.exists():
-                skipped_files.append(f.name)
-                continue
-            filtered_nuclei_files.append(f)
-
-        nuclei_files = filtered_nuclei_files
-        if skipped_files:
-            logger.info(f"[SKIP] Pre-filtered {len(skipped_files)}/{original_count} files (masks already exist)")
-
-        if not nuclei_files:
-            logger.info(f"[COMPLETE] All {original_count} mask outputs already exist - nothing to segment")
-            return 0
-
     # Find cytoplasm files if needed
     cyto_files = []
     if run_cyto:
@@ -3945,11 +4128,35 @@ def run_segmentation_batch(
                 filtered_cyto_files.append(f)
             cyto_files = filtered_cyto_files
 
-        if len(cyto_files) != len(nuclei_files):
-            logger.warning(
-                f"Mismatch: {len(nuclei_files)} nuclei files vs {len(cyto_files)} cyto files. "
-                "Cytoplasm segmentation may fail for some timepoints."
+    # Skip-if-exists pre-filtering: drop (scene, timepoint) keys whose masks
+    # are already on disk. See _filter_skip_if_exists for the invariant that
+    # unmatched / duplicate entries are preserved so the pairing validator
+    # further below can still surface them.
+    skip_if_exists = str(params.get("seg_skip_if_exists", "False")).lower() in ("true", "1", "yes")
+    if skip_if_exists:
+        original_nuc_count = len(nuclei_files)
+        original_cyto_count = len(cyto_files)
+        nuclei_files, cyto_files, skipped_keys = _filter_skip_if_exists(
+            nuclei_files=nuclei_files,
+            cyto_files=cyto_files,
+            output_dir=output_dir,
+            run_cyto=run_cyto,
+        )
+
+        if skipped_keys:
+            logger.info(
+                f"[SKIP] Pre-filtered {len(skipped_keys)} (scene, tp) key(s) "
+                f"(both mask sides already on disk). "
+                f"Nuclei {original_nuc_count} -> {len(nuclei_files)}, "
+                f"cyto {original_cyto_count} -> {len(cyto_files)}."
             )
+
+        if not nuclei_files and (not run_cyto or not cyto_files):
+            logger.info(f"[COMPLETE] All {original_nuc_count} mask outputs already exist - nothing to segment")
+            return 0
+
+    # Length-mismatch is now caught by _index_by_timepoint with a specific list
+    # of missing timepoints — see the pairing block further below.
 
     # Pre-load Cellpose models per assigned device.
     # This avoids model reload for each timepoint and guarantees each model is tied
@@ -4125,25 +4332,28 @@ def run_segmentation_batch(
                 cyto_model_pool[key] = q
             logger.info("Cell model pool loaded")
 
-    def _process_single_timepoint(file_idx: int, nuclei_file: Path) -> tuple[bool, str, str | None]:
-        cyto_file = cyto_files[file_idx] if file_idx < len(cyto_files) else None
+    def _process_single_timepoint(
+        timepoint: int, nuclei_file: Path, cyto_file: Path | None
+    ) -> tuple[bool, str, str | None]:
         assigned_device = scheduler.next_device() if scheduler.enabled else None
         model_key = _model_key(assigned_device)
 
-        # Derive scene/timepoint for performance tracking
+        # Derive scene/timepoint label for performance tracking. Pairing already
+        # guarantees the timepoint, but fall back to the filename regex if the
+        # caller passed a negative sentinel (untagged single-file mode).
         _tp_scene = Path(raw_path).name
-        _tp_match = re.search(r"_T(\d+)", nuclei_file.name)
-        _tp_name = f"T{_tp_match.group(1)}" if _tp_match else f"file_{file_idx}"
+        if timepoint >= 0:
+            _tp_name = f"T{timepoint:04d}"
+        else:
+            _tp_match = re.search(r"_T(\d+)", nuclei_file.name)
+            _tp_name = f"T{_tp_match.group(1)}" if _tp_match else nuclei_file.stem
 
         nuc_model = None
         cyt_model = None
         try:
             with performance_timer("segmentation_timepoint", scene=_tp_scene, timepoint=_tp_name):
                 with scheduler.acquire(assigned_device):
-                    logger.info(
-                        f"Processing file {file_idx + 1}/{len(nuclei_files)}: {nuclei_file.name} "
-                        f"(gpu_device={assigned_device})"
-                    )
+                    logger.info(f"Processing {_tp_name}: {nuclei_file.name} (gpu_device={assigned_device})")
 
                     # Borrow models from pool (blocks until available)
                     if model_key in nuclei_model_pool:
@@ -4158,11 +4368,10 @@ def run_segmentation_batch(
                     if assigned_device is not None:
                         temp_params["seg_gpu_device"] = str(assigned_device)
 
+                    # Pairing is enforced upstream: if run_cyto was requested,
+                    # cyto_file is always present here. A None cyto_file only
+                    # reaches this function when run_cyto was False to begin with.
                     if cyto_file is None:
-                        if temp_params.get("seg_run_cyto", "True").lower() == "true":
-                            logger.warning(
-                                f"No cytoplasm file found for index {file_idx}; disabling cyto segmentation for this file."
-                            )
                         temp_params["seg_run_cyto"] = "False"
 
                     file_run_nuclei = temp_params.get("seg_run_nuclei", "True").lower() == "true"
@@ -4174,8 +4383,12 @@ def run_segmentation_batch(
 
                     # Determine scene folder for PreprocessCrops/roi_viz output.
                     # All timepoints for a scene go into one folder (e.g., STEM_S0/).
-                    _scene_match = re.search(r"^(.+_S\d+)", primary_file.stem)
-                    _scene_name = _scene_match.group(1) if _scene_match else primary_file.parent.name
+                    # Uses the same scene-extraction helper as
+                    # _filter_skip_if_exists so the skip check and the final
+                    # write always agree — otherwise multi-scene batches can
+                    # either write outside the scene dir or skip the wrong
+                    # file.
+                    _scene_name = _scene_from_path(primary_file) or primary_file.parent.name
                     # Avoid double-nesting when output_dir is already scene-scoped
                     _scene_output_dir = output_dir if output_dir.name == _scene_name else output_dir / _scene_name
 
@@ -4198,7 +4411,11 @@ def run_segmentation_batch(
                     save_segmentation_results(
                         nuclei_masks=nuclei_masks,
                         cyto_masks=cyto_masks,
-                        output_dir=str(output_dir),
+                        # Write into the scene-scoped dir so two scenes
+                        # sharing the same stem don't overwrite each other,
+                        # and so seg_skip_if_exists can find the mask again
+                        # next run.
+                        output_dir=str(_scene_output_dir),
                         nuclei_filename=nuclei_stem,
                         cyto_filename=cyto_stem,
                     )
@@ -4216,23 +4433,47 @@ def run_segmentation_batch(
             if cyt_model is not None and model_key in cyto_model_pool:
                 cyto_model_pool[model_key].put(cyt_model)
 
+    # Build timepoint-keyed (timepoint, nuclei_file, cyto_file) tuples.
+    # Index-based pairing is unsafe because skip-if-exists filtering or partial
+    # LF prediction failures can desync the two lists, which would stitch
+    # nuclei and cyto volumes from different timepoints into a single composite.
+    nuclei_by_tp = _index_by_timepoint(nuclei_files, "nuclei")
+    if run_cyto:
+        cyto_by_tp = _index_by_timepoint(cyto_files, "cyto")
+        missing_cyto = sorted(set(nuclei_by_tp) - set(cyto_by_tp))
+        missing_nuclei = sorted(set(cyto_by_tp) - set(nuclei_by_tp))
+        if missing_cyto or missing_nuclei:
+            raise RuntimeError(
+                "Cell segmentation requires a 1:1 pairing of nuclei and cyto inputs per timepoint. "
+                f"Got {len(nuclei_by_tp)} nuclei, {len(cyto_by_tp)} cyto. "
+                f"Scene/timepoints with nuclei but no cyto: {missing_cyto[:10]}"
+                f"{' …' if len(missing_cyto) > 10 else ''}. "
+                f"Scene/timepoints with cyto but no nuclei: {missing_nuclei[:10]}"
+                f"{' …' if len(missing_nuclei) > 10 else ''}. "
+                "If label-free prediction was used, re-run it for the missing timepoints."
+            )
+        paired_items = [(key, nuclei_by_tp[key], cyto_by_tp[key]) for key in sorted(nuclei_by_tp)]
+    else:
+        paired_items = [(key, nuclei_by_tp[key], None) for key in sorted(nuclei_by_tp)]
+
+    total_tps = len(paired_items)
+
     processed_count = 0
     failed_count = 0
 
     from bfs2.utils.stop_flag import StopProcessing, is_stop_requested
 
-    if batch_workers > 1 and len(nuclei_files) > 1:
-        logger.info(f"Running segmentation timepoints in parallel: workers={batch_workers}, files={len(nuclei_files)}")
+    if batch_workers > 1 and total_tps > 1:
+        logger.info(f"Running segmentation timepoints in parallel: workers={batch_workers}, files={total_tps}")
         with ThreadPoolExecutor(max_workers=batch_workers) as executor:
             futures = {
-                executor.submit(_process_single_timepoint, idx, nuclei_file): nuclei_file.name
-                for idx, nuclei_file in enumerate(nuclei_files)
+                executor.submit(_process_single_timepoint, key[1], nuc, cyt): nuc.name for key, nuc, cyt in paired_items
             }
             for future in as_completed(futures):
                 success, filename, error_msg = future.result()
                 if success:
                     processed_count += 1
-                    logger.info(f"[{processed_count}/{len(nuclei_files)}] Successfully processed: {filename}")
+                    logger.info(f"[{processed_count}/{total_tps}] Successfully processed: {filename}")
                 else:
                     failed_count += 1
                     logger.error(f"[{failed_count}] Failed: {filename} ({error_msg})")
@@ -4242,14 +4483,14 @@ def run_segmentation_batch(
                         f.cancel()
                     raise StopProcessing("Processing stopped by user request")
     else:
-        for idx, nuclei_file in enumerate(nuclei_files):
+        for key, nuc, cyt in paired_items:
             if is_stop_requested():
                 logger.info("[STOP] Stop requested — stopping after current timepoint")
                 raise StopProcessing("Processing stopped by user request")
-            success, filename, error_msg = _process_single_timepoint(idx, nuclei_file)
+            success, filename, error_msg = _process_single_timepoint(key[1], nuc, cyt)
             if success:
                 processed_count += 1
-                logger.info(f"[{processed_count}/{len(nuclei_files)}] Successfully processed: {filename}")
+                logger.info(f"[{processed_count}/{total_tps}] Successfully processed: {filename}")
             else:
                 failed_count += 1
                 logger.error(f"[{failed_count}] Failed: {filename} ({error_msg})")

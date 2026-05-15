@@ -48,6 +48,7 @@ class CellSortingKineticsPlugin(BFS2Plugin):
     """
 
     name = "Cell Sorting Kinetics"
+    output_slug = "cell_sorting_kinetics"
     description = (
         "Compute sorting index, cluster metrics, and Moran's I spatial "
         "autocorrelation over time from tracked + classified cells. "
@@ -289,9 +290,9 @@ class CellSortingKineticsPlugin(BFS2Plugin):
             )
 
         # Write output
-        output_dir = project_root / "plugin_output" / "cell_sorting_kinetics"
-        output_dir.mkdir(parents=True, exist_ok=True)
-        out_path = output_dir / "sorting_kinetics.csv"
+        layout = self.output_layout(project_root)
+        layout.ensure("tables")
+        out_path = layout.tables / "sorting_kinetics.csv"
 
         fieldnames = list(results_rows[0].keys())
         with open(out_path, "w", newline="") as f:
@@ -312,7 +313,8 @@ class CellSortingKineticsPlugin(BFS2Plugin):
                 "cell_counts": bool(params.get("graph_cell_counts", True)),
                 "dashboard": bool(params.get("graph_dashboard", True)),
             }
-            fig_paths = _generate_figures(results_rows, class_a, class_b, enabled, dpi, output_dir)
+            layout.ensure("plots")
+            fig_paths = _generate_figures(results_rows, class_a, class_b, enabled, dpi, layout.plots)
             output_paths.update(fig_paths)
 
         # Summary for UI
@@ -331,7 +333,7 @@ class CellSortingKineticsPlugin(BFS2Plugin):
                 "sorting_index_end": last["sorting_index"],
                 "gpu_used": use_gpu,
                 "figures_generated": n_figures,
-                "output_dir": str(output_dir),
+                "output_dir": str(layout.root),
             },
         )
 

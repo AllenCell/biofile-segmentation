@@ -370,6 +370,42 @@ class PrivatePlugin(BFS2Plugin):
         assert result == {}
 
     @pytest.mark.unit
+    def test_skips_files_not_matching_plugin_prefix(self, tmp_path, caplog):
+        """Infrastructure modules next to plugins (base.py, discovery.py,
+        helper modules) must not be mis-imported as plugins, which would
+        spam warnings on every discovery call."""
+        from bfs2.plugins.discovery import discover_plugins
+
+        # These files use bfs2-internal relative imports and would raise if
+        # loaded by the discovery scanner. With the plugin_*.py filter they
+        # should be silently skipped — no warnings, no errors.
+        (tmp_path / "base.py").write_text("from .missing import Anything\n")
+        (tmp_path / "discovery.py").write_text("from .also_missing import X\n")
+        (tmp_path / "helpers.py").write_text("from .nope import Y\n")
+
+        plugin_code = """
+from bfs2.plugins.base import BFS2Plugin, PluginResult
+
+class OkPlugin(BFS2Plugin):
+    name = "Ok"
+
+    def get_widgets(self):
+        return []
+
+    def run(self, params, project_root, input_images):
+        return PluginResult()
+"""
+        (tmp_path / "plugin_ok.py").write_text(plugin_code)
+
+        import logging
+
+        with caplog.at_level(logging.WARNING, logger="bfs2.plugins.discovery"):
+            result = discover_plugins(tmp_path)
+
+        assert list(result.keys()) == ["Ok"]
+        assert not caplog.records, f"Unexpected warnings: {[r.message for r in caplog.records]}"
+
+    @pytest.mark.unit
     def test_discovers_multiple_plugins(self, tmp_path):
         from bfs2.plugins.discovery import discover_plugins
 

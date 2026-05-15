@@ -75,11 +75,11 @@ class MyAnalysisPlugin(BFS2Plugin):
 
 | Component | Convention | Example |
 |-----------|-----------|---------|
-| **File name** | `plugin_<snake_case>.py` | `plugin_intensity_stats.py` |
-| **Class name** | `<PascalCase>Plugin` | `IntensityStatsPlugin` |
-| **Plugin name** | Human-readable string | `"Intensity Statistics"` |
-| **Widget keys** | `snake_case` | `"percentile_low"` |
-| **CSV param keys** | Auto-generated | `plugin_intensity_statistics_percentile_low` |
+| **File name** | `plugin_<snake_case>.py` | `plugin_threshold_filter.py` |
+| **Class name** | `<PascalCase>Plugin` | `ThresholdFilterPlugin` |
+| **Plugin name** | Human-readable string | `"Threshold Filter"` |
+| **Widget keys** | `snake_case` | `"threshold_value"` |
+| **CSV param keys** | Auto-generated | `plugin_threshold_filter_threshold_value` |
 
 Files that don't start with `plugin_` or start with `_` are ignored during
 auto-discovery, so you can have helper modules like `_utils.py` alongside
@@ -213,11 +213,11 @@ Plugin parameters use the naming pattern `plugin_<plugin_id>_<widget_key>`:
 
 ```csv
 Parameter,Value,Stage,Description
-plugin_selected,Intensity Statistics,general,Auto-updated: plugin_selected
-plugin_intensity_statistics_image_source,preprocessed,general,Auto-updated: ...
-plugin_intensity_statistics_percentile_low,5.0,general,Auto-updated: ...
-plugin_intensity_statistics_percentile_high,95.0,general,Auto-updated: ...
-plugin_intensity_statistics_output_format,csv,general,Auto-updated: ...
+plugin_selected,Threshold Filter,general,Auto-updated: plugin_selected
+plugin_threshold_filter_image_source,preprocessed,general,Auto-updated: ...
+plugin_threshold_filter_method,global,general,Auto-updated: ...
+plugin_threshold_filter_threshold_value,128.0,general,Auto-updated: ...
+plugin_threshold_filter_invert,False,general,Auto-updated: ...
 ```
 
 ### Reading Plugin Params in CLI/Headless Mode
@@ -237,7 +237,7 @@ with open(params_csv) as f:
 
 # Discover and instantiate plugins
 plugins = discover_plugins(Path("project/plugins"))
-plugin = plugins["Intensity Statistics"]
+plugin = plugins["Threshold Filter"]
 
 # Read plugin params from CSV using csv_key()
 run_params = {}
@@ -264,21 +264,9 @@ print(f"Success: {result.success}")
 
 ## Included Example Plugins
 
-BFS2 ships with six example plugins in `bfs2/plugins/`:
+BFS2 ships with five example plugins in `bfs2/plugins/`:
 
-### 1. Intensity Statistics (`plugin_intensity_stats.py`)
-
-Computes per-label intensity statistics (mean, median, std) on segmented objects.
-
-**Widgets:**
-- Image source (preprocessed/raw)
-- Mask source (tracked/segmented)
-- Percentile low/high cutoffs
-- Output format (CSV/Parquet)
-
-**Output:** `plugin_output/intensity_stats/intensity_stats.csv`
-
-### 2. Threshold Filter (`plugin_threshold_filter.py`)
+### 1. Threshold Filter (`plugin_threshold_filter.py`)
 
 Applies global or Otsu intensity thresholding to create binary masks.
 
@@ -291,7 +279,7 @@ Applies global or Otsu intensity thresholding to create binary masks.
 
 **Output:** `plugin_output/threshold_filter/*.tif`
 
-### 3. Mask Overlay Export (`plugin_mask_overlay_export.py`)
+### 2. Mask Overlay Export (`plugin_mask_overlay_export.py`)
 
 Creates composite images with mask contour overlays for visual QC and figures.
 
@@ -303,7 +291,7 @@ Creates composite images with mask contour overlays for visual QC and figures.
 
 **Output:** `plugin_output/mask_overlay/*_overlay.png`
 
-### 4. Cell Sorting Kinetics (`plugin_cell_sorting_kinetics.py`)
+### 3. Cell Sorting Kinetics (`plugin_cell_sorting_kinetics.py`)
 
 Quantifies cadherin-mediated cell sorting dynamics in 3D spheroids by computing
 sorting metrics over time from tracked + classified cells.
@@ -318,7 +306,7 @@ sorting metrics over time from tracked + classified cells.
 
 **Output:** `plugin_output/cell_sorting_kinetics/sorting_kinetics.csv` + optional PNG figures
 
-### 5. Spheroid Fluidization Metrics (`plugin_spheroid_fluidization.py`)
+### 4. Spheroid Fluidization Metrics (`plugin_spheroid_fluidization.py`)
 
 Quantifies tissue "fluidization" for cells migrating within a 3D epithelium
 (round acinar spheroid). Ingests tracking JSON and optional 3D labeled masks.
@@ -347,7 +335,7 @@ Computes kinematic, collective, rearrangement, and glassy dynamics metrics.
 - PNG plots: MSD, crMSD, α2, velocity autocorrelation, spatial correlation, polarization, T1 rate, Q curve, χ4
 - `report.html` and `report.pdf` — consolidated reports
 
-### 6. Spheroid Thickness Metrics (`plugin_spheroid_thickness.py`)
+### 5. Spheroid Thickness Metrics (`plugin_spheroid_thickness.py`)
 
 Quantifies 3D epithelial spheroid geometry from labeled mask volumes. Computes
 core geometry, directional thickness maps, asymmetry, and optional cell-based

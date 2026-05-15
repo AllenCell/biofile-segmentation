@@ -843,13 +843,17 @@ def _full_scale_for_4d(arr_ref: Any, base_scale: tuple) -> tuple:
 def _load_additional_tif_mask(viewer: Any, add_mask_dir: str, scene_id: str, scale: tuple) -> None:
     """Load a TIF-format additional mask directory as labels layer(s).
 
-    Supports two layouts:
+    Supports three layouts:
       * Per-scene subdirectory: ``{add_mask_dir}/{scene_id}/*.tif`` (standard
         BFS2 segmented/tracked outputs).
-      * Flat directory: ``{add_mask_dir}/*.tif`` (e.g. plugin outputs under
-        ``plugin_output/<plugin_name>/``). Files whose names contain
-        ``scene_id`` are preferred; otherwise all TIFs in the directory are
-        loaded so the user can still see the layer for single-scene projects.
+      * Per-kind/per-scene subdirectory:
+        ``{add_mask_dir}/<kind>/{scene_id}/*.tif`` (plugin outputs using
+        :meth:`bfs2.plugins.PluginOutputLayout.kind_scene_dir`, e.g.
+        ``plugin_output/spheroid_thickness/labels/cc_labels/scene_S0/``).
+      * Flat directory: ``{add_mask_dir}/*.tif`` (legacy plugin output
+        layout). Files whose names contain ``scene_id`` are preferred;
+        otherwise all TIFs in the directory are loaded so the user can
+        still see the layer for single-scene projects.
     """
     import re
     from pathlib import Path
@@ -859,6 +863,14 @@ def _load_additional_tif_mask(viewer: Any, add_mask_dir: str, scene_id: str, sca
     add_mask_path = Path(add_mask_dir)
     layer_name_base = add_mask_path.name
     pos_dir = add_mask_path / scene_id
+
+    # Per-kind/per-scene layout: ``{add_mask_dir}/<kind>/<scene_id>/`` —
+    # auto-discover when no direct per-scene subdir exists. Each <kind>
+    # contributes its own layer so the napari side panel can toggle
+    # ``cc_labels`` vs ``classification`` independently.
+    nested_scene_dirs: list[Path] = []
+    if scene_id and not pos_dir.exists():
+        nested_scene_dirs = [p for p in add_mask_path.glob(f"*/{scene_id}") if p.is_dir()]
 
     if pos_dir.exists():
         # Per-scene BFS2 convention: group files across channels and stack as
@@ -897,12 +909,43 @@ def _load_additional_tif_mask(viewer: Any, add_mask_dir: str, scene_id: str, sca
                     continue
         return
 
-    # Flat layout (e.g. plugin_output/<plugin_name>/): each TIF is a distinct
-    # derived mask (e.g. *_cc_labels.tif, *_classification.tif,
-    # *_cell_interface_mask.tif), not a timepoint series. Prefer files whose
-    # name contains the active scene_id; fall back to all TIFs for single-scene
-    # projects. Each file becomes its own labels layer so they don't collide
-    # on a phantom T axis.
+    # Per-kind/per-scene layout (PluginOutputLayout.kind_scene_dir). Each
+    # kind contributes its own layer so multiple derived mask types for the
+    # same scene (e.g. ``cc_labels`` and ``classification``) can be toggled
+    # independently in napari.
+    if nested_scene_dirs:
+        # Group by ``_T<n>`` across all kinds. Files in each kind directory
+        # are the time-series for that derived mask.
+        for kind_scene_dir in sorted(nested_scene_dirs):
+            kind_name = kind_scene_dir.parent.name  # e.g. "cc_labels"
+            kind_files = sorted(kind_scene_dir.glob("*.tif")) + sorted(kind_scene_dir.glob("*.tiff"))
+            if not kind_files:
+                continue
+            # Stack timepoints if multiple; otherwise treat single file as T=1.
+            stack_data = []
+            for f in kind_files:
+                try:
+                    stack_data.append(tifffile.imread(str(f)))
+                except Exception as e:
+                    print(f"[WARN] Could not load {f}: {e}")
+            if not stack_data:
+                continue
+            masks_stack = np.stack(stack_data, axis=0) if len(stack_data) > 1 else stack_data[0][np.newaxis, ...]
+            full_scale = _full_scale_for_4d(masks_stack, scale)
+            layer_name = f"{scene_id} {layer_name_base} {kind_name}".strip()
+            try:
+                viewer.add_labels(masks_stack, name=layer_name, scale=full_scale, blending="additive")
+                print(f"[INFO] Added plugin mask layer: {layer_name} with shape {masks_stack.shape}")
+            except Exception as e:
+                print(f"[WARN] Could not add mask layer {layer_name} (shape {masks_stack.shape}): {e}")
+        return
+
+    # Flat layout (legacy, e.g. plugin_output/<plugin_name>/labels/): each
+    # TIF is a distinct derived mask (e.g. *_cc_labels.tif,
+    # *_classification.tif, *_cell_interface_mask.tif), not a timepoint
+    # series. Prefer files whose name contains the active scene_id; fall
+    # back to all TIFs for single-scene projects. Each file becomes its
+    # own labels layer so they don't collide on a phantom T axis.
     flat_files = sorted(add_mask_path.glob("*.tif")) + sorted(add_mask_path.glob("*.tiff"))
     if not flat_files:
         print(f"[WARN] Position {scene_id} not found in {add_mask_dir} (no flat TIFs either)")

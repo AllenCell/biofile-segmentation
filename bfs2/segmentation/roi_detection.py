@@ -1184,8 +1184,12 @@ def _find_z_bounds_from_signal_profile(nz_fracs: np.ndarray, dropoff_fraction: f
 
     Two-phase algorithm:
     Phase 1: Simple cutoff at dropoff_fraction of peak signal (existing method).
-    Phase 2: If Phase 1 selects >=95% of slices, use gradient-based knee detection
-             to find where signal transitions from tissue core to scattering tail.
+    Phase 2: If Phase 1 selects >=95% of slices, use an edge-aware baseline
+             method to remove a nonzero top/bottom floor before detecting the
+             tissue edge.
+    Phase 3: If needed, use gradient-based knee detection on the baseline-
+             corrected profile to find where signal transitions from tissue
+             core to scattering tail.
 
     Parameters
     ----------
@@ -1232,31 +1236,131 @@ def _find_z_bounds_from_signal_profile(nz_fracs: np.ndarray, dropoff_fraction: f
         f"Z=[{z0}:{z1}] ({z1 - z0} slices)"
     )
 
+    # If the top boundary is a smooth, slowly decaying tail rather than an
+    # abrupt cutoff, recover a modest number of slices beyond the raw cutoff.
+    # This handles BR-subtracted spheroids whose upper boundary tapers just
+    # below the phase-1 threshold.
+    if 0 < z1 < nz:
+        tail_floor = max(0.5 * cutoff, 0.50 * float(smoothed[z1 - 1]))
+        max_tail_extend = min(24, max(8, nz // 12))
+        z1_tail = z1
+        for z in range(z1, min(nz, z1 + max_tail_extend)):
+            if float(smoothed[z]) < tail_floor:
+                break
+            z1_tail = z + 1
+        if z1_tail > z1:
+            logger.info(
+                f"GPU ROI: Extending Z tail beyond cutoff: "
+                f"boundary={float(smoothed[z1 - 1]):.2%}, floor={tail_floor:.2%}, "
+                f"Z=[{z0}:{z1_tail}] (+{z1_tail - z1} slices)"
+            )
+            z1 = z1_tail
+
     # If Phase 1 produced a meaningful crop (<95% of slices), use it
     if (z1 - z0) < nz * 0.95:
         return z0, z1
 
-    # --- Phase 2: Gradient-based knee detection ---
+    # --- Phase 2: Edge-aware baseline detection ---
     logger.info(
         f"GPU ROI: Z-profile cutoff selects {z1 - z0}/{nz} slices "
-        f"(floor signal > {cutoff:.2%}), switching to gradient-based detection"
+        f"(floor signal > {cutoff:.2%}), switching to edge-aware detection"
     )
 
-    # Normalize smoothed profile to [0, 1]
-    smin, smax = float(smoothed.min()), float(smoothed.max())
-    if smax - smin < 1e-10:
+    peak_center = int(np.argmax(smoothed))
+    edge_window = max(5, nz // 20)
+    left_edge_fraction = max(0.15, dropoff_fraction * 3.0)
+    right_edge_fraction = max(0.10, dropoff_fraction * 2.0)
+    min_valid_width = max(10, int(nz * 0.15))
+    preserve_edge_fraction = 0.60
+
+    left_baseline = float(np.median(smoothed[:edge_window]))
+    right_baseline = float(np.median(smoothed[-edge_window:]))
+    left_edge_ratio = left_baseline / reference if reference > 0 else 0.0
+    right_edge_ratio = right_baseline / reference if reference > 0 else 0.0
+    left_delta = np.maximum(smoothed[: peak_center + 1] - left_baseline, 0.0)
+    right_delta = np.maximum(smoothed[peak_center:] - right_baseline, 0.0)
+
+    z0_edge = 0
+    z1_edge = nz
+    left_dynamic = float(left_delta.max()) if left_delta.size else 0.0
+    right_dynamic = float(right_delta.max()) if right_delta.size else 0.0
+
+    if left_dynamic > 1e-10:
+        left_thresh = left_edge_fraction * left_dynamic
+        left_above = np.where(left_delta >= left_thresh)[0]
+        if len(left_above) > 0:
+            z0_edge = int(left_above[0])
+
+    if right_dynamic > 1e-10:
+        right_thresh = right_edge_fraction * right_dynamic
+        right_above = np.where(right_delta >= right_thresh)[0]
+        if len(right_above) > 0:
+            z1_edge = peak_center + int(right_above[-1]) + 1
+
+    # If the stack boundary itself still carries substantial signal relative
+    # to the tissue core, preserve that edge instead of trimming it.
+    preserve_left = left_edge_ratio >= preserve_edge_fraction
+    preserve_right = right_edge_ratio >= preserve_edge_fraction
+
+    if preserve_left:
+        z0_edge = 0
+    if preserve_right:
+        z1_edge = nz
+
+    z0_edge = max(0, z0_edge)
+    z1_edge = min(nz, z1_edge)
+    edge_width = z1_edge - z0_edge
+
+    logger.info(
+        "GPU ROI: Z-profile edge-aware detection: "
+        f"left_baseline={left_baseline:.2%} ({left_edge_ratio:.0%} of ref), "
+        f"right_baseline={right_baseline:.2%} ({right_edge_ratio:.0%} of ref), "
+        f"left_thresh={left_edge_fraction:.0%}dyn, right_thresh={right_edge_fraction:.0%}dyn, "
+        f"Z=[{z0_edge}:{z1_edge}] ({edge_width} slices)"
+    )
+
+    if preserve_left or preserve_right:
+        preserved = []
+        if preserve_left:
+            preserved.append("bottom")
+        if preserve_right:
+            preserved.append("top")
+        logger.info(
+            "GPU ROI: Preserving stack edge(s) due to strong boundary signal: "
+            + ", ".join(preserved)
+        )
+
+    if preserve_left and preserve_right:
+        logger.info("GPU ROI: Both stack edges retain strong signal; using full Z range")
+        return 0, nz
+
+    if min_valid_width <= edge_width < nz * 0.98:
+        return z0_edge, z1_edge
+
+    if edge_width < min_valid_width:
+        logger.warning(
+            f"GPU ROI: Edge-aware method produced narrow Z-range "
+            f"[{z0_edge}:{z1_edge}] ({edge_width} slices), trying gradient detection"
+        )
+    else:
+        logger.info(
+            f"GPU ROI: Edge-aware method still selects {edge_width}/{nz} slices, "
+            "trying gradient detection"
+        )
+
+    # --- Phase 3: Gradient-based knee detection ---
+    corrected = np.maximum(smoothed - min(left_baseline, right_baseline), 0.0)
+    smax = float(corrected.max())
+    if smax < 1e-10:
         # Truly flat profile — no boundary to detect
         logger.info("GPU ROI: Z-profile is flat, using full Z range")
         return 0, nz
 
-    normalized = (smoothed - smin) / (smax - smin)
+    normalized = corrected / smax
 
     # First derivative of the normalized profile, smoothed to remove noise
     grad = np.gradient(normalized)
     grad_smooth = gaussian_filter1d(grad, sigma=2)
-
-    # Find peak center (highest signal slice) — divides into left/right halves
-    peak_center = int(np.argmax(smoothed))
 
     # --- Left side (z0): find where signal starts rising significantly ---
     z0_grad = 0
@@ -1283,25 +1387,74 @@ def _find_z_bounds_from_signal_profile(nz_fracs: np.ndarray, dropoff_fraction: f
     z0_grad = max(0, z0_grad)
     z1_grad = min(nz, z1_grad)
 
-    # Safety: if gradient produces a very narrow range, don't trust it
-    if (z1_grad - z0_grad) < max(10, int(nz * 0.15)):
+    if preserve_left:
+        z0_grad = 0
+    if preserve_right:
+        z1_grad = nz
+
+    grad_width = z1_grad - z0_grad
+
+    # Safety: if gradient produces a very narrow range, prefer the edge-aware result
+    if grad_width < min_valid_width:
         logger.warning(
             f"GPU ROI: Gradient method produced narrow Z-range "
-            f"[{z0_grad}:{z1_grad}] ({z1_grad - z0_grad} slices), using full stack"
+            f"[{z0_grad}:{z1_grad}] ({grad_width} slices)"
         )
+        if min_valid_width <= edge_width < nz:
+            logger.info("GPU ROI: Falling back to edge-aware Z-range")
+            return z0_edge, z1_edge
         return 0, nz
 
-    # Safety: if still nearly full stack, just use full stack
-    if (z1_grad - z0_grad) > nz * 0.95:
-        logger.info(f"GPU ROI: Gradient method still selects {z1_grad - z0_grad}/{nz} slices, using full stack")
+    # Safety: if still nearly full stack, prefer the edge-aware result if it is tighter
+    if grad_width > nz * 0.95:
+        logger.info(f"GPU ROI: Gradient method still selects {grad_width}/{nz} slices")
+        if min_valid_width <= edge_width < grad_width:
+            logger.info("GPU ROI: Using tighter edge-aware Z-range instead of full stack")
+            return z0_edge, z1_edge
         return 0, nz
 
     logger.info(
         f"GPU ROI: Z-profile gradient detection: "
-        f"Z=[{z0_grad}:{z1_grad}] ({z1_grad - z0_grad} slices), "
+        f"Z=[{z0_grad}:{z1_grad}] ({grad_width} slices), "
         f"peak_center={peak_center}"
     )
     return z0_grad, z1_grad
+
+
+def _select_br_subtracted_z_bounds(
+    primary_nz_fracs: np.ndarray,
+    combined_nz_fracs: np.ndarray | None = None,
+    dropoff_fraction: float = 0.05,
+    max_extra_extension_slices: int = 20,
+    suspicious_extra_gap_slices: int = 30,
+) -> tuple[int, int]:
+    """Resolve BR-subtracted Z bounds while limiting extra-channel dominance.
+
+    The primary channel should drive the main colony extent. Extra Z channels are
+    helpful for recovering dim boundary slices, but in some scenes they create a
+    broad haze floor that pushes the combined Z-profile far above the visually
+    meaningful top boundary. When the combined profile exceeds the primary-only
+    extent by a large margin, cap the extra-channel contribution to a modest
+    extension instead of letting it dominate the crop.
+    """
+    primary_z0, primary_z1 = _find_z_bounds_from_signal_profile(primary_nz_fracs, dropoff_fraction=dropoff_fraction)
+
+    if combined_nz_fracs is None:
+        return primary_z0, primary_z1
+
+    combined_z0, combined_z1 = _find_z_bounds_from_signal_profile(combined_nz_fracs, dropoff_fraction=dropoff_fraction)
+
+    extra_gain = combined_z1 - primary_z1
+    if extra_gain > suspicious_extra_gap_slices:
+        capped_z1 = min(combined_z1, primary_z1 + max_extra_extension_slices)
+        logger.info(
+            "GPU ROI: Combined-channel Z extent exceeds primary by "
+            f"{extra_gain} slices (primary={primary_z1}, combined={combined_z1}); "
+            f"capping to {capped_z1}"
+        )
+        combined_z1 = capped_z1
+
+    return min(primary_z0, combined_z0), combined_z1
 
 
 # =============================================================================
@@ -1649,6 +1802,7 @@ def detect_roi_gpu(
             vol_small = vol[:, y0:y1, x0:x1]
             z_fg_profile = vol_small > thr
             nz_per_slice = cp.sum(z_fg_profile, axis=(1, 2))
+            primary_nz_np = cp.asnumpy(nz_per_slice).astype(float)
             xy_pixels = z_fg_profile[0].size
             logger.info(
                 f"GPU ROI: Z-profile using XY threshold: {thr:.1f} "
@@ -1691,7 +1845,15 @@ def detect_roi_gpu(
         if br_subtracted:
             # After BR subtraction, background≈0 so even dim autofluorescence passes
             # any flat threshold. Use signal profile dropoff to find real tissue boundary.
-            z0, z1 = _find_z_bounds_from_signal_profile(nz_fracs, dropoff_fraction=0.05)
+            primary_nz_fracs = primary_nz_np / xy_pixels
+            if z_extra_volumes:
+                z0, z1 = _select_br_subtracted_z_bounds(
+                    primary_nz_fracs,
+                    combined_nz_fracs=nz_fracs,
+                    dropoff_fraction=0.05,
+                )
+            else:
+                z0, z1 = _find_z_bounds_from_signal_profile(primary_nz_fracs, dropoff_fraction=0.05)
         else:
             # Standard method: adaptive flat threshold
             adaptive_z_frac = _compute_adaptive_z_threshold(nz_fracs)
@@ -2172,6 +2334,7 @@ def detect_roi_connected_components(
             # Count primary channel signal per Z-slice within XY ROI
             primary_fg = volume[:, raw_y_min:raw_y_max, raw_x_min:raw_x_max] > threshold
             nz_per_slice = np.sum(primary_fg, axis=(1, 2)).astype(float)
+            primary_nz_fracs = nz_per_slice / xy_pixels
 
             # Combine with extra channels
             for z_vol in z_extra_volumes:
@@ -2185,7 +2348,11 @@ def detect_roi_connected_components(
             # Recompute Z bounds from combined signal profile
             nz_fracs = nz_per_slice / xy_pixels
             if br_subtracted:
-                raw_z_min, raw_z_max = _find_z_bounds_from_signal_profile(nz_fracs, dropoff_fraction=0.05)
+                raw_z_min, raw_z_max = _select_br_subtracted_z_bounds(
+                    primary_nz_fracs,
+                    combined_nz_fracs=nz_fracs,
+                    dropoff_fraction=0.05,
+                )
             else:
                 adaptive_z_frac = _compute_adaptive_z_threshold(nz_fracs)
                 passing = nz_fracs > adaptive_z_frac

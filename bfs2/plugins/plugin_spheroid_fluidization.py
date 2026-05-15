@@ -51,6 +51,7 @@ class SpheroidFluidizationPlugin(BFS2Plugin):
     """
 
     name = "Spheroid Fluidization Metrics"
+    output_slug = "spheroid_fluidization"
     description = (
         "Compute MSD, cage-relative MSD, velocity autocorrelation, spatial "
         "velocity correlation, polarization, T1 exchange rates, overlap Q, "
@@ -213,8 +214,8 @@ class SpheroidFluidizationPlugin(BFS2Plugin):
         k_neighbors = int(params.get("k_neighbors", 8))
         a_fraction = float(params.get("a_fraction", 0.3))
 
-        output_dir = project_root / "plugin_output" / "spheroid_fluidization"
-        output_dir.mkdir(parents=True, exist_ok=True)
+        layout = self.output_layout(project_root)
+        layout.ensure("tables", "metadata")
 
         try:
             results = _run_fluidization_analysis(
@@ -227,7 +228,8 @@ class SpheroidFluidizationPlugin(BFS2Plugin):
                 t_end=t_end if t_end > 0 else None,
                 k_neighbors=k_neighbors,
                 a_fraction=a_fraction,
-                output_dir=output_dir,
+                tables_dir=layout.tables,
+                metadata_dir=layout.metadata,
             )
         except Exception as exc:
             logger.exception("Fluidization analysis failed")
@@ -244,16 +246,20 @@ class SpheroidFluidizationPlugin(BFS2Plugin):
         output_mode = params.get("output_mode", "CSV + Graphs")
         if output_mode != "CSV Only":
             dpi = int(params.get("figure_dpi", "150"))
-            fig_paths = _generate_all_figures(results, dpi, output_dir)
+            layout.ensure("plots")
+            fig_paths = _generate_all_figures(results, dpi, layout.plots)
             output_paths.update(fig_paths)
 
         # Generate HTML report
-        report_paths = _generate_reports(output_dir)
+        layout.ensure("plots")
+        layout.ensure("tables")
+        layout.ensure("metadata")
+        report_paths = _generate_reports(layout.plots, tables_dir=layout.tables, metadata_dir=layout.metadata)
         output_paths.update(report_paths)
 
         summary = results.get("summary", {})
         summary["figures_generated"] = len(output_paths) - 2  # subtract csv + json
-        summary["output_dir"] = str(output_dir)
+        summary["output_dir"] = str(layout.root)
 
         return PluginResult(
             success=True,
@@ -633,7 +639,8 @@ def _run_fluidization_analysis(
     t_end: int | None,
     k_neighbors: int,
     a_fraction: float,
-    output_dir: Path,
+    tables_dir: Path,
+    metadata_dir: Path,
 ) -> dict[str, Any]:
     df = _load_tracks_json(tracks_path)
     if t_start is not None:
@@ -652,7 +659,7 @@ def _run_fluidization_analysis(
 
     # Velocities
     df_vel = _compute_velocities(df_corr, dt=1.0)
-    tracks_csv = output_dir / "tracks_corrected_with_velocities.csv"
+    tracks_csv = tables_dir / "tracks_corrected_with_velocities.csv"
     df_vel.to_csv(tracks_csv, index=False)
 
     # Neighbor graph per timepoint
@@ -749,7 +756,7 @@ def _run_fluidization_analysis(
                         dfshape["timepoint"] = int(t)
                         shape_metrics = pd.concat([shape_metrics, dfshape], ignore_index=True)
             if len(shape_metrics) > 0:
-                shape_metrics.to_csv(output_dir / "cell_shape_metrics.csv", index=False)
+                shape_metrics.to_csv(tables_dir / "cell_shape_metrics.csv", index=False)
 
     # Summary JSON
     def _safe_float(v: Any) -> Any:
@@ -767,25 +774,25 @@ def _run_fluidization_analysis(
         "timepoints_analyzed": len(times_sorted),
         "total_tracks": df_vel["track_id"].nunique(),
     }
-    summary_json_path = output_dir / "metrics_summary.json"
+    summary_json_path = metadata_dir / "metrics_summary.json"
     with open(summary_json_path, "w") as f:
         json.dump(summary, f, indent=2)
 
     # Timeseries CSVs
     timeseries_csvs: dict[str, Path] = {}
 
-    pol_csv = output_dir / "polarization_timeseries.csv"
+    pol_csv = tables_dir / "polarization_timeseries.csv"
     pd.DataFrame({"timepoint": times_sorted[: len(pol_list)], "polarization": pol_list}).to_csv(pol_csv, index=False)
     timeseries_csvs["polarization_csv"] = pol_csv
 
     if len(t1_list) > 0:
-        t1_csv = output_dir / "t1_rate_timeseries.csv"
+        t1_csv = tables_dir / "t1_rate_timeseries.csv"
         pd.DataFrame(t1_list, columns=["timepoint", "t1_rate"]).to_csv(t1_csv, index=False)
         timeseries_csvs["t1_rate_csv"] = t1_csv
 
     if len(shape_metrics) > 0 and "shape_index" in shape_metrics.columns:
         si_summary = shape_metrics.groupby("timepoint")["shape_index"].agg(["mean", "median"]).reset_index()
-        si_csv = output_dir / "shape_index_summary.csv"
+        si_csv = tables_dir / "shape_index_summary.csv"
         si_summary.to_csv(si_csv, index=False)
         timeseries_csvs["shape_index_csv"] = si_csv
 
@@ -984,10 +991,17 @@ def _generate_all_figures(results: dict[str, Any], dpi: int, output_dir: Path) -
 # ---------------------------------------------------------------------------
 
 
-def _generate_reports(output_dir: Path) -> dict[str, Path]:
+def _generate_reports(
+    plots_dir: Path,
+    tables_dir: Path | None = None,
+    metadata_dir: Path | None = None,
+) -> dict[str, Path]:
     import base64
 
-    summary_path = output_dir / "metrics_summary.json"
+    tables_dir = tables_dir if tables_dir is not None else plots_dir
+    metadata_dir = metadata_dir if metadata_dir is not None else plots_dir
+
+    summary_path = metadata_dir / "metrics_summary.json"
     plot_names = [
         "msd.png",
         "crmsd.png",
@@ -1000,7 +1014,7 @@ def _generate_reports(output_dir: Path) -> dict[str, Path]:
         "chi4_curve.png",
         "shape_index_over_time.png",
     ]
-    plots = [p for p in plot_names if (output_dir / p).exists()]
+    plots = [p for p in plot_names if (plots_dir / p).exists()]
 
     summary: dict[str, Any] = {}
     if summary_path.exists():
@@ -1042,16 +1056,19 @@ def _generate_reports(output_dir: Path) -> dict[str, Path]:
         "cell_shape_metrics.csv",
         "shape_index_summary.csv",
     ]
-    csvs = [c for c in csvs if (output_dir / c).exists()]
+    csvs = [c for c in csvs if (tables_dir / c).exists()]
     if csvs:
         parts.append("<h2>Data Tables</h2><ul>")
+        # report.html lives in plots/; tables/ is a sibling directory
+        tables_rel = "../tables" if tables_dir != plots_dir else "."
         for c in csvs:
-            parts.append(f"<li><a href='{c}' download>{c}</a></li>")
+            href = f"{tables_rel}/{c}"
+            parts.append(f"<li><a href='{href}' download>{c}</a></li>")
         parts.append("</ul>")
 
     parts.append("<h2>Figures</h2>")
     for p in plots:
-        img_path = output_dir / p
+        img_path = plots_dir / p
         try:
             b64 = base64.b64encode(img_path.read_bytes()).decode("ascii")
             parts.append(f"<div><h3>{p}</h3><img src='data:image/png;base64,{b64}' alt='{p}'/></div>")
@@ -1059,7 +1076,7 @@ def _generate_reports(output_dir: Path) -> dict[str, Path]:
             parts.append(f"<p>Could not embed {p}: {e}</p>")
     parts.append("</body></html>")
 
-    html_path = output_dir / "report.html"
+    html_path = plots_dir / "report.html"
     html_path.write_text("\n".join(parts), encoding="utf-8")
 
     result: dict[str, Path] = {"report_html": html_path}
@@ -1071,7 +1088,7 @@ def _generate_reports(output_dir: Path) -> dict[str, Path]:
             import matplotlib.pyplot as plt
             from matplotlib.backends.backend_pdf import PdfPages
 
-            pdf_path = output_dir / "report.pdf"
+            pdf_path = plots_dir / "report.pdf"
             with PdfPages(pdf_path) as pdf:
                 fig, ax = plt.subplots()
                 ax.axis("off")
@@ -1090,7 +1107,7 @@ def _generate_reports(output_dir: Path) -> dict[str, Path]:
                 plt.close(fig)
                 for p in plots:
                     try:
-                        img = mpimg.imread(str(output_dir / p))
+                        img = mpimg.imread(str(plots_dir / p))
                         fig, ax = plt.subplots()
                         ax.imshow(img)
                         ax.axis("off")

@@ -35,6 +35,7 @@ from bfs2.plugins.plugin_spheroid_thickness import (
     _find_lumen,
     _find_lumen_gpu,
     _is_binary_mask,
+    _labels_path_is_label_free,
     _load_predictions,
     _process_file,
     _release_gpu_memory,
@@ -468,7 +469,6 @@ class TestSurfaceNormalThickness:
             spacing=(1.0, 1.0, 1.0),
             n_theta=91,
             n_phi=180,
-            save_png_dir=None,
             cell_volumes=None,
         )
         assert result["thickness_method"] == "surface_normal"
@@ -489,9 +489,15 @@ class TestSurfaceNormalThickness:
         assert 5.0 <= float(result["thickness_mean_um"]) <= 7.0
 
     def test_thickness_png_filenames_present_when_all_enabled(self, tmp_path):
+        from bfs2.plugins import PluginOutputLayout
+
         mask = _make_spherical_shell(grid=40, r_inner=10.0, r_outer=14.0)
         labels = np.zeros_like(mask, dtype=np.int32)
         labels[mask] = 1
+
+        layout = PluginOutputLayout(tmp_path / "out")
+        scene = "exp_S0"
+        base = "sample"
 
         _compute_metrics_for_label(
             label_id=1,
@@ -499,7 +505,9 @@ class TestSurfaceNormalThickness:
             spacing=(1.0, 1.0, 1.0),
             n_theta=61,
             n_phi=120,
-            save_png_dir=str(tmp_path),
+            layout=layout,
+            scene=scene,
+            base=base,
             cell_volumes=None,
             plot_opts=PlotOptions(
                 surface_normal_heatmap=True,
@@ -509,14 +517,267 @@ class TestSurfaceNormalThickness:
             ),
         )
 
-        files = {p.name for p in tmp_path.iterdir()}
-        assert "label_0001_thickness_map.png" in files  # surface-normal
-        assert "label_0001_theta_profile.png" in files
-        assert "label_0001_radial_thickness_map.png" in files  # secondary
-        assert "label_0001_thickness.npy" in files
-        assert "label_0001_radial_thickness.npy" in files
-        assert "label_0001_R_inner.npy" in files
-        assert "label_0001_R_outer.npy" in files
+        # Each kind lands in its own per-scene subfolder. Filenames embed
+        # the base stem + colony label so all timepoints sit side by side.
+        for kind in ("thickness_map", "theta_profile", "radial_thickness_map"):
+            expected = layout.plots / kind / scene / f"{base}_label_0001_{kind}.png"
+            assert expected.is_file(), f"missing {expected}"
+        for kind in ("thickness", "R_inner", "R_outer", "radial_thickness"):
+            expected = layout.arrays / kind / scene / f"{base}_label_0001_{kind}.npy"
+            assert expected.is_file(), f"missing {expected}"
+
+
+@pytest.mark.unit
+class TestCapOpenZPropagatesToSphericalThicknessMap:
+    """Regression: when ``cap_open_z_for_lumen=True`` is needed to close a
+    half-spheroid's open Z face, the capped lumen must also flow into
+    ``_spherical_thickness_map`` — otherwise it re-detects zero lumen from
+    the uncapped mask, produces all-NaN surface-normal thickness, and
+    ``_has_valid_core_metrics`` drops the row leading to ``RuntimeError:
+    No labels processed`` (which also blocks the ``_classification.tif``
+    and ``_cell_interface_mask.tif`` outputs from being written).
+
+    Both Z-clipping orientations must work without the plugin hardcoding
+    where the equator lies: a concave cup with the dome above the stack
+    missing leaves the equator at ``mask[-1]`` (typical 20x, Z-stack stops
+    before reaching the top of the spheroid), while a stack started below
+    the equator leaves it at ``mask[0]``. Full spheroids (Nikon WI-style,
+    equator mid-stack) have no open Z face and are untouched by the cap.
+    """
+
+    @staticmethod
+    def _make_half_spheroid(grid: int, r_inner: float, r_outer: float, equator_at: str) -> np.ndarray:
+        """Half of a spherical shell with the equator pinned to one Z face.
+
+        ``equator_at="low_z"`` → basal dome cropped, equator at ``mask[0]``.
+        ``equator_at="high_z"`` → apical dome cropped, equator at ``mask[-1]``
+            (matches the user's "concave cup, top half missing" 20x dataset
+            where the Z stack stops before reaching the top of the spheroid).
+        """
+        shell = _make_spherical_shell(grid=grid, r_inner=r_inner, r_outer=r_outer)
+        if equator_at == "low_z":
+            return shell[grid // 2 :, :, :].copy()
+        if equator_at == "high_z":
+            return shell[: grid // 2 + 1, :, :].copy()
+        raise ValueError(f"equator_at must be 'low_z' or 'high_z', got {equator_at!r}")
+
+    @pytest.mark.parametrize("equator_at", ["low_z", "high_z"])
+    def test_spherical_thickness_map_uses_provided_lumen_for_half_spheroid(self, equator_at):
+        """Passing the cap-derived lumen in avoids the uncapped re-detect bug,
+        regardless of which Z face the equator lies on."""
+        mask = self._make_half_spheroid(grid=40, r_inner=10.0, r_outer=14.0, equator_at=equator_at)
+
+        from bfs2.plugins.plugin_spheroid_thickness import (
+            _cap_open_z_faces,
+            _find_lumen,
+        )
+
+        lumen_from_cap = _find_lumen(_cap_open_z_faces(mask))
+        assert lumen_from_cap.any(), f"test fixture: capped mask ({equator_at=}) must have a detectable lumen"
+
+        sph_uncapped = _spherical_thickness_map(mask, spacing=(1.0, 1.0, 1.0), n_theta=61, n_phi=120)
+        sph_capped = _spherical_thickness_map(
+            mask, spacing=(1.0, 1.0, 1.0), n_theta=61, n_phi=120, lumen=lumen_from_cap
+        )
+
+        assert not np.isfinite(sph_uncapped["thickness"]).any(), (
+            f"half-spheroid ({equator_at=}) with no cap should reproduce the bug (all-NaN surface-normal thickness)"
+        )
+        assert np.isfinite(sph_capped["thickness"]).any(), (
+            f"passing the cap-derived lumen ({equator_at=}) must produce finite surface-normal thickness"
+        )
+
+    @pytest.mark.parametrize("equator_at", ["low_z", "high_z"])
+    def test_compute_metrics_for_label_passes_capped_lumen_into_thickness_map(self, equator_at):
+        """End-to-end: with ``cap_open_z_for_lumen=True`` a half-spheroid must
+        produce valid core metrics regardless of whether the open face is
+        at ``mask[0]`` or ``mask[-1]`` (pre-fix both orientations produced
+        NaN thickness and got dropped)."""
+        mask = self._make_half_spheroid(grid=40, r_inner=10.0, r_outer=14.0, equator_at=equator_at)
+        labels = np.zeros_like(mask, dtype=np.int32)
+        labels[mask] = 1
+
+        result = _compute_metrics_for_label(
+            label_id=1,
+            labels=labels,
+            spacing=(1.0, 1.0, 1.0),
+            n_theta=61,
+            n_phi=120,
+            cell_volumes=None,
+            cap_open_z_for_lumen=True,
+        )
+
+        assert result, f"half-spheroid ({equator_at=}) with cap should produce a metrics row"
+        thickness_mean = result.get("thickness_mean_um")
+        assert thickness_mean is not None and np.isfinite(float(thickness_mean)), (
+            f"thickness_mean_um must be finite ({equator_at=}); got {thickness_mean}"
+        )
+        # Shell width is 4 voxels (r_outer - r_inner); allow ±1.5 voxel slack.
+        assert 2.5 <= float(thickness_mean) <= 5.5, (
+            f"expected shell-width thickness ~4 um ({equator_at=}), got {thickness_mean}"
+        )
+
+    def test_full_spheroid_nikon_wi_style_unchanged_by_fix(self):
+        """Nikon WI-style dataset: equator mid-stack, both Z faces clear of
+        shell voxels. ``_cap_open_z_faces`` is a no-op here and the fix must
+        leave the existing closed-spheroid path alone."""
+        from bfs2.plugins.plugin_spheroid_thickness import _cap_open_z_faces
+
+        mask = _make_spherical_shell(grid=40, r_inner=10.0, r_outer=14.0)
+        assert not mask[0].any() and not mask[-1].any(), "sanity: a properly bbox'd closed spheroid has empty Z faces"
+        assert np.array_equal(_cap_open_z_faces(mask), mask), "closed spheroid must be untouched by _cap_open_z_faces"
+
+        labels = np.zeros_like(mask, dtype=np.int32)
+        labels[mask] = 1
+        result = _compute_metrics_for_label(
+            label_id=1,
+            labels=labels,
+            spacing=(1.0, 1.0, 1.0),
+            n_theta=61,
+            n_phi=120,
+            cell_volumes=None,
+            cap_open_z_for_lumen=False,
+        )
+        assert result
+        assert np.isfinite(float(result["thickness_mean_um"]))
+        assert 2.5 <= float(result["thickness_mean_um"]) <= 5.5
+
+
+@pytest.mark.unit
+class TestOutputLayoutKindSceneRouting:
+    """Every per-file write must route through
+    ``layout.kind_scene_dir(<artifact>, <kind>, <scene>)`` so all timepoints
+    of one scene land side by side in per-kind folders (mirrors the
+    ``preprocessed/<kind>/<scene>/`` convention for OME-Zarr packaging).
+    """
+
+    # -------- _scene_from_labels_path ------------------------------------
+
+    def test_scene_from_labels_path_uses_parent_directory_name(self, tmp_path):
+        from bfs2.plugins.plugin_spheroid_thickness import _scene_from_labels_path
+
+        # Real-world LF layout: .../LabelFree_Crop_3d_flows/<scene_S0>/<file>.tif
+        scene_dir = tmp_path / "LabelFree_Crop_3d_flows" / "exp_20260403_S0"
+        scene_dir.mkdir(parents=True)
+        labels_path = scene_dir / "exp_20260403_S0_C4_T0001_cp_masks.tif"
+        assert _scene_from_labels_path(labels_path) == "exp_20260403_S0"
+
+    def test_scene_from_labels_path_falls_back_to_filename_s_token(self, tmp_path):
+        from bfs2.plugins.plugin_spheroid_thickness import _scene_from_labels_path
+
+        # Flat labels dir (no scene subfolder) — derive from filename's _S<n>.
+        labels_path = tmp_path / "segmented" / "run_C2_S12_T001_cp_masks.tif"
+        labels_path.parent.mkdir(parents=True)
+        labels_path.touch()
+        assert _scene_from_labels_path(labels_path) == "scene_12"
+
+    def test_scene_from_labels_path_final_fallback(self, tmp_path):
+        from bfs2.plugins.plugin_spheroid_thickness import _scene_from_labels_path
+
+        labels_path = tmp_path / "single" / "mask.tif"
+        labels_path.parent.mkdir(parents=True)
+        labels_path.touch()
+        assert _scene_from_labels_path(labels_path) == "scene_unknown"
+
+    # -------- PluginOutputLayout.kind_scene_dir --------------------------
+
+    def test_kind_scene_dir_creates_and_returns_path(self, tmp_path):
+        from bfs2.plugins import PluginOutputLayout
+
+        layout = PluginOutputLayout(tmp_path / "out")
+        d = layout.kind_scene_dir("labels", "cc_labels", "exp_S0")
+        assert d == tmp_path / "out" / "labels" / "cc_labels" / "exp_S0"
+        assert d.is_dir()
+
+    def test_kind_scene_dir_rejects_invalid_artifact(self, tmp_path):
+        from bfs2.plugins import PluginOutputLayout
+
+        layout = PluginOutputLayout(tmp_path / "out")
+        with pytest.raises(ValueError, match="Unknown artifact kind"):
+            layout.kind_scene_dir("bogus", "any_kind", "exp_S0")  # type: ignore[arg-type]
+
+    # -------- End-to-end _process_file routing ---------------------------
+
+    def test_process_file_routes_every_output_to_kind_scene_subdirs(self, tmp_path):
+        """One _process_file call on a multi-label TIF must write each
+        artifact into ``<artifact>/<kind>/<scene>/`` with the expected
+        filename, plus a metadata/<scene>/<base>_meta.json."""
+        import csv as _csv
+
+        import tifffile as tiff
+
+        from bfs2.plugins import PluginOutputLayout
+
+        # Build a hollow-spheroid multi-label TIF inside a scene subfolder
+        # so the scene derivation lands on the folder name (not fallback).
+        grid = 14
+        shell_mask = np.zeros((grid, grid, grid), dtype=bool)
+        shell_mask[2:12, 2:12, 2:12] = True
+        shell_mask[5:9, 5:9, 5:9] = False
+        cells = np.zeros(shell_mask.shape, dtype=np.int32)
+        cells[shell_mask] = 1
+        cells[6, 2, 6] = 2  # basal-adjacent
+        cells[6, 4, 6] = 3  # apical-adjacent
+
+        scene_dir = tmp_path / "segmented" / "sample_S0"
+        scene_dir.mkdir(parents=True)
+        src = scene_dir / "sample_S0_C2_T0001_cp_masks.tif"
+        tiff.imwrite(str(src), cells.astype(np.int32))
+
+        layout = PluginOutputLayout(tmp_path / "out")
+
+        _process_file(
+            labels_path=str(src),
+            layout=layout,
+            spacing="1.0,1.0,1.0",
+            theta=31,
+            phi=60,
+            labels_min=1,
+            labels_max=None,
+            plot_opts=PlotOptions(
+                surface_normal_heatmap=True,
+                theta_profile=False,
+                radial_heatmap=False,
+                npy_arrays=True,
+            ),
+            save_classification_tif=True,
+            prefer_ome_spacing=False,
+            cells_csv=None,
+            time_regex=None,
+            classify_cells_by_interface=True,
+            min_cell_contact_voxels=1,
+            max_gap_area_um2=0.0,
+        )
+
+        scene = "sample_S0"
+        base = "sample_S0_C2_T0001_cp_masks"
+
+        # ---- labels/<kind>/<scene>/<base>_<kind>.tif ---------------------
+        assert (layout.labels / "cc_labels" / scene / f"{base}_cc_labels.tif").is_file()
+        assert (layout.labels / "classification" / scene / f"{base}_classification.tif").is_file()
+        assert (layout.labels / "cell_interface_mask" / scene / f"{base}_cell_interface_mask.tif").is_file()
+
+        # ---- tables/<kind>/<scene>/<base>_<kind>.csv ---------------------
+        assert (layout.tables / "spheroid_metrics" / scene / f"{base}_spheroid_metrics.csv").is_file()
+        cell_csv = layout.tables / "cell_interface_classification" / scene / f"{base}_cell_interface_classification.csv"
+        assert cell_csv.is_file()
+        with open(cell_csv, newline="") as f:
+            assert len(list(_csv.DictReader(f))) >= 1
+
+        # ---- metadata/<scene>/<base>_meta.json ---------------------------
+        assert (layout.metadata / scene / f"{base}_meta.json").is_file()
+
+        # ---- plots/<kind>/<scene>/<base>_label_<id>_<kind>.png -----------
+        assert (layout.plots / "thickness_map" / scene / f"{base}_label_0001_thickness_map.png").is_file()
+
+        # ---- arrays/<kind>/<scene>/<base>_label_<id>_<kind>.npy ----------
+        for kind in ("thickness", "R_inner", "R_outer", "radial_thickness"):
+            assert (layout.arrays / kind / scene / f"{base}_label_0001_{kind}.npy").is_file(), f"missing {kind} npy"
+
+        # Nothing should have leaked into the flat kind root (guards against
+        # regressions that forget the per-kind-per-scene nesting).
+        for leaked in layout.labels.iterdir():
+            assert leaked.is_dir(), f"unexpected file directly under labels/: {leaked.name}"
 
 
 @pytest.mark.unit
@@ -589,20 +850,31 @@ class TestPlotOptionsToggles:
     """Each plot toggle controls exactly one file independently."""
 
     def _run(self, tmp_path, opts: PlotOptions) -> set[str]:
+        """Invoke metrics with toggle options and return the full set of
+        emitted filenames (walking the new ``<artifact>/<kind>/<scene>/``
+        subdirs) so each toggle can be asserted independently."""
+        from bfs2.plugins import PluginOutputLayout
+
         mask = _make_spherical_shell(grid=40, r_inner=10.0, r_outer=14.0)
         labels = np.zeros_like(mask, dtype=np.int32)
         labels[mask] = 1
+
+        layout = PluginOutputLayout(tmp_path / "out")
         _compute_metrics_for_label(
             label_id=1,
             labels=labels,
             spacing=(1.0, 1.0, 1.0),
             n_theta=61,
             n_phi=120,
-            save_png_dir=str(tmp_path),
+            layout=layout,
+            scene="exp_S0",
+            base="sample",
             cell_volumes=None,
             plot_opts=opts,
         )
-        return {p.name for p in tmp_path.iterdir()}
+        if not layout.root.exists():
+            return set()
+        return {p.name for p in layout.root.rglob("*") if p.is_file()}
 
     def test_all_off_writes_nothing(self, tmp_path):
         files = self._run(
@@ -626,9 +898,9 @@ class TestPlotOptionsToggles:
                 npy_arrays=False,
             ),
         )
-        assert "label_0001_thickness_map.png" in files
-        assert "label_0001_theta_profile.png" not in files
-        assert "label_0001_radial_thickness_map.png" not in files
+        assert "sample_label_0001_thickness_map.png" in files
+        assert "sample_label_0001_theta_profile.png" not in files
+        assert "sample_label_0001_radial_thickness_map.png" not in files
         assert not any(f.endswith(".npy") for f in files)
 
     def test_only_theta_profile(self, tmp_path):
@@ -641,7 +913,7 @@ class TestPlotOptionsToggles:
                 npy_arrays=False,
             ),
         )
-        assert files == {"label_0001_theta_profile.png"}
+        assert files == {"sample_label_0001_theta_profile.png"}
 
     def test_only_radial_heatmap(self, tmp_path):
         files = self._run(
@@ -653,7 +925,7 @@ class TestPlotOptionsToggles:
                 npy_arrays=False,
             ),
         )
-        assert files == {"label_0001_radial_thickness_map.png"}
+        assert files == {"sample_label_0001_radial_thickness_map.png"}
 
     def test_only_npy_arrays(self, tmp_path):
         files = self._run(
@@ -666,10 +938,10 @@ class TestPlotOptionsToggles:
             ),
         )
         assert files == {
-            "label_0001_thickness.npy",
-            "label_0001_R_inner.npy",
-            "label_0001_R_outer.npy",
-            "label_0001_radial_thickness.npy",
+            "sample_label_0001_thickness.npy",
+            "sample_label_0001_R_inner.npy",
+            "sample_label_0001_R_outer.npy",
+            "sample_label_0001_radial_thickness.npy",
         }
 
     def test_plugin_widget_defaults(self):
@@ -1058,12 +1330,13 @@ class TestProcessFileMultilabelEndToEnd:
         src = tmp_path / "sample_multilabel.tif"
         tiff.imwrite(str(src), cells.astype(np.int32))
 
-        outdir = tmp_path / "out"
-        outdir.mkdir()
+        from bfs2.plugins import PluginOutputLayout
 
-        csv_path, rows = _process_file(
+        layout = PluginOutputLayout(tmp_path / "out")
+
+        csv_path, rows, _compartment_rows = _process_file(
             labels_path=str(src),
-            outdir=str(outdir),
+            layout=layout,
             spacing="1.0,1.0,1.0",
             theta=31,
             phi=60,
@@ -1102,8 +1375,15 @@ class TestProcessFileMultilabelEndToEnd:
         # individual test cells, so n_cells should be exactly 4.
         assert colony_row["n_cells"] == 4
 
-        # Per-cell CSV is written alongside the main CSV.
-        cell_csv = outdir / "sample_multilabel_cell_interface_classification.csv"
+        # Per-cell CSV is written under tables/cell_interface_classification/<scene>/.
+        # Source TIF lives directly under tmp_path (no _S<n> wrapper) so the
+        # scene helper falls back to "scene_unknown".
+        cell_csv = (
+            layout.tables
+            / "cell_interface_classification"
+            / "scene_unknown"
+            / "sample_multilabel_cell_interface_classification.csv"
+        )
         assert cell_csv.is_file()
         with open(cell_csv, newline="") as f:
             cell_rows = list(_csv.DictReader(f))
@@ -1932,30 +2212,31 @@ class TestPluginOutputDiscovery:
     def test_scan_mask_directories_includes_plugin_output(self, tmp_path):
         from bfs2.ui.streamlit_app.pages.visualize import scan_mask_directories
 
-        plugin_dir = tmp_path / "plugin_output" / "spheroid_thickness"
-        plugin_dir.mkdir(parents=True)
-        (plugin_dir / "sample_classification.tif").write_bytes(b"stub")
+        labels_dir = tmp_path / "plugin_output" / "spheroid_thickness" / "labels"
+        labels_dir.mkdir(parents=True)
+        (labels_dir / "sample_classification.tif").write_bytes(b"stub")
         found = scan_mask_directories(tmp_path)
-        assert any(rel == "plugin_output/spheroid_thickness" for _, rel in found)
+        assert any(rel == "plugin_output/spheroid_thickness/labels" for _, rel in found)
 
     @pytest.mark.unit
     def test_discover_tiff_folders_expands_plugin_output(self, tmp_path):
         from bfs2.ui.streamlit_app.pages.postprocessing import _discover_tiff_folders
 
-        plugin_dir = tmp_path / "plugin_output" / "spheroid_thickness"
-        plugin_dir.mkdir(parents=True)
-        (plugin_dir / "a_classification.tif").write_bytes(b"stub")
-        other_plugin = tmp_path / "plugin_output" / "intensity_stats"
-        other_plugin.mkdir(parents=True)  # no TIFFs — must be skipped
+        labels_dir = tmp_path / "plugin_output" / "spheroid_thickness" / "labels"
+        labels_dir.mkdir(parents=True)
+        (labels_dir / "a_classification.tif").write_bytes(b"stub")
+        empty_plugin = tmp_path / "plugin_output" / "empty_plugin"
+        empty_plugin.mkdir(parents=True)  # no TIFFs — must be skipped
 
         folders = _discover_tiff_folders(tmp_path)
         names = {f["name"] for f in folders}
-        # Plugin output is expanded per-plugin — not listed as a single
-        # top-level folder — and plugins with no TIFFs are skipped.
-        assert "plugin_output/spheroid_thickness" in names
-        assert "plugin_output/intensity_stats" not in names
+        # Plugin output is expanded per-plugin/kind — only raster subfolders
+        # (labels/ and images/) are surfaced for conversion; empty plugin
+        # directories are skipped entirely.
+        assert "plugin_output/spheroid_thickness/labels" in names
+        assert "plugin_output/empty_plugin" not in names
         assert "plugin_output" not in names
-        spheroid = next(f for f in folders if f["name"] == "plugin_output/spheroid_thickness")
+        spheroid = next(f for f in folders if f["name"] == "plugin_output/spheroid_thickness/labels")
         assert spheroid["folder_type"] == "mask"
 
 
@@ -2206,3 +2487,207 @@ class TestFindLumenCpuFallback:
         lumen_default = _find_lumen(shell, cpu_fallback=False)
         lumen_fallback = _find_lumen(shell, cpu_fallback=True)
         assert np.array_equal(lumen_default, lumen_fallback)
+
+
+@pytest.mark.unit
+class TestLabelsPathIsLabelFree:
+    def test_direct_label_free_folder_name(self, tmp_path):
+        assert _labels_path_is_label_free(tmp_path / "LabelFree_Crop_3d_flows") is True
+
+    def test_parent_label_free_folder_name(self, tmp_path):
+        # Auto-discovery commonly returns the scene subdirectory; the LF marker
+        # lives on the parent, not the leaf.
+        path = tmp_path / "segmented" / "LabelFree_Crop_3d_flows" / "sample_S0"
+        assert _labels_path_is_label_free(path) is True
+
+    def test_snake_and_kebab_variants(self, tmp_path):
+        assert _labels_path_is_label_free(tmp_path / "label_free_cells") is True
+        assert _labels_path_is_label_free(tmp_path / "Label-Free_Masks") is True
+
+    def test_case_insensitive(self, tmp_path):
+        assert _labels_path_is_label_free(tmp_path / "LABELFREE_Cells") is True
+
+    def test_fluorescent_folder_returns_false(self, tmp_path):
+        assert _labels_path_is_label_free(tmp_path / "FixedOffsetCorrected_Crop_3d_flows") is False
+        assert _labels_path_is_label_free(tmp_path / "segmented" / "scene_01") is False
+
+    def test_word_label_alone_is_not_label_free(self, tmp_path):
+        # "label" in isolation is a generic mask folder, not label-free.
+        # Matches the semantics of the existing helpers in cli.py / postprocessing.py.
+        assert _labels_path_is_label_free(tmp_path / "labels") is False
+
+
+@pytest.mark.unit
+class TestPluginRunChannelFilterRouting:
+    """Regression tests for channel-filter routing across FL and LF inputs.
+
+    FL case: cell masks carry ``_C{cyto_channel_index}_`` in the filename; the
+    filter picks them out of a co-located nuclei-mask set.
+    LF case: the ``LabelFree_Crop_3d_flows`` folder holds side-by-side nuclei
+    masks ``_C{lf_nuclei_channel_index}_`` and cell masks
+    ``_C{lf_cell_channel_index}_``. The filter must point at the cell masks —
+    using the FL cyto filter would match neither and suppressing the filter
+    entirely would pull both in.
+    """
+
+    def _make_project(
+        self,
+        tmp_path: Path,
+        seg_subdir: str,
+        mask_names: list[str],
+        csv_rows: list[tuple[str, str]],
+    ) -> tuple[Path, Path]:
+        project_root = tmp_path / "project"
+        scene_dir = project_root / "segmented" / seg_subdir / "scene_S0"
+        scene_dir.mkdir(parents=True)
+        import tifffile as tiff
+
+        for name in mask_names:
+            tiff.imwrite(scene_dir / name, np.zeros((2, 4, 4), dtype=np.uint16))
+        _write_params_csv(project_root, csv_rows)
+        return project_root, project_root / "segmented"
+
+    def _run_with_stubbed_batch(self, monkeypatch, project_root: Path, seg_input: Path) -> dict:
+        import bfs2.plugins.plugin_spheroid_thickness as mod
+
+        captured: dict = {}
+
+        def _fake_batch_process(**kwargs):
+            captured.update(kwargs)
+            return ("fake.csv", [], [])
+
+        monkeypatch.setattr(mod, "_batch_process", _fake_batch_process)
+
+        plugin = SpheroidThicknessPlugin()
+        result = plugin.run(
+            params={},
+            project_root=project_root,
+            input_images={"segmented": seg_input},
+        )
+        captured["_plugin_result"] = result
+        return captured
+
+    def test_label_free_labels_uses_lf_cell_channel_filter(self, tmp_path, monkeypatch, caplog):
+        """LF folder with C3 (nuclei) + C4 (cells) masks must filter to _C4_ only."""
+        project_root, seg_input = self._make_project(
+            tmp_path,
+            seg_subdir="LabelFree_Crop_3d_flows",
+            mask_names=["sample_C3_T001_cp_masks.tif", "sample_C4_T001_cp_masks.tif"],
+            csv_rows=[
+                ("cyto_channel_index", "2"),
+                ("lf_nuclei_channel_index", "3"),
+                ("lf_cell_channel_index", "4"),
+            ],
+        )
+
+        with caplog.at_level("INFO", logger="bfs2.plugins.plugin_spheroid_thickness"):
+            captured = self._run_with_stubbed_batch(monkeypatch, project_root, seg_input)
+
+        assert captured["channel_filter"] == "_C4_", (
+            "LF mask discovery must target the LF cell channel so _C3_ (nuclei) files aren't processed as cell masks."
+        )
+        assert captured["intensity_channels"] == "2"
+        assert captured["_plugin_result"].success is True
+        assert any(
+            "label-free" in rec.message.lower() and "lf cell channel filter" in rec.message.lower()
+            for rec in caplog.records
+        )
+
+    def test_label_free_defaults_to_lf_nuclei_index_plus_one(self, tmp_path, monkeypatch):
+        """Matches cli.py:2070 fallback when lf_cell_channel_index is absent."""
+        project_root, seg_input = self._make_project(
+            tmp_path,
+            seg_subdir="LabelFree_Crop_3d_flows",
+            mask_names=["sample_C4_T001_cp_masks.tif"],
+            csv_rows=[("cyto_channel_index", "2"), ("lf_nuclei_channel_index", "3")],
+        )
+
+        captured = self._run_with_stubbed_batch(monkeypatch, project_root, seg_input)
+
+        assert captured["channel_filter"] == "_C4_"
+        assert captured["_plugin_result"].success is True
+
+    def test_label_free_no_lf_indexes_warns_and_leaves_filter_empty(self, tmp_path, monkeypatch, caplog):
+        """If neither LF index is in the CSV, we can't safely pick a channel —
+        warn and fall back to no filter (all files) rather than crashing."""
+        project_root, seg_input = self._make_project(
+            tmp_path,
+            seg_subdir="LabelFree_Crop_3d_flows",
+            mask_names=["sample_T001_cp_masks.tif"],
+            csv_rows=[("cyto_channel_index", "2")],
+        )
+
+        with caplog.at_level("WARNING", logger="bfs2.plugins.plugin_spheroid_thickness"):
+            captured = self._run_with_stubbed_batch(monkeypatch, project_root, seg_input)
+
+        assert captured["channel_filter"] == ""
+        assert any("lf_cell_channel_index" in rec.message for rec in caplog.records)
+
+    def test_fluorescent_labels_keeps_cyto_channel_filter(self, tmp_path, monkeypatch):
+        project_root, seg_input = self._make_project(
+            tmp_path,
+            seg_subdir="FixedOffsetCorrected_Crop_3d_flows",
+            mask_names=["sample_C2_T001_cp_masks.tif"],
+            csv_rows=[("cyto_channel_index", "2")],
+        )
+
+        captured = self._run_with_stubbed_batch(monkeypatch, project_root, seg_input)
+
+        assert captured["channel_filter"] == "_C2_", (
+            "Fluorescent mask discovery must keep the cyto channel filter — "
+            "FL mask filenames include _C<n>_ and the filter is load-bearing there."
+        )
+        assert captured["intensity_channels"] == "2"
+        assert captured["_plugin_result"].success is True
+
+    def test_generic_segmented_root_detects_lf_from_seg_input_source(self, tmp_path, monkeypatch, caplog):
+        """Regression for the user-reported case: labels path is a generic
+        ``<project>/segmented`` root (no "LabelFree" in the name), but the
+        segmentation run used LF (``seg_cell_input_source == "Label-Free"``).
+        The plugin must pick up LF routing from the CSV signal — otherwise
+        the FL cyto filter removes every mask and _batch_process raises
+        "Channel filter '_C2_' removed all N files".
+        """
+        project_root, seg_input = self._make_project(
+            tmp_path,
+            seg_subdir="LabelFree_Crop_3d_flows",
+            mask_names=["sample_C3_T001_cp_masks.tif", "sample_C4_T001_cp_masks.tif"],
+            csv_rows=[
+                ("cyto_channel_index", "2"),
+                ("lf_nuclei_channel_index", "3"),
+                ("lf_cell_channel_index", "4"),
+                ("seg_cell_input_source", "Label-Free"),
+                ("seg_nuclei_input_source", "Label-Free"),
+            ],
+        )
+
+        with caplog.at_level("INFO", logger="bfs2.plugins.plugin_spheroid_thickness"):
+            captured = self._run_with_stubbed_batch(monkeypatch, project_root, seg_input)
+
+        assert captured["channel_filter"] == "_C4_"
+        assert any("segmentation used label-free" in rec.message.lower() for rec in caplog.records)
+
+    def test_zero_match_fallback_switches_to_lf_cell_filter(self, tmp_path, monkeypatch, caplog):
+        """When neither the CSV signal nor the path heuristic flags LF but
+        the chosen FL filter matches zero files while LF cell filter matches
+        some, auto-switch with a warning instead of hard-failing in
+        _batch_process."""
+        # No LabelFree-flavoured subdir, no seg_*_input_source=Label-Free in
+        # CSV — but the mask filenames are LF-style (_C4_).
+        project_root, seg_input = self._make_project(
+            tmp_path,
+            seg_subdir="segmented_misc",  # non-LF, non-FL name
+            mask_names=["sample_C4_T001_cp_masks.tif"],
+            csv_rows=[
+                ("cyto_channel_index", "2"),
+                ("lf_cell_channel_index", "4"),
+            ],
+        )
+
+        with caplog.at_level("WARNING", logger="bfs2.plugins.plugin_spheroid_thickness"):
+            captured = self._run_with_stubbed_batch(monkeypatch, project_root, seg_input)
+
+        assert captured["channel_filter"] == "_C4_"
+        assert any(
+            "matched 0" in rec.message and "switching to LF cell filter" in rec.message for rec in caplog.records
+        )

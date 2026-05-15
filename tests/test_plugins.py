@@ -276,7 +276,7 @@ class TestDiscoverPlugins:
         assert result == {}
 
     def test_discover_valid_plugin(self, tmp_path):
-        plugin_file = tmp_path / "my_plugin.py"
+        plugin_file = tmp_path / "plugin_my_test.py"
         plugin_file.write_text(
             "from bfs2.plugins.base import BFS2Plugin, PluginWidget, PluginResult\n"
             "from pathlib import Path\n"
@@ -310,7 +310,7 @@ class TestDiscoverPlugins:
         assert result == {}
 
     def test_skip_invalid_plugin(self, tmp_path):
-        plugin_file = tmp_path / "bad.py"
+        plugin_file = tmp_path / "plugin_bad.py"
         plugin_file.write_text(
             "from bfs2.plugins.base import BFS2Plugin, PluginWidget, PluginResult\n"
             "\n"
@@ -327,7 +327,7 @@ class TestDiscoverPlugins:
         assert result == {}
 
     def test_skip_syntax_error_file(self, tmp_path):
-        bad_file = tmp_path / "broken.py"
+        bad_file = tmp_path / "plugin_broken.py"
         bad_file.write_text("def broken(\n")
 
         result = discover_plugins(tmp_path)
