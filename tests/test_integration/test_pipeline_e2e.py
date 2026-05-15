@@ -4,19 +4,18 @@ Tests complete preprocessing workflows with multiple steps chained together.
 These tests validate that preprocessing modules work correctly in sequence.
 """
 
-from pathlib import Path
-from unittest.mock import MagicMock, Mock, patch
-
-import numpy as np
-import pandas as pd
 import pytest
+import numpy as np
+from pathlib import Path
+from unittest.mock import Mock, patch, MagicMock
 import tifffile
+import pandas as pd
 
 
 @pytest.mark.integration
 def test_pipeline_preprocessing_chain_basic(temp_output_dir):
     """Test basic preprocessing chain: crop -> output."""
-    from bfs2.preprocessing.crop import apply_crop_to_volume, calculate_test_crop_coords
+    from bfs2.preprocessing.crop import calculate_test_crop_coords, apply_crop_to_volume
 
     # Create synthetic volume
     volume = np.random.randint(0, 1000, (20, 200, 200), dtype=np.uint16)
@@ -72,7 +71,7 @@ def test_pipeline_black_ref_then_z_atten(temp_output_dir):
 def test_pipeline_full_preprocessing_workflow(temp_output_dir):
     """Test full preprocessing workflow with all steps."""
     from bfs2.preprocessing.black_reference import subtract_black_reference
-    from bfs2.preprocessing.crop import apply_crop_to_volume, calculate_test_crop_coords
+    from bfs2.preprocessing.crop import calculate_test_crop_coords, apply_crop_to_volume
 
     # Create input data
     input_dir = temp_output_dir / "input"
@@ -187,7 +186,7 @@ def test_pipeline_data_integrity_through_steps(temp_output_dir):
         # Check that pattern relationships are maintained
         even_even = br_subtracted[i, 0, 0]
         odd_even = br_subtracted[i, 1, 0]
-        br_subtracted[i, 0, 1]
+        even_odd = br_subtracted[i, 0, 1]
         odd_odd = br_subtracted[i, 1, 1]
 
         # High value pixels should still be higher than low value pixels
@@ -269,7 +268,7 @@ def test_pipeline_multichannel_processing(temp_output_dir):
 @pytest.mark.integration
 def test_pipeline_memory_efficiency_large_stack(temp_output_dir):
     """Test that pipeline can handle larger stacks without memory issues."""
-    from bfs2.preprocessing.crop import apply_crop_to_volume, calculate_test_crop_coords
+    from bfs2.preprocessing.crop import calculate_test_crop_coords, apply_crop_to_volume
 
     # Create larger stack (still reasonable for tests)
     volume = np.random.randint(0, 1000, (30, 256, 256), dtype=np.uint16)
@@ -349,7 +348,7 @@ def test_pipeline_csv_batch_processing_mock(temp_output_dir):
     from bfs2.preprocessing.black_reference import black_ref_batch_from_csv
 
     # Create CSV with file paths
-    temp_output_dir / "dataset.csv"
+    csv_file = temp_output_dir / "dataset.csv"
     file_paths = [
         str(temp_output_dir / "raw1.nd2"),
         str(temp_output_dir / "raw2.nd2"),

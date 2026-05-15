@@ -47,7 +47,6 @@ dependencies = [
     "pandas>=2.0.0,<3.0.0",
     "scipy>=1.10.0,<2.0.0",
     "scikit-image>=0.20.0,<0.25.0",
-    "scikit-learn>=1.3.0",
 
     # Image I/O
     "bioio>=3.0.0,<4.0.0",
@@ -193,7 +192,7 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "__init__.py" = ["F401"]  # Allow unused imports in __init__.py
-"tests/**/*.py" = ["B011", "E402", "F401", "F811"]  # Allow assertions, late imports (after pytest.importorskip), and redefinitions in tests
+"tests/**/*.py" = ["B011", "F401", "F811"]  # Allow assertions and redefinitions in tests
 "bfs2/tracking/nucleus_tracker.py" = ["E402"]  # Imports after GPU detection blocks
 
 [tool.ruff.lint.isort]
@@ -201,30 +200,9 @@ known-first-party = ["bfs2"]
 
 [tool.mypy]
 python_version = "3.12"
-warn_return_any = false
+warn_return_any = true
 warn_unused_configs = true
 disallow_untyped_defs = false
 ignore_missing_imports = true
 no_implicit_optional = true
 show_error_codes = true
-# Disable noisy error codes that don't indicate real bugs in scientific code
-disable_error_code = [
-    "no-any-return",      # Functions returning Any (common with numpy/pandas)
-    "attr-defined",       # Attribute access on dynamic types (numpy arrays)
-    "var-annotated",      # Missing type annotations on variables
-    "assignment",         # Type mismatches that work at runtime
-    "arg-type",           # Argument type mismatches (common with numpy)
-    "return-value",       # Return value type mismatches
-    "union-attr",         # Attribute access on union types
-    "index",              # Indexing operations on dynamic types
-    "misc",               # Miscellaneous errors (lambda inference, etc.)
-    "truthy-function",    # Function always true in boolean context
-    "annotation-unchecked",  # Unchecked annotations
-    "no-redef",           # Redefinitions (common with try/except imports)
-    "operator",           # Operator type mismatches
-    "list-item",          # List item type mismatches
-    "call-arg",           # Missing/extra call arguments
-    "call-overload",      # Overload call issues
-    "valid-type",         # Invalid type expressions
-    "import-untyped",     # Importing untyped modules
-]

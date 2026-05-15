@@ -1,4 +1,5 @@
 #!/usr/bin/env python
+# -*- coding: utf-8 -*-
 """
 GPU-centric, memory-aware multi-channel 3D measurements for Cellpose masks.
 
@@ -80,7 +81,6 @@ python measure_features.py --raw "D:/Nikon_TrackingDemo/raw" --raw-pattern "3500
 from __future__ import annotations
 
 import os
-
 # Prevent numpy from using multiple threads (we use multiprocessing instead)
 os.environ.setdefault("OMP_NUM_THREADS", "1")
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")

@@ -16,13 +16,14 @@ Usage:
 For full CLI arguments, see docstring in original script or run with --help.
 """
 
-import logging
-import os
 import sys
+import os
+import logging
 
 # Add parent directory to path for bfs2 imports
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
+from bfs2.tracking import NucleusTracker, extract_nuclei_from_mask, run_post_filter
 
 logger = logging.getLogger(__name__)
 
@@ -83,7 +84,7 @@ def main(
         Output directory for tracked masks and data.
     ... (all other parameters as in original script)
     """
-    print("BFS 2.0 Nucleus Tracking (Refactored)")
+    print(f"BFS 2.0 Nucleus Tracking (Refactored)")
     print(f"Input: {input_path}")
     print(f"Output: {output_path}")
     print("\nNOTE: This is a template CLI wrapper.")

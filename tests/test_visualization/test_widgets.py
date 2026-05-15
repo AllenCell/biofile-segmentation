@@ -76,7 +76,7 @@ class TestWidgetCreation:
 
         assert widget is not None
         assert hasattr(widget, 'position')
-        assert callable(widget)
+        assert hasattr(widget, '__call__')
 
     def test_create_track_filter_widget(self):
         """Test track filter widget creation."""
@@ -88,7 +88,7 @@ class TestWidgetCreation:
         assert widget is not None
         assert hasattr(widget, 'show_selected')
         assert hasattr(widget, 'track_id')
-        assert callable(widget)
+        assert hasattr(widget, '__call__')
 
 
 @pytest.mark.unit

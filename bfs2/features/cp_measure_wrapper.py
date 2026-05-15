@@ -423,9 +423,6 @@ class CPMeasureConfig:
     # Physical calibration (for 3D surface area)
     spacing: tuple[float, float, float] | None = None
 
-    # GPU acceleration
-    use_gpu: bool = False  # Use GPU-accelerated cp_measure (requires CuPy)
-
     def get_enabled_measurements(self) -> list[str]:
         """Return list of enabled measurement names."""
         enabled = []
@@ -600,15 +597,6 @@ def check_cp_measure_available() -> bool:
     return HAS_CP_MEASURE
 
 
-def check_cp_measure_gpu_available() -> bool:
-    """Check if GPU-accelerated cp_measure is available."""
-    try:
-        from .cp_measure_gpu import GPU_AVAILABLE
-        return GPU_AVAILABLE
-    except ImportError:
-        return False
-
-
 def run_cp_measurements(
     mask: np.ndarray,
     image: np.ndarray,
@@ -684,26 +672,10 @@ def run_cp_measurements(
     else:
         second_mask_relabeled = None
 
-    # Get measurement functions (GPU or CPU based on config)
-    if config.use_gpu:
-        try:
-            from .cp_measure_gpu.bulk import (
-                get_core_measurements_gpu,
-                get_correlation_measurements_gpu,
-                get_multimask_measurements_gpu,
-            )
-            core_funcs = get_core_measurements_gpu(use_gpu=True)
-            coloc_funcs = get_correlation_measurements_gpu(use_gpu=True)
-            multi_funcs = get_multimask_measurements_gpu(use_gpu=True)
-        except ImportError:
-            # Fall back to CPU if GPU module not available
-            core_funcs = get_core_measurements()
-            coloc_funcs = get_correlation_measurements()
-            multi_funcs = get_multimask_measurements()
-    else:
-        core_funcs = get_core_measurements()
-        coloc_funcs = get_correlation_measurements()
-        multi_funcs = get_multimask_measurements()
+    # Get measurement functions
+    core_funcs = get_core_measurements()
+    coloc_funcs = get_correlation_measurements()
+    multi_funcs = get_multimask_measurements()
 
     # Run core measurements (3D supported via our patched get_intensity)
     if config.enable_intensity and "intensity" in core_funcs:

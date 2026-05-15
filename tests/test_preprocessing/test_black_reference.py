@@ -8,12 +8,11 @@ Tests the black reference subtraction functionality including:
 - Batch processing
 """
 
-from pathlib import Path
-from unittest.mock import MagicMock, Mock, patch
-
-import numpy as np
-import pandas as pd
 import pytest
+import numpy as np
+from pathlib import Path
+from unittest.mock import Mock, patch, MagicMock
+import pandas as pd
 import tifffile
 
 
@@ -588,7 +587,7 @@ def test_run_black_reference_subtraction_compression_options(temp_output_dir):
     output_dir = temp_output_dir / "output"
 
     # Test with different compression
-    run_black_reference_subtraction(
+    result_path = run_black_reference_subtraction(
         in_path=str(input_dir),
         out_path=str(output_dir),
         br_auto_detect=True,

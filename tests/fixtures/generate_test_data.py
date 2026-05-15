@@ -4,17 +4,16 @@ This module provides functions to generate realistic synthetic microscopy
 data for testing purposes. Generated data is small (<5MB) to keep in repo.
 """
 
-from pathlib import Path
-from typing import Optional
-
 import numpy as np
 import tifffile
+from pathlib import Path
+from typing import Tuple, Optional
 from scipy import ndimage
 
 
 def create_realistic_nucleus(
-    shape: tuple[int, int, int],
-    center: tuple[int, int, int],
+    shape: Tuple[int, int, int],
+    center: Tuple[int, int, int],
     radius: int = 10,
     intensity: int = 800
 ) -> np.ndarray:
@@ -59,11 +58,11 @@ def create_realistic_nucleus(
 
 
 def create_synthetic_stack(
-    shape: tuple[int, int, int] = (20, 256, 256),
+    shape: Tuple[int, int, int] = (20, 256, 256),
     n_nuclei: int = 3,
     background: int = 100,
     seed: int = 42
-) -> tuple[np.ndarray, np.ndarray]:
+) -> Tuple[np.ndarray, np.ndarray]:
     """Generate synthetic 3D stack with labeled nuclei.
 
     Parameters
@@ -125,10 +124,10 @@ def create_synthetic_stack(
 
 def create_moving_nucleus_series(
     n_timepoints: int = 5,
-    shape: tuple[int, int, int] = (20, 256, 256),
+    shape: Tuple[int, int, int] = (20, 256, 256),
     velocity: float = 5.0,
     seed: int = 42
-) -> tuple[np.ndarray, np.ndarray]:
+) -> Tuple[np.ndarray, np.ndarray]:
     """Generate time series with moving nuclei.
 
     Parameters
@@ -158,7 +157,7 @@ def create_moving_nucleus_series(
         {'pos': np.array([shape[0] // 2, 150.0, 150.0]), 'vel': np.array([0, -1, 1]) * velocity, 'id': 2},
     ]
 
-    for _t in range(n_timepoints):
+    for t in range(n_timepoints):
         # Create frame
         image = np.ones(shape, dtype=np.uint16) * 100
         label = np.zeros(shape, dtype=np.uint16)

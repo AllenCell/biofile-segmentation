@@ -5,11 +5,10 @@ These tests validate core functionality without requiring GPU or large data file
 For full validation, compare outputs with original implementation.
 """
 
-import sys
-from pathlib import Path
-
-import numpy as np
 import pytest
+import numpy as np
+from pathlib import Path
+import sys
 
 # Skip all tests in this module if scipy is not available
 scipy = pytest.importorskip("scipy", reason="scipy not installed")
@@ -18,10 +17,10 @@ scipy = pytest.importorskip("scipy", reason="scipy not installed")
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 from bfs2.segmentation import (
-    crop_volume,
-    ensure_unique_labels,
-    filter_small_objects_gpu,
     standardize_to_zcyx,
+    filter_small_objects_gpu,
+    ensure_unique_labels,
+    crop_volume,
 )
 
 
@@ -143,10 +142,10 @@ class TestMergeDetection:
         """Test merge score calculation components."""
         # This is a simplified test; full tests would require GPU
         # Just verify the formula structure is accessible
+        from bfs2.segmentation.merge_detection import calculate_merge_score_gpu
+
         # Test that function is importable and has expected signature
         import inspect
-
-        from bfs2.segmentation.merge_detection import calculate_merge_score_gpu
         sig = inspect.signature(calculate_merge_score_gpu)
         param_names = list(sig.parameters.keys())
 
@@ -165,9 +164,9 @@ class TestPercentileStretch:
 
     def test_normalize_then_filter_params(self):
         """Test normalize_then_filter parameter handling."""
-        import inspect
-
         from bfs2.segmentation.percentile_stretch import normalize_then_filter
+
+        import inspect
         sig = inspect.signature(normalize_then_filter)
         param_names = list(sig.parameters.keys())
 
@@ -185,9 +184,9 @@ class TestCellposeWrapper:
     @pytest.mark.skipif(True, reason="Cellpose not required for basic tests")
     def test_eval_3d_flows_signature(self):
         """Test that eval_3d_flows has expected parameters."""
-        import inspect
-
         from bfs2.segmentation.cellpose_wrapper import eval_3d_flows
+
+        import inspect
         sig = inspect.signature(eval_3d_flows)
         param_names = list(sig.parameters.keys())
 
