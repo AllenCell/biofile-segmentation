@@ -41,6 +41,24 @@ DEFAULT_PARAMS = [
         "Description": "Nuclei channel index (set in Load Data)",
     },
     {
+        "Parameter": "nuclei_channel_index_secondary",
+        "Value": "-1",
+        "Stage": "io",
+        "Description": "Second nuclei channel index for dual H2B experiments (-1 = disabled)",
+    },
+    {
+        "Parameter": "nuclei_merge_enabled",
+        "Value": "False",
+        "Stage": "preprocessing",
+        "Description": "Merge two nuclei channels into a synthetic channel after preprocessing",
+    },
+    {
+        "Parameter": "nuclei_merge_method",
+        "Value": "sum",
+        "Stage": "preprocessing",
+        "Description": "Method to merge nuclei channels: sum | max | mean",
+    },
+    {
         "Parameter": "cyto_channel_index",
         "Value": "",
         "Stage": "io",
@@ -2808,11 +2826,35 @@ def migrate_params_csv(csv_path: Path) -> tuple[int, int, int]:
             legacy_levels = 0
         if legacy_levels > 0 and "post_pyramid_enabled" not in existing_params_set:
             df = pd.concat(
-                [df, pd.DataFrame([{"Parameter": "post_pyramid_enabled", "Value": "True", "Stage": "postprocess", "Description": "Generate multi-resolution pyramid levels"}])],
+                [
+                    df,
+                    pd.DataFrame(
+                        [
+                            {
+                                "Parameter": "post_pyramid_enabled",
+                                "Value": "True",
+                                "Stage": "postprocess",
+                                "Description": "Generate multi-resolution pyramid levels",
+                            }
+                        ]
+                    ),
+                ],
                 ignore_index=True,
             )
             df = pd.concat(
-                [df, pd.DataFrame([{"Parameter": "post_pyramid_levels", "Value": str(legacy_levels), "Stage": "postprocess", "Description": "Number of pyramid levels (0 = auto)"}])],
+                [
+                    df,
+                    pd.DataFrame(
+                        [
+                            {
+                                "Parameter": "post_pyramid_levels",
+                                "Value": str(legacy_levels),
+                                "Stage": "postprocess",
+                                "Description": "Number of pyramid levels (0 = auto)",
+                            }
+                        ]
+                    ),
+                ],
                 ignore_index=True,
             )
             params_added += 2

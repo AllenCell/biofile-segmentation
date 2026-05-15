@@ -248,6 +248,24 @@ def render_classification_page():
     params = get_params()
     project_root = Path(get_state("project_root", "project"))
 
+    # Dual nuclei banner: point users at the derived ratio features when a
+    # dual H2B experiment is configured.
+    try:
+        _primary_nuc = int(get_param(params, "nuclei_channel_index", 0))
+        _secondary_nuc = int(get_param(params, "nuclei_channel_index_secondary", -1))
+    except (TypeError, ValueError):
+        _primary_nuc, _secondary_nuc = 0, -1
+    if _secondary_nuc >= 0 and _secondary_nuc != _primary_nuc:
+        _prefix = f"nuclei_C{_primary_nuc}_C{_secondary_nuc}"
+        st.info(
+            f"**Dual nuclei experiment detected.** For cell-line classification, the "
+            f"recommended discriminating feature is **`{_prefix}_normdiff`** "
+            f"(range -1..+1, symmetric, scale-invariant). Two alternatives are also "
+            f"available: `{_prefix}_ratio` (range 0..1) and `{_prefix}_log2ratio` "
+            f"(unbounded). These columns are computed automatically during feature "
+            f"extraction from the per-channel nuclei intensity means."
+        )
+
     # Check prerequisites - also check for feature files on disk
     features_dir = project_root / "features"
     features_legacy = project_root / "FEATURES"

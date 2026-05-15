@@ -2866,6 +2866,43 @@ def run_feature_extraction_pipeline(
                     if _sc in _final_df.columns:
                         _final_df[_sc] = pd.to_numeric(_final_df[_sc], errors="coerce")
                 _final_df = _final_df.sort_values(_sort_cols, ignore_index=True)
+
+            # Dual nuclei derived features (ratio / normdiff / log2ratio).
+            # Only runs when both primary and secondary nuclei channels are
+            # configured and their intensity columns exist in the features.
+            def _parse_channel_idx(raw: object) -> int | None:
+                text = str(raw).strip().lower()
+                if text in {"", "none", "null"}:
+                    return None
+                return int(text)
+
+            try:
+                _primary_nuc_raw = params.get("nuclei_channel_index", "")
+                _secondary_nuc_raw = params.get("nuclei_channel_index_secondary", "")
+                _primary_nuc = _parse_channel_idx(_primary_nuc_raw)
+                _secondary_nuc = _parse_channel_idx(_secondary_nuc_raw)
+            except (TypeError, ValueError):
+                sys.stderr.write(
+                    f"[warn] Invalid nuclei channel indices "
+                    f"(primary={_primary_nuc_raw!r}, secondary={_secondary_nuc_raw!r}); "
+                    "skipping dual-nuclei derived features. "
+                    "Use integer channel indices or -1/None for disabled.\n"
+                )
+                _primary_nuc = None
+                _secondary_nuc = None
+            if (
+                _primary_nuc is not None
+                and _secondary_nuc is not None
+                and _secondary_nuc >= 0
+                and _secondary_nuc != _primary_nuc
+            ):
+                try:
+                    from bfs2.features.dual_nuclei import append_dual_nuclei_ratio_features
+
+                    append_dual_nuclei_ratio_features(_final_df, _primary_nuc, _secondary_nuc)
+                except Exception as _dn_err:
+                    sys.stderr.write(f"[warn] Dual nuclei derived features failed: {_dn_err}\n")
+
             _final_df.to_csv(output_file, index=False)
             sys.stderr.write(f"[info] Combined {len(_dfs)} scene(s) -> {len(_final_df)} rows in {output_file.name}\n")
         for _, _csv_path in scene_csvs:
