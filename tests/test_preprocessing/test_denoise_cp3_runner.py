@@ -131,3 +131,48 @@ def test_pipelined_saver_shutdown_returns_zero_on_success(monkeypatch):
     saver.save_async("good.tif", arr)
     errors = saver.shutdown()
     assert errors == 0
+
+
+@pytest.mark.unit
+def test_fast_exit_calls_os_exit_and_flushes_streams(monkeypatch):
+    """_fast_exit must flush stdout/stderr, best-effort CUDA cleanup, then os._exit —
+    this bypasses PyTorch/CUDA destructor chains that hang on some driver stacks."""
+    import os
+    import sys
+
+    exit_calls: list[int] = []
+    stdout_flushed = {"n": 0}
+    stderr_flushed = {"n": 0}
+
+    def fake_exit(code):
+        exit_calls.append(code)
+
+    class _Stream:
+        def __init__(self, counter):
+            self._counter = counter
+
+        def flush(self):
+            self._counter["n"] += 1
+
+    monkeypatch.setattr(os, "_exit", fake_exit)
+    monkeypatch.setattr(sys, "stdout", _Stream(stdout_flushed))
+    monkeypatch.setattr(sys, "stderr", _Stream(stderr_flushed))
+
+    runner._fast_exit(0)
+
+    assert exit_calls == [0]
+    assert stdout_flushed["n"] == 1
+    assert stderr_flushed["n"] == 1
+
+
+@pytest.mark.unit
+def test_fast_exit_passes_through_nonzero_code(monkeypatch):
+    """_fast_exit(1) must propagate the requested exit code."""
+    import os
+
+    exit_calls: list[int] = []
+    monkeypatch.setattr(os, "_exit", lambda code: exit_calls.append(code))
+
+    runner._fast_exit(1)
+
+    assert exit_calls == [1]
