@@ -3,10 +3,11 @@
 Tests the test cropping functionality for faster pipeline iteration.
 """
 
-import pytest
-import numpy as np
 from pathlib import Path
 from unittest.mock import patch
+
+import numpy as np
+import pytest
 
 
 def _mock_roi_for_volume(volume):

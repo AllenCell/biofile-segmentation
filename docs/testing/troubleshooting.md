@@ -117,7 +117,7 @@ ImportError: cannot import name 'run_crop' from 'BFS.preprocessing.crop'
 cd BFS
 
 # Install in editable mode
-pip install -e .
+uv pip install --system -e .
 
 # Verify installation
 python -c "from BFS.preprocessing import crop; print('OK')"
@@ -428,7 +428,7 @@ ModuleNotFoundError: No module named 'BFS'
 **Solution:**
 ```bash
 # Install in editable mode
-pip install -e .
+uv pip install --system -e .
 
 # Or add to PYTHONPATH
 export PYTHONPATH="$(pwd):$PYTHONPATH"
@@ -562,7 +562,7 @@ pytest --cov=BFS
 
 **3. Check BFS is installed**
 ```bash
-pip install -e .
+uv pip install --system -e .
 ```
 
 ---

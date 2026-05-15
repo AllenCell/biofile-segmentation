@@ -31,6 +31,8 @@ env:
   PIP_DISABLE_PIP_VERSION_CHECK: 1
   PIP_NO_PYTHON_VERSION_WARNING: 1
   PIP_PROGRESS_BAR: 'off'
+  # Use CPU-only torch to save disk space in CI
+  PIP_EXTRA_INDEX_URL: https://download.pytorch.org/whl/cpu
 
 jobs:
   # Fast lint job runs first - fails fast before expensive tests
@@ -48,8 +50,11 @@ jobs:
       with:
         python-version: '3.12'
 
+    - name: Install uv for fast package management
+      run: pip install uv
+
     - name: Install linting tools
-      run: pip install ruff mypy
+      run: uv pip install --system ruff mypy
 
     - name: Run ruff linter
       run: ruff check bfs2/ --output-format=github
@@ -66,11 +71,6 @@ jobs:
     needs: lint  # Only run tests if lint passes
 
     steps:
-    - name: Free up disk space
-      run: |
-        sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost "$AGENT_TOOLSDIRECTORY"
-        df -h
-
     - name: Checkout code
       uses: actions/checkout@v4
 
@@ -78,29 +78,29 @@ jobs:
       uses: actions/setup-python@v5
       with:
         python-version: '3.12'
+        cache: 'pip'
+        cache-dependency-path: |
+          requirements-ci.txt
+          requirements-dev.txt
 
-    - name: Cache pip dependencies
-      uses: actions/cache@v4
-      id: pip-cache
-      with:
-        path: |
-          ~/.cache/pip
-          ~/.local/lib/python3.12/site-packages
-        key: pip-linux-py312-${{ hashFiles('requirements.txt', 'requirements-dev.txt') }}
-        restore-keys: |
-          pip-linux-py312-
+    - name: Install uv for fast package management
+      run: pip install uv
 
-    - name: Install dependencies
+    - name: Install CI dependencies (lightweight, no GPU packages)
       run: |
-        python -m pip install --upgrade pip
-        pip install -r requirements.txt
-        pip install -r requirements-dev.txt
+        # Install lightweight CI requirements (excludes torch, cupy, napari)
+        uv pip install --system -r requirements-ci.txt
+        uv pip install --system -r requirements-dev.txt
 
     - name: Install package in development mode
-      run: pip install -e .
+      run: uv pip install --system -e . --no-deps
 
     - name: Run unit tests with coverage
-      run: pytest tests/ -m unit --cov=bfs2 --cov-report=xml --cov-report=term -v
+      run: |
+        pytest tests/ -m "unit and not gpu and not requires_cellpose" \
+          --cov=bfs2 --cov-report=xml --cov-report=term \
+          --ignore=tests/test_segmentation/test_cellpose_wrapper.py \
+          -v -x
 
     - name: Upload coverage to Codecov
       uses: codecov/codecov-action@v4
@@ -125,27 +125,26 @@ jobs:
       uses: actions/setup-python@v5
       with:
         python-version: '3.12'
+        cache: 'pip'
+        cache-dependency-path: |
+          requirements-ci.txt
+          requirements-dev.txt
 
-    - name: Cache pip dependencies
-      uses: actions/cache@v4
-      with:
-        path: |
-          ~\AppData\Local\pip\Cache
-        key: pip-windows-py312-${{ hashFiles('requirements.txt', 'requirements-dev.txt') }}
-        restore-keys: |
-          pip-windows-py312-
+    - name: Install uv for fast package management
+      run: pip install uv
 
-    - name: Install dependencies
+    - name: Install CI dependencies (lightweight, no GPU packages)
       run: |
-        python -m pip install --upgrade pip
-        pip install -r requirements.txt
-        pip install -r requirements-dev.txt
+        # Install lightweight CI requirements (excludes torch, cupy, napari)
+        uv pip install --system -r requirements-ci.txt
+        uv pip install --system -r requirements-dev.txt
 
     - name: Install package in development mode
-      run: pip install -e .
+      run: uv pip install --system -e . --no-deps
 
     - name: Run unit tests
-      run: pytest tests/ -m unit -v
+      run: |
+        pytest tests/ -m "unit and not gpu and not requires_cellpose" --ignore=tests/test_segmentation/test_cellpose_wrapper.py -v
 
   # Documentation build - lightweight, runs in parallel with tests
   docs:
@@ -162,19 +161,14 @@ jobs:
       uses: actions/setup-python@v5
       with:
         python-version: '3.12'
+        cache: 'pip'
+        cache-dependency-path: requirements-docs.txt
 
-    - name: Cache pip dependencies
-      uses: actions/cache@v4
-      with:
-        path: ~/.cache/pip
-        key: pip-docs-${{ hashFiles('requirements-docs.txt') }}
-        restore-keys: |
-          pip-docs-
+    - name: Install uv for fast package management
+      run: pip install uv
 
     - name: Install documentation dependencies
-      run: |
-        python -m pip install --upgrade pip
-        pip install -r requirements-docs.txt
+      run: uv pip install --system -r requirements-docs.txt
 
     - name: Build documentation
       run: mkdocs build --strict

@@ -6,25 +6,30 @@ Complete 3D nuclei segmentation pipeline with all stages:
 - Load Data (file selection, scene/timepoint selection)
 - Denoise (Cellpose 3 subprocess in separate conda env)
 - Segment (Cellpose 4 with full parameter support)
-- Track (GPU-accelerated nucleus tracking)
-- Features (GPU measurements)
+- Features (GPU measurements - extracted BEFORE tracking)
+- Track (GPU-accelerated nucleus tracking - uses features for classification-assisted tracking)
 - Visualize (Napari viewer)
+
+Pipeline Order: Preprocess → Segment → Features → Track → Postprocess → Visualize
+
+NOTE: Features are extracted BEFORE tracking to enable phenotype classification
+(e.g., identifying mitotic cells) that can inform tracking decisions.
 
 Sequential pipeline execution with progress tracking and error handling.
 """
 
 import os
-import sys
 import subprocess
-import importlib
-from pathlib import Path
-from datetime import datetime
-from typing import Optional, Tuple, Dict, List, Any, Callable
+import sys
 import time
+from collections.abc import Callable
+from datetime import datetime
+from pathlib import Path
+from typing import Any
 
-import streamlit as st
-import pandas as pd
 import numpy as np
+import pandas as pd
+import streamlit as st
 
 # Refactored BFS2 modules
 from bfs2.preprocessing import denoise_cp3, parse_timepoint_range
@@ -32,9 +37,9 @@ from bfs2.visualization import discover_channels, discover_positions
 
 # Optional imports
 try:
-    from bioio import BioImage
-    BIOIO_AVAILABLE = True
-except ImportError:
+    import importlib.util
+    BIOIO_AVAILABLE = importlib.util.find_spec("bioio") is not None
+except Exception:
     BIOIO_AVAILABLE = False
 
 # ==================== PARAMETER MANAGEMENT ====================
@@ -42,7 +47,7 @@ except ImportError:
 PARAMS_COLUMNS = ["Parameter", "Value", "Stage", "Description"]
 
 
-def load_params_csv(csv_path: Path) -> Dict[str, str]:
+def load_params_csv(csv_path: Path) -> dict[str, str]:
     """Load parameters from CSV file."""
     params = {}
     if not csv_path.exists():
@@ -60,7 +65,7 @@ def load_params_csv(csv_path: Path) -> Dict[str, str]:
     return params
 
 
-def save_params_csv(csv_path: Path, params_rows: List[Dict[str, str]]) -> None:
+def save_params_csv(csv_path: Path, params_rows: list[dict[str, str]]) -> None:
     """Save parameters to CSV with timestamped backup."""
     csv_path.parent.mkdir(parents=True, exist_ok=True)
     df = pd.DataFrame(params_rows, columns=PARAMS_COLUMNS)
@@ -74,9 +79,9 @@ def save_params_csv(csv_path: Path, params_rows: List[Dict[str, str]]) -> None:
         pass
 
 
-def update_params_in_csv(csv_path: Path, updates: Dict[str, str], remove_prefix: str = None) -> None:
+def update_params_in_csv(csv_path: Path, updates: dict[str, str], remove_prefix: str = None) -> None:
     """Update specific parameters in CSV without rewriting entire file.
-    
+
     Parameters
     ----------
     csv_path : Path
@@ -89,9 +94,9 @@ def update_params_in_csv(csv_path: Path, updates: Dict[str, str], remove_prefix:
     """
     if not csv_path.exists():
         return
-    
+
     df = pd.read_csv(csv_path)
-    
+
     # Remove old parameters with prefix if specified
     if remove_prefix:
         import re
@@ -99,7 +104,7 @@ def update_params_in_csv(csv_path: Path, updates: Dict[str, str], remove_prefix:
         # NOT channels_to_process or other ch* parameters
         pattern = re.compile(rf'^{re.escape(remove_prefix)}\d+_name$')
         df = df[~df['Parameter'].apply(lambda x: bool(pattern.match(str(x))))]
-    
+
     # Update or add new parameters
     for param_name, new_value in updates.items():
         mask = df['Parameter'] == param_name
@@ -114,11 +119,11 @@ def update_params_in_csv(csv_path: Path, updates: Dict[str, str], remove_prefix:
                 'Description': f'Auto-detected: {param_name}'
             }])
             df = pd.concat([df, new_row], ignore_index=True)
-    
+
     save_params_csv(csv_path, df.to_dict(orient='records'))
 
 
-def get_param(params: Dict[str, str], name: str, default: Any) -> Any:
+def get_param(params: dict[str, str], name: str, default: Any) -> Any:
     """Get parameter with type conversion."""
     if name not in params:
         return default
@@ -135,7 +140,7 @@ def get_param(params: Dict[str, str], name: str, default: Any) -> Any:
         return default
 
 
-def default_params_rows() -> List[Dict[str, str]]:
+def default_params_rows() -> list[dict[str, str]]:
     """Create default parameter rows organized by processing execution order."""
     return [
         # ==================== 1. LOAD DATA ====================
@@ -147,7 +152,7 @@ def default_params_rows() -> List[Dict[str, str]]:
         {"Parameter": "nuclei_channel_index", "Value": "0", "Stage": "io", "Description": "Nuclei channel index (e.g., 0 for DAPI)"},
         {"Parameter": "cyto_channel_index", "Value": "1", "Stage": "io", "Description": "Cytoplasm channel index (e.g., 1 for GFP)"},
         {"Parameter": "debug_mode", "Value": "False", "Stage": "general", "Description": "Enable verbose debug logging to console"},
-        
+
         # Channel Metadata (extracted from raw source file - added dynamically)
         {"Parameter": "channel_count", "Value": "0", "Stage": "io", "Description": "Number of channels in raw data (auto-detected)"},
         # Note: ch0_name, ch1_name, ch2_name etc. are added dynamically in Load Data
@@ -456,10 +461,11 @@ def default_params_rows() -> List[Dict[str, str]]:
         {"Parameter": "cp_enable_neighbors", "Value": "False", "Stage": "features", "Description": "CP: Object neighbors"},
 
         # ==================== 6. PIPELINE STAGES ====================
+        # NOTE: Features runs BEFORE Track to enable classification-assisted tracking
         {"Parameter": "pipeline_run_preprocess", "Value": "True", "Stage": "pipeline", "Description": "Run preprocessing chain (Black Ref → Attenuation → Denoise)"},
         {"Parameter": "pipeline_run_segment", "Value": "True", "Stage": "pipeline", "Description": "Run segmentation"},
-        {"Parameter": "pipeline_run_track", "Value": "True", "Stage": "pipeline", "Description": "Run tracking"},
-        {"Parameter": "pipeline_run_features", "Value": "True", "Stage": "pipeline", "Description": "Run feature extraction"},
+        {"Parameter": "pipeline_run_features", "Value": "True", "Stage": "pipeline", "Description": "Run feature extraction (before tracking)"},
+        {"Parameter": "pipeline_run_track", "Value": "True", "Stage": "pipeline", "Description": "Run tracking (after features)"},
         {"Parameter": "pipeline_run_postprocess", "Value": "False", "Stage": "pipeline", "Description": "Run postprocessing (OME-Zarr conversion)"},
         {"Parameter": "pipeline_postprocess_convert", "Value": "True", "Stage": "pipeline", "Description": "Postprocess: Convert to OME-Zarr"},
         {"Parameter": "pipeline_postprocess_network_copy", "Value": "False", "Stage": "pipeline", "Description": "Postprocess: Copy to network"},
@@ -468,14 +474,14 @@ def default_params_rows() -> List[Dict[str, str]]:
     ]
 
 
-def ensure_default_params(csv_path: Path) -> Dict[str, str]:
+def ensure_default_params(csv_path: Path) -> dict[str, str]:
     """Ensure default parameters exist and load them."""
     if not csv_path.exists():
         save_params_csv(csv_path, default_params_rows())
     return load_params_csv(csv_path)
 
 
-def update_params_csv(csv_path: Path, updates: Dict[str, str], stage_hint: Optional[str] = None) -> Dict[str, str]:
+def update_params_csv(csv_path: Path, updates: dict[str, str], stage_hint: str | None = None) -> dict[str, str]:
     """Update parameters in CSV."""
     if csv_path.exists():
         df = pd.read_csv(csv_path)
@@ -548,7 +554,7 @@ def get_cached_bioimage(raw_path: str, scene: str = ""):
                     actual_path = czi_files[0]
                     print(f"Directory detected. Using first CZI file: {os.path.basename(actual_path)}")
                 else:
-                    print(f"✗ Directory contains no ND2/CZI/Zarr files")
+                    print("✗ Directory contains no ND2/CZI/Zarr files")
                     return None
 
         print(f"⚡ Creating new BioImage object for: {actual_path[:60]}... (scene: {scene})")
@@ -563,9 +569,9 @@ def get_cached_bioimage(raw_path: str, scene: str = ""):
             except (ValueError, TypeError) as e:
                 print(f"  ⚠️  Could not set scene '{scene}': {e}")
         elif scene == "all":
-            print(f"  Scene set to 'all' - using default scene behavior")
+            print("  Scene set to 'all' - using default scene behavior")
 
-        print(f"✓ BioImage cached and ready to reuse")
+        print("✓ BioImage cached and ready to reuse")
         return bio
     except Exception as e:
         print(f"✗ Failed to create BioImage: {e}")
@@ -602,8 +608,8 @@ def get_cached_preview_slice(raw_path: str, timepoint: int, channel: int, z_slic
         try:
             current_scene = bio.current_scene
             print(f"   BioImage current_scene: {current_scene}")
-        except:
-            print(f"   BioImage current_scene: <not available>")
+        except Exception:
+            print("   BioImage current_scene: <not available>")
 
         # Get lazy dask array
         lazy_vol = bio.get_image_dask_data("ZYX", T=timepoint, C=channel)
@@ -615,11 +621,11 @@ def get_cached_preview_slice(raw_path: str, timepoint: int, channel: int, z_slic
         # Compute the requested slice
         if z_slice == -1:
             # Max projection - rechunk to read entire Z-stack in one network request
-            num_z = lazy_vol.shape[0]
-            t_rechunk_start = time.perf_counter()
+            lazy_vol.shape[0]
+            time.perf_counter()
 
             # Try parallel reading with threading
-            print(f"   Computing max projection with parallel I/O (4 threads)...")
+            print("   Computing max projection with parallel I/O (4 threads)...")
             print(f"   Chunks: {lazy_vol.chunksize}, Shape: {lazy_vol.shape}")
 
             # Compute max projection with threaded scheduler for parallel I/O
@@ -643,7 +649,7 @@ def get_cached_preview_slice(raw_path: str, timepoint: int, channel: int, z_slic
         return None
 
 @st.cache_data(ttl=300, show_spinner=False)
-def get_bio_metadata(raw_path: str) -> Dict[str, Any]:
+def get_bio_metadata(raw_path: str) -> dict[str, Any]:
     """Get bioio metadata with caching."""
     try:
         if not raw_path or not BIOIO_AVAILABLE:
@@ -671,7 +677,7 @@ def get_bio_metadata(raw_path: str) -> Dict[str, Any]:
 
         # Convert channel_names to a plain list to ensure consistency
         channel_names_list = list(meta_obj.channel_names) if meta_obj.channel_names else []
-        
+
         result = {
             "file_type": meta_obj.file_type,
             "scenes": meta_obj.scene_names,
@@ -781,25 +787,25 @@ def safe_is_file(path: str) -> bool:
 def is_zarr_directory(path: str) -> bool:
     """
     Check if a directory is a zarr dataset by looking for .zarray files.
-    
+
     Zarr datasets are directories containing .zarray metadata files.
     This function searches for .zarray files anywhere in the directory tree,
     enabling flexible detection of zarr datasets regardless of directory naming.
-    
+
     Args:
         path: Path to check (local or UNC)
-    
+
     Returns:
         True if directory contains .zarray files (is a zarr dataset), False otherwise
     """
     if not safe_path_exists(path) or not safe_is_dir(path):
         return False
-    
+
     # Search for .zarray files in the directory tree
     try:
         if is_unc_path(path):
             # Use os.walk for UNC paths
-            for root, dirs, files in os.walk(path):
+            for _root, _dirs, files in os.walk(path):
                 if '.zarray' in files:
                     return True
         else:
@@ -810,38 +816,38 @@ def is_zarr_directory(path: str) -> bool:
     except Exception:
         # If we can't read the directory, it's not a valid zarr
         return False
-    
+
     return False
 
 
 def get_zarr_parent_if_resolution_level(path: str) -> str:
     """
     Check if path is an OME-Zarr resolution level (e.g., '0/', '1/') and return parent if so.
-    
+
     OME-Zarr multiscale pyramids have resolution levels as subdirectories:
     data.zarr/          <- Parent OME-Zarr (has .zattrs with multiscales metadata)
         0/              <- Resolution level (has .zarray)
         1/              <- Resolution level
-        
+
     BioImage needs the parent directory, not the resolution level.
-    
+
     Args:
         path: Path to check
-        
+
     Returns:
         Parent directory if path is a resolution level, otherwise original path
     """
     if not safe_path_exists(path) or not safe_is_dir(path):
         return path
-    
+
     try:
         # Check if this directory is a numeric resolution level (0, 1, 2, etc.)
         dir_name = os.path.basename(path.rstrip('/\\'))
-        
+
         # OME-Zarr resolution levels are typically named '0', '1', '2', etc.
         if dir_name.isdigit():
             parent_path = os.path.dirname(path)
-            
+
             # Check if parent has .zattrs or .zgroup (OME-Zarr indicators)
             # and if current dir has .zarray (resolution level indicator)
             if is_unc_path(path):
@@ -852,14 +858,14 @@ def get_zarr_parent_if_resolution_level(path: str) -> str:
                 parent_has_zattrs = (Path(parent_path) / '.zattrs').exists()
                 parent_has_zgroup = (Path(parent_path) / '.zgroup').exists()
                 current_has_zarray = (Path(path) / '.zarray').exists()
-            
+
             # If parent has OME-Zarr metadata and current has .zarray, this is a resolution level
             if (parent_has_zattrs or parent_has_zgroup) and current_has_zarray:
                 print(f"Detected OME-Zarr resolution level '{dir_name}'. Using parent: {parent_path}")
                 return parent_path
     except Exception as e:
         print(f"Warning: Could not check for OME-Zarr parent: {e}")
-    
+
     return path
 
 
@@ -958,24 +964,24 @@ def sanitize_output_dirname(filepath: str) -> str:
     return sanitized
 
 
-def scan_segment_directories(project_root: Path) -> List[Tuple[str, str]]:
+def scan_segment_directories(project_root: Path) -> list[tuple[str, str]]:
     """
     Scan project_root for existing segmentation output directories.
-    
+
     Returns list of (human_readable_name, directory_name) tuples.
     Only includes directories that actually exist.
-    
+
     Directory pattern: {preproc_name}_{seg_method}
     Examples: "Raw_Denoised_2d_stitched", "FixedOffsetCorrected_AttenuationCorrected_3d_flows"
-    
+
     Args:
         project_root: Project root directory path
-        
+
     Returns:
         List of (display_name, directory_name) tuples for existing segment directories
     """
     segment_dirs = []
-    
+
     # Define preprocessing options (from segmentation tab)
     preproc_options = {
         "Raw": "Raw (no preprocessing)",
@@ -989,20 +995,20 @@ def scan_segment_directories(project_root: Path) -> List[Tuple[str, str]]:
         "BROffsetCorrected_AttenuationCorrected": "Black Ref + Attenuation Corrected",
         "BROffsetCorrected_AttenuationCorrected_Denoised": "Black Ref + Attenuation + Denoised",
     }
-    
+
     # Add cropped versions
     preproc_options_with_crop = {}
     for folder_name, display_name in preproc_options.items():
         preproc_options_with_crop[folder_name] = display_name
         preproc_options_with_crop[f"{folder_name}_Crop"] = f"{display_name} (Cropped)"
-    
+
     # Segmentation methods
     seg_methods = ["2d_stitched", "3d_flows", "both"]
-    
+
     # Scan for existing directories
     if not project_root.exists():
         return segment_dirs
-    
+
     for preproc_name, preproc_display in preproc_options_with_crop.items():
         for seg_method in seg_methods:
             dir_name = f"{preproc_name}_{seg_method}"
@@ -1024,27 +1030,27 @@ def scan_segment_directories(project_root: Path) -> List[Tuple[str, str]]:
 
     # Sort by display name for better UI
     segment_dirs.sort(key=lambda x: x[0])
-    
+
     return segment_dirs
 
 
-def scan_preprocessing_directories(project_root: Path) -> List[Tuple[str, str]]:
+def scan_preprocessing_directories(project_root: Path) -> list[tuple[str, str]]:
     """
     Scan project_root for existing preprocessing output directories.
-    
+
     Returns list of (human_readable_name, directory_name) tuples.
     Only includes directories that actually exist.
-    
+
     Used for feature extraction input source selection.
-    
+
     Args:
         project_root: Project root directory path
-        
+
     Returns:
         List of (display_name, directory_name) tuples for existing preprocessing directories
     """
     preproc_dirs = []
-    
+
     # Define preprocessing options
     preproc_options = {
         "Raw": "Raw (no preprocessing)",
@@ -1058,29 +1064,29 @@ def scan_preprocessing_directories(project_root: Path) -> List[Tuple[str, str]]:
         "BROffsetCorrected_AttenuationCorrected": "Black Ref + Attenuation Corrected",
         "BROffsetCorrected_AttenuationCorrected_Denoised": "Black Ref + Attenuation + Denoised",
     }
-    
+
     # Add cropped versions
     preproc_options_with_crop = {}
     for folder_name, display_name in preproc_options.items():
         preproc_options_with_crop[folder_name] = display_name
         preproc_options_with_crop[f"{folder_name}_Crop"] = f"{display_name} (Cropped)"
-    
+
     # Scan for existing directories
     if not project_root.exists():
         return preproc_dirs
-    
+
     for folder_name, display_name in preproc_options_with_crop.items():
         dir_path = project_root / folder_name
-        
+
         if dir_path.exists() and dir_path.is_dir():
             # Check if it has actual content (TIFF files)
             has_content = any(dir_path.rglob("*.tif")) or any(dir_path.rglob("*.tiff"))
             if has_content:
                 preproc_dirs.append((display_name, folder_name))
-    
+
     # Sort by display name for better UI
     preproc_dirs.sort(key=lambda x: x[0])
-    
+
     return preproc_dirs
 
 
@@ -1100,7 +1106,7 @@ def scan_directory_for_files(directory_path: str, params: dict = None) -> pd.Dat
         '.tif', '.tiff', '.zarr'
     ]
 
-    directory = Path(directory_path)
+    Path(directory_path)
     if not safe_path_exists(directory_path) or not safe_is_dir(directory_path):
         raise ValueError(f"Directory does not exist: {directory_path}")
 
@@ -1112,12 +1118,12 @@ def scan_directory_for_files(directory_path: str, params: dict = None) -> pd.Dat
     if is_zarr_directory(directory_path):
         # Check if this is an OME-Zarr resolution level (e.g., '0/') - if so, use parent
         zarr_path = get_zarr_parent_if_resolution_level(directory_path)
-        
+
         # The input path itself is a zarr directory - return it as single dataset
         result_df = pd.DataFrame()
         result_df['path'] = [zarr_path]
         result_df['valid'] = True
-        
+
         # Add default processing parameters (same logic as normal scan)
         if params:
             # Parse timepoint range
@@ -1153,7 +1159,7 @@ def scan_directory_for_files(directory_path: str, params: dict = None) -> pd.Dat
             result_df['tp_end'] = ''
             result_df['channels'] = ''
             result_df['scenes'] = 'all'
-        
+
         return result_df
 
     # NOT a zarr directory - proceed with normal scanning inside the directory
@@ -1168,7 +1174,7 @@ def scan_directory_for_files(directory_path: str, params: dict = None) -> pd.Dat
         else:
             # For regular files, search recursively
             file_paths.extend(safe_glob(directory_path, f"*{ext}", recursive=True))
-    
+
     # Also scan for zarr directories (without .zarr extension in name)
     # Check all subdirectories to see if they contain .zarray files
     try:
@@ -1182,7 +1188,7 @@ def scan_directory_for_files(directory_path: str, params: dict = None) -> pd.Dat
         else:
             # Use pathlib for local paths - only check immediate subdirectories
             subdirs = [str(p) for p in Path(directory_path).iterdir() if p.is_dir()]
-        
+
         # Check each subdirectory to see if it's a zarr dataset
         for subdir in subdirs:
             # Skip directories already found by extension matching
@@ -1204,24 +1210,24 @@ def scan_directory_for_files(directory_path: str, params: dict = None) -> pd.Dat
     # group them into a single dataset pointing to their parent directory
     grouped_paths = []
     tiff_groups = {}  # base_name -> (directory, [files])
-    
+
     for filepath in file_paths:
         file_path_obj = Path(filepath)
         file_ext = file_path_obj.suffix.lower()
-        
+
         # Check if this is a timepoint TIFF file
         if file_ext in ['.tif', '.tiff']:
             # Use the extract_timepoint_base_name logic
             import re
             stem = file_path_obj.stem
             timepoint_match = re.search(r'_[Tt]([Pp]|ime)?(\d+)$', stem)
-            
+
             if timepoint_match:
                 # This is a timepoint TIFF - extract base name
                 base_name = re.sub(r'_[Tt]([Pp]|ime)?(\d+)$', '', stem)
                 parent_dir = str(file_path_obj.parent)
                 group_key = f"{parent_dir}|{base_name}"
-                
+
                 if group_key not in tiff_groups:
                     tiff_groups[group_key] = (parent_dir, base_name, [])
                 tiff_groups[group_key][2].append(filepath)
@@ -1231,16 +1237,16 @@ def scan_directory_for_files(directory_path: str, params: dict = None) -> pd.Dat
         else:
             # Non-TIFF file (ND2, CZI, etc.) - add as individual file
             grouped_paths.append(filepath)
-    
+
     # Add grouped TIFF directories as single entries (pointing to parent directory)
-    for group_key, (parent_dir, base_name, file_list) in tiff_groups.items():
+    for _group_key, (parent_dir, _base_name, file_list) in tiff_groups.items():
         if len(file_list) > 1:
             # Multiple timepoint files - add directory as single entry
             grouped_paths.append(parent_dir)
         else:
             # Single file - add as individual
             grouped_paths.extend(file_list)
-    
+
     # Remove duplicates while preserving order
     seen = set()
     unique_paths = []
@@ -1248,7 +1254,7 @@ def scan_directory_for_files(directory_path: str, params: dict = None) -> pd.Dat
         if path not in seen:
             seen.add(path)
             unique_paths.append(path)
-    
+
     # Create DataFrame
     result_df = pd.DataFrame()
     result_df['path'] = unique_paths
@@ -1354,8 +1360,8 @@ def parse_csv_file_paths(csv_file) -> pd.DataFrame:
 
         # Read crop columns if present
         crop_cols = [
-            'crop_z_min', 'crop_z_max', 
-            'crop_y_min', 'crop_y_max', 
+            'crop_z_min', 'crop_z_max',
+            'crop_y_min', 'crop_y_max',
             'crop_x_min', 'crop_x_max',
             'crop_use_specific_timepoint', 'crop_timepoint'
         ]
@@ -1371,8 +1377,8 @@ def parse_csv_file_paths(csv_file) -> pd.DataFrame:
 
         # Read crop columns if present
         crop_cols = [
-            'crop_z_min', 'crop_z_max', 
-            'crop_y_min', 'crop_y_max', 
+            'crop_z_min', 'crop_z_max',
+            'crop_y_min', 'crop_y_max',
             'crop_x_min', 'crop_x_max',
             'crop_use_specific_timepoint', 'crop_timepoint'
         ]
@@ -1403,7 +1409,7 @@ def parse_csv_file_paths(csv_file) -> pd.DataFrame:
         return result_df
 
     except Exception as e:
-        raise ValueError(f"Failed to parse CSV: {e}")
+        raise ValueError(f"Failed to parse CSV: {e}") from e
 
 
 def save_dataset_csv(df: pd.DataFrame, csv_path: str) -> None:
@@ -1519,7 +1525,6 @@ def load_volume_for_preview(file_path: str, timepoint: int = 0, channel: int = 0
     """
     try:
         import tifffile
-        from bioio import BioImage
 
         # Try BioImage first for better format support
         if BIOIO_AVAILABLE:
@@ -1573,7 +1578,7 @@ def load_volume_for_preview(file_path: str, timepoint: int = 0, channel: int = 0
         return None
 
 
-def get_mid_slice_from_roi(volume: np.ndarray, params: Dict[str, str] = None) -> Tuple[np.ndarray, Tuple[int, ...]]:
+def get_mid_slice_from_roi(volume: np.ndarray, params: dict[str, str] = None) -> tuple[np.ndarray, tuple[int, ...]]:
     """
     Use GPU ROI detection to find bounding box and extract mid-volume slice.
 
@@ -1643,7 +1648,7 @@ def normalize_for_display(img: np.ndarray, percentile_low: float = 1, percentile
 
 # ==================== PIPELINE STAGE RUNNERS ====================
 
-def run_black_reference(raw: str, project_root: Path, params: Dict[str, str]) -> str:
+def run_black_reference(raw: str, project_root: Path, params: dict[str, str]) -> str:
     """Run black reference subtraction or fixed pixel offset correction.
 
     Parameters
@@ -1661,8 +1666,8 @@ def run_black_reference(raw: str, project_root: Path, params: Dict[str, str]) ->
         Output directory path (BROffsetCorrected/ or FixedOffsetCorrected/ + crop suffix)
     """
     from bfs2.preprocessing.black_reference import run_black_reference_subtraction, run_pixel_offset_subtraction
-    from bfs2.preprocessing.raw_extraction import extract_scenes_to_tiff
     from bfs2.preprocessing.crop import get_crop_suffix
+    from bfs2.preprocessing.raw_extraction import extract_scenes_to_tiff
 
     # Get mode
     blackref_mode = get_param(params, "blackref_mode", "image")
@@ -1828,7 +1833,7 @@ def run_black_reference(raw: str, project_root: Path, params: Dict[str, str]) ->
     return str(out_dir)
 
 
-def run_raw_extraction(raw: str, project_root: Path, params: Dict[str, str]) -> str:
+def run_raw_extraction(raw: str, project_root: Path, params: dict[str, str]) -> str:
     """Extract raw ND2/CZI/TIF/OME-ZARR to single-channel TIFF Z-stacks.
 
     Parameters
@@ -1845,8 +1850,8 @@ def run_raw_extraction(raw: str, project_root: Path, params: Dict[str, str]) -> 
     str
         Output directory path (Raw/ + crop suffix)
     """
-    from bfs2.preprocessing.raw_extraction import extract_scenes_to_tiff
     from bfs2.preprocessing.crop import get_crop_suffix
+    from bfs2.preprocessing.raw_extraction import extract_scenes_to_tiff
 
     suffix = get_crop_suffix(params)
     out_dir = project_root / f"Raw{suffix}"
@@ -1869,7 +1874,7 @@ def run_raw_extraction(raw: str, project_root: Path, params: Dict[str, str]) -> 
     return str(out_dir)
 
 
-def run_z_attenuation(input_dir: str, project_root: Path, params: Dict[str, str]) -> str:
+def run_z_attenuation(input_dir: str, project_root: Path, params: dict[str, str]) -> str:
     """Run z-attenuation and photobleaching correction.
 
     Parameters
@@ -1886,8 +1891,8 @@ def run_z_attenuation(input_dir: str, project_root: Path, params: Dict[str, str]
     str
         Output directory path (*_AttenuationCorrected/ + crop suffix)
     """
-    from bfs2.preprocessing.z_attenuation import run_z_attenuation_correction
     from bfs2.preprocessing.crop import get_crop_suffix
+    from bfs2.preprocessing.z_attenuation import run_z_attenuation_correction
 
     # Determine base folder based on input (BR or offset mode)
     blackref_mode = get_param(params, "blackref_mode", "image")
@@ -1901,7 +1906,7 @@ def run_z_attenuation(input_dir: str, project_root: Path, params: Dict[str, str]
     # Extract scene subfolder name from input directory (e.g., "3500006256_19_raw_converted_S0")
     input_path = Path(input_dir)
     scene_subfolder = input_path.name
-    
+
     # Build output directory WITH scene subfolder (matching black_reference.py pattern)
     out_base = project_root / f"{base_folder}{suffix}"
     out_dir = out_base / scene_subfolder  # Include scene subfolder
@@ -1914,7 +1919,7 @@ def run_z_attenuation(input_dir: str, project_root: Path, params: Dict[str, str]
     # Parse channel selection
     zatt_channels_str = get_param(params, "zatt_channels", "")
     channels_list = [ch.strip() for ch in zatt_channels_str.split(",") if ch.strip()] if zatt_channels_str else None
-    
+
     run_z_attenuation_correction(
         input_dir=input_dir,
         output_dir=str(out_dir),
@@ -1951,7 +1956,7 @@ def run_z_attenuation(input_dir: str, project_root: Path, params: Dict[str, str]
 def process_raw_extraction_batch(
     dataset_paths: 'pd.DataFrame',
     project_root: Path,
-    params: Dict[str, str],
+    params: dict[str, str],
     progress_callback=None,
     output_callback=None
 ) -> int:
@@ -1975,7 +1980,7 @@ def process_raw_extraction_batch(
     int
         Number of files successfully processed
     """
-    selected_files = dataset_paths[(dataset_paths['valid'] == True) & (dataset_paths['selected'] == True)]
+    selected_files = dataset_paths[(dataset_paths['valid']) & (dataset_paths['selected'])]
     total = len(selected_files)
     success_count = 0
 
@@ -1995,7 +2000,7 @@ def process_raw_extraction_batch(
             run_raw_extraction(filepath, project_root, params)
             success_count += 1
             if output_callback:
-                output_callback(f"  ✓ Success")
+                output_callback("  ✓ Success")
         except Exception as e:
             if output_callback:
                 output_callback(f"  ✗ Error: {e}")
@@ -2006,7 +2011,7 @@ def process_raw_extraction_batch(
 def process_black_reference_batch(
     dataset_paths: 'pd.DataFrame',
     project_root: Path,
-    params: Dict[str, str],
+    params: dict[str, str],
     progress_callback=None,
     output_callback=None
 ) -> int:
@@ -2030,7 +2035,7 @@ def process_black_reference_batch(
     int
         Number of files successfully processed
     """
-    selected_files = dataset_paths[(dataset_paths['valid'] == True) & (dataset_paths['selected'] == True)]
+    selected_files = dataset_paths[(dataset_paths['valid']) & (dataset_paths['selected'])]
     total = len(selected_files)
     success_count = 0
 
@@ -2053,7 +2058,7 @@ def process_black_reference_batch(
             run_black_reference(filepath, project_root, params)
             success_count += 1
             if output_callback:
-                output_callback(f"  ✓ Success")
+                output_callback("  ✓ Success")
         except Exception as e:
             if output_callback:
                 output_callback(f"  ✗ Error: {e}")
@@ -2064,7 +2069,7 @@ def process_black_reference_batch(
 def process_z_attenuation_batch(
     dataset_paths: 'pd.DataFrame',
     project_root: Path,
-    params: Dict[str, str],
+    params: dict[str, str],
     input_base_folder: str,
     progress_callback=None,
     output_callback=None
@@ -2093,7 +2098,7 @@ def process_z_attenuation_batch(
     """
     from bfs2.preprocessing.crop import get_crop_suffix
 
-    selected_files = dataset_paths[(dataset_paths['valid'] == True) & (dataset_paths['selected'] == True)]
+    selected_files = dataset_paths[(dataset_paths['valid']) & (dataset_paths['selected'])]
     total = len(selected_files)
     success_count = 0
 
@@ -2123,10 +2128,10 @@ def process_z_attenuation_batch(
         try:
             # Import scene detection helper
             from bfs2.preprocessing.z_attenuation import detect_scene_subfolders
-            
+
             # Base input directory
             input_base = project_root / f"{input_base_folder}{suffix}"
-            
+
             # Detect scene subfolders (e.g., filename_S0, filename_S1)
             scene_subfolders = detect_scene_subfolders(input_base, filename_stem)
 
@@ -2138,30 +2143,30 @@ def process_z_attenuation_batch(
                 # Check skip-if-exists setting
                 skip_if_exists_param = params.get("zatt_skip_if_exists", "False")
                 skip_if_exists = str(skip_if_exists_param).lower() in ("true", "1", "yes")
-                
+
                 if output_callback:
                     output_callback(f"  [DEBUG] zatt_skip_if_exists param: '{skip_if_exists_param}' -> {skip_if_exists}")
-                
+
                 for scene_subfolder in scene_subfolders:
                     scene_input_dir = input_base / scene_subfolder
-                    
+
                     if not scene_input_dir.exists():
                         raise FileNotFoundError(f"Input directory not found: {scene_input_dir}")
-                    
+
                     # Check if output already exists (batch-level check)
                     if skip_if_exists:
                         output_suffix = get_crop_suffix(params)
                         output_scene_dir = project_root / f"{input_base_folder}_AttenuationCorrected{output_suffix}" / scene_subfolder
-                        
+
                         if output_callback:
                             output_callback(f"  [DEBUG] Checking output: {output_scene_dir}")
                             output_callback(f"  [DEBUG] Output exists: {output_scene_dir.exists()}")
-                        
+
                         if output_scene_dir.exists():
                             tiff_files = list(output_scene_dir.glob("*.tif")) + list(output_scene_dir.glob("*.tiff"))
                             if output_callback:
                                 output_callback(f"  [DEBUG] Found {len(tiff_files)} TIFF files in output")
-                            
+
                             if len(tiff_files) > 0:
                                 if output_callback:
                                     output_callback(f"  ⏭️ Skipping scene (output exists): {scene_subfolder}")
@@ -2169,14 +2174,14 @@ def process_z_attenuation_batch(
                     else:
                         if output_callback:
                             output_callback(f"  [DEBUG] Skip check disabled, will process scene: {scene_subfolder}")
-                    
+
                     if output_callback:
                         output_callback(f"  Processing scene: {scene_subfolder}")
-                    
+
                     # Run z-attenuation on this scene directory
                     try:
                         output_dir = run_z_attenuation(str(scene_input_dir), project_root, params)
-                        
+
                         if output_callback:
                             output_callback(f"    ✓ Success → {Path(output_dir).name}")
                     except Exception as e:
@@ -2187,13 +2192,13 @@ def process_z_attenuation_batch(
                             output_callback(f"    Error: {str(e)}")
                             output_callback(f"    Full traceback:\n{error_details}")
                         raise
-                
+
                 success_count += 1
             else:
                 # Fallback: no scene subfolders detected
                 if output_callback:
-                    output_callback(f"  No scene subfolders detected, using direct path")
-                
+                    output_callback("  No scene subfolders detected, using direct path")
+
                 input_dir = input_base / filename_stem
 
                 if not input_dir.exists():
@@ -2202,23 +2207,23 @@ def process_z_attenuation_batch(
                 # Check if output already exists (batch-level check)
                 skip_if_exists_param = params.get("zatt_skip_if_exists", "False")
                 skip_if_exists = str(skip_if_exists_param).lower() in ("true", "1", "yes")
-                
+
                 if output_callback:
                     output_callback(f"  [DEBUG] zatt_skip_if_exists param: '{skip_if_exists_param}' -> {skip_if_exists}")
-                
+
                 if skip_if_exists:
                     output_suffix = get_crop_suffix(params)
                     output_dir_check = project_root / f"{input_base_folder}_AttenuationCorrected{output_suffix}" / filename_stem
-                    
+
                     if output_callback:
                         output_callback(f"  [DEBUG] Checking output: {output_dir_check}")
                         output_callback(f"  [DEBUG] Output exists: {output_dir_check.exists()}")
-                    
+
                     if output_dir_check.exists():
                         tiff_files = list(output_dir_check.glob("*.tif")) + list(output_dir_check.glob("*.tiff"))
                         if output_callback:
                             output_callback(f"  [DEBUG] Found {len(tiff_files)} TIFF files in output")
-                        
+
                         if len(tiff_files) > 0:
                             if output_callback:
                                 output_callback(f"  ⏭️ Skipping (output exists): {filename_stem}")
@@ -2226,7 +2231,7 @@ def process_z_attenuation_batch(
                             continue
                 else:
                     if output_callback:
-                        output_callback(f"  [DEBUG] Skip check disabled, will process")
+                        output_callback("  [DEBUG] Skip check disabled, will process")
 
                 # Run z-attenuation on this directory
                 output_dir = run_z_attenuation(str(input_dir), project_root, params)
@@ -2234,7 +2239,7 @@ def process_z_attenuation_batch(
 
                 if output_callback:
                     output_callback(f"  ✓ Success → {Path(output_dir).name}")
-                    
+
         except Exception as e:
             if output_callback:
                 output_callback(f"  ✗ Error: {e}")
@@ -2246,8 +2251,8 @@ def find_local_tiff_dir(
     filepath: str,
     project_root: Path,
     folder_name: str,
-    params: Dict[str, str]
-) -> Optional[Path]:
+    params: dict[str, str]
+) -> Path | None:
     """Find local TIFF directory for a given raw file.
 
     Parameters
@@ -2277,7 +2282,7 @@ def find_local_tiff_dir(
     else:
         # Local file or directory
         filepath_obj = Path(filepath)
-        
+
         # If filepath is a directory (folder of TIFFs), extract base name from TIFF files inside
         if filepath_obj.is_dir():
             # Look for TIFF files with timepoint pattern
@@ -2314,7 +2319,7 @@ def find_local_tiff_dir(
     print(f"[find_local_tiff_dir] base_dir.exists(): {base_dir.exists()}", flush=True)
 
     if not base_dir.exists():
-        print(f"[find_local_tiff_dir] FAILED: base_dir does not exist", flush=True)
+        print("[find_local_tiff_dir] FAILED: base_dir does not exist", flush=True)
         return None
 
     # raw_extraction.py creates scene subdirectories: {filename_stem}_S{scene_idx}
@@ -2323,7 +2328,7 @@ def find_local_tiff_dir(
     print(f"[find_local_tiff_dir] Searching for: {base_dir / search_pattern}", flush=True)
     scene_folders = list(base_dir.glob(search_pattern))
     print(f"[find_local_tiff_dir] Found scene_folders: {[f.name for f in scene_folders]}", flush=True)
-    
+
     # Also try case-insensitive search if no exact match found
     if not scene_folders:
         # Search all _S* folders and check case-insensitively
@@ -2352,14 +2357,14 @@ def find_local_tiff_dir(
             print(f"[find_local_tiff_dir] SUCCESS (fallback): Returning {tiff_dir}", flush=True)
             return tiff_dir
 
-    print(f"[find_local_tiff_dir] FAILED: No matching TIFF directory found", flush=True)
+    print("[find_local_tiff_dir] FAILED: No matching TIFF directory found", flush=True)
     return None
 
 
 def run_denoise_cp3(
     raw: str,
     out_root: Path,
-    params: Dict[str, str],
+    params: dict[str, str],
     scene_sel: str = "",
     output_folder_name: str = "Raw_Denoised"
 ) -> str:
@@ -2445,11 +2450,11 @@ def run_denoise_cp3(
 def run_batch_preprocessing(
     dataset_paths: pd.DataFrame,
     project_root: Path,
-    params: Dict[str, str],
-    progress_callback: Optional[Callable] = None,
-    output_callback: Optional[Callable] = None,
+    params: dict[str, str],
+    progress_callback: Callable | None = None,
+    output_callback: Callable | None = None,
     use_streamlit: bool = True
-) -> Dict[str, str]:
+) -> dict[str, str]:
     """Run preprocessing chain (BR → Atten → Denoise) for multiple files from CSV.
 
     Parameters
@@ -2473,12 +2478,12 @@ def run_batch_preprocessing(
         Mapping of input paths to final output directories
     """
     from bfs2.preprocessing.crop import get_output_folder_name_with_crop
-    
+
     # Get preprocessing flags
     blackref_enabled = get_param(params, "blackref_enabled", False)
     zatt_enabled = get_param(params, "zatt_enabled", False)
     denoise_enabled = get_param(params, "denoise_enabled", False)
-    
+
     # Validate: attenuation requires BR first
     if zatt_enabled and not blackref_enabled:
         error_msg = "Attenuation correction requires Black Reference Subtraction to be enabled first."
@@ -2487,11 +2492,11 @@ def run_batch_preprocessing(
         else:
             print(f"ERROR: {error_msg}")
         raise ValueError(error_msg)
-    
+
     # Filter to selected files only
-    selected_files = dataset_paths[dataset_paths['selected'] == True].copy()
+    selected_files = dataset_paths[dataset_paths['selected']].copy()
     total_files = len(selected_files)
-    
+
     if total_files == 0:
         msg = "No files selected for preprocessing"
         if use_streamlit:
@@ -2499,36 +2504,35 @@ def run_batch_preprocessing(
         else:
             print(f"WARNING: {msg}")
         return {}
-    
+
     output_mapping = {}
-    
+
     for idx, row in enumerate(selected_files.itertuples(), 1):
         raw_path = row.path
         file_display = Path(raw_path).name if not is_url_path(raw_path) else raw_path.split('/')[-1]
-        
+
         if progress_callback:
             progress_callback(idx, total_files, raw_path)
-        
+
         if output_callback:
             output_callback(f"Processing {idx}/{total_files}: {file_display}")
         elif not use_streamlit:
             print(f"Processing {idx}/{total_files}: {file_display}")
-        
+
         try:
             current_dir = raw_path  # Start with raw
-            
+
             # Stage 1a: Black Reference (if enabled)
             if blackref_enabled:
                 if output_callback:
                     output_callback(f"  - Black Reference: {file_display}")
                 elif not use_streamlit:
                     print(f"  - Black Reference: {file_display}")
-                
+
                 # Temporarily override st functions if not using streamlit
                 if not use_streamlit:
-                    import builtins
                     original_st = globals().get('st')
-                    
+
                     class DummySt:
                         @staticmethod
                         def info(msg): print(f"INFO: {msg}")
@@ -2540,38 +2544,38 @@ def run_batch_preprocessing(
                         def success(msg): print(f"SUCCESS: {msg}")
                         @staticmethod
                         def caption(msg): print(f"  {msg}")
-                    
+
                     globals()['st'] = DummySt()
-                
+
                 current_dir = run_black_reference(current_dir, project_root, params)
-                
+
                 # Restore st if needed
                 if not use_streamlit and original_st:
                     globals()['st'] = original_st
-            
+
             # Stage 1b: Z-Attenuation (if enabled)
             if zatt_enabled:
                 if output_callback:
                     output_callback(f"  - Z-Attenuation: {file_display}")
                 elif not use_streamlit:
                     print(f"  - Z-Attenuation: {file_display}")
-                
+
                 if not use_streamlit:
                     original_st = globals().get('st')
                     globals()['st'] = DummySt()
-                
+
                 current_dir = run_z_attenuation(current_dir, project_root, params)
-                
+
                 if not use_streamlit and original_st:
                     globals()['st'] = original_st
-            
+
             # Stage 1c: Denoise (if enabled)
             if denoise_enabled:
                 if output_callback:
                     output_callback(f"  - Denoise: {file_display}")
                 elif not use_streamlit:
                     print(f"  - Denoise: {file_display}")
-                
+
                 # Determine base folder name based on preprocessing chain
                 if blackref_enabled and zatt_enabled:
                     base_folder_name = "BROffsetCorrected_AttenuationCorrected_Denoised"
@@ -2579,17 +2583,17 @@ def run_batch_preprocessing(
                     base_folder_name = "BROffsetCorrected_Denoised"
                 else:
                     base_folder_name = "Raw_Denoised"
-                
+
                 # Add crop suffix if enabled
                 output_folder_name = get_output_folder_name_with_crop(base_folder_name, params)
-                
+
                 if not use_streamlit:
                     original_st = globals().get('st')
                     globals()['st'] = DummySt()
-                
+
                 # Get scene from row if available
                 scene = getattr(row, 'scenes', '')
-                
+
                 current_dir = run_denoise_cp3(
                     current_dir,
                     project_root,
@@ -2597,17 +2601,17 @@ def run_batch_preprocessing(
                     scene,
                     output_folder_name=output_folder_name
                 )
-                
+
                 if not use_streamlit and original_st:
                     globals()['st'] = original_st
-            
+
             output_mapping[raw_path] = current_dir
-            
+
             if output_callback:
                 output_callback(f"  ✓ Complete: {current_dir}")
             elif not use_streamlit:
                 print(f"  ✓ Complete: {current_dir}")
-        
+
         except Exception as e:
             error_msg = f"Failed to process {file_display}: {e}"
             if use_streamlit:
@@ -2618,23 +2622,23 @@ def run_batch_preprocessing(
                 print(f"ERROR: {error_msg}")
             # Continue with other files
             continue
-    
+
     return output_mapping
 
 
 def run_pipeline_headless(
-    params: Dict[str, str],
+    params: dict[str, str],
     project_root: Path,
-    dataset_paths: Optional[pd.DataFrame] = None,
-    raw_path: Optional[str] = None,
-    progress_callback: Optional[Callable] = None,
-    output_callback: Optional[Callable] = None,
-    log_file: Optional[Path] = None
-) -> Dict[str, Any]:
+    dataset_paths: pd.DataFrame | None = None,
+    raw_path: str | None = None,
+    progress_callback: Callable | None = None,
+    output_callback: Callable | None = None,
+    log_file: Path | None = None
+) -> dict[str, Any]:
     """Run pipeline stages based on parameters (headless execution).
-    
+
     This function can be called from both GUI and CLI modes.
-    
+
     Parameters
     ----------
     params : Dict[str, str]
@@ -2651,7 +2655,7 @@ def run_pipeline_headless(
         Callback function(message) for status messages
     log_file : Optional[Path], optional
         Path to log file for CLI mode
-    
+
     Returns
     -------
     Dict[str, Any]
@@ -2662,7 +2666,7 @@ def run_pipeline_headless(
         - 'batch_logger': batch logger object if applicable
     """
     from bfs2.preprocessing.crop import get_output_folder_name_with_crop
-    
+
     # Determine input mode
     if dataset_paths is not None and len(dataset_paths) > 0:
         input_mode = "CSV File of Paths"
@@ -2675,7 +2679,7 @@ def run_pipeline_headless(
             'errors': ['No input provided (neither dataset_paths nor raw_path)'],
             'batch_logger': None
         }
-    
+
     # Get stage flags from parameters
     run_preprocess = get_param(params, "pipeline_run_preprocess", True)
     run_segment = get_param(params, "pipeline_run_segment", True)
@@ -2690,20 +2694,22 @@ def run_pipeline_headless(
     pp_manifest = get_param(params, "pipeline_postprocess_manifest", False)
 
     # Build stages list
+    # NOTE: Features comes BEFORE Track to enable classification-assisted tracking
+    # This allows phenotype classification (e.g., mitotic cells) to inform tracking decisions
     stages_to_run = []
     if run_preprocess:
         stages_to_run.append("preprocess")
     if run_segment:
         stages_to_run.append("segment")
-    if run_track:
-        stages_to_run.append("track")
     if run_features:
         stages_to_run.append("features")
+    if run_track:
+        stages_to_run.append("track")
     if run_postprocess:
         stages_to_run.append("postprocess")
     if run_visualize:
         stages_to_run.append("visualize")
-    
+
     total_stages = len(stages_to_run)
     if total_stages == 0:
         return {
@@ -2712,10 +2718,10 @@ def run_pipeline_headless(
             'errors': ['No pipeline stages selected'],
             'batch_logger': None
         }
-    
+
     current_stage = 0
     errors = []
-    
+
     # Stage outputs
     denoise_output = None
     seg_output = None
@@ -2723,7 +2729,7 @@ def run_pipeline_headless(
     feat_output = None
     postprocess_output = None
     batch_logger = None
-    
+
     try:
         # Stage 1: Preprocessing (Black Ref → Attenuation → Denoise)
         if "preprocess" in stages_to_run:
@@ -2731,12 +2737,12 @@ def run_pipeline_headless(
                 output_callback(f"Stage {current_stage + 1}/{total_stages}: Preprocessing...")
             if progress_callback:
                 progress_callback(current_stage, total_stages, "Preprocessing")
-            
+
             # Check preprocessing flags
             blackref_enabled = get_param(params, "blackref_enabled", False)
             zatt_enabled = get_param(params, "zatt_enabled", False)
             denoise_enabled = get_param(params, "denoise_enabled", False)
-            
+
             # Validate: attenuation requires BR first
             if zatt_enabled and not blackref_enabled:
                 error_msg = "Attenuation correction requires Black Reference Subtraction to be enabled first."
@@ -2749,12 +2755,12 @@ def run_pipeline_headless(
                     'errors': errors,
                     'batch_logger': None
                 }
-            
+
             if input_mode == "CSV File of Paths":
                 # Use batch preprocessing
                 if output_callback:
                     output_callback("Running batch preprocessing...")
-                
+
                 try:
                     output_mapping = run_batch_preprocessing(
                         dataset_paths=dataset_paths,
@@ -2776,24 +2782,24 @@ def run_pipeline_headless(
                 # Single path mode - chain preprocessing steps
                 current_dir = raw_path
                 scene = get_param(params, "scene", "")
-                
+
                 # Stage 1a: Black Reference (if enabled)
                 if blackref_enabled:
                     if output_callback:
-                        output_callback(f"  - Black Reference...")
+                        output_callback("  - Black Reference...")
                     current_dir = run_black_reference(current_dir, project_root, params)
-                
+
                 # Stage 1b: Z-Attenuation (if enabled)
                 if zatt_enabled:
                     if output_callback:
-                        output_callback(f"  - Z-Attenuation...")
+                        output_callback("  - Z-Attenuation...")
                     current_dir = run_z_attenuation(current_dir, project_root, params)
-                
+
                 # Stage 1c: Denoise (if enabled)
                 if denoise_enabled:
                     if output_callback:
-                        output_callback(f"  - Denoise...")
-                    
+                        output_callback("  - Denoise...")
+
                     # Determine base folder name based on preprocessing chain
                     if blackref_enabled and zatt_enabled:
                         base_folder_name = "BROffsetCorrected_AttenuationCorrected_Denoised"
@@ -2801,9 +2807,9 @@ def run_pipeline_headless(
                         base_folder_name = "BROffsetCorrected_Denoised"
                     else:
                         base_folder_name = "Raw_Denoised"
-                    
+
                     output_folder_name = get_output_folder_name_with_crop(base_folder_name, params)
-                    
+
                     current_dir = run_denoise_cp3(
                         current_dir,
                         project_root,
@@ -2811,30 +2817,30 @@ def run_pipeline_headless(
                         scene,
                         output_folder_name=output_folder_name
                     )
-                
+
                 denoise_output = current_dir
-            
+
             current_stage += 1
             if progress_callback:
                 progress_callback(current_stage, total_stages, "Preprocessing complete")
-        
+
         # Stage 2: Segment
         if "segment" in stages_to_run:
             if output_callback:
                 output_callback(f"Stage {current_stage + 1}/{total_stages}: Segmenting...")
             if progress_callback:
                 progress_callback(current_stage, total_stages, "Segmenting")
-            
+
             if input_mode == "CSV File of Paths":
                 from bfs2.segmentation.orchestrator import segment_batch_from_csv
-                
+
                 nuclei_ch = int(get_param(params, "nuclei_channel_index", "0"))
                 cyto_ch = int(get_param(params, "cyto_channel_index", "1"))
-                
+
                 def seg_progress_callback(current, total, filename):
                     if progress_callback:
                         progress_callback(current_stage, total_stages, f"Segmenting {current}/{total}: {Path(filename).name}")
-                
+
                 batch_logger = segment_batch_from_csv(
                     dataset_paths=dataset_paths,
                     output_base_dir=project_root / "segment",
@@ -2851,30 +2857,63 @@ def run_pipeline_headless(
                     seg_input = denoise_output
                 else:
                     seg_input = raw_path
-                
+
                 seg_output = run_segmentation(seg_input, project_root, params)
-            
+
             current_stage += 1
             if progress_callback:
                 progress_callback(current_stage, total_stages, "Segmentation complete")
-        
-        # Stage 3: Track
+
+        # Stage 3: Features (BEFORE Track to enable classification-assisted tracking)
+        if "features" in stages_to_run:
+            if output_callback:
+                output_callback(f"Stage {current_stage + 1}/{total_stages}: Extracting Features...")
+            if progress_callback:
+                progress_callback(current_stage, total_stages, "Extracting Features")
+
+            if input_mode == "CSV File of Paths":
+                from bfs2.features.batch_features import features_batch_from_csv
+
+                def feat_progress_callback(current, total, filename):
+                    if progress_callback:
+                        progress_callback(current_stage, total_stages, f"Features {current}/{total}: {Path(filename).name}")
+
+                batch_logger = features_batch_from_csv(
+                    dataset_paths=dataset_paths,
+                    output_base_dir=project_root / "FEATURES",
+                    params=params,
+                    features_function=run_features,
+                    progress_callback=feat_progress_callback,
+                    output_callback=output_callback,
+                )
+                feat_output = str(project_root / "FEATURES")
+            else:
+                # Single path mode - use segmentation output for features
+                if not seg_output:
+                    seg_output = str(project_root / "SEG")
+                feat_output = run_features(raw_path, seg_output, project_root, params)
+
+            current_stage += 1
+            if progress_callback:
+                progress_callback(current_stage, total_stages, "Feature extraction complete")
+
+        # Stage 4: Track (AFTER Features to use classification for tracking decisions)
         if "track" in stages_to_run:
             if output_callback:
                 output_callback(f"Stage {current_stage + 1}/{total_stages}: Tracking...")
             if progress_callback:
                 progress_callback(current_stage, total_stages, "Tracking")
-            
+
             if input_mode == "CSV File of Paths":
                 from bfs2.tracking.batch_tracking import track_batch_from_csv
-                
+
                 def track_progress_callback(current, total, filename):
                     if progress_callback:
                         progress_callback(current_stage, total_stages, f"Tracking {current}/{total}: {Path(filename).name}")
-                
+
                 track_input_source = params.get("track_input_source", "segment")
                 track_output_name = f"{track_input_source}_tracked"
-                
+
                 batch_logger = track_batch_from_csv(
                     dataset_paths=dataset_paths,
                     output_base_dir=project_root / track_output_name,
@@ -2890,43 +2929,10 @@ def run_pipeline_headless(
                 if not seg_output:
                     seg_output = str(project_root / "SEG")
                 track_output = run_tracking(seg_output, project_root, params)
-            
+
             current_stage += 1
             if progress_callback:
                 progress_callback(current_stage, total_stages, "Tracking complete")
-        
-        # Stage 4: Features
-        if "features" in stages_to_run:
-            if output_callback:
-                output_callback(f"Stage {current_stage + 1}/{total_stages}: Extracting Features...")
-            if progress_callback:
-                progress_callback(current_stage, total_stages, "Extracting Features")
-            
-            if input_mode == "CSV File of Paths":
-                from bfs2.features.batch_features import features_batch_from_csv
-                
-                def feat_progress_callback(current, total, filename):
-                    if progress_callback:
-                        progress_callback(current_stage, total_stages, f"Features {current}/{total}: {Path(filename).name}")
-                
-                batch_logger = features_batch_from_csv(
-                    dataset_paths=dataset_paths,
-                    output_base_dir=project_root / "FEATURES",
-                    params=params,
-                    features_function=run_features,
-                    progress_callback=feat_progress_callback,
-                    output_callback=output_callback,
-                )
-                feat_output = str(project_root / "FEATURES")
-            else:
-                # Single path mode
-                if not track_output:
-                    track_output = str(project_root / "TRACK")
-                feat_output = run_features(raw_path, track_output, project_root, params)
-            
-            current_stage += 1
-            if progress_callback:
-                progress_callback(current_stage, total_stages, "Feature extraction complete")
 
         # Stage 5: Postprocess (OME-Zarr conversion, network copy, manifest)
         if "postprocess" in stages_to_run:
@@ -3078,20 +3084,20 @@ def run_pipeline_headless(
                 output_callback(f"Stage {current_stage + 1}/{total_stages}: Launching Viewer...")
             if progress_callback:
                 progress_callback(current_stage, total_stages, "Launching Viewer")
-            
+
             raw_dir = str(Path(denoise_output) / "Denoised") if denoise_output else raw_path
             mask_dir = track_output if track_output else seg_output
             if mask_dir:
                 launch_napari_viewer(raw_dir, mask_dir)
-            
+
             current_stage += 1
             if progress_callback:
                 progress_callback(current_stage, total_stages, "Visualization complete")
-        
+
         # Pipeline complete
         if output_callback:
             output_callback("Pipeline complete!")
-        
+
         return {
             'success': True,
             'outputs': {
@@ -3104,19 +3110,19 @@ def run_pipeline_headless(
             'errors': errors,
             'batch_logger': batch_logger
         }
-    
+
     except Exception as e:
         error_msg = f"Pipeline failed at stage {current_stage + 1}/{total_stages}: {e}"
         errors.append(error_msg)
         if output_callback:
             output_callback(f"ERROR: {error_msg}")
-        
+
         import traceback
         tb = traceback.format_exc()
         if log_file:
             with open(log_file, 'a') as f:
                 f.write(f"\n{error_msg}\n{tb}\n")
-        
+
         return {
             'success': False,
             'outputs': {
@@ -3131,7 +3137,7 @@ def run_pipeline_headless(
         }
 
 
-def run_segmentation(input_dir: str, out_root: Path, params: Dict[str, str]) -> str:
+def run_segmentation(input_dir: str, out_root: Path, params: dict[str, str]) -> str:
     """Run Cellpose 4 segmentation using standalone script with all 76+ parameters."""
     seg_dir = out_root / "SEG"
     seg_dir.mkdir(parents=True, exist_ok=True)
@@ -3211,7 +3217,7 @@ def run_segmentation(input_dir: str, out_root: Path, params: Dict[str, str]) -> 
     # 2D stitched preprocessing
     stretch_method_stitch = get_param(params, "seg_stitch_stretch_method", "Percentile Stretch")
     cmd.extend(["--stitch_stretch_method", "percentile" if stretch_method_stitch == "Percentile Stretch" else "minmax"])
-    
+
     if stretch_method_stitch == "Percentile Stretch":
         if get_param(params, "seg_stitch_enable_percentile_stretch", True):
             cmd.append("--stitch_enable_percentile_stretch")
@@ -3226,7 +3232,7 @@ def run_segmentation(input_dir: str, out_root: Path, params: Dict[str, str]) -> 
             cmd.append("--stitch_minmax_auto")
         cmd.extend(["--stitch_minmax_min", str(get_param(params, "seg_stitch_minmax_min", 0))])
         cmd.extend(["--stitch_minmax_max", str(get_param(params, "seg_stitch_minmax_max", 65535))])
-    
+
     if get_param(params, "seg_stitch_norm3d", True):
         cmd.append("--stitch_norm3d")
     if get_param(params, "seg_stitch_invert", False):
@@ -3239,7 +3245,7 @@ def run_segmentation(input_dir: str, out_root: Path, params: Dict[str, str]) -> 
     # 3D flows preprocessing
     stretch_method_flow = get_param(params, "seg_flow_stretch_method", "Percentile Stretch")
     cmd.extend(["--flow_stretch_method", "percentile" if stretch_method_flow == "Percentile Stretch" else "minmax"])
-    
+
     if stretch_method_flow == "Percentile Stretch":
         if get_param(params, "seg_flow_enable_percentile_stretch", True):
             cmd.append("--flow_enable_percentile_stretch")
@@ -3254,7 +3260,7 @@ def run_segmentation(input_dir: str, out_root: Path, params: Dict[str, str]) -> 
             cmd.append("--flow_minmax_auto")
         cmd.extend(["--flow_minmax_min", str(get_param(params, "seg_flow_minmax_min", 0))])
         cmd.extend(["--flow_minmax_max", str(get_param(params, "seg_flow_minmax_max", 65535))])
-    
+
     if get_param(params, "seg_flow_norm3d", True):
         cmd.append("--flow_norm3d")
     if get_param(params, "seg_flow_invert", False):
@@ -3354,12 +3360,12 @@ def run_segmentation(input_dir: str, out_root: Path, params: Dict[str, str]) -> 
     return str(seg_dir)
 
 
-def run_tracking(seg_dir: str, out_root: Path, params: Dict[str, str]) -> str:
+def run_tracking(seg_dir: str, out_root: Path, params: dict[str, str]) -> str:
     """Run nucleus tracking using bfs2.tracking modules (direct import).
-    
+
     Thread-safe version using direct Python imports for better performance
     and error handling. No subprocess overhead.
-    
+
     Parameters
     ----------
     seg_dir : str
@@ -3368,29 +3374,29 @@ def run_tracking(seg_dir: str, out_root: Path, params: Dict[str, str]) -> str:
         Output root directory (project root or TRACK directory).
     params : Dict[str, str]
         Tracking parameters from UI.
-        
+
     Returns
     -------
     str
         Path to tracking output directory.
     """
     # Import tracking orchestrator
-    from bfs2.tracking import run_tracking as tracking_orchestrator
-    
     # Handle different path scenarios:
     # 1. out_root is project root -> create {input_source}_tracked subdirectory
-    # 2. out_root is already a _tracked dir or scene-specific -> use it directly  
+    # 2. out_root is already a _tracked dir or scene-specific -> use it directly
     # 3. out_root is scene-specific dir inside _tracked (batch mode) -> use it directly
     import re
-    
+
+    from bfs2.tracking import run_tracking as tracking_orchestrator
+
     # Check if out_root is already a tracking output directory or scene-specific
     is_track_dir = (
-        out_root.name.endswith('_tracked') or 
+        out_root.name.endswith('_tracked') or
         re.search(r'_S\d+$', out_root.name) or
         '_tracked' in str(out_root) or
         out_root.name == "TRACK"  # Legacy support
     )
-    
+
     if is_track_dir:
         # Already a tracking output directory or scene-specific subdirectory
         track_dir = out_root
@@ -3399,12 +3405,12 @@ def run_tracking(seg_dir: str, out_root: Path, params: Dict[str, str]) -> str:
         track_input_source = params.get("track_input_source", "segment")
         track_output_name = f"{track_input_source}_tracked"
         track_dir = out_root / track_output_name
-    
+
     track_dir.mkdir(parents=True, exist_ok=True)
-    
+
     # Parse timepoint range if specified
     tp_range = parse_timepoint_range(get_param(params, "tp_range", ""))
-    
+
     # Convert string params to appropriate types for tracking orchestrator
     tracking_params = {
         # Basic tracking
@@ -3413,7 +3419,7 @@ def run_tracking(seg_dir: str, out_root: Path, params: Dict[str, str]) -> str:
         'gap_closing': get_param(params, 'track_gap_closing', 'True') == 'True',
         'max_gap_length': int(get_param(params, 'track_max_gap', 3)),
         'enable_mitosis': get_param(params, 'track_mitosis_detection', 'True') == 'True',
-        
+
         # Advanced parameters
         'global_window': int(get_param(params, 'track_global_window', 0)),
         'max_jump_factor': float(get_param(params, 'track_max_jump_factor', 1.9)),
@@ -3421,12 +3427,12 @@ def run_tracking(seg_dir: str, out_root: Path, params: Dict[str, str]) -> str:
         'z_scale': float(get_param(params, 'track_z_scale', 3.125)),
         'dist_weight_in_cost': float(get_param(params, 'track_dist_weight', 0.5)),
         'min_overlap_fraction': float(get_param(params, 'track_min_overlap', 0.2)),
-        
+
         # Post-processing
         'split_on_outlier_step': get_param(params, 'track_split_outliers', 'False') == 'True',
         'outlier_k_sigma': float(get_param(params, 'track_outlier_k_sigma', 4.0)),
         'post_filter': get_param(params, 'track_post_filter', 'False') == 'True',
-        
+
         # Post-filter parameters
         'post_filter_batch_size': int(get_param(params, 'track_post_filter_batch_size', 1000)),
         'post_filter_min_track_len': int(get_param(params, 'track_post_filter_min_len', 10)),
@@ -3435,35 +3441,35 @@ def run_tracking(seg_dir: str, out_root: Path, params: Dict[str, str]) -> str:
         'post_filter_max_total': float(get_param(params, 'track_post_filter_max_total', 300.0)),
         'post_filter_max_area_cv': float(get_param(params, 'track_post_filter_max_area_cv', 0.5)),
         'post_filter_max_disp_cv': float(get_param(params, 'track_post_filter_max_disp_cv', 1.0)),
-        
+
         # Timepoint range
         'start_timepoint': tp_range[0] if tp_range else None,
         'end_timepoint': tp_range[1] if tp_range else None,
-        
+
         # Processing options
         'max_workers': int(get_param(params, 'track_max_workers', 1)),
         'write_outputs': True,
         'debug_mode': get_param(params, 'track_debug_mode', 'False') == 'True',
     }
-    
+
     # Detect scene subfolders (for tif folder inputs that create scene structure)
     seg_path = Path(seg_dir)
     scene_subfolders = []
-    
+
     if seg_path.is_dir():
         # Look for scene subfolders matching pattern *_S[0-9]
         # Example: H2B_S0, filename_S1, etc.
         potential_scenes = sorted([
-            d for d in seg_path.iterdir() 
+            d for d in seg_path.iterdir()
             if d.is_dir() and re.search(r'_S\d+$', d.name)
         ])
-        
+
         # Verify each potential scene has mask files
         for scene_dir in potential_scenes:
             mask_files = list(scene_dir.glob("*_cp_masks.tif*"))
             if mask_files:
                 scene_subfolders.append(scene_dir.name)
-    
+
     try:
         if scene_subfolders:
             # Multiple scenes found - process each independently
@@ -3471,23 +3477,23 @@ def run_tracking(seg_dir: str, out_root: Path, params: Dict[str, str]) -> str:
                 st.info(f"Detected {len(scene_subfolders)} scene(s): {', '.join(scene_subfolders)}")
             except Exception:
                 print(f"Detected {len(scene_subfolders)} scene(s): {', '.join(scene_subfolders)}")
-            
+
             total_results = {
                 'total_tracks': 0,
                 'total_nuclei': 0,
                 'scenes_processed': 0
             }
-            
+
             for scene_name in scene_subfolders:
                 scene_seg_dir = seg_path / scene_name
                 scene_track_dir = track_dir / scene_name
                 scene_track_dir.mkdir(parents=True, exist_ok=True)
-                
+
                 try:
                     st.info(f"Running tracking on scene: {scene_name}")
                 except Exception:
                     print(f"Running tracking on scene: {scene_name}")
-                
+
                 # Call tracking orchestrator for this scene
                 result = tracking_orchestrator(
                     input_dir=scene_seg_dir,
@@ -3496,16 +3502,16 @@ def run_tracking(seg_dir: str, out_root: Path, params: Dict[str, str]) -> str:
                     progress_callback=None,
                     output_callback=None
                 )
-                
+
                 total_results['total_tracks'] += result.get('total_tracks', 0)
                 total_results['total_nuclei'] += result.get('total_nuclei', 0)
                 total_results['scenes_processed'] += 1
-                
+
                 try:
                     st.success(f"Scene {scene_name}: {result['total_tracks']} tracks, {result['total_nuclei']} nuclei")
                 except Exception:
                     print(f"Scene {scene_name}: {result['total_tracks']} tracks, {result['total_nuclei']} nuclei")
-            
+
             # Display summary
             try:
                 st.success(f"All scenes complete: {total_results['scenes_processed']} scenes, "
@@ -3519,7 +3525,7 @@ def run_tracking(seg_dir: str, out_root: Path, params: Dict[str, str]) -> str:
                 st.info(f"Running tracking: {Path(seg_dir).name} -> {track_dir.name}")
             except Exception:
                 print(f"Running tracking: {seg_dir} -> {track_dir}")
-            
+
             result = tracking_orchestrator(
                 input_dir=Path(seg_dir),
                 output_dir=track_dir,
@@ -3527,22 +3533,22 @@ def run_tracking(seg_dir: str, out_root: Path, params: Dict[str, str]) -> str:
                 progress_callback=None,
                 output_callback=None
             )
-            
+
             try:
                 st.success(f"Tracking complete: {result['total_tracks']} tracks, {result['total_nuclei']} nuclei")
             except Exception:
                 print(f"Tracking complete: {result['total_tracks']} tracks, {result['total_nuclei']} nuclei")
-            
+
             # Relabel cytoplasm masks if enabled
             if get_param(params, "track_relabel_cyto", "False") == "True":
                 try:
                     st.info("Relabeling cytoplasm masks with tracked nuclei IDs...")
                 except Exception:
                     print("Relabeling cytoplasm masks with tracked nuclei IDs...")
-                
+
                 # Get cyto source directory (segmentation input)
                 cyto_source_dir = Path(seg_dir)
-                
+
                 # Call relabeling function
                 relabel_stats = relabel_cyto_masks_with_nuclei(
                     nuclei_tracked_dir=track_dir,
@@ -3550,30 +3556,30 @@ def run_tracking(seg_dir: str, out_root: Path, params: Dict[str, str]) -> str:
                     output_dir=track_dir,  # Save alongside tracked nuclei
                     params=params
                 )
-                
+
                 try:
                     st.success(f"Cytoplasm relabeling complete: {relabel_stats['matched']} cells matched, "
                               f"{relabel_stats['unmatched']} unmatched, {relabel_stats['skipped']} skipped")
                 except Exception:
                     print(f"Cytoplasm relabeling complete: {relabel_stats['matched']} cells matched, "
                           f"{relabel_stats['unmatched']} unmatched, {relabel_stats['skipped']} skipped")
-        
+
     except Exception as e:
         error_msg = f"Tracking failed: {str(e)}"
         try:
             st.error(error_msg)
         except Exception:
             print(error_msg)
-        
+
         # Log full traceback for debugging
-        import traceback
         import logging
+        import traceback
         logger = logging.getLogger(__name__)
         logger.error(f"Tracking error: {e}")
         logger.debug(traceback.format_exc())
-        
+
         raise  # Re-raise to ensure error is propagated
-    
+
     return str(track_dir)
 
 
@@ -3584,29 +3590,29 @@ def enforce_nuclei_within_cells_shave(
 ) -> np.ndarray:
     """
     Shave nuclei voxels that extend outside their matched cell mask.
-    
+
     Args:
         nuclei_mask: Nuclei mask array
         cell_mask: Cell mask array (relabeled with nucleus IDs)
         nucleus_id: The nucleus ID to process
-        
+
     Returns:
         Modified nuclei mask with shaved voxels
     """
     # Create copy to modify
     modified_nuclei = nuclei_mask.copy()
-    
+
     # Get nucleus and its matched cell regions
     nucleus_region = (nuclei_mask == nucleus_id)
     cell_region = (cell_mask == nucleus_id)
-    
+
     # Find nuclei voxels outside cell
     outside_voxels = nucleus_region & (~cell_region)
-    
+
     # Remove those voxels from nuclei mask
     if np.any(outside_voxels):
         modified_nuclei[outside_voxels] = 0
-    
+
     return modified_nuclei
 
 
@@ -3617,25 +3623,25 @@ def enforce_nuclei_within_cells_expand(
 ) -> np.ndarray:
     """
     Expand cell mask to contain all voxels of its matched nucleus.
-    
+
     Args:
         nuclei_mask: Nuclei mask array
         cell_mask: Cell mask array (relabeled with nucleus IDs)
         nucleus_id: The nucleus ID to process
-        
+
     Returns:
         Modified cell mask with expanded regions
     """
     # Create copy to modify
     modified_cell = cell_mask.copy()
-    
+
     # Get nucleus region
     nucleus_region = (nuclei_mask == nucleus_id)
-    
+
     # Expand cell mask to include all nucleus voxels
     # This will overwrite any other cell IDs in those voxels
     modified_cell[nucleus_region] = nucleus_id
-    
+
     return modified_cell
 
 
@@ -3643,17 +3649,17 @@ def compute_cytoplasm_masks(
     nuclei_tracked_dir: Path,
     cell_tracked_dir: Path,
     output_dir: Path,
-    params: Dict[str, str]
+    params: dict[str, str]
 ) -> int:
     """
     Compute cytoplasm masks by subtracting nuclei from whole cell masks.
-    
+
     Args:
         nuclei_tracked_dir: Directory containing tracked nuclei masks (*_tracked.tif)
         cell_tracked_dir: Directory containing relabeled cell masks (*_cyto_tracked.tif)
         output_dir: Directory to save cytoplasm masks (*_cytoplasm.tif)
         params: Processing parameters
-        
+
     Returns:
         Number of cytoplasm masks created
     """
@@ -3662,63 +3668,63 @@ def compute_cytoplasm_masks(
     except ImportError as e:
         st.error(f"Required library not available: {e}")
         return 0
-    
+
     # Find all tracked nuclei masks
     nuclei_files = sorted(nuclei_tracked_dir.glob("*_tracked.tif*"))
-    
+
     if not nuclei_files:
         st.warning("No tracked nuclei masks found for cytoplasm computation")
         return 0
-    
+
     output_dir.mkdir(parents=True, exist_ok=True)
     cytoplasm_count = 0
-    
+
     # Process each timepoint
     for nuc_file in nuclei_files:
         # Parse filename to find corresponding cell mask
         nuc_name = nuc_file.stem
-        
+
         # Remove '_tracked' suffix to get base name
         if nuc_name.endswith("_tracked"):
             base_name = nuc_name[:-8]
         else:
             base_name = nuc_name
-        
+
         # Look for corresponding relabeled cell mask
         cell_pattern = f"{base_name}_cyto_tracked.tif*"
         cell_files = list(cell_tracked_dir.glob(cell_pattern))
-        
+
         if not cell_files:
             st.warning(f"No relabeled cell mask found for {nuc_file.name}, skipping cytoplasm computation")
             continue
-        
+
         cell_file = cell_files[0]
-        
+
         try:
             # Load masks
             nuclei_mask = tifffile.imread(str(nuc_file))
             cell_mask = tifffile.imread(str(cell_file))
-            
+
             # Check shape compatibility
             if nuclei_mask.shape != cell_mask.shape:
                 st.warning(f"Shape mismatch for {nuc_file.name}: nuclei {nuclei_mask.shape} vs cell {cell_mask.shape}, skipping")
                 continue
-            
+
             # Compute cytoplasm = cell - nuclei
             # Keep cell label IDs, but remove nuclei pixels
             cytoplasm_mask = cell_mask.copy()
             cytoplasm_mask[nuclei_mask > 0] = 0
-            
+
             # Save cytoplasm mask
             output_file = output_dir / f"{base_name}_cytoplasm.tif"
             tifffile.imwrite(str(output_file), cytoplasm_mask, compression='zlib')
-            
+
             cytoplasm_count += 1
-            
+
         except Exception as e:
             st.warning(f"Error computing cytoplasm for {nuc_file.name}: {e}")
             continue
-    
+
     return cytoplasm_count
 
 
@@ -3726,136 +3732,135 @@ def relabel_cyto_masks_with_nuclei(
     nuclei_tracked_dir: Path,
     cyto_source_dir: Path,
     output_dir: Path,
-    params: Dict[str, str]
-) -> Dict[str, int]:
+    params: dict[str, str]
+) -> dict[str, int]:
     """
     Relabel cytoplasm masks with tracked nuclei IDs using IoU matching.
-    
+
     Args:
         nuclei_tracked_dir: Directory containing tracked nuclei masks (*_tracked.tif)
         cyto_source_dir: Directory containing original cytoplasm masks (*_cyto.tif)
         output_dir: Directory to save relabeled cytoplasm masks (*_cyto_tracked.tif)
         params: Processing parameters
-        
+
     Returns:
         Dictionary with statistics (matched, unmatched, total_timepoints)
     """
     try:
         import tifffile
-        from scipy import ndimage
     except ImportError as e:
         st.error(f"Required library not available: {e}")
         return {"matched": 0, "unmatched": 0, "total_timepoints": 0}
-    
+
     # Find all tracked nuclei masks
     nuclei_files = sorted(nuclei_tracked_dir.glob("*_tracked.tif*"))
-    
+
     if not nuclei_files:
         st.warning("No tracked nuclei masks found for relabeling")
         return {"matched": 0, "unmatched": 0, "total_timepoints": 0}
-    
+
     stats = {
         "matched": 0,
         "unmatched": 0,
         "total_timepoints": 0,
         "skipped": 0
     }
-    
+
     # Process each timepoint
     for nuc_file in nuclei_files:
         # Parse filename to find corresponding cyto mask
         # Typical format: scene_C0_T001_tracked.tif -> scene_C0_T001_cyto.tif
         nuc_name = nuc_file.stem
-        
+
         # Remove '_tracked' suffix and look for _cyto version
         if nuc_name.endswith("_tracked"):
             base_name = nuc_name[:-8]  # Remove '_tracked'
         else:
             base_name = nuc_name
-        
+
         # Look for corresponding cyto mask in source directory
         cyto_pattern = f"{base_name}_cyto.tif*"
         cyto_files = list(cyto_source_dir.glob(cyto_pattern))
-        
+
         if not cyto_files:
             st.warning(f"No cytoplasm mask found for {nuc_file.name}, skipping")
             stats["skipped"] += 1
             continue
-        
+
         cyto_file = cyto_files[0]
-        
+
         try:
             # Load masks
             nuclei_mask = tifffile.imread(str(nuc_file))
             cyto_mask = tifffile.imread(str(cyto_file))
-            
+
             # Check shape compatibility
             if nuclei_mask.shape != cyto_mask.shape:
                 st.warning(f"Shape mismatch for {nuc_file.name}: nuclei {nuclei_mask.shape} vs cyto {cyto_mask.shape}, skipping")
                 stats["skipped"] += 1
                 continue
-            
+
             # Create relabeled cytoplasm mask
             relabeled_cyto = np.zeros_like(cyto_mask)
-            
+
             # Get unique nucleus IDs (excluding background)
             nucleus_ids = np.unique(nuclei_mask)
             nucleus_ids = nucleus_ids[nucleus_ids > 0]
-            
+
             # Track matched cells per timepoint
             matched_this_tp = 0
-            
+
             # For each nucleus ID, find best matching cytoplasm region
             for nuc_id in nucleus_ids:
                 # Get nucleus mask for this ID
                 nuc_region = (nuclei_mask == nuc_id)
-                
+
                 # Find overlapping cytoplasm regions
                 overlapping_cyto_ids = np.unique(cyto_mask[nuc_region])
                 overlapping_cyto_ids = overlapping_cyto_ids[overlapping_cyto_ids > 0]
-                
+
                 if len(overlapping_cyto_ids) == 0:
                     # No overlap found
                     continue
-                
+
                 # Calculate IoU for each overlapping region
                 best_iou = 0
                 best_cyto_id = None
-                
+
                 for cyto_id in overlapping_cyto_ids:
                     cyto_region = (cyto_mask == cyto_id)
-                    
+
                     # Calculate IoU
                     intersection = np.sum(nuc_region & cyto_region)
                     union = np.sum(nuc_region | cyto_region)
-                    
+
                     if union > 0:
                         iou = intersection / union
                         if iou > best_iou:
                             best_iou = iou
                             best_cyto_id = cyto_id
-                
+
                 # Assign nucleus ID to best matching cytoplasm region
                 if best_cyto_id is not None:
                     relabeled_cyto[cyto_mask == best_cyto_id] = nuc_id
                     matched_this_tp += 1
-            
+
             # Count unmatched cytoplasm regions
             cyto_ids = np.unique(cyto_mask)
             cyto_ids = cyto_ids[cyto_ids > 0]
             unmatched_this_tp = len(cyto_ids) - matched_this_tp
-            
+
             stats["matched"] += matched_this_tp
             stats["unmatched"] += unmatched_this_tp
             stats["total_timepoints"] += 1
-            
+
             # Apply nuclei-cell boundary enforcement if requested
             enforcement_mode = params.get("track_nuc_cell_enforcement", "shave")
-            
+
             if enforcement_mode != "none":
                 shaved_voxels = 0
                 expanded_voxels = 0
-                
+
                 # Apply enforcement for each matched nucleus
                 for nuc_id in nucleus_ids:
                     if enforcement_mode == "shave":
@@ -3866,7 +3871,7 @@ def relabel_cyto_masks_with_nuclei(
                         )
                         new_nuc_count = np.sum(nuclei_mask == nuc_id)
                         shaved_voxels += (original_nuc_count - new_nuc_count)
-                        
+
                     elif enforcement_mode == "expand":
                         # Expand cell masks to contain all nuclei voxels
                         original_cell_count = np.sum(relabeled_cyto == nuc_id)
@@ -3875,19 +3880,19 @@ def relabel_cyto_masks_with_nuclei(
                         )
                         new_cell_count = np.sum(relabeled_cyto == nuc_id)
                         expanded_voxels += (new_cell_count - original_cell_count)
-                
+
                 # Save modified nuclei mask if shaving was applied
                 if enforcement_mode == "shave" and shaved_voxels > 0:
                     tifffile.imwrite(str(nuc_file), nuclei_mask, compression='zlib')
                     print(f"[INFO] Shaved {shaved_voxels} nuclei voxels extending outside cells for {nuc_file.name}")
-                
+
                 if enforcement_mode == "expand" and expanded_voxels > 0:
                     print(f"[INFO] Expanded cell masks by {expanded_voxels} voxels to contain nuclei for {nuc_file.name}")
-            
+
             # Save relabeled mask
             output_file = output_dir / f"{base_name}_cyto_tracked.tif"
             tifffile.imwrite(str(output_file), relabeled_cyto, compression='zlib')
-            
+
         except Exception as e:
             st.warning(f"Error processing {nuc_file.name}: {e}")
             stats["skipped"] += 1
@@ -3950,7 +3955,7 @@ def detect_raw_pattern(raw_dir: str) -> str | None:
     return None
 
 
-def run_features(raw: str, track_dir: str, out_root: Path, params: Dict[str, str], append: bool = False) -> str:
+def run_features(raw: str, track_dir: str, out_root: Path, params: dict[str, str], append: bool = False) -> str:
     """Run GPU feature measurements with all parameters and multi-compartment support.
 
     Parameters
@@ -3981,10 +3986,10 @@ def run_features(raw: str, track_dir: str, out_root: Path, params: Dict[str, str
     # Get compartments to measure
     compartments_str = str(get_param(params, "feat_compartments", "nuclei"))
     compartments = [c.strip() for c in compartments_str.split(",") if c.strip()]
-    
+
     # Get input source and resolve to actual raw directory
     feat_input_source = str(get_param(params, "feat_input_source", "Auto (use latest preprocessing)"))
-    
+
     # Resolve input source to actual directory
     if feat_input_source == "Auto (use latest preprocessing)":
         # Use the raw parameter as-is (original behavior)
@@ -4005,7 +4010,7 @@ def run_features(raw: str, track_dir: str, out_root: Path, params: Dict[str, str
         else:
             # raw is already a directory
             resolved_raw = raw
-    
+
     # Use the refactored bfs2.features module for feature extraction
     if True:  # Feature extraction code path
         st.info("Running feature extraction with multi-compartment support")
@@ -4015,6 +4020,7 @@ def run_features(raw: str, track_dir: str, out_root: Path, params: Dict[str, str
 
         try:
             import argparse
+
             from bfs2.features import run_feature_extraction
 
             # Get GPU metrics and convert UI naming to script naming
@@ -4030,7 +4036,7 @@ def run_features(raw: str, track_dir: str, out_root: Path, params: Dict[str, str
 
             # Get GPU mode
             gpu_mode = str(get_param(params, "feat_gpu_mode", "auto"))
-            
+
             # Get mask patterns for base compartments
             mask_pattern_nuclei = str(get_param(params, "feat_mask_pattern_nuclei", "*_tracked.tif"))
             mask_pattern_cyto = str(get_param(params, "feat_mask_pattern_cyto", "*_cyto.tif"))
@@ -4038,36 +4044,36 @@ def run_features(raw: str, track_dir: str, out_root: Path, params: Dict[str, str
             # Process each compartment
             for comp_idx, compartment in enumerate(compartments):
                 st.info(f"Processing compartment: {compartment} ({comp_idx + 1}/{len(compartments)})")
-                
+
                 # Determine mask pattern for this compartment
                 if compartment == "nuclei":
                     # Base compartment: tracked nuclei
                     mask_pattern = mask_pattern_nuclei
                     comp_track_dir = track_dir
-                    
+
                 elif compartment == "whole_cell":
                     # Base compartment: relabeled cell masks
                     # Check for tracked cyto masks (relabeled cell masks)
                     tracked_cyto_pattern = mask_pattern_cyto.replace(".tif", "_tracked.tif")
                     test_files = list(Path(track_dir).glob(tracked_cyto_pattern))
-                    
+
                     if test_files:
                         mask_pattern = tracked_cyto_pattern
                         st.info(f"✓ Using relabeled cell masks: {mask_pattern}")
                     else:
-                        st.error(f"⚠ No relabeled cell masks found!")
+                        st.error("⚠ No relabeled cell masks found!")
                         st.error("💡 Run tracking with 'Relabel Cytoplasm Masks' enabled first")
                         st.stop()
                     comp_track_dir = track_dir
-                    
+
                 elif compartment == "cytoplasm":
                     # Derived compartment: compute (cell - nuclei)
-                    st.info(f"Computing cytoplasm masks (cell - nuclei)...")
-                    
+                    st.info("Computing cytoplasm masks (cell - nuclei)...")
+
                     # Create temporary directory for cytoplasm masks
                     cytoplasm_dir = features_dir / "temp_cytoplasm_masks"
                     cytoplasm_dir.mkdir(parents=True, exist_ok=True)
-                    
+
                     # Compute cytoplasm masks
                     num_computed = compute_cytoplasm_masks(
                         nuclei_tracked_dir=Path(track_dir),
@@ -4075,21 +4081,21 @@ def run_features(raw: str, track_dir: str, out_root: Path, params: Dict[str, str
                         output_dir=cytoplasm_dir,
                         params=params
                     )
-                    
+
                     if num_computed == 0:
                         st.error("Failed to compute cytoplasm masks. Skipping this compartment.")
                         continue
-                    
+
                     st.success(f"✓ Computed {num_computed} cytoplasm masks")
-                    
+
                     # Use computed cytoplasm masks
                     mask_pattern = "*_cytoplasm.tif"
                     comp_track_dir = str(cytoplasm_dir)
-                    
+
                 else:
                     st.warning(f"Unknown compartment '{compartment}', skipping")
                     continue
-                
+
                 # Create temporary output CSV for this compartment
                 comp_csv = features_dir / f"temp_{compartment}_{out_csv_name}"
 
@@ -4156,11 +4162,11 @@ def run_features(raw: str, track_dir: str, out_root: Path, params: Dict[str, str
 
                 # Store the path to this compartment's CSV
                 compartment_csvs.append((compartment, comp_csv))
-            
+
             # Combine all compartment CSVs into a single output
             if len(compartment_csvs) > 0:
                 st.info(f"Combining {len(compartment_csvs)} compartment result(s)...")
-                
+
                 combined_dfs = []
                 for comp_name, comp_csv_path in compartment_csvs:
                     if comp_csv_path.exists():
@@ -4170,9 +4176,9 @@ def run_features(raw: str, track_dir: str, out_root: Path, params: Dict[str, str
                         # Clean up temporary file
                         try:
                             comp_csv_path.unlink()
-                        except:
+                        except Exception:
                             pass
-                
+
                 if combined_dfs:
                     final_df = pd.concat(combined_dfs, ignore_index=True)
                     # Append to existing CSV if append=True, otherwise overwrite
@@ -4184,7 +4190,7 @@ def run_features(raw: str, track_dir: str, out_root: Path, params: Dict[str, str
                         st.success(f"Combined features saved: {features_csv} ({len(final_df)} rows, {len(compartments)} compartments)")
                 else:
                     st.warning("No compartment results to combine")
-            
+
             # Clean up temporary cytoplasm masks directory if it exists
             cytoplasm_temp_dir = features_dir / "temp_cytoplasm_masks"
             if cytoplasm_temp_dir.exists():
@@ -4194,7 +4200,7 @@ def run_features(raw: str, track_dir: str, out_root: Path, params: Dict[str, str
                     st.info("✓ Cleaned up temporary cytoplasm masks")
                 except Exception as e:
                     st.warning(f"Could not clean up temporary cytoplasm masks: {e}")
-            
+
         except Exception as e:
             st.error(f"Feature extraction error: {e}")
             import traceback
@@ -4209,7 +4215,7 @@ def run_cellprofiler_measurements(
     raw: str,
     track_dir: str,
     features_dir: Path,
-    params: Dict[str, str],
+    params: dict[str, str],
     gpu_features_csv: Path
 ) -> None:
     """
@@ -4221,8 +4227,8 @@ def run_cellprofiler_measurements(
     from bfs2.features.cp_measure_wrapper import (
         CPMeasureConfig,
         check_cp_measure_available,
-        run_cp_measurements,
         convert_cp_results_to_dataframe,
+        run_cp_measurements,
     )
     from bfs2.features.image_utils import _extract_timepoint_from_filename
 
@@ -4239,8 +4245,9 @@ def run_cellprofiler_measurements(
 
     import glob
     import re
-    import tifffile
+
     import pandas as pd
+    import tifffile
 
     st.info("Running CellProfiler measurements...")
 
@@ -4413,11 +4420,11 @@ def run_cellprofiler_measurements(
 
 
 def launch_napari_viewer(
-    raw_dir: str, 
+    raw_dir: str,
     mask_dir: str,
-    positions: Optional[List[str]] = None,
-    image_channels: Optional[List[int]] = None,
-    mask_channels: Optional[List[int]] = None
+    positions: list[str] | None = None,
+    image_channels: list[int] | None = None,
+    mask_channels: list[int] | None = None
 ) -> None:
     """Launch Napari viewer in separate process."""
     viewer_script = Path(__file__).parent / "scripts" / "visualize_tracks.py"
@@ -4426,15 +4433,15 @@ def launch_napari_viewer(
         return
 
     cmd = [sys.executable, str(viewer_script), "--raw_dir", raw_dir, "--mask_dir", mask_dir]
-    
+
     # Add optional position filter
     if positions:
         cmd.extend(["--positions", ",".join(positions)])
-    
+
     # Add optional image channels
     if image_channels:
         cmd.extend(["--image_channels", ",".join(map(str, image_channels))])
-    
+
     # Add optional mask channels
     if mask_channels:
         cmd.extend(["--mask_channels", ",".join(map(str, mask_channels))])
@@ -4482,7 +4489,7 @@ with st.sidebar:
         st.success(f"Parameters loaded: {params_csv_path}")
 
     params = ensure_default_params(params_csv_path)
-    
+
     # Always update project_root in CSV to match the current UI value
     # (ensures the CSV reflects what the user entered, not the hardcoded default)
     current_project_root = str(project_root)
@@ -4517,7 +4524,7 @@ with st.sidebar:
                         channel_updates[f'ch{idx}_name'] = ch_name
                     update_params_in_csv(params_csv_path, channel_updates, remove_prefix='ch')
                     st.caption(f"✓ Updated CSV with {len(channels)} channel names before export")
-        
+
         st.download_button(
             "Download CSV",
             data=params_csv_path.read_text(),
@@ -4528,7 +4535,7 @@ with st.sidebar:
     st.caption(f"CSV: {params_csv_path}")
 
 # Main tabs
-tabs = st.tabs(["Load Data", "Preprocessing", "Segment", "Track", "Features", "Postprocessing", "Visualize", "Pipeline"])
+tabs = st.tabs(["Load Data", "Preprocessing", "Segment", "Track", "Features", "Classification", "Postprocessing", "Visualize", "Pipeline"])
 
 # ==================== TAB: LOAD DATA ====================
 
@@ -4550,22 +4557,22 @@ with tabs[0]:
         st.session_state['dataset_paths'] = None
     if 'csv_filepath' not in st.session_state:
         st.session_state['csv_filepath'] = None
-    
+
     # Restore CSV from previous session if exists
     raw_param = get_param(params, "raw", "")
     if raw_param and Path(raw_param).suffix.lower() == '.csv' and Path(raw_param).exists():
         # CSV file path is saved - restore it
-        if (st.session_state.get('csv_filepath') != raw_param or 
+        if (st.session_state.get('csv_filepath') != raw_param or
             st.session_state.get('dataset_paths') is None):
             try:
                 # Load CSV from disk
                 dataset_df = pd.read_csv(raw_param)
-                
+
                 # Ensure required columns exist
                 if 'path' in dataset_df.columns:
                     if 'File Path' in dataset_df.columns:
                         dataset_df = dataset_df.rename(columns={'File Path': 'path'})
-                    
+
                     # Initialize missing columns
                     if 'selected' not in dataset_df.columns:
                         dataset_df['selected'] = True
@@ -4581,11 +4588,11 @@ with tabs[0]:
                         dataset_df['tp_end'] = ''
                     if 'channels' not in dataset_df.columns:
                         dataset_df['channels'] = ''
-                    
+
                     st.session_state['dataset_paths'] = dataset_df
                     st.session_state['csv_filepath'] = raw_param
                     st.session_state['input_mode'] = "CSV File of Paths"
-            except Exception as e:
+            except Exception:
                 # Failed to load CSV, clear it
                 st.session_state['csv_filepath'] = None
                 st.session_state['dataset_paths'] = None
@@ -4633,7 +4640,7 @@ with tabs[0]:
                     if (st.session_state.get('scanned_directory') != raw_path or
                         st.session_state.get('dataset_paths') is None):
 
-                        with st.spinner(f"Scanning directory for supported files..."):
+                        with st.spinner("Scanning directory for supported files..."):
                             # Scan directory (auto-populates from global settings)
                             dataset_df = scan_directory_for_files(raw_path, params)
 
@@ -4661,32 +4668,32 @@ with tabs[0]:
                             st.session_state['csv_filepath'] = str(csv_output_path)
 
                             st.success(f"✓ Found {len(dataset_df)} files. Saved to: {csv_output_path}")
-                            
+
                             # Extract and save channel metadata from first valid file
                             if len(dataset_df) > 0 and dataset_df['valid'].iloc[0]:
                                 first_file = dataset_df['path'].iloc[0]
                                 try:
                                     meta = get_bio_metadata(first_file)
-                                    
+
                                     # Store metadata in session state for Save/Export buttons
                                     if meta:
                                         st.session_state['bio_metadata'] = meta
-                                    
+
                                     if meta:
                                         channels = meta.get('channels', [])
                                         if channels:
                                             # Skip if channel names are generic/useless
                                             is_generic = all('Channel:' in str(ch) and ':' in str(ch) for ch in channels)
-                                            
+
                                             if not is_generic:
                                                 params_to_update = {'channel_count': str(len(channels))}
                                                 for idx, ch_name in enumerate(channels):
                                                     params_to_update[f'ch{idx}_name'] = ch_name
-                                                
+
                                                 update_params_in_csv(params_csv_path, params_to_update, remove_prefix='ch')
                                                 st.caption(f"✓ Detected {len(channels)} channels: {', '.join(channels)}")
                                             else:
-                                                st.caption(f"ℹ️ Generic channel names detected, will use filename-based detection")
+                                                st.caption("ℹ️ Generic channel names detected, will use filename-based detection")
                                 except Exception as e:
                                     st.caption(f"⚠️ Could not extract channel metadata: {e}")
                     else:
@@ -4716,9 +4723,9 @@ with tabs[0]:
                     for col in crop_cols:
                         if col not in display_df.columns:
                             display_df[col] = ''
-                            
+
                     display_df = display_df[['selected', 'path', 'scenes', 'tp_start', 'tp_end', 'channels'] + crop_cols + ['status']]
-                    
+
                     # Reset index for stable data_editor behavior
                     display_df = display_df.reset_index(drop=True)
 
@@ -4795,7 +4802,7 @@ with tabs[0]:
                     dataset_df['tp_start'] = edited_df['tp_start'].values
                     dataset_df['tp_end'] = edited_df['tp_end'].values
                     dataset_df['channels'] = edited_df['channels'].values
-                    
+
                     # Update crop columns
                     crop_cols = ['crop_z_min', 'crop_z_max', 'crop_y_min', 'crop_y_max', 'crop_x_min', 'crop_x_max', 'crop_use_specific_timepoint', 'crop_timepoint']
                     for col in crop_cols:
@@ -4842,7 +4849,7 @@ with tabs[0]:
                                     try:
                                         selected_indices = [int(x) for x in current_scenes_str.split(',') if x.strip()]
                                         scene_selections_config = [i in selected_indices for i in range(n_scenes_config)]
-                                    except:
+                                    except (ValueError, AttributeError):
                                         scene_selections_config = [True] * n_scenes_config
 
                                 # Checkbox grid (3 per row)
@@ -5009,17 +5016,17 @@ with tabs[0]:
                     if dataset_df['valid'].iloc[0] and BIOIO_AVAILABLE:
                         # Get metadata for the file - use first valid file from dataset
                         # (raw_path may be a directory or CSV, not an image file)
-                        first_valid = dataset_df[dataset_df['valid'] == True]
+                        first_valid = dataset_df[dataset_df['valid']]
                         if len(first_valid) > 0:
                             metadata_path = first_valid['path'].iloc[0]
                         else:
                             metadata_path = raw_path
                         meta = get_bio_metadata(metadata_path)
-                        
+
                         # Store metadata in session state for Save/Export buttons
                         if meta:
                             st.session_state['bio_metadata'] = meta
-                        
+
                         # Extract and save channel metadata to parameters CSV
                         if meta:
                             channels = meta.get('channels', [])
@@ -5027,23 +5034,23 @@ with tabs[0]:
                                 try:
                                     # Skip if channel names are generic/useless (e.g., 'Channel:0:0')
                                     is_generic = all('Channel:' in str(ch) and ':' in str(ch) for ch in channels)
-                                    
+
                                     if not is_generic:
                                         # Build updates dict with channel_count and ch*_name parameters
                                         params_to_update = {'channel_count': str(len(channels))}
                                         for idx, ch_name in enumerate(channels):
                                             params_to_update[f'ch{idx}_name'] = ch_name
-                                        
+
                                         # Remove old ch*_name parameters and add new ones
                                         update_params_in_csv(params_csv_path, params_to_update, remove_prefix='ch')
-                                        
+
                                         # Show success message inline without blocking
                                         st.caption(f"✓ Detected {len(channels)} channels: {', '.join(channels)}")
                                     else:
-                                        st.caption(f"ℹ️ Generic channel names detected, will use filename-based detection")
+                                        st.caption("ℹ️ Generic channel names detected, will use filename-based detection")
                                 except Exception as e:
                                     st.caption(f"⚠️ Could not save channel metadata: {e}")
-                        
+
                         if meta and meta.get('scenes'):
                             n_scenes_config = len(meta['scenes'])
                             scene_names_config = meta['scenes']
@@ -5060,7 +5067,7 @@ with tabs[0]:
                                 try:
                                     selected_indices = [int(x) for x in str(current_scenes_str).split(',') if x.strip()]
                                     scene_selections_config = [i in selected_indices for i in range(n_scenes_config)]
-                                except:
+                                except (ValueError, AttributeError):
                                     scene_selections_config = [True] * n_scenes_config
 
                             # Checkbox grid (3 per row)
@@ -5119,7 +5126,7 @@ with tabs[0]:
                     # Save uploaded CSV to persistent location
                     saved_csv_path = configs_dir / f"uploaded_{uploaded_csv.name}"
                     saved_csv_path.parent.mkdir(parents=True, exist_ok=True)
-                    
+
                     # Check if this is the same CSV already loaded in session state
                     if (st.session_state.get('csv_filepath') == str(saved_csv_path) and
                         st.session_state.get('dataset_paths') is not None):
@@ -5165,9 +5172,9 @@ with tabs[0]:
                     for col in crop_cols:
                         if col not in display_df.columns:
                             display_df[col] = ''
-                            
+
                     display_df = display_df[['selected', 'path', 'scenes', 'tp_start', 'tp_end', 'channels'] + crop_cols + ['status']]
-                    
+
                     # Reset index for stable data_editor behavior
                     display_df = display_df.reset_index(drop=True)
 
@@ -5244,7 +5251,7 @@ with tabs[0]:
                     dataset_df['tp_start'] = edited_df['tp_start'].values
                     dataset_df['tp_end'] = edited_df['tp_end'].values
                     dataset_df['channels'] = edited_df['channels'].values
-                    
+
                     # Update crop columns
                     crop_cols = ['crop_z_min', 'crop_z_max', 'crop_y_min', 'crop_y_max', 'crop_x_min', 'crop_x_max', 'crop_use_specific_timepoint', 'crop_timepoint']
                     for col in crop_cols:
@@ -5261,36 +5268,36 @@ with tabs[0]:
                         st.success(f" All {total_count} paths are valid | {selected_count} selected for processing")
                     else:
                         st.warning(f" {valid_count}/{total_count} paths are valid | {selected_count} selected for processing")
-                    
+
                     # Extract and save channel metadata from first valid file
                     if len(dataset_df) > 0 and dataset_df['valid'].any():
                         first_valid_idx = dataset_df[dataset_df['valid']].index[0]
                         first_file = dataset_df.loc[first_valid_idx, 'path']
                         try:
                             meta = get_bio_metadata(first_file)
-                            
+
                             # Store metadata in session state for Save/Export buttons
                             if meta:
                                 st.session_state['bio_metadata'] = meta
-                            
+
                             if meta:
                                 channels = meta.get('channels', [])
                                 if channels:
                                     # Skip if channel names are generic/useless
                                     is_generic = all('Channel:' in str(ch) and ':' in str(ch) for ch in channels)
-                                    
+
                                     if not is_generic:
                                         # Build updates dict with channel_count and ch*_name parameters
                                         params_to_update = {'channel_count': str(len(channels))}
                                         for idx, ch_name in enumerate(channels):
                                             params_to_update[f'ch{idx}_name'] = ch_name
-                                        
+
                                         # Save channel metadata to processing_parameters.csv
                                         update_params_in_csv(params_csv_path, params_to_update, remove_prefix='ch')
-                                        
+
                                         st.caption(f"✓ Detected {len(channels)} channels from first file: {', '.join(channels)}")
                                     else:
-                                        st.caption(f"ℹ️ Generic channel names detected, will use filename-based detection")
+                                        st.caption("ℹ️ Generic channel names detected, will use filename-based detection")
                         except Exception as e:
                             st.caption(f"⚠️ Could not extract channel metadata: {e}")
 
@@ -5329,7 +5336,7 @@ with tabs[0]:
                                     try:
                                         selected_indices_csv = [int(x) for x in current_scenes_str_csv.split(',') if x.strip()]
                                         scene_selections_config_csv = [i in selected_indices_csv for i in range(n_scenes_config_csv)]
-                                    except:
+                                    except (ValueError, AttributeError):
                                         scene_selections_config_csv = [True] * n_scenes_config_csv
 
                                 # Checkbox grid (3 per row)
@@ -5528,7 +5535,7 @@ with tabs[0]:
                     key="crop_xy_only",
                     help="Crop XY to percentage, keep all Z planes within ROI. Unchecked: crops Z, Y, X equally."
                 )
-                
+
                 crop_remove_zero_padding = st.checkbox(
                     "Remove Zero-Padded Borders",
                     value=get_param(params, "crop_remove_zero_padding", False),
@@ -5571,7 +5578,7 @@ with tabs[0]:
                 blackref_mode = get_param(params, "blackref_mode", "none")
                 attenuation_enabled = get_param(params, "attenuation_enabled", False)
                 denoise_enabled = get_param(params, "denoise_enabled", False)
-                
+
                 # Try folders in order of most processed to least
                 folders_to_try = []
                 if blackref_mode in ["offset", "median"]:
@@ -5582,7 +5589,7 @@ with tabs[0]:
                     if denoise_enabled:
                         folders_to_try.append("FixedOffsetCorrected_Denoised")
                     folders_to_try.append("FixedOffsetCorrected")
-                
+
                 # Try to find local TIFF directory with scene subfolder
                 local_tiff_dir = None
                 for folder_name in folders_to_try:
@@ -5591,7 +5598,7 @@ with tabs[0]:
                         print(f"Found local TIFF scene subfolder for crop: {local_tiff_dir}")
                         path_to_crop = str(local_tiff_dir)
                         break
-                
+
                 if not local_tiff_dir and folders_to_try:
                     print(f"No processed TIFF scene subfolder found. Will attempt to use raw path: {path_to_crop}")
 
@@ -5623,16 +5630,16 @@ with tabs[0]:
                     st.warning("🔍 DEBUG: Starting crop calculation...")
                     with st.spinner("Calculating crop coordinates..."):
                         try:
-                            from bfs2.preprocessing.crop import calculate_test_crop_coords, remove_zero_padded_borders
                             import tifffile
-                            from bioio import BioImage
+
+                            from bfs2.preprocessing.crop import calculate_test_crop_coords, remove_zero_padded_borders
 
                             # Load volume - try different formats
                             try:
                                 # Check if it's a URL, OME-Zarr, or special format that needs BioImage
                                 needs_bioimage = (is_url_path(path_to_crop) or
                                                 path_to_crop.lower().endswith(('.ome.zarr', '.nd2', '.czi', '.ome.tiff', '.ome.tif')))
-                                
+
                                 # Check if it's Zarr (which is a directory but needs BioImage)
                                 is_zarr = '.zarr' in str(path_to_crop).lower()
 
@@ -5659,20 +5666,20 @@ with tabs[0]:
                                         # TIFF folder - find and load first timepoint for nuclei channel
                                         nuclei_ch = st.session_state.get("nuclei_ch_idx", int(get_param(params, "nuclei_channel_index", 0)))
                                         tiff_files = sorted(
-                                            list(Path(path_to_crop).glob(f"*_C{nuclei_ch}_T*.tif")) + 
+                                            list(Path(path_to_crop).glob(f"*_C{nuclei_ch}_T*.tif")) +
                                             list(Path(path_to_crop).glob(f"*_C{nuclei_ch}_T*.tiff"))
                                         )
                                         if not tiff_files:
                                             # Fallback: try any TIFF file
                                             tiff_files = sorted(
-                                                list(Path(path_to_crop).glob("*.tif")) + 
+                                                list(Path(path_to_crop).glob("*.tif")) +
                                                 list(Path(path_to_crop).glob("*.tiff"))
                                             )
-                                        
+
                                         if not tiff_files:
                                             st.error(f"No TIFF files found in directory: {path_to_crop}")
                                             st.stop()
-                                        
+
                                         # Load first timepoint TIFF file
                                         first_tiff = tiff_files[0]
                                         print(f"Loading TIFF from folder: {first_tiff}")
@@ -5698,7 +5705,7 @@ with tabs[0]:
                             zero_padding_offset = (0, 0, 0)
                             zero_padding_removed_dims = (0, 0, 0)
                             original_vol_dims = vol.shape
-                            
+
                             if crop_remove_zero_padding:
                                 vol, zero_padding_offset, zero_padding_removed_dims = remove_zero_padded_borders(vol)
                                 print(f"Removed zero-padding before crop calculation: offset={zero_padding_offset}, removed={zero_padding_removed_dims}")
@@ -5710,7 +5717,7 @@ with tabs[0]:
                                 crop_xy_only=crop_xy_only,
                                 params=params
                             )
-                            
+
                             # Adjust crop coordinates to reference original (pre-trimmed) volume
                             if crop_remove_zero_padding:
                                 crop_coords = (
@@ -5773,11 +5780,11 @@ with tabs[0]:
                                 dataset_df = st.session_state['dataset_paths']
                                 # Find row matching original_path_to_crop (not path_to_crop which may have been modified)
                                 # Use the original path from the CSV for matching
-                                
+
                                 # Debug output
                                 st.info(f"🔍 DEBUG: Attempting to match original_path_to_crop='{original_path_to_crop}'")
                                 st.info(f"🔍 DEBUG: Paths in dataset_df: {list(dataset_df['path'].values)}")
-                                
+
                                 # For OME-Zarr files, strip the resolution level suffix (e.g., \0, \1, etc.)
                                 match_path = original_path_to_crop
                                 if match_path and '\\' in match_path and match_path.split('\\')[-1].isdigit():
@@ -5788,17 +5795,17 @@ with tabs[0]:
                                     # Handle forward slashes too
                                     match_path = '/'.join(match_path.split('/')[:-1])
                                     st.info(f"🔍 DEBUG: Stripped OME-Zarr resolution suffix. New match_path='{match_path}'")
-                                
+
                                 mask = dataset_df['path'] == match_path
                                 st.info(f"🔍 DEBUG: Exact match found: {mask.any()}")
-                                
+
                                 if not mask.any():
                                     # Try matching by basename
                                     dataset_df_basenames = dataset_df['path'].apply(lambda p: safe_basename(p) if not is_url_path(p) else p.split('/')[-1])
                                     path_basename = safe_basename(match_path) if not is_url_path(match_path) else match_path.split('/')[-1]
                                     mask = dataset_df_basenames == path_basename
                                     st.info(f"🔍 DEBUG: Basename match (looking for '{path_basename}'): {mask.any()}")
-                                
+
                                 if mask.any():
                                     idx = dataset_df[mask].index[0]
                                     # Don't update the path - keep it as the original without resolution level
@@ -5811,10 +5818,10 @@ with tabs[0]:
                                     dataset_df.loc[idx, 'crop_x_max'] = str(crop_coords[5])
                                     dataset_df.loc[idx, 'crop_use_specific_timepoint'] = str(crop_use_specific_timepoint)
                                     dataset_df.loc[idx, 'crop_timepoint'] = str(crop_timepoint)
-                                    
+
                                     st.session_state['dataset_paths'] = dataset_df
                                     st.success(f"✓ Updated crop coordinates for {safe_basename(original_path_to_crop)} in file list")
-                                    
+
                                     # Auto-save the updated CSV to the input path directory
                                     if st.session_state.get('csv_filepath'):
                                         try:
@@ -5836,7 +5843,7 @@ with tabs[0]:
                 orig = st.session_state.get('crop_original_dims')
                 crop = st.session_state.get('crop_cropped_dims')
                 reduction = (crop[0] * crop[1] * crop[2]) / (orig[0] * orig[1] * orig[2]) * 100
-                
+
                 # Check if zero-padding was removed
                 if st.session_state.get('crop_zero_padding_removed', False):
                     removed_dims = st.session_state.get('crop_zero_padding_removed_dims', (0, 0, 0))
@@ -5898,10 +5905,10 @@ with tabs[0]:
                 st.markdown("**Image Preview**")
 
                 try:
-                    from bioio import BioImage
+                    from io import BytesIO
+
                     import numpy as np
                     import tifffile
-                    from io import BytesIO
                     from PIL import Image
 
                     # Determine which path to use for preview
@@ -5951,7 +5958,7 @@ with tabs[0]:
                                             try:
                                                 # Parse "0,2,4" -> [0,2,4]
                                                 selected_scene_indices = [int(x) for x in str(scenes_config).split(',') if x.strip()]
-                                            except:
+                                            except (ValueError, AttributeError):
                                                 selected_scene_indices = list(range(n_scenes_preview))
 
                                 # Build scene options for preview dropdown
@@ -6080,7 +6087,7 @@ with tabs[0]:
                         if st.button("Load Preview", key="load_preview_single", disabled=(not selected_channels)):
                             t_start = time.perf_counter()
                             print(f"\n{'='*60}")
-                            print(f"SINGLE PATH PREVIEW - TIMING ANALYSIS")
+                            print("SINGLE PATH PREVIEW - TIMING ANALYSIS")
                             print(f"{'='*60}")
 
                             with st.spinner("Loading image..."):
@@ -6226,7 +6233,7 @@ with tabs[0]:
                                     # Display the image
                                     t0 = time.perf_counter()
                                     crop_status = " (Cropped)" if st.session_state['preview_image_info']['cropped'] else ""
-                                    z_status = f"Max Projection" if preview_z_mode == "Max Projection" else f"Z={preview_z}"
+                                    z_status = "Max Projection" if preview_z_mode == "Max Projection" else f"Z={preview_z}"
                                     # Build channel names for caption
                                     channel_names = [meta.get('channels', [])[ch] if ch < len(meta.get('channels', [])) else f"Ch{ch}" for ch in channels]
                                     channels_str = ", ".join(channel_names) if len(channel_names) <= 3 else f"{len(channel_names)} channels"
@@ -6262,7 +6269,7 @@ with tabs[0]:
                                     info = st.session_state['preview_image_info']
                                     path_name = Path(info['path']).stem
                                     ch_names = "_".join([str(c) for c in info['channels']])
-                                    z_name = f"MIP" if info['z_mode'] == "Max Projection" else f"Z{info['z_slice']}"
+                                    z_name = "MIP" if info['z_mode'] == "Max Projection" else f"Z{info['z_slice']}"
                                     crop_name = "_Crop" if info['cropped'] else ""
 
                                     title = f"{path_name}_T{info['timepoint']}_Ch{ch_names}_{z_name}{crop_name}"
@@ -6286,7 +6293,7 @@ with tabs[0]:
                     else:
                         st.caption("Unable to load metadata for preview")
 
-                except ImportError as e:
+                except ImportError:
                     st.warning("Required libraries not available for preview")
                 except Exception as e:
                     st.error(f"Preview error: {str(e)}")
@@ -6457,7 +6464,7 @@ with tabs[0]:
                                             try:
                                                 # Parse "0,2,4" -> [0,2,4]
                                                 selected_scene_indices = [int(x) for x in str(scenes_config).split(',') if x.strip()]
-                                            except:
+                                            except (ValueError, AttributeError):
                                                 selected_scene_indices = list(range(n_scenes_csv))
 
                                 # Build scene options for preview dropdown
@@ -6701,8 +6708,8 @@ with tabs[0]:
                         if 'preview_image_csv' in st.session_state:
                             if st.button("Open in New Browser Tab", key="open_new_tab_csv"):
                                 try:
-                                    from io import BytesIO
                                     import base64
+                                    from io import BytesIO
 
                                     # Convert PIL image to bytes
                                     img_buffer = BytesIO()
@@ -6762,7 +6769,7 @@ with tabs[0]:
         }
 
         # DEBUG: Log what's being saved
-        print(f"\n[DEBUG BFS.py] Saving Data Settings:", flush=True)
+        print("\n[DEBUG BFS.py] Saving Data Settings:", flush=True)
         print(f"  tp_range: '{tp_range}'", flush=True)
         print(f"  channels_to_process: '{channels_to_process}'", flush=True)
         print(f"  scene: '{scene_value}'", flush=True)
@@ -6774,13 +6781,13 @@ with tabs[0]:
             # Store CSV full path (now saved to disk in configs dir)
             if st.session_state.get('csv_filepath'):
                 updates["raw"] = st.session_state['csv_filepath']
-        
+
         # Save input mode for restoration on app restart
         updates["input_mode"] = input_mode
 
         # Save main parameters first
         params = update_params_csv(params_csv_path, updates, stage_hint="io")
-        
+
         # Add channel metadata if available (separately, with remove_prefix)
         if 'bio_metadata' in st.session_state and st.session_state['bio_metadata']:
             meta = st.session_state['bio_metadata']
@@ -6795,7 +6802,7 @@ with tabs[0]:
                         channel_updates[f'ch{idx}_name'] = ch_name
                     update_params_in_csv(params_csv_path, channel_updates, remove_prefix='ch')
                     st.caption(f"✓ Saved {len(channels)} channel names: {', '.join(channels)}")
-        
+
         st.success(f"✓ Saved {len(updates)} Load Data settings to parameters CSV")
 
 # ==================== TAB: PREPROCESSING ====================
@@ -7063,27 +7070,27 @@ with tabs[1]:
             # Try to get path from batch mode first, then single mode
             metadata_path = None
             dataset_paths = st.session_state.get('dataset_paths', None)
-            
+
             if dataset_paths is not None and len(dataset_paths) > 0:
                 # CSV batch mode - use first file for metadata
                 metadata_path = dataset_paths.iloc[0]['path']
             elif 'raw_path' in st.session_state and st.session_state['raw_path']:
                 # Single path mode
                 metadata_path = st.session_state['raw_path']
-            
+
             if metadata_path:
                 metadata = get_bio_metadata(metadata_path)
                 channels = metadata.get('channels', [])
-                
+
                 if channels:
                     st.markdown("**Channels to Process**")
                     st.caption("ℹ️ Select fluorescence channels (brightfield typically excluded)")
-                    
+
                     # Create checkboxes for each channel
                     selected_channels = []
                     num_cols = min(len(channels), 4)
                     cols = st.columns(num_cols)
-                    
+
                     for idx, channel in enumerate(channels):
                         with cols[idx % num_cols]:
                             # Default: select non-brightfield channels
@@ -7094,7 +7101,7 @@ with tabs[1]:
                                 key=f"zatt_channel_{idx}_{channel}"
                             ):
                                 selected_channels.append(channel)
-                    
+
                     # Store as param (will be saved when params are collected)
                     if selected_channels:
                         st.session_state['zatt_channels'] = ",".join(selected_channels)
@@ -7275,18 +7282,18 @@ with tabs[1]:
             # Denoise input source selection
             denoise_input_source = st.selectbox(
                 "Denoise Input Source",
-                options=["Auto (use preprocessing chain)", "Raw (no preprocessing)", 
-                         "Fixed Offset Corrected", "Attenuation Corrected", 
+                options=["Auto (use preprocessing chain)", "Raw (no preprocessing)",
+                         "Fixed Offset Corrected", "Attenuation Corrected",
                          "Fixed Offset + Attenuation Corrected"],
-                index=["Auto (use preprocessing chain)", "Raw (no preprocessing)", 
-                       "Fixed Offset Corrected", "Attenuation Corrected", 
+                index=["Auto (use preprocessing chain)", "Raw (no preprocessing)",
+                       "Fixed Offset Corrected", "Attenuation Corrected",
                        "Fixed Offset + Attenuation Corrected"].index(
                     get_param(params, "denoise_input_source", "Auto (use preprocessing chain)")
                 ),
                 key="denoise_input_source",
                 help="Select which preprocessed images to denoise. 'Auto' uses the output from enabled preprocessing steps."
             )
-            
+
             # BLACK OFFSET AUTO-SET TO 0 (moved to BR preprocessing step)
             if blackref_enabled:
                 st.info("ℹ **Black offset set to 0** (preprocessing step handles offset correction)")
@@ -7551,22 +7558,22 @@ with tabs[1]:
             print("[DEBUG] Run Preprocessing - Parameter Values:", flush=True)
             print("="*80, flush=True)
             print(f"Input Mode: {input_mode}", flush=True)
-            print(f"\nProcessing Parameters:", flush=True)
+            print("\nProcessing Parameters:", flush=True)
             print(f"  tp_range: '{get_param(params, 'tp_range', '')}'", flush=True)
             print(f"  channels_to_process: '{get_param(params, 'channels_to_process', 'all')}'", flush=True)
-            print(f"\nPreprocessing Steps Enabled:", flush=True)
+            print("\nPreprocessing Steps Enabled:", flush=True)
             print(f"  Save Raw: {save_raw}", flush=True)
             print(f"  Black Reference: {blackref_enabled} (mode: {blackref_mode})", flush=True)
             print(f"  Z-Attenuation: {zatt_enabled}", flush=True)
             print(f"  Denoise: {denoise_enabled}", flush=True)
-            print(f"\nWorker Settings:", flush=True)
+            print("\nWorker Settings:", flush=True)
             print(f"  raw_workers: {get_param(params, 'raw_workers', 8)}", flush=True)
             print(f"  blackref_workers: {get_param(params, 'blackref_workers', 8)}", flush=True)
             print(f"  zatt_workers: {get_param(params, 'zatt_workers', 2)}", flush=True)
             print(f"  denoise_batch_workers: {get_param(params, 'denoise_batch_workers', 1)}", flush=True)
             print(f"  denoise_max_workers: {get_param(params, 'denoise_max_workers', 4)}", flush=True)
             print(f"  denoise_file_workers: {get_param(params, 'denoise_file_workers', 2)}", flush=True)
-            print(f"\nSkip-If-Exists Settings:", flush=True)
+            print("\nSkip-If-Exists Settings:", flush=True)
             print(f"  raw_skip_if_exists: {get_param(params, 'raw_skip_if_exists', False)}", flush=True)
             print(f"  blackref_skip_if_exists: {get_param(params, 'blackref_skip_if_exists', False)}", flush=True)
             print(f"  zatt_skip_if_exists: {get_param(params, 'zatt_skip_if_exists', False)}", flush=True)
@@ -7605,8 +7612,8 @@ with tabs[1]:
 
             if input_mode == "CSV File of Paths":
                 # Batch mode - process all files with dynamic naming
-                from bfs2.preprocessing.denoise import denoise_batch_from_csv
                 from bfs2.preprocessing.crop import get_output_folder_name_with_crop
+                from bfs2.preprocessing.denoise import denoise_batch_from_csv
 
                 # Determine base folder name based on preprocessing chain
                 if blackref_enabled and zatt_enabled and denoise_enabled:
@@ -7645,7 +7652,7 @@ with tabs[1]:
                     try:
                         progress_bar.progress(current / total)
                         status_text.markdown(f"**Preprocessing {current}/{total} - {Path(filename).name}...**")
-                    except:
+                    except Exception:
                         # Worker thread - skip UI update, print to console instead
                         print(f"Progress: {current}/{total} - {Path(filename).name}", flush=True)
 
@@ -7654,12 +7661,12 @@ with tabs[1]:
                     try:
                         with output_container:
                             st.text(message)
-                    except:
+                    except Exception:
                         # Worker thread - print to console instead
                         print(message, flush=True)
 
                 # Run each preprocessing step conditionally with proper chaining
-                total_files = len(dataset_paths[dataset_paths['selected'] == True])
+                total_files = len(dataset_paths[dataset_paths['selected']])
                 successful_files = 0
                 current_step_output_folder = None  # Track output folder from each step
 
@@ -7751,12 +7758,12 @@ with tabs[1]:
 
                     # Get denoise input source selection
                     denoise_input_source = get_param(params, "denoise_input_source", "Auto (use preprocessing chain)")
-                    
+
                     if output_callback:
                         output_callback(f"[DEBUG Denoise] Input source selection: '{denoise_input_source}'")
                         output_callback(f"[DEBUG Denoise] zatt_enabled={zatt_enabled}, blackref_enabled={blackref_enabled}, needs_raw={needs_raw}")
                         output_callback(f"[DEBUG Denoise] current_step_output_folder={current_step_output_folder}")
-                    
+
                     # Determine which folder to use as input for denoise
                     if denoise_input_source == "Auto (use preprocessing chain)":
                         # Auto mode - use preprocessing chain output
@@ -7795,19 +7802,19 @@ with tabs[1]:
                         # Modify paths to point to local TIFF directories from previous step
                         paths_found = 0
                         paths_missing = 0
-                        
+
                         print(f"\n[DENOISE PATH RESOLUTION] denoise_input_folder: '{denoise_input_folder}'", flush=True)
                         print(f"[DENOISE PATH RESOLUTION] denoise_input_source: '{denoise_input_source}'", flush=True)
-                        
+
                         for idx, row in modified_paths.iterrows():
                             if row['selected'] and row['valid']:
                                 print(f"[DENOISE PATH RESOLUTION] Processing: {Path(row['path']).name}", flush=True)
                                 if output_callback:
                                     output_callback(f"[DEBUG Denoise] Looking for local TIFF dir for: {Path(row['path']).name}")
                                     output_callback(f"[DEBUG Denoise]   Base folder: {denoise_input_folder.replace(get_crop_suffix(params), '')}")
-                                
+
                                 local_dir = find_local_tiff_dir(row['path'], project_root, denoise_input_folder.replace(get_crop_suffix(params), ""), params)
-                                
+
                                 if local_dir:
                                     print(f"[DENOISE PATH RESOLUTION] ✓ Found: {local_dir}", flush=True)
                                     if output_callback:
@@ -7815,32 +7822,32 @@ with tabs[1]:
                                     modified_paths.at[idx, 'path'] = str(local_dir)
                                     paths_found += 1
                                 else:
-                                    print(f"[DENOISE PATH RESOLUTION] ✗ NOT FOUND - keeping original path", flush=True)
+                                    print("[DENOISE PATH RESOLUTION] ✗ NOT FOUND - keeping original path", flush=True)
                                     paths_missing += 1
                                     if output_callback:
-                                        output_callback(f"[DEBUG Denoise]   ✗ No local TIFF dir found")
+                                        output_callback("[DEBUG Denoise]   ✗ No local TIFF dir found")
                                         if denoise_input_source != "Auto (use preprocessing chain)":
                                             # User manually selected a source - fail if not found
                                             output_callback(f"❌ ERROR: Selected input source '{denoise_input_source}' not found for {Path(row['path']).name}")
                                             output_callback(f"    Expected folder: {project_root / denoise_input_folder.replace(get_crop_suffix(params), '')}")
-                                            output_callback(f"    Please ensure the selected preprocessing step has been run first.")
+                                            output_callback("    Please ensure the selected preprocessing step has been run first.")
                                         else:
                                             output_callback(f"⚠ Warning: No preprocessed TIFFs found for {Path(row['path']).name}, will use original path")
-                        
+
                         print(f"[DENOISE PATH RESOLUTION] Result: {paths_found} found, {paths_missing} missing", flush=True)
-                        
+
                         if paths_missing > 0 and denoise_input_source != "Auto (use preprocessing chain)":
-                            print(f"[DENOISE PATH RESOLUTION] ⛔ SKIPPING DENOISE - missing input files", flush=True)
+                            print("[DENOISE PATH RESOLUTION] ⛔ SKIPPING DENOISE - missing input files", flush=True)
                             if output_callback:
                                 output_callback(f"\n⛔ DENOISE SKIPPED: {paths_missing} file(s) missing from '{denoise_input_source}'")
-                                output_callback(f"   Please run the required preprocessing step first, or select 'Auto' mode.")
+                                output_callback("   Please run the required preprocessing step first, or select 'Auto' mode.")
                             denoise_dataset = None
                         else:
                             denoise_dataset = modified_paths
                     else:
                         # Use original S3 URLs/paths
                         if output_callback:
-                            output_callback(f"[DEBUG Denoise] No denoise_input_folder specified, using original S3 URLs/paths")
+                            output_callback("[DEBUG Denoise] No denoise_input_folder specified, using original S3 URLs/paths")
                         denoise_dataset = dataset_paths
 
                     # Only proceed if we have valid dataset paths
@@ -7849,8 +7856,8 @@ with tabs[1]:
                         output_folder_name = get_output_folder_name_with_crop(base_folder_name, params)
 
                         if output_callback:
-                            output_callback(f"[DEBUG Denoise] Final dataset paths being sent to denoise:")
-                            for idx, row in denoise_dataset.iterrows():
+                            output_callback("[DEBUG Denoise] Final dataset paths being sent to denoise:")
+                            for _idx, row in denoise_dataset.iterrows():
                                 if row['selected'] and row['valid']:
                                     output_callback(f"[DEBUG Denoise]   - {row['path']}")
                             output_callback(f"\n📁 DENOISE OUTPUT DIRECTORY: {project_root / output_folder_name}")
@@ -7869,7 +7876,7 @@ with tabs[1]:
                             output_callback=output_callback,
                             output_folder_name=output_folder_name,
                         )
-                        
+
                         # Check if任何 files were created
                         denoise_output_dir = project_root / output_folder_name
                         if denoise_output_dir.exists():
@@ -7877,23 +7884,23 @@ with tabs[1]:
                             if output_callback:
                                 output_callback(f"\n🔍 Post-denoise check: Found {len(all_files)} TIFF files in output directory")
                                 if all_files:
-                                    output_callback(f"📁 Sample files:")
+                                    output_callback("📁 Sample files:")
                                     for f in all_files[:5]:  # Show first 5 files
                                         output_callback(f"   - {f.relative_to(denoise_output_dir)}")
                                 else:
                                     output_callback(f"⚠️ WARNING: No TIFF files found in {denoise_output_dir}")
-                                    output_callback(f"   Check if subprocess completed successfully")
+                                    output_callback("   Check if subprocess completed successfully")
                     else:
                         # Denoise was skipped due to missing input files
                         if output_callback:
-                            output_callback(f"\n⏭️ Denoise step skipped - required preprocessing not found")
+                            output_callback("\n⏭️ Denoise step skipped - required preprocessing not found")
                         batch_logger = None
 
                     with output_container:
                         if batch_logger:
                             st.text(f"✓ Denoise: {batch_logger.successful}/{total_files} files")
                         else:
-                            st.text(f"⏭️ Denoise: skipped (missing input)")
+                            st.text("⏭️ Denoise: skipped (missing input)")
 
                     # Show batch summary
                     if batch_logger:
@@ -7901,7 +7908,7 @@ with tabs[1]:
 
                     # Offer log download
                     if batch_logger and batch_logger.log_file.exists():
-                        with open(batch_logger.log_file, 'r') as f:
+                        with open(batch_logger.log_file) as f:
                             log_data = f.read()
                         st.download_button(
                             label="Download Batch Processing Log",
@@ -8044,7 +8051,7 @@ with tabs[1]:
                         st.code(batch_logger.get_summary())
                         # Offer log download
                         if batch_logger.log_file.exists():
-                            with open(batch_logger.log_file, 'r') as f:
+                            with open(batch_logger.log_file) as f:
                                 log_data = f.read()
                             st.download_button(
                                 label="Download Batch Processing Log",
@@ -8184,7 +8191,7 @@ with tabs[2]:
     ]
     saved_input_source = get_param(params, "seg_input_source", "Raw Denoised")
     seg_input_source_index = seg_input_source_options.index(saved_input_source) if saved_input_source in seg_input_source_options else 1
-    
+
     seg_input_source = st.selectbox(
         "Segmentation Input Source",
         options=seg_input_source_options,
@@ -8428,7 +8435,7 @@ with tabs[2]:
     # Contrast Stretch for 2D Stitched
     with st.expander("Contrast Stretch - 2D Stitched Method"):
         st.markdown("**Preprocessing for 2D Stitched Segmentation**")
-        
+
         # Stretch method selection
         saved_stretch_method = get_param(params, "seg_stitch_stretch_method", "Percentile Stretch")
         stretch_method_index = 0 if saved_stretch_method == "Percentile Stretch" else 1
@@ -8439,9 +8446,9 @@ with tabs[2]:
             key="seg_stitch_stretch_method",
             horizontal=True
         )
-        
+
         stitch_cols = st.columns(3)
-        
+
         # Column 1: Stretch-specific controls
         with stitch_cols[0]:
             if st.session_state.get("seg_stitch_stretch_method", "Percentile Stretch") == "Percentile Stretch":
@@ -8457,13 +8464,13 @@ with tabs[2]:
                 if not st.session_state.get("seg_stitch_minmax_auto", True):
                     st.number_input("Fixed Min Value", value=int(get_param(params, "seg_stitch_minmax_min", 0)), min_value=0, key="seg_stitch_minmax_min")
                     st.number_input("Fixed Max Value", value=int(get_param(params, "seg_stitch_minmax_max", 65535)), min_value=0, key="seg_stitch_minmax_max")
-        
+
         # Column 2: Common controls
         with stitch_cols[1]:
             st.checkbox("Norm 3D", value=get_param(params, "seg_stitch_norm3d", True), key="seg_stitch_norm3d")
             st.checkbox("Invert", value=get_param(params, "seg_stitch_invert", False), key="seg_stitch_invert")
             st.number_input("Smooth Radius", value=int(get_param(params, "seg_stitch_smooth_radius", 0)), min_value=0, key="seg_stitch_smooth_radius")
-        
+
         # Column 3: Advanced controls
         with stitch_cols[2]:
             st.number_input("Sharpen Radius", value=int(get_param(params, "seg_stitch_sharpen_radius", 0)), min_value=0, key="seg_stitch_sharpen_radius")
@@ -8473,7 +8480,7 @@ with tabs[2]:
     # Contrast Stretch for 3D Flows
     with st.expander("Contrast Stretch - 3D Flows Method"):
         st.markdown("**Preprocessing for 3D Flows Segmentation**")
-        
+
         # Stretch method selection
         saved_flow_stretch_method = get_param(params, "seg_flow_stretch_method", "Percentile Stretch")
         flow_stretch_method_index = 0 if saved_flow_stretch_method == "Percentile Stretch" else 1
@@ -8484,9 +8491,9 @@ with tabs[2]:
             key="seg_flow_stretch_method",
             horizontal=True
         )
-        
+
         flow_cols = st.columns(3)
-        
+
         # Column 1: Stretch-specific controls
         with flow_cols[0]:
             if st.session_state.get("seg_flow_stretch_method", "Percentile Stretch") == "Percentile Stretch":
@@ -8502,13 +8509,13 @@ with tabs[2]:
                 if not st.session_state.get("seg_flow_minmax_auto", True):
                     st.number_input("Fixed Min Value", value=int(get_param(params, "seg_flow_minmax_min", 0)), min_value=0, key="seg_flow_minmax_min")
                     st.number_input("Fixed Max Value", value=int(get_param(params, "seg_flow_minmax_max", 65535)), min_value=0, key="seg_flow_minmax_max")
-        
+
         # Column 2: Common controls
         with flow_cols[1]:
             st.checkbox("Norm 3D", value=get_param(params, "seg_flow_norm3d", True), key="seg_flow_norm3d")
             st.checkbox("Invert", value=get_param(params, "seg_flow_invert", False), key="seg_flow_invert")
             st.number_input("Smooth Radius", value=int(get_param(params, "seg_flow_smooth_radius", 0)), min_value=0, key="seg_flow_smooth_radius")
-        
+
         # Column 3: Advanced controls
         with flow_cols[2]:
             st.number_input("Sharpen Radius", value=int(get_param(params, "seg_flow_sharpen_radius", 0)), min_value=0, key="seg_flow_sharpen_radius")
@@ -9003,7 +9010,7 @@ with tabs[2]:
 
                     # Offer log download
                     if batch_logger.log_file.exists():
-                        with open(batch_logger.log_file, 'r') as f:
+                        with open(batch_logger.log_file) as f:
                             log_data = f.read()
                         st.download_button(
                             label="Download Batch Processing Log",
@@ -9062,10 +9069,10 @@ with tabs[3]:
     # ========== TRACK INPUT SELECTION ==========
     st.markdown("**Segmentation Input Source**")
     st.caption("Select which segmentation output to track")
-    
+
     # Scan for existing segment directories
     available_segment_dirs = scan_segment_directories(project_root)
-    
+
     if not available_segment_dirs:
         st.warning(" No segmentation output directories found in project folder. Please run segmentation first.")
         # Provide default fallback
@@ -9074,16 +9081,16 @@ with tabs[3]:
     else:
         track_input_source_display = [display for display, _ in available_segment_dirs]
         track_input_source_options = [dir_name for _, dir_name in available_segment_dirs]
-    
+
     # Get current selection from params
     current_track_input = get_param(params, "track_input_source", "")
-    
+
     # Find index of current selection, default to 0 if not found
     try:
         current_index = track_input_source_options.index(current_track_input) if current_track_input in track_input_source_options else 0
     except (ValueError, IndexError):
         current_index = 0
-    
+
     # Dropdown selector
     track_input_source_selected_display = st.selectbox(
         "Track Input Source",
@@ -9092,17 +9099,17 @@ with tabs[3]:
         key="track_input_source_display",
         help="Select which segmentation output directory to use for tracking"
     )
-    
+
     # Get actual directory name from selection
     if available_segment_dirs:
         selected_idx = track_input_source_display.index(track_input_source_selected_display)
         track_input_source = track_input_source_options[selected_idx]
     else:
         track_input_source = "Raw_Denoised_2d_stitched"
-    
+
     # Show selected directory info
     st.caption(f" Using directory: `{track_input_source}/`")
-    
+
     # Cytoplasm mask relabeling checkbox
     track_relabel_cyto = st.checkbox(
         "Relabel Cytoplasm Masks with Tracked Nuclei IDs",
@@ -9110,7 +9117,7 @@ with tabs[3]:
         key="track_relabel_cyto",
         help="After tracking completes, relabel cytoplasm masks to match tracked nuclei IDs. Required for multi-compartment feature extraction."
     )
-    
+
     # Show enforcement option if relabeling is enabled
     if track_relabel_cyto:
         nuc_cell_enforcement = st.selectbox(
@@ -9127,7 +9134,7 @@ with tabs[3]:
         )
     else:
         nuc_cell_enforcement = "none"
-    
+
     st.markdown("---")
 
     # Basic Tracking Parameters
@@ -9510,8 +9517,9 @@ with tabs[3]:
                     status_text = st.empty()
 
                     # Import required modules
-                    from bfs2.tracking import NucleusTracker, evaluate_time_intervals
                     from pathlib import Path
+
+                    from bfs2.tracking import NucleusTracker, evaluate_time_intervals
 
                     # Get segment output directory
                     project_root = Path(st.session_state.get('project_root', Path.cwd() / 'project'))
@@ -9561,7 +9569,7 @@ with tabs[3]:
                     status_text.text("Evaluation complete!")
 
                     # Display results
-                    st.success(f" Evaluation complete!")
+                    st.success(" Evaluation complete!")
                     st.write(f"**Optimal skip**: {results['optimal_skip']}")
                     st.write(f"**Optimal interval**: {results['optimal_interval_minutes']:.2f} minutes")
                     st.write(f"**Results saved to**: {results['csv_path']}")
@@ -9591,7 +9599,7 @@ with tabs[3]:
             "track_input_source": track_input_source,
         }
         params = update_params_csv(params_csv_path, updates, stage_hint="track")
-        
+
         # Check if we're in CSV batch mode
         input_mode = st.session_state.get('input_mode', 'Single Path')
         dataset_paths = st.session_state.get('dataset_paths', None)
@@ -9629,7 +9637,7 @@ with tabs[3]:
                 # Construct output directory based on track_input_source
                 track_input_source = params.get("track_input_source", "segment")
                 track_output_name = f"{track_input_source}_tracked"
-                
+
                 batch_logger = track_batch_from_csv(
                     dataset_paths=dataset_paths,
                     output_base_dir=project_root / track_output_name,
@@ -9649,7 +9657,7 @@ with tabs[3]:
 
                 # Offer log download
                 if batch_logger.log_file.exists():
-                    with open(batch_logger.log_file, 'r') as f:
+                    with open(batch_logger.log_file) as f:
                         log_data = f.read()
                     st.download_button(
                         label="Download Batch Processing Log",
@@ -9662,7 +9670,7 @@ with tabs[3]:
                 # Single path mode - use selected track input source
                 track_input_source_value = get_param(params, "track_input_source", track_input_source)
                 seg_dir = str(project_root / track_input_source_value)
-                
+
                 if not Path(seg_dir).exists():
                     st.error(f" Segmentation output directory not found: {seg_dir}")
                     st.error(" Please run segmentation first or select a different input source.")
@@ -9702,9 +9710,9 @@ with tabs[4]:
     # Input Source Selection
     st.markdown("### Input Source")
     st.caption("Select which preprocessing output to use as input for feature extraction")
-    
+
     available_preproc_dirs = scan_preprocessing_directories(project_root)
-    
+
     if not available_preproc_dirs:
         st.warning("⚠ No preprocessing output directories found in project folder. Please run preprocessing first.")
         # Provide default fallback
@@ -9713,14 +9721,14 @@ with tabs[4]:
     else:
         feat_input_source_display = [display for display, _ in available_preproc_dirs]
         feat_input_source_options = [dir_name for _, dir_name in available_preproc_dirs]
-    
+
     # Get current selection from params
     current_feat_input = get_param(params, "feat_input_source", "Auto (use latest preprocessing)")
-    
+
     # Handle "Auto" selection - use the last (most processed) directory
     if current_feat_input == "Auto (use latest preprocessing)" and available_preproc_dirs:
         current_feat_input = feat_input_source_options[-1]  # Last one is typically most processed
-    
+
     # Find index of current selection, default to last (most processed) if not found
     try:
         if current_feat_input in feat_input_source_options:
@@ -9729,7 +9737,7 @@ with tabs[4]:
             current_index = len(feat_input_source_options) - 1 if feat_input_source_options else 0
     except (ValueError, IndexError):
         current_index = 0
-    
+
     # Dropdown selector
     feat_input_source_selected_display = st.selectbox(
         "Feature Extraction Input Source",
@@ -9738,17 +9746,17 @@ with tabs[4]:
         key="feat_input_source_display",
         help="Select which preprocessing output directory to use for feature extraction"
     )
-    
+
     # Get actual directory name from selection
     if available_preproc_dirs:
         selected_idx = feat_input_source_display.index(feat_input_source_selected_display)
         feat_input_source = feat_input_source_options[selected_idx]
     else:
         feat_input_source = "Raw"
-    
+
     # Show selected directory info
     st.caption(f"📁 Using directory: `{feat_input_source}/`")
-    
+
     st.markdown("---")
 
     st.markdown("### Basic Configuration")
@@ -9784,7 +9792,7 @@ with tabs[4]:
         channel_count = int(get_param(params, "channel_count", "1"))
         channel_names = []
         channel_indices = []
-        
+
         for ch_idx in range(channel_count):
             ch_name_param = f"ch{ch_idx}_name"
             ch_name = get_param(params, ch_name_param, None)
@@ -9795,21 +9803,21 @@ with tabs[4]:
                 # Fallback to index only
                 channel_names.append(f"Ch{ch_idx}")
             channel_indices.append(ch_idx)
-        
+
         # Parse current selection from feat_channels param
         current_channels_str = str(get_param(params, "feat_channels", "0"))
         current_channel_indices = [int(c.strip()) for c in current_channels_str.split(",") if c.strip().isdigit()]
-        
+
         # Build default selection
         default_channel_selection = []
         for idx in current_channel_indices:
             if idx < len(channel_names):
                 default_channel_selection.append(channel_names[idx])
-        
+
         # If no valid defaults, use first channel
         if not default_channel_selection and channel_names:
             default_channel_selection = [channel_names[0]]
-        
+
         feat_channels_selected = st.multiselect(
             "Channels to Measure",
             options=channel_names,
@@ -9817,14 +9825,14 @@ with tabs[4]:
             key="feat_channels_multiselect",
             help="Select channels to extract features from. Channel names loaded from metadata when available."
         )
-        
+
         # Convert selection back to indices for legacy compatibility
         feat_channels_indices = []
         for selected_name in feat_channels_selected:
             if selected_name in channel_names:
                 idx = channel_names.index(selected_name)
                 feat_channels_indices.append(channel_indices[idx])
-        
+
         # Store as comma-separated string
         feat_channels = ",".join(str(i) for i in feat_channels_indices) if feat_channels_indices else "0"
 
@@ -9852,35 +9860,35 @@ with tabs[4]:
     # Compartment Selection
     st.markdown("### Compartment Selection")
     st.caption("Select which cellular compartments to measure. Features will be extracted for each compartment.")
-    
+
     col3, col4 = st.columns(2)
-    
+
     with col3:
         # Parse current compartments selection
         current_compartments_str = str(get_param(params, "feat_compartments", "nuclei"))
         current_compartments = [c.strip() for c in current_compartments_str.split(",") if c.strip()]
-        
+
         # Compartment options
         compartment_options = {
             "nuclei": "Nuclei (tracked masks)",
             "whole_cell": "Whole Cell (relabeled cell masks)",
             "cytoplasm": "Cytoplasm (cell - nuclei, computed)"
         }
-        
+
         compartment_display = list(compartment_options.values())
         compartment_keys = list(compartment_options.keys())
-        
+
         # Build default selection
         default_compartment_selection = []
         for comp in current_compartments:
             if comp in compartment_keys:
                 idx = compartment_keys.index(comp)
                 default_compartment_selection.append(compartment_display[idx])
-        
+
         # If no valid defaults, use nuclei
         if not default_compartment_selection:
             default_compartment_selection = [compartment_display[0]]  # Nuclei
-        
+
         feat_compartments_selected = st.multiselect(
             "Compartments to Measure",
             options=compartment_display,
@@ -9888,35 +9896,35 @@ with tabs[4]:
             key="feat_compartments_multiselect",
             help="Select compartments for feature extraction. Derived compartments (ring, whole_cell) are computed from base masks."
         )
-        
+
         # Convert back to keys
         feat_compartments = []
         for selected_display in feat_compartments_selected:
             if selected_display in compartment_display:
                 idx = compartment_display.index(selected_display)
                 feat_compartments.append(compartment_keys[idx])
-        
+
         # Store as comma-separated string
         feat_compartments_str = ",".join(feat_compartments) if feat_compartments else "nuclei"
-        
+
         st.caption("💡 Derived compartments (ring, whole_cell) are computed from base masks")
-    
+
     with col4:
         # Automatically set mask patterns based on compartments (no longer shown to user)
         # These use standard naming conventions
         feat_mask_pattern_nuclei = str(get_param(params, "feat_mask_pattern_nuclei", "*_tracked.tif"))
         feat_mask_pattern_cyto = str(get_param(params, "feat_mask_pattern_cyto", "*_cyto.tif"))
-        
+
         st.markdown("**Selected Compartments**")
         st.caption(f"✓ {len(feat_compartments)} compartment(s) selected")
         for comp in feat_compartments:
             if comp == "nuclei":
-                st.caption(f"  • Nuclei → tracked masks")
+                st.caption("  • Nuclei → tracked masks")
             elif comp == "whole_cell":
-                st.caption(f"  • Whole Cell → relabeled cell masks")
+                st.caption("  • Whole Cell → relabeled cell masks")
             elif comp == "cytoplasm":
-                st.caption(f"  • Cytoplasm → computed (cell - nuclei)")
-        
+                st.caption("  • Cytoplasm → computed (cell - nuclei)")
+
         st.caption("")
         st.caption("ℹ️ Base mask patterns:")
         st.caption(f"  Nuclei tracked: `{feat_mask_pattern_nuclei}`")
@@ -9944,7 +9952,7 @@ with tabs[4]:
         else:
             try:
                 feat_t_stop_default = int(feat_t_stop_str)
-            except:
+            except (ValueError, TypeError):
                 feat_t_stop_default = -1
 
         feat_t_stop = st.number_input(
@@ -10459,7 +10467,7 @@ with tabs[4]:
 
                 # Offer log download
                 if batch_logger.log_file.exists():
-                    with open(batch_logger.log_file, 'r') as f:
+                    with open(batch_logger.log_file) as f:
                         log_data = f.read()
                     st.download_button(
                         label="Download Batch Processing Log",
@@ -10471,12 +10479,12 @@ with tabs[4]:
             else:
                 # Single path mode - use correct track directory based on track_input_source
                 raw = get_param(params, "raw", "")
-                
+
                 # Get track input source to determine correct track directory
                 track_input_source = get_param(params, "track_input_source", "Raw_Denoised_2d_stitched")
                 track_dir_name = f"{track_input_source}_tracked"
                 track_dir = str(project_root / track_dir_name)
-                
+
                 if not Path(track_dir).exists():
                     st.error(f"⚠ Tracking output directory not found: {track_dir}")
                     st.error("Please run tracking first or check track_input_source parameter.")
@@ -10492,15 +10500,349 @@ with tabs[4]:
             import traceback
             st.code(traceback.format_exc())
 
-# ==================== TAB: POSTPROCESSING ====================
+# ==================== TAB: CLASSIFICATION ====================
 
 with tabs[5]:
+    st.subheader("Classification")
+    st.markdown("Train classifiers and predict cell phenotypes using extracted features.")
+
+    # Import classification modules
+    try:
+        from bfs2.classification import (
+            AVAILABLE_CLASSIFIERS,
+            AnnotationTemplate,
+            CellAnnotationManager,
+            ClassifierTrainer,
+            FeatureLoader,
+            ReportGenerator,
+        )
+        CLASSIFICATION_AVAILABLE = True
+    except ImportError as e:
+        CLASSIFICATION_AVAILABLE = False
+        st.error(f"Classification modules not available: {e}")
+
+    if CLASSIFICATION_AVAILABLE:
+        # Ensure project_root is a Path object
+        proj_root_cls = Path(project_root) if not isinstance(project_root, Path) else project_root
+
+        # ========== ANNOTATION TEMPLATE SELECTION ==========
+        st.markdown("### Annotation Template")
+        st.caption("Select or customize the annotation classes for classification")
+
+        # Template selection
+        template_options = ["Mitotic Stages (Default)", "Custom"]
+        template_selection = st.selectbox(
+            "Template Type",
+            options=template_options,
+            index=0,
+            key="cls_template_type",
+            help="Select predefined mitotic stage classes or create custom classes"
+        )
+
+        if template_selection == "Mitotic Stages (Default)":
+            annotation_template = AnnotationTemplate()
+            class_names = annotation_template.class_names
+            st.info(f"Using {len(class_names)} classes: {', '.join(class_names)}")
+        else:
+            # Custom class input
+            custom_classes_str = st.text_area(
+                "Custom Classes (one per line)",
+                value="healthy\napoptotic\nmitotic\nother",
+                key="cls_custom_classes",
+                help="Enter class names, one per line"
+            )
+            class_names = [c.strip() for c in custom_classes_str.split("\n") if c.strip()]
+            st.info(f"Using {len(class_names)} custom classes: {', '.join(class_names)}")
+
+        st.markdown("---")
+
+        # ========== TRAINING DATA LOADING ==========
+        st.markdown("### Training Data")
+
+        col1, col2 = st.columns(2)
+
+        with col1:
+            # Features file
+            features_dir = proj_root_cls / "FEATURES"
+            if features_dir.exists():
+                feature_files = list(features_dir.glob("*.csv"))
+                if feature_files:
+                    feature_file_options = [f.name for f in feature_files]
+                    selected_feature_file = st.selectbox(
+                        "Features CSV",
+                        options=feature_file_options,
+                        key="cls_features_file",
+                        help="Select the features CSV file from feature extraction"
+                    )
+                    features_path = features_dir / selected_feature_file
+                else:
+                    st.warning("No CSV files found in FEATURES directory")
+                    features_path = None
+            else:
+                st.warning("FEATURES directory not found. Run feature extraction first.")
+                features_path = None
+
+        with col2:
+            # Annotations file
+            annotations_dir = proj_root_cls / "annotations"
+            annotations_dir.mkdir(exist_ok=True)
+
+            annotation_files = list(annotations_dir.glob("*.json")) + list(annotations_dir.glob("*.csv"))
+            if annotation_files:
+                annotation_file_options = ["Create New"] + [f.name for f in annotation_files]
+            else:
+                annotation_file_options = ["Create New"]
+
+            selected_annotation = st.selectbox(
+                "Annotations File",
+                options=annotation_file_options,
+                key="cls_annotations_file",
+                help="Select existing annotations or create new"
+            )
+
+            if selected_annotation == "Create New":
+                annotations_path = None
+                new_annotation_name = st.text_input(
+                    "New Annotation File Name",
+                    value="annotations",
+                    key="cls_new_annotation_name"
+                )
+            else:
+                annotations_path = annotations_dir / selected_annotation
+
+        st.markdown("---")
+
+        # ========== MODEL CONFIGURATION ==========
+        st.markdown("### Model Configuration")
+
+        col1, col2, col3 = st.columns(3)
+
+        with col1:
+            model_type = st.selectbox(
+                "Model Type",
+                options=list(AVAILABLE_CLASSIFIERS.keys()),
+                index=0,
+                key="cls_model_type",
+                help="Select classifier algorithm"
+            )
+
+        with col2:
+            cv_folds = st.number_input(
+                "Cross-Validation Folds",
+                min_value=2,
+                max_value=20,
+                value=5,
+                key="cls_cv_folds",
+                help="Number of folds for cross-validation"
+            )
+
+        with col3:
+            normalize_method = st.selectbox(
+                "Feature Normalization",
+                options=["none", "standard", "robust", "minmax"],
+                index=1,
+                key="cls_normalize",
+                help="Feature normalization method"
+            )
+
+        # Show model description
+        if model_type in AVAILABLE_CLASSIFIERS:
+            st.caption(f"ℹ {AVAILABLE_CLASSIFIERS[model_type]['description']}")
+
+        st.markdown("---")
+
+        # ========== TRAINING ==========
+        st.markdown("### Train Classifier")
+
+        col1, col2 = st.columns(2)
+
+        with col1:
+            train_button = st.button("🚀 Train Classifier", type="primary", key="cls_train_button")
+
+        with col2:
+            generate_report = st.checkbox(
+                "Generate Diagnostic Report",
+                value=True,
+                key="cls_generate_report",
+                help="Generate HTML report with confusion matrix and feature importance"
+            )
+
+        if train_button:
+            if features_path is None or not features_path.exists():
+                st.error("Please select a valid features file")
+            elif annotations_path is None or not annotations_path.exists():
+                st.error("Please select or create annotations first. Use Napari visualization to annotate cells.")
+            else:
+                with st.spinner("Training classifier..."):
+                    try:
+                        # Load features
+                        loader = FeatureLoader.from_csv(features_path)
+                        st.write(f"Loaded {len(loader)} samples with {len(loader.feature_columns)} features")
+
+                        # Apply normalization
+                        if normalize_method != "none":
+                            loader.normalize(method=normalize_method)
+
+                        # Load annotations
+                        if str(annotations_path).endswith(".csv"):
+                            ann_manager = CellAnnotationManager.load_csv(annotations_path)
+                        else:
+                            ann_manager = CellAnnotationManager.load(annotations_path)
+
+                        st.write(f"Loaded {len(ann_manager)} annotations")
+                        st.write(f"Class distribution: {ann_manager.get_class_counts()}")
+
+                        # Get training data
+                        X, y, sample_ids = loader.get_training_data(ann_manager)
+
+                        if len(X) == 0:
+                            st.error("No matching samples between features and annotations")
+                        else:
+                            # Train classifier
+                            trainer = ClassifierTrainer(model_type=model_type)
+                            result = trainer.fit(
+                                X, y,
+                                class_names=[c for c in ann_manager.class_names if c != "unlabeled"],
+                                feature_names=loader.feature_columns,
+                                cv_folds=cv_folds,
+                            )
+
+                            # Display results
+                            st.success("Training complete!")
+
+                            col1, col2, col3 = st.columns(3)
+                            with col1:
+                                st.metric("Accuracy", f"{result.accuracy:.1%}")
+                            with col2:
+                                st.metric("Balanced Accuracy", f"{result.balanced_accuracy:.1%}")
+                            with col3:
+                                if result.cv_scores is not None:
+                                    st.metric("CV Accuracy", f"{result.cv_scores.mean():.1%} ± {result.cv_scores.std():.1%}")
+
+                            # Per-class metrics
+                            st.markdown("#### Per-Class Metrics")
+                            import pandas as pd
+                            metrics_df = pd.DataFrame({
+                                "Class": [c for c in ann_manager.class_names if c != "unlabeled"],
+                                "Precision": result.precision,
+                                "Recall": result.recall,
+                                "F1 Score": result.f1,
+                            })
+                            st.dataframe(metrics_df, hide_index=True)
+
+                            # Save model
+                            models_dir = proj_root_cls / "models"
+                            models_dir.mkdir(exist_ok=True)
+                            model_path = models_dir / f"{model_type}_classifier.pkl"
+                            trainer.save(model_path)
+                            st.success(f"Model saved to: {model_path}")
+
+                            # Generate report
+                            if generate_report:
+                                st.markdown("#### Generating Diagnostic Report...")
+                                reports_dir = proj_root_cls / "reports"
+                                reports_dir.mkdir(exist_ok=True)
+
+                                generator = ReportGenerator()
+                                report = generator.generate(result)
+                                saved_files = report.save(reports_dir, prefix=f"{model_type}_report")
+
+                                st.success(f"Report saved to: {reports_dir}")
+                                for f in saved_files:
+                                    st.write(f"  - {f.name}")
+
+                                # Display confusion matrix if available
+                                if report.confusion_matrix_fig is not None:
+                                    st.pyplot(report.confusion_matrix_fig)
+
+                    except Exception as e:
+                        st.error(f"Training failed: {e}")
+                        import traceback
+                        st.code(traceback.format_exc())
+
+        st.markdown("---")
+
+        # ========== PREDICTION ==========
+        st.markdown("### Apply Predictions")
+
+        # Model selection for prediction
+        models_dir = proj_root_cls / "models"
+        if models_dir.exists():
+            model_files = list(models_dir.glob("*.pkl"))
+            if model_files:
+                model_file_options = [f.name for f in model_files]
+                selected_model = st.selectbox(
+                    "Trained Model",
+                    options=model_file_options,
+                    key="cls_model_file",
+                    help="Select a trained model for prediction"
+                )
+                model_path_pred = models_dir / selected_model
+            else:
+                st.info("No trained models found. Train a classifier first.")
+                model_path_pred = None
+        else:
+            st.info("No models directory found. Train a classifier first.")
+            model_path_pred = None
+
+        col1, col2 = st.columns(2)
+
+        with col1:
+            min_confidence = st.slider(
+                "Minimum Confidence",
+                min_value=0.0,
+                max_value=1.0,
+                value=0.5,
+                step=0.05,
+                key="cls_min_confidence",
+                help="Predictions below this threshold are marked as 'uncertain'"
+            )
+
+        with col2:
+            predict_button = st.button("🔮 Predict All Cells", key="cls_predict_button")
+
+        if predict_button:
+            if model_path_pred is None or not model_path_pred.exists():
+                st.error("Please select a valid model file")
+            elif features_path is None or not features_path.exists():
+                st.error("Please select a valid features file")
+            else:
+                with st.spinner("Generating predictions..."):
+                    try:
+                        from bfs2.classification import BatchClassifier
+
+                        trainer = ClassifierTrainer.load(model_path_pred)
+                        batch = BatchClassifier(trainer)
+                        predictions = batch.predict(features_path, min_confidence=min_confidence)
+
+                        # Display summary
+                        st.success(f"Generated {len(predictions)} predictions")
+                        st.write(f"Mean confidence: {predictions['confidence'].mean():.1%}")
+
+                        # Class distribution
+                        st.markdown("#### Predicted Class Distribution")
+                        class_counts = predictions["predicted_class"].value_counts()
+                        st.bar_chart(class_counts)
+
+                        # Save predictions
+                        predictions_path = proj_root_cls / "FEATURES" / "predictions.csv"
+                        predictions.to_csv(predictions_path, index=False)
+                        st.success(f"Predictions saved to: {predictions_path}")
+
+                    except Exception as e:
+                        st.error(f"Prediction failed: {e}")
+                        import traceback
+                        st.code(traceback.format_exc())
+
+# ==================== TAB: POSTPROCESSING ====================
+
+with tabs[6]:
     st.subheader("Postprocessing")
     st.markdown("Convert TIFF folders to OME-Zarr format and copy to network drives.")
 
     # Import postprocessing modules
     try:
-        from bfs2.postprocessing import convert_folder, generate_manifest, copy_to_network
+        from bfs2.postprocessing import convert_folder, copy_to_network, generate_manifest
         from bfs2.postprocessing.manifest_generator import scan_zarr_outputs
         POSTPROC_AVAILABLE = True
     except ImportError as e:
@@ -10592,7 +10934,7 @@ with tabs[5]:
 
             # Filter folders based on checkboxes
             filtered_folders = []
-            for name, count, is_mask in tiff_folders:
+            for name, _count, is_mask in tiff_folders:
                 if is_mask and include_masks_conv:
                     filtered_folders.append(name)
                 elif not is_mask and include_images_conv:
@@ -10704,7 +11046,7 @@ with tabs[5]:
                             voxel_xy_um=voxel_xy,
                             voxel_z_um=voxel_z,
                             zarr_format=zarr_fmt,
-                            progress_callback=lambda c, t, m: update_progress((idx-1)/total_folders + c/(t*total_folders), 1, m),
+                            progress_callback=lambda c, t, m, idx=idx: update_progress((idx-1)/total_folders + c/(t*total_folders), 1, m),
                             output_callback=output_callback,
                         )
                         output_callback(f"Converted {result.get('success', 0)} positions")
@@ -10752,7 +11094,7 @@ with tabs[5]:
 
             # Filter based on checkboxes
             filtered_zarr_dirs = []
-            for name, count, is_mask in available_zarr_dirs:
+            for name, _count, is_mask in available_zarr_dirs:
                 if is_mask and include_masks_net:
                     filtered_zarr_dirs.append(name)
                 elif not is_mask and include_images_net:
@@ -10837,7 +11179,7 @@ with tabs[5]:
                             network_path=str(dest_dir),
                             overwrite=overwrite_existing,
                             n_workers=copy_workers,
-                            progress_callback=lambda c, t, m: progress_bar.progress((idx-1+c/t)/total_dirs if t > 0 else 0),
+                            progress_callback=lambda c, t, m, idx=idx: progress_bar.progress((idx-1+c/t)/total_dirs if t > 0 else 0),
                             output_callback=output_cb,
                         )
                         if result["status"] == "completed":
@@ -10898,7 +11240,7 @@ with tabs[5]:
                             st.success(f"Manifest generated: {manifest_path}")
 
                             # Show preview
-                            with open(manifest_path, "r") as f:
+                            with open(manifest_path) as f:
                                 content = f.read()
                             st.code(content[:2000] + ("..." if len(content) > 2000 else ""), language=manifest_format)
 
@@ -10958,7 +11300,7 @@ with tabs[5]:
                             voxel_xy_um=voxel_xy,
                             voxel_z_um=voxel_z,
                             zarr_format=zarr_fmt,
-                            progress_callback=lambda c, t, m: progress_bar.progress((idx-1+c/t)/(total_folders*3) if t > 0 else 0),
+                            progress_callback=lambda c, t, m, idx=idx: progress_bar.progress((idx-1+c/t)/(total_folders*3) if t > 0 else 0),
                             output_callback=output_cb,
                         )
                         output_cb(f"Converted {result.get('success', 0)} positions")
@@ -10994,7 +11336,7 @@ with tabs[5]:
                                 network_path=str(dest_dir),
                                 overwrite=overwrite_existing,
                                 n_workers=copy_workers,
-                                progress_callback=lambda c, t, m: progress_bar.progress((1/n_steps) + (idx-1+c/t)/(total_folders*n_steps) if t > 0 else 0),
+                                progress_callback=lambda c, t, m, idx=idx: progress_bar.progress((1/n_steps) + (idx-1+c/t)/(total_folders*n_steps) if t > 0 else 0),
                                 output_callback=output_cb,
                             )
                             if result["status"] == "completed":
@@ -11095,7 +11437,7 @@ with tabs[5]:
 
 # ==================== TAB: VISUALIZE ====================
 
-with tabs[6]:
+with tabs[7]:
     st.subheader("Visualize")
 
     # Handle select all/clear all flags BEFORE any widgets are created
@@ -11135,7 +11477,7 @@ with tabs[6]:
         st.markdown("**Image Source**")
         if available_preproc_dirs:
             # Create options dict for selectbox
-            preproc_options = {display: folder for display, folder in available_preproc_dirs}
+            preproc_options = dict(available_preproc_dirs)
             selected_preproc_display = st.selectbox(
                 "Select image directory",
                 options=list(preproc_options.keys()),
@@ -11153,7 +11495,7 @@ with tabs[6]:
         st.markdown("**Mask Source**")
         if available_mask_dirs:
             # Create options dict for selectbox
-            mask_options = {display: folder for display, folder in available_mask_dirs}
+            mask_options = dict(available_mask_dirs)
             selected_mask_display = st.selectbox(
                 "Select mask directory",
                 options=list(mask_options.keys()),
@@ -11169,9 +11511,9 @@ with tabs[6]:
 
     st.markdown("---")
     st.markdown("### Position Selection")
-    
+
     col1, col2 = st.columns([1, 3])
-    
+
     with col1:
         if st.button("Discover Positions", key="discover_positions_btn"):
             if os.path.exists(default_mask_dir):
@@ -11183,7 +11525,7 @@ with tabs[6]:
                     st.error(f"Failed to discover positions: {e}")
             else:
                 st.error("Mask directory does not exist")
-    
+
     with col2:
         # Initialize discovered positions in session state if not present
         if 'discovered_positions' not in st.session_state:
@@ -11221,9 +11563,9 @@ with tabs[6]:
 
     st.markdown("---")
     st.markdown("### Channel Selection")
-    
+
     col1, col2 = st.columns([1, 3])
-    
+
     with col1:
         if st.button("Discover Channels", key="discover_channels_btn"):
             if os.path.exists(default_raw_dir) and os.path.exists(default_mask_dir):
@@ -11238,16 +11580,16 @@ with tabs[6]:
                     st.error(f"Failed to discover channels: {e}")
             else:
                 st.error("Raw or mask directory does not exist")
-    
+
     with col2:
         # Display discovered channels
         if 'discovered_img_channels' in st.session_state:
             st.info(f"Image channels: {st.session_state['discovered_img_channels']}, "
                    f"Mask channels: {st.session_state['discovered_mask_channels']}")
-    
+
     # Channel multiselects
     col1, col2 = st.columns(2)
-    
+
     with col1:
         selected_img_channels = st.multiselect(
             "Image Channels",
@@ -11256,7 +11598,7 @@ with tabs[6]:
             key="selected_img_channels_view",
             help="Select which image channels to load as separate layers in Napari"
         )
-    
+
     with col2:
         selected_mask_channels = st.multiselect(
             "Mask Channels",
@@ -11265,7 +11607,7 @@ with tabs[6]:
             key="selected_mask_channels_view",
             help="Select which mask channels to load as separate layers in Napari"
         )
-    
+
     # Manual override
     with st.expander("Manual Channel Override"):
         manual_img_channels = st.text_input(
@@ -11280,13 +11622,13 @@ with tabs[6]:
             key="manual_mask_channels",
             help="e.g., 0,1"
         )
-    
+
     st.markdown("---")
-    
+
     # Determine final channel selections
     final_img_channels = selected_img_channels
     final_mask_channels = selected_mask_channels
-    
+
     # Override with manual input if provided
     if manual_img_channels.strip():
         try:
@@ -11294,14 +11636,14 @@ with tabs[6]:
             st.info(f"Using manual image channels: {final_img_channels}")
         except ValueError:
             st.error("Invalid manual image channels format")
-    
+
     if manual_mask_channels.strip():
         try:
             final_mask_channels = [int(c.strip()) for c in manual_mask_channels.split(',')]
             st.info(f"Using manual mask channels: {final_mask_channels}")
         except ValueError:
             st.error("Invalid manual mask channels format")
-    
+
     # Display summary
     st.markdown("### Launch Summary")
     col1, col2 = st.columns(2)
@@ -11310,14 +11652,14 @@ with tabs[6]:
         st.write(f"**Image Channels:** {final_img_channels if final_img_channels else 'All'}")
     with col2:
         st.write(f"**Mask Channels:** {final_mask_channels if final_mask_channels else 'All'}")
-    
+
     if st.button("Launch Napari Viewer", type="primary"):
         if not os.path.exists(default_raw_dir) or not os.path.exists(default_mask_dir):
             st.error("Cannot launch Napari: Required directories not found")
         elif not selected_positions:
             st.warning("No positions selected. Launching with all available positions.")
             launch_napari_viewer(
-                default_raw_dir, 
+                default_raw_dir,
                 default_mask_dir,
                 positions=None,
                 image_channels=final_img_channels if final_img_channels else None,
@@ -11325,7 +11667,7 @@ with tabs[6]:
             )
         else:
             launch_napari_viewer(
-                default_raw_dir, 
+                default_raw_dir,
                 default_mask_dir,
                 positions=selected_positions,
                 image_channels=final_img_channels if final_img_channels else None,
@@ -11334,7 +11676,7 @@ with tabs[6]:
 
 # ==================== TAB: PIPELINE ====================
 
-with tabs[7]:
+with tabs[8]:
     st.subheader("Sequential Pipeline Execution")
 
     st.markdown("Select stages to run:")
@@ -11343,26 +11685,27 @@ with tabs[7]:
 
     with col1:
         run_preprocess = st.checkbox(
-            "Preprocess (BR → Atten → Denoise)", 
+            "Preprocess (BR → Atten → Denoise)",
             value=get_param(params, "pipeline_run_preprocess", True),
             key="pipeline_preprocess"
         )
         run_segment = st.checkbox(
-            "Segment", 
+            "Segment",
             value=get_param(params, "pipeline_run_segment", True),
             key="pipeline_segment"
         )
 
     with col2:
-        run_track = st.checkbox(
-            "Track", 
-            value=get_param(params, "pipeline_run_track", True),
-            key="pipeline_track"
-        )
+        # Features runs BEFORE Track to enable classification-assisted tracking
         run_features = st.checkbox(
-            "Features", 
+            "Features",
             value=get_param(params, "pipeline_run_features", True),
             key="pipeline_features"
+        )
+        run_track = st.checkbox(
+            "Track",
+            value=get_param(params, "pipeline_run_track", True),
+            key="pipeline_track"
         )
 
     with col3:
@@ -11469,7 +11812,7 @@ with tabs[7]:
         def progress_callback(stage, total_stages, message):
             progress_bar.progress((stage + 1) / total_stages)
             status_text.markdown(f"**Stage {stage + 1}/{total_stages}: {message}**")
-        
+
         def output_callback(message):
             # Suppress detailed output in GUI (handled by underlying functions)
             pass
@@ -11485,31 +11828,31 @@ with tabs[7]:
                 output_callback=output_callback,
                 log_file=None
             )
-            
+
             # Extract outputs from result
             denoise_output = result['outputs'].get('denoise_output')
             seg_output = result['outputs'].get('seg_output')
             track_output = result['outputs'].get('track_output')
             feat_output = result['outputs'].get('feat_output')
             batch_logger = result.get('batch_logger')
-            
+
             # Check if pipeline succeeded
             if result['success']:
                 status_text.markdown("**Pipeline Complete!**")
                 st.balloons()
-                
+
                 # Summary
                 st.success("All selected stages completed successfully")
                 st.markdown("### Output Summary")
-                
+
                 # Show batch processing results if applicable
                 if batch_logger is not None:
                     st.markdown("#### Batch Processing Results")
                     st.code(batch_logger.get_summary())
-                    
+
                     # Offer log download
                     if batch_logger.log_file.exists():
-                        with open(batch_logger.log_file, 'r') as f:
+                        with open(batch_logger.log_file) as f:
                             log_data = f.read()
                         st.download_button(
                             label="Download Batch Processing Log",
@@ -11517,7 +11860,7 @@ with tabs[7]:
                             file_name=batch_logger.log_file.name,
                             mime="text/csv"
                         )
-                
+
                 if denoise_output:
                     st.markdown(f"- **Denoise**: `{denoise_output}`")
                 if seg_output:
@@ -11550,12 +11893,12 @@ st.caption(f"BFS 2.0 Pipeline | Project: {project_root}")
 if __name__ == "__main__":
     """
     Entry point that supports both CLI and Streamlit modes.
-    
+
     - CLI mode: python BFS.py <params.csv> <paths.csv> [--log-file <path>]
     - GUI mode: streamlit run BFS.py
     """
     import sys
-    
+
     # Check if arguments provided (CLI mode)
     # Streamlit passes special arguments starting with '--'
     if len(sys.argv) > 1 and not sys.argv[1].startswith("--"):

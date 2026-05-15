@@ -7,11 +7,14 @@ This document describes how to run and write tests for the BFS2 project.
 ### Install Test Dependencies
 
 ```bash
+# Install uv for fast package management
+pip install uv
+
 # Install pytest and coverage tools
-pip install pytest pytest-cov pytest-xdist pytest-timeout
+uv pip install --system pytest pytest-cov pytest-xdist pytest-timeout
 
 # Or install all development dependencies
-pip install -r requirements.txt
+uv pip install --system -r requirements.txt
 ```
 
 ### Run Tests
@@ -412,7 +415,7 @@ def test_function_with_large_input():
 python -c "import bfs2; print(bfs2.__file__)"
 
 # If not found, install in development mode
-pip install -e .
+uv pip install --system -e .
 ```
 
 ### Fixture Not Found

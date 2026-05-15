@@ -102,8 +102,9 @@ strategy:
 
 - name: Install dependencies
   run: |
-    pip install -r requirements.txt
-    pip install -r requirements-dev.txt
+    pip install uv
+    uv pip install --system -r requirements.txt
+    uv pip install --system -r requirements-dev.txt
 
 - name: Run tests
   run: |

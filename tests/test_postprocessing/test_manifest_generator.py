@@ -7,14 +7,14 @@ Tests the manifest generation and network copy functionality including:
 - Copy operations with progress callbacks
 """
 
-import pytest
-import numpy as np
-from pathlib import Path
-from unittest.mock import Mock, patch, MagicMock
-import tempfile
-import shutil
 import os
+import shutil
+import tempfile
+from pathlib import Path
+from unittest.mock import MagicMock, Mock, patch
 
+import numpy as np
+import pytest
 
 # =============================================================================
 # Zarr Scanning Tests
@@ -254,8 +254,9 @@ def test_generate_manifest_yaml_workflow_name(temp_output_dir):
 @pytest.mark.unit
 def test_generate_manifest_csv_basic(temp_output_dir):
     """Test basic CSV manifest generation."""
-    from bfs2.postprocessing.manifest_generator import generate_manifest
     import csv
+
+    from bfs2.postprocessing.manifest_generator import generate_manifest
 
     zarr_items = [
         {"name": "pos_001", "path": "/data/pos_001.zarr", "relative_path": "pos_001.zarr", "size_mb": 100.5},
@@ -285,8 +286,9 @@ def test_generate_manifest_csv_basic(temp_output_dir):
 @pytest.mark.unit
 def test_generate_manifest_csv_with_network_path(temp_output_dir):
     """Test CSV manifest with network base path."""
-    from bfs2.postprocessing.manifest_generator import generate_manifest
     import csv
+
+    from bfs2.postprocessing.manifest_generator import generate_manifest
 
     zarr_items = [
         {"name": "pos_001", "path": "/local/pos_001.zarr", "relative_path": "pos_001.zarr", "size_mb": 100},
@@ -622,6 +624,7 @@ def test_network_path_normalization(temp_output_dir):
 def test_copy_file_worker():
     """Test single file copy worker function."""
     import tempfile
+
     from bfs2.postprocessing.manifest_generator import _copy_file_worker
 
     with tempfile.TemporaryDirectory() as tmpdir:

@@ -169,7 +169,7 @@ import BFS
 ```bash
 conda activate BFS
 cd /path/to/BFS
-pip install -e .
+uv pip install --system -e .
 ```
 
 **Solution 2: Check Python Path**
@@ -258,8 +258,8 @@ conda activate BFS-gpu
 # Uninstall existing PyTorch
 pip uninstall torch torchvision
 
-# Install with CUDA 12.1
-conda install pytorch torchvision pytorch-cuda=12.1 -c pytorch -c nvidia
+# Install with CUDA 13.x
+pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu130
 
 # Verify
 python -c "import torch; print(f'CUDA available: {torch.cuda.is_available()}')"
@@ -277,17 +277,18 @@ Check CUDA compatibility:
 ```bash
 # Check driver CUDA version
 nvidia-smi
-# Look for "CUDA Version: 12.x"
+# Look for "CUDA Version: 13.x"
 
 # Install matching PyTorch
-conda install pytorch pytorch-cuda=12.1 -c pytorch -c nvidia
+pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu130
 ```
 
 **CUDA Compatibility Matrix:**
-| GPU Driver | CUDA Toolkit | PyTorch CUDA |
-|------------|--------------|--------------|
-| ≥520.61.05 | 12.x | pytorch-cuda=12.1 |
-| ≥450.80.02 | 11.x | pytorch-cuda=11.8 |
+| GPU Driver | CUDA Toolkit | PyTorch Install |
+|------------|--------------|-----------------|
+| ≥555.42.02 | 13.x | pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu130 |
+| ≥520.61.05 | 12.x | pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu121 |
+| ≥450.80.02 | 11.x | pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu118 |
 
 ### CuPy Installation Issues
 
@@ -808,7 +809,7 @@ pytest: command not found
 **Solution:**
 ```bash
 conda activate BFS
-pip install -r requirements-dev.txt
+uv pip install --system -r requirements-dev.txt
 pytest
 ```
 
@@ -822,7 +823,7 @@ ImportError: cannot import name 'run_crop'
 **Solution:**
 ```bash
 # Install BFS2 in editable mode
-pip install -e .
+uv pip install --system -e .
 
 # Verify
 python -c "from BFS.preprocessing import crop; print('OK')"

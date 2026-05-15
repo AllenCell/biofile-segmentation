@@ -7,11 +7,12 @@ Tests the pure logic functions in BFS.py including:
 - Utility functions
 """
 
-import pytest
-import pandas as pd
-from pathlib import Path
-from datetime import datetime
 import sys
+from datetime import datetime
+from pathlib import Path
+
+import pandas as pd
+import pytest
 
 # Add parent directory to path to import BFS
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
@@ -32,7 +33,7 @@ def test_load_params_csv_empty_file(temp_output_dir):
 @pytest.mark.unit
 def test_load_params_csv_valid_file(temp_output_dir):
     """Test loading parameters from valid CSV."""
-    from BFS import load_params_csv, PARAMS_COLUMNS
+    from BFS import PARAMS_COLUMNS, load_params_csv
 
     csv_path = temp_output_dir / "params.csv"
 
@@ -56,7 +57,7 @@ def test_load_params_csv_valid_file(temp_output_dir):
 @pytest.mark.unit
 def test_load_params_csv_whitespace_handling(temp_output_dir):
     """Test that whitespace is stripped from params."""
-    from BFS import load_params_csv, PARAMS_COLUMNS
+    from BFS import PARAMS_COLUMNS, load_params_csv
 
     csv_path = temp_output_dir / "params.csv"
 
@@ -75,7 +76,7 @@ def test_load_params_csv_whitespace_handling(temp_output_dir):
 @pytest.mark.unit
 def test_save_params_csv_basic(temp_output_dir):
     """Test saving parameters to CSV."""
-    from BFS import save_params_csv, PARAMS_COLUMNS
+    from BFS import PARAMS_COLUMNS, save_params_csv
 
     csv_path = temp_output_dir / "params.csv"
 
@@ -109,7 +110,7 @@ def test_save_params_csv_timestamped_backup(temp_output_dir):
     save_params_csv(csv_path, params_rows)
 
     # Check for timestamped backup
-    backup_files = list(temp_output_dir.glob("params_*.csv"))
+    list(temp_output_dir.glob("params_*.csv"))
     # Backup creation may fail silently, so we don't assert it exists
     # Just verify main file exists
     assert csv_path.exists()
@@ -212,7 +213,7 @@ def test_get_param_string_passthrough():
 @pytest.mark.unit
 def test_default_params_rows_structure():
     """Test that default parameter rows have correct structure."""
-    from BFS import default_params_rows, PARAMS_COLUMNS
+    from BFS import PARAMS_COLUMNS, default_params_rows
 
     rows = default_params_rows()
 
@@ -234,7 +235,7 @@ def test_default_params_rows_stages():
     rows = default_params_rows()
 
     # Extract unique stages
-    stages = set(row["Stage"] for row in rows)
+    stages = {row["Stage"] for row in rows}
 
     # Should have all major stages (general and pipeline are also valid stages)
     expected_stages = {"io", "load_data", "preprocessing", "denoise", "segment", "track", "features"}
@@ -247,7 +248,7 @@ def test_default_params_rows_parameter_names():
     from BFS import default_params_rows
 
     rows = default_params_rows()
-    param_names = set(row["Parameter"] for row in rows)
+    param_names = {row["Parameter"] for row in rows}
 
     # Check for critical parameters
     critical_params = [
@@ -273,7 +274,7 @@ def test_default_params_rows_denoise_params():
     from BFS import default_params_rows
 
     rows = default_params_rows()
-    param_names = set(row["Parameter"] for row in rows)
+    param_names = {row["Parameter"] for row in rows}
 
     denoise_params = [
         "denoise_enabled",
@@ -297,7 +298,7 @@ def test_default_params_rows_preprocessing_params():
     from BFS import default_params_rows
 
     rows = default_params_rows()
-    param_names = set(row["Parameter"] for row in rows)
+    param_names = {row["Parameter"] for row in rows}
 
     preprocessing_params = [
         "blackref_enabled",
@@ -319,7 +320,7 @@ def test_default_params_rows_segment_params():
     from BFS import default_params_rows
 
     rows = default_params_rows()
-    param_names = set(row["Parameter"] for row in rows)
+    param_names = {row["Parameter"] for row in rows}
 
     seg_params = [
         "seg_model_nuc",
@@ -342,7 +343,7 @@ def test_default_params_rows_track_params():
     from BFS import default_params_rows
 
     rows = default_params_rows()
-    param_names = set(row["Parameter"] for row in rows)
+    param_names = {row["Parameter"] for row in rows}
 
     track_params = [
         "track_method",
@@ -405,7 +406,7 @@ def test_default_params_rows_io_params():
 @pytest.mark.unit
 def test_params_roundtrip(temp_output_dir):
     """Test saving and loading parameters maintains data."""
-    from BFS import save_params_csv, load_params_csv, default_params_rows
+    from BFS import default_params_rows, load_params_csv, save_params_csv
 
     csv_path = temp_output_dir / "params.csv"
 
@@ -468,8 +469,9 @@ def test_param_type_conversion_error_handling():
 @pytest.mark.unit
 def test_params_csv_columns():
     """Test that saved CSV has correct columns."""
-    from BFS import save_params_csv, PARAMS_COLUMNS
     import tempfile
+
+    from BFS import PARAMS_COLUMNS, save_params_csv
 
     with tempfile.TemporaryDirectory() as tmpdir:
         csv_path = Path(tmpdir) / "params.csv"
@@ -532,7 +534,7 @@ def test_blackref_params_complete():
     from BFS import default_params_rows
 
     rows = default_params_rows()
-    param_names = set(row["Parameter"] for row in rows)
+    param_names = {row["Parameter"] for row in rows}
 
     blackref_params = [
         "blackref_enabled",
@@ -557,7 +559,7 @@ def test_zatt_params_complete():
     from BFS import default_params_rows
 
     rows = default_params_rows()
-    param_names = set(row["Parameter"] for row in rows)
+    param_names = {row["Parameter"] for row in rows}
 
     zatt_params = [
         "zatt_enabled",
@@ -584,7 +586,7 @@ def test_param_value_types_match_descriptions():
     for row in rows:
         param = row["Parameter"]
         value = row["Value"]
-        desc = row["Description"].lower()
+        row["Description"].lower()
 
         # If description mentions "enable", value should be boolean-like
         if "enable" in param or param.endswith("_enabled"):

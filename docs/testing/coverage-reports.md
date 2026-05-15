@@ -481,7 +481,7 @@ Coverage.py warning: No data was collected.
 **Solutions:**
 ```bash
 # Ensure package installed
-pip install -e .
+uv pip install --system -e .
 
 # Verify source path
 pytest --cov=bfs2 --cov-report=term-missing

@@ -553,7 +553,7 @@ Now that you've run your first analysis:
 ```bash
 # Install in editable mode
 conda activate bfs2
-pip install -e .
+uv pip install --system -e .
 ```
 
 ### "Cellpose version conflict"

@@ -58,10 +58,10 @@ graph TB
 
 ```bash
 # Included in streamlit >= 1.28.0
-pip install streamlit>=1.28.0
+uv pip install --system streamlit>=1.28.0
 
 # Or with dev dependencies
-pip install -r requirements-dev.txt
+uv pip install --system -r requirements-dev.txt
 ```
 
 ### Basic Usage

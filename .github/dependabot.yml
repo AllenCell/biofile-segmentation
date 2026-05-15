@@ -51,7 +51,7 @@ updates:
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
 
       # CuPy CUDA version must match system CUDA
-      - dependency-name: "cupy-cuda12x"
+      - dependency-name: "cupy-cuda13x"
         update-types: ["version-update:semver-major"]
 
   # GitHub Actions

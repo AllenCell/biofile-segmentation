@@ -20,13 +20,13 @@ dependencies:
   - scipy>=1.10.0
   - scikit-image>=0.20.0
 
-  # PyTorch (GPU version with CUDA 12.x)
+  # PyTorch (GPU version with CUDA 13.x)
+  # Install via pip instead: pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu130
   - pytorch>=2.0.0
   - torchvision>=0.15.0
-  - pytorch-cuda=12.1
 
-  # CUDA runtime
-  - cudatoolkit=12.1
+  # Note: cudatoolkit from conda may not have 13.x yet
+  # Use system CUDA 13.x installation instead
 
   # Image I/O
   - tifffile>=2023.0.0
@@ -46,7 +46,7 @@ dependencies:
   - pip
   - pip:
       # GPU acceleration
-      - cupy-cuda12x>=12.0.0
+      - cupy-cuda13x>=13.0.0
 
       # Cellpose 4 (for segmentation, will use GPU automatically)
       - cellpose>=4.0.7
@@ -70,7 +70,7 @@ dependencies:
       - pyyaml>=6.0.0
 
 # Installation Instructions:
-# 1. Ensure you have an NVIDIA GPU with CUDA 12.x drivers installed
+# 1. Ensure you have an NVIDIA GPU with CUDA 13.x drivers installed
 # 2. Create environment: conda env create -f environment-bfs2-gpu.yml
 # 3. Activate: conda activate bfs2-gpu
 # 4. Verify GPU: python -c "import torch; print(torch.cuda.is_available())"
@@ -80,7 +80,7 @@ dependencies:
 
 # GPU Requirements:
 # - NVIDIA GPU with compute capability >= 6.0 (Pascal or newer)
-# - CUDA 12.x drivers installed
+# - CUDA 13.x drivers installed
 # - At least 6GB VRAM recommended for typical datasets
 # - For large 3D volumes, 8GB+ VRAM recommended
 

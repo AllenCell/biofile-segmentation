@@ -1,22 +1,44 @@
 # BFS2 GPU Requirements
 # Install these in addition to requirements.txt for GPU acceleration
-# Install with: pip install -r requirements.txt -r requirements-gpu.txt
+#
+# Installation Options:
+#   pip install -r requirements.txt -r requirements-gpu.txt
+#   uv pip install -r requirements.txt -r requirements-gpu.txt
+#
+# CuPy Package Naming Convention:
+#   - Package cupy-cuda13x = CuPy compiled for CUDA 13.x
+#   - Package cupy-cuda12x = CuPy compiled for CUDA 12.x
+#
+# Check your CUDA version: nvidia-smi (shows "CUDA Version: 13.x" or "12.x")
 
-# GPU array operations
-cupy-cuda12x>=12.0.0,<13.0.0
+# GPU array operations - Choose based on your CUDA version:
+# For CUDA 13.x (recommended): uv pip install cupy-cuda13x
+# For CUDA 12.x:               uv pip install cupy-cuda12x
+# For CUDA 11.x (legacy):      uv pip install cupy-cuda11x
+cupy-cuda13x>=13.0.0 ; python_version >= "3.9"
 
-# Note: PyTorch with CUDA should be installed via conda:
-#   conda install pytorch torchvision pytorch-cuda=12.1 -c pytorch -c nvidia
+# GPU-accelerated machine learning (RAPIDS cuML)
+# For real-time classification of mitotic cells
+# Install via conda: conda install -c rapidsai -c conda-forge -c nvidia cuml=24.10 python=3.11 cuda-version=12.0
+# Or pip (limited support): pip install cuml-cu12
+--extra-index-url https://pypi.nvidia.com
+cuml-cu12>=24.10.0
+
+# Note: PyTorch with CUDA 13.x should be installed via pip:
+#   pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu130
 # Or use environment-bfs2-gpu.yml for complete GPU setup:
 #   conda env create -f environment-bfs2-gpu.yml
 
 # GPU Requirements:
 # - NVIDIA GPU with compute capability >= 6.0 (Pascal or newer)
-# - CUDA 12.x drivers installed
+# - CUDA 13.x drivers installed
 # - At least 6GB VRAM recommended
 # - For large 3D volumes, 8GB+ VRAM recommended
 
 # Performance Benefits:
 # - 5-10x faster segmentation with Cellpose
 # - GPU-accelerated array operations with CuPy
+# - 5-50x faster CellProfiler measurements (texture, granularity, etc.)
+# - 10-100x faster random forest classification with cuML
+# - End-to-end GPU pipeline for real-time mitotic cell classification
 # - Batch processing speedup
