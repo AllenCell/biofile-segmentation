@@ -461,6 +461,9 @@ def default_params_rows() -> List[Dict[str, str]]:
         {"Parameter": "pipeline_run_track", "Value": "True", "Stage": "pipeline", "Description": "Run tracking"},
         {"Parameter": "pipeline_run_features", "Value": "True", "Stage": "pipeline", "Description": "Run feature extraction"},
         {"Parameter": "pipeline_run_postprocess", "Value": "False", "Stage": "pipeline", "Description": "Run postprocessing (OME-Zarr conversion)"},
+        {"Parameter": "pipeline_postprocess_convert", "Value": "True", "Stage": "pipeline", "Description": "Postprocess: Convert to OME-Zarr"},
+        {"Parameter": "pipeline_postprocess_network_copy", "Value": "False", "Stage": "pipeline", "Description": "Postprocess: Copy to network"},
+        {"Parameter": "pipeline_postprocess_manifest", "Value": "False", "Stage": "pipeline", "Description": "Postprocess: Generate manifest"},
         {"Parameter": "pipeline_run_visualize", "Value": "False", "Stage": "pipeline", "Description": "Run visualization"},
     ]
 
@@ -2681,6 +2684,11 @@ def run_pipeline_headless(
     run_postprocess = get_param(params, "pipeline_run_postprocess", False)
     run_visualize = get_param(params, "pipeline_run_visualize", False)
 
+    # Postprocess sub-options
+    pp_convert = get_param(params, "pipeline_postprocess_convert", True)
+    pp_network_copy = get_param(params, "pipeline_postprocess_network_copy", False)
+    pp_manifest = get_param(params, "pipeline_postprocess_manifest", False)
+
     # Build stages list
     stages_to_run = []
     if run_preprocess:
@@ -2920,14 +2928,14 @@ def run_pipeline_headless(
             if progress_callback:
                 progress_callback(current_stage, total_stages, "Feature extraction complete")
 
-        # Stage 5: Postprocess (OME-Zarr conversion)
+        # Stage 5: Postprocess (OME-Zarr conversion, network copy, manifest)
         if "postprocess" in stages_to_run:
             if output_callback:
-                output_callback(f"Stage {current_stage + 1}/{total_stages}: Converting to OME-Zarr...")
+                output_callback(f"Stage {current_stage + 1}/{total_stages}: Postprocessing...")
             if progress_callback:
-                progress_callback(current_stage, total_stages, "Converting to OME-Zarr")
+                progress_callback(current_stage, total_stages, "Postprocessing")
 
-            from bfs2.postprocessing import convert_folder
+            from bfs2.postprocessing import convert_folder, copy_to_network, generate_manifest, scan_zarr_outputs
 
             # Determine which directories to convert based on what was processed
             # Priority: denoised raw data (if preprocessing ran), then masks
@@ -2940,55 +2948,129 @@ def run_pipeline_headless(
 
             converted_dirs = []
 
-            # Convert raw/denoised data if available
-            if denoise_output:
-                denoised_dir = Path(denoise_output) / "Denoised"
-                if denoised_dir.exists():
+            # Step 1: Convert to OME-Zarr (if enabled)
+            if pp_convert:
+                if output_callback:
+                    output_callback("  Step 1: Converting to OME-Zarr...")
+
+                # Convert raw/denoised data if available
+                if denoise_output:
+                    denoised_dir = Path(denoise_output) / "Denoised"
+                    if denoised_dir.exists():
+                        raw_zarr_out = zarr_output_base / "Raw"
+                        if output_callback:
+                            output_callback(f"    Converting denoised data: {denoised_dir}")
+                        convert_folder(
+                            input_dir=str(denoised_dir),
+                            output_dir=str(raw_zarr_out),
+                            voxel_xy_um=voxel_xy,
+                            voxel_z_um=voxel_z,
+                            overwrite=True
+                        )
+                        converted_dirs.append(("Raw", str(raw_zarr_out)))
+                elif raw_path:
+                    # Convert original raw data
                     raw_zarr_out = zarr_output_base / "Raw"
                     if output_callback:
-                        output_callback(f"  Converting denoised data: {denoised_dir}")
+                        output_callback(f"    Converting raw data: {raw_path}")
                     convert_folder(
-                        input_dir=str(denoised_dir),
+                        input_dir=str(Path(raw_path).parent if Path(raw_path).is_file() else raw_path),
                         output_dir=str(raw_zarr_out),
                         voxel_xy_um=voxel_xy,
                         voxel_z_um=voxel_z,
                         overwrite=True
                     )
-                    converted_dirs.append(str(raw_zarr_out))
-            elif raw_path:
-                # Convert original raw data
-                raw_zarr_out = zarr_output_base / "Raw"
-                if output_callback:
-                    output_callback(f"  Converting raw data: {raw_path}")
-                convert_folder(
-                    input_dir=str(Path(raw_path).parent if Path(raw_path).is_file() else raw_path),
-                    output_dir=str(raw_zarr_out),
-                    voxel_xy_um=voxel_xy,
-                    voxel_z_um=voxel_z,
-                    overwrite=True
-                )
-                converted_dirs.append(str(raw_zarr_out))
+                    converted_dirs.append(("Raw", str(raw_zarr_out)))
 
-            # Convert masks if available (tracked takes priority over segmented)
-            mask_dir = track_output if track_output else seg_output
-            if mask_dir and Path(mask_dir).exists():
-                masks_zarr_out = zarr_output_base / "Masks"
+                # Convert masks if available (tracked takes priority over segmented)
+                mask_dir = track_output if track_output else seg_output
+                if mask_dir and Path(mask_dir).exists():
+                    masks_zarr_out = zarr_output_base / "Masks"
+                    if output_callback:
+                        output_callback(f"    Converting masks: {mask_dir}")
+                    convert_folder(
+                        input_dir=str(mask_dir),
+                        output_dir=str(masks_zarr_out),
+                        voxel_xy_um=voxel_xy,
+                        voxel_z_um=voxel_z,
+                        overwrite=True
+                    )
+                    converted_dirs.append(("Masks", str(masks_zarr_out)))
+
+            # Step 2: Copy to network (if enabled)
+            network_path = get_param(params, "pp_network_path", "")
+            if pp_network_copy and network_path and converted_dirs:
                 if output_callback:
-                    output_callback(f"  Converting masks: {mask_dir}")
-                convert_folder(
-                    input_dir=str(mask_dir),
-                    output_dir=str(masks_zarr_out),
-                    voxel_xy_um=voxel_xy,
-                    voxel_z_um=voxel_z,
-                    overwrite=True
-                )
-                converted_dirs.append(str(masks_zarr_out))
+                    output_callback("  Step 2: Copying to network...")
+
+                for folder_name, source_dir in converted_dirs:
+                    dest_dir = Path(network_path) / folder_name
+                    if output_callback:
+                        output_callback(f"    Copying {folder_name} to {dest_dir}")
+                    try:
+                        copy_workers = int(get_param(params, "pp_copy_workers", 8))
+                        result = copy_to_network(
+                            source_dir=source_dir,
+                            network_path=str(dest_dir),
+                            overwrite=True,
+                            n_workers=copy_workers,
+                            output_callback=output_callback,
+                        )
+                        if result["status"] == "completed":
+                            if output_callback:
+                                output_callback(f"    Copied {result['success']}/{result['total']} files")
+                    except Exception as e:
+                        if output_callback:
+                            output_callback(f"    ERROR copying {folder_name}: {e}")
+            elif pp_network_copy and not network_path:
+                if output_callback:
+                    output_callback("  Step 2: Skipping network copy (no network path configured)")
+
+            # Step 3: Generate manifest (if enabled)
+            manifest_output_base = get_param(params, "pp_manifest_output_path", "")
+            if pp_manifest and manifest_output_base and converted_dirs:
+                if output_callback:
+                    output_callback("  Step 3: Generating manifests...")
+
+                manifest_name = get_param(params, "pp_manifest_name", project_root.name)
+                manifest_format = "yaml"  # Default to yaml for pipeline
+
+                pixel_metadata = {
+                    "voxel_xy_um": voxel_xy,
+                    "voxel_z_um": voxel_z,
+                }
+
+                for folder_name, dir_path in converted_dirs:
+                    try:
+                        items = scan_zarr_outputs(dir_path, recursive=True)
+                        if items:
+                            network_base = f"{network_path}/{folder_name}" if network_path else None
+                            output_file = Path(manifest_output_base) / f"{manifest_name}_{folder_name}"
+
+                            manifest_path = generate_manifest(
+                                zarr_items=items,
+                                output_path=str(output_file),
+                                format=manifest_format,
+                                network_base_path=network_base,
+                                manifest_name=f"{manifest_name}_{folder_name}",
+                                workflow_name="BFS2 Pipeline",
+                                pixel_metadata=pixel_metadata,
+                                add_timestamp=True,
+                            )
+                            if output_callback:
+                                output_callback(f"    Generated: {manifest_path}")
+                    except Exception as e:
+                        if output_callback:
+                            output_callback(f"    ERROR generating manifest for {folder_name}: {e}")
+            elif pp_manifest and not manifest_output_base:
+                if output_callback:
+                    output_callback("  Step 3: Skipping manifest generation (no output path configured)")
 
             postprocess_output = str(zarr_output_base) if converted_dirs else None
 
             current_stage += 1
             if progress_callback:
-                progress_callback(current_stage, total_stages, "OME-Zarr conversion complete")
+                progress_callback(current_stage, total_stages, "Postprocessing complete")
 
         # Stage 6: Visualize
         if "visualize" in stages_to_run:
@@ -11289,6 +11371,32 @@ with tabs[7]:
             value=get_param(params, "pipeline_run_postprocess", False),
             key="pipeline_postprocess"
         )
+        # Sub-options for postprocessing (indented under main checkbox)
+        if run_postprocess:
+            with st.container():
+                st.caption("Postprocess options:")
+                # Initialize session state with defaults from params (only if not already set)
+                st.session_state.setdefault("pipeline_pp_convert", get_param(params, "pipeline_postprocess_convert", True))
+                st.session_state.setdefault("pipeline_pp_network_copy", get_param(params, "pipeline_postprocess_network_copy", False))
+                st.session_state.setdefault("pipeline_pp_manifest", get_param(params, "pipeline_postprocess_manifest", False))
+
+                pp_convert = st.checkbox(
+                    "Convert to OME-Zarr",
+                    key="pipeline_pp_convert"
+                )
+                pp_network_copy = st.checkbox(
+                    "Copy to network",
+                    key="pipeline_pp_network_copy"
+                )
+                pp_manifest = st.checkbox(
+                    "Generate manifest",
+                    key="pipeline_pp_manifest"
+                )
+        else:
+            # Default values when postprocess is unchecked
+            pp_convert = get_param(params, "pipeline_postprocess_convert", True)
+            pp_network_copy = get_param(params, "pipeline_postprocess_network_copy", False)
+            pp_manifest = get_param(params, "pipeline_postprocess_manifest", False)
         run_visualize = st.checkbox(
             "Visualize",
             value=get_param(params, "pipeline_run_visualize", False),
@@ -11303,6 +11411,9 @@ with tabs[7]:
             "pipeline_run_track": str(run_track),
             "pipeline_run_features": str(run_features),
             "pipeline_run_postprocess": str(run_postprocess),
+            "pipeline_postprocess_convert": str(pp_convert),
+            "pipeline_postprocess_network_copy": str(pp_network_copy),
+            "pipeline_postprocess_manifest": str(pp_manifest),
             "pipeline_run_visualize": str(run_visualize),
         }
         params = update_params_csv(params_csv_path, pipeline_updates, stage_hint="pipeline")
@@ -11319,6 +11430,9 @@ with tabs[7]:
             "pipeline_run_track": str(run_track),
             "pipeline_run_features": str(run_features),
             "pipeline_run_postprocess": str(run_postprocess),
+            "pipeline_postprocess_convert": str(pp_convert),
+            "pipeline_postprocess_network_copy": str(pp_network_copy),
+            "pipeline_postprocess_manifest": str(pp_manifest),
             "pipeline_run_visualize": str(run_visualize),
         }
         params = update_params_csv(params_csv_path, pipeline_updates, stage_hint="pipeline")
