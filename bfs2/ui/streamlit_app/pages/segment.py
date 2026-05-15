@@ -2395,7 +2395,25 @@ def run_segmentation_action(params: dict):
             else:
                 st.success(f"Found {len(image_files)} image(s) in: {input_path.name}")
     elif _has_lf_only:
-        st.info("Label-free only mode — processing synthetic channels from LabelFree/ folder")
+        # Retry resolving LabelFree/ explicitly so the scene loop has real paths.
+        # (Covers edge cases where nuclei_folder_name was something other than
+        # "LabelFree" but every enabled compartment still resolves to LF.)
+        lf_path, lf_scene_folders, _actual_lf, lf_tried = resolve_input_folder("LabelFree", use_cropped)
+        if lf_path is None:
+            st.error(
+                "Label-free only mode selected but no LabelFree/ folder was produced "
+                "by preprocessing. Re-run preprocessing with label_free_enabled=True "
+                "and verify label-free dependencies are installed "
+                '(`uv pip install ".[label-free]"`).'
+            )
+            st.caption(f"Tried paths: {lf_tried}")
+            return
+        input_path = lf_path
+        scene_folders = lf_scene_folders
+        _lf_scene_count = len(lf_scene_folders) if lf_scene_folders else 1
+        st.info(
+            f"Label-free only mode — processing synthetic channels from {lf_path.name}/ ({_lf_scene_count} path(s))"
+        )
 
     # Determine channel indices — per-compartment LF swapping
     lf_nuclei_idx = get_param(params, "lf_nuclei_channel_index", None)
@@ -2501,7 +2519,15 @@ def run_segmentation_action(params: dict):
     elif input_path is not None:
         paths_to_process = [input_path]
     else:
-        paths_to_process = []  # Label-free only mode — no fluorescent paths
+        # Should be unreachable: the earlier `input_path is None and not _has_lf_only`
+        # and `_has_lf_only` branches both return before getting here. Surface loudly
+        # instead of silently producing an empty work list.
+        st.error(
+            "No input paths resolved for segmentation. Run preprocessing first, or "
+            "verify that preprocessed/ contains the expected folder for the selected "
+            "input source."
+        )
+        return
 
     # Filter scene folders based on dataset_paths selection (if available)
     if scene_folders:
