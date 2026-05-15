@@ -62,16 +62,16 @@ Parameters are organized by processing stage and saved to `processing_parameters
 
 | Parameter | Stage | Importance | Typical Range |
 |-----------|-------|------------|---------------|
-| `crop_enabled` & `crop_percentage` | Load Data | ⭐⭐⭐ | 20-50% for testing |
-| `nuclei_channel_index` & `cyto_channel_index` | Load Data | ⭐⭐⭐ | Match your channels |
-| `anisotropy_ratio` | Segment | ⭐⭐⭐ | 1.5-5.0 (measure this!) |
-| `voxel_size_xy_um` & `voxel_size_z_um` | Load Data | ⭐⭐⭐ | Critical for features |
-| `seg_flow_threshold` | Segment | ⭐⭐⭐ | 0.2-0.6 (tune for quality) |
-| `seg_cellprob_threshold` | Segment | ⭐⭐⭐ | -4 to 2 (tune for quality) |
-| `blackref_enabled` | Preprocessing | ⭐⭐ | True if camera noise visible |
-| `zatt_enabled` & `zatt_time_model` | Preprocessing | ⭐⭐ | True for deep/long imaging |
-| `track_max_distance` | Track | ⭐⭐ | Scale with cell speed |
-| `seg_roi_enable` | Segment | ⭐⭐ | True for embryos/organoids |
+| `crop_enabled` & `crop_percentage` | Load Data |  | 20-50% for testing |
+| `nuclei_channel_index` & `cyto_channel_index` | Load Data |  | Match your channels |
+| `anisotropy_ratio` | Segment |  | 1.5-5.0 (measure this!) |
+| `voxel_size_xy_um` & `voxel_size_z_um` | Load Data |  | Critical for features |
+| `seg_flow_threshold` | Segment |  | 0.2-0.6 (tune for quality) |
+| `seg_cellprob_threshold` | Segment |  | -4 to 2 (tune for quality) |
+| `blackref_enabled` | Preprocessing |  | True if camera noise visible |
+| `zatt_enabled` & `zatt_time_model` | Preprocessing |  | True for deep/long imaging |
+| `track_max_distance` | Track |  | Scale with cell speed |
+| `seg_roi_enable` | Segment |  | True for embryos/organoids |
 
 ### 1.4 How to Read This Guide
 

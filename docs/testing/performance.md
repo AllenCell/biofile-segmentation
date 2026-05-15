@@ -5,10 +5,10 @@ Guide to performance testing, benchmarking, and optimization in BFS2.
 ## Overview
 
 Performance testing ensures BFS2:
-- ✅ Processes data efficiently
-- ✅ Scales to large datasets
-- ✅ Uses resources appropriately
-- ✅ Doesn't regress over time
+-  Processes data efficiently
+-  Scales to large datasets
+-  Uses resources appropriately
+-  Doesn't regress over time
 
 ```mermaid
 graph LR
@@ -551,20 +551,20 @@ for i in range(100):
 
 ### DO:
 
-✅ **Set realistic thresholds**
+ **Set realistic thresholds**
 ```python
 # Account for CI variability
 assert time < 2.0  # Not 1.234567
 ```
 
-✅ **Use relative measurements**
+ **Use relative measurements**
 ```python
 # Compare relative performance
 speedup = time_baseline / time_optimized
 assert speedup > 1.5
 ```
 
-✅ **Warm up before benchmarking**
+ **Warm up before benchmarking**
 ```python
 # First run may be slower (JIT, caching, etc.)
 for _ in range(3):
@@ -576,7 +576,7 @@ function()
 elapsed = time.time() - start
 ```
 
-✅ **Multiple iterations**
+ **Multiple iterations**
 ```python
 times = []
 for _ in range(10):
@@ -590,19 +590,19 @@ std_time = np.std(times)
 
 ### DON'T:
 
-❌ **Use absolute times**
+ **Use absolute times**
 ```python
 # Bad: CI machine may be slower
 assert time < 0.5  # May fail on slow CI
 ```
 
-❌ **Single measurement**
+ **Single measurement**
 ```python
 # Bad: One measurement is noisy
 time = measure_once()
 ```
 
-❌ **Ignore warmup**
+ **Ignore warmup**
 ```python
 # Bad: First run may be slow
 time = measure_first_run()  # JIT not compiled yet

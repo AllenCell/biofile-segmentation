@@ -73,11 +73,11 @@ def test_gpu_segmentation():
 
 ### Characteristics
 
-- ✅ **Fast:** < 1 second each
-- ✅ **Isolated:** No external dependencies
-- ✅ **Focused:** Test single functions/methods
-- ✅ **Deterministic:** Always produce same result
-- ✅ **No I/O:** Use mocked or synthetic data
+-  **Fast:** < 1 second each
+-  **Isolated:** No external dependencies
+-  **Focused:** Test single functions/methods
+-  **Deterministic:** Always produce same result
+-  **No I/O:** Use mocked or synthetic data
 
 ### When to Use
 
@@ -149,14 +149,14 @@ def test_calculate_crop_coords_invalid_mode():
 
 ### Best Practices for Unit Tests
 
-✅ **DO:**
+ **DO:**
 - Use descriptive test names
 - Test one thing per test
 - Use parametrize for multiple inputs
 - Mock external dependencies
 - Use synthetic data
 
-❌ **DON'T:**
+ **DON'T:**
 - Access real files
 - Make network requests
 - Depend on other tests
@@ -169,11 +169,11 @@ def test_calculate_crop_coords_invalid_mode():
 
 ### Characteristics
 
-- ⚠️ **Moderate Speed:** 1-5 seconds each
-- 🔗 **Multi-Component:** Test interactions
-- 💾 **May Use I/O:** Read/write temporary files
-- 🎯 **Workflow-Focused:** Test realistic scenarios
-- 🔄 **End-to-End:** Test complete pipelines
+-  **Moderate Speed:** 1-5 seconds each
+-  **Multi-Component:** Test interactions
+-  **May Use I/O:** Read/write temporary files
+-  **Workflow-Focused:** Test realistic scenarios
+-  **End-to-End:** Test complete pipelines
 
 ### When to Use
 
@@ -293,14 +293,14 @@ def test_pipeline_crop_to_segment(tmp_path, synthetic_4d_volume):
 
 ### Best Practices for Integration Tests
 
-✅ **DO:**
+ **DO:**
 - Use tmp_path for file operations
 - Clean up resources
 - Test realistic workflows
 - Verify intermediate outputs
 - Test error propagation
 
-❌ **DON'T:**
+ **DON'T:**
 - Hardcode file paths
 - Leave temp files
 - Test too many steps at once
@@ -313,11 +313,11 @@ def test_pipeline_crop_to_segment(tmp_path, synthetic_4d_volume):
 
 ### Characteristics
 
-- 🐌 **Slow:** 5-30 seconds each
-- 🖥️ **UI-Focused:** Test interface behavior
-- 🎭 **Two Tools:** AppTest (fast) + Selenium (comprehensive)
-- 👤 **User-Centric:** Test user workflows
-- 📸 **May Capture Screenshots:** For visual regression
+-  **Slow:** 5-30 seconds each
+-  **UI-Focused:** Test interface behavior
+-  **Two Tools:** AppTest (fast) + Selenium (comprehensive)
+-  **User-Centric:** Test user workflows
+-  **May Capture Screenshots:** For visual regression
 
 ### When to Use
 
@@ -395,11 +395,11 @@ See [gui-testing.md](gui-testing.md) for complete GUI testing guide.
 
 ### Characteristics
 
-- 🎮 **Requires GPU:** Skip if no CUDA/CuPy
-- ⚡ **Fast (with GPU):** ~5 seconds
-- 🐢 **Would be slow (CPU):** 30+ seconds
-- 🎯 **Hardware-Specific:** Test GPU acceleration
-- ✅ **Auto-Skipped:** When GPU unavailable
+-  **Requires GPU:** Skip if no CUDA/CuPy
+-  **Fast (with GPU):** ~5 seconds
+-  **Would be slow (CPU):** 30+ seconds
+-  **Hardware-Specific:** Test GPU acceleration
+-  **Auto-Skipped:** When GPU unavailable
 
 ### When to Use
 
@@ -496,11 +496,11 @@ def pytest_collection_modifyitems(config, items):
 
 ### Characteristics
 
-- 🐌 **Long Runtime:** > 5 seconds
-- 🔄 **Complex Operations:** Multiple steps
-- 💾 **Large Data:** Process significant volumes
-- 🎯 **Comprehensive:** End-to-end scenarios
-- ⏭️ **Often Skipped:** During fast iteration
+-  **Long Runtime:** > 5 seconds
+-  **Complex Operations:** Multiple steps
+-  **Large Data:** Process significant volumes
+-  **Comprehensive:** End-to-end scenarios
+-  **Often Skipped:** During fast iteration
 
 ### When to Use
 

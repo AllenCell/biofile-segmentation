@@ -8,7 +8,7 @@ Complete testing guide for the BFS2 (Bioimage Feature Suite 2) project.
 
 ---
 
-## 🚀 Quick Start (30 seconds)
+##  Quick Start (30 seconds)
 
 ```bash
 # Install test dependencies
@@ -25,7 +25,7 @@ pytest --cov=bfs2 --cov-report=html
 
 ---
 
-## 📊 Test Infrastructure Overview
+##  Test Infrastructure Overview
 
 ```mermaid
 graph TB
@@ -53,17 +53,17 @@ graph TB
 
 | Category | Count | Purpose | Speed | GPU Required |
 |----------|-------|---------|-------|--------------|
-| **Unit** | 83 | Isolated function testing | ⚡ Fast (~2.5s) | ❌ No |
-| **Integration** | 43 | Multi-component workflows | 🔄 Medium (~15s) | ❌ No |
-| **GUI (AppTest)** | 12 | Streamlit widget logic | ⚡ Fast (~5s) | ❌ No |
-| **GUI (Selenium)** | 8 | Full browser automation | 🐌 Slow (~45s) | ❌ No |
-| **GPU** | 5 | GPU-accelerated functions | ⚡ Fast (~3s) | ✅ Yes |
+| **Unit** | 83 | Isolated function testing |  Fast (~2.5s) |  No |
+| **Integration** | 43 | Multi-component workflows |  Medium (~15s) |  No |
+| **GUI (AppTest)** | 12 | Streamlit widget logic |  Fast (~5s) |  No |
+| **GUI (Selenium)** | 8 | Full browser automation |  Slow (~45s) |  No |
+| **GPU** | 5 | GPU-accelerated functions |  Fast (~3s) |  Yes |
 
 **Total:** 151 tests | **Coverage:** 80%+ overall
 
 ---
 
-## 📂 Test Structure
+##  Test Structure
 
 ```
 tests/
@@ -86,7 +86,7 @@ tests/
 
 ---
 
-## 🏃 Running Tests
+##  Running Tests
 
 ### Basic Commands
 
@@ -178,7 +178,7 @@ pytest -n 4
 
 ---
 
-## 📈 Understanding Coverage Reports
+##  Understanding Coverage Reports
 
 ### Terminal Output
 
@@ -208,24 +208,24 @@ After running `pytest --cov=bfs2 --cov-report=html`, open `htmlcov/index.html`:
 **[SCREENSHOT PLACEHOLDER: Coverage HTML report showing module breakdown]**
 
 **Features:**
-- ✅ Color-coded files (green = good coverage, yellow = moderate, red = poor)
-- ✅ Click files to see line-by-line coverage
-- ✅ Missing lines highlighted in red
-- ✅ Partial coverage (branches) in yellow
+-  Color-coded files (green = good coverage, yellow = moderate, red = poor)
+-  Click files to see line-by-line coverage
+-  Missing lines highlighted in red
+-  Partial coverage (branches) in yellow
 
 ### Coverage Thresholds
 
 | Level | Target | Status |
 |-------|--------|--------|
-| **Overall** | 80% | ✅ Currently: 92% |
-| **New Code** | 70% | ✅ Enforced in CI |
-| **Preprocessing** | 90%+ | ✅ Achieved |
-| **Segmentation** | 80%+ | 🔄 In Progress |
-| **Tracking** | 80%+ | 🔄 In Progress |
+| **Overall** | 80% |  Currently: 92% |
+| **New Code** | 70% |  Enforced in CI |
+| **Preprocessing** | 90%+ |  Achieved |
+| **Segmentation** | 80%+ |  In Progress |
+| **Tracking** | 80%+ |  In Progress |
 
 ---
 
-## 🖥️ GUI Testing (Hybrid Approach)
+##  GUI Testing (Hybrid Approach)
 
 We use a **hybrid approach** combining two complementary tools:
 
@@ -252,10 +252,10 @@ def test_parameter_form():
 ```
 
 **Advantages:**
-- ⚡ Fast (no browser startup)
-- 🎯 Precise widget testing
-- 🔄 Easy to mock dependencies
-- 🐛 Better debugging
+-  Fast (no browser startup)
+-  Precise widget testing
+-  Easy to mock dependencies
+-  Better debugging
 
 **[GIF PLACEHOLDER: Streamlit AppTest running widget tests]**
 
@@ -290,10 +290,10 @@ def test_full_pipeline_workflow():
 ```
 
 **Advantages:**
-- 🌐 Tests real browser behavior
-- 👁️ Visual regression testing
-- 🔗 Full integration testing
-- 📸 Screenshot capabilities
+-  Tests real browser behavior
+-  Visual regression testing
+-  Full integration testing
+-  Screenshot capabilities
 
 **[VIDEO PLACEHOLDER: Selenium automating full pipeline workflow]**
 
@@ -329,7 +329,7 @@ graph TD
 
 ---
 
-## ⚡ Performance Benchmarks
+##  Performance Benchmarks
 
 Test execution times on Ubuntu, Python 3.11, 8-core machine:
 
@@ -337,12 +337,12 @@ Test execution times on Ubuntu, Python 3.11, 8-core machine:
 
 | Test Category | Tests | Total Time | Per Test | Parallelizable |
 |--------------|-------|------------|----------|----------------|
-| **Unit (fast)** | 83 | 2.5s | 30ms | ✅ Yes |
-| **Unit (with I/O)** | 12 | 4.2s | 350ms | ✅ Yes |
-| **Integration** | 43 | 15.3s | 356ms | ⚠️ Partial |
-| **GUI (AppTest)** | 12 | 5.1s | 425ms | ✅ Yes |
-| **GUI (Selenium)** | 8 | 45.2s | 5.6s | ❌ No |
-| **GPU (if available)** | 5 | 3.1s | 620ms | ✅ Yes |
+| **Unit (fast)** | 83 | 2.5s | 30ms |  Yes |
+| **Unit (with I/O)** | 12 | 4.2s | 350ms |  Yes |
+| **Integration** | 43 | 15.3s | 356ms |  Partial |
+| **GUI (AppTest)** | 12 | 5.1s | 425ms |  Yes |
+| **GUI (Selenium)** | 8 | 45.2s | 5.6s |  No |
+| **GPU (if available)** | 5 | 3.1s | 620ms |  Yes |
 
 ### Parallel Speedup
 
@@ -372,7 +372,7 @@ Test execution times on Ubuntu, Python 3.11, 8-core machine:
 
 ---
 
-## 🔄 CI/CD Integration
+##  CI/CD Integration
 
 ### GitHub Actions Workflow
 
@@ -396,8 +396,8 @@ graph LR
     J --> L
     K --> L
     L --> M{All Pass?}
-    M -->|Yes| N[✅ Merge OK]
-    M -->|No| O[❌ Fix Issues]
+    M -->|Yes| N[ Merge OK]
+    M -->|No| O[ Fix Issues]
 
     style N fill:#90EE90
     style O fill:#FFB6C1
@@ -475,7 +475,7 @@ Add to README.md:
 
 ---
 
-## ✍️ Writing Tests
+##  Writing Tests
 
 ### Test Structure (AAA Pattern)
 
@@ -576,7 +576,7 @@ def test_gpu_function(skip_if_no_gpu):
 
 ### Best Practices
 
-✅ **DO:**
+ **DO:**
 - Use descriptive test names: `test_denoise_with_invalid_channel_raises_error`
 - Test edge cases: empty input, None values, boundary conditions
 - Use fixtures for common setup
@@ -584,7 +584,7 @@ def test_gpu_function(skip_if_no_gpu):
 - Assert specific exceptions: `with pytest.raises(ValueError):`
 - Keep tests focused: one concept per test
 
-❌ **DON'T:**
+ **DON'T:**
 - Test implementation details
 - Use hard-coded file paths
 - Depend on test execution order
@@ -594,7 +594,7 @@ def test_gpu_function(skip_if_no_gpu):
 
 ---
 
-## 🐛 Troubleshooting
+##  Troubleshooting
 
 ### Common Issues
 
@@ -730,7 +730,7 @@ pytest -n 0
 
 ---
 
-## 📚 Complete Command Reference
+##  Complete Command Reference
 
 ### Installation
 
@@ -839,7 +839,7 @@ gh run download <run-id>
 
 ---
 
-## 📖 Additional Resources
+##  Additional Resources
 
 ### Documentation
 - **README_TESTING.md**: Original testing guide
@@ -860,7 +860,7 @@ gh run download <run-id>
 
 ---
 
-## 🎯 Summary
+##  Summary
 
 **Testing Quick Reference:**
 

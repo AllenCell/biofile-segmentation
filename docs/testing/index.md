@@ -52,36 +52,36 @@ graph TB
 
 | Type | Count | Purpose | Speed |
 |------|-------|---------|-------|
-| Unit | 83 | Fast, isolated function tests | ⚡ 2.5s |
-| Integration | 43 | Multi-component workflows | 🔄 15s |
-| GUI (AppTest) | 12 | Streamlit widget logic | ⚡ 5s |
-| GUI (Selenium) | 8 | Full browser automation | 🐌 45s |
-| GPU | 5 | GPU-accelerated functions | ⚡ 3s |
+| Unit | 83 | Fast, isolated function tests |  2.5s |
+| Integration | 43 | Multi-component workflows |  15s |
+| GUI (AppTest) | 12 | Streamlit widget logic |  5s |
+| GUI (Selenium) | 8 | Full browser automation |  45s |
+| GPU | 5 | GPU-accelerated functions |  3s |
 
 ## Documentation Structure
 
 This testing documentation is organized into focused guides:
 
-### 📘 Core Guides
+###  Core Guides
 
 - **[Running Tests](running-tests.md)** - Complete command reference and usage patterns
 - **[Test Types](test-types.md)** - Understanding unit, integration, and GUI tests
 - **[Coverage Reports](coverage-reports.md)** - Interpreting coverage metrics
 
-### 🖥️ GUI Testing
+###  GUI Testing
 
 - **[GUI Testing Guide](gui-testing.md)** - Hybrid AppTest + Selenium approach
   - Streamlit AppTest for widget logic
   - Selenium for browser automation
   - When to use each tool
 
-### ✍️ Contributing
+###  Contributing
 
 - **[Writing Tests](writing-tests.md)** - Guide for test authors
 - **[Test Fixtures](test-fixtures.md)** - Using shared test fixtures
 - **[Examples](examples.md)** - Annotated test examples
 
-### ⚙️ Advanced Topics
+###  Advanced Topics
 
 - **[CI/CD Integration](ci-cd.md)** - GitHub Actions workflows
 - **[Performance](performance.md)** - Benchmarks and optimization
