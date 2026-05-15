@@ -3,10 +3,10 @@
 # Use requirements.txt for local development with GPU support
 
 # Core scientific computing
-numpy==1.26.4
+numpy==2.2.6
 pandas==2.2.3
-scipy==1.15.2
-scikit-image==0.22.0
+scipy==1.15.3
+scikit-image==0.25.2
 scikit-learn==1.6.1
 
 # Image I/O
