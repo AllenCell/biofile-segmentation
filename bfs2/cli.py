@@ -159,6 +159,40 @@ def _resolve_tracking_masks_dir(
     return project_root / "masks"
 
 
+def _resolve_predictions_path(
+    project_root: Path,
+    params: dict[str, Any],
+    predictions_artifact: Path | None = None,
+) -> str | None:
+    """Auto-discover classification predictions CSV for phenotype splitting.
+
+    Priority order:
+    1. Explicit ``phenotype_split_predictions`` param (resolved against project_root if relative)
+    2. predictions_artifact: path returned by the classify stage for *this* file (batch-safe)
+    3. Auto-detect newest predictions*.csv in <project_root>/classification/ (single-file fallback only)
+    """
+    # Explicit param takes precedence; resolve against project_root when relative
+    explicit = str(params.get("phenotype_split_predictions", "") or "").strip()
+    if explicit:
+        p = Path(explicit)
+        if not p.is_absolute():
+            p = project_root / p
+        if p.exists():
+            return str(p)
+
+    # Artifact produced by the classify stage for this specific file (batch-safe)
+    if predictions_artifact is not None and predictions_artifact.exists():
+        return str(predictions_artifact)
+
+    # Auto-detect from classify stage output – only safe for single-file runs
+    cls_dir = project_root / "classification"
+    if cls_dir.exists():
+        candidates = sorted(cls_dir.glob("predictions*.csv"), key=lambda p: p.stat().st_mtime, reverse=True)
+        if candidates:
+            return str(candidates[0])
+    return None
+
+
 def _resolve_tracking_output_dir(project_root: Path, masks_dir: Path) -> Path:
     """Resolve the tracking output directory using the same layout as the GUI."""
     from .utils.folder_naming import get_track_folder_name
@@ -650,7 +684,7 @@ class BFS2CLI:
         self,
         input_path: str,
         output_dir: str = "project",
-        stages: str = "preprocess,segment,track,features",
+        stages: str = "preprocess,segment,features,track",
         channel: str = "",
         channels: str = "",
         model: str = "cpsam",
@@ -1324,7 +1358,7 @@ class BFS2CLI:
         self,
         params_csv: str,
         dataset_csv: str,
-        stages: str = "preprocess,segment,track,features",
+        stages: str = "preprocess,segment,features,classify,track",
         output_dir: str = "project",
         gpu: bool = True,
         verbose: bool = False,
@@ -1336,11 +1370,16 @@ class BFS2CLI:
         It reads parameters from a processing_parameter.csv file and
         processes multiple files listed in a dataset CSV.
 
+        Stage order matches the GUI: preprocess → segment → features →
+        classify → track → postprocess.  Classification runs before
+        tracking so that phenotype predictions are available for
+        phenotype-based track splitting.
+
         Args:
             params_csv: Path to processing_parameter.csv
             dataset_csv: Path to CSV with dataset paths (scene_path column)
             stages: Comma-separated list of stages to run
-                    (preprocess, segment, track, features, classify, postprocess, plugins)
+                    (preprocess, segment, features, classify, track, postprocess, plugins)
             output_dir: Base output directory
             gpu: Use GPU acceleration
             verbose: Show detailed output
@@ -1348,7 +1387,7 @@ class BFS2CLI:
         Examples:
             bfs batch params.csv dataset.csv --stages preprocess,segment
             bfs batch processing_parameter.csv dataset_paths.csv --output-dir /data/output
-            bfs batch F:\\Project_ZSD_20x_Labelfree_headless\\configs\\processing_parameters.csv F:\\Project_ZSD_20x_Labelfree_headless\\paths_csv\\file_list_20260317_125401.csv --stages preprocess,segment,features,track,postprocess --output-dir F:\\Project_ZSD_20x_Labelfree_headless --gpu
+            bfs batch F:\\Project\\configs\\processing_parameters.csv F:\\Project\\paths_csv\\file_list.csv --stages preprocess,segment,features,classify,track,postprocess --output-dir F:\\Project --gpu
 
         Returns:
             Exit code (0 = success, 1 = failure)
@@ -1423,6 +1462,7 @@ class BFS2CLI:
                     "stem": file_stem,
                     "masks_path": None,
                     "features_path": None,
+                    "predictions_path": None,
                 }
             )
 
@@ -1465,12 +1505,15 @@ class BFS2CLI:
                         verbose=verbose,
                         masks_path_hint=info.get("masks_path"),
                         features_path_hint=info.get("features_path"),
+                        predictions_path_hint=info.get("predictions_path"),
                     )
                     if isinstance(result, dict):
                         if result.get("masks_path"):
                             info["masks_path"] = result["masks_path"]
                         if result.get("features_path"):
                             info["features_path"] = result["features_path"]
+                        if result.get("predictions_path"):
+                            info["predictions_path"] = result["predictions_path"]
                         last_processed_idx = file_idx
                     elif not result:
                         failed_files.add(file_idx)
@@ -1511,11 +1554,12 @@ class BFS2CLI:
         verbose: bool,
         masks_path_hint: Path | None = None,
         features_path_hint: Path | None = None,
+        predictions_path_hint: Path | None = None,
     ) -> bool | dict:
         """Run pipeline for a single file in batch mode.
 
         Returns True/False for success/failure, or a dict with
-        'success', 'masks_path', 'features_path' keys when paths are produced.
+        'success', 'masks_path', 'features_path', 'predictions_path' keys when paths are produced.
         """
         output_path = Path(output_dir)
         output_path.mkdir(parents=True, exist_ok=True)
@@ -1598,6 +1642,7 @@ class BFS2CLI:
         # Track features path produced in this run for use in classify stage
         features_path_from_run: Path | None = features_path_hint
         masks_path_from_run: Path | None = masks_path_hint
+        predictions_path_from_run: Path | None = predictions_path_hint
 
         # Run preprocessing if in stages
         if "preprocess" in stages:
@@ -2248,151 +2293,7 @@ class BFS2CLI:
                     return False
                 print(f"  Segmentation complete: {processed_count}/{len(work_items)} timepoints")
 
-        # Run tracking if in stages
-        if "track" in stages:
-            print("  Running tracking...")
-            masks_dir = _resolve_tracking_masks_dir(output_path, params, masks_path_from_run)
-            track_output_dir = _resolve_tracking_output_dir(output_path, masks_dir)
-            track_skip_existing = optional_param_bool("track_skip_existing", default=False)
-            if track_skip_existing and track_output_dir.exists():
-                existing_tracking = list(track_output_dir.rglob("tracking_data.json"))
-                if existing_tracking:
-                    print(f"  Tracking output exists in {track_output_dir}, skipping")
-                    goto_features = True
-                else:
-                    goto_features = False
-            else:
-                goto_features = False
-            if goto_features:
-                pass
-            else:
-                voxel_xy_um = optional_param_float("voxel_xy_um")
-                voxel_z_um = optional_param_float("voxel_z_um")
-                use_physical_units = optional_param_bool("track_physical_units", default=False)
-
-                if use_physical_units:
-                    if voxel_xy_um in (None, 0):
-                        raise ValueError(
-                            "track_physical_units is enabled, but voxel_xy_um is missing from processing_parameters.csv."
-                        )
-                    search_radius = require_param_float("track_search_radius_um") / voxel_xy_um
-                    max_gap_distance = require_param_float("track_max_gap_dist_um") / voxel_xy_um
-                else:
-                    search_radius_raw = require_param("track_search_radius")
-                    if search_radius_raw.lower() == "auto":
-                        search_radius = "auto"
-                    else:
-                        search_radius = require_param_float("track_search_radius")
-                    max_gap_distance = require_param_float("track_max_gap_dist")
-
-                track_defaults = TrackingRequest()
-                request = TrackingRequest(
-                    masks_dir=masks_dir,
-                    output_dir=track_output_dir,
-                    nuclei_channel_index=optional_param_int(
-                        "track_mask_channel_index", default=optional_param_int("nuclei_channel_index")
-                    ),
-                    search_radius=search_radius,
-                    max_displacement=max_gap_distance,
-                    gap_frames=optional_param_int("track_gap_frames", default=track_defaults.gap_frames)
-                    or track_defaults.gap_frames,
-                    min_track_length=optional_param_int("track_min_length", default=track_defaults.min_track_length)
-                    or track_defaults.min_track_length,
-                    max_gap_distance=max_gap_distance,
-                    physical_units=use_physical_units,
-                    search_radius_um=(
-                        optional_param_float("track_search_radius_um", default=25.0) if use_physical_units else None
-                    ),
-                    voxel_xy_um=voxel_xy_um,
-                    voxel_z_um=voxel_z_um,
-                    anisotropy_enabled=optional_param_bool(
-                        "track_anisotropy", default=track_defaults.anisotropy_enabled
-                    ),
-                    anisotropy_ratio=optional_param_float("anisotropy_ratio", default=track_defaults.anisotropy_ratio)
-                    or track_defaults.anisotropy_ratio,
-                    auto_anisotropy=True,
-                    max_jump_factor=optional_param_float(
-                        "track_max_jump_factor", default=track_defaults.max_jump_factor
-                    )
-                    or track_defaults.max_jump_factor,
-                    max_z_step=optional_param_int("track_max_z_step", default=5),
-                    z_scale=optional_param_float("anisotropy_ratio", default=track_defaults.z_scale)
-                    or track_defaults.z_scale,
-                    dist_weight_in_cost=optional_param_float(
-                        "track_dist_weight_in_cost", default=track_defaults.dist_weight_in_cost
-                    )
-                    or track_defaults.dist_weight_in_cost,
-                    min_overlap_fraction=optional_param_float(
-                        "track_min_overlap_fraction", default=track_defaults.min_overlap_fraction
-                    )
-                    or track_defaults.min_overlap_fraction,
-                    size_weight=optional_param_float("track_size_weight", default=track_defaults.size_weight)
-                    or track_defaults.size_weight,
-                    motion_weight=optional_param_float("track_motion_weight", default=track_defaults.motion_weight)
-                    or track_defaults.motion_weight,
-                    allow_division=optional_param_bool("track_allow_division", default=track_defaults.allow_division),
-                    max_track_length=optional_param_int("track_max_length", default=track_defaults.max_track_length)
-                    or track_defaults.max_track_length,
-                    min_displacement=optional_param_float(
-                        "track_min_displacement", default=track_defaults.min_displacement
-                    )
-                    or track_defaults.min_displacement,
-                    max_displacement_filter=optional_param_float(
-                        "track_max_displacement", default=track_defaults.max_displacement_filter
-                    )
-                    or track_defaults.max_displacement_filter,
-                    must_start_before=optional_param_int("track_start_before", default=track_defaults.must_start_before)
-                    or track_defaults.must_start_before,
-                    must_end_after=optional_param_int("track_end_after", default=track_defaults.must_end_after)
-                    or track_defaults.must_end_after,
-                    max_gap_fraction=optional_param_float("track_max_gap_frac", default=track_defaults.max_gap_fraction)
-                    or track_defaults.max_gap_fraction,
-                    remove_edge=optional_param_bool("track_remove_edge", default=track_defaults.remove_edge),
-                    remove_incomplete=optional_param_bool(
-                        "track_remove_incomplete", default=track_defaults.remove_incomplete
-                    ),
-                    remove_division_artifacts=optional_param_bool(
-                        "track_remove_div_artifacts", default=track_defaults.remove_division_artifacts
-                    ),
-                    use_gpu=gpu and optional_param_bool("track_use_gpu", default=track_defaults.use_gpu),
-                    gpu_device=optional_param_int("track_gpu_device", default=track_defaults.gpu_device)
-                    or track_defaults.gpu_device,
-                    gpu_devices=parse_gpu_devices_param("track_gpu_devices"),
-                    gpu_slots_per_device=optional_param_int(
-                        "track_gpu_slots_per_device", default=track_defaults.gpu_slots_per_device or 1
-                    )
-                    or (track_defaults.gpu_slots_per_device or 1),
-                    gpu_auto_tune=optional_param_bool("track_gpu_auto_tune", default=track_defaults.gpu_auto_tune),
-                    use_features=optional_param_bool("track_use_features", default=track_defaults.use_features),
-                    num_workers=optional_param_int("track_workers", default=track_defaults.num_workers)
-                    or track_defaults.num_workers,
-                    chunk_frames=optional_param_int("track_chunk_frames", default=track_defaults.chunk_frames)
-                    or track_defaults.chunk_frames,
-                    prefetch=optional_param_int("track_prefetch", default=track_defaults.prefetch)
-                    or track_defaults.prefetch,
-                    output_format=optional_param("track_output_format", default=track_defaults.output_format)
-                    or track_defaults.output_format,
-                    save_lineage=optional_param_bool("track_save_lineage", default=track_defaults.save_lineage),
-                    save_cost_matrix=optional_param_bool("track_save_costs", default=track_defaults.save_cost_matrix),
-                    skip_existing=track_skip_existing,
-                )
-
-                result = run_tracking(request, progress_callback=_progress_callback if verbose else None)
-                if not result.success:
-                    print(f"  Tracking failed: {result.error_message}")
-                    return False
-                print(f"  Tracking complete: {result.num_tracks} tracks")
-
-                # Write project-level manifest so it lands under
-                # {project}/manifest_logs/ instead of inside tracked/subfolder/.
-                from .io.manifest import write_run_manifest
-
-                try:
-                    write_run_manifest(request, result, output_dir=output_path)
-                except Exception as e:
-                    print(f"  Warning: failed to write tracking manifest: {e}")
-
-        # Run features if in stages
+        # Run features if in stages (before classify and track, matching GUI order)
         if "features" in stages:
             print("  Running feature extraction...")
             if masks_path_from_run:
@@ -2425,19 +2326,14 @@ class BFS2CLI:
             raw_dir = output_path / feat_input_source
             feat_output_format = optional_param("feature_output_format", default="parquet") or "parquet"
             feat_skip_existing = optional_param_bool("feat_skip_existing", default=False)
+            _skip_features = False
             if feat_skip_existing:
                 existing_features = _find_existing_features_output(output_path, feat_input_source, feat_output_format)
                 if existing_features is not None:
                     features_path_from_run = existing_features
                     print(f"  Feature output exists at {existing_features}, skipping")
-                    goto_classify = True
-                else:
-                    goto_classify = False
-            else:
-                goto_classify = False
-            if goto_classify:
-                pass
-            else:
+                    _skip_features = True
+            if not _skip_features:
                 # Get channels
                 channels_str = (
                     optional_param("feat_selected_channels", "feature_channels", default="", allow_empty=True) or ""
@@ -2600,6 +2496,156 @@ class BFS2CLI:
                     print(f"  Classification failed: {result.error_message}")
                     return False
                 print("  Classification complete")
+                predictions_path_from_run = getattr(result, "predictions_path", None)
+
+        # Run tracking if in stages (after features and classify, matching GUI order)
+        if "track" in stages:
+            print("  Running tracking...")
+            masks_dir = _resolve_tracking_masks_dir(output_path, params, masks_path_from_run)
+            track_output_dir = _resolve_tracking_output_dir(output_path, masks_dir)
+            track_skip_existing = optional_param_bool("track_skip_existing", default=False)
+            _skip_track = False
+            if track_skip_existing and track_output_dir.exists():
+                existing_tracking = list(track_output_dir.rglob("tracking_data.json"))
+                if existing_tracking:
+                    print(f"  Tracking output exists in {track_output_dir}, skipping")
+                    _skip_track = True
+            if not _skip_track:
+                voxel_xy_um = optional_param_float("voxel_xy_um")
+                voxel_z_um = optional_param_float("voxel_z_um")
+                use_physical_units = optional_param_bool("track_physical_units", default=False)
+
+                if use_physical_units:
+                    if voxel_xy_um in (None, 0):
+                        raise ValueError(
+                            "track_physical_units is enabled, but voxel_xy_um is missing from processing_parameters.csv."
+                        )
+                    search_radius = require_param_float("track_search_radius_um") / voxel_xy_um
+                    max_gap_distance = require_param_float("track_max_gap_dist_um") / voxel_xy_um
+                else:
+                    search_radius_raw = require_param("track_search_radius")
+                    if search_radius_raw.lower() == "auto":
+                        search_radius = "auto"
+                    else:
+                        search_radius = require_param_float("track_search_radius")
+                    max_gap_distance = require_param_float("track_max_gap_dist")
+
+                track_defaults = TrackingRequest()
+                request = TrackingRequest(
+                    masks_dir=masks_dir,
+                    output_dir=track_output_dir,
+                    nuclei_channel_index=optional_param_int(
+                        "track_mask_channel_index", default=optional_param_int("nuclei_channel_index")
+                    ),
+                    search_radius=search_radius,
+                    max_displacement=max_gap_distance,
+                    gap_frames=optional_param_int("track_gap_frames", default=track_defaults.gap_frames)
+                    or track_defaults.gap_frames,
+                    min_track_length=optional_param_int("track_min_length", default=track_defaults.min_track_length)
+                    or track_defaults.min_track_length,
+                    max_gap_distance=max_gap_distance,
+                    physical_units=use_physical_units,
+                    search_radius_um=(
+                        optional_param_float("track_search_radius_um", default=25.0) if use_physical_units else None
+                    ),
+                    voxel_xy_um=voxel_xy_um,
+                    voxel_z_um=voxel_z_um,
+                    anisotropy_enabled=optional_param_bool(
+                        "track_anisotropy", default=track_defaults.anisotropy_enabled
+                    ),
+                    anisotropy_ratio=optional_param_float("anisotropy_ratio", default=track_defaults.anisotropy_ratio)
+                    or track_defaults.anisotropy_ratio,
+                    auto_anisotropy=True,
+                    max_jump_factor=optional_param_float(
+                        "track_max_jump_factor", default=track_defaults.max_jump_factor
+                    )
+                    or track_defaults.max_jump_factor,
+                    max_z_step=optional_param_int("track_max_z_step", default=5),
+                    z_scale=optional_param_float("anisotropy_ratio", default=track_defaults.z_scale)
+                    or track_defaults.z_scale,
+                    dist_weight_in_cost=optional_param_float(
+                        "track_dist_weight_in_cost", default=track_defaults.dist_weight_in_cost
+                    )
+                    or track_defaults.dist_weight_in_cost,
+                    min_overlap_fraction=optional_param_float(
+                        "track_min_overlap_fraction", default=track_defaults.min_overlap_fraction
+                    )
+                    or track_defaults.min_overlap_fraction,
+                    size_weight=optional_param_float("track_size_weight", default=track_defaults.size_weight)
+                    or track_defaults.size_weight,
+                    motion_weight=optional_param_float("track_motion_weight", default=track_defaults.motion_weight)
+                    or track_defaults.motion_weight,
+                    allow_division=optional_param_bool("track_allow_division", default=track_defaults.allow_division),
+                    max_track_length=optional_param_int("track_max_length", default=track_defaults.max_track_length)
+                    or track_defaults.max_track_length,
+                    min_displacement=optional_param_float(
+                        "track_min_displacement", default=track_defaults.min_displacement
+                    )
+                    or track_defaults.min_displacement,
+                    max_displacement_filter=optional_param_float(
+                        "track_max_displacement", default=track_defaults.max_displacement_filter
+                    )
+                    or track_defaults.max_displacement_filter,
+                    must_start_before=optional_param_int("track_start_before", default=track_defaults.must_start_before)
+                    or track_defaults.must_start_before,
+                    must_end_after=optional_param_int("track_end_after", default=track_defaults.must_end_after)
+                    or track_defaults.must_end_after,
+                    max_gap_fraction=optional_param_float("track_max_gap_frac", default=track_defaults.max_gap_fraction)
+                    or track_defaults.max_gap_fraction,
+                    remove_edge=optional_param_bool("track_remove_edge", default=track_defaults.remove_edge),
+                    remove_incomplete=optional_param_bool(
+                        "track_remove_incomplete", default=track_defaults.remove_incomplete
+                    ),
+                    remove_division_artifacts=optional_param_bool(
+                        "track_remove_div_artifacts", default=track_defaults.remove_division_artifacts
+                    ),
+                    use_gpu=gpu and optional_param_bool("track_use_gpu", default=track_defaults.use_gpu),
+                    gpu_device=optional_param_int("track_gpu_device", default=track_defaults.gpu_device)
+                    or track_defaults.gpu_device,
+                    gpu_devices=parse_gpu_devices_param("track_gpu_devices"),
+                    gpu_slots_per_device=optional_param_int(
+                        "track_gpu_slots_per_device", default=track_defaults.gpu_slots_per_device or 1
+                    )
+                    or (track_defaults.gpu_slots_per_device or 1),
+                    gpu_auto_tune=optional_param_bool("track_gpu_auto_tune", default=track_defaults.gpu_auto_tune),
+                    use_features=optional_param_bool("track_use_features", default=track_defaults.use_features),
+                    num_workers=optional_param_int("track_workers", default=track_defaults.num_workers)
+                    or track_defaults.num_workers,
+                    chunk_frames=optional_param_int("track_chunk_frames", default=track_defaults.chunk_frames)
+                    or track_defaults.chunk_frames,
+                    prefetch=optional_param_int("track_prefetch", default=track_defaults.prefetch)
+                    or track_defaults.prefetch,
+                    output_format=optional_param("track_output_format", default=track_defaults.output_format)
+                    or track_defaults.output_format,
+                    save_lineage=optional_param_bool("track_save_lineage", default=track_defaults.save_lineage),
+                    save_cost_matrix=optional_param_bool("track_save_costs", default=track_defaults.save_cost_matrix),
+                    skip_existing=track_skip_existing,
+                    # Phenotype-based track splitting (uses classify stage output)
+                    phenotype_split=optional_param_bool("phenotype_split", default=False),
+                    phenotype_split_predictions=_resolve_predictions_path(
+                        output_path, params, predictions_artifact=predictions_path_from_run
+                    ),
+                    phenotype_split_transitions=optional_param(
+                        "phenotype_split_transitions", default="", allow_empty=True
+                    )
+                    or "",
+                    phenotype_split_confidence=optional_param_float("phenotype_split_confidence", default=0.5) or 0.5,
+                )
+
+                result = run_tracking(request, progress_callback=_progress_callback if verbose else None)
+                if not result.success:
+                    print(f"  Tracking failed: {result.error_message}")
+                    return False
+                print(f"  Tracking complete: {result.num_tracks} tracks")
+
+                # Write project-level manifest so it lands under
+                # {project}/manifest_logs/ instead of inside tracked/subfolder/.
+                from .io.manifest import write_run_manifest
+
+                try:
+                    write_run_manifest(request, result, output_dir=output_path)
+                except Exception as e:
+                    print(f"  Warning: failed to write tracking manifest: {e}")
 
         # Run postprocessing if in stages
         if "postprocess" in stages:
@@ -2745,6 +2791,7 @@ class BFS2CLI:
             "success": True,
             "masks_path": masks_path_from_run,
             "features_path": features_path_from_run,
+            "predictions_path": predictions_path_from_run,
         }
 
     def query(

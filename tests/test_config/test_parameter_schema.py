@@ -340,6 +340,31 @@ class TestBFS2ConfigurationValidation:
         assert any("max_z_step should be >= 1" in msg for msg in messages)
 
     @pytest.mark.unit
+    def test_validate_phenotype_split_confidence_too_high(self):
+        """Test validation fails for phenotype_split_confidence > 1.0."""
+        config = BFS2Configuration()
+        config.tracking.phenotype_split_confidence = 1.5
+        messages = config.validate()
+        assert any("phenotype_split_confidence" in msg and "out of range" in msg for msg in messages)
+
+    @pytest.mark.unit
+    def test_validate_phenotype_split_confidence_negative(self):
+        """Test validation fails for negative phenotype_split_confidence."""
+        config = BFS2Configuration()
+        config.tracking.phenotype_split_confidence = -0.1
+        messages = config.validate()
+        assert any("phenotype_split_confidence" in msg and "out of range" in msg for msg in messages)
+
+    @pytest.mark.unit
+    def test_validate_phenotype_split_confidence_boundary_values(self):
+        """Test validation passes for phenotype_split_confidence at 0.0 and 1.0."""
+        config = BFS2Configuration()
+        for boundary in (0.0, 1.0):
+            config.tracking.phenotype_split_confidence = boundary
+            messages = config.validate()
+            assert not any("phenotype_split_confidence" in msg for msg in messages)
+
+    @pytest.mark.unit
     def test_validate_valid_config(self, tmp_path):
         """Test validation passes for valid config."""
         # Create temp files
