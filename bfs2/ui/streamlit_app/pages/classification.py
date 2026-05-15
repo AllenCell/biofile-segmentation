@@ -468,7 +468,7 @@ def render_annotation_template_tab(params: dict, project_root: Path):
     set_param("cls_custom_classes", ",".join(class_names), save=True)
 
 
-def render_launch_annotator_tab(params: dict, project_root: Path):
+def render_launch_annotator_tab(params: dict, project_root: Path):  # pragma: no cover
     """Render Napari annotator launch tab."""
     st.markdown("### Launch Napari Annotator")
     st.caption("Launch Napari with the annotation widget to interactively label cells for training")
@@ -592,74 +592,71 @@ def render_launch_annotator_tab(params: dict, project_root: Path):
                     else:
                         annotations_file = annotations_dir / f"{ann_save_name}.json"
 
-                    # Use standalone launch_annotator.py script
-                    repo_root = Path(__file__).resolve().parents[4]
-                    annotator_script = repo_root / "scripts" / "launch_annotator.py"
+                    # Launch annotator as a module (works in both dev and installed modes)
+                    # Read voxel sizes from params; guard against None or blank string values
+                    def _parse_voxel(value: object, default: float) -> float:
+                        text = "" if value is None else str(value).strip()
+                        return float(text) if text else default
 
-                    if not annotator_script.exists():
-                        st.error(f"Annotator script not found: {annotator_script}")
-                    else:
-                        # Read voxel sizes from params
-                        voxel_z_raw = get_param(params, "voxel_z_um", None)
-                        voxel_xy_raw = get_param(params, "voxel_xy_um", None)
-                        voxel_z = float(voxel_z_raw) if voxel_z_raw is not None else 1.0
-                        voxel_xy = float(voxel_xy_raw) if voxel_xy_raw is not None else 1.0
+                    voxel_z = _parse_voxel(get_param(params, "voxel_z_um", None), 1.0)
+                    voxel_xy = _parse_voxel(get_param(params, "voxel_xy_um", None), 1.0)
 
-                        # When predictions are selected, extract class names
-                        # from the predictions file so annotation classes stay
-                        # in sync with prediction colours.
-                        launch_class_names = class_names
-                        if predictions_file_path is not None and predictions_file_path.exists():
-                            try:
-                                pred_df = pd.read_csv(predictions_file_path, usecols=["predicted_class"])
-                                pred_classes = [
-                                    c for c in pred_df["predicted_class"].dropna().unique().tolist() if c != "uncertain"
-                                ]
-                                if pred_classes:
-                                    launch_class_names = pred_classes
-                            except Exception:
-                                pass  # fall back to template classes
+                    # When predictions are selected, extract class names
+                    # from the predictions file so annotation classes stay
+                    # in sync with prediction colours.
+                    launch_class_names = class_names
+                    if predictions_file_path is not None and predictions_file_path.exists():
+                        try:
+                            pred_df = pd.read_csv(predictions_file_path, usecols=["predicted_class"])
+                            pred_classes = [
+                                c for c in pred_df["predicted_class"].dropna().unique().tolist() if c != "uncertain"
+                            ]
+                            if pred_classes:
+                                launch_class_names = pred_classes
+                        except Exception:
+                            pass  # fall back to template classes
 
-                        cmd = [
-                            sys.executable,
-                            str(annotator_script),
-                            "--raw_dir",
-                            str(raw_dir),
-                            "--mask_dir",
-                            str(mask_dir),
-                            "--annotations_file",
-                            str(annotations_file),
-                            "--classes",
-                            ",".join(launch_class_names),
-                            "--voxel_z",
-                            str(voxel_z),
-                            "--voxel_xy",
-                            str(voxel_xy),
-                        ]
+                    cmd = [
+                        sys.executable,
+                        "-m",
+                        "bfs2.scripts.launch_annotator",
+                        "--raw_dir",
+                        str(raw_dir),
+                        "--mask_dir",
+                        str(mask_dir),
+                        "--annotations_file",
+                        str(annotations_file),
+                        "--classes",
+                        ",".join(launch_class_names),
+                        "--voxel_z",
+                        str(voxel_z),
+                        "--voxel_xy",
+                        str(voxel_xy),
+                    ]
 
-                        # Pass additional dirs for multi-source layers
-                        additional_mask = [str(d) for d in mask_dirs[1:]]
-                        additional_raw = [str(d) for d in image_dirs[1:]]
-                        if additional_mask:
-                            cmd.extend(["--additional_mask_dirs", ",".join(additional_mask)])
-                        if additional_raw:
-                            cmd.extend(["--additional_raw_dirs", ",".join(additional_raw)])
+                    # Pass additional dirs for multi-source layers
+                    additional_mask = [str(d) for d in mask_dirs[1:]]
+                    additional_raw = [str(d) for d in image_dirs[1:]]
+                    if additional_mask:
+                        cmd.extend(["--additional_mask_dirs", ",".join(additional_mask)])
+                    if additional_raw:
+                        cmd.extend(["--additional_raw_dirs", ",".join(additional_raw)])
 
-                        # Pass user-defined class colors if available
-                        launch_class_colors = get_state("cls_class_colors", {})
-                        if isinstance(launch_class_colors, dict) and launch_class_colors:
-                            import json
+                    # Pass user-defined class colors if available
+                    launch_class_colors = get_state("cls_class_colors", {})
+                    if isinstance(launch_class_colors, dict) and launch_class_colors:
+                        import json
 
-                            cmd.extend(["--class_colors", json.dumps(launch_class_colors)])
+                        cmd.extend(["--class_colors", json.dumps(launch_class_colors)])
 
-                        if predictions_file_path is not None and predictions_file_path.exists():
-                            cmd.extend(["--predictions_file", str(predictions_file_path)])
+                    if predictions_file_path is not None and predictions_file_path.exists():
+                        cmd.extend(["--predictions_file", str(predictions_file_path)])
 
-                        # Launch in background with output captured to timestamped log file
-                        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-                        log_file = annotations_dir / f"napari_launch_{timestamp}.log"
-                        log_fh = open(log_file, "w", encoding="utf-8")
-
+                    # Launch in background with output captured to timestamped log file
+                    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+                    log_file = annotations_dir / f"napari_launch_{timestamp}.log"
+                    log_fh = open(log_file, "w", encoding="utf-8")
+                    try:
                         if platform.system() == "Windows":
                             proc = subprocess.Popen(
                                 cmd,
@@ -673,33 +670,35 @@ def render_launch_annotator_tab(params: dict, project_root: Path):
                                 stdout=log_fh,
                                 stderr=subprocess.STDOUT,
                             )
+                    finally:
+                        # Close parent's handle — child process has its own copy
+                        log_fh.close()
 
-                        # Brief poll to detect immediate crashes
-                        time.sleep(1.5)
-                        exit_code = proc.poll()
+                    # Brief poll to detect immediate crashes
+                    time.sleep(1.5)
+                    exit_code = proc.poll()
 
-                        if exit_code is not None:
-                            # Process already exited - it crashed
-                            log_fh.close()
-                            log_contents = log_file.read_text(encoding="utf-8", errors="replace")
-                            st.error("Napari annotator exited immediately (likely a crash).")
-                            st.info(f"Exit code: {exit_code}")
-                            if log_contents.strip():
-                                st.markdown("**Error log:**")
-                                st.code(log_contents[-3000:])
-                            else:
-                                st.warning(
-                                    "No output was captured. The crash may have occurred "
-                                    "at the C level (e.g., Qt platform plugin failure). "
-                                    "Try running the command manually in a terminal to see the error."
-                                )
-                            st.code(" ".join(cmd), language="bash")
+                    if exit_code is not None:
+                        # Process already exited - it crashed
+                        log_contents = log_file.read_text(encoding="utf-8", errors="replace")
+                        st.error("Napari annotator exited immediately (likely a crash).")
+                        st.info(f"Exit code: {exit_code}")
+                        if log_contents.strip():
+                            st.markdown("**Error log:**")
+                            st.code(log_contents[-3000:])
                         else:
-                            st.success(f"Launched Napari annotator with classes: {', '.join(launch_class_names)}")
-                            st.info(f"Annotations will be saved to: {annotations_file}")
-                            st.info(f"Launch log: {log_file}")
-                            if predictions_file_path is not None:
-                                st.info(f"Predictions loaded from: {predictions_file_path}")
+                            st.warning(
+                                "No output was captured. The crash may have occurred "
+                                "at the C level (e.g., Qt platform plugin failure). "
+                                "Try running the command manually in a terminal to see the error."
+                            )
+                        st.code(" ".join(cmd), language="bash")
+                    else:
+                        st.success(f"Launched Napari annotator with classes: {', '.join(launch_class_names)}")
+                        st.info(f"Annotations will be saved to: {annotations_file}")
+                        st.info(f"Launch log: {log_file}")
+                        if predictions_file_path is not None:
+                            st.info(f"Predictions loaded from: {predictions_file_path}")
 
             except Exception as e:
                 st.error(f"Failed to launch Napari annotator: {e}")

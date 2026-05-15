@@ -117,8 +117,8 @@ The installer automates the entire setup process:
 ### Quick Python API Example
 
 ```python
-from bfs2.api import run_segmentation, run_tracking
-from bfs2.types.requests import SegmentationRequest, TrackingRequest
+from bfs2.api import run_segmentation, run_tracking, run_features
+from bfs2.types.requests import SegmentationRequest, TrackingRequest, FeatureRequest
 from pathlib import Path
 
 # Segment nuclei (uses Cellpose 4)
@@ -135,7 +135,7 @@ if seg_result.success:
 
 # Track nuclei over time
 track_request = TrackingRequest(
-    input_path=Path("output/segmentation"),
+    masks_dir=Path("output/segmentation"),
     output_dir=Path("output/tracking"),
 )
 track_result = run_tracking(track_request)
@@ -309,14 +309,20 @@ streamlit run BFS.py
 
 ```python
 from bfs2.api import run_pipeline
-from bfs2.types.requests import PipelineRequest
+from bfs2.types.requests import PipelineRequest, SegmentationRequest
 from pathlib import Path
 
 # Run complete pipeline
 request = PipelineRequest(
     input_path=Path("data/experiment.nd2"),
     output_dir=Path("output/"),
-    config_path=Path("parameters.csv"),
+    stages=["preprocess", "segment", "features", "track"],
+    segmentation=SegmentationRequest(
+        input_path=Path("data/experiment.nd2"),
+        channel="DAPI",
+        output_dir=Path("output/"),
+        use_gpu=True,
+    ),
 )
 result = run_pipeline(request)
 ```
@@ -360,10 +366,9 @@ source .venv/bin/activate   # Linux/WSL
 # or: .venv\Scripts\activate  # Windows
 
 # Run the batch pipeline
-bfs batch file_list.csv \
-  --params project/configs/processing_parameters.csv \
+bfs batch project/configs/processing_parameters.csv file_list.csv \
   --output-dir project/ \
-  --stages preprocess,segment,track,features,postprocess \
+  --stages preprocess,segment,features,classify,track,postprocess \
   --gpu
 ```
 
@@ -379,13 +384,13 @@ bfs batch file_list.csv \
 
 ```bash
 # Run specific stages only
-bfs batch files.csv --params params.csv --output-dir out/ --stages preprocess,segment
+bfs batch params.csv files.csv --output-dir out/ --stages preprocess,segment
 
 # Run without GPU
-bfs batch files.csv --params params.csv --output-dir out/ --stages preprocess --no-gpu
+bfs batch params.csv files.csv --output-dir out/ --stages preprocess --no-gpu
 
 # Run a single file (no CSV needed)
-bfs pipeline input.nd2 --output-dir out/ --stages preprocess,segment,track,features
+bfs pipeline input.nd2 --output-dir out/ --stages preprocess,segment,features,track
 
 # Show system info
 bfs info
@@ -449,7 +454,7 @@ The recommended way to batch process is with the `bfs batch` command and CSV con
 ```bash
 # Prepare file list CSV and parameters CSV from the GUI
 bfs batch params.csv dataset.csv \
-  --stages preprocess,segment,track,features \
+  --stages preprocess,segment,features,track \
   --output-dir output/ --gpu
 ```
 

@@ -2,7 +2,11 @@ from pathlib import Path
 
 import pytest
 
-from bfs2.ui.streamlit_app.pages.track import _gpu_multiselect_defaults, _resolve_tracking_mask_selection
+from bfs2.ui.streamlit_app.pages.track import (
+    _gpu_multiselect_defaults,
+    _resolve_tracking_mask_selection,
+    _scan_tracking_mask_options,
+)
 
 _TRACK_PY = Path(__file__).parent.parent / "bfs2" / "ui" / "streamlit_app" / "pages" / "track.py"
 
@@ -79,3 +83,44 @@ def test_resolve_tracking_mask_selection_honors_saved_track_masks_folder():
 
     assert selected_folder == "segmented/LabelFree"
     assert channel_index == 2
+
+
+@pytest.mark.unit
+def test_scan_tracking_mask_options_nuclei_before_cell(tmp_path):
+    """Nuclei options should sort before Cell options so the default is nuclei."""
+    seg_dir = tmp_path / "segmented" / "TestFolder_3d_flows"
+    seg_dir.mkdir(parents=True)
+
+    # Create mock mask files for two channels (nuclei=0, cyto=1)
+    for tp in range(3):
+        (seg_dir / f"t{tp:03d}_C0_cp_masks.tif").write_bytes(b"")
+        (seg_dir / f"t{tp:03d}_C1_cp_masks.tif").write_bytes(b"")
+
+    params = {"nuclei_channel_index": "0", "cyto_channel_index": "1"}
+    options = _scan_tracking_mask_options(tmp_path, params)
+
+    display_names = [name for name, _, _ in options]
+    assert len(display_names) >= 2
+    # Nuclei must appear before Cell
+    nuclei_idx = next(i for i, n in enumerate(display_names) if "Nuclei" in n)
+    cell_idx = next(i for i, n in enumerate(display_names) if "Cell" in n)
+    assert nuclei_idx < cell_idx, f"Nuclei ({nuclei_idx}) should sort before Cell ({cell_idx}): {display_names}"
+
+
+@pytest.mark.unit
+def test_scan_tracking_mask_options_nuclei_channel_correct(tmp_path):
+    """Nuclei option should have the nuclei channel index, not the cell channel."""
+    seg_dir = tmp_path / "segmented" / "TestFolder_3d_flows"
+    seg_dir.mkdir(parents=True)
+
+    for tp in range(2):
+        (seg_dir / f"t{tp:03d}_C0_cp_masks.tif").write_bytes(b"")
+        (seg_dir / f"t{tp:03d}_C1_cp_masks.tif").write_bytes(b"")
+
+    params = {"nuclei_channel_index": "0", "cyto_channel_index": "1"}
+    options = _scan_tracking_mask_options(tmp_path, params)
+
+    nuclei_opt = next((name, path, ch) for name, path, ch in options if "Nuclei" in name)
+    cell_opt = next((name, path, ch) for name, path, ch in options if "Cell" in name)
+    assert nuclei_opt[2] == 0, f"Nuclei channel should be 0, got {nuclei_opt[2]}"
+    assert cell_opt[2] == 1, f"Cell channel should be 1, got {cell_opt[2]}"

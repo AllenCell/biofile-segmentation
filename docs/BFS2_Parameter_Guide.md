@@ -1,8 +1,8 @@
 # BFS2 Parameter Guide
 ## Comprehensive Reference for Image Processing Parameters
 
-**Version:** 2.0.0
-**Last Updated:** 2026-04-01
+**Version:** 2.2.0
+**Last Updated:** 2026-04-09
 **Author:** Derek Thirstrup
 
 ---
@@ -1810,10 +1810,23 @@ Postprocessing converts pipeline outputs to OME-Zarr format for visualization an
 - **Options:** `"blosc"` | `"zlib"` | `"none"`
 - **Purpose:** Compression algorithm for zarr arrays
 
-#### `post_zarr_pyramid` (int)
-- **Default:** `4`
-- **Range:** 1-6
-- **Purpose:** Number of resolution pyramid levels
+#### `post_pyramid_enabled` (bool)
+- **Default:** `False`
+- **Purpose:** Enable multi-resolution OME-Zarr pyramid generation
+
+#### `post_pyramid_levels` (int)
+- **Default:** `0`
+- **Range:** -1 (auto), 0 (disabled), or a positive integer
+- **Purpose:** Number of pyramid levels. 0 = disabled, -1 = auto-compute from image size.
+
+#### `post_sharding_enabled` (bool)
+- **Default:** `False`
+- **Purpose:** Enable chunk sharding for cloud/network storage (requires zarr_format=3)
+
+#### `post_shard_z_blocks` (int)
+- **Default:** `0`
+- **Range:** 0 (full Z stack per shard) or a positive integer
+- **Purpose:** Number of Z-chunk blocks per shard
 
 #### `post_zarr_format` (int)
 - **Default:** `2`
@@ -2317,8 +2330,8 @@ seg_verbose_logging: True
 
 ## Document Information
 
-**Version:** 2.0.0
-**Document Date:** 2026-04-01
+**Version:** 2.2.0
+**Document Date:** 2026-04-09
 **Software:** BFS2 (Bioimage Feature Suite 2)
 **Contact:** See repository documentation for support
 

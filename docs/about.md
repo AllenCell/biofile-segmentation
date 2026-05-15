@@ -33,12 +33,13 @@ BFS2 (Bioimage Feature Suite 2) is a comprehensive pipeline for processing 3D+ti
 ### Feature Extraction
 - **50+ Measurements**: Morphology, intensity, texture per nucleus
 - **CellProfiler Integration**: Intensity, size/shape, texture, granularity, radial distribution, Zernike
+- **3D Zernike Moments**: Full Canterakis (1999) implementation with multi-plane projections
 - **Colocalization**: Pearson, Manders, Costes, RWC metrics
 - **GPU Acceleration**: CuPy-based computation with custom CUDA kernels
 
 ### Classification
-- **Random Forest Classifier**: Built-in cell classification
-- **Annotation Tools**: GUI-based cell annotation for training
+- **Multiple Classifiers**: Random forest, gradient boost, SVM, ridge, and logistic regression
+- **Annotation Tools**: GUI-based Napari annotation widget for interactive cell labeling
 - **Template System**: Predefined classification templates (e.g., mitotic stages)
 
 ### Postprocessing
@@ -71,7 +72,23 @@ BFS2 (Bioimage Feature Suite 2) is a comprehensive pipeline for processing 3D+ti
 
 ## Version History
 
-### v2.0.0 (Current)
+### v2.2.0 (Current)
+- Docker containerization and AI2 Beaker cluster support for distributed processing
+- Full 3D Zernike moments (Canterakis 1999) with multi-plane projections
+- Atomic checkpoint system for preemption-safe batch resume
+- Pipeline stage reorder: segment → features → classify → track (classification before tracking for phenotype splitting)
+- Phenotype-based track splitting support
+- 3D Zernike mode selector in GUI
+
+### v2.1.x
+- GPU-accelerated relabel_masks and optimized Zernike computation
+- CellProfiler surface area/sphericity unit suffixes (`_um2`, `_unitless`, `_voxel`)
+- Distance-based scene clustering for ND2 metadata
+- Phantom ND2 scene filtering
+- Black reference median image disk caching
+- Auto-updated versioned installer download links
+
+### v2.0.0
 - Complete refactored architecture with typed request/result pattern
 - Dual environment support (CP3 for denoising + CP4 for segmentation)
 - Label-free prediction (brightfield-to-fluorescence) with TensorRT acceleration
