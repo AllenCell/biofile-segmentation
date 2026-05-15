@@ -56,12 +56,8 @@ class QueryResult:
 
     def to_dataframe(self):
         """Convert to pandas DataFrame."""
-        # Handle cursor/result objects that have df() method
         if hasattr(self.data, "df"):
             return self.data.df()
-        # Handle pre-fetched rows (list of tuples)
-        if HAS_PANDAS and isinstance(self.data, list):
-            return pd.DataFrame(self.data, columns=self.columns)
         return self.data
 
     def to_dict(self) -> dict[str, Any]:

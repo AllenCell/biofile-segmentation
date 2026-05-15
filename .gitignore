@@ -213,4 +213,3 @@ Miniconda3-latest-Linux-x86_64.sh
 
 # Claude Code local settings (team settings in .claude/settings.json are tracked)
 .claude/settings.local.json
-projectemt/

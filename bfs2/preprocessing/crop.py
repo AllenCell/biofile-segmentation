@@ -30,6 +30,7 @@ import numpy as np
 from bfs2.utils.xp import (
     get_array_module_from_array,
     xp_any,
+    xp_clip,
     xp_mean,
     xp_percentile,
 )
@@ -273,24 +274,19 @@ def calculate_test_crop_coords(
         # Modal stretch subtracts camera offset (mode) for better threshold detection
         percentile = float(roi_params.get("crop_threshold_percentile", 97.0))
 
-        # Compute mode (camera offset) using histogram on subsample
+        # Compute mode (camera offset) using histogram
         sample = roi_volume.ravel()[::100]  # Subsample for speed
         hist, bin_edges = np.histogram(sample, bins=256)
         mode_idx = np.argmax(hist)
         mode_value = (bin_edges[mode_idx] + bin_edges[mode_idx + 1]) / 2
-        mode_uint16 = np.uint16(min(mode_value, 65535))
 
-        # Apply modal stretch on SUBSAMPLE only (memory efficient - no full volume copy)
-        # Use uint16 saturating subtraction: where(sample >= mode, sample - mode, 0)
-        xp = get_array_module_from_array(sample)
-        sample_stretched = xp.where(sample >= mode_uint16, sample - mode_uint16, xp.uint16(0))
+        # Apply modal stretch: subtract mode, clip to 0 - GPU-accelerated
+        xp = get_array_module_from_array(roi_volume)
+        stretched = xp_clip(roi_volume.astype(xp.float32) - mode_value, 0, None)
 
-        # Compute percentile on stretched subsample, then add mode back
-        stretch_threshold = float(xp_percentile(sample_stretched, percentile))
+        # Compute percentile on stretched data, then add mode back - GPU-accelerated
+        stretch_threshold = float(xp_percentile(stretched, percentile))
         threshold = stretch_threshold + mode_value
-
-        # Clean up subsample
-        del sample, sample_stretched
 
         roi_kwargs["threshold"] = threshold
         logger.info(
@@ -516,11 +512,7 @@ def calculate_test_crop_coords(
     return crop_coords, original_dims, cropped_dims
 
 
-def apply_crop_to_volume(
-    volume: np.ndarray,
-    crop_coords: tuple[int, int, int, int, int, int],
-    axes: str | None = None,
-) -> np.ndarray:
+def apply_crop_to_volume(volume: np.ndarray, crop_coords: tuple[int, int, int, int, int, int]) -> np.ndarray:
     """
     Apply crop coordinates to volume.
 
@@ -530,9 +522,6 @@ def apply_crop_to_volume(
         Input volume (Z, Y, X) or (Z, C, Y, X) or (T, Z, Y, X) or (T, Z, C, Y, X)
     crop_coords : tuple
         (z_min, z_max, y_min, y_max, x_min, x_max)
-    axes : str, optional
-        Explicit axis order for 4D volumes. One of "ZCYX" or "TZYX".
-        If None, uses heuristic (shape[1] < 10 -> ZCYX, else TZYX).
 
     Returns
     -------
@@ -548,9 +537,9 @@ def apply_crop_to_volume(
     >>> cropped.shape
     (50, 200, 200)
 
-    >>> # 4D volume (Z, C, Y, X) - explicit axes
+    >>> # 4D volume (Z, C, Y, X)
     >>> vol = np.random.rand(100, 2, 512, 512)
-    >>> cropped = apply_crop_to_volume(vol, coords, axes="ZCYX")
+    >>> cropped = apply_crop_to_volume(vol, coords)
     >>> cropped.shape
     (50, 2, 200, 200)
     """
@@ -560,25 +549,8 @@ def apply_crop_to_volume(
         # (Z, Y, X)
         return volume[z_min:z_max, y_min:y_max, x_min:x_max]
     elif volume.ndim == 4:
-        # Use explicit axes if provided
-        if axes is not None:
-            axes_upper = axes.upper()
-            if axes_upper == "ZCYX":
-                return volume[z_min:z_max, :, y_min:y_max, x_min:x_max]
-            elif axes_upper == "TZYX":
-                return volume[:, z_min:z_max, y_min:y_max, x_min:x_max]
-            else:
-                raise ValueError(f"Unsupported axes '{axes}' for 4D volume. Use 'ZCYX' or 'TZYX'.")
-
-        # Fallback heuristic: if second dimension is small (<10), likely channels
-        # Warn if the heuristic is ambiguous (small Z could be confused with channels)
-        z_crop_size = z_max - z_min
-        if volume.shape[1] < 10 and z_crop_size <= volume.shape[1]:
-            logger.warning(
-                f"Ambiguous 4D volume shape {volume.shape}: dim[1]={volume.shape[1]} could be "
-                f"channels (ZCYX) or small Z-stack (TZYX). Assuming ZCYX. "
-                f"Pass axes='TZYX' to treat as time series."
-            )
+        # Could be (Z, C, Y, X) or (T, Z, Y, X)
+        # Heuristic: if second dimension is small (<10), likely channels
         if volume.shape[1] < 10:
             # (Z, C, Y, X)
             return volume[z_min:z_max, :, y_min:y_max, x_min:x_max]

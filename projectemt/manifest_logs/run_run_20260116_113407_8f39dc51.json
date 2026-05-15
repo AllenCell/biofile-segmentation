@@ -1,0 +1,44 @@
+{
+  "run_id": "run_20260116_113407_8f39dc51",
+  "analysis_id": "analysis_cc7fe192de14",
+  "start_time": "2026-01-16T11:34:07.269244",
+  "end_time": "2026-01-16T11:34:36.144561",
+  "total_duration_seconds": 28.875317,
+  "status": "completed",
+  "config_hash": null,
+  "input_file": "D:\\dev\\BFS-refactor_fix_s3-czi-nd2-metadata\\BFS\\projectemt\\paths_csv\\file_paths_20260116_112223.csv",
+  "output_dir": "D:\\dev\\BFS-refactor_fix_s3-czi-nd2-metadata\\BFS\\projectemt",
+  "error_message": null,
+  "steps": [
+    {
+      "step_name": "preprocessing",
+      "start_time": 1768592047.2692444,
+      "end_time": 1768592076.1434543,
+      "duration_seconds": 28.874209880828857,
+      "status": "completed",
+      "files_processed": 0,
+      "files_failed": 0,
+      "average_file_time": 0.0,
+      "error_message": null,
+      "metadata": {
+        "channels_processed": [],
+        "stages_run": [
+          "save_raw",
+          "extraction_with_offset",
+          "denoise"
+        ]
+      },
+      "file_runs": []
+    }
+  ],
+  "summary": {
+    "total_steps": 1,
+    "completed_steps": 1,
+    "failed_steps": 0,
+    "total_files_processed": 0,
+    "total_files_failed": 0,
+    "step_times": {
+      "preprocessing": 28.874209880828857
+    }
+  }
+}

@@ -7,6 +7,7 @@ image preview with preloading, and crop settings.
 
 from __future__ import annotations
 
+import json
 import time
 from datetime import datetime
 from pathlib import Path
@@ -32,18 +33,15 @@ def _on_input_mode_change():
     input_mode = st.session_state.get("input_mode", "Single Path")
     set_param("input_mode", input_mode)
 
-
 # Check for optional imports
 try:
     from bioio import BioImage
-
     BIOIO_AVAILABLE = True
 except ImportError:
     BIOIO_AVAILABLE = False
 
 try:
     from PIL import Image
-
     PIL_AVAILABLE = True
 except ImportError:
     PIL_AVAILABLE = False
@@ -51,7 +49,6 @@ except ImportError:
 # Check for CuPy availability for GPU max projection
 try:
     import cupy as cp
-
     HAS_CUPY = True
 except ImportError:
     cp = None
@@ -74,8 +71,13 @@ def sync_metadata_to_params() -> None:
 
     if num_channels > 0:
         set_param("channel_count", str(num_channels))
+        # Build channel name map for BR matching (C0 -> "488", C1 -> "640", etc.)
+        channel_name_map = {}
         for i, ch_name in enumerate(channels):
             set_param(f"ch{i}_name", ch_name)
+            channel_name_map[f"C{i}"] = ch_name
+        # Store channel name map as JSON for BR batch processing
+        set_param("channel_name_map", json.dumps(channel_name_map))
         # Clear extra channel names beyond current file's count
         for i in range(num_channels, 4):
             set_param(f"ch{i}_name", "")
@@ -137,7 +139,7 @@ def get_cached_bioimage(file_path: str, scene: int = 0):
 @st.cache_data(ttl=600, show_spinner=False)
 def get_cached_metadata(
     file_path: str,
-    nd2_reader_mode: str = "nd2_direct",  # Cache key includes reader mode for proper invalidation
+    nd2_reader_mode: str = "nd2_direct"  # Cache key includes reader mode for proper invalidation
 ) -> dict | None:
     """Get cached metadata from a bioimage file.
 
@@ -153,18 +155,15 @@ def get_cached_metadata(
     from bfs2.io.remote_file_utils import get_file_extension
 
     # Use ND2Reader for ALL ND2 files (much faster than BioImage)
-    if get_file_extension(file_path) == "nd2":
+    if get_file_extension(file_path) == 'nd2':
         try:
             from bfs2.io.metadata_extractor import extract_metadata
             from bfs2.io.remote_file_utils import RemoteND2Reader
-
             img_meta = extract_metadata(file_path)
             # Convert ImageMetadata to dict format expected by UI
             # scene_names is needed by render_crop_settings for scene selector
             # scene_names comes from _parse_position_arrays() which uses actual frame data
-            scene_names_list = (
-                img_meta.scene_names if img_meta.scene_names else [f"Scene {i}" for i in range(img_meta.n_scenes)]
-            )
+            scene_names_list = img_meta.scene_names if img_meta.scene_names else [f"Scene {i}" for i in range(img_meta.n_scenes)]
             num_scenes_actual = len(scene_names_list)
             meta = {
                 "dims": img_meta.dims,
@@ -189,7 +188,7 @@ def get_cached_metadata(
             # Get channel_stats from RemoteND2Reader (includes mode, P99, P99.9)
             try:
                 with RemoteND2Reader(file_path) as reader:
-                    if hasattr(reader, "channel_stats") and reader.channel_stats:
+                    if hasattr(reader, 'channel_stats') and reader.channel_stats:
                         meta["channel_stats"] = reader.channel_stats
             except Exception as e:
                 print(f"Could not get channel_stats: {e}")
@@ -204,23 +203,22 @@ def get_cached_metadata(
         return None
     try:
         from bfs2.io.remote_file_utils import get_bioimage_kwargs
-
         remote_kwargs = get_bioimage_kwargs(file_path)
         reader = BioImage(file_path, **remote_kwargs)
-        num_scenes = len(reader.scenes) if hasattr(reader, "scenes") else 1
-        scene_list = list(reader.scenes) if hasattr(reader, "scenes") else []
+        num_scenes = len(reader.scenes) if hasattr(reader, 'scenes') else 1
+        scene_list = list(reader.scenes) if hasattr(reader, 'scenes') else []
         meta = {
             "dims": str(reader.dims),
             "shape": list(reader.shape),
             "num_scenes": num_scenes,
             "scenes": scene_list,
             "scene_names": scene_list if scene_list else [f"Scene {i}" for i in range(num_scenes)],
-            "num_timepoints": reader.dims.T if hasattr(reader.dims, "T") else 1,
-            "num_channels": reader.dims.C if hasattr(reader.dims, "C") else 1,
-            "num_z": reader.dims.Z if hasattr(reader.dims, "Z") else 1,
-            "channels": list(reader.channel_names) if hasattr(reader, "channel_names") else [],
+            "num_timepoints": reader.dims.T if hasattr(reader.dims, 'T') else 1,
+            "num_channels": reader.dims.C if hasattr(reader.dims, 'C') else 1,
+            "num_z": reader.dims.Z if hasattr(reader.dims, 'Z') else 1,
+            "channels": list(reader.channel_names) if hasattr(reader, 'channel_names') else [],
         }
-        if hasattr(reader, "physical_pixel_sizes"):
+        if hasattr(reader, 'physical_pixel_sizes'):
             pps = reader.physical_pixel_sizes
             if pps.X:
                 meta["voxel_size_x_um"] = pps.X
@@ -237,7 +235,12 @@ def get_cached_metadata(
 
 
 @st.cache_data(ttl=600, show_spinner=False)
-def get_cached_zstack_for_crop(file_path: str, timepoint: int, channel: int, scene: int = 0) -> np.ndarray | None:
+def get_cached_zstack_for_crop(
+    file_path: str,
+    timepoint: int,
+    channel: int,
+    scene: int = 0
+) -> np.ndarray | None:
     """Get cached Z-stack for crop calculation.
 
     Handles both local files (via BioImage) and remote ND2 files (via RemoteND2Reader).
@@ -258,10 +261,9 @@ def get_cached_zstack_for_crop(file_path: str, timepoint: int, channel: int, sce
     print(f"[CROP] Requesting Z-stack: T={timepoint}, C={channel}, S={scene}")
 
     # Use ND2Reader for all ND2 files (much faster than BioImage)
-    if get_file_extension(file_path) == "nd2":
+    if get_file_extension(file_path) == 'nd2':
         try:
             from bfs2.io.remote_file_utils import RemoteND2Reader
-
             reader_type = "remote" if is_url_path(file_path) else "local"
             print(f"[CROP] Using ND2Reader ({reader_type}) for: {file_path[:80]}...")
             with RemoteND2Reader(file_path) as reader:
@@ -272,7 +274,6 @@ def get_cached_zstack_for_crop(file_path: str, timepoint: int, channel: int, sce
         except Exception as e:
             print(f"Failed to get Z-stack for crop (ND2Reader): {e}")
             import traceback
-
             traceback.print_exc()
             return None
 
@@ -295,7 +296,7 @@ def get_cached_preview_slice(
     channel: int,
     z_slice: int,
     scene: int = 0,
-    nd2_reader_mode: str = "nd2_direct",  # Pass mode as param - threads can't access session state
+    nd2_reader_mode: str = "nd2_direct"  # Pass mode as param - threads can't access session state
 ) -> np.ndarray | None:
     """Get cached preview slice for instant repeated viewing.
 
@@ -310,8 +311,8 @@ def get_cached_preview_slice(
     from bfs2.io.remote_file_utils import get_file_extension
 
     # Determine if GPU max projection is requested
-    use_gpu_max = z_slice == -2
-    is_max_proj = z_slice == -1 or z_slice == -2
+    use_gpu_max = (z_slice == -2)
+    is_max_proj = (z_slice == -1 or z_slice == -2)
 
     # For max projection, try to reuse cached Z-stack from crop calculation
     # This leverages Streamlit's cache - if already cached, returns instantly
@@ -330,10 +331,9 @@ def get_cached_preview_slice(
             print(f"[PREVIEW] Z-stack cache miss or error for C={channel}: {e}")
 
     # Use ND2Reader for all ND2 files (much faster than BioImage)
-    if get_file_extension(file_path) == "nd2":
+    if get_file_extension(file_path) == 'nd2':
         try:
             from bfs2.io.remote_file_utils import RemoteND2Reader
-
             with RemoteND2Reader(file_path) as reader:
                 frame_idx = reader._get_frame_index(t=timepoint, c=channel, z=z_slice if z_slice >= 0 else 0, s=scene)
                 print(f"[DEBUG] Preview: t={timepoint}, c={channel}, z={z_slice}, s={scene} -> frame_idx={frame_idx}")
@@ -377,7 +377,7 @@ def get_preview_slices_parallel(
     z_slice: int,
     scene: int = 0,
     max_workers: int = 4,
-    nd2_reader_mode: str = "nd2_direct",  # Must pass mode - threads can't access session state
+    nd2_reader_mode: str = "nd2_direct"  # Must pass mode - threads can't access session state
 ) -> dict[int, np.ndarray | None]:
     """Load multiple channel preview slices in parallel.
 
@@ -429,7 +429,6 @@ def clear_file_caches():
     # Clear the module-level ND2 metadata cache
     try:
         from bfs2.io.remote_file_utils import _nd2_metadata_cache
-
         _nd2_metadata_cache.clear()
     except (ImportError, AttributeError):
         pass
@@ -467,7 +466,7 @@ def normalize_to_8bit(img: np.ndarray, modal_stretch: bool = False) -> np.ndarra
     # Apply modal stretch: subtract camera offset (mode) for better contrast
     if modal_stretch:
         # Compute mode using histogram (most common intensity = camera offset)
-        sample = img_float.ravel()[:: max(1, len(img_float.ravel()) // 100000)]
+        sample = img_float.ravel()[::max(1, len(img_float.ravel()) // 100000)]
         hist, bin_edges = np.histogram(sample, bins=256)
         mode_idx = np.argmax(hist)
         mode_value = (bin_edges[mode_idx] + bin_edges[mode_idx + 1]) / 2
@@ -476,7 +475,8 @@ def normalize_to_8bit(img: np.ndarray, modal_stretch: bool = False) -> np.ndarra
 
     p2, p98 = np.percentile(img_float, (2, 98))
     img_clipped = np.clip(img_float, p2, p98)
-    img_norm = (img_clipped - img_clipped.min()) / (img_clipped.max() - img_clipped.min() + 1e-8) * 255
+    img_norm = ((img_clipped - img_clipped.min()) /
+                (img_clipped.max() - img_clipped.min() + 1e-8) * 255)
     return img_norm.astype(np.uint8)
 
 
@@ -490,18 +490,11 @@ def scan_directory_for_files(directory: str) -> pd.DataFrame:
         files.extend(dir_path.glob(f"**/*{ext}"))
     data = []
     for f in sorted(set(files)):
-        data.append(
-            {
-                "path": str(f),
-                "br_path": "",
-                "valid": True,
-                "selected": True,
-                "scenes": "all",
-                "tp_start": "",
-                "tp_end": "",
-                "channels": "",
-            }
-        )
+        data.append({
+            "path": str(f), "valid": True, "selected": True,
+            "scenes": "all", "tp_start": "", "tp_end": "", "channels": "",
+            "br_path": "",
+        })
     return pd.DataFrame(data)
 
 
@@ -556,7 +549,11 @@ def render_load_data_page():
 def render_single_path_mode(params: dict):
     """Render UI for single path input mode."""
     current_raw = get_param(params, "raw", "")
-    raw_path = st.text_input("Input Path (ND2/CZI/OME-TIFF file or directory)", value=current_raw, key="raw_path_input")
+    raw_path = st.text_input(
+        "Input Path (ND2/CZI/OME-TIFF file or directory)",
+        value=current_raw,
+        key="raw_path_input"
+    )
     if raw_path != current_raw:
         set_param("raw", raw_path)
         # Clear all caches and state when switching files - ensures fresh metadata/preview
@@ -569,24 +566,31 @@ def render_single_path_mode(params: dict):
         value=current_br,
         key="br_path_text_input",
         help="Path to black reference file or directory. Required when BR correction is enabled. "
-        "Can point to the same directory as input data if BR files are located there.",
+             "Can point to the same directory as input data if BR files are located there."
     )
     if br_path != current_br:
         set_state("br_path_input", br_path)
         # Update br_path in dataset_paths if it exists
         dataset_df = get_state("dataset_paths")
         if dataset_df is not None and len(dataset_df) > 0:
+            if "br_path" not in dataset_df.columns:
+                dataset_df["br_path"] = ""
             dataset_df["br_path"] = br_path
             set_state("dataset_paths", dataset_df)
+            # Save to CSV
+            csv_path = get_state("csv_filepath")
+            if csv_path:
+                dataset_df.to_csv(csv_path, index=False)
 
     if not raw_path:
         st.info("Enter a path to a microscopy file or directory above")
         return
 
     # Check if the path is a CSV file (likely a file paths list, not an image)
-    if raw_path.lower().endswith(".csv"):
+    if raw_path.lower().endswith('.csv'):
         st.warning(
-            f"The path '{Path(raw_path).name}' is a CSV file. Switch to 'CSV File of Paths' mode to process file lists."
+            f"The path '{Path(raw_path).name}' is a CSV file. "
+            "Switch to 'CSV File of Paths' mode to process file lists."
         )
         return
 
@@ -639,7 +643,7 @@ def render_single_file_mode(file_path: str, params: dict):
             else:
                 # Also check if scene names match (not just count)
                 existing_names = file_rows.sort_values("scene")["scenes"].tolist()
-                if existing_names != scene_names[: len(existing_names)]:
+                if existing_names != scene_names[:len(existing_names)]:
                     needs_update = True
 
     if needs_update:
@@ -655,33 +659,31 @@ def render_single_file_mode(file_path: str, params: dict):
                 tp_start_val = current_tp_range.strip()
                 tp_end_val = current_tp_range.strip()
 
-        # Get BR path from state (set by BR path widget)
+        # Get BR path from state (set by BR path widget in render_single_path_mode)
         br_path_value = get_state("br_path_input", "")
 
         rows = []
         for scene_idx in range(num_scenes):
             # Get scene name, use index if name not available
             scene_name = scene_names[scene_idx] if scene_idx < len(scene_names) else f"Scene {scene_idx}"
-            rows.append(
-                {
-                    "path": file_path,
-                    "br_path": br_path_value,  # Black reference path (same for all scenes)
-                    "scene": scene_idx,
-                    "valid": True,
-                    "selected": True,
-                    "scenes": scene_name,  # Scene name (original column)
-                    "tp_start": tp_start_val,
-                    "tp_end": tp_end_val,
-                    "channels": current_channels,
-                    # Initialize crop columns (filled in by Calculate Crop)
-                    "crop_z_min": None,
-                    "crop_z_max": None,
-                    "crop_y_min": None,
-                    "crop_y_max": None,
-                    "crop_x_min": None,
-                    "crop_x_max": None,
-                }
-            )
+            rows.append({
+                "path": file_path,
+                "br_path": br_path_value,  # Black reference path (same for all scenes)
+                "scene": scene_idx,
+                "valid": True,
+                "selected": True,
+                "scenes": scene_name,  # Scene name (original column)
+                "tp_start": tp_start_val,
+                "tp_end": tp_end_val,
+                "channels": current_channels,
+                # Initialize crop columns (filled in by Calculate Crop)
+                "crop_z_min": None,
+                "crop_z_max": None,
+                "crop_y_min": None,
+                "crop_y_max": None,
+                "crop_x_min": None,
+                "crop_x_max": None,
+            })
         dataset_df = pd.DataFrame(rows)
         set_state("dataset_paths", dataset_df)
 
@@ -698,8 +700,7 @@ def render_single_file_mode(file_path: str, params: dict):
 
     # Pre-warm BioImage cache (skip for ND2 files which use RemoteND2Reader)
     from bfs2.io.remote_file_utils import get_file_extension
-
-    if not is_url_path(file_path) and get_file_extension(file_path) != "nd2":
+    if not is_url_path(file_path) and get_file_extension(file_path) != 'nd2':
         get_cached_bioimage(file_path, 0)
 
     # ==================== CROP DIMENSIONS TABLE ====================
@@ -781,9 +782,14 @@ def render_metadata_section(meta: dict, params: dict, file_path: str = ""):
     num_channels = meta.get("num_channels", len(channels))
     if num_channels > 0:
         set_param("channel_count", str(num_channels))
+        # Build channel name map for BR matching (C0 -> "488", C1 -> "640", etc.)
+        channel_name_map = {}
         # Always overwrite channel names from metadata
         for i, ch_name in enumerate(channels):
             set_param(f"ch{i}_name", ch_name)
+            channel_name_map[f"C{i}"] = ch_name
+        # Store channel name map as JSON for BR batch processing
+        set_param("channel_name_map", json.dumps(channel_name_map))
         # Clear extra channel names beyond current file's count
         for i in range(num_channels, 4):
             set_param(f"ch{i}_name", "")
@@ -861,7 +867,11 @@ def render_scene_selector(meta: dict, params: dict, file_path: str, key_prefix: 
                     scene_label = f"{scene_name} [{estimated_well_ids[idx]}]"
                 else:
                     scene_label = scene_name
-                is_selected = st.checkbox(scene_label, value=idx in selected_scenes, key=f"{key_prefix}scene_sel_{idx}")
+                is_selected = st.checkbox(
+                    scene_label,
+                    value=idx in selected_scenes,
+                    key=f"{key_prefix}scene_sel_{idx}"
+                )
                 if is_selected:
                     scene_selections.append(idx)
 
@@ -910,9 +920,7 @@ def render_scene_selector(meta: dict, params: dict, file_path: str, key_prefix: 
             if len(scene_selections) == n_scenes:
                 st.info(f"Processing: All {n_scenes} scenes")
             else:
-                st.info(
-                    f"Processing: {len(scene_selections)}/{n_scenes} scenes ({','.join(map(str, scene_selections))})"
-                )
+                st.info(f"Processing: {len(scene_selections)}/{n_scenes} scenes ({','.join(map(str, scene_selections))})")
 
 
 def render_scene_selector_csv(df: pd.DataFrame, file_path: str, meta: dict, params: dict):
@@ -964,7 +972,9 @@ def render_scene_selector_csv(df: pd.DataFrame, file_path: str, meta: dict, para
                 else:
                     scene_label = scene_name
                 is_selected = st.checkbox(
-                    scene_label, value=idx in selected_scenes, key=f"csv_file_scene_{path_hash}_{idx}"
+                    scene_label,
+                    value=idx in selected_scenes,
+                    key=f"csv_file_scene_{path_hash}_{idx}"
                 )
                 if is_selected:
                     scene_selections.append(idx)
@@ -1061,7 +1071,7 @@ def render_processing_params(meta: dict, params: dict, file_path: str = ""):
         "Timepoint Range (e.g., '1-100' or '5')",
         value=current_tp,
         key="tp_range_input",
-        help="Leave empty for all timepoints",
+        help="Leave empty for all timepoints"
     )
     if tp_range != current_tp:
         set_param("tp_range", tp_range)
@@ -1091,7 +1101,7 @@ def render_processing_params(meta: dict, params: dict, file_path: str = ""):
         "Channels to Process (e.g., '0' or '0,1' or 'all')",
         value=current_ch,
         key="channels_to_process_input",
-        help="Channel indices to include in processing. Use 'all' for all channels.",
+        help="Channel indices to include in processing. Use 'all' for all channels."
     )
     if channels_to_process != current_ch:
         set_param("channels_to_process", channels_to_process)
@@ -1115,7 +1125,7 @@ def render_processing_params(meta: dict, params: dict, file_path: str = ""):
             min_value=0,
             max_value=max(0, meta.get("num_channels", 1) - 1),
             value=min(current_nuc, meta.get("num_channels", 1) - 1),
-            key="nuclei_ch_idx_input",
+            key="nuclei_channel_index"
         )
         if nuclei_ch != current_nuc:
             set_param("nuclei_channel_index", nuclei_ch)
@@ -1128,7 +1138,7 @@ def render_processing_params(meta: dict, params: dict, file_path: str = ""):
             min_value=-1,
             max_value=max(0, meta.get("num_channels", 1) - 1),
             value=current_cyto,
-            key="cyto_ch_idx_input",
+            key="cyto_channel_index"
         )
         if cyto_ch != current_cyto:
             set_param("cyto_channel_index", cyto_ch)
@@ -1167,23 +1177,11 @@ def render_crop_dimensions_table(file_path: str, meta: dict):
     orig_x = meta.get("width", 0)
 
     # Display columns in exact CSV order:
-    # path, br_path, scene, valid, selected, scenes, tp_start, tp_end, channels, crop_z_min, crop_z_max, crop_y_min, crop_y_max, crop_x_min, crop_x_max
+    # path, br_path, scene, valid, selected, scenes, tp_start, tp_end, channels, crop_*
     csv_column_order = [
-        "path",
-        "br_path",
-        "scene",
-        "valid",
-        "selected",
-        "scenes",
-        "tp_start",
-        "tp_end",
-        "channels",
-        "crop_z_min",
-        "crop_z_max",
-        "crop_y_min",
-        "crop_y_max",
-        "crop_x_min",
-        "crop_x_max",
+        "path", "br_path", "scene", "valid", "selected", "scenes",
+        "tp_start", "tp_end", "channels",
+        "crop_z_min", "crop_z_max", "crop_y_min", "crop_y_max", "crop_x_min", "crop_x_max"
     ]
     display_cols = [c for c in csv_column_order if c in file_rows.columns]
     display_df = file_rows[display_cols].copy()
@@ -1234,23 +1232,15 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
             set_param("crop_percentage", str(crop_percentage))
 
         current_xy = get_param(params, "crop_xy_only", True)
-        crop_xy_only = st.checkbox(
-            "XY-only (keep full Z)",
-            value=current_xy,
-            key="crop_xy_only",
-            help="Crop XY to percentage, keep all Z planes within ROI",
-        )
+        crop_xy_only = st.checkbox("XY-only (keep full Z)", value=current_xy, key="crop_xy_only",
+                                   help="Crop XY to percentage, keep all Z planes within ROI")
         if crop_xy_only != current_xy:
             set_param("crop_xy_only", str(crop_xy_only).lower())
 
         # Use GPU for ROI detection
         current_use_gpu = get_param(params, "crop_use_gpu", True)
-        crop_use_gpu = st.checkbox(
-            "Use GPU for ROI",
-            value=current_use_gpu,
-            key="crop_use_gpu",
-            help="Use GPU-accelerated ROI detection (faster, requires CuPy)",
-        )
+        crop_use_gpu = st.checkbox("Use GPU for ROI", value=current_use_gpu, key="crop_use_gpu",
+                                   help="Use GPU-accelerated ROI detection (faster, requires CuPy)")
         if crop_use_gpu != current_use_gpu:
             set_param("crop_use_gpu", str(crop_use_gpu).lower())
 
@@ -1259,14 +1249,11 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
         current_min_comp = float(get_param(params, "crop_min_component_pct", 5.0))
         min_component_pct = st.slider(
             "Min Component Size (% of largest)",
-            min_value=0.1,
-            max_value=50.0,
-            value=current_min_comp,
-            step=0.5,
+            min_value=0.1, max_value=50.0, value=current_min_comp, step=0.5,
             key="crop_min_component_pct",
             help="Keep components larger than this % of the largest component. "
-            "E.g., 10% keeps components ≥10% the size of the largest. "
-            "Lower values keep more small pieces, higher values keep only the main colony.",
+                 "E.g., 10% keeps components ≥10% the size of the largest. "
+                 "Lower values keep more small pieces, higher values keep only the main colony."
         )
         if min_component_pct != current_min_comp:
             set_param("crop_min_component_pct", str(min_component_pct))
@@ -1278,7 +1265,7 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
             "Remove Zero-Padded Borders",
             value=current_remove_padding,
             key="crop_remove_zero_padding",
-            help="Remove zero-padded voxels before calculating crop region. Improves ROI detection.",
+            help="Remove zero-padded voxels before calculating crop region. Improves ROI detection."
         )
         if remove_zero_padding != current_remove_padding:
             set_param("crop_remove_zero_padding", str(remove_zero_padding).lower())
@@ -1289,7 +1276,7 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
             "Use Specific Timepoint",
             value=current_use_specific,
             key="crop_use_specific_timepoint",
-            help="Use a specific timepoint (e.g., end of timelapse when colony is largest)",
+            help="Use a specific timepoint (e.g., end of timelapse when colony is largest)"
         )
         if use_specific_tp != current_use_specific:
             set_param("crop_use_specific_timepoint", str(use_specific_tp).lower())
@@ -1298,10 +1285,9 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
     if use_specific_tp:
         crop_tp = st.number_input(
             "Crop Timepoint",
-            0,
-            max(0, meta.get("num_timepoints", 1) - 1),
+            0, max(0, meta.get("num_timepoints", 1) - 1),
             int(get_param(params, "crop_timepoint", 0)),
-            key="crop_timepoint",
+            key="crop_timepoint"
         )
         if crop_tp != get_param(params, "crop_timepoint", 0):
             set_param("crop_timepoint", crop_tp)
@@ -1327,7 +1313,7 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
         format_func=lambda x: channel_names[x] if x < len(channel_names) else f"Channel {x}",
         index=min(current_roi_ch, num_channels - 1),
         key="crop_roi_channel",
-        help="Channel to use for bounding box detection (fluorescent channels work better than brightfield)",
+        help="Channel to use for bounding box detection (fluorescent channels work better than brightfield)"
     )
     if roi_channel != current_roi_ch:
         set_param("crop_roi_channel", str(roi_channel))
@@ -1352,7 +1338,7 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
         index=threshold_modes.index(current_mode),
         horizontal=True,
         key="crop_threshold_mode_radio",
-        help="Auto: robust algorithm. Percentile: use Nth percentile. Manual: fixed intensity value.",
+        help="Auto: robust algorithm. Percentile: use Nth percentile. Manual: fixed intensity value."
     )
     if threshold_mode != current_mode:
         set_param("crop_threshold_mode", threshold_mode)
@@ -1361,10 +1347,13 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
     channel_stats = meta.get("channel_stats", [])
     if channel_stats and roi_channel < len(channel_stats):
         stats = channel_stats[roi_channel]
-        mode_val = stats.get("mode", 0)
-        p99 = stats.get("p99", 0)
-        p999 = stats.get("p99.9", 0)
-        st.info(f"**{channel_names[roi_channel]}** - Mode (offset): {mode_val:.0f}, P99: {p99:.0f}, P99.9: {p999:.0f}")
+        mode_val = stats.get('mode', 0)
+        p99 = stats.get('p99', 0)
+        p999 = stats.get('p99.9', 0)
+        st.info(
+            f"**{channel_names[roi_channel]}** - "
+            f"Mode (offset): {mode_val:.0f}, P99: {p99:.0f}, P99.9: {p999:.0f}"
+        )
 
     # Percentile input
     if threshold_mode == "Percentile":
@@ -1373,50 +1362,45 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
             current_pct_val = float(get_param(params, "crop_threshold_percentile", 97.0))
             threshold_percentile = st.slider(
                 "Percentile",
-                min_value=50.0,
-                max_value=99.9,
-                value=current_pct_val,
-                step=0.5,
+                min_value=50.0, max_value=99.9, value=current_pct_val, step=0.5,
                 key="crop_threshold_percentile_slider",
-                help="Pixels above this percentile are considered foreground",
+                help="Pixels above this percentile are considered foreground"
             )
             if threshold_percentile != current_pct_val:
                 set_param("crop_threshold_percentile", str(threshold_percentile))
         with col_pct2:
             # Show estimated threshold from histogram data if available, else from metadata
             hist_data = get_state("crop_histogram_data")
-            if hist_data and "percentiles" in hist_data:
+            if hist_data and 'percentiles' in hist_data:
                 # Use actual histogram percentiles for accurate estimate
-                pcts = hist_data["percentiles"]
+                pcts = hist_data['percentiles']
                 if threshold_percentile >= 99.0:
-                    p99 = pcts.get("p99", 0)
-                    p999 = pcts.get("p99.9", 0)
+                    p99 = pcts.get('p99', 0)
+                    p999 = pcts.get('p99.9', 0)
                     est_thr = p99 + (p999 - p99) * (threshold_percentile - 99.0) / 0.9
                 elif threshold_percentile >= 95.0:
-                    p95 = pcts.get("p95", 0)
-                    p99 = pcts.get("p99", 0)
+                    p95 = pcts.get('p95', 0)
+                    p99 = pcts.get('p99', 0)
                     est_thr = p95 + (p99 - p95) * (threshold_percentile - 95.0) / 4.0
                 elif threshold_percentile >= 90.0:
-                    p90 = pcts.get("p90", 0)
-                    p95 = pcts.get("p95", 0)
+                    p90 = pcts.get('p90', 0)
+                    p95 = pcts.get('p95', 0)
                     est_thr = p90 + (p95 - p90) * (threshold_percentile - 90.0) / 5.0
                 else:
-                    p50 = pcts.get("p50", 0)
-                    p90 = pcts.get("p90", 0)
+                    p50 = pcts.get('p50', 0)
+                    p90 = pcts.get('p90', 0)
                     est_thr = p50 + (p90 - p50) * (threshold_percentile - 50.0) / 40.0
                 st.metric("Est. Threshold", f"{est_thr:.0f}")
             elif channel_stats and roi_channel < len(channel_stats):
                 # Fallback to metadata stats
                 stats = channel_stats[roi_channel]
-                p99 = stats.get("p99", 0)
-                p999 = stats.get("p99.9", 0)
+                p99 = stats.get('p99', 0)
+                p999 = stats.get('p99.9', 0)
                 if threshold_percentile >= 99.0:
                     est_thr = p99 + (p999 - p99) * (threshold_percentile - 99.0) / 0.9
                 else:
-                    est_thr = stats.get("mode", 0) + (p99 - stats.get("mode", 0)) * (threshold_percentile - 50) / 49
-                st.metric(
-                    "Est. Threshold", f"{est_thr:.0f}", help="From metadata (generate histogram for accurate value)"
-                )
+                    est_thr = stats.get('mode', 0) + (p99 - stats.get('mode', 0)) * (threshold_percentile - 50) / 49
+                st.metric("Est. Threshold", f"{est_thr:.0f}", help="From metadata (generate histogram for accurate value)")
 
     # Manual intensity input
     elif threshold_mode == "Manual Intensity":
@@ -1425,12 +1409,9 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
             current_manual = float(get_param(params, "crop_threshold_manual", 150.0))
             manual_threshold = st.number_input(
                 "Threshold Intensity",
-                min_value=0.0,
-                max_value=65535.0,
-                value=current_manual,
-                step=10.0,
+                min_value=0.0, max_value=65535.0, value=current_manual, step=10.0,
                 key="crop_threshold_manual_input",
-                help="Pixels above this intensity are considered foreground",
+                help="Pixels above this intensity are considered foreground"
             )
             if manual_threshold != current_manual:
                 set_param("crop_threshold_manual", str(manual_threshold))
@@ -1438,7 +1419,7 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
             # Suggest values based on channel stats
             if channel_stats and roi_channel < len(channel_stats):
                 stats = channel_stats[roi_channel]
-                mode_val = stats.get("mode", 100)
+                mode_val = stats.get('mode', 100)
                 st.caption(f"Suggested: {mode_val + 30:.0f} to {mode_val + 100:.0f}")
 
     # Scene selector for multi-scene files (moved before histogram so crop_scene is available)
@@ -1451,7 +1432,7 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
             format_func=lambda x: scene_names[x] if x < len(scene_names) else f"Scene {x}",
             index=0,
             key="crop_scene_select",
-            help="Select which scene to calculate crop for and generate histogram",
+            help="Select which scene to calculate crop for and generate histogram"
         )
     else:
         crop_scene = 0
@@ -1460,9 +1441,8 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
     st.markdown("---")
     hist_col1, hist_col2 = st.columns([1, 3])
     with hist_col1:
-        show_histogram = st.button(
-            "Show Histogram", key="show_crop_histogram", help="Generate intensity histogram for the selected channel"
-        )
+        show_histogram = st.button("Show Histogram", key="show_crop_histogram",
+                                   help="Generate intensity histogram for the selected channel")
 
     if show_histogram or get_state("crop_histogram_data") is not None:
         # Generate or retrieve histogram
@@ -1474,10 +1454,8 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
                     crop_ch = roi_channel
                     vol = get_cached_zstack_for_crop(file_path, crop_tp, crop_ch, crop_scene)
                     mode_str = f"{np.median(vol):.1f}" if vol is not None else "N/A"
-                    print(
-                        f"[HISTOGRAM] Got volume for C={crop_ch}: shape={vol.shape if vol is not None else None}, "
-                        f"mode~{mode_str}"
-                    )
+                    print(f"[HISTOGRAM] Got volume for C={crop_ch}: shape={vol.shape if vol is not None else None}, "
+                          f"mode~{mode_str}")
                     if vol is not None:
                         # Sample data for histogram (use ~1% of pixels for speed)
                         sample_step = max(1, int(np.cbrt(vol.size / 100000)))
@@ -1490,11 +1468,11 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
 
                         # Compute percentiles
                         percentiles = {
-                            "p50": float(np.percentile(sample, 50)),
-                            "p90": float(np.percentile(sample, 90)),
-                            "p95": float(np.percentile(sample, 95)),
-                            "p99": float(np.percentile(sample, 99)),
-                            "p99.9": float(np.percentile(sample, 99.9)),
+                            'p50': float(np.percentile(sample, 50)),
+                            'p90': float(np.percentile(sample, 90)),
+                            'p95': float(np.percentile(sample, 95)),
+                            'p99': float(np.percentile(sample, 99)),
+                            'p99.9': float(np.percentile(sample, 99.9)),
                         }
 
                         # Compute auto threshold using robust algorithm
@@ -1503,15 +1481,16 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
                         binary_mask_slice = None
                         try:
                             from bfs2.segmentation.roi_detection import calculate_robust_threshold
-
-                            auto_thr, method_used, debug_info = calculate_robust_threshold(vol, verbose=True)
+                            auto_thr, method_used, debug_info = calculate_robust_threshold(
+                                vol, verbose=True
+                            )
                             auto_threshold = float(auto_thr)
                             auto_method = method_used
 
                             # Generate binary mask center slice for debugging
                             # Use the same logic as ROI detection: modal stretch + stretch-space threshold
-                            mode_value = debug_info.get("modal_stretch_mode")
-                            stretch_threshold = debug_info.get("threshold_before_mode_add")
+                            mode_value = debug_info.get('modal_stretch_mode')
+                            stretch_threshold = debug_info.get('threshold_before_mode_add')
 
                             # Use mid-Z from crop region if available (shows in-focus plane)
                             center_z = vol.shape[0] // 2  # Default: middle of full volume
@@ -1543,21 +1522,16 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
                                 # Apply modal stretch like ROI detection does
                                 stretched = np.clip(center_slice - mode_value, 0, None)
                                 binary_mask_slice = (stretched > stretch_threshold).astype(np.uint8)
-                                print(
-                                    f"[HISTOGRAM] Binary mask: stretch_thr={stretch_threshold:.1f}, mode={mode_value:.1f}, "
-                                    f"fg_pct={100 * binary_mask_slice.mean():.2f}%"
-                                )
+                                print(f"[HISTOGRAM] Binary mask: stretch_thr={stretch_threshold:.1f}, mode={mode_value:.1f}, "
+                                      f"fg_pct={100*binary_mask_slice.mean():.2f}%")
                             else:
                                 # Fallback: use absolute threshold on raw data
                                 binary_mask_slice = (center_slice > auto_thr).astype(np.uint8)
-                                print(
-                                    f"[HISTOGRAM] Binary mask (no stretch): threshold={auto_thr:.1f}, "
-                                    f"fg_pct={100 * binary_mask_slice.mean():.2f}%"
-                                )
+                                print(f"[HISTOGRAM] Binary mask (no stretch): threshold={auto_thr:.1f}, "
+                                      f"fg_pct={100*binary_mask_slice.mean():.2f}%")
                         except Exception as e:
                             print(f"Could not compute auto threshold: {e}")
                             import traceback
-
                             traceback.print_exc()
 
                         # Store median as mode approximation for verification
@@ -1565,22 +1539,19 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
                         ch_name = channel_names[crop_ch] if crop_ch < len(channel_names) else f"Ch{crop_ch}"
                         print(f"[HISTOGRAM] Storing histogram for {ch_name}: median={vol_median:.1f}")
 
-                        set_state(
-                            "crop_histogram_data",
-                            {
-                                "hist": hist,
-                                "bin_edges": bin_edges,
-                                "percentiles": percentiles,
-                                "channel": crop_ch,
-                                "channel_name": ch_name,
-                                "vol_median": vol_median,
-                                "auto_threshold": auto_threshold,
-                                "auto_method": auto_method,
-                                "binary_mask_slice": binary_mask_slice,
-                                "binary_mask_z": center_z,  # Track which Z slice is shown
-                                "vol_z_size": vol.shape[0],  # Total Z slices for context
-                            },
-                        )
+                        set_state("crop_histogram_data", {
+                            'hist': hist,
+                            'bin_edges': bin_edges,
+                            'percentiles': percentiles,
+                            'channel': crop_ch,
+                            'channel_name': ch_name,
+                            'vol_median': vol_median,
+                            'auto_threshold': auto_threshold,
+                            'auto_method': auto_method,
+                            'binary_mask_slice': binary_mask_slice,
+                            'binary_mask_z': center_z,  # Track which Z slice is shown
+                            'vol_z_size': vol.shape[0],  # Total Z slices for context
+                        })
                 except Exception as e:
                     st.error(f"Failed to generate histogram: {e}")
 
@@ -1590,30 +1561,29 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
             try:
                 import plotly.graph_objects as go
 
-                hist = hist_data["hist"]
-                bin_edges = hist_data["bin_edges"]
+                hist = hist_data['hist']
+                bin_edges = hist_data['bin_edges']
                 bin_centers = (bin_edges[:-1] + bin_edges[1:]) / 2
-                percentiles = hist_data["percentiles"]
+                percentiles = hist_data['percentiles']
 
                 fig = go.Figure()
 
                 # Histogram bars
-                fig.add_trace(go.Bar(x=bin_centers, y=hist, name="Intensity Distribution", marker_color="steelblue"))
+                fig.add_trace(go.Bar(
+                    x=bin_centers, y=hist,
+                    name='Intensity Distribution',
+                    marker_color='steelblue'
+                ))
 
                 # Add percentile lines (dashed)
-                colors = {"p50": "gray", "p90": "orange", "p95": "red", "p99": "darkred", "p99.9": "purple"}
+                colors = {'p50': 'gray', 'p90': 'orange', 'p95': 'red', 'p99': 'darkred', 'p99.9': 'purple'}
                 for pname, pval in percentiles.items():
-                    fig.add_vline(
-                        x=pval,
-                        line_dash="dash",
-                        line_color=colors.get(pname, "black"),
-                        annotation_text=f"{pname}: {pval:.0f}",
-                        annotation_position="top",
-                    )
+                    fig.add_vline(x=pval, line_dash="dash", line_color=colors.get(pname, 'black'),
+                                  annotation_text=f"{pname}: {pval:.0f}", annotation_position="top")
 
                 # Add auto threshold line (solid, green, prominent)
-                auto_threshold = hist_data.get("auto_threshold")
-                auto_method = hist_data.get("auto_method", "auto")
+                auto_threshold = hist_data.get('auto_threshold')
+                auto_method = hist_data.get('auto_method', 'auto')
                 if auto_threshold is not None:
                     fig.add_vline(
                         x=auto_threshold,
@@ -1627,8 +1597,8 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
                     )
 
                 # Include median in title for verification (TL has median ~25000, fluorescence ~100)
-                ch_name = hist_data.get("channel_name", channel_names[hist_data["channel"]])
-                vol_median = hist_data.get("vol_median", 0)
+                ch_name = hist_data.get('channel_name', channel_names[hist_data['channel']])
+                vol_median = hist_data.get('vol_median', 0)
                 fig.update_layout(
                     title=f"Intensity Histogram - {ch_name} (median={vol_median:.0f})",
                     xaxis_title="Intensity",
@@ -1646,7 +1616,7 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
                     # Insert auto threshold at top
                     table_data.insert(0, {"Threshold": f"AUTO ({auto_method})", "Intensity": f"{auto_threshold:.1f}"})
                 pct_df = pd.DataFrame(table_data)
-                st.dataframe(pct_df, hide_index=True, width="stretch")
+                st.dataframe(pct_df, hide_index=True, width='stretch')
 
             except ImportError:
                 # Fallback to matplotlib if plotly not available
@@ -1655,52 +1625,35 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
 
                     fig, ax = plt.subplots(figsize=(10, 4))
 
-                    hist = hist_data["hist"]
-                    bin_edges = hist_data["bin_edges"]
+                    hist = hist_data['hist']
+                    bin_edges = hist_data['bin_edges']
                     bin_centers = (bin_edges[:-1] + bin_edges[1:]) / 2
-                    percentiles = hist_data["percentiles"]
+                    percentiles = hist_data['percentiles']
 
                     # Bar plot
-                    ax.bar(bin_centers, hist, width=(bin_edges[1] - bin_edges[0]) * 0.9, color="steelblue", alpha=0.7)
-                    ax.set_yscale("log")
-                    ax.set_xlabel("Intensity")
-                    ax.set_ylabel("Count")
+                    ax.bar(bin_centers, hist, width=(bin_edges[1] - bin_edges[0]) * 0.9, color='steelblue', alpha=0.7)
+                    ax.set_yscale('log')
+                    ax.set_xlabel('Intensity')
+                    ax.set_ylabel('Count')
                     # Include median in title for verification (TL has median ~25000, fluorescence ~100)
-                    ch_name = hist_data.get("channel_name", channel_names[hist_data["channel"]])
-                    vol_median = hist_data.get("vol_median", 0)
+                    ch_name = hist_data.get('channel_name', channel_names[hist_data['channel']])
+                    vol_median = hist_data.get('vol_median', 0)
                     ax.set_title(f"Intensity Histogram - {ch_name} (median={vol_median:.0f})")
 
                     # Add percentile lines
-                    colors = {"p50": "gray", "p90": "orange", "p95": "red", "p99": "darkred", "p99.9": "purple"}
+                    colors = {'p50': 'gray', 'p90': 'orange', 'p95': 'red', 'p99': 'darkred', 'p99.9': 'purple'}
                     for pname, pval in percentiles.items():
-                        ax.axvline(x=pval, linestyle="--", color=colors.get(pname, "black"), alpha=0.7)
-                        ax.text(
-                            pval,
-                            ax.get_ylim()[1] * 0.5,
-                            f"{pname}: {pval:.0f}",
-                            rotation=90,
-                            va="center",
-                            ha="right",
-                            fontsize=8,
-                            color=colors.get(pname, "black"),
-                        )
+                        ax.axvline(x=pval, linestyle='--', color=colors.get(pname, 'black'), alpha=0.7)
+                        ax.text(pval, ax.get_ylim()[1] * 0.5, f"{pname}: {pval:.0f}", rotation=90,
+                                va='center', ha='right', fontsize=8, color=colors.get(pname, 'black'))
 
                     # Add auto threshold line
-                    auto_threshold = hist_data.get("auto_threshold")
-                    auto_method = hist_data.get("auto_method", "auto")
+                    auto_threshold = hist_data.get('auto_threshold')
+                    auto_method = hist_data.get('auto_method', 'auto')
                     if auto_threshold is not None:
-                        ax.axvline(x=auto_threshold, linestyle="-", color="green", linewidth=2)
-                        ax.text(
-                            auto_threshold,
-                            ax.get_ylim()[1] * 0.1,
-                            f"AUTO: {auto_threshold:.0f}",
-                            rotation=90,
-                            va="center",
-                            ha="left",
-                            fontsize=9,
-                            color="green",
-                            fontweight="bold",
-                        )
+                        ax.axvline(x=auto_threshold, linestyle='-', color='green', linewidth=2)
+                        ax.text(auto_threshold, ax.get_ylim()[1] * 0.1, f"AUTO: {auto_threshold:.0f}",
+                                rotation=90, va='center', ha='left', fontsize=9, color='green', fontweight='bold')
 
                     plt.tight_layout()
                     st.pyplot(fig)
@@ -1709,26 +1662,24 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
                     # Show threshold summary table
                     table_data = [{"Threshold": k, "Intensity": f"{v:.1f}"} for k, v in percentiles.items()]
                     if auto_threshold is not None:
-                        table_data.insert(
-                            0, {"Threshold": f"AUTO ({auto_method})", "Intensity": f"{auto_threshold:.1f}"}
-                        )
+                        table_data.insert(0, {"Threshold": f"AUTO ({auto_method})", "Intensity": f"{auto_threshold:.1f}"})
                     pct_df = pd.DataFrame(table_data)
-                    st.dataframe(pct_df, hide_index=True, width="stretch")
+                    st.dataframe(pct_df, hide_index=True, width='stretch')
 
                 except ImportError:
                     st.warning("Neither Plotly nor Matplotlib available for histogram visualization")
                     if hist_data:
-                        auto_threshold = hist_data.get("auto_threshold")
-                        auto_method = hist_data.get("auto_method", "auto")
+                        auto_threshold = hist_data.get('auto_threshold')
+                        auto_method = hist_data.get('auto_method', 'auto')
                         if auto_threshold is not None:
                             st.write(f"**AUTO ({auto_method}):** {auto_threshold:.1f}")
-                        st.write("**Percentiles:**", hist_data.get("percentiles", {}))
+                        st.write("**Percentiles:**", hist_data.get('percentiles', {}))
 
             # Display binary mask center slice for debugging ROI detection
-            binary_mask_slice = hist_data.get("binary_mask_slice")
+            binary_mask_slice = hist_data.get('binary_mask_slice')
             if binary_mask_slice is not None:
-                mask_z = hist_data.get("binary_mask_z", "?")
-                vol_z_size = hist_data.get("vol_z_size", "?")
+                mask_z = hist_data.get('binary_mask_z', '?')
+                vol_z_size = hist_data.get('vol_z_size', '?')
                 st.markdown(f"**Binary Mask (Z={mask_z}/{vol_z_size}) - pixels above threshold:**")
                 fg_pct = 100.0 * binary_mask_slice.mean()
                 st.caption(f"Foreground: {fg_pct:.2f}% of pixels | Using mid-Z from crop region if available")
@@ -1739,14 +1690,14 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
                     fig, axes = plt.subplots(1, 2, figsize=(12, 5))
 
                     # Left: binary mask
-                    axes[0].imshow(binary_mask_slice, cmap="gray", vmin=0, vmax=1)
+                    axes[0].imshow(binary_mask_slice, cmap='gray', vmin=0, vmax=1)
                     axes[0].set_title(f"Binary Mask (fg={fg_pct:.2f}%)")
                     axes[0].set_xlabel("X")
                     axes[0].set_ylabel("Y")
-                    axes[0].axis("on")
+                    axes[0].axis('on')
 
                     # Right: mask with bounding box overlay
-                    axes[1].imshow(binary_mask_slice, cmap="gray", vmin=0, vmax=1)
+                    axes[1].imshow(binary_mask_slice, cmap='gray', vmin=0, vmax=1)
 
                     # Find bounding box of foreground
                     ys, xs = np.where(binary_mask_slice > 0)
@@ -1754,7 +1705,8 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
                         y0, y1 = ys.min(), ys.max()
                         x0, x1 = xs.min(), xs.max()
                         # Draw bounding box
-                        rect = plt.Rectangle((x0, y0), x1 - x0, y1 - y0, fill=False, edgecolor="red", linewidth=2)
+                        rect = plt.Rectangle((x0, y0), x1-x0, y1-y0,
+                                             fill=False, edgecolor='red', linewidth=2)
                         axes[1].add_patch(rect)
                         axes[1].set_title(f"ROI Bounds: X[{x0}:{x1}], Y[{y0}:{y1}]")
                     else:
@@ -1762,7 +1714,7 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
 
                     axes[1].set_xlabel("X")
                     axes[1].set_ylabel("Y")
-                    axes[1].axis("on")
+                    axes[1].axis('on')
 
                     plt.tight_layout()
                     st.pyplot(fig)
@@ -1779,9 +1731,7 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
     with btn_col1:
         calc_single = st.button("Calculate Crop (This Scene)", key="calc_crop_btn")
     with btn_col2:
-        calc_all = (
-            st.button("Calculate All Scenes", key="calc_crop_all_btn", type="primary") if num_scenes > 1 else False
-        )
+        calc_all = st.button("Calculate All Scenes", key="calc_crop_all_btn", type="primary") if num_scenes > 1 else False
 
     if calc_single or calc_all:
         scenes_to_process = list(range(num_scenes)) if calc_all else [crop_scene]
@@ -1804,7 +1754,6 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
         with st.spinner(f"Calculating crop for {len(scenes_to_process)} scene(s)..."):
             try:
                 from bfs2.preprocessing.crop import calculate_test_crop_coords, remove_zero_padded_borders
-
                 crop_ch = roi_channel
 
                 dataset_df = get_state("dataset_paths")
@@ -1813,18 +1762,16 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
                     rows = []
                     for s in range(num_scenes):
                         scene_name = scene_names_list[s] if s < len(scene_names_list) else f"Scene {s}"
-                        rows.append(
-                            {
-                                "path": file_path,
-                                "scene": s,
-                                "valid": True,
-                                "selected": True,
-                                "scenes": scene_name,  # Scene name (original column)
-                                "tp_start": tp_start_val,
-                                "tp_end": tp_end_val,
-                                "channels": current_channels,
-                            }
-                        )
+                        rows.append({
+                            "path": file_path,
+                            "scene": s,
+                            "valid": True,
+                            "selected": True,
+                            "scenes": scene_name,  # Scene name (original column)
+                            "tp_start": tp_start_val,
+                            "tp_end": tp_end_val,
+                            "channels": current_channels,
+                        })
                     dataset_df = pd.DataFrame(rows)
 
                 # Ensure crop columns exist
@@ -1846,9 +1793,7 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
                 crop_coords = None  # Initialize before loop
 
                 for i, scene_idx in enumerate(scenes_to_process):
-                    scene_name = (
-                        scene_names_list[scene_idx] if scene_idx < len(scene_names_list) else f"Scene {scene_idx}"
-                    )
+                    scene_name = scene_names_list[scene_idx] if scene_idx < len(scene_names_list) else f"Scene {scene_idx}"
 
                     # Check if this scene already has valid crop dimensions (skip if calc_all)
                     if calc_all:
@@ -1857,15 +1802,8 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
                             row = dataset_df.loc[mask].iloc[0]
                             # Check if all crop coordinates are already set (not None/NaN)
                             has_crop = all(
-                                pd.notna(row.get(col))
-                                for col in [
-                                    "crop_z_min",
-                                    "crop_z_max",
-                                    "crop_y_min",
-                                    "crop_y_max",
-                                    "crop_x_min",
-                                    "crop_x_max",
-                                ]
+                                pd.notna(row.get(col)) for col in
+                                ["crop_z_min", "crop_z_max", "crop_y_min", "crop_y_max", "crop_x_min", "crop_x_max"]
                             )
                             if has_crop:
                                 results_msgs.append(f"{scene_name}: Already calculated (skipped)")
@@ -1886,12 +1824,6 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
                         vol, crop_percentage=crop_percentage, crop_xy_only=crop_xy_only, params=params
                     )
 
-                    # Aggressively release volume memory now that crop is calculated
-                    del vol
-                    import gc
-
-                    gc.collect()
-
                     # Adjust coords if zero-padding was removed
                     if remove_zero_padding:
                         crop_coords = (
@@ -1907,9 +1839,7 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
                     z_dim, y_dim, x_dim = z_max - z_min, y_max - y_min, x_max - x_min
                     results_msgs.append(f"{scene_name}: Z[{z_min}:{z_max}] Y[{y_min}:{y_max}] X[{x_min}:{x_max}]")
                     # Print to console for logging
-                    print(
-                        f"[CROP] {scene_name}: ROI Z[{z_min}:{z_max}] Y[{y_min}:{y_max}] X[{x_min}:{x_max}] -> Size: {z_dim}x{y_dim}x{x_dim}"
-                    )
+                    print(f"[CROP] {scene_name}: ROI Z[{z_min}:{z_max}] Y[{y_min}:{y_max}] X[{x_min}:{x_max}] -> Size: {z_dim}x{y_dim}x{x_dim}")
 
                     # Update the row for this specific scene
                     mask = (dataset_df["path"] == file_path) & (dataset_df["scene"] == scene_idx)
@@ -1951,14 +1881,11 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
                     set_state("crop_coords_calculated", True)
 
                 # Update processing_parameters.csv with settings only
-                update_params_in_csv(
-                    get_cached_params_csv_path(),
-                    {
-                        "crop_remove_zero_padding": str(remove_zero_padding).lower(),
-                        "crop_roi_channel": str(roi_channel),
-                        "crop_use_gpu": str(crop_use_gpu).lower(),
-                    },
-                )
+                update_params_in_csv(get_cached_params_csv_path(), {
+                    "crop_remove_zero_padding": str(remove_zero_padding).lower(),
+                    "crop_roi_channel": str(roi_channel),
+                    "crop_use_gpu": str(crop_use_gpu).lower(),
+                })
 
                 # Auto-save to CSV in paths_csv folder
                 csv_path = get_state("csv_filepath")
@@ -2023,23 +1950,15 @@ def render_crop_settings_csv(file_path: str, params: dict, meta: dict):
             set_param("crop_percentage", str(crop_percentage))
 
         current_xy = get_param(params, "crop_xy_only", True)
-        crop_xy_only = st.checkbox(
-            "XY-only (keep full Z)",
-            value=current_xy,
-            key="csv_crop_xy_only_cb",
-            help="Crop XY to percentage, keep all Z planes within ROI",
-        )
+        crop_xy_only = st.checkbox("XY-only (keep full Z)", value=current_xy, key="csv_crop_xy_only_cb",
+                                   help="Crop XY to percentage, keep all Z planes within ROI")
         if crop_xy_only != current_xy:
             set_param("crop_xy_only", str(crop_xy_only).lower())
 
         # Use GPU for ROI detection
         current_use_gpu = get_param(params, "crop_use_gpu", True)
-        crop_use_gpu = st.checkbox(
-            "Use GPU for ROI",
-            value=current_use_gpu,
-            key="csv_crop_use_gpu_cb",
-            help="Use GPU-accelerated ROI detection (faster, requires CuPy)",
-        )
+        crop_use_gpu = st.checkbox("Use GPU for ROI", value=current_use_gpu, key="csv_crop_use_gpu_cb",
+                                   help="Use GPU-accelerated ROI detection (faster, requires CuPy)")
         if crop_use_gpu != current_use_gpu:
             set_param("crop_use_gpu", str(crop_use_gpu).lower())
 
@@ -2050,7 +1969,7 @@ def render_crop_settings_csv(file_path: str, params: dict, meta: dict):
             "Remove Zero-Padded Borders",
             value=current_remove_padding,
             key="csv_crop_remove_zero_padding_cb",
-            help="Remove zero-padded voxels before calculating crop region. Improves ROI detection.",
+            help="Remove zero-padded voxels before calculating crop region. Improves ROI detection."
         )
         if remove_zero_padding != current_remove_padding:
             set_param("crop_remove_zero_padding", str(remove_zero_padding).lower())
@@ -2061,7 +1980,7 @@ def render_crop_settings_csv(file_path: str, params: dict, meta: dict):
             "Use Specific Timepoint",
             value=current_use_specific,
             key="csv_crop_use_specific_tp_cb",
-            help="Use a specific timepoint (e.g., end of timelapse when colony is largest)",
+            help="Use a specific timepoint (e.g., end of timelapse when colony is largest)"
         )
         if use_specific_tp != current_use_specific:
             set_param("crop_use_specific_timepoint", str(use_specific_tp).lower())
@@ -2070,10 +1989,9 @@ def render_crop_settings_csv(file_path: str, params: dict, meta: dict):
     if use_specific_tp:
         crop_tp = st.number_input(
             "Crop Timepoint",
-            0,
-            max(0, meta.get("num_timepoints", 1) - 1),
+            0, max(0, meta.get("num_timepoints", 1) - 1),
             int(get_param(params, "crop_timepoint", 0)),
-            key="csv_crop_tp",
+            key="csv_crop_tp"
         )
         if crop_tp != get_param(params, "crop_timepoint", 0):
             set_param("crop_timepoint", crop_tp)
@@ -2099,7 +2017,7 @@ def render_crop_settings_csv(file_path: str, params: dict, meta: dict):
         format_func=lambda x: channel_names[x] if x < len(channel_names) else f"Channel {x}",
         index=min(current_roi_ch, num_channels - 1),
         key="csv_crop_roi_channel_sel",
-        help="Channel to use for bounding box detection (fluorescent channels work better than brightfield)",
+        help="Channel to use for bounding box detection (fluorescent channels work better than brightfield)"
     )
     if roi_channel != current_roi_ch:
         set_param("crop_roi_channel", str(roi_channel))
@@ -2119,7 +2037,6 @@ def render_crop_settings_csv(file_path: str, params: dict, meta: dict):
         with st.spinner("Calculating..."):
             try:
                 from bfs2.preprocessing.crop import calculate_test_crop_coords, remove_zero_padded_borders
-
                 crop_ch = roi_channel  # Use selected channel
 
                 # Use the unified function that handles both local and remote ND2 files
@@ -2134,13 +2051,6 @@ def render_crop_settings_csv(file_path: str, params: dict, meta: dict):
                     crop_coords, orig_dims, crop_dims = calculate_test_crop_coords(
                         vol, crop_percentage=crop_percentage, crop_xy_only=crop_xy_only, params=params
                     )
-
-                    # Aggressively release volume memory now that crop is calculated
-                    # Note: Streamlit cache still holds a copy, but this releases our local reference
-                    del vol
-                    import gc
-
-                    gc.collect()
 
                     # Adjust coords if zero-padding was removed
                     if remove_zero_padding:
@@ -2160,14 +2070,11 @@ def render_crop_settings_csv(file_path: str, params: dict, meta: dict):
                     st.success(f"Z[{z_min}:{z_max}] Y[{y_min}:{y_max}] X[{x_min}:{x_max}]")
 
                     # Update processing_parameters.csv with settings only (not per-file coords)
-                    update_params_in_csv(
-                        get_cached_params_csv_path(),
-                        {
-                            "crop_remove_zero_padding": str(remove_zero_padding).lower(),
-                            "crop_roi_channel": str(roi_channel),
-                            "crop_use_gpu": str(crop_use_gpu).lower(),
-                        },
-                    )
+                    update_params_in_csv(get_cached_params_csv_path(), {
+                        "crop_remove_zero_padding": str(remove_zero_padding).lower(),
+                        "crop_roi_channel": str(roi_channel),
+                        "crop_use_gpu": str(crop_use_gpu).lower(),
+                    })
 
                     # Update dataset_paths dataframe with crop dimensions (per-file, CSV mode)
                     dataset_df = get_state("dataset_paths")
@@ -2242,9 +2149,8 @@ def _calculate_crop_for_file(
 
     try:
         # Use RemoteND2Reader for all ND2 files (local and remote) - much faster than BioImage
-        if get_file_extension(file_path) == "nd2":
+        if get_file_extension(file_path) == 'nd2':
             from bfs2.io.remote_file_utils import RemoteND2Reader
-
             with RemoteND2Reader(file_path) as reader:
                 vol = reader.read_zstack(t=crop_tp, c=roi_channel, s=scene_idx)
         else:
@@ -2436,7 +2342,7 @@ def render_image_preview(file_path: str, params: dict, meta: dict):
             ["Single Slice", "Max Projection", f"Max Projection (GPU){gpu_status}"],
             0,
             key="preview_z_mode",
-            help="GPU option uses CuPy for GPU-accelerated max projection",
+            help="GPU option uses CuPy for GPU-accelerated max projection"
         )
 
         # Z slice - use mid-Z from crop region if available
@@ -2454,12 +2360,9 @@ def render_image_preview(file_path: str, params: dict, meta: dict):
                 if len(scene_row) > 0 and pd.notna(scene_row.iloc[0].get("crop_z_min")):
                     row = scene_row.iloc[0]
                     crop_coords_for_z = (
-                        int(row["crop_z_min"]),
-                        int(row["crop_z_max"]),
-                        int(row["crop_y_min"]),
-                        int(row["crop_y_max"]),
-                        int(row["crop_x_min"]),
-                        int(row["crop_x_max"]),
+                        int(row["crop_z_min"]), int(row["crop_z_max"]),
+                        int(row["crop_y_min"]), int(row["crop_y_max"]),
+                        int(row["crop_x_min"]), int(row["crop_x_max"]),
                     )
 
             # Fallback to session state only if it matches current scene
@@ -2472,23 +2375,12 @@ def render_image_preview(file_path: str, params: dict, meta: dict):
                 z_min, z_max = crop_coords_for_z[0], crop_coords_for_z[1]
                 default_z = (z_min + z_max) // 2
                 # Update session state to reflect crop-based Z
-                if "preview_z" not in st.session_state or st.session_state.get("preview_z_auto_updated") != (
-                    z_min,
-                    z_max,
-                ):
+                if "preview_z" not in st.session_state or st.session_state.get("preview_z_auto_updated") != (z_min, z_max):
                     st.session_state["preview_z"] = default_z
                     st.session_state["preview_z_auto_updated"] = (z_min, z_max)
 
-            preview_z = int(
-                st.number_input(
-                    "Z Slice",
-                    0,
-                    max(0, num_z - 1),
-                    default_z,
-                    key="preview_z",
-                    help=f"Mid-Z from crop: {default_z}" if crop_coords_for_z else None,
-                )
-            )
+            preview_z = int(st.number_input("Z Slice", 0, max(0, num_z - 1), default_z, key="preview_z",
+                                           help=f"Mid-Z from crop: {default_z}" if crop_coords_for_z else None))
         else:
             # Max projection modes: -1 for CPU, -2 for GPU
             preview_z = -2 if "GPU" in z_mode else -1
@@ -2522,17 +2414,16 @@ def render_image_preview(file_path: str, params: dict, meta: dict):
     # Auto-update preview when parameters change (e.g., timepoint slider)
     # Check if stored preview_info matches current parameters
     preview_info = st.session_state.get("preview_info", {})
-    auto_update = "preview_image" in st.session_state and (
-        preview_info.get("path") != file_path
-        or preview_info.get("tp") != preview_tp
-        or preview_info.get("channels") != selected_channels
-        or preview_info.get("z") != preview_z
-        or preview_info.get("scene", 0) != preview_scene
+    auto_update = (
+        "preview_image" in st.session_state and
+        (preview_info.get("path") != file_path or
+         preview_info.get("tp") != preview_tp or
+         preview_info.get("channels") != selected_channels or
+         preview_info.get("z") != preview_z or
+         preview_info.get("scene", 0) != preview_scene)
     )
     if auto_update:
-        print(
-            f"[PREVIEW] Auto-updating: T={preview_tp}, channels={selected_channels}, z={z_param}, scene={preview_scene}"
-        )
+        print(f"[PREVIEW] Auto-updating: T={preview_tp}, channels={selected_channels}, z={z_param}, scene={preview_scene}")
 
     if load_clicked or auto_update:
         t_start = time.perf_counter()
@@ -2550,12 +2441,9 @@ def render_image_preview(file_path: str, params: dict, meta: dict):
             if len(scene_row) > 0 and pd.notna(scene_row.iloc[0].get("crop_z_min")):
                 row = scene_row.iloc[0]
                 crop_coords = (
-                    int(row["crop_z_min"]),
-                    int(row["crop_z_max"]),
-                    int(row["crop_y_min"]),
-                    int(row["crop_y_max"]),
-                    int(row["crop_x_min"]),
-                    int(row["crop_x_max"]),
+                    int(row["crop_z_min"]), int(row["crop_z_max"]),
+                    int(row["crop_y_min"]), int(row["crop_y_max"]),
+                    int(row["crop_x_min"]), int(row["crop_x_max"]),
                 )
                 print(f"[PREVIEW] Using crop coords for scene {preview_scene}: Z[{crop_coords[0]}:{crop_coords[1]}]")
 
@@ -2568,9 +2456,7 @@ def render_image_preview(file_path: str, params: dict, meta: dict):
                 print(f"[PREVIEW] Using session state crop coords for scene {preview_scene}")
 
         # Load all channels in parallel for better performance
-        channel_data = get_preview_slices_parallel(
-            file_path, preview_tp, selected_channels, z_param, preview_scene, nd2_reader_mode=nd2_mode
-        )
+        channel_data = get_preview_slices_parallel(file_path, preview_tp, selected_channels, z_param, preview_scene, nd2_reader_mode=nd2_mode)
 
         for ch in selected_channels:
             img_2d = channel_data.get(ch)
@@ -2589,23 +2475,19 @@ def render_image_preview(file_path: str, params: dict, meta: dict):
         # Create display image with modal stretch for better contrast
         # Modal stretch subtracts camera offset (mode) to enhance low-signal fluorescence
         if len(channel_images) == 1:
-            pil_img = Image.fromarray(normalize_to_8bit(channel_images[0], modal_stretch=True), mode="L")
+            pil_img = Image.fromarray(normalize_to_8bit(channel_images[0], modal_stretch=True), mode='L')
         else:
             h, w = channel_images[0].shape
             rgb_img = np.zeros((h, w, 3), dtype=np.uint8)
             for i, ch_img in enumerate(channel_images[:3]):
                 rgb_img[:, :, i] = normalize_to_8bit(ch_img, modal_stretch=True)
-            pil_img = Image.fromarray(rgb_img, mode="RGB")
+            pil_img = Image.fromarray(rgb_img, mode='RGB')
 
         st.session_state["preview_image"] = pil_img
         st.session_state["preview_info"] = {
-            "path": file_path,
-            "tp": preview_tp,
-            "channels": selected_channels,
-            "z_mode": z_mode,
-            "z": preview_z,
-            "scene": preview_scene,
-            "cropped": crop_enabled and crop_coords,
+            "path": file_path, "tp": preview_tp, "channels": selected_channels,
+            "z_mode": z_mode, "z": preview_z, "scene": preview_scene,
+            "cropped": crop_enabled and crop_coords
         }
 
         elapsed = (time.perf_counter() - t_start) * 1000
@@ -2619,11 +2501,9 @@ def render_image_preview(file_path: str, params: dict, meta: dict):
         crop_str = " (Cropped)" if info.get("cropped") else ""
         z_mode_info = info.get("z_mode", "")
         z_str = "MaxGPU" if "GPU" in z_mode_info else ("Max" if "Max" in z_mode_info else f"Z={info.get('z', 0)}")
-        st.image(
-            st.session_state["preview_image"],
-            caption=f"T={info.get('tp', 0)}, {len(info.get('channels', []))}ch, {z_str}{crop_str}",
-            width="stretch",
-        )
+        st.image(st.session_state["preview_image"],
+                 caption=f"T={info.get('tp', 0)}, {len(info.get('channels', []))}ch, {z_str}{crop_str}",
+                 width="stretch")
 
     # Save preview and open in viewer
     if "preview_image" in st.session_state:
@@ -2640,11 +2520,7 @@ def render_image_preview(file_path: str, params: dict, meta: dict):
                 # Build descriptive filename
                 crop_str = "_cropped" if info.get("cropped") else ""
                 z_mode_info = info.get("z_mode", "")
-                z_str = (
-                    "MaxProjGPU"
-                    if "GPU" in z_mode_info
-                    else ("MaxProj" if "Max" in z_mode_info else f"Z{info.get('z', 0)}")
-                )
+                z_str = "MaxProjGPU" if "GPU" in z_mode_info else ("MaxProj" if "Max" in z_mode_info else f"Z{info.get('z', 0)}")
                 filename = f"{source_name}_T{info.get('tp', 0)}_{z_str}{crop_str}.png"
 
                 # Save to project previews folder
@@ -2653,7 +2529,7 @@ def render_image_preview(file_path: str, params: dict, meta: dict):
                 previews_dir.mkdir(parents=True, exist_ok=True)
                 save_path = previews_dir / filename
 
-                st.session_state["preview_image"].save(str(save_path), format="PNG")
+                st.session_state["preview_image"].save(str(save_path), format='PNG')
                 st.session_state["last_saved_preview"] = str(save_path)
 
                 # Open with system default viewer
@@ -2720,7 +2596,7 @@ def render_csv_mode(params: dict):
             "Select existing file paths CSV",
             options=csv_options,
             key="browse_paths_csv",
-            help=f"CSV files from {paths_csv_dir}",
+            help=f"CSV files from {paths_csv_dir}"
         )
         if selected_csv != "(Select a file)":
             selected_path = paths_csv_dir / selected_csv
@@ -2731,18 +2607,9 @@ def render_csv_mode(params: dict):
                     if "File Path" in df.columns:
                         df = df.rename(columns={"File Path": "path"})
                     if "path" not in df.columns:
-                        st.error(
-                            f"Invalid file paths CSV. Must have 'path' or 'File Path' column. Found: {list(df.columns)[:5]}..."
-                        )
+                        st.error(f"Invalid file paths CSV. Must have 'path' or 'File Path' column. Found: {list(df.columns)[:5]}...")
                     else:
-                        for col, default in [
-                            ("selected", True),
-                            ("scenes", "all"),
-                            ("tp_start", ""),
-                            ("tp_end", ""),
-                            ("channels", ""),
-                            ("br_path", ""),
-                        ]:
+                        for col, default in [("selected", True), ("scenes", "all"), ("tp_start", ""), ("tp_end", ""), ("channels", "")]:
                             if col not in df.columns:
                                 df[col] = default
                         if "valid" not in df.columns:
@@ -2750,6 +2617,12 @@ def render_csv_mode(params: dict):
                         set_state("dataset_paths", df)
                         set_state("csv_filepath", str(selected_path))
                         set_param("raw", str(selected_path))
+                        set_param("file_list_csv", str(selected_path))
+                        # Restore br_path from CSV if present
+                        if "br_path" in df.columns and len(df) > 0:
+                            br_path_val = df["br_path"].iloc[0]
+                            if pd.notna(br_path_val) and str(br_path_val).strip():
+                                set_state("br_path_input", str(br_path_val))
                         st.success(f"Loaded {len(df)} paths from {selected_csv}")
                         st.rerun()
                 except Exception as e:
@@ -2765,7 +2638,7 @@ def render_csv_mode(params: dict):
         "Upload CSV with file paths",
         type=["csv"],
         key="csv_uploader",
-        help="CSV must have 'path' or 'File Path' column containing file paths to process",
+        help="CSV must have 'path' or 'File Path' column containing file paths to process"
     )
 
     if csv_file:
@@ -2784,14 +2657,7 @@ def render_csv_mode(params: dict):
                     )
                     return
 
-                for col, default in [
-                    ("selected", True),
-                    ("scenes", "all"),
-                    ("tp_start", ""),
-                    ("tp_end", ""),
-                    ("channels", ""),
-                    ("br_path", ""),
-                ]:
+                for col, default in [("selected", True), ("scenes", "all"), ("tp_start", ""), ("tp_end", ""), ("channels", "")]:
                     if col not in df.columns:
                         df[col] = default
                 if "valid" not in df.columns:
@@ -2802,12 +2668,19 @@ def render_csv_mode(params: dict):
                 # Save the uploaded CSV to project directory and store path
                 paths_csv_dir.mkdir(parents=True, exist_ok=True)
                 timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-                saved_csv_path = paths_csv_dir / f"file_paths_{timestamp}.csv"
+                saved_csv_path = paths_csv_dir / f"file_list_{timestamp}.csv"
                 df.to_csv(saved_csv_path, index=False)
                 set_state("csv_filepath", str(saved_csv_path))
 
+                # Restore br_path from CSV if present
+                if "br_path" in df.columns and len(df) > 0:
+                    br_path_val = df["br_path"].iloc[0]
+                    if pd.notna(br_path_val) and str(br_path_val).strip():
+                        set_state("br_path_input", str(br_path_val))
+
                 # Set raw param to the saved CSV path for pipeline reference
                 set_param("raw", str(saved_csv_path))
+                set_param("file_list_csv", str(saved_csv_path))
 
                 st.success(f"Loaded {len(df)} paths. Saved to {saved_csv_path.name}")
             except Exception as e:
@@ -2841,12 +2714,8 @@ def render_file_table(df: pd.DataFrame, params: dict):
             st.rerun()
     with btn_cols[3]:
         crop_enabled = str(get_param(params, "crop_enabled", "false")).lower() == "true"
-        if st.button(
-            "Crop All",
-            key="crop_all_btn",
-            disabled=not crop_enabled,
-            help="Calculate crop coordinates for all selected files (enable crop first)",
-        ):
+        if st.button("Crop All", key="crop_all_btn", disabled=not crop_enabled,
+                     help="Calculate crop coordinates for all selected files (enable crop first)"):
             calculate_crop_for_all_files(params)
             st.rerun()
     with btn_cols[4]:
@@ -2863,13 +2732,13 @@ def render_file_table(df: pd.DataFrame, params: dict):
 
     # Display columns - include scene, br_path, and crop dimensions if present
     display_cols = ["selected", "path"]
-    # Add br_path column if present (editable black reference path)
-    if "br_path" in df.columns:
-        display_cols.append("br_path")
     # Add scene column if present (for per-scene rows)
     if "scene" in df.columns:
         display_cols.append("scene")
     display_cols.extend(["scenes", "tp_start", "tp_end", "channels"])
+    # Add br_path if present (for black reference path per file)
+    if "br_path" in df.columns:
+        display_cols.append("br_path")
     crop_cols = ["crop_z_min", "crop_z_max", "crop_y_min", "crop_y_max", "crop_x_min", "crop_x_max"]
     for crop_col in crop_cols:
         if crop_col in df.columns:
@@ -2906,9 +2775,7 @@ def render_file_table(df: pd.DataFrame, params: dict):
 
             with left:
                 previous_selected = get_state("csv_selected_path")
-                selected_path = st.selectbox(
-                    "Inspect", valid_paths, format_func=lambda p: Path(p).name, key="inspect_sel"
-                )
+                selected_path = st.selectbox("Inspect", valid_paths, format_func=lambda p: Path(p).name, key="inspect_sel")
                 if selected_path != previous_selected:
                     set_state("csv_selected_path", selected_path)
                     # Clear caches when switching files in CSV mode
@@ -2924,9 +2791,14 @@ def render_file_table(df: pd.DataFrame, params: dict):
                     num_channels = meta.get("num_channels", len(channels))
                     if num_channels > 0:
                         set_param("channel_count", str(num_channels))
+                        # Build channel name map for BR matching
+                        channel_name_map = {}
                         # Always overwrite channel names from metadata
                         for i, ch_name in enumerate(channels):
                             set_param(f"ch{i}_name", ch_name)
+                            channel_name_map[f"C{i}"] = ch_name
+                        # Store channel name map as JSON for BR batch processing
+                        set_param("channel_name_map", json.dumps(channel_name_map))
                         # Clear extra channel names beyond current file's count
                         for i in range(num_channels, 4):
                             set_param(f"ch{i}_name", "")

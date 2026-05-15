@@ -605,10 +605,17 @@ def test_black_ref_batch_from_csv_mock(temp_output_dir):
     """Test batch BR subtraction from CSV with mocking."""
     from bfs2.preprocessing.black_reference import black_ref_batch_from_csv
 
-    # Create mock CSV data
+    # Create BR directory with mock BR file
+    br_dir = temp_output_dir / "br_files"
+    br_dir.mkdir(parents=True, exist_ok=True)
+    br_file = br_dir / "test_BR_C0.tif"
+    br_file.touch()
+
+    # Create mock CSV data with required br_path column
     csv_data = pd.DataFrame({
         'path': [str(temp_output_dir / "file1.tif"), str(temp_output_dir / "file2.tif")],
-        'valid': [True, True]
+        'valid': [True, True],
+        'br_path': [str(br_dir), str(br_dir)]
     })
 
     # Create fake files
@@ -622,8 +629,10 @@ def test_black_ref_batch_from_csv_mock(temp_output_dir):
 
     output_base_dir = temp_output_dir / "output"
 
-    # Mock the main processing function
-    with patch('bfs2.preprocessing.black_reference.run_black_reference_subtraction') as mock_br:
+    # Mock both find_black_reference_files and run_black_reference_subtraction
+    with patch('bfs2.preprocessing.black_reference.find_black_reference_files') as mock_find, \
+         patch('bfs2.preprocessing.black_reference.run_black_reference_subtraction') as mock_br:
+        mock_find.return_value = {"C0": br_file}
         mock_br.return_value = str(output_base_dir)
 
         logger = black_ref_batch_from_csv(
@@ -645,9 +654,17 @@ def test_black_ref_batch_error_handling(temp_output_dir):
     """Test batch BR subtraction error handling."""
     from bfs2.preprocessing.black_reference import black_ref_batch_from_csv
 
+    # Create BR directory with mock BR file
+    br_dir = temp_output_dir / "br_files"
+    br_dir.mkdir(parents=True, exist_ok=True)
+    br_file = br_dir / "test_BR_C0.tif"
+    br_file.touch()
+
+    # Create mock CSV data with required br_path column
     csv_data = pd.DataFrame({
         'path': [str(temp_output_dir / "file1.tif"), str(temp_output_dir / "file2.tif")],
-        'valid': [True, True]
+        'valid': [True, True],
+        'br_path': [str(br_dir), str(br_dir)]
     })
 
     # Create only first file
@@ -656,8 +673,11 @@ def test_black_ref_batch_error_handling(temp_output_dir):
     params = {'blackref_auto_detect': True}
     output_base_dir = temp_output_dir / "output"
 
-    # Mock: first succeeds, second fails
-    with patch('bfs2.preprocessing.black_reference.run_black_reference_subtraction') as mock_br:
+    # Mock both find_black_reference_files and run_black_reference_subtraction
+    with patch('bfs2.preprocessing.black_reference.find_black_reference_files') as mock_find, \
+         patch('bfs2.preprocessing.black_reference.run_black_reference_subtraction') as mock_br:
+        mock_find.return_value = {"C0": br_file}
+        # First succeeds, second fails
         mock_br.side_effect = [
             str(output_base_dir),  # Success
             FileNotFoundError("BR file not found")  # Failure

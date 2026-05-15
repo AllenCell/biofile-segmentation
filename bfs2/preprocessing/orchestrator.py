@@ -13,6 +13,7 @@ This module provides bridge functions for the new typed API.
 from __future__ import annotations
 
 import logging
+import re
 from pathlib import Path
 from typing import Any
 
@@ -51,6 +52,7 @@ def run_preprocessing_pipeline(
     black_reference: bool = False,
     black_reference_mode: str = "image",
     black_reference_offset: int = 100,
+    black_reference_path: Path | None = None,
     # Z-attenuation settings
     z_attenuation: bool = False,
     z_attenuation_model: str = "exp",
@@ -167,6 +169,7 @@ def run_preprocessing_pipeline(
                 black_reference=black_reference,
                 black_reference_mode=black_reference_mode,
                 black_reference_offset=black_reference_offset,
+                black_reference_path=black_reference_path,
                 z_attenuation=z_attenuation,
                 z_attenuation_model=z_attenuation_model,
                 denoise=denoise,
@@ -183,6 +186,7 @@ def run_preprocessing_pipeline(
                 black_reference=black_reference,
                 black_reference_mode=black_reference_mode,
                 black_reference_offset=black_reference_offset,
+                black_reference_path=black_reference_path,
                 z_attenuation=z_attenuation,
                 z_attenuation_model=z_attenuation_model,
                 denoise=denoise,
@@ -199,6 +203,7 @@ def run_preprocessing_pipeline(
                 black_reference=black_reference,
                 black_reference_mode=black_reference_mode,
                 black_reference_offset=black_reference_offset,
+                black_reference_path=black_reference_path,
                 z_attenuation=z_attenuation,
                 z_attenuation_model=z_attenuation_model,
                 denoise=denoise,
@@ -230,6 +235,7 @@ def _process_csv_row(
     black_reference: bool,
     black_reference_mode: str,
     black_reference_offset: int,
+    black_reference_path: Path | None,
     z_attenuation: bool,
     z_attenuation_model: str,
     denoise: bool,
@@ -298,6 +304,14 @@ def _process_csv_row(
     if 'crop_timepoint' in row.index and pd.notna(row['crop_timepoint']):
         file_params['crop_timepoint'] = int(row['crop_timepoint'])
 
+    # Get per-file br_path from CSV row (overrides global black_reference_path)
+    file_br_path = black_reference_path
+    if 'br_path' in row.index and pd.notna(row.get('br_path')):
+        row_br_path = str(row['br_path']).strip()
+        if row_br_path:
+            file_br_path = Path(row_br_path)
+            logger.info(f"Using per-file BR path from CSV: {file_br_path}")
+
     # Process this file
     if is_raw_format(file_path) or str(file_path).startswith(('http://', 'https://')):
         return _process_single_raw_file(
@@ -307,6 +321,7 @@ def _process_csv_row(
             black_reference=black_reference,
             black_reference_mode=black_reference_mode,
             black_reference_offset=black_reference_offset,
+            black_reference_path=file_br_path,
             z_attenuation=z_attenuation,
             z_attenuation_model=z_attenuation_model,
             denoise=denoise,
@@ -326,6 +341,7 @@ def _process_csv_row(
             black_reference=black_reference,
             black_reference_mode=black_reference_mode,
             black_reference_offset=black_reference_offset,
+            black_reference_path=file_br_path,
             z_attenuation=z_attenuation,
             z_attenuation_model=z_attenuation_model,
             denoise=denoise,
@@ -343,6 +359,7 @@ def _process_single_stage(
     black_reference: bool,
     black_reference_mode: str,
     black_reference_offset: int,
+    black_reference_path: Path | None,
     z_attenuation: bool,
     z_attenuation_model: str,
     denoise: bool,
@@ -407,6 +424,13 @@ def _process_single_stage(
     for col in crop_cols:
         if col in row.index and pd.notna(row[col]):
             file_params[col] = int(row[col])
+
+    # Get per-file br_path from CSV row (overrides global black_reference_path)
+    file_br_path = black_reference_path
+    if 'br_path' in row.index and pd.notna(row.get('br_path')):
+        row_br_path = str(row['br_path']).strip()
+        if row_br_path:
+            file_br_path = Path(row_br_path)
 
     # Get file stem for identifying scene subdirectories
     if is_url_path(str(file_path)):
@@ -547,10 +571,37 @@ def _process_single_stage(
                 for scene_dir in scene_subdirs:
                     scene_out = extract_dir / scene_dir.name
                     scene_out.mkdir(parents=True, exist_ok=True)
+                    # Use explicit BR path if provided, otherwise auto-detect
+                    br_manual = None
+                    br_auto = True
+                    if file_br_path and file_br_path.exists():
+                        # If br_path is a file, use it directly; if directory, search for BR files
+                        if file_br_path.is_file():
+                            br_manual = {"C0": str(file_br_path)}
+                        else:
+                            from .black_reference import find_black_reference_files
+                            br_manual = {ch: str(p) for ch, p in find_black_reference_files(file_br_path).items()}
+                        br_auto = False
+
+                    # Extract scene_index from folder name for per-scene QC outputs
+                    scene_match = re.search(r"_S(\d+)$", scene_dir.name)
+                    scene_idx = int(scene_match.group(1)) if scene_match else 0
+
+                    # Build crop_region from file_params if present
+                    crop_region = None
+                    crop_keys = ["crop_y_min", "crop_y_max", "crop_x_min", "crop_x_max"]
+                    if any(file_params.get(k) for k in crop_keys):
+                        crop_region = {k: int(file_params.get(k, 0)) for k in crop_keys if file_params.get(k)}
+
                     run_black_reference_subtraction(
                         in_path=str(scene_dir),
                         out_path=str(scene_out),
+                        br_auto_detect=br_auto,
+                        br_manual_paths=br_manual,
                         skip_if_exists=True,
+                        workers=int(file_params.get("blackref_workers", 8)) if file_params else 8,
+                        scene_index=scene_idx,
+                        crop_region=crop_region,
                     )
 
             return {"success": True, "stage": stage}
@@ -690,6 +741,7 @@ def _process_csv_batch(
     black_reference: bool,
     black_reference_mode: str,
     black_reference_offset: int,
+    black_reference_path: Path | None,
     z_attenuation: bool,
     z_attenuation_model: str,
     denoise: bool,
@@ -728,8 +780,8 @@ def _process_csv_batch(
     stages_run = []
     all_outputs = []
 
-    # Get parallel scene processing setting (default: 2 scenes in parallel)
-    parallel_scenes = int(params.get("parallel_scenes", 2))
+    # Get parallel scene processing setting (default: 4 scenes in parallel)
+    parallel_scenes = int(params.get("parallel_scenes", 4))
 
     # STAGE-BY-STAGE PROCESSING: Process ALL scenes through each stage before moving to next
     # This ensures all raw extractions complete before any offset corrections start, etc.
@@ -778,6 +830,7 @@ def _process_csv_batch(
                     black_reference=black_reference,
                     black_reference_mode=black_reference_mode,
                     black_reference_offset=black_reference_offset,
+                    black_reference_path=black_reference_path,
                     z_attenuation=z_attenuation,
                     z_attenuation_model=z_attenuation_model,
                     denoise=denoise,
@@ -872,6 +925,7 @@ def _process_csv_batch(
             black_reference=black_reference,
             black_reference_mode=black_reference_mode,
             black_reference_offset=black_reference_offset,
+            black_reference_path=black_reference_path,
             z_attenuation=z_attenuation,
             z_attenuation_model=z_attenuation_model,
             denoise=denoise,
@@ -898,6 +952,7 @@ def _process_single_raw_file(
     black_reference: bool,
     black_reference_mode: str,
     black_reference_offset: int,
+    black_reference_path: Path | None,
     z_attenuation: bool,
     z_attenuation_model: str,
     denoise: bool,
@@ -1096,12 +1151,39 @@ def _process_single_raw_file(
                 scene_out = br_output / scene_dir.name
                 scene_out.mkdir(parents=True, exist_ok=True)
 
+                # Use explicit BR path if provided, otherwise auto-detect
+                br_manual = None
+                br_auto = True
+                if black_reference_path and black_reference_path.exists():
+                    # If br_path is a file, use it directly; if directory, search for BR files
+                    if black_reference_path.is_file():
+                        br_manual = {"C0": str(black_reference_path)}
+                    else:
+                        from .black_reference import find_black_reference_files
+                        br_manual = {ch: str(p) for ch, p in find_black_reference_files(black_reference_path).items()}
+                    br_auto = False
+
+                # Extract scene_index from folder name for per-scene QC outputs
+                scene_match = re.search(r"_S(\d+)$", scene_dir.name)
+                scene_idx = int(scene_match.group(1)) if scene_match else 0
+
+                # Build crop_region from params if present
+                crop_region = None
+                crop_keys = ["crop_y_min", "crop_y_max", "crop_x_min", "crop_x_max"]
+                if params and any(params.get(k) for k in crop_keys):
+                    crop_region = {k: int(params.get(k, 0)) for k in crop_keys if params.get(k)}
+
                 run_black_reference_subtraction(
                     in_path=str(scene_dir),
                     out_path=str(scene_out),
+                    br_auto_detect=br_auto,
+                    br_manual_paths=br_manual,
                     skip_if_exists=skip_br,
                     save_br_projections=params.get("blackref_save_projections", False) if params else False,
                     debug_mode=params.get("debug_mode_preproc", False) if params else False,
+                    workers=int(params.get("blackref_workers", 8)) if params else 8,
+                    scene_index=scene_idx,
+                    crop_region=crop_region,
                 )
 
         current_input = br_output
@@ -1386,6 +1468,7 @@ def _process_tiff_directory(
     black_reference: bool,
     black_reference_mode: str,
     black_reference_offset: int,
+    black_reference_path: Path | None,
     z_attenuation: bool,
     z_attenuation_model: str,
     denoise: bool,
@@ -1393,7 +1476,7 @@ def _process_tiff_directory(
     progress_callback=None,
 ) -> dict[str, Any]:
     """Process a directory of TIFF files."""
-    from .black_reference import run_black_reference_subtraction, run_pixel_offset_subtraction
+    from .black_reference import find_black_reference_files, run_black_reference_subtraction, run_pixel_offset_subtraction
     from .crop import get_output_folder_name_with_crop
     from .denoise import denoise_cp3
     from .z_attenuation import run_z_attenuation_correction
@@ -1428,12 +1511,33 @@ def _process_tiff_directory(
                 br_output = output_dir / "BROffsetCorrected"
                 br_output.mkdir(parents=True, exist_ok=True)
 
+                # Use explicit BR path if provided, otherwise auto-detect
+                br_manual = None
+                br_auto = True
+                if black_reference_path and black_reference_path.exists():
+                    # If br_path is a file, use it directly; if directory, search for BR files
+                    if black_reference_path.is_file():
+                        br_manual = {"C0": str(black_reference_path)}
+                    else:
+                        br_manual = {ch: str(p) for ch, p in find_black_reference_files(black_reference_path).items()}
+                    br_auto = False
+
+                # Build crop_region from params if present
+                crop_region = None
+                crop_keys = ["crop_y_min", "crop_y_max", "crop_x_min", "crop_x_max"]
+                if params and any(params.get(k) for k in crop_keys):
+                    crop_region = {k: int(params.get(k, 0)) for k in crop_keys if params.get(k)}
+
                 run_black_reference_subtraction(
                     in_path=str(current_input),
                     out_path=str(br_output),
+                    br_auto_detect=br_auto,
+                    br_manual_paths=br_manual,
                     skip_if_exists=params.get("blackref_skip_if_exists", True) if params else True,
                     save_br_projections=params.get("blackref_save_projections", False) if params else False,
                     debug_mode=params.get("debug_mode_preproc", False) if params else False,
+                    workers=int(params.get("blackref_workers", 8)) if params else 8,
+                    crop_region=crop_region,
                 )
                 current_input = br_output
 

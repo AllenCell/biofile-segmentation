@@ -1,0 +1,41 @@
+{
+  "run_id": "run_20260116_113658_d402a9b9",
+  "analysis_id": "analysis_b620ceb7a65f",
+  "start_time": "2026-01-16T11:36:58.342687",
+  "end_time": "2026-01-16T11:37:18.615062",
+  "total_duration_seconds": 20.272375,
+  "status": "completed",
+  "config_hash": null,
+  "input_file": "D:\\dev\\BFS-refactor_fix_s3-czi-nd2-metadata\\BFS\\projectemt\\preprocessed\\FixedOffsetCorrected_Denoised_Crop\\3500005824_35_raw_converted_S0",
+  "output_dir": "D:\\dev\\BFS-refactor_fix_s3-czi-nd2-metadata\\BFS\\projectemt\\segmented\\FixedOffsetCorrected_Denoised_Crop_3d_flows\\3500005824_35_raw_converted_S0",
+  "error_message": null,
+  "steps": [
+    {
+      "step_name": "segmentation",
+      "start_time": 1768592218.3426871,
+      "end_time": 1768592238.6140633,
+      "duration_seconds": 20.271376132965088,
+      "status": "completed",
+      "files_processed": 0,
+      "files_failed": 0,
+      "average_file_time": 0.0,
+      "error_message": null,
+      "metadata": {
+        "num_objects": 110,
+        "num_timepoints": 1,
+        "num_files": 20
+      },
+      "file_runs": []
+    }
+  ],
+  "summary": {
+    "total_steps": 1,
+    "completed_steps": 1,
+    "failed_steps": 0,
+    "total_files_processed": 0,
+    "total_files_failed": 0,
+    "step_times": {
+      "segmentation": 20.271376132965088
+    }
+  }
+}

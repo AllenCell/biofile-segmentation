@@ -81,7 +81,7 @@ DEFAULT_PARAMS = [
     {"Parameter": "zatt_boost_only", "Value": "True", "Stage": "preprocessing", "Description": "Only boost (never attenuate)"},
     {"Parameter": "zatt_save_plots", "Value": "True", "Stage": "preprocessing", "Description": "Save diagnostic plots"},
     {"Parameter": "zatt_save_fits", "Value": "True", "Stage": "preprocessing", "Description": "Save fit data"},
-    {"Parameter": "zatt_workers", "Value": "2", "Stage": "preprocessing", "Description": "Parallel workers"},
+    {"Parameter": "zatt_workers", "Value": "8", "Stage": "preprocessing", "Description": "Parallel workers for z-attenuation"},
     {"Parameter": "zatt_skip_if_exists", "Value": "True", "Stage": "preprocessing", "Description": "Skip if output exists"},
 
     # Z-Attenuation - Advanced Settings
@@ -116,9 +116,9 @@ DEFAULT_PARAMS = [
     {"Parameter": "denoise_p_low", "Value": "1.0", "Stage": "denoise", "Description": "Lower percentile"},
     {"Parameter": "denoise_p_high", "Value": "99.0", "Stage": "denoise", "Description": "Upper percentile"},
     {"Parameter": "denoise_channels", "Value": "0", "Stage": "denoise", "Description": "Channels to denoise"},
-    {"Parameter": "denoise_max_workers", "Value": "4", "Stage": "denoise", "Description": "Max parallel workers"},
+    {"Parameter": "denoise_max_workers", "Value": "2", "Stage": "denoise", "Description": "Max parallel workers (sync with gpu_workers)"},
     {"Parameter": "denoise_file_workers", "Value": "2", "Stage": "denoise", "Description": "File I/O workers"},
-    {"Parameter": "denoise_batch_workers", "Value": "1", "Stage": "denoise", "Description": "Batch workers"},
+    {"Parameter": "denoise_batch_workers", "Value": "2", "Stage": "denoise", "Description": "Batch workers (sync with gpu_workers)"},
     {"Parameter": "denoise_skip_if_exists", "Value": "True", "Stage": "denoise", "Description": "Skip if output exists"},
     {"Parameter": "denoise_use_gpu", "Value": "True", "Stage": "denoise", "Description": "Use GPU for denoising"},
 
@@ -159,8 +159,9 @@ DEFAULT_PARAMS = [
 
     # Thread Pool Settings (unified controls)
     {"Parameter": "io_workers", "Value": "4", "Stage": "preprocessing", "Description": "I/O workers for downloads/file operations (optimal: 4 for ND2)"},
-    {"Parameter": "cpu_workers", "Value": "4", "Stage": "preprocessing", "Description": "CPU workers for black ref/z-attenuation"},
+    {"Parameter": "cpu_workers", "Value": "8", "Stage": "preprocessing", "Description": "CPU workers for black ref/z-attenuation"},
     {"Parameter": "gpu_workers", "Value": "2", "Stage": "preprocessing", "Description": "GPU workers for denoising"},
+    {"Parameter": "parallel_scenes", "Value": "4", "Stage": "preprocessing", "Description": "Scenes to process in parallel per stage (higher = more memory)"},
 
     # Intensity Analysis
     {"Parameter": "intensity_sample_count", "Value": "5", "Stage": "preprocessing", "Description": "Timepoints to sample for intensity analysis"},
@@ -934,7 +935,7 @@ def set_param(name: str, value: Any, save: bool = True) -> None:
     st.session_state["params"] = params
 
     if save:
-        csv_path = get_params_csv_path()
+        csv_path = get_cached_params_csv_path()
         update_params_in_csv(csv_path, {name: str(value)})
 
 

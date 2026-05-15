@@ -1,0 +1,7 @@
+Fixed Pixel Offset Subtraction Info
+==================================================
+
+Offset Value: 100
+Input: D:\dev\BFS-refactor_fix_s3-czi-nd2-metadata\BFS\projectemt\preprocessed\Raw_Crop\3500005824_35_raw_converted_S0
+Output: D:\dev\BFS-refactor_fix_s3-czi-nd2-metadata\BFS\projectemt\preprocessed\FixedOffsetCorrected_Crop\3500005824_35_raw_converted_S0
+

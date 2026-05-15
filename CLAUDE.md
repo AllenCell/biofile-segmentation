@@ -32,10 +32,6 @@ bfs pipeline input.nd2 --stages preprocess,segment,track,features
 /verify-app    # Runtime verification: actually use the Streamlit app
 /simplify      # Code cleanup and refactoring
 /commit-push-pr # Commit and create/update PR
-
-# Hygiene Commands
-/audit-deadcode # Scan for unused exports, functions, classes
-/repo-hygiene   # Sweep for redundant code and context pollution
 ```
 
 ## Verification Workflow
@@ -68,17 +64,6 @@ bfs pipeline input.nd2 --stages preprocess,segment,track,features
 - Unit tests can't detect UI issues (parameters don't update, widgets broken)
 - Claude Chrome Extension actually uses the app and detects subtle bugs
 - Focuses tests on what actually changed in the commit
-
-### Hygiene Commands
-- `/audit-deadcode` - Find unused functions, classes, exports (4-phase workflow with confirmation)
-- `/repo-hygiene` - Comprehensive sweep: commented code, duplication, stale TODOs, import issues
-
-**When to use:**
-- Before major refactors (find what can be deleted)
-- Quarterly codebase cleanup
-- When context feels "polluted" with unused code
-
-📖 **See [.claude/WORKFLOW.md](.claude/WORKFLOW.md) for detailed usage guide, decision trees, and recommended workflows.**
 
 ## Architecture Patterns
 
