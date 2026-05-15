@@ -137,8 +137,8 @@ class FeatureLoader:
     def _detect_id_columns(self) -> list[str]:
         """Auto-detect identifier columns."""
         id_patterns = [
-            "track_id", "timepoint", "label_id", "position",
-            "channel", "file", "source", "image"
+            "track_id", "object_id", "label_id", "timepoint", "position",
+            "scene_id", "channel", "file", "source", "image"
         ]
         id_cols = []
         for col in self.data.columns:
@@ -146,6 +146,32 @@ class FeatureLoader:
             if any(p in col_lower for p in id_patterns):
                 id_cols.append(col)
         return id_cols
+
+    def get_primary_id_column(self) -> str:
+        """Get the primary object identifier column name.
+
+        Returns 'track_id' if available (tracked data), otherwise 'object_id'
+        or 'label_id' for non-tracked segmentation data.
+
+        Returns
+        -------
+        str
+            Column name to use as primary object identifier
+        """
+        # Priority order: track_id (tracked) > object_id > label_id
+        for col in ["track_id", "object_id", "label_id"]:
+            if col in self.data.columns:
+                return col
+        # Fallback - look for any column containing these patterns
+        for col in self.data.columns:
+            col_lower = col.lower()
+            if "track_id" in col_lower:
+                return col
+            if "object_id" in col_lower:
+                return col
+            if "label_id" in col_lower:
+                return col
+        raise ValueError("No object identifier column found (track_id, object_id, or label_id)")
 
     def _detect_feature_columns(self) -> list[str]:
         """Auto-detect feature columns (numeric, non-ID)."""
@@ -286,6 +312,12 @@ class FeatureLoader:
         self
             For method chaining
         """
+        if not HAS_SKLEARN:
+            raise ImportError(
+                "scikit-learn is required for imputation. "
+                "Install with: pip install scikit-learn"
+            )
+
         logger.info(f"Imputing missing values with strategy='{strategy}'")
 
         self._imputer = SimpleImputer(strategy=strategy, fill_value=fill_value)
@@ -321,6 +353,12 @@ class FeatureLoader:
         self
             For method chaining
         """
+        if not HAS_SKLEARN:
+            raise ImportError(
+                "scikit-learn is required for normalization. "
+                "Install with: pip install scikit-learn"
+            )
+
         logger.info(f"Normalizing features with method='{method}'")
 
         if method == "standard":

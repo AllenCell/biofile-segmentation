@@ -142,9 +142,9 @@ def main(
     predictions_file : str, optional
         Path to predictions CSV file for viewing predicted classes
     """
-    from bfs2.visualization import create_full_annotation_interface
-    from bfs2.classification.annotations import AnnotationTemplate
     from bfs2.classification.annotation_manager import AnnotationManager
+    from bfs2.classification.annotations import AnnotationTemplate
+    from bfs2.visualization import create_full_annotation_interface
 
     # Check if existing annotations file has saved class names and colors
     existing_class_names = None

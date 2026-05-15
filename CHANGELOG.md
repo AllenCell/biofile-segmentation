@@ -5,6 +5,61 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Breaking Changes
+
+#### Predictions CSV Column Rename: `track_id` → `object_id`
+
+**Affected files:** `bfs2/classification/batch_classifier.py`
+
+The `BatchClassifier.predict()` method now outputs predictions with a generic `object_id` column instead of `track_id`. This change improves consistency when working with both tracked and non-tracked data.
+
+**Before (v2.0.0):**
+```csv
+scene_id,track_id,timepoint,predicted_class,confidence
+pos_001,1,0,mitotic,0.95
+pos_001,2,0,interphase,0.87
+```
+
+**After (v2.1.0):**
+```csv
+scene_id,object_id,timepoint,predicted_class,confidence
+pos_001,1,0,mitotic,0.95
+pos_001,2,0,interphase,0.87
+```
+
+**Migration:**
+
+If your downstream scripts or tools expect `track_id`, update them to use `object_id`:
+
+```python
+# Before
+track_ids = predictions_df["track_id"]
+
+# After
+object_ids = predictions_df["object_id"]
+
+# Or for backward compatibility:
+id_col = "object_id" if "object_id" in df.columns else "track_id"
+ids = df[id_col]
+```
+
+**Note:** The original ID column source is preserved in DataFrame attrs:
+```python
+# Check what the original ID column was
+original_col = predictions_df.attrs.get("id_column_source", "object_id")
+# Returns: "track_id", "object_id", or "label_id" depending on input data
+```
+
+### Added
+- GPU memory cleanup helpers: `cleanup_gpu_resources()` and `get_memory_usage()` in `bfs2.features.cp_measure_gpu.backend`
+- Comprehensive validation in `load_predictions()` for phenotype splitter (empty DataFrame checks, data type validation, NaN warnings)
+
+### Fixed
+- Removed duplicate `preproc_base_dir` logic block in `batch_features.py`
+- Silent measurement failures in `cp_measure_wrapper.py` now log warnings
+
 ## [2.0.0] - 2025-12-02
 
 ### Added

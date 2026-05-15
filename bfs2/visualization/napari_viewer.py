@@ -312,6 +312,9 @@ def discover_channels(
 
         for pos_dir in pos_dirs:
             if os.path.exists(pos_dir):
+                # Track if this position has channel-specific masks
+                pos_has_channel_masks = False
+
                 # Look for mask files with channel patterns
                 mask_files = glob.glob(os.path.join(pos_dir, "*_C*_*.tif"))
                 for f in mask_files:
@@ -320,6 +323,27 @@ def discover_channels(
                     match = re.search(r'_C(\d+)_', basename)
                     if match:
                         mask_channels.add(int(match.group(1)))
+                        pos_has_channel_masks = True
+
+                # Also check for masks without channel patterns (treat as channel 0)
+                # These are files like: pos_T001_tracked.tif, pos_T001_masks.tif
+                # Check per-position: if this position has no channel-specific masks,
+                # look for generic masks
+                if not pos_has_channel_masks:
+                    generic_patterns = [
+                        "*_tracked.tif",
+                        "*_cp_masks.tif",
+                        "*_masks.tif",
+                    ]
+                    for pattern in generic_patterns:
+                        generic_files = glob.glob(os.path.join(pos_dir, pattern))
+                        # Filter out files that have channel patterns (e.g., _C0_ in name)
+                        generic_files = [f for f in generic_files if not re.search(r'_C\d+_', os.path.basename(f))]
+                        if generic_files:
+                            # Found masks without channel - treat as channel 0
+                            mask_channels.add(0)
+                            print("[DEBUG] Found masks without channel suffix, treating as channel 0")
+                            break
 
     # Discover image channels from raw_dir
     if os.path.exists(raw_dir):
@@ -378,7 +402,7 @@ def load_position_data(
     voxel_size: tuple[float, float, float] = (0.50, 0.16, 0.16),
     image_channels: list[int] | None = None,
     mask_channels: list[int] | None = None
-) -> dict[int, tuple[object | None, object | None, np.ndarray | None]]:
+) -> dict[int, tuple[object | None, object | None, np.ndarray | None, bool]]:
     """
     Load all data for a specific position using Dask for lazy loading.
 
@@ -399,11 +423,12 @@ def load_position_data(
 
     Returns
     -------
-    channel_data : Dict[int, Tuple[Optional[object], Optional[object], Optional[np.ndarray]]]
-        Dictionary mapping channel number to (img_dask, lbl_dask, tracks).
+    channel_data : Dict[int, Tuple[Optional[object], Optional[object], Optional[np.ndarray], bool]]
+        Dictionary mapping channel number to (img_dask, lbl_dask, tracks, is_tracked).
         img_dask: Lazy 4D raw intensity array (T, Z, Y, X)
-        lbl_dask: Lazy 4D tracked labels array (T, Z, Y, X)
-        tracks: Track data array (N, 5): [track_id, time, z, y, x]
+        lbl_dask: Lazy 4D labels array (T, Z, Y, X)
+        tracks: Track data array (N, 5): [track_id, time, z, y, x], or None for segmentation masks
+        is_tracked: True if masks are tracked (consistent IDs across time), False for segmentation
 
     Notes
     -----
@@ -412,7 +437,7 @@ def load_position_data(
     This function handles:
     - File discovery and pattern matching
     - Timepoint alignment between raw and mask files
-    - Track loading (JSON preferred, mask extraction fallback)
+    - Track loading (JSON preferred, mask extraction fallback for tracked masks only)
     - Dask array creation for memory efficiency
     - Multi-channel loading with auto-detection of folder structure
 
@@ -422,8 +447,8 @@ def load_position_data(
     ...     "plate123_B4_P1", "/data/raw", "/data/masks",
     ...     image_channels=[0, 1], mask_channels=[0]
     ... )
-    >>> for ch, (img, lbl, tracks) in data.items():
-    ...     print(f"Channel {ch}: {img.shape}, {lbl.shape}")
+    >>> for ch, (img, lbl, tracks, is_tracked) in data.items():
+    ...     print(f"Channel {ch}: {img.shape}, {lbl.shape}, tracked={is_tracked}")
     """
 
     # Auto-detect channels if not specified
@@ -496,6 +521,7 @@ def load_position_data(
 
         img_dask = None
         lbl_dask = None
+        is_tracked_masks = False  # Default to False, will be set True if tracked masks found
 
         try:
             # Load image channel if requested
@@ -523,21 +549,56 @@ def load_position_data(
 
             # Load mask channel if requested
             if channel in mask_channels:
-                # Look for mask files with channel pattern
-                # Support both *_C{N}_tracked.tif and *_C{N}_cyto.tif patterns
-                mask_patterns = [
+                # Look for mask files with channel pattern first, then fall back to generic patterns
+                # Support tracked masks, segmentation masks (cp_masks), and cyto masks
+                # Track which patterns are for tracked masks (where label IDs are consistent across time)
+                tracked_mask_patterns = [
+                    # Channel-specific patterns - tracked masks
                     os.path.join(pos_mask_dir, f"*_C{channel}_*_tracked.tif"),
                     os.path.join(pos_mask_dir, f"*_C{channel}_tracked.tif"),
+                ]
+                segmentation_mask_patterns = [
+                    # Channel-specific patterns - segmentation masks (from Cellpose)
+                    os.path.join(pos_mask_dir, f"*_C{channel}_*_cp_masks.tif"),
+                    os.path.join(pos_mask_dir, f"*_C{channel}_cp_masks.tif"),
+                    # Channel-specific patterns - cyto masks
                     os.path.join(pos_mask_dir, f"*_C{channel}_cyto.tif"),
+                    # Channel-specific patterns - generic masks
+                    os.path.join(pos_mask_dir, f"*_C{channel}_*_masks.tif"),
+                    os.path.join(pos_mask_dir, f"*_C{channel}_masks.tif"),
                 ]
 
+                # If this is channel 0, also try generic patterns (no channel in filename)
+                # This handles cases where masks don't have channel suffix
+                if channel == 0:
+                    tracked_mask_patterns.extend([
+                        os.path.join(pos_mask_dir, "*_tracked.tif"),
+                    ])
+                    segmentation_mask_patterns.extend([
+                        os.path.join(pos_mask_dir, "*_cp_masks.tif"),
+                        os.path.join(pos_mask_dir, "*_masks.tif"),
+                    ])
+
+                # Try tracked mask patterns first, then segmentation patterns
                 mask_files = []
-                for mask_pattern in mask_patterns:
+                is_tracked_masks = False
+                for mask_pattern in tracked_mask_patterns:
                     found = glob.glob(mask_pattern)
                     if found:
                         mask_files = sorted(found, key=extract_timepoint)
-                        print(f"[DEBUG] Mask pattern matched: {mask_pattern}")
+                        is_tracked_masks = True
+                        print(f"[DEBUG] Tracked mask pattern matched: {mask_pattern}")
                         break
+
+                # If no tracked masks found, try segmentation patterns
+                if not mask_files:
+                    for mask_pattern in segmentation_mask_patterns:
+                        found = glob.glob(mask_pattern)
+                        if found:
+                            mask_files = sorted(found, key=extract_timepoint)
+                            is_tracked_masks = False
+                            print(f"[DEBUG] Segmentation mask pattern matched: {mask_pattern}")
+                            break
 
                 if mask_files:
                     print(f"[INFO] Found {len(mask_files)} mask files for channel {channel}")
@@ -559,20 +620,26 @@ def load_position_data(
                     if lbl_dask is not None:
                         print(f"[INFO] Created mask Dask array: {lbl_dask.shape}")
 
-                    # Extract tracks from masks if no JSON available
-                    if tr_data is None and tr_source == "none":
-                        print("[INFO] Extracting tracks from mask files...")
+                    # Extract tracks from masks ONLY if these are tracked masks
+                    # For segmentation masks (cp_masks, etc.), label IDs are not consistent
+                    # across timepoints, so track extraction would be meaningless
+                    if tr_data is None and tr_source == "none" and is_tracked_masks:
+                        print("[INFO] Extracting tracks from tracked mask files...")
                         tr_data = extract_tracks_from_masks_fast(mask_files, max_timepoints=3)
                         if tr_data is not None:
                             print(f"[INFO] Extracted {len(tr_data)} track points")
                             tr_source = "masks"
+                    elif not is_tracked_masks:
+                        print("[INFO] Skipping track extraction for segmentation masks (not tracked)")
                 else:
                     print(f"[WARN] No mask files found for channel {channel}")
 
             # Store data for this channel
+            # Include is_tracked_masks flag so callers can set correct layer names
             if img_dask is not None or lbl_dask is not None:
-                channel_data[channel] = (img_dask, lbl_dask, tr_data)
-                print(f"[INFO] Channel {channel} loaded successfully")
+                channel_data[channel] = (img_dask, lbl_dask, tr_data, is_tracked_masks)
+                mask_type = "tracked" if is_tracked_masks else "segmentation"
+                print(f"[INFO] Channel {channel} loaded successfully ({mask_type} masks)")
             else:
                 print(f"[WARN] No data loaded for channel {channel}")
 
@@ -591,11 +658,12 @@ def load_position_data(
     print(f"[INFO] Loaded {len(channel_data)} channel(s): {sorted(channel_data.keys())}")
     print(f"[INFO] Track data: {'None' if tr_data is None else f'{len(tr_data)} points from {tr_source}'}")
 
-    for ch, (img, lbl, _) in channel_data.items():
+    for ch, (img, lbl, _, is_tracked) in channel_data.items():
         if img is not None:
             print(f"[INFO] Channel {ch} image: {img.shape}")
         if lbl is not None:
-            print(f"[INFO] Channel {ch} labels: {lbl.shape}")
+            mask_type = "tracked" if is_tracked else "segmentation"
+            print(f"[INFO] Channel {ch} labels: {lbl.shape} ({mask_type})")
 
     print("[INFO] Data will load on-demand as you navigate timepoints")
     print("[INFO] Ready for visualization!")
@@ -717,23 +785,28 @@ def add_labels_layer(
     lbl_dask,
     position: str,
     scale: tuple[float, float, float],
-    blending: str = 'additive'
+    blending: str = 'additive',
+    is_tracked: bool = True
 ):
     """
-    Add tracked labels layer to Napari viewer with optimized 3D settings.
+    Add labels layer to Napari viewer with optimized 3D settings.
 
     Parameters
     ----------
     viewer : napari.Viewer
         Napari viewer instance
     lbl_dask : da.Array
-        Lazy 4D tracked labels array (T, Z, Y, X)
+        Lazy 4D labels array (T, Z, Y, X)
     position : str
         Position name for layer identification
     scale : Tuple[float, float, float]
         Voxel dimensions (Z, Y, X) in microns
     blending : str, default='additive'
         Blending mode ('additive', 'translucent', 'opaque')
+    is_tracked : bool, default=True
+        Whether these are tracked masks (consistent label IDs across time).
+        If True, layer name uses "tracked" suffix.
+        If False, layer name uses "masks" suffix.
 
     Returns
     -------
@@ -755,11 +828,14 @@ def add_labels_layer(
     else:
         full_scale = scale
 
+    # Determine layer name suffix based on mask type
+    layer_suffix = "tracked" if is_tracked else "masks"
+
     # Add Labels layer (line 1206)
     # cache=True is required for proper 3D mode support with Dask arrays
     lbl_layer = viewer.add_labels(
         lbl_dask,
-        name=f"{position} tracked",
+        name=f"{position} {layer_suffix}",
         scale=full_scale,
         cache=True,
         multiscale=False

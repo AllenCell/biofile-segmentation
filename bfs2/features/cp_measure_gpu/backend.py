@@ -11,12 +11,26 @@ Performance Optimizations (v2):
 - Pre-allocated buffer pools for reduced allocation overhead
 - Optional cuCIM support for faster morphology (Linux only)
 - Batch object processing with optimal chunking
+
+Memory Management
+-----------------
+This module uses global stream and buffer pools for efficiency. For long-running
+processes or CLI tools, call `cleanup_gpu_resources()` to release GPU memory:
+
+    >>> from bfs2.features.cp_measure_gpu.backend import cleanup_gpu_resources
+    >>> try:
+    ...     run_gpu_computations()
+    ... finally:
+    ...     cleanup_gpu_resources()
 """
 
+import logging
 import threading
 import warnings
 from contextlib import contextmanager
 from typing import Any, Optional, Union
+
+logger = logging.getLogger(__name__)
 
 # Try to import CuPy and related GPU libraries
 # Follow the same simple pattern as gpu_measurements.py
@@ -49,9 +63,9 @@ except ImportError:
     HAS_CUCIM = False
     cucim_morphology = None
 
-import numpy as np
-from scipy import ndimage as scipy_ndimage
-from scipy import sparse as scipy_sparse
+import numpy as np  # noqa: E402
+from scipy import ndimage as scipy_ndimage  # noqa: E402
+from scipy import sparse as scipy_sparse  # noqa: E402
 
 # Type alias for array module
 ArrayModule = Any  # numpy or cupy module
@@ -311,6 +325,78 @@ def synchronize():
         cp.cuda.Stream.null.synchronize()
         if _stream_pool:
             _stream_pool.synchronize_all()
+
+
+def cleanup_gpu_resources():
+    """
+    Clean up all GPU resources including memory pools and buffer pools.
+
+    This function should be called at the end of CLI entry points or
+    long-running processes to release GPU memory back to the system.
+
+    Example
+    -------
+    >>> from bfs2.features.cp_measure_gpu.backend import cleanup_gpu_resources
+    >>> try:
+    ...     # Run GPU computations
+    ...     run_feature_extraction(...)
+    ... finally:
+    ...     cleanup_gpu_resources()
+    """
+    if not GPU_AVAILABLE:
+        return
+
+    # Synchronize all streams first
+    synchronize()
+
+    # Clear buffer pool
+    if _buffer_pool is not None:
+        _buffer_pool.clear()
+
+    # Free all GPU memory blocks
+    mempool = cp.get_default_memory_pool()
+    pinned_mempool = cp.get_default_pinned_memory_pool()
+
+    mempool.free_all_blocks()
+    pinned_mempool.free_all_blocks()
+
+    logger.debug(
+        f"GPU cleanup complete. Memory pool: {mempool.used_bytes()} bytes used, "
+        f"{mempool.total_bytes()} bytes total"
+    )
+
+
+def get_memory_usage() -> dict:
+    """
+    Get current GPU memory usage statistics.
+
+    Returns
+    -------
+    dict
+        Dictionary with memory usage info:
+        - gpu_available: bool
+        - used_bytes: int (GPU memory in use)
+        - total_bytes: int (total GPU memory allocated by pool)
+        - free_blocks: int (number of free blocks in pool)
+        - buffer_pool_size: int (number of cached buffers)
+    """
+    if not GPU_AVAILABLE:
+        return {"gpu_available": False}
+
+    mempool = cp.get_default_memory_pool()
+
+    buffer_count = 0
+    if _buffer_pool is not None:
+        with _buffer_pool._lock:
+            buffer_count = sum(len(v) for v in _buffer_pool._buffers.values())
+
+    return {
+        "gpu_available": True,
+        "used_bytes": mempool.used_bytes(),
+        "total_bytes": mempool.total_bytes(),
+        "n_free_blocks": mempool.n_free_blocks(),
+        "buffer_pool_size": buffer_count,
+    }
 
 
 # =============================================================================

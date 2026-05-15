@@ -168,7 +168,7 @@ def predict_command(args):
     # Generate predictions
     predictions = batch.predict(
         loader,
-        track_id_col=args.track_id_col,
+        id_col=args.track_id_col,  # CLI uses track_id_col but API expects id_col
         timepoint_col=args.timepoint_col,
         min_confidence=args.min_confidence,
     )
@@ -276,6 +276,7 @@ def compare_command(args):
 
     # Train and evaluate each model
     results = []
+    successful_models = []
     for model_type in args.models:
         logger.info(f"Training {model_type}...")
 
@@ -291,12 +292,18 @@ def compare_command(args):
                 cv_folds=args.cv_folds,
             )
             results.append(result)
+            successful_models.append(model_type)
         except Exception as e:
             logger.error(f"Failed to train {model_type}: {e}")
 
+    # Check if any models trained successfully
+    if not results:
+        logger.error("No models trained successfully; skipping comparison report")
+        return 1
+
     # Generate comparison report
     generator = ReportGenerator()
-    comparison_html = generator.generate_comparison_report(results, args.models)
+    comparison_html = generator.generate_comparison_report(results, successful_models)
 
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -312,7 +319,7 @@ def compare_command(args):
     print("=" * 80)
     print(f"{'Model':<20} {'Accuracy':<12} {'Balanced':<12} {'CV Accuracy':<20} {'Time (s)':<10}")
     print("-" * 80)
-    for model_type, result in zip(args.models, results):
+    for model_type, result in zip(successful_models, results):
         cv_str = (
             f"{result.cv_scores.mean():.4f} (+/-{result.cv_scores.std():.4f})"
             if result.cv_scores is not None

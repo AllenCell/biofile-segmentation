@@ -263,18 +263,6 @@ def features_batch_from_csv(
                 preproc_base_dir = candidate_dir
                 break
 
-    # Determine the preprocessing directory to search for scene subfolders
-    if input_dir_name:
-        preproc_base_dir = project_root / input_dir_name
-    else:
-        # For auto mode, try common preprocessing directories
-        preproc_base_dir = None
-        for candidate in ["FixedOffsetCorrected", "Raw", "BROffsetCorrected"]:
-            candidate_dir = project_root / candidate
-            if candidate_dir.exists():
-                preproc_base_dir = candidate_dir
-                break
-
     # Process each file
     for idx, row in enumerate(valid_paths.itertuples(), start=1):
         filepath = row.path

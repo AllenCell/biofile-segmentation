@@ -12,10 +12,13 @@ Measurement Types:
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
+
+logger = logging.getLogger(__name__)
 
 # Check for cp_measure availability
 try:
@@ -576,9 +579,9 @@ class CPMeasureConfig:
             sizeshape_advanced=str(get_param_func(params, "cp_sizeshape_advanced", "True")) == "True",
             sizeshape_new_features=str(get_param_func(params, "cp_sizeshape_new_features", "True")) == "True",
             spacing=(
-                float(get_param_func(params, "voxel_z_um", 0.5)),
-                float(get_param_func(params, "voxel_xy_um", 0.16)),
-                float(get_param_func(params, "voxel_xy_um", 0.16)),
+                float(get_param_func(params, "voxel_z_um", None) or 0),
+                float(get_param_func(params, "voxel_xy_um", None) or 0),
+                float(get_param_func(params, "voxel_xy_um", None) or 0),
             ),
             use_gpu=use_gpu,
         )
@@ -687,7 +690,6 @@ def run_cp_measurements(
         second_mask_relabeled = None
 
     # Get measurement functions (GPU or CPU based on config)
-    using_gpu = False
     if config.use_gpu:
         try:
             from .cp_measure_gpu.bulk import (
@@ -698,7 +700,6 @@ def run_cp_measurements(
             core_funcs = get_core_measurements_gpu(use_gpu=True)
             coloc_funcs = get_correlation_measurements_gpu(use_gpu=True)
             multi_funcs = get_multimask_measurements_gpu(use_gpu=True)
-            using_gpu = True
         except ImportError:
             # Fall back to CPU if GPU module not available
             core_funcs = get_core_measurements()
@@ -714,8 +715,8 @@ def run_cp_measurements(
         try:
             intensity_results = core_funcs["intensity"](mask_relabeled, image_norm)
             results.update(intensity_results)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"Intensity measurement failed: {e}")
 
     if config.enable_sizeshape and "sizeshape" in core_funcs:
         try:
@@ -726,8 +727,8 @@ def run_cp_measurements(
                 spacing=config.spacing,
             )
             results.update(sizeshape_results)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"SizeShape measurement failed: {e}")
 
     if config.enable_texture and "texture" in core_funcs:
         try:
@@ -737,8 +738,8 @@ def run_cp_measurements(
                 gray_levels=config.texture_gray_levels,
             )
             results.update(texture_results)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"Texture measurement failed: {e}")
 
     if config.enable_granularity and "granularity" in core_funcs:
         try:
@@ -750,8 +751,8 @@ def run_cp_measurements(
                 granular_spectrum_length=config.granularity_spectrum_length,
             )
             results.update(granularity_results)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"Granularity measurement failed: {e}")
 
     if config.enable_radial_distribution and "radial_distribution" in core_funcs:
         try:
@@ -762,8 +763,8 @@ def run_cp_measurements(
                 maximum_radius=config.radial_max_radius,
             )
             results.update(radial_results)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"Radial distribution measurement failed: {e}")
 
     if config.enable_radial_zernikes and "radial_zernikes" in core_funcs:
         try:
@@ -772,8 +773,8 @@ def run_cp_measurements(
                 zernike_degree=config.zernike_degree,
             )
             results.update(radial_zern_results)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"Radial Zernikes measurement failed: {e}")
 
     if config.enable_zernike and "zernike" in core_funcs:
         try:
@@ -782,15 +783,15 @@ def run_cp_measurements(
                 zernike_numbers=config.zernike_degree,
             )
             results.update(zernike_results)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"Zernike measurement failed: {e}")
 
     if config.enable_ferret and "ferret" in core_funcs:
         try:
             ferret_results = core_funcs["ferret"](mask_relabeled, image_norm)
             results.update(ferret_results)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"Ferret measurement failed: {e}")
 
     # Run colocalization measurements (require second image)
     if second_image_norm is not None:
@@ -798,8 +799,8 @@ def run_cp_measurements(
             try:
                 pearson_results = coloc_funcs["pearson"](image_norm, second_image_norm, mask_relabeled)
                 results.update(pearson_results)
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning(f"Pearson colocalization measurement failed: {e}")
 
         if config.enable_manders and "manders_fold" in coloc_funcs:
             try:
@@ -808,8 +809,8 @@ def run_cp_measurements(
                     thr=config.coloc_threshold,
                 )
                 results.update(manders_results)
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning(f"Manders colocalization measurement failed: {e}")
 
         if config.enable_costes and "costes" in coloc_funcs:
             try:
@@ -818,8 +819,8 @@ def run_cp_measurements(
                     thr=config.coloc_threshold,
                 )
                 results.update(costes_results)
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning(f"Costes colocalization measurement failed: {e}")
 
         if config.enable_rwc and "rwc" in coloc_funcs:
             try:
@@ -828,8 +829,8 @@ def run_cp_measurements(
                     thr=config.coloc_threshold,
                 )
                 results.update(rwc_results)
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning(f"RWC colocalization measurement failed: {e}")
 
     # Run multi-mask measurements (require second mask)
     if second_mask_relabeled is not None:
@@ -837,15 +838,15 @@ def run_cp_measurements(
             try:
                 overlap_results = multi_funcs["overlap"](mask_relabeled, second_mask_relabeled)
                 results.update(overlap_results)
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning(f"Overlap measurement failed: {e}")
 
         if config.enable_neighbors and "neighbors" in multi_funcs:
             try:
                 neighbors_results = multi_funcs["neighbors"](mask_relabeled, second_mask_relabeled)
                 results.update(neighbors_results)
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning(f"Neighbors measurement failed: {e}")
 
     return results
 
@@ -881,8 +882,10 @@ def convert_cp_results_to_dataframe(
     pd.DataFrame
         DataFrame with one row per object
     """
-    import pandas as pd
     import logging
+
+    import pandas as pd
+
     logger = logging.getLogger(__name__)
 
     # Extract inverse label map if present (maps sequential index -> original label)

@@ -267,7 +267,7 @@ def default_params_rows() -> list[dict[str, str]]:
         {"Parameter": "seg_cellprob_threshold", "Value": "0.0", "Stage": "segment", "Description": "Cell probability threshold"},
         {"Parameter": "seg_flow3d_smooth", "Value": "2.0", "Stage": "segment", "Description": "3D flow smoothing factor"},
         {"Parameter": "seg_min_size", "Value": "1000", "Stage": "segment", "Description": "Minimum object size (voxels)"},
-        {"Parameter": "anisotropy_ratio", "Value": "3.125", "Stage": "segment", "Description": "Z/XY anisotropy ratio from voxel sizes"},
+        {"Parameter": "anisotropy_ratio", "Value": "", "Stage": "segment", "Description": "Z/XY anisotropy ratio - REQUIRED: extracted from raw file metadata in Load Data"},
         # Segment - Segmentation Modes
         {"Parameter": "seg_run_nuclei", "Value": "True", "Stage": "segment", "Description": "Run nuclei segmentation"},
         {"Parameter": "seg_run_cyto", "Value": "True", "Stage": "segment", "Description": "Run cytoplasm segmentation"},
@@ -371,7 +371,54 @@ def default_params_rows() -> list[dict[str, str]]:
         {"Parameter": "seg_save_preprocess_crops", "Value": "False", "Stage": "segment", "Description": "Save preprocessed crops for debugging"},
         {"Parameter": "seg_save_preprocess_seg_crops", "Value": "False", "Stage": "segment", "Description": "Save segmentation masks at preprocessed crop resolution"},
 
-        # ==================== 4. TRACK ====================
+        # ==================== 4. FEATURES ====================
+        # GPU Metrics & Calibration
+        {"Parameter": "feat_gpu_metrics", "Value": "gpu_volume,int_mean", "Stage": "features", "Description": "GPU metrics: gpu_volume,int_mean,int_std,etc."},
+        {"Parameter": "voxel_xy_um", "Value": "", "Stage": "features", "Description": "XY voxel size (um) - REQUIRED: extracted from raw file metadata in Load Data"},
+        {"Parameter": "voxel_z_um", "Value": "", "Stage": "features", "Description": "Z voxel size (um) - REQUIRED: extracted from raw file metadata in Load Data"},
+        # Input Selection
+        {"Parameter": "feat_channels", "Value": "0", "Stage": "features", "Description": "Channels to measure (0 or 0,1)"},
+        {"Parameter": "feat_mask_pattern", "Value": "*_tracked.tif", "Stage": "features", "Description": "Mask file pattern"},
+        # Timepoint Range
+        {"Parameter": "feat_t_start", "Value": "0", "Stage": "features", "Description": "Start timepoint (0-based index)"},
+        {"Parameter": "feat_t_stop", "Value": "auto", "Stage": "features", "Description": "Stop timepoint (auto=all)"},
+        # Performance & Parallelism
+        {"Parameter": "feat_workers", "Value": "2", "Stage": "features", "Description": "CPU worker processes"},
+        {"Parameter": "feat_gpu_slots", "Value": "2", "Stage": "features", "Description": "Concurrent GPU slots"},
+        {"Parameter": "feat_prefetch", "Value": "16", "Stage": "features", "Description": "Prefetch queue size"},
+        {"Parameter": "feat_channels_threads", "Value": "1", "Stage": "features", "Description": "Threads per channel"},
+        # GPU Configuration
+        {"Parameter": "feat_gpu_mode", "Value": "auto", "Stage": "features", "Description": "GPU mode: auto|0,1,2|none"},
+        {"Parameter": "feat_require_gpu", "Value": "True", "Stage": "features", "Description": "Require GPU availability"},
+        # Normalization
+        {"Parameter": "feat_norm", "Value": "none", "Stage": "features", "Description": "Normalization: none|minmax|percentile"},
+        # Input Source & Compartments
+        {"Parameter": "feat_input_source", "Value": "Auto (use latest preprocessing)", "Stage": "features", "Description": "Preprocessing input source folder"},
+        {"Parameter": "feat_compartments", "Value": "nuclei", "Stage": "features", "Description": "Compartments to measure: nuclei|nuclei_seg|whole_cell|whole_cell_seg|cytoplasm (comma-separated)"},
+        {"Parameter": "feat_mask_pattern_nuclei", "Value": "*_tracked.tif", "Stage": "features", "Description": "Mask file pattern for tracked nuclei"},
+        {"Parameter": "feat_mask_pattern_nuclei_seg", "Value": "*_cp_masks.tif", "Stage": "features", "Description": "Mask file pattern for nuclei segmentation masks"},
+        {"Parameter": "feat_mask_pattern_cyto", "Value": "*_cyto.tif", "Stage": "features", "Description": "Mask file pattern for tracked cytoplasm"},
+        {"Parameter": "feat_mask_pattern_cyto_seg", "Value": "*_cyto.tif", "Stage": "features", "Description": "Mask file pattern for cytoplasm segmentation masks"},
+        # Output
+        {"Parameter": "feat_out_csv_name", "Value": "features.csv", "Stage": "features", "Description": "Output CSV filename"},
+        # CellProfiler Measurements
+        {"Parameter": "cp_enable_intensity", "Value": "False", "Stage": "features", "Description": "CP: Intensity measurements"},
+        {"Parameter": "cp_enable_sizeshape", "Value": "False", "Stage": "features", "Description": "CP: Size & shape measurements"},
+        {"Parameter": "cp_enable_texture", "Value": "False", "Stage": "features", "Description": "CP: Texture (Haralick) measurements"},
+        {"Parameter": "cp_enable_granularity", "Value": "False", "Stage": "features", "Description": "CP: Granularity measurements"},
+        {"Parameter": "cp_enable_radial_distribution", "Value": "False", "Stage": "features", "Description": "CP: Radial distribution"},
+        {"Parameter": "cp_enable_radial_zernikes", "Value": "False", "Stage": "features", "Description": "CP: Radial Zernike moments"},
+        {"Parameter": "cp_enable_zernike", "Value": "False", "Stage": "features", "Description": "CP: Zernike shape features"},
+        {"Parameter": "cp_enable_ferret", "Value": "False", "Stage": "features", "Description": "CP: Feret diameter"},
+        {"Parameter": "cp_enable_pearson", "Value": "False", "Stage": "features", "Description": "CP: Pearson correlation"},
+        {"Parameter": "cp_enable_manders", "Value": "False", "Stage": "features", "Description": "CP: Manders coefficients"},
+        {"Parameter": "cp_enable_costes", "Value": "False", "Stage": "features", "Description": "CP: Costes correlation"},
+        {"Parameter": "cp_enable_rwc", "Value": "False", "Stage": "features", "Description": "CP: Rank weighted colocalization"},
+        {"Parameter": "cp_enable_overlap", "Value": "False", "Stage": "features", "Description": "CP: Object overlap"},
+        {"Parameter": "cp_enable_neighbors", "Value": "False", "Stage": "features", "Description": "CP: Object neighbors"},
+        {"Parameter": "cp_use_gpu", "Value": "True", "Stage": "features", "Description": "CP: Use GPU acceleration for cp_measure (requires CuPy)"},
+
+        # ==================== 5. TRACK ====================
         # Basic Tracking
         {"Parameter": "track_method", "Value": "hybrid", "Stage": "track", "Description": "overlap|hungarian|hybrid"},
         {"Parameter": "track_search_radius", "Value": "auto", "Stage": "track", "Description": "Search radius (auto or pixels)"},
@@ -397,7 +444,7 @@ def default_params_rows() -> list[dict[str, str]]:
         # Plausibility and Distance Gating
         {"Parameter": "track_max_jump_factor", "Value": "1.8", "Stage": "track", "Description": "Max 3D jump factor × avg diameter"},
         {"Parameter": "track_max_z_step", "Value": "None", "Stage": "track", "Description": "Max Z step per frame (None=disabled)"},
-        {"Parameter": "track_z_scale", "Value": "1.0", "Stage": "track", "Description": "Anisotropy weight for Z distance"},
+        # Note: track uses anisotropy_ratio from segment step (single source of truth)
         {"Parameter": "track_dist_weight_in_cost", "Value": "0.02", "Stage": "track", "Description": "Distance weight in cost (1-IoU+w*d/R)"},
         {"Parameter": "track_min_overlap_fraction", "Value": "0.20", "Stage": "track", "Description": "Min overlap fraction for match"},
         # Outlier Splitter
@@ -416,58 +463,13 @@ def default_params_rows() -> list[dict[str, str]]:
         {"Parameter": "track_relabel_cyto", "Value": "False", "Stage": "track", "Description": "Relabel cytoplasm masks with tracked nuclei IDs"},
         {"Parameter": "track_nuc_cell_enforcement", "Value": "shave", "Stage": "track", "Description": "Enforce nuclei-cell boundaries: none|shave|expand"},
 
-        # ==================== 5. FEATURES ====================
-        # GPU Metrics & Calibration
-        {"Parameter": "feat_gpu_metrics", "Value": "gpu_volume,int_mean", "Stage": "features", "Description": "GPU metrics: gpu_volume,int_mean,int_std,etc."},
-        {"Parameter": "voxel_xy_um", "Value": "0.16", "Stage": "features", "Description": "XY voxel size (um) - auto-populated from metadata"},
-        {"Parameter": "voxel_z_um", "Value": "0.5", "Stage": "features", "Description": "Z voxel size (um) - auto-populated from metadata"},
-        # Input Selection
-        {"Parameter": "feat_channels", "Value": "0", "Stage": "features", "Description": "Channels to measure (0 or 0,1)"},
-        {"Parameter": "feat_mask_pattern", "Value": "*_tracked.tif", "Stage": "features", "Description": "Mask file pattern"},
-        # Timepoint Range
-        {"Parameter": "feat_t_start", "Value": "0", "Stage": "features", "Description": "Start timepoint (0-based index)"},
-        {"Parameter": "feat_t_stop", "Value": "auto", "Stage": "features", "Description": "Stop timepoint (auto=all)"},
-        # Performance & Parallelism
-        {"Parameter": "feat_workers", "Value": "2", "Stage": "features", "Description": "CPU worker processes"},
-        {"Parameter": "feat_gpu_slots", "Value": "2", "Stage": "features", "Description": "Concurrent GPU slots"},
-        {"Parameter": "feat_prefetch", "Value": "16", "Stage": "features", "Description": "Prefetch queue size"},
-        {"Parameter": "feat_channels_threads", "Value": "1", "Stage": "features", "Description": "Threads per channel"},
-        # GPU Configuration
-        {"Parameter": "feat_gpu_mode", "Value": "auto", "Stage": "features", "Description": "GPU mode: auto|0,1,2|none"},
-        {"Parameter": "feat_require_gpu", "Value": "True", "Stage": "features", "Description": "Require GPU availability"},
-        # Normalization
-        {"Parameter": "feat_norm", "Value": "none", "Stage": "features", "Description": "Normalization: none|minmax|percentile"},
-        # Input Source & Compartments
-        {"Parameter": "feat_input_source", "Value": "Auto (use latest preprocessing)", "Stage": "features", "Description": "Preprocessing input source folder"},
-        {"Parameter": "feat_compartments", "Value": "nuclei", "Stage": "features", "Description": "Compartments to measure: nuclei|whole_cell|cytoplasm (comma-separated)"},
-        {"Parameter": "feat_mask_pattern_nuclei", "Value": "*_tracked.tif", "Stage": "features", "Description": "Mask file pattern for nuclei"},
-        {"Parameter": "feat_mask_pattern_cyto", "Value": "*_cyto.tif", "Stage": "features", "Description": "Mask file pattern for cytoplasm"},
-        # Output
-        {"Parameter": "feat_out_csv_name", "Value": "features.csv", "Stage": "features", "Description": "Output CSV filename"},
-        # CellProfiler Measurements
-        {"Parameter": "cp_enable_intensity", "Value": "False", "Stage": "features", "Description": "CP: Intensity measurements"},
-        {"Parameter": "cp_enable_sizeshape", "Value": "False", "Stage": "features", "Description": "CP: Size & shape measurements"},
-        {"Parameter": "cp_enable_texture", "Value": "False", "Stage": "features", "Description": "CP: Texture (Haralick) measurements"},
-        {"Parameter": "cp_enable_granularity", "Value": "False", "Stage": "features", "Description": "CP: Granularity measurements"},
-        {"Parameter": "cp_enable_radial_distribution", "Value": "False", "Stage": "features", "Description": "CP: Radial distribution"},
-        {"Parameter": "cp_enable_radial_zernikes", "Value": "False", "Stage": "features", "Description": "CP: Radial Zernike moments"},
-        {"Parameter": "cp_enable_zernike", "Value": "False", "Stage": "features", "Description": "CP: Zernike shape features"},
-        {"Parameter": "cp_enable_ferret", "Value": "False", "Stage": "features", "Description": "CP: Feret diameter"},
-        {"Parameter": "cp_enable_pearson", "Value": "False", "Stage": "features", "Description": "CP: Pearson correlation"},
-        {"Parameter": "cp_enable_manders", "Value": "False", "Stage": "features", "Description": "CP: Manders coefficients"},
-        {"Parameter": "cp_enable_costes", "Value": "False", "Stage": "features", "Description": "CP: Costes correlation"},
-        {"Parameter": "cp_enable_rwc", "Value": "False", "Stage": "features", "Description": "CP: Rank weighted colocalization"},
-        {"Parameter": "cp_enable_overlap", "Value": "False", "Stage": "features", "Description": "CP: Object overlap"},
-        {"Parameter": "cp_enable_neighbors", "Value": "False", "Stage": "features", "Description": "CP: Object neighbors"},
-        {"Parameter": "cp_use_gpu", "Value": "True", "Stage": "features", "Description": "CP: Use GPU acceleration for cp_measure (requires CuPy)"},
-
         # ==================== 6. PIPELINE STAGES ====================
         # NOTE: Features runs BEFORE Track to enable classification-assisted tracking
         {"Parameter": "pipeline_run_preprocess", "Value": "True", "Stage": "pipeline", "Description": "Run preprocessing chain (Black Ref → Attenuation → Denoise)"},
         {"Parameter": "pipeline_run_segment", "Value": "True", "Stage": "pipeline", "Description": "Run segmentation"},
         {"Parameter": "pipeline_run_features", "Value": "True", "Stage": "pipeline", "Description": "Run feature extraction (before tracking)"},
-        {"Parameter": "pipeline_run_track", "Value": "True", "Stage": "pipeline", "Description": "Run tracking (after features)"},
-        {"Parameter": "pipeline_run_classify", "Value": "False", "Stage": "pipeline", "Description": "Run classification (apply trained model to all cells)"},
+        {"Parameter": "pipeline_run_classify", "Value": "False", "Stage": "pipeline", "Description": "Run classification (apply trained model to all cells, before tracking)"},
+        {"Parameter": "pipeline_run_track", "Value": "True", "Stage": "pipeline", "Description": "Run tracking (after classification, can use phenotype predictions)"},
         {"Parameter": "pipeline_run_postprocess", "Value": "False", "Stage": "pipeline", "Description": "Run postprocessing (OME-Zarr conversion)"},
         {"Parameter": "pipeline_postprocess_convert", "Value": "True", "Stage": "pipeline", "Description": "Postprocess: Convert to OME-Zarr"},
         {"Parameter": "pipeline_postprocess_network_copy", "Value": "False", "Stage": "pipeline", "Description": "Postprocess: Copy to network"},
@@ -2706,8 +2708,11 @@ def run_pipeline_headless(
     pp_manifest = get_param(params, "pipeline_postprocess_manifest", False)
 
     # Build stages list
-    # NOTE: Features comes BEFORE Track to enable classification-assisted tracking
-    # This allows phenotype classification (e.g., mitotic cells) to inform tracking decisions
+    # Pipeline order: Preprocess → Segment → Features → Classify → Track → Postprocess
+    # This order enables classification-assisted tracking:
+    # - Features are extracted from segmentation masks (before tracking)
+    # - Classification predicts phenotypes (e.g., mitotic cells) from features
+    # - Tracking can use classification output to handle cell divisions and phenotype changes
     stages_to_run = []
     if run_preprocess:
         stages_to_run.append("preprocess")
@@ -2715,10 +2720,10 @@ def run_pipeline_headless(
         stages_to_run.append("segment")
     if run_features:
         stages_to_run.append("features")
-    if run_track:
-        stages_to_run.append("track")
     if run_classify:
         stages_to_run.append("classify")
+    if run_track:
+        stages_to_run.append("track")
     if run_postprocess:
         stages_to_run.append("postprocess")
     if run_visualize:
@@ -2912,44 +2917,8 @@ def run_pipeline_headless(
             if progress_callback:
                 progress_callback(current_stage, total_stages, "Feature extraction complete")
 
-        # Stage 4: Track (AFTER Features to use classification for tracking decisions)
-        if "track" in stages_to_run:
-            if output_callback:
-                output_callback(f"Stage {current_stage + 1}/{total_stages}: Tracking...")
-            if progress_callback:
-                progress_callback(current_stage, total_stages, "Tracking")
-
-            if input_mode == "CSV File of Paths":
-                from bfs2.tracking.batch_tracking import track_batch_from_csv
-
-                def track_progress_callback(current, total, filename):
-                    if progress_callback:
-                        progress_callback(current_stage, total_stages, f"Tracking {current}/{total}: {Path(filename).name}")
-
-                track_input_source = params.get("track_input_source", "segment")
-                track_output_name = f"{track_input_source}_tracked"
-
-                batch_logger = track_batch_from_csv(
-                    dataset_paths=dataset_paths,
-                    output_base_dir=project_root / track_output_name,
-                    params=params,
-                    track_function=run_tracking,
-                    max_workers=int(params.get("track_max_workers", 1)),
-                    progress_callback=track_progress_callback,
-                    output_callback=output_callback,
-                )
-                track_output = str(project_root / track_output_name)
-            else:
-                # Single path mode
-                if not seg_output:
-                    seg_output = str(project_root / "SEG")
-                track_output = run_tracking(seg_output, project_root, params)
-
-            current_stage += 1
-            if progress_callback:
-                progress_callback(current_stage, total_stages, "Tracking complete")
-
-        # Stage 5: Classification (apply trained classifier to all cells)
+        # Stage 4: Classification (BEFORE Track to enable classification-assisted tracking)
+        # Phenotype predictions (e.g., mitotic cells) can inform tracking decisions
         if "classify" in stages_to_run:
             if output_callback:
                 output_callback(f"Stage {current_stage + 1}/{total_stages}: Classification...")
@@ -3028,6 +2997,43 @@ def run_pipeline_headless(
             current_stage += 1
             if progress_callback:
                 progress_callback(current_stage, total_stages, "Classification complete")
+
+        # Stage 5: Track (AFTER Classification - can use phenotype predictions for tracking decisions)
+        if "track" in stages_to_run:
+            if output_callback:
+                output_callback(f"Stage {current_stage + 1}/{total_stages}: Tracking...")
+            if progress_callback:
+                progress_callback(current_stage, total_stages, "Tracking")
+
+            if input_mode == "CSV File of Paths":
+                from bfs2.tracking.batch_tracking import track_batch_from_csv
+
+                def track_progress_callback(current, total, filename):
+                    if progress_callback:
+                        progress_callback(current_stage, total_stages, f"Tracking {current}/{total}: {Path(filename).name}")
+
+                track_input_source = params.get("track_input_source", "segment")
+                track_output_name = f"{track_input_source}_tracked"
+
+                batch_logger = track_batch_from_csv(
+                    dataset_paths=dataset_paths,
+                    output_base_dir=project_root / track_output_name,
+                    params=params,
+                    track_function=run_tracking,
+                    max_workers=int(params.get("track_max_workers", 1)),
+                    progress_callback=track_progress_callback,
+                    output_callback=output_callback,
+                )
+                track_output = str(project_root / track_output_name)
+            else:
+                # Single path mode
+                if not seg_output:
+                    seg_output = str(project_root / "SEG")
+                track_output = run_tracking(seg_output, project_root, params)
+
+            current_stage += 1
+            if progress_callback:
+                progress_callback(current_stage, total_stages, "Tracking complete")
 
         # Stage 6: Postprocess (OME-Zarr conversion, network copy, manifest)
         if "postprocess" in stages_to_run:
@@ -3521,7 +3527,7 @@ def run_tracking(seg_dir: str, out_root: Path, params: dict[str, str]) -> str:
         'global_window': int(get_param(params, 'track_global_window', 0)),
         'max_jump_factor': float(get_param(params, 'track_max_jump_factor', 1.9)),
         'max_z_step': float(get_param(params, 'track_max_z_step', 10.0)) if get_param(params, 'track_max_z_step', '') else None,
-        'z_scale': float(get_param(params, 'track_z_scale', 3.125)),
+        'z_scale': float(get_param(params, 'anisotropy_ratio', None) or 1.0),
         'dist_weight_in_cost': float(get_param(params, 'track_dist_weight', 0.5)),
         'min_overlap_fraction': float(get_param(params, 'track_min_overlap', 0.2)),
 
@@ -4136,7 +4142,9 @@ def run_features(raw: str, track_dir: str, out_root: Path, params: dict[str, str
 
             # Get mask patterns for base compartments
             mask_pattern_nuclei = str(get_param(params, "feat_mask_pattern_nuclei", "*_tracked.tif"))
+            mask_pattern_nuclei_seg = str(get_param(params, "feat_mask_pattern_nuclei_seg", "*_cp_masks.tif"))
             mask_pattern_cyto = str(get_param(params, "feat_mask_pattern_cyto", "*_cyto.tif"))
+            mask_pattern_cyto_seg = str(get_param(params, "feat_mask_pattern_cyto_seg", "*_cyto.tif"))
 
             # Process each compartment
             for comp_idx, compartment in enumerate(compartments):
@@ -4147,6 +4155,19 @@ def run_features(raw: str, track_dir: str, out_root: Path, params: dict[str, str
                     # Base compartment: tracked nuclei
                     mask_pattern = mask_pattern_nuclei
                     comp_track_dir = track_dir
+
+                elif compartment == "nuclei_seg":
+                    # Base compartment: segmentation masks (untracked)
+                    mask_pattern = mask_pattern_nuclei_seg
+                    # For segmentation masks, use segment output directory
+                    segment_dir = str(get_param(params, "segment_output_dir", ""))
+                    if segment_dir and Path(segment_dir).exists():
+                        comp_track_dir = segment_dir
+                        st.info(f"✓ Using segmentation masks from: {segment_dir}")
+                    else:
+                        # Fall back to track_dir if segment_dir not set
+                        comp_track_dir = track_dir
+                        st.info(f"Using masks from: {track_dir}")
 
                 elif compartment == "whole_cell":
                     # Base compartment: relabeled cell masks
@@ -4162,6 +4183,18 @@ def run_features(raw: str, track_dir: str, out_root: Path, params: dict[str, str
                         st.error("💡 Run tracking with 'Relabel Cytoplasm Masks' enabled first")
                         st.stop()
                     comp_track_dir = track_dir
+
+                elif compartment == "whole_cell_seg":
+                    # Base compartment: cell segmentation masks (untracked)
+                    mask_pattern = mask_pattern_cyto_seg
+                    # For segmentation masks, use segment output directory
+                    segment_dir = str(get_param(params, "segment_output_dir", ""))
+                    if segment_dir and Path(segment_dir).exists():
+                        comp_track_dir = segment_dir
+                        st.info(f"✓ Using cell segmentation masks from: {segment_dir}")
+                    else:
+                        comp_track_dir = track_dir
+                        st.info(f"Using masks from: {track_dir}")
 
                 elif compartment == "cytoplasm":
                     # Derived compartment: compute (cell - nuclei)
@@ -4244,8 +4277,9 @@ def run_features(raw: str, track_dir: str, out_root: Path, params: dict[str, str
                     channels_threads=int(get_param(params, "feat_channels_threads", "1")),
                     prefetch=prefetch_val if prefetch_val > 0 else None,
                     mem_budget_gb=None,
-                    voxel_xy_um=float(get_param(params, "voxel_xy_um", 0.16)),
-                    voxel_z_um=float(get_param(params, "voxel_z_um", 0.5)),
+                    # Use voxel_xy_um/voxel_z_um from processing_parameter.csv (metadata-extracted)
+                    voxel_xy_um=float(get_param(params, "voxel_xy_um", None) or 0),
+                    voxel_z_um=float(get_param(params, "voxel_z_um", None) or 0),
                     # New: scene identifier and input source for CSV output
                     scene_id=scene_id,
                     input_source=input_source_name,
@@ -4341,10 +4375,8 @@ def run_cellprofiler_measurements(
         return
 
     import glob
-    import re
-
     import logging
-    import warnings
+    import re
 
     import pandas as pd
     import tifffile
@@ -4638,7 +4670,7 @@ def run_cellprofiler_measurements(
                 if len(gpu_df_other_scenes) > 0:
                     # Ensure both dataframes have the same CP columns for proper concatenation
                     # Other scenes may already have CP data from previous iterations
-                    all_cp_cols = set(c for c in merged_df.columns if c.startswith('cp_'))
+                    all_cp_cols = {c for c in merged_df.columns if c.startswith('cp_')}
                     all_cp_cols.update(c for c in gpu_df_other_scenes.columns if c.startswith('cp_'))
 
                     # Add missing CP columns to both dataframes
@@ -4807,7 +4839,7 @@ with st.sidebar:
     st.caption(f"CSV: {params_csv_path}")
 
 # Main tabs
-tabs = st.tabs(["Load Data", "Preprocessing", "Segment", "Track", "Features", "Classification", "Postprocessing", "Visualize", "Pipeline"])
+tabs = st.tabs(["Load Data", "Preprocessing", "Segment", "Features", "Classification", "Track", "Postprocessing", "Visualize", "Pipeline"])
 
 # ==================== TAB: LOAD DATA ====================
 
@@ -6157,17 +6189,15 @@ with tabs[0]:
                         st.json(meta)
 
                         # Auto-save pixel sizes and anisotropy to CSV if available
+                        # Single source of truth: voxel_xy_um, voxel_z_um, anisotropy_ratio
                         if "voxel_size_x_um" in meta and "voxel_size_z_um" in meta:
                             pixel_updates = {
-                                "voxel_size_xy_um": str(meta["voxel_size_x_um"]),
-                                "voxel_size_z_um": str(meta["voxel_size_z_um"]),
-                                "anisotropy_ratio": str(meta["anisotropy_ratio"]),  # For Segment step
-                                "track_z_scale": str(meta["anisotropy_ratio"]),     # For Track step
-                                "voxel_xy_um": str(meta["voxel_size_x_um"]),        # For Features step
-                                "voxel_z_um": str(meta["voxel_size_z_um"]),         # For Features step
+                                "voxel_xy_um": str(meta["voxel_size_x_um"]),
+                                "voxel_z_um": str(meta["voxel_size_z_um"]),
+                                "anisotropy_ratio": str(meta["anisotropy_ratio"]),
                             }
                             params = update_params_csv(params_csv_path, pixel_updates, stage_hint="metadata")
-                            st.success(f" Auto-saved pixel sizes: XY={meta['voxel_size_x_um']:.3f}µm, Z={meta['voxel_size_z_um']:.3f}µm, Anisotropy={meta['anisotropy_ratio']:.3f} (applied to Segment, Track & Features)")
+                            st.success(f" Auto-saved pixel sizes: XY={meta['voxel_size_x_um']:.3f}µm, Z={meta['voxel_size_z_um']:.3f}µm, Anisotropy={meta['anisotropy_ratio']:.3f}")
                     else:
                         st.caption("No metadata available")
 
@@ -6660,17 +6690,15 @@ with tabs[0]:
                             st.json(meta)
 
                             # Auto-save pixel sizes and anisotropy to CSV if available
+                            # Single source of truth: voxel_xy_um, voxel_z_um, anisotropy_ratio
                             if "voxel_size_x_um" in meta and "voxel_size_z_um" in meta:
                                 pixel_updates = {
-                                    "voxel_size_xy_um": str(meta["voxel_size_x_um"]),
-                                    "voxel_size_z_um": str(meta["voxel_size_z_um"]),
-                                    "anisotropy_ratio": str(meta["anisotropy_ratio"]),  # For Segment step
-                                    "track_z_scale": str(meta["anisotropy_ratio"]),     # For Track step
-                                    "voxel_xy_um": str(meta["voxel_size_x_um"]),        # For Features step
-                                    "voxel_z_um": str(meta["voxel_size_z_um"]),         # For Features step
+                                    "voxel_xy_um": str(meta["voxel_size_x_um"]),
+                                    "voxel_z_um": str(meta["voxel_size_z_um"]),
+                                    "anisotropy_ratio": str(meta["anisotropy_ratio"]),
                                 }
                                 params = update_params_csv(params_csv_path, pixel_updates, stage_hint="metadata")
-                                st.success(f" Auto-saved pixel sizes: XY={meta['voxel_size_x_um']:.3f}µm, Z={meta['voxel_size_z_um']:.3f}µm, Anisotropy={meta['anisotropy_ratio']:.3f} (applied to Segment, Track & Features)")
+                                st.success(f" Auto-saved pixel sizes: XY={meta['voxel_size_x_um']:.3f}µm, Z={meta['voxel_size_z_um']:.3f}µm, Anisotropy={meta['anisotropy_ratio']:.3f}")
                         else:
                             st.caption("No metadata available")
                 else:
@@ -8570,12 +8598,12 @@ with tabs[2]:
 
         seg_anisotropy = st.number_input(
             "Anisotropy Ratio (Z/XY)",
-            value=float(get_param(params, "anisotropy_ratio", "3.125")),
-            min_value=0.1,
+            value=float(get_param(params, "anisotropy_ratio", None) or 0.0),
+            min_value=0.0,
             step=0.1,
             format="%.3f",
             key="seg_anisotropy",
-            help="Z/XY voxel size ratio (auto-detected from metadata, used by Cellpose for 3D segmentation)"
+            help="Z/XY voxel size ratio - auto-populated from raw file metadata in Load Data step"
         )
 
         st.markdown("---")
@@ -9319,7 +9347,7 @@ with tabs[2]:
 
 # ==================== TAB: TRACK ====================
 
-with tabs[3]:
+with tabs[5]:
     st.subheader("Track")
 
     # Debug mode toggle
@@ -9576,12 +9604,12 @@ with tabs[3]:
             )
             track_z_scale = st.number_input(
                 "Z Scale (Anisotropy)",
-                value=float(get_param(params, "track_z_scale", "1.0")),
+                value=float(get_param(params, "anisotropy_ratio", None) or 1.0),
                 min_value=0.0,
                 step=0.1,
                 format="%.2f",
                 key="track_z_scale",
-                help="Anisotropy weight for Z distance calculations"
+                help="Anisotropy ratio (Z/XY) - auto-populated from raw file metadata"
             )
         with col2:
             track_dist_weight_in_cost = st.number_input(
@@ -9717,7 +9745,7 @@ with tabs[3]:
             # Plausibility and Distance Gating
             "track_max_jump_factor": str(track_max_jump_factor),
             "track_max_z_step": track_max_z_step,
-            "track_z_scale": str(track_z_scale),
+            "anisotropy_ratio": str(track_z_scale),  # Single source of truth for anisotropy
             "track_dist_weight_in_cost": str(track_dist_weight_in_cost),
             "track_min_overlap_fraction": str(track_min_overlap_fraction),
             # Outlier Splitter
@@ -9817,7 +9845,7 @@ with tabs[3]:
                             enable_gap_closing=params.get("track_gap_closing", "True").lower() == "true",
                             max_gap_length=int(params.get("track_max_gap", 3)),
                             max_jump_factor=float(params.get("track_max_jump_factor", 1.8)),
-                            z_scale=float(params.get("track_z_scale", 1.0)),
+                            z_scale=float(params.get("anisotropy_ratio") or 1.0),
                         )
 
                     # Progress callback
@@ -9960,7 +9988,7 @@ with tabs[3]:
 
 # ==================== TAB: FEATURES ====================
 
-with tabs[4]:
+with tabs[3]:
     st.subheader("Features")
 
     # Debug mode toggle
@@ -10109,22 +10137,27 @@ with tabs[4]:
         feat_channels = ",".join(str(i) for i in feat_channels_indices) if feat_channels_indices else "0"
 
     with col2:
-        # Voxel Calibration
+        # Voxel Calibration - values extracted from raw file metadata in Load Data step
         st.markdown("**Voxel Calibration**")
+
+        # Get XY voxel size - from metadata extraction (no hardcoded defaults)
+        voxel_xy_val = get_param(params, "voxel_xy_um", None)
         voxel_xy_um = st.number_input(
             "XY Voxel Size (µm)",
-            value=float(get_param(params, "voxel_xy_um", 0.16)),
+            value=float(voxel_xy_val) if voxel_xy_val else 0.0,
             format="%.3f",
             key="voxel_xy_um",
-            help="Auto-populated from Load Data metadata"
+            help="Auto-populated from raw file metadata in Load Data step"
         )
 
+        # Get Z voxel size - from metadata extraction (no hardcoded defaults)
+        voxel_z_val = get_param(params, "voxel_z_um", None)
         voxel_z_um = st.number_input(
             "Z Voxel Size (µm)",
-            value=float(get_param(params, "voxel_z_um", 0.5)),
+            value=float(voxel_z_val) if voxel_z_val else 0.0,
             format="%.3f",
             key="voxel_z_um",
-            help="Auto-populated from Load Data metadata"
+            help="Auto-populated from raw file metadata in Load Data step"
         )
 
         st.caption(" Voxel sizes are used to calibrate gpu_volume measurements (µm³)")
@@ -10140,10 +10173,12 @@ with tabs[4]:
         current_compartments_str = str(get_param(params, "feat_compartments", "nuclei"))
         current_compartments = [c.strip() for c in current_compartments_str.split(",") if c.strip()]
 
-        # Compartment options
+        # Compartment options - support both tracked and segmentation masks
         compartment_options = {
             "nuclei": "Nuclei (tracked masks)",
+            "nuclei_seg": "Nuclei (segmentation masks)",
             "whole_cell": "Whole Cell (relabeled cell masks)",
+            "whole_cell_seg": "Whole Cell (segmentation masks)",
             "cytoplasm": "Cytoplasm (cell - nuclei, computed)"
         }
 
@@ -10166,7 +10201,7 @@ with tabs[4]:
             options=compartment_display,
             default=default_compartment_selection,
             key="feat_compartments_multiselect",
-            help="Select compartments for feature extraction. Derived compartments (ring, whole_cell) are computed from base masks."
+            help="Select compartments for feature extraction. Use 'segmentation masks' options for untracked masks from the Segment step."
         )
 
         # Convert back to keys
@@ -10179,27 +10214,34 @@ with tabs[4]:
         # Store as comma-separated string
         feat_compartments_str = ",".join(feat_compartments) if feat_compartments else "nuclei"
 
-        st.caption("💡 Derived compartments (ring, whole_cell) are computed from base masks")
+        st.caption("💡 Use 'segmentation masks' options to measure features on untracked masks")
 
     with col4:
         # Automatically set mask patterns based on compartments (no longer shown to user)
         # These use standard naming conventions
         feat_mask_pattern_nuclei = str(get_param(params, "feat_mask_pattern_nuclei", "*_tracked.tif"))
+        feat_mask_pattern_nuclei_seg = str(get_param(params, "feat_mask_pattern_nuclei_seg", "*_cp_masks.tif"))
         feat_mask_pattern_cyto = str(get_param(params, "feat_mask_pattern_cyto", "*_cyto.tif"))
+        feat_mask_pattern_cyto_seg = str(get_param(params, "feat_mask_pattern_cyto_seg", "*_cyto.tif"))
 
         st.markdown("**Selected Compartments**")
         st.caption(f"✓ {len(feat_compartments)} compartment(s) selected")
         for comp in feat_compartments:
             if comp == "nuclei":
                 st.caption("  • Nuclei → tracked masks")
+            elif comp == "nuclei_seg":
+                st.caption("  • Nuclei → segmentation masks")
             elif comp == "whole_cell":
                 st.caption("  • Whole Cell → relabeled cell masks")
+            elif comp == "whole_cell_seg":
+                st.caption("  • Whole Cell → segmentation masks")
             elif comp == "cytoplasm":
                 st.caption("  • Cytoplasm → computed (cell - nuclei)")
 
         st.caption("")
-        st.caption("ℹ️ Base mask patterns:")
+        st.caption("ℹ️ Mask patterns:")
         st.caption(f"  Nuclei tracked: `{feat_mask_pattern_nuclei}`")
+        st.caption(f"  Nuclei seg: `{feat_mask_pattern_nuclei_seg}`")
         enforcement_mode = get_param(params, "track_nuc_cell_enforcement", "shave")
         st.caption(f"  Cell relabeled: `*_cyto_tracked.tif` (enforcement: {enforcement_mode})")
         st.caption("💡 Cytoplasm is computed from base masks")
@@ -10638,7 +10680,9 @@ with tabs[4]:
             "feat_channels": feat_channels,
             "feat_compartments": feat_compartments_str,
             "feat_mask_pattern_nuclei": feat_mask_pattern_nuclei,
+            "feat_mask_pattern_nuclei_seg": feat_mask_pattern_nuclei_seg,
             "feat_mask_pattern_cyto": feat_mask_pattern_cyto,
+            "feat_mask_pattern_cyto_seg": feat_mask_pattern_cyto_seg,
             "feat_t_start": str(feat_t_start),
             "feat_t_stop": feat_t_stop_str,
             "feat_workers": str(feat_workers),
@@ -10711,7 +10755,9 @@ with tabs[4]:
         run_params['voxel_xy_um'] = str(voxel_xy_um)
         run_params['voxel_z_um'] = str(voxel_z_um)
         run_params['feat_mask_pattern_nuclei'] = feat_mask_pattern_nuclei
+        run_params['feat_mask_pattern_nuclei_seg'] = feat_mask_pattern_nuclei_seg
         run_params['feat_mask_pattern_cyto'] = feat_mask_pattern_cyto
+        run_params['feat_mask_pattern_cyto_seg'] = feat_mask_pattern_cyto_seg
         run_params['feat_t_start'] = str(feat_t_start)
         run_params['feat_t_stop'] = "auto" if feat_t_stop <= 0 else str(feat_t_stop)
         run_params['feat_workers'] = str(feat_workers)
@@ -10834,7 +10880,7 @@ with tabs[4]:
 
 # ==================== TAB: CLASSIFICATION ====================
 
-with tabs[5]:
+with tabs[4]:
     st.subheader("Classification")
     st.markdown("Train classifiers and predict cell phenotypes using extracted features.")
 
@@ -10846,11 +10892,11 @@ with tabs[5]:
             CellAnnotationManager,
             ClassifierTrainer,
             FeatureLoader,
-            ReportGenerator,
             LabelClassifier,
+            ReportGenerator,
             check_cuml_available,
-            check_sklearn_available,
             check_gpu_ridge_available,
+            check_sklearn_available,
         )
         CLASSIFICATION_AVAILABLE = True
         CUML_AVAILABLE = check_cuml_available()
@@ -10933,7 +10979,7 @@ with tabs[5]:
             """Load class names from an existing annotation JSON file."""
             try:
                 import json
-                with open(file_path, 'r') as f:
+                with open(file_path) as f:
                     data = json.load(f)
                 # Check for template in the annotation file
                 if "template" in data and "classes" in data["template"]:
@@ -11066,15 +11112,19 @@ with tabs[5]:
 
         col_ann1, col_ann2 = st.columns([2, 1])
         with col_ann1:
-            # Get available mask directories for annotation
-            available_mask_dirs_cls = []
+            # Get available mask directories for annotation using the centralized scanner
+            # This finds all segmentation and tracked directories
+            available_mask_dirs_cls = scan_segment_directories(proj_root_cls)
+
+            # Also check for TRACK directory (standard output from Track stage)
             track_path_cls = proj_root_cls / "TRACK"
             if track_path_cls.exists():
-                available_mask_dirs_cls.append(("Tracked Masks (TRACK)", "TRACK"))
-            # Find *_tracked directories
-            for d in proj_root_cls.iterdir():
-                if d.is_dir() and d.name.endswith("_tracked"):
-                    available_mask_dirs_cls.append((f"Tracked ({d.name})", d.name))
+                available_mask_dirs_cls.insert(0, ("Tracked Masks (TRACK)", "TRACK"))
+
+            # Also check for generic Masks directory
+            masks_path_cls = proj_root_cls / "Masks"
+            if masks_path_cls.exists():
+                available_mask_dirs_cls.append(("Masks", "Masks"))
 
             if available_mask_dirs_cls:
                 mask_options_cls = dict(available_mask_dirs_cls)
@@ -11082,11 +11132,11 @@ with tabs[5]:
                     "Mask Source for Annotation",
                     options=list(mask_options_cls.keys()),
                     key="cls_annotation_mask_source",
-                    help="Select tracked mask directory for cell annotation"
+                    help="Select mask directory for cell annotation. Tracked masks have object continuity; segmentation masks are per-timepoint."
                 )
             else:
                 selected_mask_cls = None
-                st.warning("No tracked mask directories found. Run tracking first.")
+                st.warning("No mask directories found. Run segmentation or tracking first.")
 
         with col_ann2:
             annotations_save_name = st.text_input(
@@ -11187,8 +11237,8 @@ with tabs[5]:
                             if params_csv_cls.exists():
                                 try:
                                     params_cls = load_params_csv(params_csv_cls)
-                                    voxel_z = get_param(params_cls, "voxel_size_z_um", 0.50)
-                                    voxel_xy = get_param(params_cls, "voxel_size_xy_um", 0.16)
+                                    voxel_z = get_param(params_cls, "voxel_z_um", None) or 0.50
+                                    voxel_xy = get_param(params_cls, "voxel_xy_um", None) or 0.16
                                     print(f"[DEBUG BFS.py] Read voxel size from CSV: Z={voxel_z}, XY={voxel_xy}")
                                 except Exception as e:
                                     print(f"[WARN BFS.py] Could not read voxel size from CSV: {e}")
@@ -11215,7 +11265,7 @@ with tabs[5]:
                                 print(f"[DEBUG BFS.py] NOT adding predictions file (path={predictions_file_path}, exists={predictions_file_path.exists() if predictions_file_path else 'N/A'})")
 
                             # Debug: print command
-                            print(f"[DEBUG BFS.py] Launching annotator with command:")
+                            print("[DEBUG BFS.py] Launching annotator with command:")
                             print(f"  {' '.join(cmd)}")
                             print(f"  cwd: {proj_root_cls}")
 
@@ -11349,19 +11399,21 @@ with tabs[5]:
         if st.button("💾 Save Classification Settings", key="cls_save_settings", help="Save current classification settings to processing_parameters.csv"):
             cls_settings = {
                 "cls_model_type": model_type if model_type else "random_forest",
-                "cls_cv_folds": str(cv_folds) if 'cv_folds' in dir() else "5",
-                "cls_normalize": normalize_method if 'normalize_method' in dir() else "standard",
-                "cls_template_type": template_selection if 'template_selection' in dir() else "Mitotic Stages (Default)",
+                "cls_cv_folds": str(cv_folds) if 'cv_folds' in locals() else "5",
+                "cls_normalize": normalize_method if 'normalize_method' in locals() else "standard",
+                "cls_template_type": locals().get('template_selection', "Mitotic Stages (Default)"),
                 "cls_custom_classes": ",".join(class_names) if class_names else "",
-                "cls_min_confidence": str(min_confidence) if 'min_confidence' in dir() else "0.5",
-                "cls_generate_report": str(generate_report) if 'generate_report' in dir() else "True",
+                "cls_min_confidence": str(locals().get('min_confidence', 0.5)),
+                "cls_generate_report": str(locals().get('generate_report', True)),
             }
             # Add model path if a model is selected
-            if 'model_path_pred' in dir() and model_path_pred is not None:
-                cls_settings["cls_model_path"] = str(model_path_pred.name)
+            model_path_pred_val = locals().get('model_path_pred')
+            if model_path_pred_val is not None:
+                cls_settings["cls_model_path"] = str(model_path_pred_val.name)
             # Add annotations path if set
-            if 'annotations_path' in dir() and annotations_path is not None:
-                cls_settings["cls_annotations_file"] = str(annotations_path.name)
+            annotations_path_val = locals().get('annotations_path')
+            if annotations_path_val is not None:
+                cls_settings["cls_annotations_file"] = str(annotations_path_val.name)
             update_params_in_csv(params_csv_path, cls_settings)
             st.success("Classification settings saved to processing_parameters.csv")
 
@@ -11465,8 +11517,14 @@ with tabs[5]:
                                     y_pred = gpu_classifier.predict(X)
 
                                     # Calculate metrics manually
-                                    from sklearn.metrics import accuracy_score, balanced_accuracy_score, precision_score, recall_score, f1_score, confusion_matrix
                                     import numpy as np
+                                    from sklearn.metrics import (
+                                        accuracy_score,
+                                        balanced_accuracy_score,
+                                        f1_score,
+                                        precision_score,
+                                        recall_score,
+                                    )
                                     accuracy = accuracy_score(y, y_pred)
                                     balanced_acc = balanced_accuracy_score(y, y_pred)
                                     # Get unique labels to ensure class names match metrics arrays
@@ -11842,8 +11900,11 @@ with tabs[6]:
         n_workers = int(get_param(params, "pp_workers", 8))
         n_threads = int(get_param(params, "pp_threads", 8))
         zarr_format_choice = "v2 (napari compatible)"
-        voxel_xy = float(get_param(params, "voxel_xy_um", 0.16))
-        voxel_z = float(get_param(params, "voxel_z_um", 0.5))
+        # Use voxel_xy_um/voxel_z_um from metadata extraction (no hardcoded defaults)
+        voxel_xy_val = get_param(params, "voxel_xy_um", None)
+        voxel_z_val = get_param(params, "voxel_z_um", None)
+        voxel_xy = float(voxel_xy_val) if voxel_xy_val else None
+        voxel_z = float(voxel_z_val) if voxel_z_val else None
         channel_pattern = get_param(params, "pp_channel_pattern", r"_C(\d+)_")
         time_pattern = get_param(params, "pp_time_pattern", r"_T(\d+)")
         overwrite_zarr = False
@@ -11901,19 +11962,23 @@ with tabs[6]:
                                                  index=0, key="pp_zarr_format",
                                                  help="v2 uses .zattrs files (napari-ome-zarr compatible). v3 uses zarr.json files (newer spec, limited tool support).")
 
-            # Voxel size parameters - read from processing_parameters.csv (set in Load Data)
-            st.markdown("**Voxel Size (microns)** — *from Load Data metadata*")
+            # Voxel size parameters - from raw file metadata extraction (no hardcoded defaults)
+            st.markdown("**Voxel Size (microns)** — *from raw file metadata*")
             vox_col1, vox_col2 = st.columns(2)
             with vox_col1:
+                # Use voxel_xy_um from metadata extraction (no hardcoded defaults)
+                pp_voxel_xy_val = get_param(params, "voxel_xy_um", None)
                 voxel_xy = st.number_input("XY Voxel Size (µm)",
-                                          value=float(get_param(params, "voxel_xy_um", 0.16)),
-                                          min_value=0.01, max_value=10.0, step=0.01, key="pp_voxel_xy",
-                                          help="Auto-populated from Load Data metadata. Edit if needed.")
+                                          value=float(pp_voxel_xy_val) if pp_voxel_xy_val else 0.0,
+                                          min_value=0.0, max_value=10.0, step=0.01, key="pp_voxel_xy",
+                                          help="Auto-populated from raw file metadata in Load Data step")
             with vox_col2:
+                # Use voxel_z_um from metadata extraction (no hardcoded defaults)
+                pp_voxel_z_val = get_param(params, "voxel_z_um", None)
                 voxel_z = st.number_input("Z Voxel Size (µm)",
-                                         value=float(get_param(params, "voxel_z_um", 0.5)),
-                                         min_value=0.01, max_value=50.0, step=0.1, key="pp_voxel_z",
-                                         help="Auto-populated from Load Data metadata. Edit if needed.")
+                                         value=float(pp_voxel_z_val) if pp_voxel_z_val else 0.0,
+                                         min_value=0.0, max_value=50.0, step=0.1, key="pp_voxel_z",
+                                         help="Auto-populated from raw file metadata in Load Data step")
 
             # Advanced options
             with st.expander("Advanced Options"):
@@ -12629,22 +12694,24 @@ with tabs[8]:
         )
 
     with col2:
-        # Features runs BEFORE Track to enable classification-assisted tracking
+        # Pipeline order: Features → Classify → Track
+        # Classification runs before tracking to enable classification-assisted tracking
         run_features = st.checkbox(
             "Features",
             value=get_param(params, "pipeline_run_features", True),
             key="pipeline_features"
         )
-        run_track = st.checkbox(
-            "Track",
-            value=get_param(params, "pipeline_run_track", True),
-            key="pipeline_track"
-        )
         run_classify = st.checkbox(
             "Classify",
             value=get_param(params, "pipeline_run_classify", False),
             key="pipeline_classify",
-            help="Apply trained classifier to all cells (requires trained model)"
+            help="Apply trained classifier to all cells (requires trained model). Runs before Track."
+        )
+        run_track = st.checkbox(
+            "Track",
+            value=get_param(params, "pipeline_run_track", True),
+            key="pipeline_track",
+            help="Track objects across timepoints. Can use classification output."
         )
 
     with col3:

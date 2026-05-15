@@ -212,7 +212,11 @@ For more information, visit: https://github.com/your-repo/bfs2
     try:
         dataset_paths = pd.read_csv(paths_csv)
         total_files = len(dataset_paths)
-        selected_files = len(dataset_paths[dataset_paths['selected']])
+        # Handle both boolean and string representations of 'selected'
+        selected_mask = dataset_paths['selected'].apply(
+            lambda x: x is True or (isinstance(x, str) and x.lower() in ('true', '1', 'yes'))
+        )
+        selected_files = len(dataset_paths[selected_mask])
         logger.info(f"✓ Loaded {total_files} files ({selected_files} selected)")
     except Exception as e:
         logger.error(f"Failed to load dataset paths: {e}")
