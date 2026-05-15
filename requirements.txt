@@ -1,0 +1,42 @@
+# BFS2 Core Requirements (CPU-only)
+# For GPU support, see requirements-gpu.txt
+# For development dependencies, see requirements-dev.txt
+
+# Core scientific computing
+numpy>=1.24.0,<2.0.0
+pandas>=2.0.0,<3.0.0
+scipy>=1.10.0,<2.0.0
+scikit-image>=0.20.0,<0.25.0
+
+# Image I/O
+bioio>=3.0.0,<4.0.0
+bioio-nd2>=1.0.0,<2.0.0
+bioio-czi>=1.0.0,<2.0.0
+bioio-ome-tiff>=1.0.0,<2.0.0
+tifffile>=2023.0.0
+
+# Segmentation (Cellpose 4 only in main environment)
+# Note: Cellpose 3 is used separately in bfs2-cp3 environment for denoising
+cellpose>=4.0.7,<5.0.0
+
+# Visualization
+napari>=0.4.18,<0.5.0
+magicgui>=0.7.0,<0.9.0
+dask>=2023.0.0
+plotly>=5.0.0,<6.0.0
+
+# GUI
+streamlit>=1.28.0,<2.0.0
+
+# Tracking
+ortools>=9.0.0,<10.0.0
+
+# Utilities
+tqdm>=4.65.0,<5.0.0
+psutil>=5.9.0,<6.0.0
+fire>=0.5.0,<1.0.0
+pyyaml>=6.0.0,<7.0.0
+
+# Note: PyTorch is installed via conda in environment files
+# Development dependencies are in requirements-dev.txt
+# GPU dependencies are in requirements-gpu.txt

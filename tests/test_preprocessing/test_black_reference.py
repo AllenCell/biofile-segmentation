@@ -1,0 +1,713 @@
+"""Tests for bfs2/preprocessing/black_reference.py module.
+
+Tests the black reference subtraction functionality including:
+- Channel metadata reading from various formats
+- BR file auto-detection
+- Median Z-projection
+- Black reference subtraction
+- Batch processing
+"""
+
+import pytest
+import numpy as np
+from pathlib import Path
+from unittest.mock import Mock, patch, MagicMock
+import pandas as pd
+import tifffile
+
+
+@pytest.mark.unit
+def test_read_channel_from_metadata_tif(temp_output_dir):
+    """Test reading channel from TIFF metadata."""
+    from bfs2.preprocessing.black_reference import read_channel_from_metadata
+
+    # Create a simple TIFF file
+    test_file = temp_output_dir / "test.tif"
+    test_data = np.random.randint(0, 1000, (10, 100, 100), dtype=np.uint16)
+    tifffile.imwrite(str(test_file), test_data)
+
+    # Should default to C0 for TIF without metadata
+    result = read_channel_from_metadata(test_file)
+    assert result == "C0"
+
+
+@pytest.mark.unit
+def test_read_channel_from_metadata_filename_fallback(temp_output_dir):
+    """Test channel extraction from filename when metadata unavailable."""
+    from bfs2.preprocessing.black_reference import read_channel_from_metadata
+
+    # Create file with channel in filename
+    test_file = temp_output_dir / "test_C1_BR.tif"
+    test_data = np.random.randint(0, 1000, (10, 100, 100), dtype=np.uint16)
+    tifffile.imwrite(str(test_file), test_data)
+
+    result = read_channel_from_metadata(test_file)
+    # Should extract C1 from filename
+    assert "C" in result
+
+
+@pytest.mark.unit
+def test_read_channel_from_metadata_unsupported_format(temp_output_dir):
+    """Test reading channel from unsupported format."""
+    from bfs2.preprocessing.black_reference import read_channel_from_metadata
+
+    # Create a file with unsupported extension
+    test_file = temp_output_dir / "test.xyz"
+    test_file.touch()
+
+    with pytest.raises(ValueError, match="Unsupported file format"):
+        read_channel_from_metadata(test_file)
+
+
+@pytest.mark.unit
+def test_find_black_reference_files_not_found(temp_output_dir):
+    """Test BR file detection when no files found."""
+    from bfs2.preprocessing.black_reference import find_black_reference_files
+
+    # Empty directory - should raise FileNotFoundError
+    with pytest.raises(FileNotFoundError, match="No black reference files found"):
+        find_black_reference_files(temp_output_dir, pattern="*_BR*")
+
+
+@pytest.mark.unit
+def test_find_black_reference_files_success(temp_output_dir):
+    """Test successful BR file detection."""
+    from bfs2.preprocessing.black_reference import find_black_reference_files
+
+    # Create mock BR files
+    br_c0 = temp_output_dir / "test_C0_BR.tif"
+    br_c1 = temp_output_dir / "test_C1_BR.tif"
+
+    # Create simple TIFF files
+    test_data = np.random.randint(0, 1000, (5, 50, 50), dtype=np.uint16)
+    tifffile.imwrite(str(br_c0), test_data)
+    tifffile.imwrite(str(br_c1), test_data)
+
+    # Should find both files
+    result = find_black_reference_files(temp_output_dir, pattern="*_BR*")
+
+    assert isinstance(result, dict)
+    assert len(result) > 0
+    # Check that channels were detected
+    assert any("C" in key for key in result.keys())
+
+
+@pytest.mark.unit
+def test_find_black_reference_files_duplicate_channel(temp_output_dir):
+    """Test BR detection with duplicate channels (should warn but not fail)."""
+    from bfs2.preprocessing.black_reference import find_black_reference_files
+
+    # Create two files with same channel
+    br1 = temp_output_dir / "test1_C0_BR.tif"
+    br2 = temp_output_dir / "test2_C0_BR.tif"
+
+    test_data = np.random.randint(0, 1000, (5, 50, 50), dtype=np.uint16)
+    tifffile.imwrite(str(br1), test_data)
+    tifffile.imwrite(str(br2), test_data)
+
+    # Should find files but may warn about duplicates
+    result = find_black_reference_files(temp_output_dir, pattern="*_BR*")
+    assert "C0" in result
+
+
+@pytest.mark.unit
+def test_median_project_stack_tiff_3d(temp_output_dir):
+    """Test median projection of 3D TIFF stack."""
+    from bfs2.preprocessing.black_reference import median_project_stack
+
+    # Create 3D TIFF (Z, Y, X)
+    z, y, x = 10, 100, 100
+    stack_data = np.random.randint(100, 1000, (z, y, x), dtype=np.uint16)
+    test_file = temp_output_dir / "stack_3d.tif"
+    tifffile.imwrite(str(test_file), stack_data)
+
+    # Median project
+    result = median_project_stack(test_file, scene_index=0)
+
+    assert result.shape == (y, x), "Should return 2D projection"
+    assert result.dtype == stack_data.dtype, "Should preserve dtype"
+
+    # Verify median is correct
+    expected_median = np.median(stack_data, axis=0).astype(np.uint16)
+    np.testing.assert_array_equal(result, expected_median)
+
+
+@pytest.mark.unit
+def test_median_project_stack_tiff_2d(temp_output_dir):
+    """Test median projection of 2D TIFF (already 2D)."""
+    from bfs2.preprocessing.black_reference import median_project_stack
+
+    # Create 2D TIFF (Y, X)
+    y, x = 100, 100
+    image_data = np.random.randint(100, 1000, (y, x), dtype=np.uint16)
+    test_file = temp_output_dir / "image_2d.tif"
+    tifffile.imwrite(str(test_file), image_data)
+
+    # Should return as-is (no projection needed)
+    result = median_project_stack(test_file, scene_index=0)
+
+    assert result.shape == (y, x)
+    np.testing.assert_array_equal(result, image_data)
+
+
+@pytest.mark.unit
+def test_median_project_stack_tiff_4d(temp_output_dir):
+    """Test median projection of 4D TIFF (T, Z, Y, X)."""
+    from bfs2.preprocessing.black_reference import median_project_stack
+
+    # Create 4D TIFF (T, Z, Y, X)
+    t, z, y, x = 2, 5, 100, 100
+    stack_data = np.random.randint(100, 1000, (t, z, y, x), dtype=np.uint16)
+    test_file = temp_output_dir / "stack_4d.tif"
+    tifffile.imwrite(str(test_file), stack_data)
+
+    # Should take first T and median over Z
+    result = median_project_stack(test_file, scene_index=0)
+
+    assert result.shape == (y, x)
+    assert result.dtype == stack_data.dtype
+
+
+@pytest.mark.unit
+def test_median_project_stack_invalid_file(temp_output_dir):
+    """Test median projection with invalid file."""
+    from bfs2.preprocessing.black_reference import median_project_stack
+
+    nonexistent = temp_output_dir / "nonexistent.tif"
+
+    with pytest.raises(ValueError, match="Failed to median-project"):
+        median_project_stack(nonexistent, scene_index=0)
+
+
+@pytest.mark.unit
+def test_subtract_black_reference_basic():
+    """Test basic black reference subtraction."""
+    from bfs2.preprocessing.black_reference import subtract_black_reference
+
+    # Create raw stack (Z, Y, X)
+    z, y, x = 10, 100, 100
+    raw_stack = np.full((z, y, x), 1000, dtype=np.uint16)
+
+    # Create BR image (Y, X) with constant offset
+    br_image = np.full((y, x), 100, dtype=np.uint16)
+
+    # Subtract
+    result = subtract_black_reference(raw_stack, br_image)
+
+    # Result should be raw - br = 1000 - 100 = 900
+    assert result.shape == raw_stack.shape
+    assert result.dtype == raw_stack.dtype
+    assert np.all(result == 900)
+
+
+@pytest.mark.unit
+def test_subtract_black_reference_clipping():
+    """Test BR subtraction with underflow clipping."""
+    from bfs2.preprocessing.black_reference import subtract_black_reference
+
+    # Create raw stack with low values
+    raw_stack = np.full((10, 100, 100), 50, dtype=np.uint16)
+
+    # Create BR with higher values (would cause underflow)
+    br_image = np.full((100, 100), 100, dtype=np.uint16)
+
+    # Subtract
+    result = subtract_black_reference(raw_stack, br_image)
+
+    # Should clip to 0 (no negative values)
+    assert np.all(result >= 0)
+    assert np.all(result == 0), "Should clip underflow to 0"
+
+
+@pytest.mark.unit
+def test_subtract_black_reference_dtype_preservation():
+    """Test that BR subtraction preserves dtype."""
+    from bfs2.preprocessing.black_reference import subtract_black_reference
+
+    # Test with uint8
+    raw_uint8 = np.full((5, 50, 50), 200, dtype=np.uint8)
+    br_uint8 = np.full((50, 50), 50, dtype=np.uint8)
+    result_uint8 = subtract_black_reference(raw_uint8, br_uint8)
+    assert result_uint8.dtype == np.uint8
+
+    # Test with uint16
+    raw_uint16 = np.full((5, 50, 50), 1000, dtype=np.uint16)
+    br_uint16 = np.full((50, 50), 100, dtype=np.uint16)
+    result_uint16 = subtract_black_reference(raw_uint16, br_uint16)
+    assert result_uint16.dtype == np.uint16
+
+
+@pytest.mark.unit
+def test_subtract_black_reference_gradient():
+    """Test BR subtraction with gradient pattern."""
+    from bfs2.preprocessing.black_reference import subtract_black_reference
+
+    # Create raw stack with known pattern
+    z, y, x = 5, 100, 100
+    raw_stack = np.ones((z, y, x), dtype=np.uint16) * 1000
+
+    # Create BR with gradient
+    br_image = np.linspace(0, 200, y * x).reshape(y, x).astype(np.uint16)
+
+    # Subtract
+    result = subtract_black_reference(raw_stack, br_image)
+
+    # Each slice should have the gradient subtracted
+    for i in range(z):
+        expected_slice = 1000 - br_image
+        np.testing.assert_array_equal(result[i], expected_slice)
+
+
+@pytest.mark.unit
+def test_process_single_file_success(temp_output_dir):
+    """Test processing single file with BR subtraction."""
+    from bfs2.preprocessing.black_reference import process_single_file
+
+    # Create raw file
+    raw_file = temp_output_dir / "input" / "test_C0_T0001.tif"
+    raw_file.parent.mkdir(parents=True, exist_ok=True)
+    raw_stack = np.full((10, 100, 100), 1000, dtype=np.uint16)
+    tifffile.imwrite(str(raw_file), raw_stack)
+
+    # Create output directory
+    output_dir = temp_output_dir / "output"
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    # Create BR channel map
+    br_image = np.full((100, 100), 100, dtype=np.uint16)
+    br_channel_map = {"C0": br_image}
+
+    # Process
+    status, message = process_single_file(
+        raw_file=raw_file,
+        output_dir=output_dir,
+        br_channel_map=br_channel_map,
+        overwrite=True
+    )
+
+    assert status == "success"
+    assert (output_dir / "test_C0_T0001.tif").exists()
+
+    # Verify subtraction
+    result = tifffile.imread(str(output_dir / "test_C0_T0001.tif"))
+    assert np.all(result == 900)  # 1000 - 100
+
+
+@pytest.mark.unit
+def test_process_single_file_no_channel_in_filename(temp_output_dir):
+    """Test processing file without channel in filename."""
+    from bfs2.preprocessing.black_reference import process_single_file
+
+    # Create file without channel pattern
+    raw_file = temp_output_dir / "input" / "test_T0001.tif"
+    raw_file.parent.mkdir(parents=True, exist_ok=True)
+    raw_stack = np.full((10, 100, 100), 1000, dtype=np.uint16)
+    tifffile.imwrite(str(raw_file), raw_stack)
+
+    output_dir = temp_output_dir / "output"
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    br_channel_map = {"C0": np.full((100, 100), 100, dtype=np.uint16)}
+
+    # Should fail - cannot extract channel
+    status, message = process_single_file(
+        raw_file=raw_file,
+        output_dir=output_dir,
+        br_channel_map=br_channel_map
+    )
+
+    assert status == "failed"
+    assert "Cannot extract channel" in message
+
+
+@pytest.mark.unit
+def test_process_single_file_no_br_for_channel(temp_output_dir):
+    """Test processing file when BR not available for channel."""
+    from bfs2.preprocessing.black_reference import process_single_file
+
+    # Create raw file for C1
+    raw_file = temp_output_dir / "input" / "test_C1_T0001.tif"
+    raw_file.parent.mkdir(parents=True, exist_ok=True)
+    raw_stack = np.full((10, 100, 100), 1000, dtype=np.uint16)
+    tifffile.imwrite(str(raw_file), raw_stack)
+
+    output_dir = temp_output_dir / "output"
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    # Only have BR for C0, not C1
+    br_channel_map = {"C0": np.full((100, 100), 100, dtype=np.uint16)}
+
+    # Should fail - no BR for C1
+    status, message = process_single_file(
+        raw_file=raw_file,
+        output_dir=output_dir,
+        br_channel_map=br_channel_map
+    )
+
+    assert status == "failed"
+    assert "No BR image available" in message
+
+
+@pytest.mark.unit
+def test_process_single_file_skip_existing(temp_output_dir):
+    """Test skipping existing output files."""
+    from bfs2.preprocessing.black_reference import process_single_file
+
+    # Create raw file
+    raw_file = temp_output_dir / "input" / "test_C0_T0001.tif"
+    raw_file.parent.mkdir(parents=True, exist_ok=True)
+    raw_stack = np.full((10, 100, 100), 1000, dtype=np.uint16)
+    tifffile.imwrite(str(raw_file), raw_stack)
+
+    output_dir = temp_output_dir / "output"
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    # Create existing output file
+    existing_output = output_dir / "test_C0_T0001.tif"
+    tifffile.imwrite(str(existing_output), np.zeros((10, 100, 100), dtype=np.uint16))
+
+    br_channel_map = {"C0": np.full((100, 100), 100, dtype=np.uint16)}
+
+    # Process with overwrite=False
+    status, message = process_single_file(
+        raw_file=raw_file,
+        output_dir=output_dir,
+        br_channel_map=br_channel_map,
+        overwrite=False
+    )
+
+    assert status == "skipped"
+    assert "Output exists" in message
+
+
+@pytest.mark.unit
+def test_process_single_file_2d_input(temp_output_dir):
+    """Test processing 2D input (should expand to 3D)."""
+    from bfs2.preprocessing.black_reference import process_single_file
+
+    # Create 2D raw file
+    raw_file = temp_output_dir / "input" / "test_C0_T0001.tif"
+    raw_file.parent.mkdir(parents=True, exist_ok=True)
+    raw_image = np.full((100, 100), 1000, dtype=np.uint16)
+    tifffile.imwrite(str(raw_file), raw_image)
+
+    output_dir = temp_output_dir / "output"
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    br_image = np.full((100, 100), 100, dtype=np.uint16)
+    br_channel_map = {"C0": br_image}
+
+    # Should handle 2D input
+    status, message = process_single_file(
+        raw_file=raw_file,
+        output_dir=output_dir,
+        br_channel_map=br_channel_map,
+        overwrite=True
+    )
+
+    assert status == "success"
+
+
+@pytest.mark.unit
+def test_run_black_reference_subtraction_auto_detect(temp_output_dir):
+    """Test full BR subtraction workflow with auto-detection."""
+    from bfs2.preprocessing.black_reference import run_black_reference_subtraction
+
+    # Create input directory structure
+    input_dir = temp_output_dir / "input"
+    input_dir.mkdir(parents=True, exist_ok=True)
+
+    # Create BR file
+    br_file = input_dir / "test_C0_BR.tif"
+    br_stack = np.full((10, 100, 100), 100, dtype=np.uint16)
+    tifffile.imwrite(str(br_file), br_stack)
+
+    # Create raw files
+    for i in range(3):
+        raw_file = input_dir / f"test_C0_T{i:04d}.tif"
+        raw_stack = np.full((10, 100, 100), 1000, dtype=np.uint16)
+        tifffile.imwrite(str(raw_file), raw_stack)
+
+    # Create output directory
+    output_dir = temp_output_dir / "output"
+
+    # Run BR subtraction
+    result_path = run_black_reference_subtraction(
+        in_path=str(input_dir),
+        out_path=str(output_dir),
+        br_auto_detect=True,
+        br_pattern="*_BR*",
+        glob="*_T*.tif",
+        workers=2,
+        save_br_projections=True,
+        overwrite=True
+    )
+
+    assert Path(result_path).exists()
+    # Check output files exist
+    assert len(list(output_dir.glob("test_C0_T*.tif"))) == 3
+    # Check BR projection saved
+    assert (output_dir / "BR_projection_C0.tif").exists()
+    # Check info file saved
+    assert (output_dir / "BR_info.txt").exists()
+
+
+@pytest.mark.unit
+def test_run_black_reference_subtraction_manual_mode(temp_output_dir):
+    """Test BR subtraction with manual BR paths."""
+    from bfs2.preprocessing.black_reference import run_black_reference_subtraction
+
+    # Create input directory
+    input_dir = temp_output_dir / "input"
+    input_dir.mkdir(parents=True, exist_ok=True)
+
+    # Create BR file in separate location
+    br_dir = temp_output_dir / "br_files"
+    br_dir.mkdir(parents=True, exist_ok=True)
+    br_file = br_dir / "manual_BR_C0.tif"
+    br_stack = np.full((10, 100, 100), 100, dtype=np.uint16)
+    tifffile.imwrite(str(br_file), br_stack)
+
+    # Create raw files
+    raw_file = input_dir / "test_C0_T0001.tif"
+    raw_stack = np.full((10, 100, 100), 1000, dtype=np.uint16)
+    tifffile.imwrite(str(raw_file), raw_stack)
+
+    # Create output directory
+    output_dir = temp_output_dir / "output"
+
+    # Run with manual BR path
+    result_path = run_black_reference_subtraction(
+        in_path=str(input_dir),
+        out_path=str(output_dir),
+        br_auto_detect=False,
+        br_manual_paths={"C0": str(br_file)},
+        glob="*.tif",
+        workers=1
+    )
+
+    assert Path(result_path).exists()
+    assert (output_dir / "test_C0_T0001.tif").exists()
+
+
+@pytest.mark.unit
+def test_run_black_reference_subtraction_no_br_files(temp_output_dir):
+    """Test BR subtraction when no BR files found."""
+    from bfs2.preprocessing.black_reference import run_black_reference_subtraction
+
+    # Empty input directory (no BR files)
+    input_dir = temp_output_dir / "input"
+    input_dir.mkdir(parents=True, exist_ok=True)
+
+    output_dir = temp_output_dir / "output"
+
+    # Should raise FileNotFoundError
+    with pytest.raises(FileNotFoundError, match="No black reference files found"):
+        run_black_reference_subtraction(
+            in_path=str(input_dir),
+            out_path=str(output_dir),
+            br_auto_detect=True
+        )
+
+
+@pytest.mark.unit
+def test_run_black_reference_subtraction_no_raw_files(temp_output_dir):
+    """Test BR subtraction when no raw files to process."""
+    from bfs2.preprocessing.black_reference import run_black_reference_subtraction
+
+    input_dir = temp_output_dir / "input"
+    input_dir.mkdir(parents=True, exist_ok=True)
+
+    # Create BR file but no raw files
+    br_file = input_dir / "test_C0_BR.tif"
+    br_stack = np.full((10, 100, 100), 100, dtype=np.uint16)
+    tifffile.imwrite(str(br_file), br_stack)
+
+    output_dir = temp_output_dir / "output"
+
+    # Should raise FileNotFoundError for no raw files
+    with pytest.raises(FileNotFoundError, match="No raw files found"):
+        run_black_reference_subtraction(
+            in_path=str(input_dir),
+            out_path=str(output_dir),
+            br_auto_detect=True,
+            glob="*_T*.tif"  # Pattern that won't match BR file
+        )
+
+
+@pytest.mark.unit
+def test_run_black_reference_subtraction_manual_no_paths(temp_output_dir):
+    """Test manual mode without providing paths."""
+    from bfs2.preprocessing.black_reference import run_black_reference_subtraction
+
+    input_dir = temp_output_dir / "input"
+    input_dir.mkdir(parents=True, exist_ok=True)
+    output_dir = temp_output_dir / "output"
+
+    # Manual mode without br_manual_paths should raise ValueError
+    with pytest.raises(ValueError, match="Manual mode requires br_manual_paths"):
+        run_black_reference_subtraction(
+            in_path=str(input_dir),
+            out_path=str(output_dir),
+            br_auto_detect=False,
+            br_manual_paths=None
+        )
+
+
+@pytest.mark.unit
+def test_run_black_reference_subtraction_compression_options(temp_output_dir):
+    """Test BR subtraction with different compression options."""
+    from bfs2.preprocessing.black_reference import run_black_reference_subtraction
+
+    input_dir = temp_output_dir / "input"
+    input_dir.mkdir(parents=True, exist_ok=True)
+
+    # Create BR file
+    br_file = input_dir / "test_C0_BR.tif"
+    br_stack = np.full((10, 100, 100), 100, dtype=np.uint16)
+    tifffile.imwrite(str(br_file), br_stack)
+
+    # Create raw file
+    raw_file = input_dir / "test_C0_T0001.tif"
+    raw_stack = np.full((10, 100, 100), 1000, dtype=np.uint16)
+    tifffile.imwrite(str(raw_file), raw_stack)
+
+    output_dir = temp_output_dir / "output"
+
+    # Test with different compression
+    result_path = run_black_reference_subtraction(
+        in_path=str(input_dir),
+        out_path=str(output_dir),
+        br_auto_detect=True,
+        glob="*_T*.tif",
+        compression='lzw',  # Different compression
+        bigtiff=False
+    )
+
+    assert (output_dir / "test_C0_T0001.tif").exists()
+
+
+@pytest.mark.unit
+def test_black_ref_batch_from_csv_mock(temp_output_dir):
+    """Test batch BR subtraction from CSV with mocking."""
+    from bfs2.preprocessing.black_reference import black_ref_batch_from_csv
+
+    # Create mock CSV data
+    csv_data = pd.DataFrame({
+        'path': [str(temp_output_dir / "file1.tif"), str(temp_output_dir / "file2.tif")],
+        'valid': [True, True]
+    })
+
+    # Create fake files
+    (temp_output_dir / "file1.tif").touch()
+    (temp_output_dir / "file2.tif").touch()
+
+    params = {
+        'blackref_auto_detect': True,
+        'blackref_workers': 2,
+    }
+
+    output_base_dir = temp_output_dir / "output"
+
+    # Mock the main processing function
+    with patch('bfs2.preprocessing.black_reference.run_black_reference_subtraction') as mock_br:
+        mock_br.return_value = str(output_base_dir)
+
+        logger = black_ref_batch_from_csv(
+            dataset_paths=csv_data,
+            output_base_dir=output_base_dir,
+            params=params
+        )
+
+        # Should have processed 2 files
+        assert mock_br.call_count == 2
+
+        # Check logger summary
+        summary = logger.get_summary()
+        assert "2" in summary
+
+
+@pytest.mark.unit
+def test_black_ref_batch_error_handling(temp_output_dir):
+    """Test batch BR subtraction error handling."""
+    from bfs2.preprocessing.black_reference import black_ref_batch_from_csv
+
+    csv_data = pd.DataFrame({
+        'path': [str(temp_output_dir / "file1.tif"), str(temp_output_dir / "file2.tif")],
+        'valid': [True, True]
+    })
+
+    # Create only first file
+    (temp_output_dir / "file1.tif").touch()
+
+    params = {'blackref_auto_detect': True}
+    output_base_dir = temp_output_dir / "output"
+
+    # Mock: first succeeds, second fails
+    with patch('bfs2.preprocessing.black_reference.run_black_reference_subtraction') as mock_br:
+        mock_br.side_effect = [
+            str(output_base_dir),  # Success
+            FileNotFoundError("BR file not found")  # Failure
+        ]
+
+        logger = black_ref_batch_from_csv(
+            dataset_paths=csv_data,
+            output_base_dir=output_base_dir,
+            params=params
+        )
+
+        # Should have attempted 2 files
+        assert mock_br.call_count == 2
+
+        # Logger should have both success and failure
+        summary = logger.get_summary()
+        assert "success" in summary.lower() or "failed" in summary.lower()
+
+
+@pytest.mark.unit
+def test_process_single_file_with_compression(temp_output_dir):
+    """Test single file processing with various compression settings."""
+    from bfs2.preprocessing.black_reference import process_single_file
+
+    raw_file = temp_output_dir / "input" / "test_C0_T0001.tif"
+    raw_file.parent.mkdir(parents=True, exist_ok=True)
+    raw_stack = np.full((10, 100, 100), 1000, dtype=np.uint16)
+    tifffile.imwrite(str(raw_file), raw_stack)
+
+    output_dir = temp_output_dir / "output"
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    br_channel_map = {"C0": np.full((100, 100), 100, dtype=np.uint16)}
+
+    # Test with no compression
+    status, message = process_single_file(
+        raw_file=raw_file,
+        output_dir=output_dir,
+        br_channel_map=br_channel_map,
+        compression='none',
+        overwrite=True
+    )
+
+    assert status == "success"
+
+
+@pytest.mark.unit
+def test_subtract_black_reference_broadcast_shape():
+    """Test that BR image broadcasts correctly across Z slices."""
+    from bfs2.preprocessing.black_reference import subtract_black_reference
+
+    # Different pattern in each Z slice
+    z, y, x = 10, 50, 50
+    raw_stack = np.zeros((z, y, x), dtype=np.uint16)
+    for i in range(z):
+        raw_stack[i] = 1000 + i * 100  # Each slice has different baseline
+
+    # Constant BR
+    br_image = np.full((y, x), 200, dtype=np.uint16)
+
+    result = subtract_black_reference(raw_stack, br_image)
+
+    # Each slice should have same BR subtracted
+    for i in range(z):
+        expected = 1000 + i * 100 - 200
+        assert np.all(result[i] == expected)

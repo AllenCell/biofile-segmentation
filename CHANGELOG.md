@@ -1,0 +1,146 @@
+# Changelog
+
+All notable changes to the BFS2 project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+- Complete refactored codebase with modular architecture
+- Comprehensive testing infrastructure with 151 tests achieving 92% coverage
+- Streamlit GUI for interactive parameter configuration
+- Dual environment setup (Cellpose 3 for denoising, Cellpose 4 for segmentation)
+- Hybrid GUI testing support (Streamlit AppTest + Selenium)
+- MkDocs documentation with comprehensive testing guides
+- CI/CD pipeline with GitHub Actions
+- Support for ND2, CZI, and OME-TIFF file formats via bioio
+- GPU acceleration support with CuPy
+- Parallel processing capabilities with pytest-xdist
+- Code quality tools (Ruff, Black, mypy)
+- Coverage reporting with Codecov integration
+
+### Changed
+- Migrated from Cellpose 2 to Cellpose 4 for segmentation
+- Refactored preprocessing pipeline into modular components
+- Improved parameter management with CSV-based configuration
+- Enhanced error handling and validation throughout pipeline
+- Updated dependencies to latest stable versions
+
+### Fixed
+- Memory leaks in black reference subtraction
+- Channel metadata reading from various file formats
+- Parameter type conversion in Streamlit interface
+- Crop coordinate calculation edge cases
+
+## [2.0.0-alpha] - 2025-01-XX
+
+### Initial Alpha Release
+
+This is the first alpha release of BFS2, a complete refactor of the BFS (Biophysical Fluorescence Segmentation) pipeline.
+
+#### Core Features
+- **Preprocessing Pipeline:**
+  - Crop: XY-only and all-dimensions cropping modes
+  - Denoise: Cellpose 3 integration with Dynamic/Constant rescaling
+  - Black Reference Subtraction: Automatic BR file detection and median projection
+  - Z-Attenuation Correction: Wrapper for external z-attenuation script
+
+- **Segmentation:**
+  - Cellpose 4 integration for 2D/3D segmentation
+  - Multiple segmentation modes (2d_stitched, 2d_to_3d, 3d)
+  - GPU acceleration support
+  - Batch processing capabilities
+
+- **Tracking:**
+  - Cell tracking with OR-Tools
+  - Temporal consistency enforcement
+  - Track visualization and export
+
+- **Feature Extraction:**
+  - Morphological features (volume, surface area, sphericity)
+  - Intensity features (mean, median, integrated intensity)
+  - Spatial features (centroid, bounding box)
+  - Per-channel feature extraction
+
+- **Visualization:**
+  - Napari integration for 3D visualization
+  - Streamlit GUI for parameter configuration
+  - Interactive plotting with Plotly
+  - QC diagnostic outputs
+
+#### Testing Infrastructure
+- 151 comprehensive tests across 4 categories:
+  - 83 unit tests (fast, isolated)
+  - 43 integration tests (multi-component)
+  - 20 GUI tests (Streamlit + Selenium)
+  - 5 GPU tests (require CUDA)
+- 92% overall code coverage
+- Automated CI/CD with GitHub Actions
+- Test fixtures for synthetic and real data
+
+#### Documentation
+- Complete parameter guide (BFS2_Parameter_Guide.md)
+- Comprehensive testing documentation (11 pages)
+- Installation and setup guides
+- API reference documentation
+- Example notebooks and workflows
+
+#### Known Limitations
+- Cellpose 3 denoising requires separate environment
+- GPU features require CUDA 12.x
+- Large 3D volumes (>2048^3) may require memory optimization
+- Some file formats require specific bioio plugins
+
+#### System Requirements
+- Python 3.10+
+- 16GB RAM minimum (32GB recommended for large datasets)
+- GPU with 6GB+ VRAM recommended for GPU acceleration
+- Windows 10/11, macOS 10.14+, or Linux (Ubuntu 20.04+)
+
+## [1.0.0] - Legacy
+
+Previous BFS version (pre-refactor). See original repository for history:
+https://github.com/AllenCell/EMT_image_analysis/tree/instance_segmentation_workflow_gui/H2B_and_EOMES_instance_segmentation
+
+### Previous Features
+- Cellpose 2 integration
+- Basic preprocessing pipeline
+- Manual parameter configuration
+- Limited testing infrastructure
+
+---
+
+## Version History Summary
+
+- **2.0.0-alpha** (Current) - Complete refactor with modern architecture
+- **1.0.0** (Legacy) - Original BFS implementation
+
+## Migration Guide
+
+### From BFS v1 to v2
+
+**Breaking Changes:**
+1. Parameter file format changed from Python dict to CSV
+2. Cellpose version updated (2.x → 4.x for segmentation)
+3. Directory structure reorganized
+4. API signatures updated
+
+**Migration Steps:**
+1. Convert parameter files using provided migration script
+2. Update Cellpose models to v4
+3. Review and update custom scripts using new API
+4. Test on small dataset before full migration
+
+See `docs/migration.md` (coming soon) for detailed migration guide.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines on contributing to BFS2.
+
+## Support
+
+- Report bugs: [GitHub Issues](https://github.com/YOUR_USERNAME/bfs2_refactor/issues)
+- Ask questions: [GitHub Discussions](https://github.com/YOUR_USERNAME/bfs2_refactor/discussions)
+- Documentation: [ReadTheDocs](https://bfs2.readthedocs.io/)

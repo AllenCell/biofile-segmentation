@@ -1,0 +1,220 @@
+name: Tests
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main, develop ]
+  workflow_dispatch:  # Allow manual triggers
+
+jobs:
+  test:
+    name: Test Python ${{ matrix.python-version }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python-version: ['3.9', '3.10', '3.11']
+        exclude:
+          # Reduce CI time by testing fewer combinations
+          - os: macos-latest
+            python-version: '3.9'
+          - os: windows-latest
+            python-version: '3.9'
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Set up Python ${{ matrix.python-version }}
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ matrix.python-version }}
+        cache: 'pip'
+
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install -r requirements.txt
+        pip install -r requirements-dev.txt
+
+    - name: Install package in development mode
+      run: |
+        pip install -e .
+
+    - name: Run unit tests
+      run: |
+        pytest tests/ -m unit --cov=bfs2 --cov-report=xml --cov-report=term -v
+
+    - name: Run integration tests (Linux only)
+      if: runner.os == 'Linux'
+      run: |
+        pytest tests/ -m integration --cov=bfs2 --cov-append --cov-report=xml --cov-report=term -v
+
+    - name: Upload coverage to Codecov
+      if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.11'
+      uses: codecov/codecov-action@v4
+      with:
+        file: ./coverage.xml
+        flags: unittests
+        name: codecov-umbrella
+        fail_ci_if_error: false
+
+    - name: Archive test results
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: test-results-${{ matrix.os }}-py${{ matrix.python-version }}
+        path: |
+          coverage.xml
+          htmlcov/
+        retention-days: 7
+
+  test-gpu:
+    name: GPU Tests (if available)
+    runs-on: ubuntu-latest
+    continue-on-error: true  # Don't fail workflow if GPU tests fail
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Set up Python 3.11
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+        cache: 'pip'
+
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install -r requirements.txt
+        pip install -r requirements-dev.txt
+
+    - name: Install package
+      run: |
+        pip install -e .
+
+    - name: Check for GPU availability
+      id: check-gpu
+      run: |
+        python -c "import cupy; print('GPU available')" || echo "GPU not available"
+        echo "gpu_available=$?" >> $GITHUB_OUTPUT
+
+    - name: Run GPU tests (if GPU available)
+      if: steps.check-gpu.outputs.gpu_available == '0'
+      run: |
+        pytest tests/ -m gpu -v
+
+  lint:
+    name: Linting and Code Quality
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Set up Python 3.11
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+        cache: 'pip'
+
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install ruff mypy
+
+    - name: Run ruff linter
+      run: |
+        ruff check bfs2/ --output-format=github
+      continue-on-error: true
+
+    - name: Run type checking with mypy
+      run: |
+        mypy bfs2/ --ignore-missing-imports --no-strict-optional
+      continue-on-error: true
+
+  docs:
+    name: Documentation Build
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Set up Python 3.11
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+        cache: 'pip'
+
+    - name: Install documentation dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install -r requirements-docs.txt
+
+    - name: Build documentation
+      run: |
+        mkdocs build --strict
+
+    - name: Upload documentation artifacts
+      uses: actions/upload-artifact@v4
+      with:
+        name: documentation
+        path: site/
+        retention-days: 7
+
+  coverage-report:
+    name: Coverage Report
+    needs: test
+    runs-on: ubuntu-latest
+    if: always()
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Set up Python 3.11
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+
+    - name: Download all test artifacts
+      uses: actions/download-artifact@v4
+      with:
+        pattern: test-results-*
+        merge-multiple: true
+
+    - name: Install coverage tools
+      run: |
+        pip install coverage
+
+    - name: Generate coverage summary
+      run: |
+        coverage report --data-file=.coverage || echo "No coverage data found"
+      continue-on-error: true
+
+  status-check:
+    name: Status Check
+    needs: [test, lint, docs]
+    runs-on: ubuntu-latest
+    if: always()
+
+    steps:
+    - name: Check test status
+      run: |
+        if [ "${{ needs.test.result }}" != "success" ]; then
+          echo "Tests failed!"
+          exit 1
+        fi
+        if [ "${{ needs.lint.result }}" != "success" ]; then
+          echo "Linting failed (non-blocking)"
+        fi
+        if [ "${{ needs.docs.result }}" != "success" ]; then
+          echo "Documentation build failed"
+          exit 1
+        fi
+        echo "All required checks passed!"

@@ -1,0 +1,22 @@
+# BFS2 GPU Requirements
+# Install these in addition to requirements.txt for GPU acceleration
+# Install with: pip install -r requirements.txt -r requirements-gpu.txt
+
+# GPU array operations
+cupy-cuda12x>=12.0.0,<13.0.0
+
+# Note: PyTorch with CUDA should be installed via conda:
+#   conda install pytorch torchvision pytorch-cuda=12.1 -c pytorch -c nvidia
+# Or use environment-bfs2-gpu.yml for complete GPU setup:
+#   conda env create -f environment-bfs2-gpu.yml
+
+# GPU Requirements:
+# - NVIDIA GPU with compute capability >= 6.0 (Pascal or newer)
+# - CUDA 12.x drivers installed
+# - At least 6GB VRAM recommended
+# - For large 3D volumes, 8GB+ VRAM recommended
+
+# Performance Benefits:
+# - 5-10x faster segmentation with Cellpose
+# - GPU-accelerated array operations with CuPy
+# - Batch processing speedup

@@ -1,0 +1,78 @@
+# BFS2 Main Environment (CPU-only)
+# This is the main environment for running the BFS2 pipeline and GUI
+# Install with: conda env create -f environment-bfs2.yml
+# Activate with: conda activate bfs2
+
+name: bfs2
+channels:
+  - conda-forge
+  - pytorch
+  - defaults
+
+dependencies:
+  # Python
+  - python=3.10
+
+  # Core scientific computing
+  - numpy>=1.24.0
+  - pandas>=2.0.0
+  - scipy>=1.10.0
+  - scikit-image>=0.20.0
+
+  # PyTorch (CPU version for Cellpose 4)
+  - pytorch>=2.0.0
+  - torchvision>=0.15.0
+  - cpuonly
+
+  # Image I/O
+  - tifffile>=2023.0.0
+
+  # Visualization
+  - napari>=0.4.18
+  - pyqt>=5.15.0
+
+  # Distributed computing
+  - dask>=2023.0.0
+
+  # Utilities
+  - tqdm>=4.65.0
+  - psutil>=5.9.0
+
+  # Pip dependencies
+  - pip
+  - pip:
+      # Cellpose 4 (for segmentation)
+      - cellpose>=4.0.7
+
+      # Image I/O
+      - bioio>=3.0.0
+      - bioio-nd2>=1.0.0
+      - bioio-czi>=1.0.0
+      - bioio-ome-tiff>=1.0.0
+
+      # GUI and visualization
+      - streamlit>=1.28.0
+      - magicgui>=0.7.0
+      - plotly>=5.0.0
+
+      # Tracking
+      - ortools>=9.0.0
+
+      # Utilities
+      - fire>=0.5.0
+      - pyyaml>=6.0.0
+
+# Installation Instructions:
+# 1. Create environment: conda env create -f environment-bfs2.yml
+# 2. Activate: conda activate bfs2
+# 3. Verify: python -c "import cellpose; print(cellpose.__version__)"
+#    Expected output: 4.x.x
+
+# Usage:
+# This environment is for:
+#   - Running the Streamlit GUI: streamlit run BFS.py
+#   - Running the main pipeline: python -m bfs2.workflows.run_pipeline
+#   - Segmentation with Cellpose 4
+#   - All BFS2 operations EXCEPT Cellpose 3 denoising
+
+# For GPU acceleration, use environment-bfs2-gpu.yml instead

@@ -1,0 +1,58 @@
+# GitHub Actions workflow for automatic documentation deployment
+name: Deploy Documentation
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'docs/**'
+      - 'mkdocs.yml'
+      - '.github/workflows/docs.yml'
+  workflow_dispatch:  # Allow manual triggering
+
+permissions:
+  contents: write  # Required for gh-pages deployment
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # Full history for git info
+
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.10'
+
+      - name: Install dependencies
+        run: |
+          pip install --upgrade pip
+          pip install -r requirements-docs.txt
+
+      - name: Build documentation
+        run: |
+          mkdocs build --clean --verbose
+
+      - name: Deploy to GitHub Pages
+        run: |
+          mkdocs gh-deploy --force --clean --verbose
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build PDF (optional)
+        continue-on-error: true
+        run: |
+          python build_docs.py --pdf
+
+      - name: Upload PDF artifact
+        if: success()
+        uses: actions/upload-artifact@v3
+        with:
+          name: parameter-guide-pdf
+          path: docs/BFS2_Parameter_Guide.pdf
+          retention-days: 90

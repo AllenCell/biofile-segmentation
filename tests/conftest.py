@@ -1,0 +1,367 @@
+"""Shared pytest fixtures for BFS2 testing.
+
+This module provides reusable fixtures for generating synthetic data,
+managing temporary directories, and providing common test parameters.
+"""
+
+import pytest
+import numpy as np
+import tempfile
+from pathlib import Path
+from typing import Dict, Any, Tuple
+import tifffile
+
+
+# ============================================================================
+# Synthetic Data Fixtures
+# ============================================================================
+
+@pytest.fixture
+def synthetic_3d_volume() -> np.ndarray:
+    """Generate small synthetic 3D volume for testing.
+
+    Returns
+    -------
+    np.ndarray
+        3D array of shape (10, 100, 100), dtype uint16
+    """
+    np.random.seed(42)
+    return np.random.randint(0, 1000, (10, 100, 100), dtype=np.uint16)
+
+
+@pytest.fixture
+def synthetic_4d_volume() -> np.ndarray:
+    """Generate small synthetic 4D volume (Z, C, Y, X) for testing.
+
+    Returns
+    -------
+    np.ndarray
+        4D array of shape (10, 2, 100, 100), dtype uint16
+    """
+    np.random.seed(42)
+    return np.random.randint(0, 1000, (10, 2, 100, 100), dtype=np.uint16)
+
+
+@pytest.fixture
+def synthetic_nuclei_mask() -> np.ndarray:
+    """Generate synthetic labeled mask with 2 nuclei.
+
+    Returns
+    -------
+    np.ndarray
+        3D labeled mask with 2 spherical nuclei
+    """
+    mask = np.zeros((10, 100, 100), dtype=np.uint16)
+    # Nucleus 1: centered at (5, 35, 35)
+    mask[3:7, 25:45, 25:45] = 1
+    # Nucleus 2: centered at (5, 65, 65)
+    mask[3:7, 55:75, 55:75] = 2
+    return mask
+
+
+@pytest.fixture
+def synthetic_time_series() -> np.ndarray:
+    """Generate synthetic time series with 5 timepoints.
+
+    Returns
+    -------
+    np.ndarray
+        4D array of shape (5, 10, 100, 100) - (T, Z, Y, X)
+    """
+    np.random.seed(42)
+    # Create time series with slight intensity variation
+    series = []
+    for t in range(5):
+        frame = np.random.randint(800 + t * 20, 1000 + t * 20, (10, 100, 100), dtype=np.uint16)
+        series.append(frame)
+    return np.array(series, dtype=np.uint16)
+
+
+@pytest.fixture
+def synthetic_nuclei_series() -> Tuple[np.ndarray, np.ndarray]:
+    """Generate synthetic time series with moving nuclei.
+
+    Returns
+    -------
+    tuple
+        (images, masks) - both (T, Z, Y, X) with 3 timepoints
+    """
+    np.random.seed(42)
+
+    # Create 3 timepoints
+    images = []
+    masks = []
+
+    for t in range(3):
+        # Image with gradient background
+        img = np.zeros((10, 100, 100), dtype=np.uint16)
+        img[:] = np.random.randint(50, 150, (10, 100, 100))
+
+        # Mask with 2 moving nuclei
+        mask = np.zeros((10, 100, 100), dtype=np.uint16)
+
+        # Nucleus 1: moves from left to right
+        x1 = 30 + t * 10
+        y1 = 35
+        mask[3:7, y1-10:y1+10, x1-10:x1+10] = 1
+        img[3:7, y1-10:y1+10, x1-10:x1+10] += 500
+
+        # Nucleus 2: stays relatively still
+        x2 = 65
+        y2 = 65
+        mask[3:7, y2-10:y2+10, x2-10:x2+10] = 2
+        img[3:7, y2-10:y2+10, x2-10:x2+10] += 500
+
+        images.append(img)
+        masks.append(mask)
+
+    return np.array(images, dtype=np.uint16), np.array(masks, dtype=np.uint16)
+
+
+# ============================================================================
+# File System Fixtures
+# ============================================================================
+
+@pytest.fixture
+def temp_output_dir():
+    """Create temporary directory for test outputs.
+
+    Yields
+    ------
+    Path
+        Path to temporary directory (auto-cleaned after test)
+    """
+    with tempfile.TemporaryDirectory() as tmpdir:
+        yield Path(tmpdir)
+
+
+@pytest.fixture
+def temp_tiff_file(temp_output_dir, synthetic_3d_volume):
+    """Create temporary TIFF file with synthetic data.
+
+    Parameters
+    ----------
+    temp_output_dir : Path
+        Temporary directory fixture
+    synthetic_3d_volume : np.ndarray
+        Synthetic volume fixture
+
+    Returns
+    -------
+    Path
+        Path to created TIFF file
+    """
+    tiff_path = temp_output_dir / "test_volume.tif"
+    tifffile.imwrite(tiff_path, synthetic_3d_volume)
+    return tiff_path
+
+
+@pytest.fixture
+def temp_tiff_series(temp_output_dir, synthetic_time_series):
+    """Create temporary TIFF time series.
+
+    Parameters
+    ----------
+    temp_output_dir : Path
+        Temporary directory fixture
+    synthetic_time_series : np.ndarray
+        Synthetic time series fixture
+
+    Returns
+    -------
+    list[Path]
+        List of paths to created TIFF files
+    """
+    paths = []
+    for t in range(len(synthetic_time_series)):
+        tiff_path = temp_output_dir / f"test_T{t:03d}.tif"
+        tifffile.imwrite(tiff_path, synthetic_time_series[t])
+        paths.append(tiff_path)
+    return paths
+
+
+@pytest.fixture(scope="session")
+def test_data_dir():
+    """Get path to test data directory.
+
+    Returns
+    -------
+    Path
+        Path to tests/data/ directory
+    """
+    return Path(__file__).parent / "data"
+
+
+# ============================================================================
+# Parameter Fixtures
+# ============================================================================
+
+@pytest.fixture
+def sample_parameters() -> Dict[str, Any]:
+    """Provide default test parameters for BFS2 pipeline.
+
+    Returns
+    -------
+    dict
+        Dictionary of test parameters
+    """
+    return {
+        # Tracking parameters
+        'track_max_distance': 50.0,
+        'track_z_scale': 3.125,
+        'track_gap_frames': 2,
+        'track_min_track_length': 3,
+
+        # Segmentation parameters
+        'seg_flow_threshold': 0.4,
+        'seg_cellprob_threshold': 0.0,
+        'seg_min_size': 200,
+        'anisotropy_ratio': 3.125,
+
+        # Crop parameters
+        'crop_percentage': 20,
+        'crop_xy_only': True,
+
+        # Preprocessing parameters
+        'denoise_enabled': False,
+        'blackref_enabled': False,
+        'zatt_enabled': False,
+
+        # File paths
+        'project_root': 'project/',
+        'nuclei_channel_index': 0,
+        'cyto_channel_index': 1,
+    }
+
+
+@pytest.fixture
+def minimal_parameters() -> Dict[str, str]:
+    """Provide minimal parameters for quick testing.
+
+    Returns
+    -------
+    dict
+        Minimal parameter dictionary
+    """
+    return {
+        'Parameter': 'Value',
+        'project_root': 'test_project',
+        'crop_enabled': 'False',
+    }
+
+
+# ============================================================================
+# Mock Fixtures
+# ============================================================================
+
+@pytest.fixture
+def mock_streamlit_session():
+    """Mock Streamlit session state for testing.
+
+    Returns
+    -------
+    dict
+        Mock session state dictionary
+    """
+    return {
+        'parameters': {},
+        'selected_file': None,
+        'processing_stage': 'load_data',
+    }
+
+
+# ============================================================================
+# Utility Functions
+# ============================================================================
+
+def assert_volume_properties(volume: np.ndarray, expected_shape: tuple, expected_dtype: np.dtype):
+    """Assert volume has expected properties.
+
+    Parameters
+    ----------
+    volume : np.ndarray
+        Volume to check
+    expected_shape : tuple
+        Expected shape
+    expected_dtype : np.dtype
+        Expected data type
+    """
+    assert volume.shape == expected_shape, f"Expected shape {expected_shape}, got {volume.shape}"
+    assert volume.dtype == expected_dtype, f"Expected dtype {expected_dtype}, got {volume.dtype}"
+
+
+def assert_labels_valid(mask: np.ndarray):
+    """Assert labeled mask has valid labels.
+
+    Parameters
+    ----------
+    mask : np.ndarray
+        Labeled mask to validate
+    """
+    assert mask.min() >= 0, "Mask has negative labels"
+    assert np.all(mask == mask.astype(np.uint16)), "Mask has non-integer labels"
+
+    # Check for sequential labels (no gaps)
+    unique_labels = np.unique(mask[mask > 0])
+    if len(unique_labels) > 0:
+        assert unique_labels[0] > 0, "Labels should start at 1"
+
+
+def assert_files_exist(file_paths: list):
+    """Assert all files in list exist.
+
+    Parameters
+    ----------
+    file_paths : list
+        List of file paths to check
+    """
+    for path in file_paths:
+        assert Path(path).exists(), f"File does not exist: {path}"
+
+
+# Make utility functions available as fixtures
+@pytest.fixture
+def assert_volume():
+    """Fixture providing volume assertion function."""
+    return assert_volume_properties
+
+
+@pytest.fixture
+def assert_labels():
+    """Fixture providing label validation function."""
+    return assert_labels_valid
+
+
+# ============================================================================
+# GPU/CuPy Fixtures
+# ============================================================================
+
+@pytest.fixture
+def gpu_available():
+    """Check if GPU/CuPy is available.
+
+    Returns
+    -------
+    bool
+        True if CuPy can be imported and GPU is available
+    """
+    try:
+        import cupy as cp
+        # Try to allocate small array to verify GPU works
+        _ = cp.zeros((10, 10))
+        return True
+    except (ImportError, Exception):
+        return False
+
+
+@pytest.fixture
+def skip_if_no_gpu(gpu_available):
+    """Skip test if GPU is not available.
+
+    Usage in tests:
+        def test_something(skip_if_no_gpu):
+            # Test will be skipped if no GPU
+            pass
+    """
+    if not gpu_available:
+        pytest.skip("GPU/CuPy not available")

@@ -1,0 +1,66 @@
+BFS2 GitHub Cleanup Manifest
+==================================================
+
+Files copied: 113
+Directories created: 30
+Total size: 1.32 MB
+
+Included patterns:
+  ✓ .github/
+  ✓ .gitignore
+  ✓ .pre-commit-config.yaml
+  ✓ BFS.py
+  ✓ CHANGELOG.md
+  ✓ CONTRIBUTING.md
+  ✓ ENVIRONMENT_SETUP.md
+  ✓ LICENSE
+  ✓ README.md
+  ✓ TESTING.md
+  ✓ bfs2/
+  ✓ docs/
+  ✓ environment-bfs2-gpu.yml
+  ✓ environment-bfs2.yml
+  ✓ environment-cp3.yml
+  ✓ mkdocs.yml
+  ✓ pyproject.toml
+  ✓ pytest.ini
+  ✓ requirements-dev.txt
+  ✓ requirements-gpu.txt
+  ✓ requirements.txt
+  ✓ scripts/
+  ✓ setup.py
+  ✓ tests/
+
+Excluded patterns:
+  ✗ *.7z
+  ✗ *.pyc
+  ✗ *.pyo
+  ✗ *.swo
+  ✗ *.swp
+  ✗ *.tar.gz
+  ✗ *.temp
+  ✗ *.tmp
+  ✗ *.zip
+  ✗ *_backup.py
+  ✗ *_old.py
+  ✗ .DS_Store
+  ✗ .claude/
+  ✗ .coverage
+  ✗ .idea/
+  ✗ .mypy_cache/
+  ✗ .pytest_cache/
+  ✗ .ruff_cache/
+  ✗ .vscode/
+  ✗ NUL
+  ✗ Thumbs.db
+  ✗ __pycache__/
+  ✗ bfs2_previousscriptversions/
+  ✗ bfs_v2_original/
+  ✗ coverage.xml
+  ✗ desktop.ini
+  ✗ docs/archive/
+  ✗ htmlcov/
+  ✗ mdfiles/
+  ✗ original_scripts/
+  ✗ refactoredcode/
+  ✗ streamlit_app_old.py

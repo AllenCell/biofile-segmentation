@@ -1,0 +1,85 @@
+# MkDocs configuration for BFS2 Documentation
+site_name: BFS2 Parameter Guide
+site_description: Comprehensive reference for BFS2 image processing parameters
+site_author: BFS2 Development Team
+site_url: https://your-username.github.io/bfs2_refactor/
+
+# Repository
+repo_name: bfs2_refactor
+repo_url: https://github.com/your-username/bfs2_refactor
+edit_uri: edit/main/docs/
+
+# Plugins
+plugins:
+  - search
+
+# Theme configuration
+theme:
+  name: readthedocs
+  highlightjs: true
+  hljs_languages:
+    - yaml
+    - python
+    - bash
+  navigation_depth: 3
+  collapse_navigation: false
+  titles_only: false
+
+# Navigation structure
+nav:
+  - Home: index.md
+  - Parameter Guide: BFS2_Parameter_Guide.md
+  - Testing:
+      - Overview: testing/index.md
+      - Running Tests: testing/running-tests.md
+      - Test Types: testing/test-types.md
+      - Coverage Reports: testing/coverage-reports.md
+      - GUI Testing: testing/gui-testing.md
+      - Writing Tests: testing/writing-tests.md
+      - Test Fixtures: testing/test-fixtures.md
+      - CI/CD Integration: testing/ci-cd.md
+      - Performance: testing/performance.md
+      - Troubleshooting: testing/troubleshooting.md
+      - Examples: testing/examples.md
+  - About: about.md
+
+# Extensions
+markdown_extensions:
+  - toc:
+      permalink: true
+      toc_depth: 3
+  - tables
+  - fenced_code
+  - codehilite:
+      guess_lang: false
+  - admonition
+  - def_list
+  - abbr
+  - footnotes
+  - md_in_html
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.snippets
+
+# Extra configuration
+extra:
+  version: 2.0.0
+
+# Build directory
+site_dir: site
+
+# Documentation directory
+docs_dir: docs
+
+# Copyright
+copyright: Copyright &copy; 2025 BFS2 Development Team
+
+# Note: archive/ directory contains legacy refactoring docs (not published)

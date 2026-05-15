@@ -1,0 +1,150 @@
+"""Basic tests for NucleusTracker class.
+
+These tests validate core tracking functionality using synthetic data.
+"""
+
+import numpy as np
+import pytest
+import sys
+import os
+
+# Add parent directory to path
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '../..')))
+
+from bfs2.tracking import Nucleus, NucleusTracker, extract_nuclei_from_mask
+
+
+def test_nucleus_creation():
+    """Test Nucleus object creation."""
+    centroid = (10.0, 20.0, 30.0)
+    nucleus = Nucleus(
+        label_id=1,
+        mask=None,
+        timepoint=1,
+        centroid=centroid,
+        area=100
+    )
+
+    assert nucleus.label_id == 1
+    assert nucleus.timepoint == 1
+    assert nucleus.centroid == centroid
+    assert nucleus.area == 100
+    assert nucleus.track_id is None
+
+
+def test_extract_nuclei_from_mask():
+    """Test nucleus extraction from labeled mask."""
+    # Create simple 3D mask with two nuclei
+    mask = np.zeros((10, 10, 10), dtype=np.uint16)
+    mask[2:5, 2:5, 2:5] = 1  # First nucleus
+    mask[6:9, 6:9, 6:9] = 2  # Second nucleus
+
+    nuclei = extract_nuclei_from_mask(mask, timepoint=1)
+
+    assert len(nuclei) == 2
+    assert all(n.timepoint == 1 for n in nuclei)
+    assert all(n.area > 0 for n in nuclei)
+    assert all(n.centroid is not None for n in nuclei)
+
+
+def test_tracker_initialization():
+    """Test NucleusTracker initialization."""
+    tracker = NucleusTracker(
+        search_radius=50.0,
+        enable_mitosis=True,
+        max_jump_factor=1.9,
+        z_scale=3.125
+    )
+
+    assert tracker.search_radius == 50.0
+    assert tracker.enable_mitosis is True
+    assert tracker.max_jump_factor == 1.9
+    assert tracker.z_scale == 3.125
+    assert tracker.next_track_id == 1
+    assert len(tracker.tracks) == 0
+
+
+def test_first_timepoint_tracking():
+    """Test tracking of first timepoint."""
+    # Create simple mask
+    mask = np.zeros((10, 10, 10), dtype=np.uint16)
+    mask[2:5, 2:5, 2:5] = 1
+
+    nuclei = extract_nuclei_from_mask(mask, timepoint=1)
+    tracker = NucleusTracker(search_radius=50.0)
+
+    tracker.add_timepoint(1, nuclei, mask)
+    committed = tracker.track_timepoint(1)
+
+    assert len(tracker.tracks) == 1
+    assert tracker.next_track_id == 2
+    assert all(n.track_id == 1 for n in nuclei)
+
+
+def test_two_timepoint_tracking():
+    """Test tracking across two timepoints."""
+    tracker = NucleusTracker(search_radius=50.0)
+
+    # Frame 1: single nucleus at position (5, 5, 5)
+    mask1 = np.zeros((10, 10, 10), dtype=np.uint16)
+    mask1[4:6, 4:6, 4:6] = 1
+
+    nuclei1 = extract_nuclei_from_mask(mask1, timepoint=1)
+    tracker.add_timepoint(1, nuclei1, mask1)
+    tracker.track_timepoint(1)
+
+    # Frame 2: nucleus moved slightly to (6, 6, 6)
+    mask2 = np.zeros((10, 10, 10), dtype=np.uint16)
+    mask2[5:7, 5:7, 5:7] = 1
+
+    nuclei2 = extract_nuclei_from_mask(mask2, timepoint=2)
+    tracker.add_timepoint(2, nuclei2, mask2)
+    tracker.track_timepoint(2)
+
+    # Should have one continuous track
+    assert len(tracker.tracks) == 1
+    assert len(tracker.tracks[1]) == 2
+    assert tracker.tracks[1][0].timepoint == 1
+    assert tracker.tracks[1][1].timepoint == 2
+
+
+def test_build_tracked_mask():
+    """Test building tracked mask from assignments."""
+    tracker = NucleusTracker(search_radius=50.0)
+
+    mask = np.zeros((10, 10, 10), dtype=np.uint16)
+    mask[2:5, 2:5, 2:5] = 1
+    mask[6:9, 6:9, 6:9] = 2
+
+    nuclei = extract_nuclei_from_mask(mask, timepoint=1)
+    tracker.add_timepoint(1, nuclei, mask)
+    tracker.track_timepoint(1)
+
+    tracked_mask = tracker.build_tracked_mask(1, mask)
+
+    assert tracked_mask is not None
+    assert tracked_mask.shape == mask.shape
+    assert np.max(tracked_mask) > 0  # Has track IDs assigned
+
+
+def test_tracking_statistics():
+    """Test tracking statistics computation."""
+    tracker = NucleusTracker(search_radius=50.0)
+
+    mask = np.zeros((10, 10, 10), dtype=np.uint16)
+    mask[2:5, 2:5, 2:5] = 1
+
+    nuclei = extract_nuclei_from_mask(mask, timepoint=1)
+    tracker.add_timepoint(1, nuclei, mask)
+    tracker.track_timepoint(1)
+
+    stats = tracker.get_tracking_statistics()
+
+    assert stats['total_tracks'] == 1
+    assert stats['total_nuclei'] == 1
+    assert stats['avg_track_length'] == 1.0
+    assert stats['timepoints_processed'] == 1
+
+
+if __name__ == "__main__":
+    pytest.main([__file__, "-v"])

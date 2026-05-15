@@ -1,0 +1,104 @@
+# BFS2 Main Environment (GPU-accelerated)
+# This is the GPU-enabled environment for running BFS2 with CUDA acceleration
+# Install with: conda env create -f environment-bfs2-gpu.yml
+# Activate with: conda activate bfs2-gpu
+
+name: bfs2-gpu
+channels:
+  - conda-forge
+  - pytorch
+  - nvidia
+  - defaults
+
+dependencies:
+  # Python
+  - python=3.10
+
+  # Core scientific computing
+  - numpy>=1.24.0
+  - pandas>=2.0.0
+  - scipy>=1.10.0
+  - scikit-image>=0.20.0
+
+  # PyTorch (GPU version with CUDA 12.x)
+  - pytorch>=2.0.0
+  - torchvision>=0.15.0
+  - pytorch-cuda=12.1
+
+  # CUDA runtime
+  - cudatoolkit=12.1
+
+  # Image I/O
+  - tifffile>=2023.0.0
+
+  # Visualization
+  - napari>=0.4.18
+  - pyqt>=5.15.0
+
+  # Distributed computing
+  - dask>=2023.0.0
+
+  # Utilities
+  - tqdm>=4.65.0
+  - psutil>=5.9.0
+
+  # Pip dependencies
+  - pip
+  - pip:
+      # GPU acceleration
+      - cupy-cuda12x>=12.0.0
+
+      # Cellpose 4 (for segmentation, will use GPU automatically)
+      - cellpose>=4.0.7
+
+      # Image I/O
+      - bioio>=3.0.0
+      - bioio-nd2>=1.0.0
+      - bioio-czi>=1.0.0
+      - bioio-ome-tiff>=1.0.0
+
+      # GUI and visualization
+      - streamlit>=1.28.0
+      - magicgui>=0.7.0
+      - plotly>=5.0.0
+
+      # Tracking
+      - ortools>=9.0.0
+
+      # Utilities
+      - fire>=0.5.0
+      - pyyaml>=6.0.0
+
+# Installation Instructions:
+# 1. Ensure you have an NVIDIA GPU with CUDA 12.x drivers installed
+# 2. Create environment: conda env create -f environment-bfs2-gpu.yml
+# 3. Activate: conda activate bfs2-gpu
+# 4. Verify GPU: python -c "import torch; print(torch.cuda.is_available())"
+#    Expected output: True
+# 5. Verify Cellpose: python -c "import cellpose; print(cellpose.__version__)"
+#    Expected output: 4.x.x
+
+# GPU Requirements:
+# - NVIDIA GPU with compute capability >= 6.0 (Pascal or newer)
+# - CUDA 12.x drivers installed
+# - At least 6GB VRAM recommended for typical datasets
+# - For large 3D volumes, 8GB+ VRAM recommended
+
+# Performance Notes:
+# - GPU acceleration provides 5-10x speedup for segmentation
+# - CuPy enables GPU-accelerated array operations
+# - Batch processing benefits most from GPU acceleration
+
+# Usage:
+# This environment is for:
+#   - Running the Streamlit GUI: streamlit run BFS.py
+#   - Running the main pipeline: python -m bfs2.workflows.run_pipeline
+#   - GPU-accelerated segmentation with Cellpose 4
+#   - All BFS2 operations EXCEPT Cellpose 3 denoising
+
+# Troubleshooting:
+# If GPU is not detected:
+# 1. Check CUDA installation: nvidia-smi
+# 2. Verify PyTorch GPU: python -c "import torch; print(torch.cuda.is_available())"
+# 3. Verify CuPy: python -c "import cupy; print(cupy.cuda.is_available())"
+# 4. See docs/troubleshooting.md for more help
