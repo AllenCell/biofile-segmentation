@@ -1579,6 +1579,7 @@ def run_features_action(params: dict):
 
     from bfs2.api import run_features
     from bfs2.types import FeatureRequest
+    from bfs2.utils.scene_selection import get_selected_scene_keys
 
     from ..params import batch_update_params, reload_params_from_csv
     from ..widget_collectors import collect_features_widgets
@@ -1591,6 +1592,15 @@ def run_features_action(params: dict):
     params = reload_params_from_csv()
 
     project_root = Path(get_state("project_root", "project"))
+
+    # Filelist scene selection: pass selected scene-folder keys to the
+    # features pipeline so only selected scenes are extracted.
+    selected_scene_keys = get_selected_scene_keys(get_state("dataset_paths"))
+    if selected_scene_keys is not None:
+        if not selected_scene_keys:
+            st.error("No rows are marked selected in the file list. Mark at least one row to run features.")
+            return
+        st.info(f"Filtering features to {len(selected_scene_keys)} selected scene(s)")
 
     # Get input source(s) (preprocessing directory) — supports multi-select via "|"-delimited values
     feat_input_source_raw = get_param(params, "feat_input_source", "")
@@ -2008,6 +2018,8 @@ def run_features_action(params: dict):
                 # Filename options
                 input_source=src_name,
                 add_timestamp=get_param(params, "feat_output_add_timestamp", False),
+                # Filelist scene filter: only process scenes in this set
+                selected_scene_keys=sorted(selected_scene_keys) if selected_scene_keys else None,
             )
 
             result = run_features(
