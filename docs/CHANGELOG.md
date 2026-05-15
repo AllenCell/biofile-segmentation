@@ -5,6 +5,41 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.5.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.4.0...v2.5.0) (2026-04-10)
+
+
+### Added
+
+* **plugins:** per-plot toggles, classification TIFF, multi-plugin runs ([#144](https://github.com/AllenCell/biofile-segmentation/pull/144), [eb4a811](https://github.com/AllenCell/biofile-segmentation/commit/eb4a81140d98d417426eb356676f187bc10e498e))
+* **preprocessing:** add dual nuclei channel support for H2B sorting experiments ([#143](https://github.com/AllenCell/biofile-segmentation/pull/143), [c7eca27](https://github.com/AllenCell/biofile-segmentation/commit/c7eca2745dbe7de14cdc9c5637aa994cfd1b64cd))
+* **spheroid_thickness:** per-cell multilayering classification ([#144](https://github.com/AllenCell/biofile-segmentation/pull/144), [51f2b1e](https://github.com/AllenCell/biofile-segmentation/commit/51f2b1e32d6982a89ca44421a6773f1232afaf20))
+
+
+### Fixed
+
+* **deps:** pin cupy-cuda13x and cupy-cuda12x to ==14.0.1 ([#145](https://github.com/AllenCell/biofile-segmentation/pull/145), [6132646](https://github.com/AllenCell/biofile-segmentation/commit/61326467da0ca2269fe75e2404b0b0efb0585312))
+* **docker:** CRITICAL - install Cellpose 4 to main venv and CP3 to .venv-cp3 ([#145](https://github.com/AllenCell/biofile-segmentation/pull/145), [e7839a0](https://github.com/AllenCell/biofile-segmentation/commit/e7839a0b16eaaa56a4453a5388396f5d048e4d83))
+* **docker:** override NVIDIA_REQUIRE_CUDA for driver compat ([#145](https://github.com/AllenCell/biofile-segmentation/pull/145), [c0da5e8](https://github.com/AllenCell/biofile-segmentation/commit/c0da5e8321c78d48e3d1d2226da4d9f646cbce2f))
+* **plugins:** connected-components labeling + defensive numeric coercion ([#144](https://github.com/AllenCell/biofile-segmentation/pull/144), [423dd54](https://github.com/AllenCell/biofile-segmentation/commit/423dd542d76dc382f2a7b61c216ffc5c5fdca52b))
+* **plugins:** consistent numeric types across all built-in plugins ([#144](https://github.com/AllenCell/biofile-segmentation/pull/144), [5b8efe9](https://github.com/AllenCell/biofile-segmentation/commit/5b8efe9ca0aa4847aed9230616ce69317d982573))
+* **plugins:** prevent mixed-numeric crash and auto-detect spacing/labels ([#144](https://github.com/AllenCell/biofile-segmentation/pull/144), [4452a35](https://github.com/AllenCell/biofile-segmentation/commit/4452a359cb310fb1ac04d0d6900d331b34a5f6f1))
+* **plugins:** unbreak plugin tab + spheroid thickness rewrite (multilayering, GPU) ([#144](https://github.com/AllenCell/biofile-segmentation/pull/144), [4815e2d](https://github.com/AllenCell/biofile-segmentation/commit/4815e2de47124212ff9eb91108c055411f27918a))
+* **preprocessing:** address all CodeRabbit review issues ([#143](https://github.com/AllenCell/biofile-segmentation/pull/143), [2a6c5ba](https://github.com/AllenCell/biofile-segmentation/commit/2a6c5ba196f99751eacfc4bd121168b17cf9497c))
+* **preprocessing:** atomically persist merged-channel metadata in single CSV write ([#143](https://github.com/AllenCell/biofile-segmentation/pull/143), [3fbadc8](https://github.com/AllenCell/biofile-segmentation/commit/3fbadc807d04addc846cde443734eb7a0d1b22ee))
+* **spheroid_thickness:** surface-normal thickness via distance transform ([#144](https://github.com/AllenCell/biofile-segmentation/pull/144), [4be367e](https://github.com/AllenCell/biofile-segmentation/commit/4be367eb4511303557c27aa94b15d4a6437886ad))
+* **ui:** normalize nuclei_merge_enabled to bool in preprocessing banner ([#143](https://github.com/AllenCell/biofile-segmentation/pull/143), [f1526be](https://github.com/AllenCell/biofile-segmentation/commit/f1526bed1612bde25d9678e36771683dd4fc7d87))
+
+
+### Performance
+
+* **spheroid_thickness:** GPU (cupy) backend via get_array_module ([#144](https://github.com/AllenCell/biofile-segmentation/pull/144), [d97540f](https://github.com/AllenCell/biofile-segmentation/commit/d97540fd8729304a85bc82a4812ebcdc49c37081))
+
+
+### Documentation
+
+* **docker:** correct driver compat table per official NVIDIA release notes ([#145](https://github.com/AllenCell/biofile-segmentation/pull/145), [3126c48](https://github.com/AllenCell/biofile-segmentation/commit/3126c48d7d693613a8b688c080478b0280e281dd))
+* update docker-beaker.md to reference CUDA 13.2.0-cudnn images ([#145](https://github.com/AllenCell/biofile-segmentation/pull/145), [c4b580a](https://github.com/AllenCell/biofile-segmentation/commit/c4b580ac50e0d93451068d07604530bb1194e6b9))
+
 ## [2.4.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.3.0...v2.4.0) (2026-04-10)
 
 
