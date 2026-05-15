@@ -15,7 +15,6 @@ from bfs2.config.parameter_schema import (
     BFS2Configuration,
     BlackReferenceParameters,
     BleachParameters,
-    CropParameters,
     DenoiseParameters,
     FeatureExtractionParameters,
     InputParameters,
@@ -95,58 +94,6 @@ class TestDenoiseParameters:
         assert params.enable_denoise is False
         assert params.denoise_mode == "minmax"
         assert params.denoise_channel == 1
-
-
-# ============================================================================
-# CropParameters Tests
-# ============================================================================
-
-
-class TestCropParameters:
-    """Tests for CropParameters dataclass."""
-
-    @pytest.mark.unit
-    def test_default_values(self):
-        params = CropParameters()
-        assert params.crop_enabled is False
-        assert params.crop_percentage == 20
-        assert params.crop_xy_only is True
-        assert params.crop_use_gpu is True
-        assert params.crop_roi_channel == 0
-        assert params.crop_threshold_mode == "Auto (robust)"
-
-    @pytest.mark.unit
-    def test_to_legacy_dict_stringifies_bools(self):
-        params = CropParameters(crop_enabled=True, crop_xy_only=False, crop_use_gpu=False)
-        d = params.to_legacy_dict()
-        assert d["crop_enabled"] == "true"
-        assert d["crop_xy_only"] == "false"
-        assert d["crop_use_gpu"] == "false"
-
-    @pytest.mark.unit
-    def test_to_legacy_dict_keeps_numeric_values_as_strings(self):
-        params = CropParameters(crop_percentage=33, crop_min_component_pct=2.5)
-        d = params.to_legacy_dict()
-        assert d["crop_percentage"] == "33"
-        assert d["crop_min_component_pct"] == "2.5"
-
-    @pytest.mark.unit
-    def test_to_legacy_dict_includes_all_dataclass_fields(self):
-        params = CropParameters()
-        d = params.to_legacy_dict()
-        # Sanity-check a few keys consumed by calculate_test_crop_coords.
-        for key in (
-            "crop_enabled",
-            "crop_percentage",
-            "crop_xy_only",
-            "crop_use_gpu",
-            "crop_roi_channel",
-            "crop_min_component_pct",
-            "crop_threshold_mode",
-            "crop_threshold_percentile",
-            "crop_threshold_manual",
-        ):
-            assert key in d
 
 
 # ============================================================================

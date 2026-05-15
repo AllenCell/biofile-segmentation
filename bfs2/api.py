@@ -833,26 +833,6 @@ def run_tracking(
                     )
                     raise ValueError(f"No mask files found in {request.masks_dir}{channel_msg}")
 
-                # Filelist scene selection: drop position groups whose
-                # full_position isn't in the selected set.
-                selected_scene_keys = getattr(request, "selected_scene_keys", None)
-                if selected_scene_keys:
-                    selected_set = set(selected_scene_keys)
-                    before = len(file_groups)
-                    file_groups = {k: v for k, v in file_groups.items() if k[0] in selected_set}
-                    dropped = before - len(file_groups)
-                    if dropped:
-                        log.info(
-                            f"Filelist selection: kept {len(file_groups)} of {before} "
-                            f"position group(s) ({dropped} not in selected scene set)"
-                        )
-                    if not file_groups:
-                        raise ValueError(
-                            "No mask files match the filelist 'selected' scene set "
-                            f"({sorted(selected_set)}). Mark at least one row selected, "
-                            "or run segmentation for one of the selected scenes first."
-                        )
-
                 # Determine if we're in single-channel mode (filtered to one channel)
                 # This affects output directory naming (omit _C# suffix when single channel)
                 unique_channels = {channel for _, channel in file_groups.keys()}
@@ -1331,9 +1311,6 @@ def run_features(
                     # Filename options
                     "input_source": getattr(request, "input_source", ""),
                     "add_timestamp": getattr(request, "add_timestamp", False),
-                    # Filelist scene selection: orchestrator filters scenes
-                    # to this set when non-None.
-                    "selected_scene_keys": getattr(request, "selected_scene_keys", None),
                 }
 
                 try:

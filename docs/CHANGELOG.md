@@ -5,24 +5,6 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [2.10.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.9.0...v2.10.0) (2026-05-07)
-
-
-### Added
-
-* **cli,io:** add `bfs run` headless filelist generation + pipeline ([#223](https://github.com/AllenCell/biofile-segmentation/issues/223)) ([93760bc](https://github.com/AllenCell/biofile-segmentation/commit/93760bcf5019c6797ca1a3b2285c14eac34d03f2))
-
-
-### Fixed
-
-* **cli,io:** address CodeRabbit feedback from PR [#223](https://github.com/AllenCell/biofile-segmentation/issues/223) ([#224](https://github.com/AllenCell/biofile-segmentation/issues/224)) ([c4ddc3d](https://github.com/AllenCell/biofile-segmentation/commit/c4ddc3d080c5f5442c5103ed0cfc89ad48f008fa))
-* **preprocessing,segmentation:** serialize concurrent TRT engine builds ([#216](https://github.com/AllenCell/biofile-segmentation/issues/216)) ([f975465](https://github.com/AllenCell/biofile-segmentation/commit/f9754650fa61c937a7f543fa3db78ae09c2346dc))
-* TRT engine thread-safe inference + Nuclei FL Channel allows None ([#219](https://github.com/AllenCell/biofile-segmentation/issues/219)) ([a7a7760](https://github.com/AllenCell/biofile-segmentation/commit/a7a7760f7e1e5756f673ba20e11aa06a118d9eae))
-* **ui,api,orchestrators:** honor filelist `selected` column in segment/track/features ([#221](https://github.com/AllenCell/biofile-segmentation/issues/221)) ([26436bd](https://github.com/AllenCell/biofile-segmentation/commit/26436bd9ddf9fc28ab0faeb59b7add9eb1d8948b))
-* **ui,tests:** address CodeRabbit follow-ups for PRs [#216](https://github.com/AllenCell/biofile-segmentation/issues/216), [#218](https://github.com/AllenCell/biofile-segmentation/issues/218), [#219](https://github.com/AllenCell/biofile-segmentation/issues/219) ([#220](https://github.com/AllenCell/biofile-segmentation/issues/220)) ([fbcddf5](https://github.com/AllenCell/biofile-segmentation/commit/fbcddf53dfd585d5572477f4447c0dca086265ac))
-* **ui:** stop CSV reload from overwriting user edits via widget cache desync ([#218](https://github.com/AllenCell/biofile-segmentation/issues/218)) ([bb88643](https://github.com/AllenCell/biofile-segmentation/commit/bb88643e7e5c42f7f147ed76202a939326bd899d))
-* **utils:** scene_selection handles Windows backslash paths on Linux ([#222](https://github.com/AllenCell/biofile-segmentation/issues/222)) ([9a0cab1](https://github.com/AllenCell/biofile-segmentation/commit/9a0cab14cc0f5dcf47bb3442cb3b62d99e64bde9))
-
 ## [2.9.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.8.6...v2.9.0) (2026-05-05)
 
 

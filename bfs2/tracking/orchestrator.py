@@ -882,29 +882,6 @@ def run_tracking(
     for (position, channel), file_list in grouped_files.items():
         logger.info(f"  {position}_{channel}: {len(file_list)} files")
 
-    # Filelist scene selection: drop any position group whose full_position
-    # isn't in the selected set. ``full_position`` follows the same
-    # ``{file_stem}_S{scene_index}`` convention as the scene folder names
-    # produced by preprocessing/segmentation.
-    selected_scene_keys = params.get("selected_scene_keys")
-    if selected_scene_keys:
-        selected_set = set(selected_scene_keys)
-        before = len(grouped_files)
-        grouped_files = {key: files for key, files in grouped_files.items() if key[0] in selected_set}
-        dropped = before - len(grouped_files)
-        if dropped:
-            logger.info(
-                f"Filelist selection: kept {len(grouped_files)} of {before} "
-                f"position group(s) ({dropped} not in selected scene set)"
-            )
-        if not grouped_files:
-            raise ValueError(
-                "No mask files match the filelist 'selected' scene set "
-                f"({sorted(selected_set)}). "
-                "Mark at least one row selected, or run preprocessing/segmentation "
-                "for one of the selected scenes first."
-            )
-
     # Apply timepoint range filtering if specified
     start_timepoint = params.get("start_timepoint", None)
     end_timepoint = params.get("end_timepoint", None)

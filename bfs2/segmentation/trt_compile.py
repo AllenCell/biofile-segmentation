@@ -99,13 +99,6 @@ class TRTEngineModule(nn.Module):
 
         self._context = self._engine.create_execution_context()
         self._stream = torch.cuda.Stream(device=device)
-        # TRT execution contexts are NOT thread-safe (NVIDIA docs). Multiple
-        # threads sharing this TRTEngineModule mutate set_input_shape /
-        # set_tensor_address on the shared context and call execute_async_v3
-        # on the shared stream — calls collide and hang. Per-instance lock
-        # serializes inference within one engine; different engines on
-        # different GPUs still run in parallel.
-        self._inference_lock = threading.Lock()
 
         # Build dtype map
         global _TRT_DTYPE_MAP
@@ -149,28 +142,25 @@ class TRTEngineModule(nn.Module):
         return self._input_dtype
 
     def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        # Serialize the context-mutation + execute + synchronize sequence.
-        # See _inference_lock comment in __init__.
-        with self._inference_lock:
-            ctx = self._context
+        ctx = self._context
 
-            # Set input shape and bind memory
-            ctx.set_input_shape(self._input_name, tuple(x.shape))
-            ctx.set_tensor_address(self._input_name, x.data_ptr())
+        # Set input shape and bind memory
+        ctx.set_input_shape(self._input_name, tuple(x.shape))
+        ctx.set_tensor_address(self._input_name, x.data_ptr())
 
-            # Allocate output tensors
-            outputs = []
-            for name, dtype in zip(self._output_names, self._output_dtypes):
-                shape = tuple(ctx.get_tensor_shape(name))
-                out = torch.empty(shape, dtype=dtype, device=self._device)
-                ctx.set_tensor_address(name, out.data_ptr())
-                outputs.append(out)
+        # Allocate output tensors
+        outputs = []
+        for name, dtype in zip(self._output_names, self._output_dtypes):
+            shape = tuple(ctx.get_tensor_shape(name))
+            out = torch.empty(shape, dtype=dtype, device=self._device)
+            ctx.set_tensor_address(name, out.data_ptr())
+            outputs.append(out)
 
-            # Execute on dedicated CUDA stream (avoids TRT default-stream overhead)
-            self._stream.wait_stream(torch.cuda.current_stream(self._device))
-            if not ctx.execute_async_v3(self._stream.cuda_stream):
-                raise RuntimeError("TRT execute_async_v3 failed")
-            self._stream.synchronize()
+        # Execute on dedicated CUDA stream (avoids TRT default-stream overhead)
+        self._stream.wait_stream(torch.cuda.current_stream(self._device))
+        if not ctx.execute_async_v3(self._stream.cuda_stream):
+            raise RuntimeError("TRT execute_async_v3 failed")
+        self._stream.synchronize()
 
         # Return (y, style) matching Cellpose interface
         if len(outputs) >= 2:

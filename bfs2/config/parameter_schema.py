@@ -246,23 +246,6 @@ class CropParameters:
     crop_threshold_percentile: float = 97.0  # Used if mode is "Percentile"
     crop_threshold_manual: float = 150.0  # Used if mode is "Manual"
 
-    def to_legacy_dict(self) -> dict[str, str]:
-        """Stringified dict for ``calculate_test_crop_coords`` consumption.
-
-        That function reads every value via ``str(roi_params.get(key, default)).lower()``
-        and friends, so booleans must round-trip as ``"true"``/``"false"`` rather than
-        Python ``True``/``False`` (which would still work, but explicit is safer).
-        """
-        from dataclasses import asdict
-
-        out: dict[str, str] = {}
-        for key, value in asdict(self).items():
-            if isinstance(value, bool):
-                out[key] = "true" if value else "false"
-            else:
-                out[key] = str(value)
-        return out
-
 
 # ============================================================================
 # SEGMENTATION PARAMETERS

@@ -39,10 +39,9 @@ def test_lock_for_compile_differs_by_model_or_geometry(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
-def test_lock_for_compile_precision_not_in_key(tmp_path: Path) -> None:
+def test_lock_for_compile_ignores_precision(tmp_path: Path) -> None:
     """bf16 and fp16 builds of the same model must share a lock so the
-    bf16→fp16 fallback can't race a direct fp16 build. _lock_for_compile
-    deliberately omits precision from its key for this reason."""
+    bf16→fp16 fallback can't race a direct fp16 build."""
     bf16_lock = _lock_for_compile(tmp_path, "cyto3", batch_size=8, bsize=224)
     fp16_lock = _lock_for_compile(tmp_path, "cyto3", batch_size=8, bsize=224)
     assert bf16_lock is fp16_lock
