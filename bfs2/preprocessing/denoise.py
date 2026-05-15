@@ -125,7 +125,10 @@ def parse_timepoint_range(tp_str: str | list[int] | tuple[int, ...] | None) -> t
             raise ValueError(f"Timepoint range must be 1-based (start from 1, not 0). Got: {ordered[0]}")
         expected = list(range(ordered[0], ordered[-1] + 1))
         if ordered != expected:
-            raise ValueError(f"Non-contiguous timepoint selections are not supported here. Got: {list_values!r}")
+            raise ValueError(
+                f"Non-contiguous timepoint selections are not supported here. "
+                f"Got: {list_values!r}"
+            )
         return (ordered[0], ordered[-1])
 
     if not isinstance(tp_str, str):
@@ -205,23 +208,14 @@ def find_local_raw_tiffs(project_root: Path, filename_stem: str) -> Path | None:
 
 
 def check_denoise_output_exists(
-    output_dir: Path,
-    channels_spec: str,
-    timepoint_range: tuple[int, int] | None = None,
-    *,
-    expected_channel_count: int | None = None,
+    output_dir: Path, channels_spec: str, timepoint_range: tuple[int, int] | None = None
 ) -> bool:
     """
     Check if denoised output files already exist for the specified range.
 
-    Verifies that every (channel, timepoint) TIFF expected by ``channels_spec``
-    and ``timepoint_range`` exists. When the channel spec is ``"all"`` the caller
-    must pass ``expected_channel_count`` so we can enumerate the expected files
-    instead of guessing; without it we fall back to the legacy "any TIFF" check
-    so we don't false-skip a partial output set.
-
-    Logs the decision (with the resolved absolute path) at INFO level so users
-    can diagnose skip-if-exists failures without enabling debug logging.
+    Checks for both denoised images and raw images (if save_raw was enabled).
+    If a timepoint range is provided, only considers it "complete" if output
+    exists for ALL timepoints in the range.
 
     Parameters
     ----------
@@ -232,112 +226,70 @@ def check_denoise_output_exists(
     timepoint_range : Optional[Tuple[int, int]]
         (start, end) timepoint range. If provided, checks for ALL timepoints
         in the range. If None, checks for any output.
-    expected_channel_count : Optional[int]
-        Required when ``channels_spec == "all"``. Total channel count from the
-        source (e.g. 4 for a 4-channel ND2). When omitted with ``"all"`` the
-        helper falls back to a non-strict any-TIFF check and warns.
 
     Returns
     -------
     bool
         True if complete denoised output found for the range, False otherwise
     """
-    abs_output = output_dir if output_dir.is_absolute() else output_dir.resolve()
     if not output_dir.exists():
-        logger.info(f"[denoise] Skip-if-exists NOT triggered: output dir does not exist: {abs_output}")
         return False
 
-    # Parse channels. "all" requires expected_channel_count to enumerate; otherwise we
-    # fall back to a non-strict any-TIFF check so we don't false-skip partial output.
-    channels: list[int] | None
-    strict = True
+    # Parse channels
     if channels_spec.lower() == "all":
-        if expected_channel_count and expected_channel_count > 0:
-            channels = list(range(expected_channel_count))
-        else:
-            channels = None
-            strict = False
-            logger.warning(
-                "[denoise] channels_spec='all' but expected_channel_count not provided; "
-                "skip-if-exists will use a non-strict 'any TIFF' check."
-            )
+        channels = [0, 1]  # Default assumption
     else:
         try:
             channels = [int(c.strip()) for c in channels_spec.split(",") if c.strip()]
         except ValueError:
             channels = [0]
-        if not channels:
-            logger.warning(
-                f"[denoise] Skip-if-exists NOT triggered: no valid channels parsed from "
-                f"channels_spec={channels_spec!r} under {abs_output}"
-            )
-            return False
 
-    dirs_to_check = [output_dir, output_dir / "Denoised"]
-
-    # Non-strict path: any TIFF in either output_dir or output_dir/Denoised counts.
-    # Only safe when timepoint_range is None, otherwise an unknown channel set plus a
-    # ranged check would produce an empty expected-patterns list and vacuously succeed.
-    if not strict:
-        if timepoint_range is not None:
-            logger.info(
-                f"[denoise] Skip-if-exists NOT triggered: channels_spec='all' with "
-                f"timepoint_range={timepoint_range} requires expected_channel_count "
-                f"for a safe completeness check under {abs_output}"
-            )
-            return False
-        dirs_with_raw = dirs_to_check + [output_dir / "Raw"]
-        for check_dir in dirs_with_raw:
+    # If no timepoint range provided, use simple existence check
+    if timepoint_range is None:
+        # Check for denoised output files - check both output_dir directly AND subdirectories
+        # Files may be directly in output_dir or in a "Denoised" subdirectory
+        dirs_to_check = [output_dir, output_dir / "Denoised", output_dir / "Raw"]
+        for check_dir in dirs_to_check:
             if check_dir.exists():
                 tif_files = list(check_dir.glob("*.tif")) + list(check_dir.glob("*.tiff"))
-                if tif_files:
-                    logger.info(
-                        f"[denoise] Skip-if-exists triggered (non-strict): "
-                        f"{len(tif_files)} TIFF(s) under {check_dir.resolve()}"
-                    )
+                if len(tif_files) > 0:
                     return True
-        logger.info(
-            f"[denoise] Skip-if-exists NOT triggered: no TIFFs found under {abs_output} "
-            f"(non-strict check; pass expected_channel_count for per-channel verification)"
-        )
         return False
 
-    # Strict check.
-    # When timepoint_range is provided, every (channel, timepoint) TIFF must exist.
-    # When timepoint_range is None, every requested channel must have at least one TIFF
-    # (any timepoint), so we don't false-skip when the user's data starts at T0002 or
-    # spans an unknown range.
-    if timepoint_range is not None:
-        timepoints = list(range(timepoint_range[0], timepoint_range[1] + 1))
-        expected_patterns = [f"_C{ch}_T{tp:04d}.tif" for ch in (channels or []) for tp in timepoints]
-        expected_label = f"{len(expected_patterns)} expected TIFF(s)"
-    else:
-        # Match any TP per requested channel.
-        expected_patterns = [f"_C{ch}_T" for ch in (channels or [])]
-        expected_label = f"{len(expected_patterns)} requested channel(s)"
+    # For timepoint range: check that ALL expected files exist
+    timepoints = list(range(timepoint_range[0], timepoint_range[1] + 1))
 
+    # Build list of expected files
+    expected_files = []
+    for ch in channels:
+        for tp in timepoints:
+            # Expected filename pattern: *_C{ch}_T{tp:04d}.tif
+            expected_files.append(f"_C{ch}_T{tp:04d}.tif")
+
+    # Check both output_dir directly AND "Denoised" subdirectory
+    dirs_to_check = [output_dir, output_dir / "Denoised"]
     for check_dir in dirs_to_check:
         if not check_dir.exists():
             continue
+
+        # Get actual files
         actual_files = [f.name for f in check_dir.glob("*.tif")] + [f.name for f in check_dir.glob("*.tiff")]
+
         if not actual_files:
             continue
 
-        missing: list[str] = []
-        for pattern in expected_patterns:
-            if not any(pattern in name for name in actual_files):
-                missing.append(pattern.lstrip("_").rstrip("_T") if pattern.endswith("_T") else pattern.lstrip("_"))
-                if len(missing) >= 3:
-                    break
+        # Check if all expected files exist in this directory
+        all_found = True
+        for expected in expected_files:
+            found = any(expected in actual for actual in actual_files)
+            if not found:
+                all_found = False
+                break
 
-        if not missing:
-            logger.info(f"[denoise] Skip-if-exists triggered: {expected_label} present under {check_dir.resolve()}")
+        if all_found:
             return True
-        logger.info(
-            f"[denoise] Skip-if-exists NOT triggered: missing TIFFs ({', '.join(missing)}) under {check_dir.resolve()}"
-        )
 
-    logger.info(f"[denoise] Skip-if-exists NOT triggered: no directory under {abs_output} had all {expected_label}")
+    # No directory had all expected files
     return False
 
 
@@ -926,32 +878,9 @@ def denoise_cp3(
     # Parse timepoint range for smart skip checking
     tp_range = parse_timepoint_range(params.get("tp_range", ""))
 
-    # Resolve concrete expected channel count so "all" triggers the strict per-channel
-    # skip check instead of the legacy non-strict fallback. Prefer the CSV-provided
-    # channel_count; fall back to reading source metadata for local files.
-    expected_channel_count: int | None = None
-    try:
-        cc = int(params.get("channel_count", 0) or 0)
-        if cc > 0:
-            expected_channel_count = cc
-    except (TypeError, ValueError):
-        expected_channel_count = None
-    if expected_channel_count is None and channels_spec.lower() == "all" and not is_url:
-        try:
-            from bioio import BioImage
-
-            bio = BioImage(raw_file_str)
-            dims = bio.dims
-            if hasattr(dims, "C") and int(dims.C) > 0:
-                expected_channel_count = int(dims.C)
-        except Exception as e:
-            logger.warning(f"[denoise] Could not resolve channel count from {raw_file_str} for skip-if-exists: {e}")
-
     # Check if output already exists and skip is enabled
     # Note: Output directory is now the final destination (e.g., Raw_Denoised/, BlackRefSubtracted_Denoised/)
-    if skip_if_exists and check_denoise_output_exists(
-        output_dir, channels_spec, tp_range, expected_channel_count=expected_channel_count
-    ):
+    if skip_if_exists and check_denoise_output_exists(output_dir, channels_spec, tp_range):
         logger.info("Denoised output already exists and skip_if_exists is enabled - skipping denoising")
         if output_callback:
             output_callback("[Denoise] Output already exists - skipping (skip_if_exists enabled)")
