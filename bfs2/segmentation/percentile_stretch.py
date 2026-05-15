@@ -801,8 +801,8 @@ def preprocess_merged_nucleus_crop(
         if smooth_radius > 0:
             logger.info(f"Applying Gaussian smoothing (radius={smooth_radius}) - matches GUI custom filter settings")
 
-        # CRITICAL FIX: Apply operations in GUI order (normalize FIRST, then smooth)
-        # This matches how the GUI processes images, unlike transforms.normalize_img
+        # Apply operations in GUI order (normalize FIRST, then smooth) — must
+        # match the GUI workflow rather than transforms.normalize_img's order.
 
         # Step 1: Apply normalization first (like GUI workflow)
         processed_crop = transforms.normalize_img(

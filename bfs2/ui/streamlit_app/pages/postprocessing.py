@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict, cast
 
 import streamlit as st
 
@@ -18,7 +18,7 @@ from bfs2.postprocessing.manifest_generator import scan_zarr_outputs
 from bfs2.utils.path_utils import join_paths, to_posix_path
 
 from ..params import get_param, get_params, save_params_csv_simple, set_param
-from ..state import add_completed_stage, get_state, set_state
+from ..state import add_completed_stage, get_state
 from ..state_manager import sm
 
 logger = logging.getLogger(__name__)
@@ -45,6 +45,83 @@ _MANIFEST_SUFFIX_RE = (
     r"csv|parquet"
     r"))+$"
 )
+# Typed shapes for postprocessing helpers. The *Item shapes (PackageItem) are
+# accreted across discovery + layout passes — many keys are optional. Use
+# ``total=False`` so each pass can add what it knows.
+
+
+class TiffFolder(TypedDict):
+    """Top-level TIFF folder discovered under the project root."""
+
+    name: str
+    path: str
+    file_count: int
+    folder_type: str  # "image" | "mask"
+
+
+class ZarrFolder(TypedDict):
+    """A directory containing one or more .zarr stores."""
+
+    name: str
+    path: str
+    zarr_count: int
+    folder_type: str
+
+
+class TiffTarget(TypedDict):
+    """Selectable conversion target (a folder or a recursive subfolder)."""
+
+    label: str
+    folder_name: str
+    folder_path: str
+    folder_type: str
+    target_path: str
+    target_rel_path: str
+    output_rel_dir: str
+    mode: str  # "all" | "branch" | "leaf"
+    file_count: int
+
+
+class _DirInfo(TypedDict):
+    """Internal helper struct used while expanding TIFF targets."""
+
+    dir_path: Path
+    rel_path: str
+    direct_tif_count: int
+    descendant_tif_count: int
+    has_child_tiff_dirs: bool
+
+
+class ChannelOption(TypedDict):
+    """Channel index + friendly name surfaced by ``_discover_channel_indices``."""
+
+    index: int
+    name: str
+    display: str
+
+
+class PackageItem(TypedDict, total=False):
+    """Zarr/artifact item flowing through discovery, layout, and packaging.
+
+    Different code paths set different keys (zarr vs artifact vs config),
+    so all keys are optional and consumers use ``.get(...)``.
+    """
+
+    label: str
+    name: str
+    path: str
+    relative_path: str
+    hierarchy_path: str
+    size_mb: float
+    item_type: str
+    folder_type: str
+    artifact_group: str
+    manifest_group: str
+    manifest_location_name: str
+    source_label: str
+    scene_name: str
+
+
 _SCENE_PATTERNS = (
     re.compile(r"(Position_S\d+)", re.IGNORECASE),
     re.compile(r"(Scene[_-]?\d+)", re.IGNORECASE),
@@ -69,7 +146,7 @@ def _is_mask_folder_name(name: str) -> bool:
     return "label" in name_lower
 
 
-def _param_as_bool(params: list[dict[str, Any]], key: str, default: bool = False) -> bool:
+def _param_as_bool(params: dict[str, str], key: str, default: bool = False) -> bool:
     """Parse boolean-ish parameter values stored in the session CSV."""
     value = get_param(params, key, default)
     if isinstance(value, bool):
@@ -82,12 +159,12 @@ def _param_as_bool(params: list[dict[str, Any]], key: str, default: bool = False
 # =============================================================================
 
 
-def _discover_tiff_folders(project_root: Path) -> list[dict[str, Any]]:
+def _discover_tiff_folders(project_root: Path) -> list[TiffFolder]:
     """Scan project_root for subdirectories containing TIFF files.
 
     Returns list of dicts with keys: name, path, file_count, folder_type.
     """
-    folders: list[dict[str, Any]] = []
+    folders: list[TiffFolder] = []
     if not project_root.is_dir():
         return folders
 
@@ -159,13 +236,13 @@ def _discover_tiff_folders(project_root: Path) -> list[dict[str, Any]]:
     return folders
 
 
-def _discover_tiff_targets(tiff_folders: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _discover_tiff_targets(tiff_folders: list[TiffFolder]) -> list[TiffTarget]:
     """Expand top-level TIFF folders into recursive selectable conversion targets."""
-    targets: list[dict[str, Any]] = []
+    targets: list[TiffTarget] = []
 
     for folder in tiff_folders:
         folder_path = Path(folder["path"])
-        dir_infos: list[dict[str, Any]] = []
+        dir_infos: list[_DirInfo] = []
 
         _skip_folders = {"sensorqc", "preprocesscrops", "roi_viz", "qc", "thumbnails", "preview", "__pycache__"}
         for dir_path in [folder_path, *sorted(p for p in folder_path.rglob("*") if p.is_dir())]:
@@ -246,9 +323,9 @@ def _discover_tiff_targets(tiff_folders: list[dict[str, Any]]) -> list[dict[str,
 
 
 def _discover_channel_indices(
-    params: list[dict[str, Any]],
-    tiff_targets: list[dict[str, Any]],
-) -> list[dict[str, Any]]:
+    params: dict[str, str],
+    tiff_targets: list[TiffTarget],
+) -> list[ChannelOption]:
     """Scan selected TIFF targets for channel ids and map them to friendly names."""
     chan_re = re.compile(r"_C(\d+)(?=[_.]|$)")
 
@@ -281,7 +358,7 @@ def _discover_channel_indices(
         except (ValueError, TypeError):
             pass
 
-    options: list[dict[str, Any]] = []
+    options: list[ChannelOption] = []
     used_labels: set[str] = set()
     for idx in sorted(found):
         name = str(get_param(params, f"ch{idx}_name", "") or "").strip()
@@ -328,7 +405,7 @@ def _find_latest_processing_params_file(project_root: Path) -> Path | None:
     return max(candidates, key=lambda path: path.stat().st_mtime)
 
 
-def _build_processing_params_item(project_root: Path) -> dict[str, Any] | None:
+def _build_processing_params_item(project_root: Path) -> PackageItem | None:
     """Build a package item for the copied processing-parameters CSV."""
     params_file = _find_latest_processing_params_file(project_root)
     if params_file is None or not params_file.is_file():
@@ -348,7 +425,7 @@ def _build_processing_params_item(project_root: Path) -> dict[str, Any] | None:
     }
 
 
-def _canonical_manifest_group_name(item: dict[str, Any]) -> str:
+def _canonical_manifest_group_name(item: PackageItem) -> str:
     """Collapse related zarr/artifact outputs onto the same FOV-like group name."""
     rel_path = item.get("relative_path") or item.get("path") or item.get("name") or "package"
     base_name = Path(str(rel_path)).stem
@@ -363,9 +440,9 @@ def _canonical_manifest_group_name(item: dict[str, Any]) -> str:
 
 
 def _group_package_items_for_manifests(
-    package_items: list[dict[str, Any]],
+    package_items: list[PackageItem],
     grouping: str = "per_scene",
-) -> dict[str, list[dict[str, Any]]]:
+) -> dict[str, list[PackageItem]]:
     """Group selected package items for manifest generation.
 
     Parameters
@@ -376,7 +453,7 @@ def _group_package_items_for_manifests(
         ``"per_type"`` — one manifest per output type defined by
         ``manifest_group`` (e.g., ``zarr_image``, ``artifact_features``).
     """
-    groups: dict[str, list[dict[str, Any]]] = {}
+    groups: dict[str, list[PackageItem]] = {}
     for item in package_items:
         if grouping == "per_type":
             group_name = str(item.get("manifest_group") or _canonical_manifest_group_name(item))
@@ -394,7 +471,7 @@ def _sanitize_path_component(value: str) -> str:
     return cleaned or "dataset"
 
 
-def _extract_scene_name(item: dict[str, Any]) -> str:
+def _extract_scene_name(item: PackageItem) -> str:
     """Infer a stable scene/FOV identifier including folder context.
 
     Builds a name like ``Raw_Crop_3500008161_20251118_Nikon1_S0`` from the
@@ -435,14 +512,14 @@ def _extract_scene_name(item: dict[str, Any]) -> str:
     return _sanitize_path_component(_canonical_manifest_group_name(item))
 
 
-def _source_label_for_item(item: dict[str, Any]) -> str:
+def _source_label_for_item(item: PackageItem) -> str:
     """Choose a compact label for the modality/source bucket."""
     source = item.get("source_label") or item.get("artifact_group") or item.get("folder_type") or "output"
     source_path = Path(str(source))
     return _sanitize_path_component(source_path.name or str(source))
 
 
-def _apply_dataset_layout(package_items: list[dict[str, Any]], dataset_name: str) -> list[dict[str, Any]]:
+def _apply_dataset_layout(package_items: list[PackageItem], dataset_name: str) -> list[PackageItem]:
     """Rewrite relative paths so copied/packaged data lands under one dataset root.
 
     Preserves the project folder hierarchy instead of flattening to scene/source_label.
@@ -450,9 +527,9 @@ def _apply_dataset_layout(package_items: list[dict[str, Any]], dataset_name: str
     Artifact items use their existing ``relative_path`` (project-relative).
     """
     dataset_root = _sanitize_path_component(dataset_name)
-    laid_out: list[dict[str, Any]] = []
+    laid_out: list[PackageItem] = []
     for item in package_items:
-        updated = dict(item)
+        updated: PackageItem = cast("PackageItem", dict(item))
         item_path = Path(str(item.get("path", "")))
         basename = item_path.name or f"{updated.get('name', 'item')}"
 
@@ -484,7 +561,7 @@ def _apply_dataset_layout(package_items: list[dict[str, Any]], dataset_name: str
 # =============================================================================
 
 
-def _discover_zarr_folders(project_root: Path) -> list[dict[str, Any]]:
+def _discover_zarr_folders(project_root: Path) -> list[ZarrFolder]:
     """Scan project_root for directories containing .zarr files.
 
     Groups by parent directory (e.g., "FixedOffsetCorrected", "Raw"),
@@ -505,7 +582,7 @@ def _discover_zarr_folders(project_root: Path) -> list[dict[str, Any]]:
         parent = zarr_path.parent
         dir_zarrs[str(parent)].append(zarr_path)
 
-    folders: list[dict[str, Any]] = []
+    folders: list[ZarrFolder] = []
     for parent_str, zarr_paths in sorted(dir_zarrs.items()):
         parent = Path(parent_str)
         # Use relative path from project_root for display name
@@ -534,9 +611,9 @@ def _discover_zarr_folders(project_root: Path) -> list[dict[str, Any]]:
     return folders
 
 
-def _discover_packaging_artifacts(project_root: Path) -> list[dict[str, Any]]:
+def _discover_packaging_artifacts(project_root: Path) -> list[PackageItem]:
     """Discover non-zarr outputs that should be packageable in postprocessing."""
-    artifacts: list[dict[str, Any]] = []
+    artifacts: list[PackageItem] = []
     seen_paths: set[Path] = set()
 
     def add_file(file_path: Path, group: str) -> None:
@@ -1235,7 +1312,7 @@ def render_postprocessing_page():
         ),
     )
 
-    selected_zarr_items: list[dict[str, Any]] = []
+    selected_zarr_items: list[PackageItem] = []
     _selected_zarrs = sm.get("post_selected_zarr_dirs", [])
     _zarr_out_prefix = sm.get("post_output_dir_name", "ZarrOut")
     for zf in zarr_folders:
@@ -1375,12 +1452,6 @@ def render_postprocessing_page():
             add_completed_stage("postprocessing")
             st.success("All postprocessing complete!")
 
-    # -------------------------------------------------------------------------
-    # Plugins
-    # -------------------------------------------------------------------------
-    st.header("Plugins")
-    _render_plugins_tab()
-
 
 # =============================================================================
 # ACTION: OME-Zarr Conversion
@@ -1390,8 +1461,8 @@ def render_postprocessing_page():
 def _run_zarr_conversion(
     *,
     project_root: Path,
-    all_targets: list[dict[str, Any]],
-    selected_targets: list[dict[str, Any]],
+    all_targets: list[TiffTarget],
+    selected_targets: list[TiffTarget],
     output_dir_name: str,
     chunk_mode: str,
     xy_chunk: int,
@@ -1441,21 +1512,21 @@ def _run_zarr_conversion(
     output_base = project_root / output_dir_name
     effective_xy_chunk = _FULL_EXTENT_SENTINEL if use_full_xy_chunk else xy_chunk
     effective_z_chunk = _FULL_EXTENT_SENTINEL if use_full_z_chunk else z_chunk
-    direct_child_targets: dict[str, list[dict[str, Any]]] = {}
+    direct_child_targets: dict[str, list[TiffTarget]] = {}
     for target in all_targets:
         if target.get("mode") == "all":
             continue
         if len(Path(target["target_rel_path"]).parts) == 1:
             direct_child_targets.setdefault(target["folder_name"], []).append(target)
 
-    expanded_targets: list[dict[str, Any]] = []
+    expanded_targets: list[TiffTarget] = []
     for target in selected_targets:
         if target.get("mode") == "all":
             expanded_targets.extend(direct_child_targets.get(target["folder_name"], [target]))
         else:
             expanded_targets.append(target)
 
-    normalized_targets: list[dict[str, Any]] = []
+    normalized_targets: list[TiffTarget] = []
     seen_target_paths: set[tuple[str, str]] = set()
     for target in expanded_targets:
         key = (target["folder_name"], target["target_rel_path"])
@@ -1465,7 +1536,7 @@ def _run_zarr_conversion(
         normalized_targets.append(target)
 
     # Drop descendants when an ancestor branch is already selected.
-    filtered_targets: list[dict[str, Any]] = []
+    filtered_targets: list[TiffTarget] = []
     for target in sorted(normalized_targets, key=lambda item: (item["folder_name"], item["target_rel_path"])):
         rel_path = Path(target["target_rel_path"])
         skip = False
@@ -1602,7 +1673,7 @@ def _run_zarr_conversion(
 def _run_network_copy(
     *,
     project_root: Path,
-    package_items: list[dict[str, Any]],
+    package_items: list[PackageItem],
     dataset_name: str,
     network_base: str,
     overwrite: bool,
@@ -1678,7 +1749,7 @@ def _run_network_copy(
 def _run_manifest_generation(
     *,
     project_root: Path,
-    package_items: list[dict[str, Any]],
+    package_items: list[PackageItem],
     manifest_output: str,
     manifest_format: str,
     manifest_name: str,
@@ -1794,358 +1865,3 @@ def _run_manifest_generation(
             logger.exception("Manifest generation failed")
             status.update(label="Manifest generation: FAILED", state="error")
             st.error(f"Manifest generation error: {e}")
-
-
-# =============================================================================
-# PLUGINS
-# =============================================================================
-
-
-def _coerce_numeric_widget_args(
-    default: Any,
-    min_value: Any,
-    max_value: Any,
-    step: Any,
-) -> tuple[Any, Any, Any, Any]:
-    """Normalize numeric widget args to a single type.
-
-    Streamlit's ``number_input`` and ``slider`` reject mixed int/float for
-    ``value``, ``min_value``, ``max_value`` and ``step``. If any argument is a
-    float the rest are coerced to float; otherwise everything is coerced to
-    int. ``None`` values are left as-is.
-    """
-    values = [default, min_value, max_value, step]
-    has_float = any(isinstance(v, float) for v in values if v is not None)
-    if has_float:
-
-        def cast(v: Any) -> Any:
-            return float(v) if v is not None else None
-    else:
-
-        def cast(v: Any) -> Any:
-            return int(v) if v is not None else None
-
-    return cast(default), cast(min_value), cast(max_value), cast(step)
-
-
-def _render_plugin_widget(widget: Any, plugin: Any, params: dict) -> Any:
-    """Render a single PluginWidget as a Streamlit widget and return its value.
-
-    Loads saved values from the processing_parameters.csv so that plugin
-    configurations persist across sessions and can be read by CLI/headless mode.
-    """
-    from bfs2.plugins.base import PluginWidget
-
-    if not isinstance(widget, PluginWidget):
-        return None
-
-    # Use the plugin's CSV key for the streamlit widget key and param lookup
-    csv_key = plugin.csv_key(widget.key)
-
-    if widget.widget_type == "number_input":
-        default, min_value, max_value, step = _coerce_numeric_widget_args(
-            widget.default, widget.min_value, widget.max_value, widget.step
-        )
-        sm.number_input(
-            widget.label,
-            csv_key,
-            default=default,
-            min_value=min_value,
-            max_value=max_value,
-            step=step,
-            help=widget.help,
-        )
-    elif widget.widget_type == "slider":
-        default, min_value, max_value, step = _coerce_numeric_widget_args(
-            widget.default,
-            widget.min_value if widget.min_value is not None else 0.0,
-            widget.max_value if widget.max_value is not None else 100.0,
-            widget.step,
-        )
-        sm.slider(
-            widget.label,
-            csv_key,
-            default=default,
-            min_value=min_value,
-            max_value=max_value,
-            step=step,
-            help=widget.help,
-        )
-    elif widget.widget_type == "checkbox":
-        sm.checkbox(
-            widget.label,
-            csv_key,
-            default=bool(widget.default),
-            help=widget.help,
-        )
-    elif widget.widget_type == "selectbox":
-        options = widget.options or []
-        sm.selectbox(
-            widget.label,
-            csv_key,
-            options=options,
-            default=widget.default,
-            help=widget.help,
-        )
-    elif widget.widget_type == "multiselect":
-        options = widget.options or []
-        # Default may be a list (from code) or a comma-separated string
-        # (when the plugin pre-seeded it from CSV).  Normalise to a list.
-        raw_default = widget.default if widget.default is not None else []
-        if isinstance(raw_default, str):
-            default_list = [v.strip() for v in raw_default.split(",") if v.strip()]
-        elif isinstance(raw_default, (list, tuple)):
-            default_list = [str(v) for v in raw_default]
-        else:
-            default_list = []
-        # Keep only defaults that are still in the options list so the widget
-        # doesn't crash when options change between renders (e.g. predictions
-        # CSV was regenerated with different class names).
-        default_list = [v for v in default_list if v in options]
-        sm.multiselect(
-            widget.label,
-            csv_key,
-            options=options,
-            default=default_list,
-            help=widget.help,
-        )
-    elif widget.widget_type in ("text_input", "file_path"):
-        sm.text_input(
-            widget.label,
-            csv_key,
-            default=str(widget.default) if widget.default else "",
-            help=widget.help,
-        )
-
-    return sm.get(csv_key, widget.default)
-
-
-def _collect_input_images(project_root: Path) -> dict[str, Path]:
-    """Collect available pipeline output paths for plugins."""
-    images: dict[str, Path] = {}
-
-    known_dirs = {
-        "raw": project_root / "raw",
-        "preprocessed": project_root / "preprocessed",
-        "segmented": project_root / "segmented",
-        "tracked": project_root / "tracked",
-        "features": project_root / "FEATURES",
-    }
-    for name, path in known_dirs.items():
-        if path.exists():
-            images[name] = path
-
-    skip_dirs = {
-        "configs",
-        "plugins",
-        "manifest_logs",
-        "ZarrOut",
-        "logs",
-        "plugin_output",
-        ".git",
-        "__pycache__",
-    }
-    if project_root.is_dir():
-        for subdir in project_root.iterdir():
-            if subdir.is_dir() and subdir.name not in skip_dirs and subdir.name not in images:
-                images[subdir.name] = subdir
-
-    return images
-
-
-def _render_plugins_tab() -> None:
-    """Render the Plugins section content.
-
-    Plugin widget values are persisted to processing_parameters.csv so they
-    can be read by headless/CLI mode. Each widget is stored as:
-    ``plugin_<plugin_id>_<widget_key>`` in the CSV.
-    """
-    from bfs2.plugins import builtin_plugins_dir, discover_all_plugins
-
-    st.markdown("### Plugins")
-
-    project_root = Path(get_state("project_root", "project"))
-    project_plugins_dir = project_root / "plugins"
-    builtin_dir = builtin_plugins_dir()
-    params = get_params()
-
-    # Discover plugins from BOTH the project's plugins/ directory and the
-    # installed bfs2/plugins/ package directory. Project plugins take priority
-    # on name collision so users can shadow built-ins with local variants.
-    # This keeps headless runs working even when project_plugins_dir doesn't
-    # exist yet (it's created as part of the pipeline output).
-    plugins = discover_all_plugins(project_plugins_dir, builtin_dir)
-
-    with st.expander("Plugin sources", expanded=False):
-        st.markdown(
-            f"- **Project plugins** (overrides built-ins): `{project_plugins_dir}` "
-            f"{'(not present)' if not project_plugins_dir.exists() else ''}\n"
-            f"- **Built-in plugins**: `{builtin_dir}`"
-        )
-        st.caption(
-            "Place `plugin_*.py` files in the project plugins folder to extend or "
-            "override the built-ins. Each plugin must subclass `BFS2Plugin`."
-        )
-
-    if not plugins:
-        st.warning(
-            "No plugins found in either the project plugin directory or the "
-            "built-in bfs2/plugins/ package. Check that the package is installed."
-        )
-        return
-
-    plugin_names = list(plugins.keys())
-
-    # Multi-select so the user can queue more than one plugin per run. The CSV
-    # value is persisted as a comma-separated list of plugin names so the CLI
-    # can pick it up in headless mode.
-    sm.multiselect(
-        "Select Plugin(s) to Run",
-        "plugin_selector_multi",
-        options=plugin_names,
-        default=[plugin_names[0]] if plugin_names else [],
-        param_name="plugin_selected",
-        help=(
-            "Choose one or more plugins. Selected plugins will run in order "
-            "when you click Run. The selection is saved to "
-            "processing_parameters.csv so headless CLI runs can reuse it."
-        ),
-    )
-    selected_names = sm.get("plugin_selector_multi") or []
-    # Normalise to a concrete list.
-    if not isinstance(selected_names, list):
-        selected_names = [selected_names] if selected_names else []
-
-    if not selected_names:
-        st.info("No plugin selected.")
-        return
-
-    input_images = _collect_input_images(project_root)
-
-    if input_images:
-        with st.expander("Available pipeline data", expanded=False):
-            for name, path in sorted(input_images.items()):
-                st.markdown(f"- **{name}**: `{path}`")
-    else:
-        st.warning("No pipeline output data found in the project directory.")
-
-    # Render each selected plugin's widgets and track per-plugin validation.
-    plugin_widget_params: dict[str, dict[str, Any]] = {}
-    plugin_validation_errors: dict[str, str | None] = {}
-    for selected_name in selected_names:
-        plugin = plugins.get(selected_name)
-        if plugin is None:
-            st.error(f"Plugin `{selected_name}` is no longer available.")
-            continue
-
-        with st.expander(f"{selected_name} (v{plugin.version})", expanded=True):
-            if plugin.author:
-                st.caption(f"**Author:** {plugin.author}")
-            if plugin.description:
-                st.markdown(plugin.description)
-
-            # Show metric definitions dropdown when plugin exposes them.
-            metric_defs = getattr(plugin, "metric_definitions", None)
-            if metric_defs:
-                with st.expander("Metric Reference", expanded=False):
-                    for col_name, col_desc in metric_defs.items():
-                        st.markdown(f"**`{col_name}`** — {col_desc}")
-
-            st.markdown("**Parameters:**")
-            widget_params: dict[str, Any] = {}
-            # get_widgets_for_render() lets plugins populate widget options
-            # from project context (e.g. classifier predictions CSV).
-            # Defaults to get_widgets() for plugins that don't override it.
-            all_widgets = plugin.get_widgets_for_render(project_root)
-            normal_widgets = [w for w in all_widgets if not getattr(w, "advanced", False)]
-            advanced_widgets = [w for w in all_widgets if getattr(w, "advanced", False)]
-            for widget in normal_widgets:
-                value = _render_plugin_widget(widget, plugin, params)
-                widget_params[widget.key] = value
-            if advanced_widgets:
-                with st.expander("Advanced", expanded=False):
-                    for widget in advanced_widgets:
-                        value = _render_plugin_widget(widget, plugin, params)
-                        widget_params[widget.key] = value
-
-            plugin_widget_params[selected_name] = widget_params
-            err = plugin.validate_inputs(widget_params, input_images)
-            plugin_validation_errors[selected_name] = err
-            if err:
-                st.error(f"Validation: {err}")
-
-    st.divider()
-
-    any_validation_error = any(err for err in plugin_validation_errors.values())
-    run_label = f"Run {len(selected_names)} Plugin(s)" if len(selected_names) > 1 else f"Run {selected_names[0]}"
-    if st.button(
-        run_label,
-        type="primary",
-        width="stretch",
-        disabled=any_validation_error,
-        key="run_plugin_btn",
-    ):
-        results: list[dict[str, Any]] = []
-        for selected_name in selected_names:
-            plugin = plugins.get(selected_name)
-            if plugin is None:
-                continue
-            widget_params = plugin_widget_params.get(selected_name, {})
-            with st.spinner(f"Running {selected_name}..."):
-                try:
-                    result = plugin.run(widget_params, project_root, input_images)
-                    if result.success:
-                        try:
-                            from bfs2.postprocessing.plugin_manifest import (
-                                write_plugin_manifest,
-                            )
-
-                            write_plugin_manifest(
-                                plugin.output_layout(project_root),
-                                plugin,
-                                result,
-                                widget_params,
-                            )
-                        except Exception as manifest_exc:
-                            logger.warning(
-                                "Plugin %s manifest write failed: %s",
-                                selected_name,
-                                manifest_exc,
-                            )
-                    results.append(
-                        {
-                            "plugin_name": selected_name,
-                            "success": result.success,
-                            "error_message": result.error_message,
-                            "output_paths": {k: str(v) for k, v in result.output_paths.items()},
-                            "summary": result.summary,
-                        }
-                    )
-                except Exception as exc:
-                    logger.exception("Plugin %s failed", selected_name)
-                    results.append(
-                        {
-                            "plugin_name": selected_name,
-                            "success": False,
-                            "error_message": str(exc),
-                        }
-                    )
-        set_state("plugin_results", results)
-
-    last_results = get_state("plugin_results", None)
-    if last_results:
-        st.divider()
-        for last_result in last_results:
-            name = last_result.get("plugin_name", "?")
-            if last_result.get("success"):
-                st.success(f"{name} completed successfully")
-                if last_result.get("summary"):
-                    st.markdown("**Results:**")
-                    for key, value in last_result["summary"].items():
-                        st.markdown(f"- **{key}:** {value}")
-                if last_result.get("output_paths"):
-                    st.markdown("**Output files:**")
-                    for out_name, path in last_result["output_paths"].items():
-                        st.markdown(f"- {out_name}: `{path}`")
-            else:
-                st.error(f"{name} failed: {last_result.get('error_message', 'Unknown error')}")

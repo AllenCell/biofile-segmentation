@@ -2,88 +2,97 @@
 
 Welcome to the **BFS2 (Bioimage Feature Suite 2)** documentation.
 
+BFS2 is a GPU-accelerated bioimage analysis pipeline for 3D+time microscopy data. It supports interactive Streamlit configuration, CSV-backed headless batch execution, and direct Python/CLI workflows for preprocessing, segmentation, feature extraction, classification, tracking, and OME-Zarr postprocessing.
+
 ## Quick Links
 
 - **[Installation Guide](installation.md)** - Detailed setup for all platforms
-- **[Quick Start Tutorial](quickstart.md)** - 5-minute walkthrough
-- **[Parameter Guide](BFS2_Parameter_Guide.md)** - Comprehensive reference for all 190+ parameters
-- **[CLI Usage](cli.md)** - Headless batch processing
+- **[Quick Start Tutorial](quickstart.md)** - GUI-to-headless workflow
+- **[CLI Usage](cli.md)** - Batch mode, CSV-backed standalone parity mode, and direct CLI commands
+- **[Parameter Guide](BFS2_Parameter_Guide.md)** - Parameter reference and tuning notes
+- **[Troubleshooting](troubleshooting.md)** - Common issues and fixes
 - **[GitHub Repository](https://github.com/AllenCell/biofile-segmentation)** - Source code
 
-## What is BFS2?
+## What BFS2 Does
 
-BFS2 is a comprehensive pipeline for processing 3D+time microscopy data, performing:
-
-- **Preprocessing**: Black reference subtraction, z-attenuation correction, photobleaching correction, denoising, label-free prediction
-- **Segmentation**: Cellpose 4 instance segmentation (nuclei & cytoplasm), Nellie structure/organelle segmentation
-- **Tracking**: Frame-to-frame cell tracking with mitosis detection and gap closing
-- **Feature Extraction**: Morphology, intensity, and texture measurements with CellProfiler integration
-- **Classification**: Random forest cell classification with annotation tools
-- **Postprocessing**: OME-Zarr conversion, manifest generation, network copy
-- **Remote Data Support**: Stream ND2/CZI files from S3/HTTPS without downloading
-- **Plugin System**: Custom postprocessing analyses with GUI integration
+- **Preprocessing**: raw extraction, black-reference correction, z-attenuation / photobleaching correction, denoising, label-free prediction, and cropping
+- **Segmentation**: Cellpose 4 nuclei/cell segmentation, optional Nellie structure segmentation, ROI detection, merged-object handling, and mask harmonization
+- **Feature extraction**: morphology, intensity, texture, CellProfiler/cp_measure features, and GPU-accelerated measurements
+- **Classification**: model-driven cell-state prediction from extracted features
+- **Tracking**: frame-to-frame object linking, gap closing, mitosis handling, physical-unit distance constraints, and phenotype-aware splitting
+- **Postprocessing**: OME-Zarr conversion, manifest generation, network copy, and plugin execution
 
 ## Pipeline Overview
 
+```text
+Raw Data
+  -> [Preprocess]
+  -> [Segment]
+  -> [Features]
+  -> [Classify]
+  -> [Track]
+  -> [Postprocess / Plugins]
 ```
-Raw Data -> Load Data -> [Crop] -> [Black Ref] -> [Z-Atten] -> [Denoise]
-         -> Segment -> Features -> [Classify] -> Track -> Visualization
+
+## Recommended Workflow
+
+The supported reproducible workflow is:
+
+1. Launch the GUI with `bfs2-ui` or `streamlit run BFS.py`.
+2. Configure and test parameters interactively on a small subset.
+3. Save the project configuration to `{project}/configs/processing_parameters.csv`.
+4. Create or save a file-list CSV for full-dataset processing.
+5. Run headlessly with `bfs batch`.
+
+```bash
+bfs batch \
+  /path/to/project/configs/processing_parameters.csv \
+  /path/to/project/paths_csv/file_list.csv \
+  --output-dir /path/to/project \
+  --stages preprocess,segment,features,classify,track,postprocess \
+  --gpu
 ```
 
-## Key Features
+For a single file using the same GUI-saved parameters:
 
-- **Dual Interface**: Streamlit GUI for interactive use + CLI/Python API for automation
-- **GPU Acceleration**: CUDA-optimized processing with dual-GPU support
-- **Remote File Support**: Stream data from S3/HTTPS URLs using byte-range requests
-- **Batch Processing**: Process multiple files with CLI or CSV-driven workflows
-- **Comprehensive Testing**: 1,400+ tests across unit, integration, and GUI suites
+```bash
+bfs pipeline \
+  --params-csv /path/to/project/configs/processing_parameters.csv \
+  --input-path /path/to/input.nd2 \
+  --output-dir /path/to/project \
+  --stages preprocess,segment,features,track \
+  --gpu
+```
 
-## Getting Started
+## CLI Mode Distinction
 
-1. **[Installation](installation.md)**: Clone the repository and install dependencies
-2. **[Quick Start](quickstart.md)**: Run your first analysis in 5 minutes
-3. **Configure parameters**: See the [Parameter Guide](BFS2_Parameter_Guide.md)
-4. **Run the pipeline**: Use GUI (`bfs2-ui`) or [CLI](cli.md) (`bfs pipeline`)
-5. **Analyze results**: Extract features, visualize tracks
+BFS2 now distinguishes two command-line modes:
 
-## Documentation
+| Mode | Use case | Parameter source |
+|---|---|---|
+| `bfs batch params.csv file_list.csv` | production multi-file headless runs | GUI-saved CSV |
+| `bfs <stage> --params-csv params.csv ...` | single-file or single-stage GUI-parity runs | GUI-saved CSV |
+| `bfs <stage> --explicit-flags ...` | quick debugging / ad hoc processing | command-line flags only |
+
+When GUI parity matters, use `bfs batch` or pass `--params-csv`. Direct standalone flags are intentionally a smaller convenience interface and should not be treated as a complete substitute for `processing_parameters.csv`.
+
+## Documentation Map
 
 ### User Guide
 
 - **[Installation Guide](installation.md)** - Windows, Linux, macOS, WSL setup
-- **[Quick Start](quickstart.md)** - 5-minute walkthrough
-- **[Parameter Guide](BFS2_Parameter_Guide.md)** - All 190+ parameters explained
-- **[CLI Usage](cli.md)** - Headless batch processing
+- **[Quick Start](quickstart.md)** - GUI setup and headless execution
+- **[CLI Usage](cli.md)** - Complete command-line reference and parity notes
+- **[Parameter Guide](BFS2_Parameter_Guide.md)** - Parameter explanations and tuning guidance
+- **[Nellie Structure Tuning](nellie_structure_tuning.md)** - Structure/organelle segmentation tuning
+- **[Plugin System](PLUGINS.md)** - Custom postprocessing plugins
 - **[Troubleshooting](troubleshooting.md)** - Common issues and solutions
 
 ### Developer Guide
 
 - **[Testing Guide](testing/index.md)** - Running and writing tests
 - **[Environment Setup](environment-setup.md)** - Dual environment configuration
-- **[Contributing](contributing.md)** - Guidelines for contributors
-
-### Parameter Reference
-
-The comprehensive parameter guide covers:
-
-- **190+ parameters** organized by processing stage
-- **Default values** and recommended ranges
-- **Tuning guidance** for different sample types
-- **30+ practical examples** for common use cases
-
-**Quick Parameter Reference:**
-
-- [Load Data & Input](BFS2_Parameter_Guide.md#2-load-data-input-parameters) (14 params)
-- [3D Bounding Box Cropping](BFS2_Parameter_Guide.md#3-test-cropping-parameters) (11 params) - with bandwidth optimization
-- [Black Reference](BFS2_Parameter_Guide.md#4-black-reference-subtraction) (11 params)
-- [Z-Attenuation](BFS2_Parameter_Guide.md#5-z-attenuation-photobleaching-correction) (20+ params)
-- [Denoising](BFS2_Parameter_Guide.md#6-cellpose-3-denoising) (16 params)
-- [Segmentation](BFS2_Parameter_Guide.md#7-segmentation-parameters) (60+ params)
-- [Tracking](BFS2_Parameter_Guide.md#8-tracking-parameters) (30+ params)
-- [Features](BFS2_Parameter_Guide.md#9-feature-extraction-parameters) (40+ params)
-- [Classification](BFS2_Parameter_Guide.md#10-classification-parameters) (15 params)
-- [Postprocessing](BFS2_Parameter_Guide.md#11-postprocessing-parameters) (20+ params)
-- [Visualization](BFS2_Parameter_Guide.md#12-visualization-parameters) (10 params)
+- **[Contributing](contributing.md)** - Contributor workflow
 
 ## Support
 
@@ -92,5 +101,4 @@ The comprehensive parameter guide covers:
 
 ## Version
 
-**Current Version**: 2.0.0
-**Last Updated**: 2026-04-01
+The package version is defined in `pyproject.toml` and should be treated as the source of truth for releases.

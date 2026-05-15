@@ -25,8 +25,6 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-import fire
-
 if TYPE_CHECKING:
     from typing import Literal
 
@@ -1203,7 +1201,6 @@ class BFS2CLI:
                 if ((_zarr_is_mask(item) and include_mask_zarrs) or (not _zarr_is_mask(item) and include_image_zarrs))
             ]
 
-        # Helper to filter scanned zarr items by selected_zarr_dirs
         def _filter_by_selected_zarrs(items: list) -> list:
             if not selected_zarr_dirs:
                 return items
@@ -1550,15 +1547,17 @@ class BFS2CLI:
         processes multiple files listed in a dataset CSV.
 
         Stage order matches the GUI: preprocess → segment → features →
-        classify → track → postprocess.  Classification runs before
-        tracking so that phenotype predictions are available for
-        phenotype-based track splitting.
+        classify → track → plugins → postprocess.  Classification runs
+        before tracking so that phenotype predictions are available for
+        phenotype-based track splitting. Plugins run before postprocess
+        so plugin outputs are packaged into OME-Zarr and the project
+        manifest in the same batch run.
 
         Args:
             params_csv: Path to processing_parameter.csv
             dataset_csv: Path to CSV with dataset paths (scene_path column)
             stages: Comma-separated list of stages to run
-                    (preprocess, segment, features, classify, track, postprocess, plugins)
+                    (preprocess, segment, features, classify, track, plugins, postprocess)
             output_dir: Base output directory
             gpu: Use GPU acceleration
             verbose: Show detailed output
@@ -1591,7 +1590,7 @@ class BFS2CLI:
 
         # Load parameters through the same migration/loader path used by the GUI.
         print(f"Loading parameters from: {params_csv}")
-        from .ui.streamlit_app.params import migrate_params_csv
+        from .config.params_io import migrate_params_csv
 
         migrate_params_csv(params_path)
         params = load_params_csv(params_path)
@@ -2917,6 +2916,63 @@ class BFS2CLI:
                 except Exception as e:
                     print(f"  Warning: failed to write tracking manifest: {e}")
 
+        # Run plugins BEFORE postprocess so plugin outputs are on disk when
+        # postprocess's discover_plugin_outputs/manifest pass walks
+        # plugin_output/. ``plugin_selected`` is stored in the CSV as a
+        # comma-separated list (a single name still works); discovery scans
+        # both the project's plugins/ dir and the installed bfs2/plugins/
+        # package dir so headless runs work even before any project-local
+        # plugin has been added.
+        if "plugins" in stages:
+            raw_selected = optional_param("plugin_selected", default=None)
+            selected_names = [n.strip() for n in str(raw_selected).split(",") if n.strip()] if raw_selected else []
+            if not selected_names:
+                print("  Skipping plugins: no plugin_selected in CSV")
+            else:
+                from bfs2.api import run_plugins
+                from bfs2.plugins import builtin_plugins_dir, discover_all_plugins
+                from bfs2.types.requests import PluginsRequest
+
+                project_plugins_dir = output_path / "plugins"
+                builtin_dir = builtin_plugins_dir()
+                discovered = discover_all_plugins(project_plugins_dir, builtin_dir)
+                if not discovered:
+                    print(f"  Error: no plugins discoverable in either {project_plugins_dir} or {builtin_dir}")
+                    return False
+
+                # Translate CSV plugin_<id>_<key> entries into per-plugin
+                # widget kwargs once (only for plugins we'll actually run).
+                plugin_params: dict[str, dict[str, Any]] = {}
+                for name in selected_names:
+                    if name in discovered:
+                        plugin = discovered[name]
+                        plugin_params[plugin.plugin_id] = _extract_plugin_params(plugin, params)
+
+                input_images = _collect_input_images_headless(output_path)
+                print(f"  Running {len(selected_names)} plugin(s): {', '.join(selected_names)}")
+
+                plugins_request = PluginsRequest(
+                    output_dir=output_path,
+                    plugin_names=selected_names,
+                    plugin_params=plugin_params,
+                    project_plugins_dir=project_plugins_dir,
+                    input_images=input_images,
+                    stop_on_error=False,
+                )
+                plugins_result = run_plugins(plugins_request)
+
+                for name in plugins_result.plugins_run:
+                    print(f"  Plugin '{name}' complete")
+                for name in plugins_result.plugins_failed:
+                    plugin_id = discovered[name].plugin_id if name in discovered else name
+                    pr = plugins_result.plugin_results.get(plugin_id)
+                    if pr is not None and getattr(pr, "error_message", None):
+                        print(f"  Plugin '{name}' failed: {pr.error_message}")
+                    else:
+                        print(f"  Plugin '{name}' failed")
+                if not plugins_result.success:
+                    return False
+
         # Run postprocessing if in stages
         if "postprocess" in stages:
             print("  Running postprocessing (OME-Zarr conversion)...")
@@ -3017,87 +3073,6 @@ class BFS2CLI:
             else:
                 print("  Postprocessing finished with errors")
                 return False
-
-        # Run plugins if in stages. ``plugin_selected`` is stored as a
-        # comma-separated list of plugin names (a single name still works),
-        # and discovery scans BOTH the project's plugins/ directory and the
-        # installed bfs2/plugins/ package directory — the latter makes
-        # headless runs work even when the project output path was just
-        # created and has no plugins/ subfolder.
-        if "plugins" in stages:
-            raw_selected = optional_param("plugin_selected", default=None)
-            selected_names = [n.strip() for n in str(raw_selected).split(",") if n.strip()] if raw_selected else []
-            if not selected_names:
-                print("  Skipping plugins: no plugin_selected in CSV")
-            else:
-                from bfs2.plugins import builtin_plugins_dir, discover_all_plugins
-
-                project_plugins_dir = output_path / "plugins"
-                builtin_dir = builtin_plugins_dir()
-                plugins = discover_all_plugins(project_plugins_dir, builtin_dir)
-                if not plugins:
-                    print(f"  Error: no plugins discoverable in either {project_plugins_dir} or {builtin_dir}")
-                    return False
-
-                print(f"  Running {len(selected_names)} plugin(s): {', '.join(selected_names)}")
-                # Collect input image directories (mirrors GUI logic) once.
-                input_images = _collect_input_images_headless(output_path)
-                any_failure = False
-                for selected_name in selected_names:
-                    if selected_name not in plugins:
-                        print(f"  Error: Plugin '{selected_name}' not found. Available: {list(plugins.keys())}")
-                        any_failure = True
-                        continue
-
-                    plugin = plugins[selected_name]
-                    widget_params = _extract_plugin_params(plugin, params)
-                    validation_error = plugin.validate_inputs(widget_params, input_images)
-                    if validation_error:
-                        print(f"  Plugin '{selected_name}' validation failed: {validation_error}")
-                        any_failure = True
-                        continue
-
-                    print(f"  Running plugin: {selected_name}")
-                    try:
-                        result = plugin.run(widget_params, output_path, input_images)
-                    except Exception as exc:
-                        print(f"  Plugin '{selected_name}' raised: {exc}")
-                        any_failure = True
-                        continue
-
-                    if result.success:
-                        print(f"  Plugin '{selected_name}' complete")
-                        if result.output_paths:
-                            for label, path in result.output_paths.items():
-                                print(f"    {label}: {path}")
-                        if result.summary:
-                            for k, v in result.summary.items():
-                                print(f"    {k}: {v}")
-                        # Emit per-plugin manifest inventorying artifacts so
-                        # reviewers have a machine-readable list of what
-                        # each plugin produced. The project-level
-                        # postprocessing pass walks ``plugin_output/`` via
-                        # ``discover_plugin_outputs`` — the manifests are
-                        # informational, not the consumption mechanism.
-                        try:
-                            from bfs2.postprocessing.plugin_manifest import (
-                                write_plugin_manifest,
-                            )
-
-                            write_plugin_manifest(
-                                plugin.output_layout(output_path),
-                                plugin,
-                                result,
-                                widget_params,
-                            )
-                        except Exception as manifest_exc:
-                            print(f"  Warning: failed to write plugin manifest for '{selected_name}': {manifest_exc}")
-                    else:
-                        print(f"  Plugin '{selected_name}' failed: {result.error_message}")
-                        any_failure = True
-
-                if any_failure:
-                    return False
 
         return {
             "success": True,
@@ -3347,13 +3322,20 @@ def _install_signal_handlers():
 
 
 def main():
-    """CLI entrypoint."""
+    """CLI entrypoint.
+
+    Routes through the parity-aware console surface (``bfs2.cli_entry.main``)
+    so that argument-driven and CSV-backed modes share a single entrypoint.
+    Console guards and signal handlers are installed here so they apply
+    regardless of which subcommand the parity console dispatches to.
+    """
+    from .cli_entry import main as _parity_main
     from .utils.console_guard import install_console_guards
 
     install_console_guards()
     _install_signal_handlers()
     try:
-        fire.Fire(BFS2CLI)
+        _parity_main()
     except KeyboardInterrupt:
         print("\nInterrupted by user")
         sys.exit(130)

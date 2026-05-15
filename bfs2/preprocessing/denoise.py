@@ -32,7 +32,6 @@ logger = logging.getLogger(__name__)
 # Import debug utilities
 try:
     from ..utils.debug_utils import (
-        BatchProgressLogger,
         PerformanceTimer,
         log_array_operation,
         log_file_io,
@@ -62,16 +61,6 @@ except ImportError:
 
         def __exit__(self, *args):
             return False
-
-    class BatchProgressLogger:
-        def __init__(self, *args, **kwargs):
-            pass
-
-        def update(self, *args):
-            pass
-
-        def finish(self):
-            pass
 
 
 def _venv_python(venv_dir: Path) -> Path | None:
@@ -1165,7 +1154,6 @@ def denoise_batch_from_csv(
     cp3_env_name: str = "bfs2-cp3",
     progress_callback=None,
     output_callback=None,
-    output_folder_name: str = "Raw_Denoised",
 ) -> BatchProcessingLogger:
     """
     Run batch denoising on multiple files from a CSV dataset.
@@ -1193,10 +1181,6 @@ def denoise_batch_from_csv(
         Callback for progress updates: callback(current, total, filename)
     output_callback : callable, optional
         Callback for log messages: callback(message)
-    output_folder_name : str, optional
-        Output folder name indicating preprocessing chain
-        (e.g., "Raw_Denoised", "BlackRefSubtracted_Denoised",
-        "BlackRefSubtracted_AttenuationCorrected_Denoised"), by default "Raw_Denoised"
 
     Returns
     -------
@@ -1211,7 +1195,6 @@ def denoise_batch_from_csv(
     ...     output_base_dir=Path("project/Raw_Denoised"),
     ...     params=denoise_params,
     ...     scene_sel="all",
-    ...     output_folder_name="Raw_Denoised"
     ... )
     >>> print(logger.get_summary())
     """

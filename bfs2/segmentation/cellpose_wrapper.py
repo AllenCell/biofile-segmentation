@@ -75,18 +75,10 @@ def check_cellpose_anisotropic_flow3d_support() -> bool:
         return False
 
 
-# Keep old name as alias for backwards compatibility
-check_cellpose_tuple_flow3d_support = check_cellpose_anisotropic_flow3d_support
-
-
 class CellposeAnisotropicSmoothingError(Exception):
     """Raised when anisotropic flow smoothing is requested but Cellpose doesn't support it."""
 
     pass
-
-
-# Keep old name as alias for backwards compatibility
-CellposeTupleSupportError = CellposeAnisotropicSmoothingError
 
 
 def _validate_flow3d_smooth(flow3D_smooth: float | list[float]) -> None:

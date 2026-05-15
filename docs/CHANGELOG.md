@@ -5,6 +5,24 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.9.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.8.6...v2.9.0) (2026-05-05)
+
+
+### Added
+
+* **cli:** add argument-driven standalone parity mode ([#210](https://github.com/AllenCell/biofile-segmentation/issues/210)) ([ffb3daf](https://github.com/AllenCell/biofile-segmentation/commit/ffb3daf7e24eb11e74f4b5ea2084f387ddd8285c))
+
+
+### Fixed
+
+* **config:** normalize legacy boolean migration values ([#208](https://github.com/AllenCell/biofile-segmentation/issues/208)) ([a560af6](https://github.com/AllenCell/biofile-segmentation/commit/a560af66cff5b16e244c37de08656889f0b6640f))
+* **plugins:** vectorize fluidization metrics and fix correctness bugs ([#212](https://github.com/AllenCell/biofile-segmentation/issues/212)) ([ab94eeb](https://github.com/AllenCell/biofile-segmentation/commit/ab94eeb0069bb51cad7ad77a983398a12e414526))
+
+
+### Maintenance
+
+* **features:** remove unused cp_measure_gpu backwards-compat aliases ([#215](https://github.com/AllenCell/biofile-segmentation/issues/215)) ([827d10d](https://github.com/AllenCell/biofile-segmentation/commit/827d10db0a826d5d9b73cf5f19aed0ed14138e2f))
+
 ## [2.8.6](https://github.com/AllenCell/biofile-segmentation/compare/v2.8.5...v2.8.6) (2026-04-23)
 
 

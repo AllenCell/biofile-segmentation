@@ -1392,9 +1392,3 @@ def get_ferret_gpu(
         results[f"MaxFeretDiameter_{plane_name}"] = max_f
 
     return results
-
-
-# Aliases for backward compatibility
-get_sizeshape = get_sizeshape_gpu
-get_zernike = get_zernike_gpu
-get_ferret = get_ferret_gpu

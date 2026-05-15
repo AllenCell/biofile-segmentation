@@ -2485,7 +2485,6 @@ def create_full_annotation_interface(
     # Store visualization_state reference for position tracking
     state._visualization_state = visualization_state
 
-    # Now create summary widget with the actual state
     summary_widget, _ = create_annotation_summary_widget(state, template)
 
     # Set up scene_id field update when scene changes in visualization state
@@ -2549,8 +2548,7 @@ def create_full_annotation_interface(
     except Exception as e:
         logger.debug(f"Could not populate initial annotation summary: {e}")
 
-    # Now connect widgets to call update_summary after their actions
-    # Monkey-patch the annotation_widget's call to include summary update
+    # Monkey-patch annotation_widget.__call__ to invoke update_summary after each action.
     original_annotation_call = annotation_widget.__call__
 
     def annotation_with_summary(*args, **kwargs):
@@ -2820,7 +2818,6 @@ def create_full_annotation_interface(
             """Get class-to-color mapping from state (editable) or template fallback."""
             colors = {}
 
-            # Helper to convert hex to RGBA
             def hex_to_rgba(hex_color):
                 hex_color = hex_color.lstrip("#")
                 try:

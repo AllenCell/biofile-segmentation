@@ -416,14 +416,14 @@ def test_cli_build_artifact_items_strips_display_labels(tmp_path):
 @pytest.mark.unit
 class TestCoerceNumericWidgetArgs:
     def test_all_int_stays_int(self):
-        from bfs2.ui.streamlit_app.pages.postprocessing import _coerce_numeric_widget_args
+        from bfs2.ui.streamlit_app.pages.plugins import _coerce_numeric_widget_args
 
         default, lo, hi, step = _coerce_numeric_widget_args(5, 0, 10, 1)
         assert (default, lo, hi, step) == (5, 0, 10, 1)
         assert all(isinstance(v, int) for v in (default, lo, hi, step))
 
     def test_mixed_becomes_float(self):
-        from bfs2.ui.streamlit_app.pages.postprocessing import _coerce_numeric_widget_args
+        from bfs2.ui.streamlit_app.pages.plugins import _coerce_numeric_widget_args
 
         # This mirrors the broken plugin_spheroid_thickness widgets that
         # caused StreamlitMixedNumericTypesError: int default with float bounds.
@@ -435,7 +435,7 @@ class TestCoerceNumericWidgetArgs:
         assert all(isinstance(v, float) for v in (default, lo, hi, step))
 
     def test_none_values_preserved(self):
-        from bfs2.ui.streamlit_app.pages.postprocessing import _coerce_numeric_widget_args
+        from bfs2.ui.streamlit_app.pages.plugins import _coerce_numeric_widget_args
 
         default, lo, hi, step = _coerce_numeric_widget_args(5, None, None, None)
         assert default == 5
@@ -444,7 +444,7 @@ class TestCoerceNumericWidgetArgs:
         assert step is None
 
     def test_all_float_stays_float(self):
-        from bfs2.ui.streamlit_app.pages.postprocessing import _coerce_numeric_widget_args
+        from bfs2.ui.streamlit_app.pages.plugins import _coerce_numeric_widget_args
 
         default, lo, hi, step = _coerce_numeric_widget_args(0.5, 0.0, 1.0, 0.1)
         assert default == 0.5

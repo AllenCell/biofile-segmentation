@@ -19,7 +19,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from .annotation_manager import AnnotationManager
+from .annotation_manager import CellAnnotationManager
 from .classifier_trainer import ClassifierTrainer
 from .feature_loader import FeatureLoader
 from .model_paths import resolve_classification_model
@@ -219,9 +219,9 @@ class BatchClassifier:
         id_col: str = "auto",
         timepoint_col: str = "timepoint",
         min_confidence: float = 0.5,
-    ) -> AnnotationManager:
+    ) -> CellAnnotationManager:
         """
-        Predict and convert to AnnotationManager format.
+        Predict and convert to CellAnnotationManager format.
 
         Parameters
         ----------
@@ -237,7 +237,7 @@ class BatchClassifier:
 
         Returns
         -------
-        AnnotationManager
+        CellAnnotationManager
             Annotations from predictions
         """
         predictions_df = self.predict(
@@ -248,7 +248,7 @@ class BatchClassifier:
         )
 
         # Create annotation manager
-        manager = AnnotationManager(class_names=["unlabeled"] + self.trainer.class_names)
+        manager = CellAnnotationManager(class_names=["unlabeled"] + self.trainer.class_names)
 
         # Filter by confidence and add annotations
         for _, row in predictions_df.iterrows():
