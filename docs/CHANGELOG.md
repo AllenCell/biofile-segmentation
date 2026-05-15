@@ -5,6 +5,21 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.4.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.3.0...v2.4.0) (2026-04-10)
+
+
+### Added
+
+* **visualization:** add OME-Zarr support to Napari viewer and annotation tools ([#141](https://github.com/AllenCell/biofile-segmentation/pull/141), [3e51ca8](https://github.com/AllenCell/biofile-segmentation/commit/3e51ca85dbddea9224027dd40e8cf5c69b2f80f6))
+
+
+### Fixed
+
+* **segment,postprocess:** address CodeRabbit review for PR [#140](https://github.com/AllenCell/biofile-segmentation/issues/140) ([fe2d05d](https://github.com/AllenCell/biofile-segmentation/commit/fe2d05d8f63f1ac23c6f52b072dc2630e8be34d3))
+* **segment,postprocess:** downcast oversized mask dtypes, zarr 3.1 compat ([421ac37](https://github.com/AllenCell/biofile-segmentation/commit/421ac37b02ec8593a4ccf4d1ae6a1225ce62a573))
+* **segment,postprocess:** downcast oversized mask dtypes, zarr 3.1 compat ([724ea06](https://github.com/AllenCell/biofile-segmentation/commit/724ea0648def6a2e0007d7b500bd6c03b925673b))
+* **visualization:** resolve CodeRabbit findings for OME-Zarr viewer support ([#141](https://github.com/AllenCell/biofile-segmentation/pull/141), [4351545](https://github.com/AllenCell/biofile-segmentation/commit/43515456bcf9296d8df5ecfd86663c0c4da723a8))
+
 ## [2.3.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.2.0...v2.3.0) (2026-04-10)
 
 
