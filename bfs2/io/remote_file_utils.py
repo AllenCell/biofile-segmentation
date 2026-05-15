@@ -1762,25 +1762,34 @@ class RemoteND2Reader:
             if len(x_arr) == 0 or len(y_arr) == 0:
                 return None, None
 
-            # Round XY to nearest 100 um to cluster scenes (handles stage drift)
-            # IMPORTANT: Preserve order of first occurrence (acquisition order), don't use np.unique which sorts
-            xy_rounded = [(round(x_arr[i] / 100) * 100, round(y_arr[i] / 100) * 100) for i in range(len(x_arr))]
+            # Cluster scene positions by distance (handles stage drift without
+            # rounding that can merge distinct nearby positions).
+            # IMPORTANT: Preserve order of first occurrence (acquisition order).
+            # Assumes < 1 µm stage drift during Z-stack acquisition (typical for
+            # well-equilibrated motorized stages; < 0.25 µm/hour observed drift).
+            DRIFT_TOLERANCE_UM = 1.0
+            unique_xy_ordered: list[tuple[float, float]] = []
+            scene_assignments: list[int] = []
 
-            # Get unique positions in order of first occurrence
-            seen = set()
-            unique_xy_ordered = []
-            for xy in xy_rounded:
-                if xy not in seen:
-                    seen.add(xy)
-                    unique_xy_ordered.append(xy)
+            for i in range(len(x_arr)):
+                x, y = float(x_arr[i]), float(y_arr[i])
+                # Skip NaN positions (e.g. unchecked/disabled points in NIS-Elements).
+                # Assign to the previous scene to avoid inflating scene count.
+                if x != x or y != y:  # NaN != NaN is always True
+                    scene_assignments.append(scene_assignments[-1] if scene_assignments else 0)
+                    continue
+                # Find closest existing cluster
+                matched = False
+                for idx, (cx, cy) in enumerate(unique_xy_ordered):
+                    if ((x - cx) ** 2 + (y - cy) ** 2) ** 0.5 < DRIFT_TOLERANCE_UM:
+                        scene_assignments.append(idx)
+                        matched = True
+                        break
+                if not matched:
+                    scene_assignments.append(len(unique_xy_ordered))
+                    unique_xy_ordered.append((x, y))
 
             num_scenes = len(unique_xy_ordered)
-
-            # Assign each frame to a scene (using acquisition order)
-            scene_assignments = []
-            for xy in xy_rounded:
-                scene_idx = unique_xy_ordered.index(xy)
-                scene_assignments.append(scene_idx)
 
             scene_assignments = np.array(scene_assignments)
 

@@ -468,23 +468,7 @@ def sync_widget_state_from_params(params: dict[str, str]) -> None:
         param_value = get_param(params, name, widget_default)
         parser = multiselect_param_parsers.get(name)
         final_value = parser(param_value) if parser is not None else param_value
-        # Debug: log segment params being synced
-        if name.startswith("seg_") and name in (
-            "seg_run_nuclei",
-            "seg_run_cyto",
-            "seg_downsample",
-            "seg_batch_size",
-            "seg_use_gpu",
-            "seg_roi_enable",
-            "seg_model_nuc",
-            "seg_nuclei_method",
-            "seg_nuclei_input_source",
-            "seg_cell_input_source",
-        ):
-            _sync_log.info(
-                f"SYNC SET: {name} = {final_value!r} "
-                f"(csv_raw={params.get(name, 'MISSING')!r}, default={widget_default!r})"
-            )
+        _sync_log.debug("SYNC SET: %s = %r", name, final_value)
         st.session_state[name] = final_value
 
     # Rehydrate custom widget aliases that are not param names directly but are
@@ -510,12 +494,7 @@ def sync_widget_state_from_params(params: dict[str, str]) -> None:
 
     st.session_state["_widget_params_signature"] = signature
     st.session_state["_params_widget_reload_required"] = False
-    _sync_log.info(
-        "SYNC COMPLETE: seg_run_nuclei=%r, seg_downsample=%r, seg_batch_size=%r in session_state",
-        st.session_state.get("seg_run_nuclei"),
-        st.session_state.get("seg_downsample"),
-        st.session_state.get("seg_batch_size"),
-    )
+    _sync_log.info("SYNC COMPLETE: %d parameters hydrated from CSV into session_state", len(DEFAULT_PARAMS))
 
 
 def reset_state(keys: list[str] | None = None) -> None:
