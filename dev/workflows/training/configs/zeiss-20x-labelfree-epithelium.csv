@@ -1,0 +1,22 @@
+Parameter,Value,Stage,Description
+input_mode,Single File,io,Input mode
+nuclei_channel_index,0,metadata,Predicted nuclei become channel 0 after label-free
+voxel_xy_um,0.46,metadata,XY voxel size in microns (Zeiss 20x air typical)
+voxel_z_um,1.0,metadata,Z voxel size in microns
+blackref_enabled,False,preprocess,Skip black-ref (label-free predictor handles it)
+zatt_enabled,False,preprocess,Z-attenuation correction
+denoise_enabled,False,preprocess,Disabled — predictor input must stay raw
+label_free_enabled,True,preprocess,Run the label-free predictor
+label_free_model,labelfree_zeiss20x_v2,preprocess,Replace with your trained label-free model
+seg_run_nuclei,True,segment,Run nuclei segmentation
+seg_model_nuc,cpsam,segment,Cellpose model on predicted channel
+seg_nuclei_method,3D,segment,3D segmentation
+seg_diameter,22,segment,Nucleus diameter at 20x (smaller pixel scale)
+seg_min_size,80,segment,Minimum object size at 20x
+cp_enable_intensity,True,features,Enable intensity features
+cp_enable_shape,True,features,Enable shape features
+pp_plugins,epithelium_thickness,plugins,Plugin chain (comma-separated)
+thickness_xy_grid_um,5.0,plugins,Thickness sampling grid in microns
+thickness_smoothing,1.5,plugins,Smoothing radius in pixels
+pp_enabled,True,postprocess,Run postprocessing
+zarr_format,2,postprocess,OME-Zarr format version

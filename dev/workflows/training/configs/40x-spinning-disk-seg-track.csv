@@ -1,0 +1,26 @@
+Parameter,Value,Stage,Description
+input_mode,Single File,io,Input mode: single file or CSV file list
+nuclei_channel_index,0,metadata,Index of the nuclear channel
+voxel_xy_um,0.27,metadata,XY voxel size in microns (40x spinning-disk typical)
+voxel_z_um,0.5,metadata,Z voxel size in microns
+blackref_enabled,True,preprocess,Subtract black reference frame
+zatt_enabled,False,preprocess,Z-attenuation correction (disable unless depth dimming visible)
+denoise_enabled,False,preprocess,Cellpose 3 denoising (off by default; opt in)
+seg_run_nuclei,True,segment,Run nuclei segmentation
+seg_model_nuc,cpsam,segment,Cellpose model name or path to .pth
+seg_nuclei_method,3D,segment,Use full 3D segmentation (vs 2D stitched)
+seg_diameter,28,segment,Expected nucleus diameter at 40x
+seg_flow_threshold,0.4,segment,Cellpose flow error threshold
+seg_cellprob_threshold,0.0,segment,Cellpose cell probability threshold
+seg_min_size,150,segment,Minimum object size in voxels
+seg_enable_merged,True,segment,Detect and re-segment merged nuclei
+feature_output_format,parquet,features,Feature table output format
+cp_enable_intensity,True,features,Enable intensity features
+cp_enable_shape,True,features,Enable shape features
+cp_enable_texture,False,features,Texture features (off by default; expensive)
+track_method,hybrid,track,Tracking method (overlap | hungarian | hybrid)
+track_search_radius,50,track,Search radius for linking in pixels
+track_gap_frames,2,track,Maximum gap for gap closing
+track_min_track_length,3,track,Minimum track length to keep
+pp_enabled,True,postprocess,Run postprocessing (Zarr + manifests)
+zarr_format,2,postprocess,OME-Zarr format version
