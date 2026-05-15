@@ -5,6 +5,33 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.3.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.2.0...v2.3.0) (2026-04-10)
+
+
+### Added
+
+* **postprocess,docs,ui:** add pyramid OME-Zarr, fix annotator, update docs ([5bb3e28](https://github.com/AllenCell/biofile-segmentation/commit/5bb3e2830c11d608c490c658b4aa2636ab901515))
+
+
+### Fixed
+
+* **coverage:** add pragma no cover to integration-only 2D code paths ([99a252e](https://github.com/AllenCell/biofile-segmentation/commit/99a252e14dccfef740ccce13a01f0a7b063b1413))
+* **coverage:** add pragma no cover to per-scene 2D bypass branches ([0edaa34](https://github.com/AllenCell/biofile-segmentation/commit/0edaa34342f33ed030b0d6bc7d4e2f851e36d43f))
+* **lint:** remove unused variable, rename loop var, drop unused import ([0335987](https://github.com/AllenCell/biofile-segmentation/commit/0335987d471ba5c9b103284b85bd9c0ec71901fc))
+* **postprocessing:** preserve 2D dimensionality on empty mask early return ([42a171d](https://github.com/AllenCell/biofile-segmentation/commit/42a171d69df92309299c14b41aa28e6b3b901311))
+* **postprocess:** read source TIFFs for pyramid instead of zarr level 0 ([7ae822f](https://github.com/AllenCell/biofile-segmentation/commit/7ae822f74079e354f0693dd76069c6c5e8189e7b))
+* **preprocessing:** always overwrite in 2D pass-through copy ([3fce2b6](https://github.com/AllenCell/biofile-segmentation/commit/3fce2b6e61be7c719be08f9d697504d3530f7be2))
+* **preprocessing:** resolve CodeRabbit review issues for PR [#137](https://github.com/AllenCell/biofile-segmentation/issues/137) ([cd7cb29](https://github.com/AllenCell/biofile-segmentation/commit/cd7cb29d41ca14ba4a3a2e67a32c89e92a51bbd4))
+* **segmentation:** support 2D datasets across all processing stages ([1b21898](https://github.com/AllenCell/biofile-segmentation/commit/1b21898a8d05a9ac845679fb689003dff9a6f824))
+* **review:** resolve all CodeRabbit issues from PR [#138](https://github.com/AllenCell/biofile-segmentation/issues/138) ([376b9a9](https://github.com/AllenCell/biofile-segmentation/commit/376b9a951228d7d42351574bde266ac67a981f71))
+* **segmentation,preprocessing:** resolve CodeRabbit round-2 review issues ([fdb9ce7](https://github.com/AllenCell/biofile-segmentation/commit/fdb9ce742b311df4e2bc788d6a81f51f16dcd313))
+* **segmentation,preprocessing:** resolve CodeRabbit round-3 review issues ([e211e54](https://github.com/AllenCell/biofile-segmentation/commit/e211e540273706b862169d796ad866f05c5aaf84))
+
+
+### Testing
+
+* **postprocess:** add coverage tests, pragma no cover for GUI-only code ([eb59c3b](https://github.com/AllenCell/biofile-segmentation/commit/eb59c3b026e5f713df6a3891c903aa3bb1e0821c))
+
 ## [2.2.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.1.5...v2.2.0) (2026-04-09)
 
 
