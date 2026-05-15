@@ -21,14 +21,14 @@ Simply run the installer and follow the interactive prompts to select your Pytho
 cd C:\path\to\BFS
 
 # Run interactive installer
-.\install.ps1
+.\install\install.ps1
 ```
 
 ### Windows (CMD)
 
 ```cmd
 cd C:\path\to\BFS
-install.bat
+install/install.bat
 ```
 
 ### Linux / WSL
@@ -38,10 +38,10 @@ install.bat
 cd /path/to/BFS
 
 # Make script executable (first time only)
-chmod +x install.sh
+chmod +x install/install.sh
 
 # Run interactive installer
-./install.sh
+./install/install.sh
 ```
 
 ## Interactive Dialogs
@@ -104,57 +104,57 @@ For automated deployments or CI/CD pipelines, use command-line arguments:
 
 ```powershell
 # Specific Python version
-.\install.ps1 -PythonVersion 3.13
+.\install\install.ps1 -PythonVersion 3.13
 
 # Free-threading Python
-.\install.ps1 -PythonVersion 3.14t
+.\install\install.ps1 -PythonVersion 3.14t
 
 # CPU-only installation
-.\install.ps1 -NoGpu
+.\install\install.ps1 -NoGpu
 
 # Full non-interactive (uses defaults: Python 3.13, GPU enabled)
-.\install.ps1 -NoPrompt
+.\install\install.ps1 -NoPrompt
 
 # Development installation
-.\install.ps1 -Dev -PythonVersion 3.13
+.\install\install.ps1 -Dev -PythonVersion 3.13
 ```
 
 ### Windows (CMD)
 
 ```cmd
 :: Specific Python version
-install.bat --python 3.13
+install/install.bat --python 3.13
 
 :: Free-threading Python
-install.bat --python 3.14t
+install/install.bat --python 3.14t
 
 :: CPU-only
-install.bat --no-gpu
+install/install.bat --no-gpu
 
 :: Non-interactive with defaults
-install.bat --no-prompt
+install/install.bat --no-prompt
 
 :: Development installation
-install.bat --dev --python 3.13
+install/install.bat --dev --python 3.13
 ```
 
 ### Linux / WSL
 
 ```bash
 # Specific Python version
-./install.sh --python 3.13
+./install/install.sh --python 3.13
 
 # Free-threading Python
-./install.sh --python 3.14t
+./install/install.sh --python 3.14t
 
 # CPU-only
-./install.sh --no-gpu
+./install/install.sh --no-gpu
 
 # Non-interactive with defaults
-./install.sh --no-prompt
+./install/install.sh --no-prompt
 
 # Development installation
-./install.sh --dev --python 3.13
+./install/install.sh --dev --python 3.13
 ```
 
 ## Installation Options Reference
@@ -315,11 +315,11 @@ For automated pipelines, use non-interactive mode:
 # GitHub Actions example
 - name: Install BFS2
   run: |
-    chmod +x install.sh
-    ./install.sh --python 3.13 --no-prompt --dev
+    chmod +x install/install.sh
+    ./install/install.sh --python 3.13 --no-prompt --dev
 ```
 
 ```powershell
 # Azure DevOps / Windows example
-.\install.ps1 -PythonVersion 3.13 -NoPrompt -Dev
+.\install\install.ps1 -PythonVersion 3.13 -NoPrompt -Dev
 ```

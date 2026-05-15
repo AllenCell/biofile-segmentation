@@ -880,7 +880,7 @@ pytest: command not found
 **Solution:**
 ```bash
 conda activate BFS
-uv pip install --system -r requirements-dev.txt
+uv pip install --system -r install/requirements/requirements-dev.txt
 pytest
 ```
 

@@ -1,5 +1,6 @@
 # Development and Testing Dependencies
-# Version constraints match pyproject.toml [project.optional-dependencies.dev]
+# AUTO-GENERATED from pyproject.toml by scripts/sync_deps.py
+# Do not edit manually — run: python scripts/sync_deps.py
 
 # Testing Framework
 pytest>=9.0

@@ -9,7 +9,7 @@ Welcome to the BFS2 testing documentation. This guide covers everything you need
 pip install uv
 
 # Install dependencies
-uv pip install --system -r requirements-dev.txt
+uv pip install --system -r install/requirements/requirements-dev.txt
 
 # Run all tests
 pytest

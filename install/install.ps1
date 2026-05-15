@@ -260,12 +260,13 @@ if (-not $NoPrompt -and -not $NoCp3) {
 }
 
 # -----------------------------------------------------------------------------
-# Step 5: Get script directory
+# Step 5: Get repo root directory
 # -----------------------------------------------------------------------------
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-Set-Location $ScriptDir
+$RepoRoot = Split-Path -Parent $ScriptDir
+Set-Location $RepoRoot
 
-Write-Host "[5/8] Working directory: $ScriptDir" -ForegroundColor Yellow
+Write-Host "[5/8] Working directory: $RepoRoot" -ForegroundColor Yellow
 
 # -----------------------------------------------------------------------------
 # Helper function: Find system Python

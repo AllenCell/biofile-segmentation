@@ -9,7 +9,7 @@ on:
       - 'docs/**'
       - 'mkdocs.yml'
       - '.github/workflows/docs.yml'
-      - 'requirements-docs.txt'
+      - 'install/requirements/requirements-docs.txt'
   workflow_dispatch:  # Allow manual triggering
 
 # Cancel in-progress runs when a new commit is pushed
@@ -44,7 +44,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/pip
-          key: pip-docs-deploy-${{ hashFiles('requirements-docs.txt') }}
+          key: pip-docs-deploy-${{ hashFiles('install/requirements/requirements-docs.txt') }}
           restore-keys: |
             pip-docs-deploy-
             pip-docs-
@@ -53,7 +53,7 @@ jobs:
         run: pip install uv
 
       - name: Install dependencies
-        run: uv pip install --system -r requirements-docs.txt
+        run: uv pip install --system -r install/requirements/requirements-docs.txt
 
       - name: Build documentation
         run: mkdocs build --clean --verbose

@@ -280,7 +280,7 @@ The installer uses `uv` which automatically downloads and manages Python version
 - **[Installation Guide](docs/installation.md)** - Detailed setup for all platforms
 - **[Quick Start Tutorial](docs/quickstart.md)** - 5-minute walkthrough
 - **[Plugin System](docs/PLUGINS.md)** - Write custom postprocessing plugins (6 built-in examples)
-- **[Testing Guide](TESTING.md)** - For contributors and developers
+- **[Testing Guide](docs/TESTING.md)** - For contributors and developers
 - **[Environment Setup](docs/environment-setup.md)** - Dual environment configuration
 
 ---
@@ -386,7 +386,7 @@ bfs info
 bfs query project/ --sql "SELECT * FROM features LIMIT 10"
 ```
 
-See [CLI_README.md](CLI_README.md) for the full CLI reference.
+See [CLI Reference](docs/cli.md) for the full CLI reference.
 
 ### Plugins (Custom Postprocessing)
 
@@ -504,7 +504,7 @@ BFS/
 
 ## Contributing
 
-We welcome contributions! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
+We welcome contributions! Please see [CONTRIBUTING.md](docs/contributing.md) for guidelines.
 
 **Quick Contribution Workflow:**
 1. Fork the repository
@@ -520,9 +520,9 @@ git clone https://github.com/AllenCell/biofile-segmentation.git
 cd BFS
 
 # Run installer with dev dependencies
-./install.sh --dev              # Linux/WSL
+./install/install.sh --dev              # Linux/WSL
 # or
-.\install.ps1 -Dev              # Windows
+.\install\install.ps1 -Dev              # Windows
 
 # Activate environment
 source .venv/bin/activate       # Linux/WSL
@@ -695,7 +695,7 @@ pytest -m gui           # GUI tests
 - **CI/CD**: Multi-OS (Ubuntu, Windows), Python 3.12-3.14
 - **Covers**: CLI batch pipeline, state persistence, ROI detection, postprocessing, manifest generation
 
-See [TESTING.md](TESTING.md) for detailed testing documentation.
+See [TESTING.md](docs/TESTING.md) for detailed testing documentation.
 
 ---
 

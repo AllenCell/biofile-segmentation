@@ -1,0 +1,569 @@
+#!/usr/bin/env python3
+"""Sync dependency files from pyproject.toml (the single source of truth).
+
+Regenerates:
+  - install/environments/environment-bfs2.yml       (CPU conda env)
+  - install/environments/environment-bfs2-gpu.yml    (GPU conda env)
+  - install/environments/environment-cp3.yml         (CP3 denoising env)
+  - requirements-dev.txt   (from [project.optional-dependencies.dev])
+  - requirements-docs.txt  (from [project.optional-dependencies.docs])
+  - requirements-gpu.txt   (from [project.optional-dependencies.gpu])
+
+NOT regenerated (manually curated):
+  - requirements.txt      — pinned lockfile from pip freeze
+  - requirements-ci.txt   — curated subset with exact pins
+  - requirements-cp3.txt  — separate cellpose 3 pins (different dep tree)
+
+Usage:
+  python scripts/sync_deps.py          # regenerate all files
+  python scripts/sync_deps.py --check  # exit 1 if files would change (CI mode)
+"""
+
+from __future__ import annotations
+
+import re
+import sys
+import textwrap
+import tomllib
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+PYPROJECT = REPO / "pyproject.toml"
+ENV_DIR = REPO / "install" / "environments"
+REQ_DIR = REPO / "install" / "requirements"
+
+
+def parse_pyproject() -> dict:
+    with open(PYPROJECT, "rb") as f:
+        return tomllib.load(f)
+
+
+def parse_dep(dep: str) -> tuple[str, str]:
+    """Parse 'package>=1.2' into ('package', '>=1.2')."""
+    m = re.match(r"^([a-zA-Z0-9_-]+(?:\[[a-zA-Z0-9_,-]+\])?)\s*(.*)", dep)
+    if not m:
+        return dep, ""
+    return m.group(1), m.group(2).strip()
+
+
+def deps_dict(deps: list[str]) -> dict[str, str]:
+    """Convert dependency list to {name: version_spec} dict."""
+    result = {}
+    for dep in deps:
+        pkg, ver = parse_dep(dep)
+        # Strip environment markers like '; python_version >= "3.9"'
+        ver = re.sub(r"\s*;.*$", "", ver)
+        result[pkg] = ver
+    return result
+
+
+# ---------------------------------------------------------------------------
+# Conda YAML generators
+# ---------------------------------------------------------------------------
+
+
+def generate_env_bfs2_cpu(core: dict[str, str], opt: dict) -> str:
+    """Generate CPU-only conda environment YAML."""
+    gpu_deps = deps_dict(opt.get("gpu", []))
+
+    # Torch version from gpu optional deps (used for CPU too)
+    torch_ver = gpu_deps.get("torch", ">=2.11")
+    torchvision_ver = gpu_deps.get("torchvision", ">=0.26")
+
+    lines = textwrap.dedent(f"""\
+    # BFS2 Main Environment (CPU-only)
+    # AUTO-GENERATED from pyproject.toml by scripts/sync_deps.py
+    # Do not edit manually — run: python scripts/sync_deps.py
+    #
+    # Install with: conda env create -f install/environments/environment-bfs2.yml
+    # Activate with: conda activate bfs2
+
+    name: bfs2
+    channels:
+      - conda-forge
+      - pytorch
+      - defaults
+
+    dependencies:
+      # Python
+      - python=3.13
+
+      # Core scientific computing
+      - numpy{core.get("numpy", "")}
+      - pandas{core.get("pandas", "")}
+      - scipy{core.get("scipy", "")}
+      - scikit-image{core.get("scikit-image", "")}
+      - scikit-learn{core.get("scikit-learn", "")}
+      - matplotlib>=3.10
+
+      # PyTorch (CPU version for Cellpose 4)
+      - pytorch{torch_ver}
+      - torchvision{torchvision_ver}
+      - cpuonly
+
+      # Image I/O
+      - tifffile{core.get("tifffile", "")}
+      - imagecodecs{core.get("imagecodecs", "")}
+      - h5py>=3.15
+
+      # Data processing
+      - dask{core.get("dask", "")}
+      - xarray{core.get("xarray", "")}
+      - zarr{core.get("zarr", "")}
+      - numcodecs>=0.16
+
+      # Visualization
+      - napari{core.get("napari", "")}
+      - pyqt{core.get("pyqt6", "")}
+
+      # Utilities
+      - tqdm{core.get("tqdm", "")}
+      - psutil{core.get("psutil", "")}
+      - pyyaml{core.get("pyyaml", "")}
+      - joblib{core.get("joblib", "")}
+      - networkx{core.get("networkx", "")}
+      - natsort{core.get("natsort", "")}
+
+      # Pip dependencies
+      - pip
+      - pip:
+          # Cellpose 4 (for segmentation)
+          - cellpose{core.get("cellpose", "")}
+
+          # Organelle segmentation
+          - nellie{core.get("nellie", "")}
+
+          # Image processing
+          - opencv-python-headless{core.get("opencv-python-headless", "")}
+
+          # Image I/O (bioio ecosystem)
+          - bioio{core.get("bioio", "")}
+          - bioio-nd2{core.get("bioio-nd2", "")}
+          - bioio-czi{core.get("bioio-czi", "")}
+          - bioio-tifffile{core.get("bioio-tifffile", "")}
+          - bioio-ome-zarr{core.get("bioio-ome-zarr", "")}
+          - bioio-ome-tiff{core.get("bioio-ome-tiff", "")}
+          - ome-zarr{core.get("ome-zarr", "")}
+          - ome-types{core.get("ome-types", "")}
+
+          # Feature extraction
+          - cp_measure{core.get("cp_measure", "")}
+
+          # GUI and visualization
+          - streamlit{core.get("streamlit", "")}
+          - magicgui{core.get("magicgui", "")}
+          - vispy{core.get("vispy", "")}
+          - napari-ome-zarr{core.get("napari-ome-zarr", "")}
+
+          # Tracking
+          - btrack>=0.7
+
+          # CLI and utilities
+          - fire{core.get("fire", "")}
+          - typer>=0.24
+          - pydantic>=2.12
+
+          # Structured logging
+          - structlog>=25.5
+
+          # FastAPI (optional service layer)
+          - fastapi>=0.133
+          - uvicorn>=0.41
+
+          # Analytics
+          - duckdb>=1.4
+          - pyarrow>=23.0
+
+    # For GPU acceleration, use install/environments/environment-bfs2-gpu.yml instead
+    """)
+    return lines
+
+
+def generate_env_bfs2_gpu(core: dict[str, str], opt: dict) -> str:
+    """Generate GPU-accelerated conda environment YAML."""
+    gpu_deps = deps_dict(opt.get("gpu", []))
+    feat_deps = deps_dict(opt.get("features", []))
+
+    torch_ver = gpu_deps.get("torch", ">=2.11")
+    torchvision_ver = gpu_deps.get("torchvision", ">=0.26")
+    cupy_ver = gpu_deps.get("cupy-cuda13x", ">=14.0")
+    nvcomp_ver = gpu_deps.get("nvidia-nvcomp-cu13", ">=5.1")
+
+    lines = textwrap.dedent(f"""\
+    # BFS2 Main Environment (GPU-accelerated)
+    # AUTO-GENERATED from pyproject.toml by scripts/sync_deps.py
+    # Do not edit manually — run: python scripts/sync_deps.py
+    #
+    # Install with: conda env create -f install/environments/environment-bfs2-gpu.yml
+    # Activate with: conda activate bfs2-gpu
+
+    name: bfs2-gpu
+    channels:
+      - conda-forge
+      - pytorch
+      - nvidia
+      - defaults
+
+    dependencies:
+      # Python
+      - python=3.13
+
+      # Core scientific computing
+      - numpy{core.get("numpy", "")}
+      - pandas{core.get("pandas", "")}
+      - scipy{core.get("scipy", "")}
+      - scikit-image{core.get("scikit-image", "")}
+      - scikit-learn{core.get("scikit-learn", "")}
+      - matplotlib>=3.10
+
+      # PyTorch (GPU version with CUDA)
+      - pytorch{torch_ver}
+      - torchvision{torchvision_ver}
+      - pytorch-cuda=13.0
+
+      # Image I/O
+      - tifffile{core.get("tifffile", "")}
+      - imagecodecs{core.get("imagecodecs", "")}
+      - h5py>=3.15
+
+      # Data processing
+      - dask{core.get("dask", "")}
+      - xarray{core.get("xarray", "")}
+      - zarr{core.get("zarr", "")}
+      - numcodecs>=0.16
+
+      # Visualization
+      - napari{core.get("napari", "")}
+      - pyqt{core.get("pyqt6", "")}
+
+      # Utilities
+      - tqdm{core.get("tqdm", "")}
+      - psutil{core.get("psutil", "")}
+      - pyyaml{core.get("pyyaml", "")}
+      - joblib{core.get("joblib", "")}
+      - networkx{core.get("networkx", "")}
+      - natsort{core.get("natsort", "")}
+
+      # Pip dependencies
+      - pip
+      - pip:
+          # GPU acceleration
+          - cupy-cuda13x{cupy_ver}
+          - nvidia-nvcomp-cu13{nvcomp_ver}
+
+          # Cellpose 4 (for segmentation, will use GPU automatically)
+          - cellpose{core.get("cellpose", "")}
+
+          # Organelle segmentation
+          - nellie{core.get("nellie", "")}
+
+          # Image processing
+          - opencv-python-headless{core.get("opencv-python-headless", "")}
+
+          # Image I/O (bioio ecosystem)
+          - bioio{core.get("bioio", "")}
+          - bioio-nd2{core.get("bioio-nd2", "")}
+          - bioio-czi{core.get("bioio-czi", "")}
+          - bioio-tifffile{core.get("bioio-tifffile", "")}
+          - bioio-ome-zarr{core.get("bioio-ome-zarr", "")}
+          - bioio-ome-tiff{core.get("bioio-ome-tiff", "")}
+          - ome-zarr{core.get("ome-zarr", "")}
+          - ome-types{core.get("ome-types", "")}
+
+          # Feature extraction
+          - cp_measure{core.get("cp_measure", "")}
+          - centrosome{feat_deps.get("centrosome", ">=1.3")}
+          - mahotas{feat_deps.get("mahotas", ">=1.4")}
+
+          # GUI and visualization
+          - streamlit{core.get("streamlit", "")}
+          - magicgui{core.get("magicgui", "")}
+          - vispy{core.get("vispy", "")}
+          - napari-ome-zarr{core.get("napari-ome-zarr", "")}
+
+          # Tracking
+          - btrack>=0.7
+
+          # CLI and utilities
+          - fire{core.get("fire", "")}
+          - typer>=0.24
+          - pydantic>=2.12
+
+          # Structured logging
+          - structlog>=25.5
+
+          # FastAPI (optional service layer)
+          - fastapi>=0.133
+          - uvicorn>=0.41
+
+          # Analytics
+          - duckdb>=1.4
+          - pyarrow>=23.0
+
+    # GPU Requirements:
+    # - NVIDIA GPU with compute capability >= 6.0 (Pascal or newer)
+    # - CUDA 12.x or 13.x drivers installed
+    # - At least 6GB VRAM recommended for typical datasets
+    # - For large 3D volumes, 8GB+ VRAM recommended
+    """)
+    return lines
+
+
+def generate_env_cp3(core: dict[str, str], opt: dict) -> str:
+    """Generate Cellpose 3 denoising conda environment YAML."""
+    gpu_deps = deps_dict(opt.get("gpu", []))
+    torch_ver = gpu_deps.get("torch", ">=2.11")
+    torchvision_ver = gpu_deps.get("torchvision", ">=0.26")
+
+    lines = textwrap.dedent(f"""\
+    # Cellpose 3 Environment for BFS2 Denoising
+    # AUTO-GENERATED from pyproject.toml by scripts/sync_deps.py
+    # Do not edit manually — run: python scripts/sync_deps.py
+    #
+    # Install with: conda env create -f install/environments/environment-cp3.yml
+    # Activate with: conda activate bfs2-cp3
+
+    name: bfs2-cp3
+    channels:
+      - conda-forge
+      - pytorch
+      - nvidia
+      - defaults
+
+    dependencies:
+      # Python (same version as main env)
+      - python=3.13
+
+      # Core scientific computing
+      - numpy>=2.0
+      - scipy{core.get("scipy", "")}
+      - scikit-image{core.get("scikit-image", "")}
+
+      # PyTorch (required for Cellpose 3 denoising)
+      - pytorch{torch_ver}
+      - torchvision{torchvision_ver}
+      - pytorch-cuda=13.1
+
+      # Image I/O (minimal set for denoising)
+      - tifffile{core.get("tifffile", "")}
+
+      # Utilities
+      - tqdm{core.get("tqdm", "")}
+      - psutil{core.get("psutil", "")}
+
+      # Pip dependencies
+      - pip
+      - pip:
+          # Cellpose 3 (pinned to 3.x to avoid conflicts with CP4)
+          - cellpose>=3.1,<4.0
+
+          # BioIO readers (for ND2/CZI input)
+          - bioio{core.get("bioio", "")}
+          - bioio-nd2{core.get("bioio-nd2", "")}
+          - bioio-czi{core.get("bioio-czi", "")}
+          - bioio-ome-tiff{core.get("bioio-ome-tiff", "")}
+
+    # This environment is ONLY for denoising operations.
+    # BFS2 calls it as a subprocess via denoise_cp3_runner.py
+    # Do NOT use this environment for the main BFS2 pipeline or GUI
+    """)
+    return lines
+
+
+# ---------------------------------------------------------------------------
+# Requirements file generators
+# ---------------------------------------------------------------------------
+
+
+def generate_requirements_dev(opt: dict) -> str:
+    """Generate requirements-dev.txt from optional deps."""
+    dev_deps = opt.get("dev", [])
+    lines = [
+        "# Development and Testing Dependencies",
+        "# AUTO-GENERATED from pyproject.toml by scripts/sync_deps.py",
+        "# Do not edit manually — run: python scripts/sync_deps.py",
+        "",
+        "# Testing Framework",
+    ]
+    for dep in dev_deps:
+        pkg, ver = parse_dep(dep)
+        if pkg in ("ruff", "mypy", "pre-commit"):
+            continue  # add these in the Code Quality section
+        lines.append(f"{pkg}{ver}")
+
+    lines.extend(
+        [
+            "",
+            "# Runtime deps needed for critical integration tests",
+            "fastapi>=0.133",
+            "duckdb>=1.4",
+            "",
+            "# Code Quality",
+        ]
+    )
+    for dep in dev_deps:
+        pkg, ver = parse_dep(dep)
+        if pkg in ("ruff", "mypy"):
+            lines.append(f"{pkg}{ver}")
+    lines.extend(
+        [
+            "",
+            "# Coverage Tools",
+            "coverage>=7.3.0",
+            "codecov>=2.1.13",
+            "",
+            "# Documentation (dev mode)",
+            "-r requirements-docs.txt",
+            "",
+            "# Optional: Pre-commit hooks",
+        ]
+    )
+    for dep in dev_deps:
+        pkg, ver = parse_dep(dep)
+        if pkg == "pre-commit":
+            lines.append(f"{pkg}{ver}")
+    lines.extend(
+        [
+            "",
+            "# Optional: Jupyter for interactive testing",
+            "ipython>=8.14.0",
+            "jupyter>=1.0.0",
+        ]
+    )
+    return "\n".join(lines) + "\n"
+
+
+def generate_requirements_docs(opt: dict) -> str:
+    """Generate requirements-docs.txt from optional deps."""
+    docs_deps = opt.get("docs", [])
+    lines = [
+        "# Documentation build dependencies",
+        "# AUTO-GENERATED from pyproject.toml by scripts/sync_deps.py",
+        "# Do not edit manually — run: python scripts/sync_deps.py",
+        "",
+        "# MkDocs with Material theme",
+    ]
+    for dep in docs_deps:
+        pkg, ver = parse_dep(dep)
+        lines.append(f"{pkg}{ver}")
+
+    lines.extend(
+        [
+            "mkdocs-exclude>=1.0.2",
+            "",
+            "# PDF generation",
+            "markdown>=3.4.0",
+            "weasyprint>=59.0",
+            "",
+            "# Optional: Better code highlighting",
+            "Pygments>=2.15.0",
+        ]
+    )
+    return "\n".join(lines) + "\n"
+
+
+def generate_requirements_gpu(opt: dict) -> str:
+    """Generate requirements-gpu.txt from optional deps."""
+    gpu_deps = opt.get("gpu", [])
+    d = deps_dict(gpu_deps)
+
+    lines = [
+        "# BFS2 GPU Requirements",
+        "# AUTO-GENERATED from pyproject.toml by scripts/sync_deps.py",
+        "# Do not edit manually — run: python scripts/sync_deps.py",
+        "#",
+        "# Installation Options:",
+        "#   pip install -r install/requirements/requirements.txt -r install/requirements/requirements-gpu.txt",
+        "#   uv pip install -r install/requirements/requirements.txt -r install/requirements/requirements-gpu.txt",
+        "#",
+        "# Check your CUDA version: nvidia-smi",
+        "",
+        "# GPU array operations (CUDA 13.x)",
+        f"cupy-cuda13x{d.get('cupy-cuda13x', '>=14.0')}",
+        "",
+        "# GPU compression codec",
+        f"nvidia-nvcomp-cu13{d.get('nvidia-nvcomp-cu13', '>=5.1')}",
+        "",
+        "# GPU-accelerated machine learning (RAPIDS cuML)",
+        "--extra-index-url https://pypi.nvidia.com",
+        "cuml-cu12>=24.10.0",
+        "",
+        "# Note: PyTorch with CUDA 13.x should be installed via pip:",
+        "#   pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu130",
+        "",
+        "# GPU Requirements:",
+        "# - NVIDIA GPU with compute capability >= 6.0 (Pascal or newer)",
+        "# - CUDA 12.x or 13.x drivers installed",
+        "# - At least 6GB VRAM recommended",
+        "# - For large 3D volumes, 8GB+ VRAM recommended",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+# ---------------------------------------------------------------------------
+# Main
+# ---------------------------------------------------------------------------
+
+
+def would_change(path: Path, content: str) -> bool:
+    """Check if file content differs without writing. Returns True if changed."""
+    if not path.exists():
+        return True
+    return path.read_text() != content
+
+
+def write_if_changed(path: Path, content: str) -> bool:
+    """Write file only if content changed. Returns True if changed."""
+    if not would_change(path, content):
+        return False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content)
+    return True
+
+
+def main():
+    check_mode = "--check" in sys.argv
+
+    data = parse_pyproject()
+    core_deps = data["project"]["dependencies"]
+    opt_deps = data["project"].get("optional-dependencies", {})
+
+    core = deps_dict(core_deps)
+
+    changed_files = []
+
+    # Generate conda environment YAMLs
+    files = {
+        ENV_DIR / "environment-bfs2.yml": generate_env_bfs2_cpu(core, opt_deps),
+        ENV_DIR / "environment-bfs2-gpu.yml": generate_env_bfs2_gpu(core, opt_deps),
+        ENV_DIR / "environment-cp3.yml": generate_env_cp3(core, opt_deps),
+        REQ_DIR / "requirements-dev.txt": generate_requirements_dev(opt_deps),
+        REQ_DIR / "requirements-docs.txt": generate_requirements_docs(opt_deps),
+        REQ_DIR / "requirements-gpu.txt": generate_requirements_gpu(opt_deps),
+    }
+
+    for path, content in files.items():
+        changed = would_change(path, content)
+        if changed and not check_mode:
+            write_if_changed(path, content)
+        rel = path.relative_to(REPO)
+        if changed:
+            changed_files.append(str(rel))
+            print(f"  {'would update' if check_mode else 'updated'}: {rel}")
+        else:
+            print(f"  ok:      {rel}")
+
+    if changed_files:
+        print(f"\n{len(changed_files)} file(s) {'out of sync' if check_mode else 'updated'}.")
+        if check_mode:
+            print("ERROR: Dependency files are out of sync with pyproject.toml.")
+            print("Run: python scripts/sync_deps.py")
+            sys.exit(1)
+    else:
+        print("\nAll dependency files are in sync.")
+
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main() or 0)

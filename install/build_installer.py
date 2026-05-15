@@ -3,7 +3,7 @@
 Reads version and metadata from pyproject.toml so you can regenerate
 the installer whenever dependencies change:
 
-    python installer/build_installer.py
+    python install/build_installer.py
 
 Options:
     --bundle-source     Include BFS2 source in the exe (larger but offline-capable)
@@ -204,8 +204,7 @@ def build_bundled_wheel() -> Path:
     result = subprocess.run(cmd, cwd=REPO_ROOT, timeout=1800, capture_output=True, text=True)
     if result.returncode != 0:
         raise RuntimeError(
-            f"Wheel build failed (exit {result.returncode}):\n"
-            f"stdout: {result.stdout}\nstderr: {result.stderr}"
+            f"Wheel build failed (exit {result.returncode}):\nstdout: {result.stdout}\nstderr: {result.stderr}"
         )
 
     wheels = sorted(glob.glob(str(wheel_dir / "bfs2-*.whl")))

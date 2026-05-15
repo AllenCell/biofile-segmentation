@@ -26,7 +26,7 @@ Guidelines for contributing tests to BFS2.
 # Install development dependencies
 conda activate BFS
 pip install uv  # Fast package installer
-uv pip install --system -r requirements-dev.txt
+uv pip install --system -r install/requirements/requirements-dev.txt
 
 # Install BFS2 in editable mode
 uv pip install --system -e .

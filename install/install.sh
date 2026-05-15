@@ -275,12 +275,13 @@ else
 fi
 
 # -----------------------------------------------------------------------------
-# Step 5: Get script directory (where BFS2 source is)
+# Step 5: Get repo root directory (where BFS2 source is)
 # -----------------------------------------------------------------------------
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-cd "$SCRIPT_DIR"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+cd "$REPO_ROOT"
 
-echo -e "${YELLOW}[5/8] Working directory: ${SCRIPT_DIR}${NC}"
+echo -e "${YELLOW}[5/8] Working directory: ${REPO_ROOT}${NC}"
 
 # -----------------------------------------------------------------------------
 # Helper: Install free-threaded Python from source
@@ -314,7 +315,7 @@ install_freethreaded_python() {
     echo -e "${BLUE}  Downloading Python ${full_version} source...${NC}"
     wget -q "https://www.python.org/ftp/python/${full_version}/Python-${full_version}.tgz" || {
         echo -e "${RED}  Download failed${NC}"
-        cd "$SCRIPT_DIR"
+        cd "$REPO_ROOT"
         rm -rf "$build_dir"
         return 1
     }
@@ -335,7 +336,7 @@ install_freethreaded_python() {
     make install 2>&1 | tail -5
 
     # Cleanup
-    cd "$SCRIPT_DIR"
+    cd "$REPO_ROOT"
     rm -rf "$build_dir"
 
     # Verify
