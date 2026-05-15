@@ -5,6 +5,28 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.6.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.5.0...v2.6.0) (2026-04-11)
+
+
+### Added
+
+* **io:** add rich ND2 provenance — per-channel metadata extraction for OME-Zarr ([#148](https://github.com/AllenCell/biofile-segmentation/pull/148), [3a042d0](https://github.com/AllenCell/biofile-segmentation/commit/3a042d0509c7a8b257f75a20248364149821ea9d))
+* **postprocessing:** emit fully NGFF 0.5 compliant OME-Zarr metadata + resolution widget ([#148](https://github.com/AllenCell/biofile-segmentation/pull/148), [3019188](https://github.com/AllenCell/biofile-segmentation/commit/301918834ab4e51b5e978ae1139f178a9bc1ecf1))
+* **postprocessing:** NGFF 0.5 compliant OME-Zarr metadata + napari resolution widget ([#148](https://github.com/AllenCell/biofile-segmentation/pull/148), [09bd360](https://github.com/AllenCell/biofile-segmentation/commit/09bd360e8bc134cca4efc8ce34e5e558546559e3))
+
+
+### Fixed
+
+* **docker:** add test -d guards and remove || true from venv cleanup ([#147](https://github.com/AllenCell/biofile-segmentation/pull/147), [5fdaf0a](https://github.com/AllenCell/biofile-segmentation/commit/5fdaf0a0b9478c2528836847fd851272c2369bd1))
+* **docker:** repair broken Cellpose venv layout + pin CuPy + driver compat ([#147](https://github.com/AllenCell/biofile-segmentation/pull/147), [373667d](https://github.com/AllenCell/biofile-segmentation/commit/373667d2ebf15cd7593035c83214ed6ea4089b63))
+* **docker:** resolve "no space left on device" during image export ([#147](https://github.com/AllenCell/biofile-segmentation/pull/147), [1ce920b](https://github.com/AllenCell/biofile-segmentation/commit/1ce920b37709f8a10c02ae1af68a474ab38bc5cb))
+* **io:** sort TYPE_CHECKING imports alphabetically in bfs2/io/__init__.py ([#148](https://github.com/AllenCell/biofile-segmentation/pull/148), [2554cf5](https://github.com/AllenCell/biofile-segmentation/commit/2554cf5e69453f70aec7e56353139abc8d5a6dba))
+
+
+### CI
+
+* upgrade GitHub Actions to Node.js 24 versions ([#148](https://github.com/AllenCell/biofile-segmentation/pull/148), [f5c5122](https://github.com/AllenCell/biofile-segmentation/commit/f5c51225b8cea46fcc48514504c38b608de3ac9a))
+
 ## [2.5.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.4.0...v2.5.0) (2026-04-10)
 
 
