@@ -890,6 +890,7 @@ def collect_classification_widgets() -> dict[str, str]:
         "cls_custom_classes",
         "cls_use_top_features",
         "cls_n_top_features",
+        "cls_use_balanced_weights",
         # Prediction settings
         "cls_min_confidence",
         "cls_model_file",
@@ -907,6 +908,8 @@ def collect_classification_widgets() -> dict[str, str]:
         "cls_annotation_image_source",
         "cls_annotation_mask_source",
         "cls_ann_add_timestamp",
+        "cls_ann_file_mode",
+        "cls_ann_existing_file",
     ]
     return _collect_from_session(keys)
 
