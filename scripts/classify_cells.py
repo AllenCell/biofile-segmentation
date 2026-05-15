@@ -47,8 +47,8 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from bfs2.classification import (
     AVAILABLE_CLASSIFIERS,
-    AnnotationManager,
     BatchClassifier,
+    CellAnnotationManager,
     ClassifierTrainer,
     FeatureLoader,
     ReportGenerator,
@@ -81,9 +81,9 @@ def train_command(args):
     # Load annotations
     logger.info(f"Loading annotations from {args.annotations}")
     if str(args.annotations).endswith(".csv"):
-        manager = AnnotationManager.load_csv(args.annotations)
+        manager = CellAnnotationManager.load_csv(args.annotations)
     else:
-        manager = AnnotationManager.load(args.annotations)
+        manager = CellAnnotationManager.load(args.annotations)
 
     logger.info(f"Loaded {len(manager)} annotations with classes: {manager.class_names}")
 
@@ -111,14 +111,16 @@ def train_command(args):
     if args.tune:
         logger.info("Running hyperparameter tuning...")
         best_params = trainer.tune_hyperparameters(
-            X, y,
+            X,
+            y,
             cv_folds=args.cv_folds,
         )
         logger.info(f"Best parameters: {best_params}")
 
     # Train final model
     result = trainer.fit(
-        X, y,
+        X,
+        y,
         class_names=class_names,
         feature_names=loader.feature_columns,
         cv_folds=args.cv_folds,
@@ -132,7 +134,7 @@ def train_command(args):
     print(f"Accuracy: {result.accuracy:.4f}")
     print(f"Balanced Accuracy: {result.balanced_accuracy:.4f}")
     if result.cv_scores is not None:
-        print(f"CV Accuracy: {result.cv_scores.mean():.4f} (+/- {result.cv_scores.std()*2:.4f})")
+        print(f"CV Accuracy: {result.cv_scores.mean():.4f} (+/- {result.cv_scores.std() * 2:.4f})")
 
     print("\nPer-class metrics:")
     print(f"{'Class':<20} {'Precision':<12} {'Recall':<12} {'F1':<12}")
@@ -216,9 +218,9 @@ def report_command(args):
         loader = FeatureLoader.from_csv(args.features)
 
         if str(args.annotations).endswith(".csv"):
-            manager = AnnotationManager.load_csv(args.annotations)
+            manager = CellAnnotationManager.load_csv(args.annotations)
         else:
-            manager = AnnotationManager.load(args.annotations)
+            manager = CellAnnotationManager.load(args.annotations)
 
         test_X, test_y, _ = loader.get_training_data(manager)
 
@@ -263,9 +265,9 @@ def compare_command(args):
 
     logger.info(f"Loading annotations from {args.annotations}")
     if str(args.annotations).endswith(".csv"):
-        manager = AnnotationManager.load_csv(args.annotations)
+        manager = CellAnnotationManager.load_csv(args.annotations)
     else:
-        manager = AnnotationManager.load(args.annotations)
+        manager = CellAnnotationManager.load(args.annotations)
 
     X, y, _ = loader.get_training_data(manager)
     class_names = [c for c in manager.class_names if c != "unlabeled"]
@@ -286,7 +288,8 @@ def compare_command(args):
                 random_state=args.random_state,
             )
             result = trainer.fit(
-                X, y,
+                X,
+                y,
                 class_names=class_names,
                 feature_names=loader.feature_columns,
                 cv_folds=args.cv_folds,
@@ -361,7 +364,8 @@ def main():
     train_parser.add_argument("--annotations", "-a", type=Path, required=True, help="Annotations file (JSON or CSV)")
     train_parser.add_argument("--output", "-o", type=Path, required=True, help="Output model file (.pkl)")
     train_parser.add_argument(
-        "--model-type", "-m",
+        "--model-type",
+        "-m",
         default="random_forest",
         choices=list(AVAILABLE_CLASSIFIERS.keys()),
         help="Classifier type",
@@ -403,7 +407,8 @@ def main():
     compare_parser.add_argument("--annotations", "-a", type=Path, required=True, help="Annotations file")
     compare_parser.add_argument("--output-dir", "-o", type=Path, required=True, help="Output directory")
     compare_parser.add_argument(
-        "--models", "-m",
+        "--models",
+        "-m",
         nargs="+",
         default=["random_forest", "gradient_boosting", "svm", "logistic_regression"],
         choices=list(AVAILABLE_CLASSIFIERS.keys()),

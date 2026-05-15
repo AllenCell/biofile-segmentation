@@ -31,9 +31,11 @@ import re
 import threading
 import time
 import warnings
+from concurrent.futures import Future
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from types import ModuleType
+from typing import Any, TypedDict
 
 import numpy as np
 
@@ -178,7 +180,7 @@ METRIC_DEFINITIONS: dict[str, str] = {
 # back to numpy with ``asnumpy`` at the save boundaries.
 
 
-def _resolve_backend(use_gpu: str | bool) -> tuple[Any, Any, str]:
+def _resolve_backend(use_gpu: str | bool) -> tuple[ModuleType, ModuleType, str]:
     """Resolve the ``use_gpu`` widget value into ``(xp, xndi, label)``.
 
     Accepted values:
@@ -1688,7 +1690,7 @@ def _is_binary_mask(arr: np.ndarray) -> bool:
     return int(nonzero.size) <= 1
 
 
-def _cc_label_dtype(n: int, xp: Any = np) -> Any:
+def _cc_label_dtype(n: int, xp: ModuleType = np) -> np.dtype:
     """Return the smallest unsigned int dtype that fits *n* labels."""
     if n <= 255:
         return xp.uint8
@@ -1742,7 +1744,7 @@ def _write_labels_tif(
 
     arr = asnumpy(volume)
     path.parent.mkdir(parents=True, exist_ok=True)
-    metadata: dict[str, Any] = {"axes": "ZYX"}
+    metadata: dict[str, str | float] = {"axes": "ZYX"}
     if spacing is not None:
         z_um, y_um, x_um = (float(s) for s in spacing)
         if x_um > 0 and y_um > 0:
@@ -2671,7 +2673,19 @@ def _classify_cells_by_interface_contact(
     return rows
 
 
-def _summarize_multilayering(cell_rows: list[dict[str, Any]]) -> dict[str, Any]:
+class MultilayeringSummary(TypedDict):
+    """Per-colony summary of cell-interface classification fractions."""
+
+    n_cells: int
+    frac_both: float
+    frac_basal_only: float
+    frac_apical_only: float
+    frac_neither: float
+    stratification_index: float
+    multilayering_index: float
+
+
+def _summarize_multilayering(cell_rows: list[dict[str, Any]]) -> MultilayeringSummary:
     """Aggregate per-cell classifications into per-colony summary metrics.
 
     Returned fields:
@@ -3068,7 +3082,7 @@ def _find_lumen(
 
 def _find_lumen_gpu(
     mask: np.ndarray,
-    gpu_xp: Any,
+    gpu_xp: ModuleType,
     nvox: int,
     shape: tuple[int, ...],
     min_lumen_voxels: int,
@@ -3147,7 +3161,7 @@ def _find_lumen_gpu(
     return result
 
 
-def _release_gpu_memory(gpu_xp: Any | None = None) -> None:
+def _release_gpu_memory(gpu_xp: ModuleType | None = None) -> None:
     """Drain the current device's cupy memory pool (best-effort).
 
     Intentionally minimal: runs on the CALLER'S current device only,
@@ -3820,12 +3834,13 @@ def _save_thickness_pngs(
         import matplotlib
 
         matplotlib.use("Agg")
+        from matplotlib.axes import Axes
         from matplotlib.backends.backend_agg import FigureCanvasAgg
         from matplotlib.figure import Figure
     except ImportError:
         return
 
-    def _new_figure(figsize: tuple[float, float]) -> tuple[Figure, Any]:
+    def _new_figure(figsize: tuple[float, float]) -> tuple[Figure, Axes]:
         fig = Figure(figsize=figsize)
         FigureCanvasAgg(fig)
         ax = fig.add_subplot(111)
@@ -4631,7 +4646,7 @@ def _batch_process(
     # and returns — otherwise a single hung worker deadlocks the whole run.
     no_progress_timeout_s = float(os.environ.get("BFS2_SPHEROID_BATCH_TIMEOUT_S", "600"))
 
-    def _drain_with_timeout(futs: list[Any], fut_to_path: dict[Any, str]) -> None:
+    def _drain_with_timeout(futs: list[Future[Any]], fut_to_path: dict[Future[Any], str]) -> None:
         from concurrent.futures import FIRST_COMPLETED, wait
 
         pending = set(futs)
@@ -4757,8 +4772,8 @@ def _batch_process(
                 for idx, a in enumerate(args_list):
                     gpu_buckets[idx % len(device_ids)].append((idx, a))
 
-                futs: list[Any] = []
-                fut_to_path: dict[Any, str] = {}
+                futs: list[Future[Any]] = []
+                fut_to_path: dict[Future[Any], str] = {}
                 executors = []
                 # Use _DaemonThreadPoolExecutor so worker threads are daemon
                 # at creation time — without this the Streamlit process
@@ -4811,7 +4826,7 @@ def _batch_process(
             ex = ProcessPoolExecutor(max_workers=workers)
             try:
                 futs = []
-                fut_to_path: dict[Any, str] = {}
+                fut_to_path: dict[Future[Any], str] = {}
                 for a in args_list:
                     fut = ex.submit(_process_file_mp, a)
                     futs.append(fut)

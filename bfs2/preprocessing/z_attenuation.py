@@ -103,7 +103,7 @@ logger = logging.getLogger(__name__)
 
 # Import debug utilities
 try:
-    from ..utils.debug_utils import BatchProgressLogger, PerformanceTimer, log_array_operation, log_file_io, log_step
+    from ..utils.debug_utils import PerformanceTimer, log_array_operation, log_file_io, log_step
 except ImportError:
     # Fallback if debug_utils not available
     def log_step(msg, debug_mode=True):
@@ -124,16 +124,6 @@ except ImportError:
 
         def __exit__(self, *args):
             return False
-
-    class BatchProgressLogger:
-        def __init__(self, *args, **kwargs):
-            pass
-
-        def update(self, *args):
-            pass
-
-        def finish(self):
-            pass
 
 
 class PipelinedTiffSaver:
@@ -1011,7 +1001,6 @@ def _run_z_normalization(
     # Time anchoring
     time_anchor_avg_n: int = 1,
     time_anchor_index: int | None = None,
-    time_freeze_until: int | None = None,
     # Apply chunk size & anti-clip scale
     z_apply_chunk: int = 64,  # Increased from 16 for better I/O batching
     safety_headroom: float = 0.98,

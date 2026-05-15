@@ -10,9 +10,12 @@ from __future__ import annotations
 import logging
 import re
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, TypedDict, cast
 
 import streamlit as st
+
+if TYPE_CHECKING:
+    from bfs2.plugins.base import BFS2Plugin, PluginWidget
 
 from bfs2.postprocessing.manifest_generator import scan_zarr_outputs
 from bfs2.utils.path_utils import join_paths, to_posix_path
@@ -45,6 +48,83 @@ _MANIFEST_SUFFIX_RE = (
     r"csv|parquet"
     r"))+$"
 )
+# Typed shapes for postprocessing helpers. The *Item shapes (PackageItem) are
+# accreted across discovery + layout passes — many keys are optional. Use
+# ``total=False`` so each pass can add what it knows.
+
+
+class TiffFolder(TypedDict):
+    """Top-level TIFF folder discovered under the project root."""
+
+    name: str
+    path: str
+    file_count: int
+    folder_type: str  # "image" | "mask"
+
+
+class ZarrFolder(TypedDict):
+    """A directory containing one or more .zarr stores."""
+
+    name: str
+    path: str
+    zarr_count: int
+    folder_type: str
+
+
+class TiffTarget(TypedDict):
+    """Selectable conversion target (a folder or a recursive subfolder)."""
+
+    label: str
+    folder_name: str
+    folder_path: str
+    folder_type: str
+    target_path: str
+    target_rel_path: str
+    output_rel_dir: str
+    mode: str  # "all" | "branch" | "leaf"
+    file_count: int
+
+
+class _DirInfo(TypedDict):
+    """Internal helper struct used while expanding TIFF targets."""
+
+    dir_path: Path
+    rel_path: str
+    direct_tif_count: int
+    descendant_tif_count: int
+    has_child_tiff_dirs: bool
+
+
+class ChannelOption(TypedDict):
+    """Channel index + friendly name surfaced by ``_discover_channel_indices``."""
+
+    index: int
+    name: str
+    display: str
+
+
+class PackageItem(TypedDict, total=False):
+    """Zarr/artifact item flowing through discovery, layout, and packaging.
+
+    Different code paths set different keys (zarr vs artifact vs config),
+    so all keys are optional and consumers use ``.get(...)``.
+    """
+
+    label: str
+    name: str
+    path: str
+    relative_path: str
+    hierarchy_path: str
+    size_mb: float
+    item_type: str
+    folder_type: str
+    artifact_group: str
+    manifest_group: str
+    manifest_location_name: str
+    source_label: str
+    scene_name: str
+
+
 _SCENE_PATTERNS = (
     re.compile(r"(Position_S\d+)", re.IGNORECASE),
     re.compile(r"(Scene[_-]?\d+)", re.IGNORECASE),
@@ -69,7 +149,7 @@ def _is_mask_folder_name(name: str) -> bool:
     return "label" in name_lower
 
 
-def _param_as_bool(params: list[dict[str, Any]], key: str, default: bool = False) -> bool:
+def _param_as_bool(params: dict[str, str], key: str, default: bool = False) -> bool:
     """Parse boolean-ish parameter values stored in the session CSV."""
     value = get_param(params, key, default)
     if isinstance(value, bool):
@@ -82,12 +162,12 @@ def _param_as_bool(params: list[dict[str, Any]], key: str, default: bool = False
 # =============================================================================
 
 
-def _discover_tiff_folders(project_root: Path) -> list[dict[str, Any]]:
+def _discover_tiff_folders(project_root: Path) -> list[TiffFolder]:
     """Scan project_root for subdirectories containing TIFF files.
 
     Returns list of dicts with keys: name, path, file_count, folder_type.
     """
-    folders: list[dict[str, Any]] = []
+    folders: list[TiffFolder] = []
     if not project_root.is_dir():
         return folders
 
@@ -159,13 +239,13 @@ def _discover_tiff_folders(project_root: Path) -> list[dict[str, Any]]:
     return folders
 
 
-def _discover_tiff_targets(tiff_folders: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _discover_tiff_targets(tiff_folders: list[TiffFolder]) -> list[TiffTarget]:
     """Expand top-level TIFF folders into recursive selectable conversion targets."""
-    targets: list[dict[str, Any]] = []
+    targets: list[TiffTarget] = []
 
     for folder in tiff_folders:
         folder_path = Path(folder["path"])
-        dir_infos: list[dict[str, Any]] = []
+        dir_infos: list[_DirInfo] = []
 
         _skip_folders = {"sensorqc", "preprocesscrops", "roi_viz", "qc", "thumbnails", "preview", "__pycache__"}
         for dir_path in [folder_path, *sorted(p for p in folder_path.rglob("*") if p.is_dir())]:
@@ -246,9 +326,9 @@ def _discover_tiff_targets(tiff_folders: list[dict[str, Any]]) -> list[dict[str,
 
 
 def _discover_channel_indices(
-    params: list[dict[str, Any]],
-    tiff_targets: list[dict[str, Any]],
-) -> list[dict[str, Any]]:
+    params: dict[str, str],
+    tiff_targets: list[TiffTarget],
+) -> list[ChannelOption]:
     """Scan selected TIFF targets for channel ids and map them to friendly names."""
     chan_re = re.compile(r"_C(\d+)(?=[_.]|$)")
 
@@ -281,7 +361,7 @@ def _discover_channel_indices(
         except (ValueError, TypeError):
             pass
 
-    options: list[dict[str, Any]] = []
+    options: list[ChannelOption] = []
     used_labels: set[str] = set()
     for idx in sorted(found):
         name = str(get_param(params, f"ch{idx}_name", "") or "").strip()
@@ -328,7 +408,7 @@ def _find_latest_processing_params_file(project_root: Path) -> Path | None:
     return max(candidates, key=lambda path: path.stat().st_mtime)
 
 
-def _build_processing_params_item(project_root: Path) -> dict[str, Any] | None:
+def _build_processing_params_item(project_root: Path) -> PackageItem | None:
     """Build a package item for the copied processing-parameters CSV."""
     params_file = _find_latest_processing_params_file(project_root)
     if params_file is None or not params_file.is_file():
@@ -348,7 +428,7 @@ def _build_processing_params_item(project_root: Path) -> dict[str, Any] | None:
     }
 
 
-def _canonical_manifest_group_name(item: dict[str, Any]) -> str:
+def _canonical_manifest_group_name(item: PackageItem) -> str:
     """Collapse related zarr/artifact outputs onto the same FOV-like group name."""
     rel_path = item.get("relative_path") or item.get("path") or item.get("name") or "package"
     base_name = Path(str(rel_path)).stem
@@ -363,9 +443,9 @@ def _canonical_manifest_group_name(item: dict[str, Any]) -> str:
 
 
 def _group_package_items_for_manifests(
-    package_items: list[dict[str, Any]],
+    package_items: list[PackageItem],
     grouping: str = "per_scene",
-) -> dict[str, list[dict[str, Any]]]:
+) -> dict[str, list[PackageItem]]:
     """Group selected package items for manifest generation.
 
     Parameters
@@ -376,7 +456,7 @@ def _group_package_items_for_manifests(
         ``"per_type"`` — one manifest per output type defined by
         ``manifest_group`` (e.g., ``zarr_image``, ``artifact_features``).
     """
-    groups: dict[str, list[dict[str, Any]]] = {}
+    groups: dict[str, list[PackageItem]] = {}
     for item in package_items:
         if grouping == "per_type":
             group_name = str(item.get("manifest_group") or _canonical_manifest_group_name(item))
@@ -394,7 +474,7 @@ def _sanitize_path_component(value: str) -> str:
     return cleaned or "dataset"
 
 
-def _extract_scene_name(item: dict[str, Any]) -> str:
+def _extract_scene_name(item: PackageItem) -> str:
     """Infer a stable scene/FOV identifier including folder context.
 
     Builds a name like ``Raw_Crop_3500008161_20251118_Nikon1_S0`` from the
@@ -435,14 +515,14 @@ def _extract_scene_name(item: dict[str, Any]) -> str:
     return _sanitize_path_component(_canonical_manifest_group_name(item))
 
 
-def _source_label_for_item(item: dict[str, Any]) -> str:
+def _source_label_for_item(item: PackageItem) -> str:
     """Choose a compact label for the modality/source bucket."""
     source = item.get("source_label") or item.get("artifact_group") or item.get("folder_type") or "output"
     source_path = Path(str(source))
     return _sanitize_path_component(source_path.name or str(source))
 
 
-def _apply_dataset_layout(package_items: list[dict[str, Any]], dataset_name: str) -> list[dict[str, Any]]:
+def _apply_dataset_layout(package_items: list[PackageItem], dataset_name: str) -> list[PackageItem]:
     """Rewrite relative paths so copied/packaged data lands under one dataset root.
 
     Preserves the project folder hierarchy instead of flattening to scene/source_label.
@@ -450,9 +530,9 @@ def _apply_dataset_layout(package_items: list[dict[str, Any]], dataset_name: str
     Artifact items use their existing ``relative_path`` (project-relative).
     """
     dataset_root = _sanitize_path_component(dataset_name)
-    laid_out: list[dict[str, Any]] = []
+    laid_out: list[PackageItem] = []
     for item in package_items:
-        updated = dict(item)
+        updated: PackageItem = cast("PackageItem", dict(item))
         item_path = Path(str(item.get("path", "")))
         basename = item_path.name or f"{updated.get('name', 'item')}"
 
@@ -484,7 +564,7 @@ def _apply_dataset_layout(package_items: list[dict[str, Any]], dataset_name: str
 # =============================================================================
 
 
-def _discover_zarr_folders(project_root: Path) -> list[dict[str, Any]]:
+def _discover_zarr_folders(project_root: Path) -> list[ZarrFolder]:
     """Scan project_root for directories containing .zarr files.
 
     Groups by parent directory (e.g., "FixedOffsetCorrected", "Raw"),
@@ -505,7 +585,7 @@ def _discover_zarr_folders(project_root: Path) -> list[dict[str, Any]]:
         parent = zarr_path.parent
         dir_zarrs[str(parent)].append(zarr_path)
 
-    folders: list[dict[str, Any]] = []
+    folders: list[ZarrFolder] = []
     for parent_str, zarr_paths in sorted(dir_zarrs.items()):
         parent = Path(parent_str)
         # Use relative path from project_root for display name
@@ -534,9 +614,9 @@ def _discover_zarr_folders(project_root: Path) -> list[dict[str, Any]]:
     return folders
 
 
-def _discover_packaging_artifacts(project_root: Path) -> list[dict[str, Any]]:
+def _discover_packaging_artifacts(project_root: Path) -> list[PackageItem]:
     """Discover non-zarr outputs that should be packageable in postprocessing."""
-    artifacts: list[dict[str, Any]] = []
+    artifacts: list[PackageItem] = []
     seen_paths: set[Path] = set()
 
     def add_file(file_path: Path, group: str) -> None:
@@ -1235,7 +1315,7 @@ def render_postprocessing_page():
         ),
     )
 
-    selected_zarr_items: list[dict[str, Any]] = []
+    selected_zarr_items: list[PackageItem] = []
     _selected_zarrs = sm.get("post_selected_zarr_dirs", [])
     _zarr_out_prefix = sm.get("post_output_dir_name", "ZarrOut")
     for zf in zarr_folders:
@@ -1390,8 +1470,8 @@ def render_postprocessing_page():
 def _run_zarr_conversion(
     *,
     project_root: Path,
-    all_targets: list[dict[str, Any]],
-    selected_targets: list[dict[str, Any]],
+    all_targets: list[TiffTarget],
+    selected_targets: list[TiffTarget],
     output_dir_name: str,
     chunk_mode: str,
     xy_chunk: int,
@@ -1441,21 +1521,21 @@ def _run_zarr_conversion(
     output_base = project_root / output_dir_name
     effective_xy_chunk = _FULL_EXTENT_SENTINEL if use_full_xy_chunk else xy_chunk
     effective_z_chunk = _FULL_EXTENT_SENTINEL if use_full_z_chunk else z_chunk
-    direct_child_targets: dict[str, list[dict[str, Any]]] = {}
+    direct_child_targets: dict[str, list[TiffTarget]] = {}
     for target in all_targets:
         if target.get("mode") == "all":
             continue
         if len(Path(target["target_rel_path"]).parts) == 1:
             direct_child_targets.setdefault(target["folder_name"], []).append(target)
 
-    expanded_targets: list[dict[str, Any]] = []
+    expanded_targets: list[TiffTarget] = []
     for target in selected_targets:
         if target.get("mode") == "all":
             expanded_targets.extend(direct_child_targets.get(target["folder_name"], [target]))
         else:
             expanded_targets.append(target)
 
-    normalized_targets: list[dict[str, Any]] = []
+    normalized_targets: list[TiffTarget] = []
     seen_target_paths: set[tuple[str, str]] = set()
     for target in expanded_targets:
         key = (target["folder_name"], target["target_rel_path"])
@@ -1465,7 +1545,7 @@ def _run_zarr_conversion(
         normalized_targets.append(target)
 
     # Drop descendants when an ancestor branch is already selected.
-    filtered_targets: list[dict[str, Any]] = []
+    filtered_targets: list[TiffTarget] = []
     for target in sorted(normalized_targets, key=lambda item: (item["folder_name"], item["target_rel_path"])):
         rel_path = Path(target["target_rel_path"])
         skip = False
@@ -1602,7 +1682,7 @@ def _run_zarr_conversion(
 def _run_network_copy(
     *,
     project_root: Path,
-    package_items: list[dict[str, Any]],
+    package_items: list[PackageItem],
     dataset_name: str,
     network_base: str,
     overwrite: bool,
@@ -1678,7 +1758,7 @@ def _run_network_copy(
 def _run_manifest_generation(
     *,
     project_root: Path,
-    package_items: list[dict[str, Any]],
+    package_items: list[PackageItem],
     manifest_output: str,
     manifest_format: str,
     manifest_name: str,
@@ -1802,11 +1882,11 @@ def _run_manifest_generation(
 
 
 def _coerce_numeric_widget_args(
-    default: Any,
-    min_value: Any,
-    max_value: Any,
-    step: Any,
-) -> tuple[Any, Any, Any, Any]:
+    default: float | int | None,
+    min_value: float | int | None,
+    max_value: float | int | None,
+    step: float | int | None,
+) -> tuple[float | int | None, float | int | None, float | int | None, float | int | None]:
     """Normalize numeric widget args to a single type.
 
     Streamlit's ``number_input`` and ``slider`` reject mixed int/float for
@@ -1818,26 +1898,31 @@ def _coerce_numeric_widget_args(
     has_float = any(isinstance(v, float) for v in values if v is not None)
     if has_float:
 
-        def cast(v: Any) -> Any:
+        def cast(v: float | int | None) -> float | int | None:
             return float(v) if v is not None else None
     else:
 
-        def cast(v: Any) -> Any:
+        def cast(v: float | int | None) -> float | int | None:
             return int(v) if v is not None else None
 
     return cast(default), cast(min_value), cast(max_value), cast(step)
 
 
-def _render_plugin_widget(widget: Any, plugin: Any, params: dict) -> Any:
+def _render_plugin_widget(widget: PluginWidget, plugin: BFS2Plugin, params: dict[str, str]) -> Any:
     """Render a single PluginWidget as a Streamlit widget and return its value.
 
     Loads saved values from the processing_parameters.csv so that plugin
     configurations persist across sessions and can be read by CLI/headless mode.
     """
-    from bfs2.plugins.base import PluginWidget
+    from bfs2.plugins.base import PluginWidget as _PluginWidget  # noqa: PLC0415
 
-    if not isinstance(widget, PluginWidget):
-        return None
+    if not isinstance(widget, _PluginWidget):
+        plugin_name = getattr(plugin, "name", type(plugin).__name__)
+        raise TypeError(
+            f"Plugin {plugin_name!r} returned a non-PluginWidget object "
+            f"({type(widget).__name__}) from get_widgets_for_render(). "
+            "Return bfs2.plugins.base.PluginWidget instances instead."
+        )
 
     # Use the plugin's CSV key for the streamlit widget key and param lookup
     csv_key = plugin.csv_key(widget.key)

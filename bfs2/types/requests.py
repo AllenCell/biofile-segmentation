@@ -330,14 +330,6 @@ class SegmentationRequest(BaseRequest):
     cell_invert: bool = False
     cell_noise_floor_enable: bool = False
 
-    # Legacy preprocessing (backwards compatibility)
-    stitch_percentile_low: float = 1.0
-    stitch_percentile_high: float = 90.0
-    stitch_noise_floor_enable: bool = False
-    flow_percentile_low: float = 1.0
-    flow_percentile_high: float = 90.0
-    flow_noise_floor_enable: bool = False
-
     # Performance
     tile_processing: bool = False
     tile_size: int = 1024

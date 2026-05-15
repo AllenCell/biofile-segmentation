@@ -10,6 +10,7 @@ pytest-timeout>=2.4
 pytest-benchmark>=5.2
 pytest-asyncio>=1.3
 httpx>=0.28
+tach>=0.34
 
 # Runtime deps needed for critical integration tests
 fastapi>=0.133

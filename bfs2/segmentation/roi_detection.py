@@ -1325,10 +1325,7 @@ def _find_z_bounds_from_signal_profile(nz_fracs: np.ndarray, dropoff_fraction: f
             preserved.append("bottom")
         if preserve_right:
             preserved.append("top")
-        logger.info(
-            "GPU ROI: Preserving stack edge(s) due to strong boundary signal: "
-            + ", ".join(preserved)
-        )
+        logger.info("GPU ROI: Preserving stack edge(s) due to strong boundary signal: " + ", ".join(preserved))
 
     if preserve_left and preserve_right:
         logger.info("GPU ROI: Both stack edges retain strong signal; using full Z range")
@@ -1343,10 +1340,7 @@ def _find_z_bounds_from_signal_profile(nz_fracs: np.ndarray, dropoff_fraction: f
             f"[{z0_edge}:{z1_edge}] ({edge_width} slices), trying gradient detection"
         )
     else:
-        logger.info(
-            f"GPU ROI: Edge-aware method still selects {edge_width}/{nz} slices, "
-            "trying gradient detection"
-        )
+        logger.info(f"GPU ROI: Edge-aware method still selects {edge_width}/{nz} slices, trying gradient detection")
 
     # --- Phase 3: Gradient-based knee detection ---
     corrected = np.maximum(smoothed - min(left_baseline, right_baseline), 0.0)
@@ -1396,10 +1390,7 @@ def _find_z_bounds_from_signal_profile(nz_fracs: np.ndarray, dropoff_fraction: f
 
     # Safety: if gradient produces a very narrow range, prefer the edge-aware result
     if grad_width < min_valid_width:
-        logger.warning(
-            f"GPU ROI: Gradient method produced narrow Z-range "
-            f"[{z0_grad}:{z1_grad}] ({grad_width} slices)"
-        )
+        logger.warning(f"GPU ROI: Gradient method produced narrow Z-range [{z0_grad}:{z1_grad}] ({grad_width} slices)")
         if min_valid_width <= edge_width < nz:
             logger.info("GPU ROI: Falling back to edge-aware Z-range")
             return z0_edge, z1_edge
@@ -1564,7 +1555,6 @@ def detect_roi_gpu(
     padding: tuple[int, int, int] = (5, 8, 8),
     min_size: int = 5000,
     method: str = "robust",
-    keep_n_border: int = 99,
     roi_top_z_include_margin: int = 2,
     roi_min_component_size: int = 5000,
     min_component_pct: float = 0.5,
@@ -1595,8 +1585,6 @@ def detect_roi_gpu(
     method : str, optional
         Threshold method: "robust", "otsu", or "percentile" (default: "robust")
         "robust" is recommended for sparse foreground volumes (<10% foreground)
-    keep_n_border : int, optional
-        Keep up to N border-touching components (default: 99)
     roi_top_z_include_margin : int, optional
         Extend to top if within N slices (default: 2)
     roi_min_component_size : int, optional

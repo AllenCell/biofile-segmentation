@@ -167,20 +167,27 @@ The anisotropic Gaussian smoothing is not merely a heuristic fix—it is the **m
 
 ### Cellpose Requirement
 
-**Important:** Anisotropic flow smoothing requires a patched version of Cellpose.
+**Important:** Anisotropic flow smoothing requires Cellpose ≥ 4.1.0.
 
-Standard Cellpose 4.x only accepts scalar `flow3D_smooth` values. The anisotropic
-smoothing feature requires tuple support `(z_sigma, y_sigma, x_sigma)`.
+Cellpose 4.1.0 (released March 18, 2026) added native support for tuple input on
+`flow3D_smooth` via [PR #1408](https://github.com/MouseLand/cellpose/pull/1408),
+enabling independent Z and XY smoothing. Earlier 4.x releases only accept scalar
+values and require a local patch.
 
-**Status:** An upstream issue has been filed to add this support natively:
-- GitHub Issue: https://github.com/MouseLand/cellpose/issues/1398
+Upgrade your installation:
 
-**Until upstream merges the fix**, you must patch your local Cellpose installation.
+```bash
+pip install --upgrade "cellpose>=4.1.0"
+```
 
-#### How to Patch Cellpose
+The original feature request lives at
+[issue #1398](https://github.com/MouseLand/cellpose/issues/1398).
 
-Modify `cellpose/models.py` in your Cellpose installation. Find the `flow3D_smooth`
-handling code (around line 167) and replace:
+#### Fallback: Local Patching (older Cellpose only)
+
+If your environment cannot be upgraded to 4.1.0+, modify `cellpose/models.py` in
+your Cellpose installation. Find the `flow3D_smooth` handling code (around line
+167) and replace:
 
 ```python
 # Original (scalar only)
@@ -216,8 +223,8 @@ patch, BFS will raise a clear error message with instructions.
 To check your installation:
 
 ```python
-from bfs2.segmentation.cellpose_wrapper import check_cellpose_tuple_flow3d_support
-print(f"Tuple support: {check_cellpose_tuple_flow3d_support()}")
+from bfs2.segmentation.cellpose_wrapper import check_cellpose_anisotropic_flow3d_support
+print(f"Anisotropic support: {check_cellpose_anisotropic_flow3d_support()}")
 ```
 
 ### BFS Integration

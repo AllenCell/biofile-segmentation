@@ -43,9 +43,9 @@ class ND2ChannelMetadata:
     laser_power: float | None = None
     pinhole_size_um: float | None = None
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> dict[str, str | float]:
         """Return a JSON-serializable dict with ``None`` values stripped."""
-        out: dict[str, Any] = {"label": self.label}
+        out: dict[str, str | float] = {"label": self.label}
         for key in (
             "fluor",
             "excitation_wavelength",
@@ -70,8 +70,8 @@ class ND2AcquisitionMetadata:
     acquisition_date: str | None = None
     channels: list[ND2ChannelMetadata] = field(default_factory=list)
 
-    def to_dict(self) -> dict[str, Any]:
-        out: dict[str, Any] = {}
+    def to_dict(self) -> dict[str, str | list[dict[str, str | float]]]:
+        out: dict[str, str | list[dict[str, str | float]]] = {}
         if self.objective is not None:
             out["objective"] = self.objective
         if self.instrument is not None:
@@ -123,7 +123,7 @@ def extract_nd2_metadata(nd2_path: str) -> ND2AcquisitionMetadata:
 def merge_nd2_channel_metadata(
     base_labels: list[str | int],
     nd2_channels: list[ND2ChannelMetadata],
-) -> list[dict[str, Any]]:
+) -> list[dict[str, str | float]]:
     """Merge user-supplied labels with parsed ND2 metadata.
 
     Matches ND2 channels to ``base_labels`` by index. If the ND2 file has
@@ -144,12 +144,12 @@ def merge_nd2_channel_metadata(
         One dict per entry in ``base_labels``, suitable for merging into an
         ``omero.channels[]`` entry.
     """
-    merged: list[dict[str, Any]] = []
+    merged: list[dict[str, str | float]] = []
     nd2_by_index = {c.index: c for c in nd2_channels}
 
     for idx, label in enumerate(base_labels):
         label_text = str(label) if label is not None else f"C{idx}"
-        entry: dict[str, Any] = {"label": label_text}
+        entry: dict[str, str | float] = {"label": label_text}
         nd2_meta = nd2_by_index.get(idx)
         if nd2_meta is not None:
             # Overlay the rich fields but keep the base label — the converter
@@ -281,7 +281,7 @@ def _parse_acquisition_date(f: Any) -> str | None:
     return None
 
 
-def _get_per_channel_camera_data(f: Any) -> dict[int, dict[str, Any]]:
+def _get_per_channel_camera_data(f: Any) -> dict[int, dict[str, float]]:
     """Extract per-channel camera settings (exposure, gain, laser power).
 
     Returns a dict mapping channel index to a partial dict with any of:
@@ -294,7 +294,7 @@ def _get_per_channel_camera_data(f: Any) -> dict[int, dict[str, Any]]:
     2. Unstructured raw metadata via ``f.unstructured_metadata()``
        (nd2 library >= 0.10).
     """
-    result: dict[int, dict[str, Any]] = {}
+    result: dict[int, dict[str, float]] = {}
 
     # Strategy 1: structured experiment (nd2 library exposes typed loop objects)
     try:
@@ -318,7 +318,7 @@ def _get_per_channel_camera_data(f: Any) -> dict[int, dict[str, Any]]:
 
 def _extract_camera_from_experiment_loops(
     exp: Any,
-    result: dict[int, dict[str, Any]],
+    result: dict[int, dict[str, float]],
 ) -> None:
     """Walk experiment loop objects looking for camera channel data.
 
@@ -338,7 +338,7 @@ def _extract_camera_from_experiment_loops(
             if not ch_list:
                 continue
             for idx, cam_ch in enumerate(ch_list):
-                entry: dict[str, Any] = {}
+                entry: dict[str, float] = {}
                 exp_ms = _safe_float(getattr(cam_ch, "exposureMs", None))
                 if exp_ms is not None:
                     entry["exposure_time_ms"] = exp_ms
@@ -351,7 +351,7 @@ def _extract_camera_from_experiment_loops(
 
 def _extract_camera_from_raw_metadata(
     raw: dict[str, Any],
-    result: dict[int, dict[str, Any]],
+    result: dict[int, dict[str, float]],
 ) -> None:
     """Parse exposure/gain from the unstructured ``SLxExperiment`` metadata.
 
@@ -367,9 +367,7 @@ def _extract_camera_from_raw_metadata(
             return
         if str(node.get("eType", "")) == "6":  # CAM loop
             pars = node.get("uLoopPars", {})
-            planes = (
-                pars.get("pPlanes", pars.get("channels", {})) if isinstance(pars, dict) else {}
-            )
+            planes = pars.get("pPlanes", pars.get("channels", {})) if isinstance(pars, dict) else {}
             if isinstance(planes, dict):
                 for key in sorted(planes.keys()):
                     try:
@@ -379,7 +377,7 @@ def _extract_camera_from_raw_metadata(
                     ch_pars = planes[key]
                     if not isinstance(ch_pars, dict):
                         continue
-                    entry: dict[str, Any] = {}
+                    entry: dict[str, float] = {}
                     exp_us = ch_pars.get("uiExposureTime")
                     if exp_us is not None:
                         entry["exposure_time_ms"] = float(exp_us) / 1000.0
@@ -396,7 +394,7 @@ def _extract_camera_from_raw_metadata(
 
 def _parse_channels(
     f: Any,
-    camera_data: dict[int, dict[str, Any]],
+    camera_data: dict[int, dict[str, float]],
 ) -> list[ND2ChannelMetadata]:
     """Extract per-channel metadata from an open ND2 file.
 
@@ -414,11 +412,13 @@ def _parse_channels(
         return channels
 
     for idx, ch_meta in enumerate(ch_metas):
-        label = _safe_attr(ch_meta, "channel.name") or f"C{idx}"
+        # `_safe_attr` returns Any; nd2 occasionally exposes non-string channel
+        # names (numpy scalars, None) so coerce to a clean str before any
+        # string-only operations to keep extraction resilient per file.
+        raw_label = _safe_attr(ch_meta, "channel.name")
+        label = raw_label.strip() if isinstance(raw_label, str) and raw_label.strip() else f"C{idx}"
         # NIS-Elements channel names double as fluorophore names.
-        fluor: str | None = (
-            label if not (label.startswith("C") and label[1:].isdigit()) else None
-        )
+        fluor: str | None = label if not (label.startswith("C") and label[1:].isdigit()) else None
 
         excitation = _safe_float(_safe_attr(ch_meta, "channel.excitationLambdaNm"))
         emission = _safe_float(_safe_attr(ch_meta, "channel.emissionLambdaNm"))

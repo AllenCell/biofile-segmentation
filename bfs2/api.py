@@ -186,7 +186,6 @@ def run_preprocessing(
     started_at = datetime.now().isoformat()
     start_time = time.perf_counter()
 
-    # Initialize run logger for timing tracking
     run_logger = get_run_logger()
 
     # Only start a new run if not already running (e.g., when called from pipeline)
@@ -227,7 +226,6 @@ def run_preprocessing(
                             f"Please check that the file path is correct and the file exists."
                         )
 
-                # Create output directory
                 output_dir = request.output_dir / "preprocessed"
                 output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -375,7 +373,6 @@ def run_segmentation(
     started_at = datetime.now().isoformat()
     start_time = time.perf_counter()
 
-    # Initialize run logger for timing tracking
     run_logger = get_run_logger()
 
     # Only start a new run if not already running (e.g., when called from pipeline)
@@ -452,9 +449,6 @@ def run_segmentation(
                     if progress_callback:
                         progress_callback("segmentation", current, total, msg)
 
-                # Run segmentation using existing orchestrator
-                # Note: The existing orchestrator may have a different interface
-                # This is a bridge to the new API
                 try:
                     req_model_type = getattr(request, "model_type", "cpsam")
                     req_model_nuc = getattr(request, "model_nuc", "cpsam")
@@ -768,7 +762,6 @@ def run_tracking(
     started_at = datetime.now().isoformat()
     start_time = time.perf_counter()
 
-    # Initialize run logger for timing tracking
     run_logger = get_run_logger()
 
     # Only start a new run if not already running (e.g., when called from pipeline)
@@ -1143,7 +1136,6 @@ def run_features(
     started_at = datetime.now().isoformat()
     start_time = time.perf_counter()
 
-    # Initialize run logger for timing tracking
     run_logger = get_run_logger()
 
     # Only start a new run if not already running (e.g., when called from pipeline)
@@ -1190,7 +1182,6 @@ def run_features(
                         f"Please ensure preprocessing has completed and output exists."
                     )
 
-                # Create output directory
                 features_dir = request.output_dir / "features"
                 features_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1480,7 +1471,6 @@ def run_classification(
                 if not request.features_path.exists():
                     raise FileNotFoundError(f"Features not found: {request.features_path}")
 
-                # Create output directory
                 classification_dir = request.output_dir / "classification"
                 classification_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1750,7 +1740,6 @@ def load_params_csv(csv_path: str | Path) -> dict:
     Returns:
         Dictionary of parameter key-value pairs
     """
-    # Import the Streamlit params loader which returns a simple dict
-    from .ui.streamlit_app.params import load_params_csv as _load_params
+    from .config.params_io import load_params_csv as _load_params
 
     return _load_params(Path(csv_path))

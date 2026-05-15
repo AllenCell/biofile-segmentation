@@ -1203,7 +1203,6 @@ class BFS2CLI:
                 if ((_zarr_is_mask(item) and include_mask_zarrs) or (not _zarr_is_mask(item) and include_image_zarrs))
             ]
 
-        # Helper to filter scanned zarr items by selected_zarr_dirs
         def _filter_by_selected_zarrs(items: list) -> list:
             if not selected_zarr_dirs:
                 return items
@@ -1591,7 +1590,7 @@ class BFS2CLI:
 
         # Load parameters through the same migration/loader path used by the GUI.
         print(f"Loading parameters from: {params_csv}")
-        from .ui.streamlit_app.params import migrate_params_csv
+        from .config.params_io import migrate_params_csv
 
         migrate_params_csv(params_path)
         params = load_params_csv(params_path)

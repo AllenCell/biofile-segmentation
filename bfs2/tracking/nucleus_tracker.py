@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 
 # Import debug utilities
 try:
-    from ..utils.debug_utils import BatchProgressLogger, PerformanceTimer, log_array_operation, log_file_io, log_step
+    from ..utils.debug_utils import PerformanceTimer, log_array_operation, log_file_io, log_step
 except ImportError:
     # Fallback if debug_utils not available
     def log_step(msg, debug_mode=True):
@@ -42,16 +42,6 @@ except ImportError:
 
         def __exit__(self, *args):
             return False
-
-    class BatchProgressLogger:
-        def __init__(self, *args, **kwargs):
-            pass
-
-        def update(self, *args):
-            pass
-
-        def finish(self):
-            pass
 
 
 # Import GPU libraries
@@ -531,9 +521,7 @@ class NucleusTracker:
             self.window_timepoints.popleft()
             return [t0]
 
-        # OR-Tools CP-SAT optimization (simplified implementation)
-        # Full implementation would build model similar to original lines 1368-1461
-        # For now, fall back to local overlap
+        # OR-Tools CP-SAT optimization not fully implemented; fall back to local overlap.
         logger.debug("OR-Tools optimization not fully implemented, using local overlap")
         prev = self.timepoint_nuclei[t0]
         curr = self.timepoint_nuclei[t1]
