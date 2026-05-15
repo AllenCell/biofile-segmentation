@@ -920,6 +920,10 @@ def preload_lf_models(
     """
     from queue import Queue
 
+    from ._env_diagnostic import log_label_free_env
+
+    log_label_free_env(logger)
+
     configs = discover_models(settings.model_dir, variant=settings.model_variant)
     model_pool: dict[str, dict[int, Any]] = {}
     device_list: list[int | None] = list(devices) if devices else [None]
