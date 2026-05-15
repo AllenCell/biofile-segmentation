@@ -841,7 +841,16 @@ def _full_scale_for_4d(arr_ref: Any, base_scale: tuple) -> tuple:
 
 
 def _load_additional_tif_mask(viewer: Any, add_mask_dir: str, scene_id: str, scale: tuple) -> None:
-    """Load a TIF-format additional mask directory as labels layer(s)."""
+    """Load a TIF-format additional mask directory as labels layer(s).
+
+    Supports two layouts:
+      * Per-scene subdirectory: ``{add_mask_dir}/{scene_id}/*.tif`` (standard
+        BFS2 segmented/tracked outputs).
+      * Flat directory: ``{add_mask_dir}/*.tif`` (e.g. plugin outputs under
+        ``plugin_output/<plugin_name>/``). Files whose names contain
+        ``scene_id`` are preferred; otherwise all TIFs in the directory are
+        loaded so the user can still see the layer for single-scene projects.
+    """
     import re
     from pathlib import Path
 
@@ -850,36 +859,97 @@ def _load_additional_tif_mask(viewer: Any, add_mask_dir: str, scene_id: str, sca
     add_mask_path = Path(add_mask_dir)
     layer_name_base = add_mask_path.name
     pos_dir = add_mask_path / scene_id
-    if not pos_dir.exists():
-        print(f"[WARN] Position {scene_id} not found in {add_mask_dir}")
+
+    if pos_dir.exists():
+        # Per-scene BFS2 convention: group files across channels and stack as
+        # timepoints into one labels layer per channel.
+        all_mask_files = (
+            sorted(pos_dir.glob("*_tracked.tif"))
+            or sorted(pos_dir.glob("*_cp_masks.tif"))
+            or sorted(pos_dir.glob("*.tif"))
+        )
+        if not all_mask_files:
+            print(f"[WARN] No mask files found in {pos_dir}")
+            return
+
+        channel_files: dict[int, list] = {}
+        for mf in all_mask_files:
+            match = re.search(r"_C(\d+)[_.]", mf.name)
+            channel = int(match.group(1)) if match else 0
+            channel_files.setdefault(channel, []).append(mf)
+
+        for channel, mask_files in sorted(channel_files.items()):
+            masks_data = []
+            for mf in mask_files:
+                try:
+                    masks_data.append(tifffile.imread(str(mf)))
+                except Exception as e:
+                    print(f"[WARN] Could not load {mf}: {e}")
+            if masks_data:
+                masks_stack = np.stack(masks_data, axis=0) if len(masks_data) > 1 else masks_data[0][np.newaxis, ...]
+                full_scale = _full_scale_for_4d(masks_stack, scale)
+                layer_name = f"{scene_id} {layer_name_base} C{channel}"
+                try:
+                    viewer.add_labels(masks_stack, name=layer_name, scale=full_scale, blending="additive")
+                    print(f"[INFO] Added mask layer: {layer_name} with shape {masks_stack.shape}")
+                except Exception as e:
+                    print(f"[WARN] Could not add mask layer {layer_name} (shape {masks_stack.shape}): {e}")
+                    continue
         return
 
-    all_mask_files = (
-        sorted(pos_dir.glob("*_tracked.tif")) or sorted(pos_dir.glob("*_cp_masks.tif")) or sorted(pos_dir.glob("*.tif"))
-    )
-    if not all_mask_files:
-        print(f"[WARN] No mask files found in {pos_dir}")
+    # Flat layout (e.g. plugin_output/<plugin_name>/): each TIF is a distinct
+    # derived mask (e.g. *_cc_labels.tif, *_classification.tif,
+    # *_cell_interface_mask.tif), not a timepoint series. Prefer files whose
+    # name contains the active scene_id; fall back to all TIFs for single-scene
+    # projects. Each file becomes its own labels layer so they don't collide
+    # on a phantom T axis.
+    flat_files = sorted(add_mask_path.glob("*.tif")) + sorted(add_mask_path.glob("*.tiff"))
+    if not flat_files:
+        print(f"[WARN] Position {scene_id} not found in {add_mask_dir} (no flat TIFs either)")
         return
+    if scene_id:
+        scene_token = re.compile(rf"(?<![A-Za-z0-9]){re.escape(scene_id)}(?![A-Za-z0-9])")
+        scene_matches = [f for f in flat_files if scene_token.search(f.stem)]
+    else:
+        scene_matches = []
+    mask_files_to_load = scene_matches or flat_files
+    if not scene_matches:
+        print(
+            f"[INFO] Flat mask dir {add_mask_dir}: no files matched scene '{scene_id}'; "
+            f"loading all {len(flat_files)} TIF(s)"
+        )
 
-    channel_files: dict[int, list] = {}
-    for mf in all_mask_files:
-        match = re.search(r"_C(\d+)[_.]", mf.name)
-        channel = int(match.group(1)) if match else 0
-        channel_files.setdefault(channel, []).append(mf)
+    def _derive_suffix(fname: str) -> str:
+        """Pick a short label suffix from the filename to distinguish layers."""
+        stem = Path(fname).stem
+        # Strip channel/timepoint cruft (e.g., "_C0_T0001_cp_masks") so we keep
+        # only the semantic tail (e.g., "cc_labels", "cell_interface_mask").
+        stripped = re.sub(r".*_T\d+_cp_masks_?", "", stem)
+        if stripped == stem:
+            stripped = re.sub(r".*_T\d+_?", "", stem)
+        return stripped or stem
 
-    for channel, mask_files in sorted(channel_files.items()):
-        masks_data = []
-        for mf in mask_files:
-            try:
-                masks_data.append(tifffile.imread(str(mf)))
-            except Exception as e:
-                print(f"[WARN] Could not load {mf}: {e}")
-        if masks_data:
-            masks_stack = np.stack(masks_data, axis=0) if len(masks_data) > 1 else masks_data[0][np.newaxis, ...]
-            full_scale = _full_scale_for_4d(masks_stack, scale)
-            layer_name = f"{scene_id} {layer_name_base} C{channel}"
-            viewer.add_labels(masks_stack, name=layer_name, scale=full_scale, blending="additive")
-            print(f"[INFO] Added mask layer: {layer_name} with shape {masks_stack.shape}")
+    for mf in mask_files_to_load:
+        try:
+            arr = tifffile.imread(str(mf))
+        except Exception as e:
+            print(f"[WARN] Could not load {mf}: {e}")
+            continue
+
+        # Promote 3D (Z, Y, X) to 4D (T=1, Z, Y, X) so it aligns with the
+        # time-axis convention used by the primary mask layer.
+        stack = arr[np.newaxis, ...] if arr.ndim == 3 else arr
+        full_scale = _full_scale_for_4d(stack, scale)
+        ch_match = re.search(r"_C(\d+)[_.]", mf.name)
+        channel_tag = f" C{ch_match.group(1)}" if ch_match else ""
+        suffix = _derive_suffix(mf.name)
+        layer_name = f"{scene_id} {layer_name_base}{channel_tag} {suffix}".strip()
+        try:
+            viewer.add_labels(stack, name=layer_name, scale=full_scale, blending="additive")
+            print(f"[INFO] Added mask layer: {layer_name} with shape {stack.shape}")
+        except Exception as e:
+            print(f"[WARN] Could not add mask layer {layer_name} (shape {stack.shape}): {e}")
+            continue
 
 
 def _load_additional_tif_image(viewer: Any, add_raw_dir: str, scene_id: str, scale: tuple) -> None:

@@ -732,7 +732,7 @@ if (Test-Path $activateScript) {
 Write-Host "[7/8] Installing BFS2 package..." -ForegroundColor Yellow
 
 # Build extras string
-$extras = @()
+$extras = @("label-free")
 if ($InstallGpu) {
     $extras += "gpu"
 }

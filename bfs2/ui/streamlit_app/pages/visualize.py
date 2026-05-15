@@ -365,6 +365,17 @@ def scan_mask_directories(project_root: Path) -> list[tuple[str, str]]:
     if masks_path.exists():
         available.append(("Masks", "Masks"))
 
+    # Plugin output masks (one entry per plugin subfolder that contains
+    # at least one label/mask TIFF). Keeps plugin-generated colony and
+    # classification masks discoverable from the napari launcher.
+    plugin_output_root = project_root / "plugin_output"
+    if plugin_output_root.is_dir():
+        for sub in sorted(plugin_output_root.iterdir()):
+            if not sub.is_dir():
+                continue
+            if any(sub.rglob("*.tif")) or any(sub.rglob("*.tiff")):
+                available.append((f"Plugin - {sub.name}", f"plugin_output/{sub.name}"))
+
     # Check for OME-Zarr postprocessing output (ZarrOut/{tracked,segment,...})
     zarr_out = project_root / "ZarrOut"
     if zarr_out.exists():
