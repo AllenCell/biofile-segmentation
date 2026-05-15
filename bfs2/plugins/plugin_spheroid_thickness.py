@@ -4240,21 +4240,17 @@ def _process_file(
         except Exception as e:
             warnings.warn(f"{labels_path} label {lid} failed: {e}", stacklevel=2)
 
-    # Drop rows that survived the volume filter but still produced NaN
-    # core metrics (lumen undetectable, open shell, etc.). Cell rows whose
-    # colony just got dropped are pruned below so the two CSVs stay in sync.
-    n_rows_before_nan = len(rows)
-    valid_rows = [r for r in rows if _has_valid_core_metrics(r)]
-    dropped_nan = n_rows_before_nan - len(valid_rows)
-    if dropped_nan:
+    # Rows with NaN core metrics (e.g. early timelapse frames where the
+    # spheroid is dense and has no detectable lumen, so thickness is
+    # undefined) are still emitted: scientists need a row per timepoint
+    # even when only the geometry fields are populated. Downstream
+    # consumers should treat lumen/thickness NaNs as "not yet measurable".
+    n_nan_rows = sum(1 for r in rows if not _has_valid_core_metrics(r))
+    if n_nan_rows:
         logger.info(
-            "Dropped %d colony row(s) with NaN core metrics (below thickness viability)",
-            dropped_nan,
+            "%d colony row(s) have NaN core metrics (no detectable lumen / open shell); writing them to CSV anyway",
+            n_nan_rows,
         )
-    rows = valid_rows
-    if all_cell_rows:
-        valid_colony_ids = {int(r.get("label", -1)) for r in rows}
-        all_cell_rows = [cr for cr in all_cell_rows if int(cr.get("colony_id", -1)) in valid_colony_ids]
 
     if not rows:
         raise RuntimeError(f"No labels processed for {labels_path}")

@@ -780,6 +780,89 @@ class TestOutputLayoutKindSceneRouting:
             assert leaked.is_dir(), f"unexpected file directly under labels/: {leaked.name}"
 
 
+@pytest.mark.integration
+class TestProcessFileEmitsNaNCoreMetricRows:
+    """Regression: dense pre-cavitation spheroids (early timelapse frames
+    where no lumen has formed yet) used to be silently dropped — the row
+    failed ``_has_valid_core_metrics``, ``_process_file`` raised
+    ``RuntimeError: No labels processed``, and the pool wrapper logged a
+    "One file failed" warning while the CSV was never written. For a
+    97-timepoint timelapse this produced 15 CSVs instead of 97. Such rows
+    must now be written so each timepoint has a row; lumen-dependent
+    fields are NaN, geometry fields stay valid.
+
+    Marked ``integration``: writes TIFF/CSV and exercises ``_process_file``
+    end-to-end, which is more than a pure-function unit test.
+    """
+
+    def test_process_file_emits_csv_with_nan_thickness_when_spheroid_has_no_lumen(self, tmp_path):
+        """A solid (no-lumen) spheroid must still produce a CSV row with
+        NaN thickness fields and finite geometry fields."""
+        import csv as _csv
+        import math
+
+        import tifffile as tiff
+
+        from bfs2.plugins import PluginOutputLayout
+
+        # Solid spherical blob, no inner cavity → _find_lumen returns 0
+        # voxels → bottom_mean_thickness_um is NaN (the exact failure
+        # mode shown in the user's log: "find_lumen done in 0.00s
+        # (lumen_voxels=0)" → "Dropped 1 colony row(s) with NaN core
+        # metrics"). Must still produce a CSV row.
+        grid = 30
+        zz, yy, xx = np.ogrid[:grid, :grid, :grid]
+        center = grid // 2
+        solid = ((zz - center) ** 2 + (yy - center) ** 2 + (xx - center) ** 2) <= (10**2)
+        cells = np.zeros(solid.shape, dtype=np.int32)
+        cells[solid] = 1
+
+        scene_dir = tmp_path / "segmented" / "sample_S0"
+        scene_dir.mkdir(parents=True)
+        src = scene_dir / "sample_S0_C2_T0001_cp_masks.tif"
+        tiff.imwrite(str(src), cells.astype(np.int32))
+
+        layout = PluginOutputLayout(tmp_path / "out")
+
+        _process_file(
+            labels_path=str(src),
+            layout=layout,
+            spacing="1.0,1.0,1.0",
+            theta=31,
+            phi=60,
+            labels_min=1,
+            labels_max=None,
+            plot_opts=PlotOptions(npy_arrays=False),
+            save_classification_tif=False,
+            prefer_ome_spacing=False,
+            cells_csv=None,
+            time_regex=None,
+            classify_cells_by_interface=False,
+            min_cell_contact_voxels=1,
+            max_gap_area_um2=0.0,
+        )
+
+        csv_path = layout.tables / "spheroid_metrics" / "sample_S0" / "sample_S0_C2_T0001_cp_masks_spheroid_metrics.csv"
+        assert csv_path.is_file(), "CSV must be written even when the spheroid has no detectable lumen"
+
+        with open(csv_path, newline="") as f:
+            rows = list(_csv.DictReader(f))
+        assert len(rows) == 1, f"expected exactly one colony row, got {len(rows)}"
+
+        # Lumen-dependent thickness field must be NaN (no lumen detected).
+        thickness = rows[0].get("bottom_mean_thickness_um", "")
+        assert thickness == "" or math.isnan(float(thickness)), (
+            f"bottom_mean_thickness_um must be NaN/empty for a no-lumen spheroid; got {thickness!r}"
+        )
+
+        # Geometry fields stay valid: a solid r=10 sphere has volume
+        # 4/3·π·10³ ≈ 4189 voxels, so outer_eq_diam_um (cube root of
+        # volume) should be finite and roughly the spheroid diameter.
+        outer_diam = rows[0].get("outer_eq_diam_um", "")
+        assert outer_diam not in ("", None), "outer_eq_diam_um must be populated even when lumen is absent"
+        assert math.isfinite(float(outer_diam)) and float(outer_diam) > 0
+
+
 @pytest.mark.unit
 class TestSubsampledNonzeroToHost:
     def test_returns_empty_arrays_for_empty_mask(self):
