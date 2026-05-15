@@ -9,6 +9,7 @@ Lines: 1115-1657
 """
 
 import time
+from typing import Any
 
 import numpy as np
 from magicgui import magicgui
@@ -91,6 +92,11 @@ class VisualizationState:
         self.additional_mask_dirs: list[str] = []  # Extra mask dirs for multi-source
         self.additional_raw_dirs: list[str] = []  # Extra raw dirs for multi-source
         self.on_scene_loaded_callbacks: list = []  # Callbacks fired after scene loads
+        # Scene-selector widget reference, set by launch_annotator after the
+        # widget is created. Annotation/prediction row-click handlers use this
+        # to programmatically switch scenes when the user clicks a row that
+        # belongs to a scene other than the one currently loaded.
+        self.position_selector_widget = None
         self._class_colors: dict = {}  # Class name -> hex color, populated by launch_annotator
         self._predictions_df = None  # pd.DataFrame or None, populated by launch_annotator
         # OME-Zarr source support
@@ -263,9 +269,11 @@ def create_position_selector_widget(state: VisualizationState, available_scene_i
 
                 # Add image layer if available
                 if img is not None:
-                    print(f"[INFO] Validating image dimensions for channel {channel}: {img.shape}")
-                    if img.ndim != 4:
-                        print(f"[ERROR] Image must be 4D (T,Z,Y,X), got {img.ndim}D")
+                    # img can be a single array or list of arrays (multiscale)
+                    ref_img = img[0] if isinstance(img, list) else img
+                    print(f"[INFO] Validating image dimensions for channel {channel}: {ref_img.shape}")
+                    if ref_img.ndim != 4:
+                        print(f"[ERROR] Image must be 4D (T,Z,Y,X), got {ref_img.ndim}D")
                         continue
 
                     add_image_layer(
@@ -281,9 +289,11 @@ def create_position_selector_widget(state: VisualizationState, available_scene_i
 
                 # Add labels layer if available
                 if lbl is not None:
-                    print(f"[INFO] Validating labels dimensions for channel {channel}: {lbl.shape}")
-                    if lbl.ndim != 4:
-                        print(f"[ERROR] Labels must be 4D (T,Z,Y,X), got {lbl.ndim}D")
+                    # lbl can be a single array or list of arrays (multiscale)
+                    ref_lbl = lbl[0] if isinstance(lbl, list) else lbl
+                    print(f"[INFO] Validating labels dimensions for channel {channel}: {ref_lbl.shape}")
+                    if ref_lbl.ndim != 4:
+                        print(f"[ERROR] Labels must be 4D (T,Z,Y,X), got {ref_lbl.ndim}D")
                         continue
 
                     lbl_layer = add_labels_layer(
@@ -434,12 +444,9 @@ def create_position_selector_widget(state: VisualizationState, available_scene_i
                         name="Arboretum",
                         add_vertical_stretch=False,
                     )
-                    try:
-                        from qtpy.QtWidgets import QDockWidget as _QDW
+                    from bfs2.visualization.resolution_scale_widget import _apply_dock_features
 
-                        _arb_dw.setFeatures(_QDW.DockWidgetFloatable | _QDW.DockWidgetMovable | _QDW.DockWidgetClosable)
-                    except Exception:
-                        pass
+                    _apply_dock_features(_arb_dw)
                     state.arboretum_widget = arb
                     print("[INFO] Added napari-arboretum lineage tree widget")
                 except Exception as e:
@@ -454,13 +461,9 @@ def create_position_selector_widget(state: VisualizationState, available_scene_i
                         name="Lineage Tree",
                         add_vertical_stretch=False,
                     )
-                    # Make the dock widget floatable, movable, and resizable
-                    try:
-                        from qtpy.QtWidgets import QDockWidget as _QDW
+                    from bfs2.visualization.resolution_scale_widget import _apply_dock_features
 
-                        dock.setFeatures(_QDW.DockWidgetFloatable | _QDW.DockWidgetMovable | _QDW.DockWidgetClosable)
-                    except Exception:
-                        pass
+                    _apply_dock_features(dock)
                     state.lineage_tree_widget = ltw
                     print("[INFO] Added matplotlib lineage tree widget")
                 except Exception as e:
@@ -821,23 +824,216 @@ def update_track_filter_choices(state: VisualizationState):
         traceback.print_exc()
 
 
+def _full_scale_for_4d(arr_ref: Any, base_scale: tuple) -> tuple:
+    """Return a 4D-compatible scale tuple by prepending 1 for the time axis.
+
+    Matches the scale handling in napari_viewer.add_image_layer for 4D
+    (T, Z, Y, X) data. If the reference array is not 4D or ``base_scale``
+    is already 4-element, ``base_scale`` is returned unchanged.
+    """
+    try:
+        ndim = getattr(arr_ref, "ndim", None)
+        if ndim == 4 and len(base_scale) == 3:
+            return (1,) + tuple(base_scale)
+    except Exception:
+        pass
+    return tuple(base_scale)
+
+
+def _load_additional_tif_mask(viewer: Any, add_mask_dir: str, scene_id: str, scale: tuple) -> None:
+    """Load a TIF-format additional mask directory as labels layer(s)."""
+    import re
+    from pathlib import Path
+
+    import tifffile
+
+    add_mask_path = Path(add_mask_dir)
+    layer_name_base = add_mask_path.name
+    pos_dir = add_mask_path / scene_id
+    if not pos_dir.exists():
+        print(f"[WARN] Position {scene_id} not found in {add_mask_dir}")
+        return
+
+    all_mask_files = (
+        sorted(pos_dir.glob("*_tracked.tif")) or sorted(pos_dir.glob("*_cp_masks.tif")) or sorted(pos_dir.glob("*.tif"))
+    )
+    if not all_mask_files:
+        print(f"[WARN] No mask files found in {pos_dir}")
+        return
+
+    channel_files: dict[int, list] = {}
+    for mf in all_mask_files:
+        match = re.search(r"_C(\d+)[_.]", mf.name)
+        channel = int(match.group(1)) if match else 0
+        channel_files.setdefault(channel, []).append(mf)
+
+    for channel, mask_files in sorted(channel_files.items()):
+        masks_data = []
+        for mf in mask_files:
+            try:
+                masks_data.append(tifffile.imread(str(mf)))
+            except Exception as e:
+                print(f"[WARN] Could not load {mf}: {e}")
+        if masks_data:
+            masks_stack = np.stack(masks_data, axis=0) if len(masks_data) > 1 else masks_data[0][np.newaxis, ...]
+            full_scale = _full_scale_for_4d(masks_stack, scale)
+            layer_name = f"{scene_id} {layer_name_base} C{channel}"
+            viewer.add_labels(masks_stack, name=layer_name, scale=full_scale, blending="additive")
+            print(f"[INFO] Added mask layer: {layer_name} with shape {masks_stack.shape}")
+
+
+def _load_additional_tif_image(viewer: Any, add_raw_dir: str, scene_id: str, scale: tuple) -> None:
+    """Load a TIF-format additional raw directory as image layer(s)."""
+    import re
+    from pathlib import Path
+
+    import tifffile
+
+    add_raw_path = Path(add_raw_dir)
+    layer_name_base = add_raw_path.name
+    pos_dir = add_raw_path / scene_id
+    if not pos_dir.exists():
+        print(f"[WARN] Position {scene_id} not found in {add_raw_dir}")
+        return
+
+    img_files = sorted(pos_dir.glob("*.tif"))
+    if not img_files:
+        print(f"[WARN] No image files found in {pos_dir}")
+        return
+
+    channel_files: dict[int, list] = {}
+    for imf in img_files:
+        match = re.search(r"_C(\d+)[_.]", imf.name)
+        channel = int(match.group(1)) if match else -1
+        channel_files.setdefault(channel, []).append(imf)
+
+    for channel, files in sorted(channel_files.items()):
+        images_data = []
+        for imf in files:
+            try:
+                images_data.append(tifffile.imread(str(imf)))
+            except Exception as e:
+                print(f"[WARN] Could not load {imf}: {e}")
+        if images_data:
+            images_stack = np.stack(images_data, axis=0) if len(images_data) > 1 else images_data[0][np.newaxis, ...]
+            full_scale = _full_scale_for_4d(images_stack, scale)
+            if channel >= 0:
+                layer_name = f"{scene_id} {layer_name_base} C{channel}"
+            else:
+                layer_name = f"{scene_id} {layer_name_base}"
+            viewer.add_image(
+                images_stack,
+                name=layer_name,
+                scale=full_scale,
+                colormap="gray",
+                blending="additive",
+            )
+            print(f"[INFO] Added image layer: {layer_name} with shape {images_stack.shape}")
+
+
+def _load_additional_zarr_mask(viewer: Any, add_mask_dir: str, scene_id: str, scale: tuple) -> None:
+    """Load an OME-Zarr-format additional mask directory as labels layer(s).
+
+    Expects the directory to contain ``{scene_id}.zarr`` subdirectories
+    (the standard BFS2 ZarrOut layout).
+    """
+    from pathlib import Path
+
+    from .zarr_loaders import load_zarr_channel_multiscale, read_zarr_metadata
+
+    add_mask_path = Path(add_mask_dir)
+    layer_name_base = add_mask_path.name
+    zarr_path = add_mask_path / f"{scene_id}.zarr"
+    if not zarr_path.exists():
+        print(f"[WARN] Position {scene_id}.zarr not found in {add_mask_dir}")
+        return
+
+    try:
+        metadata = read_zarr_metadata(str(zarr_path))
+    except Exception as e:
+        print(f"[WARN] Could not read zarr metadata at {zarr_path}: {e}")
+        return
+    n_channels = max(1, len(metadata.get("channels") or []))
+
+    for channel in range(n_channels):
+        try:
+            levels = load_zarr_channel_multiscale(str(zarr_path), channel=channel)
+        except Exception as e:
+            print(f"[WARN] Could not load zarr mask channel {channel} from {zarr_path}: {e}")
+            continue
+        if not levels:
+            continue
+        full_scale = _full_scale_for_4d(levels[0], scale)
+        layer_name = f"{scene_id} {layer_name_base} C{channel}"
+        try:
+            viewer.add_labels(levels, name=layer_name, scale=full_scale, multiscale=True, blending="additive")
+            print(f"[INFO] Added zarr mask layer: {layer_name} (levels={len(levels)})")
+        except Exception as e:
+            print(f"[WARN] Could not add zarr mask layer {layer_name}: {e}")
+
+
+def _load_additional_zarr_image(viewer: Any, add_raw_dir: str, scene_id: str, scale: tuple) -> None:
+    """Load an OME-Zarr-format additional raw directory as image layer(s)."""
+    from pathlib import Path
+
+    from .zarr_loaders import load_zarr_channel_multiscale, read_zarr_metadata
+
+    add_raw_path = Path(add_raw_dir)
+    layer_name_base = add_raw_path.name
+    zarr_path = add_raw_path / f"{scene_id}.zarr"
+    if not zarr_path.exists():
+        print(f"[WARN] Position {scene_id}.zarr not found in {add_raw_dir}")
+        return
+
+    try:
+        metadata = read_zarr_metadata(str(zarr_path))
+    except Exception as e:
+        print(f"[WARN] Could not read zarr metadata at {zarr_path}: {e}")
+        return
+    n_channels = max(1, len(metadata.get("channels") or []))
+
+    for channel in range(n_channels):
+        try:
+            levels = load_zarr_channel_multiscale(str(zarr_path), channel=channel)
+        except Exception as e:
+            print(f"[WARN] Could not load zarr raw channel {channel} from {zarr_path}: {e}")
+            continue
+        if not levels:
+            continue
+        full_scale = _full_scale_for_4d(levels[0], scale)
+        layer_name = f"{scene_id} {layer_name_base} C{channel}"
+        try:
+            viewer.add_image(
+                levels,
+                name=layer_name,
+                scale=full_scale,
+                colormap="gray",
+                blending="additive",
+                multiscale=True,
+            )
+            print(f"[INFO] Added zarr image layer: {layer_name} (levels={len(levels)})")
+        except Exception as e:
+            print(f"[WARN] Could not add zarr image layer {layer_name}: {e}")
+
+
 def load_additional_layers(state: VisualizationState, scene_id: str):
     """Load additional mask/image layers for a scene from state.additional_*_dirs.
 
     Called after a scene change to reload extra mask and image sources
-    that are not covered by the primary mask_dir/raw_dir.
+    that are not covered by the primary mask_dir/raw_dir. Dispatches
+    per-directory to TIF or OME-Zarr loader based on
+    :func:`detect_source_type`, so a mixed selection (some TIF, some
+    zarr) still loads correctly.
 
     Parameters
     ----------
     state : VisualizationState
         Visualization state with viewer and additional_*_dirs set
     scene_id : str
-        Scene identifier (position folder name)
+        Scene identifier (position folder name for TIF, ``.zarr`` stem
+        for OME-Zarr)
     """
-    import re
-    from pathlib import Path
-
-    import tifffile
+    from .zarr_loaders import detect_source_type
 
     viewer = state.viewer
     if viewer is None:
@@ -845,83 +1041,16 @@ def load_additional_layers(state: VisualizationState, scene_id: str):
 
     scale = state.voxel_size
 
-    # Load additional mask directories as labels layers
     for add_mask_dir in state.additional_mask_dirs:
-        add_mask_path = Path(add_mask_dir)
-        layer_name_base = add_mask_path.name
-        pos_dir = add_mask_path / scene_id
-        if not pos_dir.exists():
-            print(f"[WARN] Position {scene_id} not found in {add_mask_dir}")
-            continue
+        src_type = detect_source_type(add_mask_dir)
+        if src_type == "zarr":
+            _load_additional_zarr_mask(viewer, add_mask_dir, scene_id, scale)
+        else:
+            _load_additional_tif_mask(viewer, add_mask_dir, scene_id, scale)
 
-        all_mask_files = (
-            sorted(pos_dir.glob("*_tracked.tif"))
-            or sorted(pos_dir.glob("*_cp_masks.tif"))
-            or sorted(pos_dir.glob("*.tif"))
-        )
-        if not all_mask_files:
-            print(f"[WARN] No mask files found in {pos_dir}")
-            continue
-
-        channel_files: dict[int, list] = {}
-        for mf in all_mask_files:
-            match = re.search(r"_C(\d+)[_.]", mf.name)
-            channel = int(match.group(1)) if match else 0
-            channel_files.setdefault(channel, []).append(mf)
-
-        for channel, mask_files in sorted(channel_files.items()):
-            masks_data = []
-            for mf in mask_files:
-                try:
-                    masks_data.append(tifffile.imread(str(mf)))
-                except Exception as e:
-                    print(f"[WARN] Could not load {mf}: {e}")
-            if masks_data:
-                masks_stack = np.stack(masks_data, axis=0) if len(masks_data) > 1 else masks_data[0][np.newaxis, ...]
-                layer_name = f"{scene_id} {layer_name_base} C{channel}"
-                viewer.add_labels(masks_stack, name=layer_name, scale=scale, blending="additive")
-                print(f"[INFO] Added mask layer: {layer_name} with shape {masks_stack.shape}")
-
-    # Load additional raw directories as image layers
     for add_raw_dir in state.additional_raw_dirs:
-        add_raw_path = Path(add_raw_dir)
-        layer_name_base = add_raw_path.name
-        pos_dir = add_raw_path / scene_id
-        if not pos_dir.exists():
-            print(f"[WARN] Position {scene_id} not found in {add_raw_dir}")
-            continue
-
-        img_files = sorted(pos_dir.glob("*.tif"))
-        if not img_files:
-            print(f"[WARN] No image files found in {pos_dir}")
-            continue
-
-        channel_files = {}
-        for imf in img_files:
-            match = re.search(r"_C(\d+)[_.]", imf.name)
-            channel = int(match.group(1)) if match else -1
-            channel_files.setdefault(channel, []).append(imf)
-
-        for channel, files in sorted(channel_files.items()):
-            images_data = []
-            for imf in files:
-                try:
-                    images_data.append(tifffile.imread(str(imf)))
-                except Exception as e:
-                    print(f"[WARN] Could not load {imf}: {e}")
-            if images_data:
-                images_stack = (
-                    np.stack(images_data, axis=0) if len(images_data) > 1 else images_data[0][np.newaxis, ...]
-                )
-                if channel >= 0:
-                    layer_name = f"{scene_id} {layer_name_base} C{channel}"
-                else:
-                    layer_name = f"{scene_id} {layer_name_base}"
-                viewer.add_image(
-                    images_stack,
-                    name=layer_name,
-                    scale=scale,
-                    colormap="gray",
-                    blending="additive",
-                )
-                print(f"[INFO] Added image layer: {layer_name} with shape {images_stack.shape}")
+        src_type = detect_source_type(add_raw_dir)
+        if src_type == "zarr":
+            _load_additional_zarr_image(viewer, add_raw_dir, scene_id, scale)
+        else:
+            _load_additional_tif_image(viewer, add_raw_dir, scene_id, scale)

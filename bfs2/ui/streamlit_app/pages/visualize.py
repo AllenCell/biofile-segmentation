@@ -534,16 +534,16 @@ def render_napari_tab(params: dict, project_root: Path):
     is_zarr_mode = data_source_choice in ("OME-Zarr (Postprocessed)", "Network OME-Zarr Path")
 
     # Network path input
-    network_zarr_raw = ""
-    network_zarr_mask = ""
+    discovered_image_dirs: list[str] = []
+    discovered_mask_dirs: list[str] = []
     if data_source_choice == "Network OME-Zarr Path":
         st.caption("Enter the network path to a ZarrOut-style directory")
         sm.text_input(
-            "Network ZarrOut root (auto-discovers Raw/ and tracked/)",
+            "Network ZarrOut root (auto-discovers preprocessed, segmented, tracked)",
             "viz_network_zarr_root",
             default="",
             placeholder=r"\\server\share\project\ZarrOut",
-            help="Will auto-discover Raw/ and tracked/ subdirectories",
+            help="Will auto-discover image and mask subdirectories",
         )
         network_root = sm.get("viz_network_zarr_root") or ""
         if network_root:
@@ -551,13 +551,12 @@ def render_napari_tab(params: dict, project_root: Path):
 
             try:
                 discovered = discover_zarr_subdirs(network_root)
-                network_zarr_raw = discovered["raw_dir"]
-                network_zarr_mask = discovered["mask_dir"]
-                if network_zarr_raw or network_zarr_mask:
-                    st.success(
-                        f"Discovered: raw={Path(network_zarr_raw).name if network_zarr_raw else 'none'}, "
-                        f"mask={Path(network_zarr_mask).name if network_zarr_mask else 'none'}"
-                    )
+                discovered_image_dirs = discovered["image_dirs"]
+                discovered_mask_dirs = discovered["mask_dirs"]
+                n_img = len(discovered_image_dirs)
+                n_mask = len(discovered_mask_dirs)
+                if n_img or n_mask:
+                    st.success(f"Discovered {n_img} image dir(s), {n_mask} mask dir(s)")
                 else:
                     st.warning(f"No .zarr subdirectories found in {network_root}")
             except Exception as e:
@@ -572,10 +571,37 @@ def render_napari_tab(params: dict, project_root: Path):
 
     with col_src1:
         if data_source_choice == "Network OME-Zarr Path":
-            if network_zarr_raw:
-                st.info(f"Image source: {network_zarr_raw}")
-            image_dirs = [Path(network_zarr_raw)] if network_zarr_raw else []
-            selected_images = []
+            if discovered_image_dirs:
+                # Build display keys that are unique even when leaf names collide
+                # (e.g., segmented/CellposeNuclei and tracked/CellposeNuclei share leaf name)
+                leaf_counts: dict[str, int] = {}
+                for d in discovered_image_dirs:
+                    leaf_counts[Path(d).name] = leaf_counts.get(Path(d).name, 0) + 1
+                image_options = {}
+                for d in discovered_image_dirs:
+                    leaf = Path(d).name
+                    key = f"{Path(d).parent.name}/{leaf}" if leaf_counts[leaf] > 1 else leaf
+                    image_options[key] = d
+                image_option_keys = list(image_options.keys())
+                default_selections = [image_option_keys[0]] if image_option_keys else []
+                current_sel = sm.get("viz_network_image_sources") or []
+                valid_sel = [v for v in current_sel if v in image_options]
+                if valid_sel != current_sel:
+                    st.session_state["viz_network_image_sources"] = valid_sel
+                sm.multiselect(
+                    "Image Sources",
+                    "viz_network_image_sources",
+                    options=image_option_keys,
+                    default=valid_sel or default_selections,
+                    help="Select image directories to visualize",
+                )
+                selected_images = sm.get("viz_network_image_sources") or []
+                selected_images = [s for s in selected_images if s in image_options]
+                image_dirs = [Path(image_options[img]) for img in selected_images]
+            else:
+                selected_images = []
+                image_dirs = []
+                st.warning("No image directories discovered")
         else:
             # Image/Raw source selector
             all_image_dirs = scan_image_directories(project_root)
@@ -616,10 +642,38 @@ def render_napari_tab(params: dict, project_root: Path):
 
     with col_src2:
         if data_source_choice == "Network OME-Zarr Path":
-            if network_zarr_mask:
-                st.info(f"Mask source: {network_zarr_mask}")
-            mask_dirs = [Path(network_zarr_mask)] if network_zarr_mask else []
-            selected_masks = []
+            if discovered_mask_dirs:
+                # Build display keys that are unique even when leaf names collide
+                leaf_counts_m: dict[str, int] = {}
+                for d in discovered_mask_dirs:
+                    leaf_counts_m[Path(d).name] = leaf_counts_m.get(Path(d).name, 0) + 1
+                mask_options = {}
+                for d in discovered_mask_dirs:
+                    leaf = Path(d).name
+                    key = f"{Path(d).parent.name}/{leaf}" if leaf_counts_m[leaf] > 1 else leaf
+                    mask_options[key] = d
+                mask_option_keys = list(mask_options.keys())
+                default_selections = [mask_option_keys[0]] if mask_option_keys else []
+                current_sel = sm.get("viz_network_mask_sources") or []
+                valid_sel = [v for v in current_sel if v in mask_options]
+                if valid_sel != current_sel:
+                    st.session_state["viz_network_mask_sources"] = valid_sel
+                sm.multiselect(
+                    "Mask Sources",
+                    "viz_network_mask_sources",
+                    options=mask_option_keys,
+                    default=valid_sel or default_selections,
+                    help="Select mask directories (segmented/tracked)",
+                )
+                selected_masks = sm.get("viz_network_mask_sources") or []
+                selected_masks = [s for s in selected_masks if s in mask_options]
+                mask_dirs = [Path(mask_options[msk]) for msk in selected_masks]
+            else:
+                selected_masks = []
+                mask_dirs = []
+                st.warning(
+                    "No mask directories discovered. Check that segmented/ or tracked/ folders contain .zarr files."
+                )
         else:
             # Mask source selector
             all_mask_dirs = scan_mask_directories(project_root)
@@ -1942,6 +1996,7 @@ from bfs2.visualization import (
     discover_positions,
     load_additional_layers,
 )
+from bfs2.visualization.resolution_scale_widget import apply_dock_features_to_all_viewer_docks
 from bfs2.visualization.zarr_loaders import discover_positions_zarr
 
 # Configuration - primary directories for VisualizationState
@@ -2030,6 +2085,10 @@ print(f"[INFO] Found {{len(all_positions)}} positions: {{all_positions}}")
 # Create viewer (line 242 of launch_annotator.py)
 state.viewer = napari.Viewer(title="BFS2 Visualization")
 
+# Patch napari's built-in dock widgets (Layer Controls, Layer List, Console)
+# so their "float this panel" buttons produce movable/resizable windows.
+apply_dock_features_to_all_viewer_docks(state.viewer)
+
 # Create the position selector widget (line 246 of launch_annotator.py)
 print(f"[INFO] Creating position selector widget with {{len(state.available_positions)}} positions")
 position_selector_widget = create_position_selector_widget(state, state.available_positions)
@@ -2042,15 +2101,9 @@ state.track_filter_widget = track_filter_widget
 # Add the widgets to viewer (re-enable floating so panels can be detached)
 def _add_floatable(widget, **kwargs):
     dw = state.viewer.window.add_dock_widget(widget, **kwargs)
-    try:
-        from qtpy.QtWidgets import QDockWidget
-        dw.setFeatures(
-            QDockWidget.DockWidgetFloatable
-            | QDockWidget.DockWidgetMovable
-            | QDockWidget.DockWidgetClosable
-        )
-    except Exception:
-        pass
+    from bfs2.visualization.resolution_scale_widget import _apply_dock_features
+
+    _apply_dock_features(dw)
     return dw
 
 _add_floatable(position_selector_widget, area="left", name="Position Selector")

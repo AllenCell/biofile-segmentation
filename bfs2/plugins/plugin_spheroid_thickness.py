@@ -364,7 +364,10 @@ class SpheroidThicknessPlugin(BFS2Plugin):
                     "'neither' of the colony surfaces. Produces "
                     "<stem>_cell_interface_classification.csv and adds per-colony "
                     "multilayering summary columns (frac_both, frac_neither, "
-                    "stratification_index, multilayering_index) to the main metrics CSV."
+                    "stratification_index, multilayering_index) to the main metrics CSV. "
+                    "Also saves <stem>_cell_interface_mask.tif with each cell painted "
+                    "by its class: 0=background, 1=basal_only, 2=apical_only, "
+                    "3=both, 4=neither."
                 ),
             ),
             PluginWidget(
@@ -1154,6 +1157,7 @@ def _clean_colony_mask(
     min_size: int = 0,
     opening_radius: int = 0,
     fill_holes_2d: bool = False,
+    max_hole_area: int = 100,
 ) -> np.ndarray:
     """Morphologically clean a binary colony mask before CC labelling.
 
@@ -1165,13 +1169,15 @@ def _clean_colony_mask(
     2. **Remove small objects** (``min_size > 0``): discard connected
        components with fewer than ``min_size`` voxels (debris, apoptotic
        cells, detached fragments).
-    3. **Fill holes slice-wise** (``fill_holes_2d``): apply 2D
-       ``binary_fill_holes`` on each Z-slice independently to seal gaps in
-       the shell wall that would prevent 3D lumen detection.
+    3. **Fill small holes slice-wise** (``fill_holes_2d``): seal small
+       inter-cell gaps in each Z-slice without filling the lumen.  Uses
+       ``_fill_small_holes_per_slice`` with the same area threshold as the
+       downstream gap filler so that only holes ≤ ``max_hole_area`` pixels
+       are filled.  The lumen cross-section (typically much larger) is
+       preserved.
 
     Operations run on GPU (cupyx.scipy.ndimage) when the input is a cupy
-    array, otherwise on CPU (scipy.ndimage). The 2D hole-fill step always
-    runs on CPU because cupyx lacks ``binary_fill_holes``.
+    array, otherwise on CPU (scipy.ndimage).
     """
     xp = get_array_module_from_array(binary)
     xndi = get_scipy_ndimage(binary)
@@ -1193,15 +1199,14 @@ def _clean_colony_mask(
             keep[0] = False  # background always removed
             result = keep[labels_cc]
 
-    # 3. Fill holes per Z-slice. cupyx.scipy.ndimage does not provide
-    #    binary_fill_holes, so this step runs on CPU.
+    # 3. Fill small inter-cell gaps per Z-slice while preserving the lumen.
+    #    Previous implementation used binary_fill_holes which filled ALL
+    #    holes including the lumen, making downstream lumen detection
+    #    impossible.  _fill_small_holes_per_slice fills only holes whose
+    #    2D area is ≤ max_hole_area pixels (inter-cell gaps are typically
+    #    1-20 px²; lumen cross-sections are much larger).
     if fill_holes_2d:
-        from scipy import ndimage as _ndi_cpu
-
-        result_np = asnumpy(result)
-        for z in range(result_np.shape[0]):
-            result_np[z] = _ndi_cpu.binary_fill_holes(result_np[z])
-        result = xp.asarray(result_np) if xp is not np else result_np
+        result = _fill_small_holes_per_slice(result, max_hole_area=max_hole_area)
 
     return asnumpy(result)
 
@@ -1216,6 +1221,7 @@ def _split_cells_and_colonies(
     min_colony_voxels: int = 0,
     opening_radius: int = 0,
     fill_holes_2d: bool = False,
+    max_hole_area: int = 100,
 ) -> tuple[np.ndarray, np.ndarray | None]:
     """Return (colony_labels, cell_mask) for a loaded input volume.
 
@@ -1239,7 +1245,11 @@ def _split_cells_and_colonies(
     if _is_binary_mask(arr):
         if needs_cleanup:
             arr = _clean_colony_mask(
-                arr, min_size=min_colony_voxels, opening_radius=opening_radius, fill_holes_2d=fill_holes_2d
+                arr,
+                min_size=min_colony_voxels,
+                opening_radius=opening_radius,
+                fill_holes_2d=fill_holes_2d,
+                max_hole_area=max_hole_area,
             )
         colony_labels = _ensure_labeled_volume(
             arr,
@@ -1260,7 +1270,11 @@ def _split_cells_and_colonies(
     if needs_cleanup:
         binary_union = xp.asarray(
             _clean_colony_mask(
-                binary_union, min_size=min_colony_voxels, opening_radius=opening_radius, fill_holes_2d=fill_holes_2d
+                binary_union,
+                min_size=min_colony_voxels,
+                opening_radius=opening_radius,
+                fill_holes_2d=fill_holes_2d,
+                max_hole_area=max_hole_area,
             )
         )
         # Zero out cell IDs for voxels removed by cleanup.
@@ -2290,6 +2304,7 @@ def _process_file(
         min_colony_voxels=min_colony_voxels,
         opening_radius=opening_radius,
         fill_holes_2d=fill_holes_2d,
+        max_hole_area=max_gap_area,
     )
     del raw  # free original volume — colony_labels and cell_mask are derived
     if cell_mask is not None and not classify_cells_by_interface:

@@ -204,6 +204,70 @@ def load_zarr_channel(
         )
 
 
+def load_zarr_channel_multiscale(
+    zarr_path: str,
+    channel: int,
+) -> list[da.Array]:
+    """
+    Load all pyramid levels of a single channel from an OME-Zarr.
+
+    Returns a list of 4D ``(T, Z, Y, X)`` dask arrays, one per pyramid
+    level (index 0 = full resolution, higher = downsampled).
+
+    Parameters
+    ----------
+    zarr_path : str
+        Path to ``.zarr`` directory
+    channel : int
+        Channel index to extract (0-based)
+
+    Returns
+    -------
+    list[da.Array]
+        One lazy 4D array per pyramid level
+    """
+    root = _open_zarr_readonly(zarr_path)
+
+    # Discover pyramid levels from OME-NGFF multiscales metadata.
+    # The spec defines each resolution via datasets[].path which can be
+    # any relative string (not necessarily numeric), so we prefer the metadata
+    # over filtering root.keys() for digit-only names.
+    multiscales_meta = root.attrs.get("multiscales", None)
+    if multiscales_meta and isinstance(multiscales_meta, list) and multiscales_meta:
+        datasets = multiscales_meta[0].get("datasets", [])
+        level_keys = [str(ds["path"]) for ds in datasets if "path" in ds]
+    else:
+        # Fallback for stores without multiscales metadata: sort numeric root keys
+        level_keys = sorted(
+            (k for k in root.keys() if k.isdigit()),
+            key=int,
+        )
+
+    if not level_keys:
+        raise KeyError(f"No pyramid levels found in {zarr_path}")
+
+    levels: list[da.Array] = []
+    for lk in level_keys:
+        arr = da.from_zarr(root[lk])
+        if arr.ndim == 5:
+            levels.append(arr[:, channel, :, :, :])
+        elif arr.ndim == 4:
+            levels.append(arr)
+        elif arr.ndim == 3:
+            levels.append(arr[np.newaxis, ...])
+        else:
+            raise ValueError(
+                f"Unexpected zarr array dimensionality at level {lk}: "
+                f"{arr.ndim}D (shape={arr.shape}). Expected 3D, 4D, or 5D."
+            )
+
+    print(
+        f"[INFO] Loaded multiscale zarr channel {channel}: "
+        f"{len(levels)} levels, shapes={[level.shape for level in levels]}"
+    )
+    return levels
+
+
 def find_tracking_json_for_zarr(
     zarr_dir: str,
     position: str,
@@ -264,8 +328,9 @@ def load_position_data_zarr(
     """
     Load all data for a position from OME-Zarr sources.
 
-    Produces per-channel 4D arrays matching the interface of
-    ``load_position_data()`` in napari_viewer.py.
+    Produces per-channel multiscale pyramid data (list of 4D arrays, one
+    per resolution level) so that napari can render them as multiscale
+    layers and the ResolutionScaleWidget can manage level switching.
 
     Parameters
     ----------
@@ -283,13 +348,14 @@ def load_position_data_zarr(
     mask_channels : list[int], optional
         Channels to load from masks. None = all (typically channel 0).
     level : int
-        Pyramid level to load (0 = full resolution)
+        Ignored (kept for API compatibility). All pyramid levels are
+        loaded for multiscale support.
 
     Returns
     -------
     channel_data : dict[int, tuple]
-        Maps channel index to ``(img_dask, lbl_dask, tracks, is_tracked)``.
-        img_dask/lbl_dask are 4D ``(T, Z, Y, X)`` or None.
+        Maps channel index to ``(img_data, lbl_data, tracks, is_tracked)``.
+        img_data/lbl_data are ``list[da.Array]`` (multiscale pyramid) or None.
     resolved_voxel_size : tuple[float, float, float]
         Voxel size used (from metadata or override)
     """
@@ -358,13 +424,13 @@ def load_position_data_zarr(
         all_channels = [0]
 
     for ch in all_channels:
-        img_dask = None
-        lbl_dask = None
+        img_data = None
+        lbl_data = None
 
-        # Load raw channel
+        # Load raw channel — all pyramid levels
         if ch in channels_to_load_raw and os.path.isdir(raw_zarr_path):
             try:
-                img_dask = load_zarr_channel(raw_zarr_path, ch, level=level)
+                img_data = load_zarr_channel_multiscale(raw_zarr_path, ch)
             except Exception as e:
                 print(f"[WARN] Could not load raw channel {ch}: {e}")
 
@@ -375,14 +441,14 @@ def load_position_data_zarr(
         # duplicate labels layers and breaking annotation/filtering behavior.
         if ch in channels_to_load_mask and os.path.isdir(mask_zarr_path):
             try:
-                lbl_dask = load_zarr_channel(mask_zarr_path, ch, level=level)
+                lbl_data = load_zarr_channel_multiscale(mask_zarr_path, ch)
             except Exception as e:
                 print(f"[WARN] Could not load mask channel {ch}: {e}")
 
         # Only include channels that have at least some data
-        if img_dask is not None or lbl_dask is not None:
+        if img_data is not None or lbl_data is not None:
             # Tracks are shared across channels
-            channel_data[ch] = (img_dask, lbl_dask, tracks, is_tracked)
+            channel_data[ch] = (img_data, lbl_data, tracks, is_tracked)
 
     print(f"[INFO] Loaded zarr position '{position}': {len(channel_data)} channel(s)")
     return channel_data, resolved_voxel_size
@@ -456,41 +522,62 @@ def discover_zarr_subdirs(zarr_out_root: str) -> dict[str, str]:
         except OSError:
             return False
 
-    def _classify(dir_path: Path) -> None:
-        name_lower = dir_path.name.lower()
-        if (
+    def _is_mask_name(name: str) -> bool:
+        name_lower = name.lower()
+        return (
             any(name_lower == m.lower() for m in mask_names)
             or "track" in name_lower
             or any(kw in name_lower for kw in mask_keywords)
-        ):
-            result["mask_dirs"].append(str(dir_path))
-            if not result["mask_dir"]:
-                result["mask_dir"] = str(dir_path)
-        elif any(name_lower == i.lower() for i in image_names) or name_lower in ("raw",):
-            result["image_dirs"].append(str(dir_path))
-            if not result["raw_dir"]:
-                result["raw_dir"] = str(dir_path)
-        else:
-            # Unknown subdir with zarrs — classify as image by default
-            result["image_dirs"].append(str(dir_path))
-            if not result["raw_dir"]:
-                result["raw_dir"] = str(dir_path)
+        )
+
+    def _is_image_name(name: str) -> bool:
+        name_lower = name.lower()
+        return any(name_lower == i.lower() for i in image_names) or name_lower == "raw"
+
+    def _add_mask(dir_path: Path) -> None:
+        result["mask_dirs"].append(str(dir_path))
+        if not result["mask_dir"]:
+            result["mask_dir"] = str(dir_path)
+
+    def _add_image(dir_path: Path) -> None:
+        result["image_dirs"].append(str(dir_path))
+        if not result["raw_dir"]:
+            result["raw_dir"] = str(dir_path)
 
     for subdir in root.iterdir():
         if not subdir.is_dir():
             continue
         if _has_zarr_children(subdir):
             # Flat layout: ZarrOut/Raw/Position_S0.zarr
-            _classify(subdir)
+            if _is_mask_name(subdir.name):
+                _add_mask(subdir)
+            elif _is_image_name(subdir.name):
+                _add_image(subdir)
+            else:
+                _add_image(subdir)
         else:
             # Container layout: ZarrOut/preprocessed/<child>/Position_S0.zarr
+            # Use parent name to determine classification when child name
+            # doesn't match any known category.
+            parent_is_mask = _is_mask_name(subdir.name)
+            parent_is_image = _is_image_name(subdir.name)
             try:
                 children = sorted(subdir.iterdir())
             except OSError:
                 continue
             for child in children:
-                if child.is_dir() and _has_zarr_children(child):
-                    _classify(child)
+                if not child.is_dir() or not _has_zarr_children(child):
+                    continue
+                if _is_mask_name(child.name):
+                    _add_mask(child)
+                elif _is_image_name(child.name):
+                    _add_image(child)
+                elif parent_is_mask:
+                    _add_mask(child)
+                elif parent_is_image:
+                    _add_image(child)
+                else:
+                    _add_image(child)
 
     print(
         f"[INFO] Discovered zarr subdirs in {zarr_out_root}: "

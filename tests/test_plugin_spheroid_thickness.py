@@ -1147,19 +1147,27 @@ class TestCleanColonyMask:
         assert cleaned[7, 7, 7]  # Colony preserved
         assert not cleaned[17, 7, 7]  # Barnacle removed
 
-    def test_fill_holes_2d_fills_enclosed_interior(self):
-        vol = np.zeros((5, 20, 20), dtype=bool)
-        # Solid ring (wall) with enclosed hollow center per slice.
+    def test_fill_holes_2d_fills_small_gaps_preserves_lumen(self):
+        """fill_holes_2d fills small inter-cell gaps but preserves the lumen."""
+        vol = np.zeros((5, 40, 40), dtype=bool)
+        # Thick-walled ring with enclosed hollow center (lumen) per slice.
         for z in range(5):
-            vol[z, 5:15, 5:15] = True
-            vol[z, 7:13, 7:13] = False  # hollow center (enclosed by wall)
+            vol[z, 5:35, 5:35] = True
+            vol[z, 12:28, 12:28] = False  # large lumen (16x16 = 256 px²)
+        # Poke a small 2x2 gap fully inside the wall (inter-cell gap).
+        # Wall spans y=[5..12) and y=[28..35) on x=[5..35).
+        # Place gap at y=7,8 x=20,21 — safely inside the wall, not touching
+        # lumen or image border.
+        vol[2, 7:9, 20:22] = False
 
-        # Before cleanup, interior is empty.
-        assert not vol[2, 10, 10]
+        # Before cleanup, both lumen and gap are empty.
+        assert not vol[2, 20, 20]  # lumen center
+        assert not vol[2, 8, 21]  # gap
 
-        cleaned = _clean_colony_mask(vol, fill_holes_2d=True)
-        # 2D fill_holes fills the enclosed interior per slice.
-        assert cleaned[2, 10, 10]
+        # max_hole_area=10 fills the 4px gap but preserves the 256px lumen.
+        cleaned = _clean_colony_mask(vol, fill_holes_2d=True, max_hole_area=10)
+        assert cleaned[2, 8, 21], "Small gap should be filled"
+        assert not cleaned[2, 20, 20], "Lumen should NOT be filled"
         # Wall is preserved.
         assert cleaned[2, 6, 6]
 

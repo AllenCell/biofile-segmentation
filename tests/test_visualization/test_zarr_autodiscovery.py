@@ -48,6 +48,20 @@ def container_layout(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
+def container_layout_generic_names(tmp_path: Path) -> Path:
+    """Container layout where children have generic names (no mask keywords).
+
+    This tests that classification falls back to the parent directory name
+    (segmented/, tracked/) instead of misclassifying children as images.
+    """
+    zarr_out = tmp_path / "ZarrOut"
+    _make_minimal_zarr(zarr_out / "preprocessed" / "BROffsetCorrected_AttenuationCorrected_Crop" / "Position_S0.zarr")
+    _make_minimal_zarr(zarr_out / "segmented" / "Cellpose_Nuclei" / "Position_S0.zarr")
+    _make_minimal_zarr(zarr_out / "tracked" / "Nuclei" / "Position_S0.zarr")
+    return tmp_path
+
+
+@pytest.fixture
 def mixed_layout(tmp_path: Path) -> Path:
     """Mixed: some flat, some container."""
     zarr_out = tmp_path / "ZarrOut"
@@ -245,6 +259,22 @@ class TestDiscoverZarrSubdirs:
         assert result["mask_dir"] == ""
         assert result["image_dirs"] == []
         assert result["mask_dirs"] == []
+
+    @pytest.mark.unit
+    def test_discover_zarr_subdirs_container_layout_uses_parent_name(self, container_layout_generic_names: Path):
+        """Container layout classifies by parent dir name when child names lack mask keywords."""
+        from bfs2.visualization.zarr_loaders import discover_zarr_subdirs
+
+        result = discover_zarr_subdirs(str(container_layout_generic_names / "ZarrOut"))
+        image_names = [Path(d).name for d in result["image_dirs"]]
+        mask_names = [Path(d).name for d in result["mask_dirs"]]
+        # BROffsetCorrected_AttenuationCorrected_Crop is under preprocessed/ → image
+        assert "BROffsetCorrected_AttenuationCorrected_Crop" in image_names
+        # Cellpose_Nuclei is under segmented/ → mask (parent-based classification)
+        assert "Cellpose_Nuclei" in mask_names
+        # Nuclei is under tracked/ → mask (parent-based classification)
+        assert "Nuclei" in mask_names
+        assert result["mask_dir"] != ""
 
     @pytest.mark.unit
     def test_discover_zarr_subdirs_mixed_layout_classifies_correctly(self, mixed_layout: Path):
