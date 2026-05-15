@@ -906,17 +906,29 @@ def _get_lf_zstack_for_crop(
 
 
 @st.cache_data(ttl=600, show_spinner=False)
-def _get_cached_br_channel_map(br_path: str) -> dict[str, np.ndarray]:
+def _get_cached_br_channel_map(br_path: str, cache_dir: str = "") -> dict[str, np.ndarray]:
     """Load BR file and return per-channel median projections, cached by path.
 
     Always loads all channels — BR files only have 2-3 channels so filtering
     provides negligible benefit while causing cache key mismatches.
     Returns dict keyed by channel name (e.g. {"488": array, "640": array}).
+
+    When cache_dir is provided, pre-computed median images are loaded from /
+    saved to disk as .npz so the expensive full-volume read only happens once.
     """
     from bfs2.preprocessing.black_reference import load_br_all_channels
 
     print(f"[BR CACHE] Loading BR channels from: {Path(br_path).name}")
-    return load_br_all_channels(Path(br_path))
+    disk_cache = Path(cache_dir) if cache_dir else None
+    return load_br_all_channels(Path(br_path), cache_dir=disk_cache)
+
+
+def _br_cache_dir() -> str:
+    """Return the BR median cache directory under project root (as str for cache keys)."""
+    project_root = get_state("project_root", "")
+    if project_root:
+        return str(Path(project_root) / "cache")
+    return ""
 
 
 def _get_br_for_channel(
@@ -1130,6 +1142,62 @@ def _get_preview_channel_labels(meta: dict, params: dict) -> tuple[list[int], di
     return channel_options, channel_labels, num_real_channels
 
 
+@st.cache_data(ttl=600, show_spinner=False)
+def _get_nd2_preview_batch(
+    file_path: str,
+    timepoint: int,
+    channels_tuple: tuple[int, ...],
+    z_slice: int,
+    scene: int = 0,
+) -> dict[int, np.ndarray | None]:
+    """Read multiple channel previews from a single RemoteND2Reader instance.
+
+    Avoids creating one reader per channel — the ND2 metadata parse and
+    scene enumeration only happen once for the whole batch.
+    """
+    from bfs2.io.remote_file_utils import RemoteND2Reader
+
+    use_gpu_max = z_slice == -2
+    is_max_proj = z_slice in (-1, -2)
+    results: dict[int, np.ndarray | None] = {}
+
+    # For max-projection, check the warmed Z-stack cache before opening reader
+    pending_channels = list(channels_tuple)
+    if is_max_proj:
+        pending_channels = []
+        for ch in channels_tuple:
+            cached_zstack = get_cached_zstack_for_crop(file_path, timepoint, ch, scene)
+            if cached_zstack is not None:
+                results[ch] = gpu_max_projection(cached_zstack) if use_gpu_max else cached_zstack.max(axis=0)
+            else:
+                pending_channels.append(ch)
+
+    if not pending_channels:
+        return results
+
+    try:
+        with RemoteND2Reader(file_path) as reader:
+            for ch in pending_channels:
+                try:
+                    if is_max_proj:
+                        z_stack = reader.read_zstack(t=timepoint, c=ch, s=scene)
+                        results[ch] = gpu_max_projection(z_stack) if use_gpu_max else z_stack.max(axis=0)
+                    else:
+                        print(
+                            f"[DEBUG] Preview: t={timepoint}, c={ch}, z={z_slice}, s={scene} "
+                            f"-> frame_idx={reader._get_frame_index(t=timepoint, c=ch, z=z_slice, s=scene)}"
+                        )
+                        results[ch] = reader.read_frame(t=timepoint, c=ch, z=z_slice, s=scene)
+                except Exception as e:
+                    print(f"Failed to read ND2 preview C={ch}: {e}")
+                    results[ch] = None
+    except Exception as e:
+        print(f"Failed to open ND2 for preview: {e}")
+        for ch in pending_channels:
+            results[ch] = None
+    return results
+
+
 def get_preview_slices_parallel(
     file_path: str,
     timepoint: int,
@@ -1141,8 +1209,8 @@ def get_preview_slices_parallel(
 ) -> dict[int, np.ndarray | None]:
     """Load multiple channel preview slices.
 
-    Loads channels sequentially to avoid thread-safety issues with
-    @st.cache_data. With caching, subsequent loads are instant anyway.
+    For ND2 files, uses a single reader for all channels to avoid redundant
+    metadata parsing.  For other formats, loads channels individually.
 
     Args:
         file_path: Path to the file
@@ -1156,6 +1224,12 @@ def get_preview_slices_parallel(
     Returns:
         Dict mapping channel index to image array (or None if failed)
     """
+    from bfs2.io.remote_file_utils import get_file_extension
+
+    # For ND2 files, batch all channels through a single reader
+    if get_file_extension(file_path) == "nd2":
+        return _get_nd2_preview_batch(file_path, timepoint, tuple(channels), z_slice, scene)
+
     results = {}
     for ch in channels:
         img = get_cached_preview_slice(file_path, timepoint, ch, z_slice, scene, nd2_reader_mode)
@@ -1175,6 +1249,8 @@ def clear_file_caches():
     get_cached_zstack_for_crop.clear()
     get_cached_preview_slice.clear()
     get_cached_bioimage.clear()
+    _get_cached_br_channel_map.clear()
+    _get_nd2_preview_batch.clear()
 
     # Clear the module-level ND2 metadata cache
     try:
@@ -2369,7 +2445,7 @@ def _generate_single_channel_histogram(
                 try:
                     from bfs2.preprocessing.black_reference import subtract_black_reference_inplace
 
-                    br_map = _get_cached_br_channel_map(br_path_val)
+                    br_map = _get_cached_br_channel_map(br_path_val, _br_cache_dir())
                     vol_shape = (vol.shape[1], vol.shape[2])
                     br_img = _get_br_for_channel(br_map, crop_ch, meta_channels, vol_shape)
                     if br_img is not None:
@@ -3517,7 +3593,7 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
                     br_path_val = get_state("br_path_input", "")
                     if br_path_val:
                         try:
-                            br_channel_map = _get_cached_br_channel_map(br_path_val)
+                            br_channel_map = _get_cached_br_channel_map(br_path_val, _br_cache_dir())
                         except Exception as e:
                             st.warning(f"BR subtraction failed: {e}")
                     else:
@@ -4236,7 +4312,7 @@ def render_crop_settings_csv(file_path: str, params: dict, meta: dict, selected_
                                     subtract_black_reference_inplace,
                                 )
 
-                                br_map = _get_cached_br_channel_map(br_path_val)
+                                br_map = _get_cached_br_channel_map(br_path_val, _br_cache_dir())
                                 vol_shape = (vol.shape[1], vol.shape[2])
 
                                 # Primary channel — matched by channel name
@@ -4620,7 +4696,7 @@ def calculate_crop_for_all_files(params: dict, max_workers: int = 4) -> bool:
         for _, _, _, row_br_path in files_to_process:
             if row_br_path and row_br_path not in br_map_cache:
                 try:
-                    br_map_cache[row_br_path] = _get_cached_br_channel_map(row_br_path)
+                    br_map_cache[row_br_path] = _get_cached_br_channel_map(row_br_path, _br_cache_dir())
                 except Exception as e:
                     st.warning(f"Failed to load BR file '{Path(row_br_path).name}': {e}")
                     br_map_cache[row_br_path] = None
@@ -4940,7 +5016,7 @@ def render_image_preview(file_path: str, params: dict, meta: dict):
 
                     # Load all BR channels (no filter) — user may switch preview
                     # channels freely and BR file only has 2-3 channels anyway
-                    br_map = _get_cached_br_channel_map(br_path_val)
+                    br_map = _get_cached_br_channel_map(br_path_val, _br_cache_dir())
                     real_channel_names = meta.get("channels", [])
                     for ch_idx in list(channel_data.keys()):
                         if ch_idx >= num_real_channels:
