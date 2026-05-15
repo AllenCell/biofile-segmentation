@@ -9,14 +9,25 @@ on:
       - 'docs/**'
       - 'mkdocs.yml'
       - '.github/workflows/docs.yml'
+      - 'requirements-docs.txt'
   workflow_dispatch:  # Allow manual triggering
+
+# Cancel in-progress runs when a new commit is pushed
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: write  # Required for gh-pages deployment
 
+env:
+  PIP_DISABLE_PIP_VERSION_CHECK: 1
+  PIP_PROGRESS_BAR: 'off'
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     steps:
       - name: Checkout repository
@@ -29,25 +40,31 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Cache pip dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: pip-docs-deploy-${{ hashFiles('requirements-docs.txt') }}
+          restore-keys: |
+            pip-docs-deploy-
+            pip-docs-
+
       - name: Install dependencies
         run: |
           pip install --upgrade pip
           pip install -r requirements-docs.txt
 
       - name: Build documentation
-        run: |
-          mkdocs build --clean --verbose
+        run: mkdocs build --clean --verbose
 
       - name: Deploy to GitHub Pages
-        run: |
-          mkdocs gh-deploy --force --clean --verbose
+        run: mkdocs gh-deploy --force --clean --verbose
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build PDF (optional)
         continue-on-error: true
-        run: |
-          python build_docs.py --pdf
+        run: python build_docs.py --pdf
 
       - name: Upload PDF artifact
         if: success()
@@ -55,4 +72,4 @@ jobs:
         with:
           name: parameter-guide-pdf
           path: docs/BFS2_Parameter_Guide.pdf
-          retention-days: 90
+          retention-days: 30  # Reduced from 90 days
