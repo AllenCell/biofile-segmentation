@@ -91,7 +91,19 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../installation/#installation-overview">Installation Overview</a>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../installation/#quick-install-recommended">Quick Install (Recommended)</a>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#quick-install-recommended-install-scripts">Quick Install (Recommended): Install Scripts</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#windows">Windows</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#linuxwsl">Linux/WSL</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#verify-installation">Verify Installation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#run-tests-optional">Run Tests (Optional)</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#alternative-conda-installation">Alternative: Conda Installation</a>
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="../installation/#step-1-install-condamamba">Step 1: Install Conda/Mamba</a>
     </li>
@@ -117,7 +129,7 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../installation/#platform-specific-instructions">Platform-Specific Instructions</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../installation/#windows">Windows</a>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#windows_1">Windows</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../installation/#macos">macOS</a>
     </li>
@@ -408,6 +420,8 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#24-pixel-size-calibration">2.4 Pixel Size Calibration</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="#25-worker-configuration">2.5 Worker Configuration</a>
+    </li>
         </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#3-test-cropping-parameters">3. Test Cropping Parameters</a>
@@ -482,9 +496,15 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#72-core-settings">7.2 Core Settings</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="#73-cellpose-parameters">7.3 Cellpose Parameters</a>
+    <li class="toctree-l3"><a class="reference internal" href="#73-cellpose-parameters-nuclei">7.3 Cellpose Parameters (Nuclei)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#73b-cellpose-parameters-cellcytoplasm">7.3b Cellpose Parameters (Cell/Cytoplasm)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#73c-anisotropy">7.3c Anisotropy</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#74-segmentation-modes">7.4 Segmentation Modes</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#74b-gpu-model-configuration">7.4b GPU &amp; Model Configuration</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#75-roi-detection">7.5 ROI Detection</a>
     </li>
@@ -496,6 +516,8 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#79-preprocessing-3d-flows-mode">7.9 Preprocessing - 3D Flows Mode</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="#79b-per-model-preprocessing">7.9b Per-Model Preprocessing</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="#710-merged-nuclei-detection">7.10 Merged Nuclei Detection</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#711-merged-nuclei-crop-preprocessing">7.11 Merged Nuclei Crop Preprocessing</a>
@@ -504,7 +526,9 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#713-io-settings">7.13 I/O Settings</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="#714-debug-logging">7.14 Debug &amp; Logging</a>
+    <li class="toctree-l3"><a class="reference internal" href="#714-multi-channel-input">7.14 Multi-Channel Input</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#715-debug-logging">7.15 Debug &amp; Logging</a>
     </li>
         </ul>
     </li>
@@ -514,11 +538,21 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#82-core-parameters">8.2 Core Parameters</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="#83-gap-closing">8.3 Gap Closing</a>
+    <li class="toctree-l3"><a class="reference internal" href="#83-cost-function">8.3 Cost Function</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="#84-division-detection">8.4 Division Detection</a>
+    <li class="toctree-l3"><a class="reference internal" href="#84-anisotropy">8.4 Anisotropy</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="#85-post-filtering">8.5 Post-Filtering</a>
+    <li class="toctree-l3"><a class="reference internal" href="#85-gap-closing">8.5 Gap Closing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#86-cell-division-mitosis">8.6 Cell Division (Mitosis)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#87-track-filtering">8.7 Track Filtering</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#88-gpu-configuration">8.8 GPU Configuration</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#89-parallel-processing">8.9 Parallel Processing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#810-output">8.10 Output</a>
     </li>
         </ul>
     </li>
@@ -526,21 +560,61 @@
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="#91-pixel-size-critical">9.1 Pixel Size (CRITICAL!)</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="#92-feature-categories">9.2 Feature Categories</a>
+    <li class="toctree-l3"><a class="reference internal" href="#92-input-mask-selection">9.2 Input &amp; Mask Selection</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#93-gpu-basic-measurements">9.3 GPU Basic Measurements</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#94-cellprofiler-measurements">9.4 CellProfiler Measurements</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#94a-core-cellprofiler-measurements">9.4a Core CellProfiler Measurements</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#94b-colocalization-measurements">9.4b Colocalization Measurements</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#94c-multi-mask-measurements">9.4c Multi-Mask Measurements</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#95-cellprofiler-channel-configuration">9.5 CellProfiler Channel Configuration</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#96-cellprofiler-advanced-parameters">9.6 CellProfiler Advanced Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#97-channel-configuration">9.7 Channel Configuration</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#98-timepoint-configuration">9.8 Timepoint Configuration</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#99-output-configuration">9.9 Output Configuration</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#910-gpu-configuration">9.10 GPU Configuration</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#911-parallel-processing-memory">9.11 Parallel Processing &amp; Memory</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#912-compartment-encoding">9.12 Compartment Encoding</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#913-control-flags">9.13 Control Flags</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="#10-parameter-tuning-guide">10. Parameter Tuning Guide</a>
+    <li class="toctree-l2"><a class="reference internal" href="#10-postprocessing-parameters">10. Postprocessing Parameters</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="#101-by-sample-type">10.1 By Sample Type</a>
+    <li class="toctree-l3"><a class="reference internal" href="#101-overview">10.1 Overview</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="#102-by-imaging-quality">10.2 By Imaging Quality</a>
+    <li class="toctree-l3"><a class="reference internal" href="#102-ome-zarr-conversion">10.2 OME-Zarr Conversion</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="#103-by-performance-needs">10.3 By Performance Needs</a>
+    <li class="toctree-l3"><a class="reference internal" href="#103-folder-selection">10.3 Folder Selection</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#104-network-destination">10.4 Network Destination</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="#11-common-issues-solutions">11. Common Issues &amp; Solutions</a>
+    <li class="toctree-l2"><a class="reference internal" href="#11-parameter-tuning-guide">11. Parameter Tuning Guide</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#111-by-sample-type">11.1 By Sample Type</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#112-by-imaging-quality">11.2 By Imaging Quality</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#113-by-performance-needs">11.3 By Performance Needs</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#12-common-issues-solutions">12. Common Issues &amp; Solutions</a>
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="#over-segmentation-too-many-cells">Over-segmentation (too many cells)</a>
     </li>
@@ -558,15 +632,15 @@
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="#12-appendices">12. Appendices</a>
+    <li class="toctree-l2"><a class="reference internal" href="#13-appendices">13. Appendices</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="#12a-parameter-quick-reference">12.A Parameter Quick Reference</a>
+    <li class="toctree-l3"><a class="reference internal" href="#13a-parameter-quick-reference">13.A Parameter Quick Reference</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="#12b-file-format-specifications">12.B File Format Specifications</a>
+    <li class="toctree-l3"><a class="reference internal" href="#13b-file-format-specifications">13.B File Format Specifications</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="#12c-computational-requirements">12.C Computational Requirements</a>
+    <li class="toctree-l3"><a class="reference internal" href="#13c-computational-requirements">13.C Computational Requirements</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="#12d-glossary">12.D Glossary</a>
+    <li class="toctree-l3"><a class="reference internal" href="#13d-glossary">13.D Glossary</a>
     </li>
         </ul>
     </li>
@@ -579,6 +653,12 @@
     <li class="toctree-l2"><a class="reference internal" href="../cli/#overview">Overview</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#quick-start">Quick Start</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#python-fire-cli-recommended">Python Fire CLI (recommended)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#legacy-csv-based-cli">Legacy CSV-based CLI</a>
+    </li>
+        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#arguments">Arguments</a>
         <ul>
@@ -1203,8 +1283,8 @@
               
                 <h1 id="bfs2-parameter-guide">BFS2 Parameter Guide<a class="headerlink" href="#bfs2-parameter-guide" title="Permanent link">&para;</a></h1>
 <h2 id="comprehensive-reference-for-image-processing-parameters">Comprehensive Reference for Image Processing Parameters<a class="headerlink" href="#comprehensive-reference-for-image-processing-parameters" title="Permanent link">&para;</a></h2>
-<p><strong>Version:</strong> 2.0.0
-<strong>Last Updated:</strong> 2025-11-01
+<p><strong>Version:</strong> 2.1.0
+<strong>Last Updated:</strong> 2026-03-08
 <strong>Author:</strong> Derek Thirstrup</p>
 <hr />
 <h2 id="table-of-contents">Table of Contents<a class="headerlink" href="#table-of-contents" title="Permanent link">&para;</a></h2>
@@ -1218,9 +1298,10 @@
 <li><a href="#7-segmentation-parameters">Segmentation Parameters</a></li>
 <li><a href="#8-tracking-parameters">Tracking Parameters</a></li>
 <li><a href="#9-feature-extraction-parameters">Feature Extraction Parameters</a></li>
-<li><a href="#10-parameter-tuning-guide">Parameter Tuning Guide</a></li>
-<li><a href="#11-common-issues-solutions">Common Issues &amp; Solutions</a></li>
-<li><a href="#12-appendices">Appendices</a></li>
+<li><a href="#10-postprocessing-parameters">Postprocessing Parameters</a></li>
+<li><a href="#11-parameter-tuning-guide">Parameter Tuning Guide</a></li>
+<li><a href="#12-common-issues-solutions">Common Issues &amp; Solutions</a></li>
+<li><a href="#13-appendices">Appendices</a></li>
 </ol>
 <hr />
 <h2 id="1-introduction-quick-start">1. Introduction &amp; Quick Start<a class="headerlink" href="#1-introduction-quick-start" title="Permanent link">&para;</a></h2>
@@ -1263,61 +1344,61 @@
 <tr>
 <td><code>crop_enabled</code> &amp; <code>crop_percentage</code></td>
 <td>Load Data</td>
-<td></td>
+<td>High</td>
 <td>20-50% for testing</td>
 </tr>
 <tr>
 <td><code>nuclei_channel_index</code> &amp; <code>cyto_channel_index</code></td>
 <td>Load Data</td>
-<td></td>
+<td>High</td>
 <td>Match your channels</td>
 </tr>
 <tr>
 <td><code>anisotropy_ratio</code></td>
 <td>Segment</td>
-<td></td>
+<td>Critical</td>
 <td>1.5-5.0 (measure this!)</td>
 </tr>
 <tr>
 <td><code>voxel_size_xy_um</code> &amp; <code>voxel_size_z_um</code></td>
 <td>Load Data</td>
-<td></td>
+<td>Critical</td>
 <td>Critical for features</td>
 </tr>
 <tr>
-<td><code>seg_flow_threshold</code></td>
+<td><code>seg_nuclei_flow_threshold</code></td>
 <td>Segment</td>
-<td></td>
+<td>High</td>
 <td>0.2-0.6 (tune for quality)</td>
 </tr>
 <tr>
-<td><code>seg_cellprob_threshold</code></td>
+<td><code>seg_nuclei_cellprob_threshold</code></td>
 <td>Segment</td>
-<td></td>
+<td>High</td>
 <td>-4 to 2 (tune for quality)</td>
 </tr>
 <tr>
 <td><code>blackref_enabled</code></td>
 <td>Preprocessing</td>
-<td></td>
+<td>Medium</td>
 <td>True if camera noise visible</td>
 </tr>
 <tr>
 <td><code>zatt_enabled</code> &amp; <code>zatt_time_model</code></td>
 <td>Preprocessing</td>
-<td></td>
+<td>Medium</td>
 <td>True for deep/long imaging</td>
 </tr>
 <tr>
-<td><code>track_max_distance</code></td>
+<td><code>track_search_radius</code></td>
 <td>Track</td>
-<td></td>
-<td>Scale with cell speed</td>
+<td>High</td>
+<td>auto or scale with cell speed</td>
 </tr>
 <tr>
 <td><code>seg_roi_enable</code></td>
 <td>Segment</td>
-<td></td>
+<td>High</td>
 <td>True for embryos/organoids</td>
 </tr>
 </tbody>
@@ -1335,6 +1416,9 @@
 - Integer = Whole numbers (workers, sizes)
 - Float = Decimal numbers (thresholds, percentiles)
 - String = Text values (paths, modes)</p>
+<blockquote>
+<p><strong>Note:</strong> Parameter names in this guide match the CSV keys used in <code>processing_parameters.csv</code> and the Streamlit UI. The Python API uses slightly different names via typed dataclasses in <code>bfs2/config/parameter_schema.py</code>.</p>
+</blockquote>
 <hr />
 <h2 id="2-load-data-input-parameters">2. Load Data &amp; Input Parameters<a class="headerlink" href="#2-load-data-input-parameters" title="Permanent link">&para;</a></h2>
 <h3 id="21-input-path-specification">2.1 Input Path Specification<a class="headerlink" href="#21-input-path-specification" title="Permanent link">&para;</a></h3>
@@ -1442,6 +1526,32 @@
 <li><strong>Example:</strong> 0.5 µm XY, 2.0 µm Z → anisotropy = 4.0</li>
 <li><strong>Impact:</strong> Incorrect anisotropy → distorted segmentation!</li>
 </ul>
+<h3 id="25-worker-configuration">2.5 Worker Configuration<a class="headerlink" href="#25-worker-configuration" title="Permanent link">&para;</a></h3>
+<h4 id="io_workers-int"><code>io_workers</code> (int)<a class="headerlink" href="#io_workers-int" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>8</code></li>
+<li><strong>Range:</strong> 1-32</li>
+<li><strong>Purpose:</strong> I/O workers for downloads/file operations</li>
+</ul>
+<h4 id="cpu_workers-int"><code>cpu_workers</code> (int)<a class="headerlink" href="#cpu_workers-int" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>4</code></li>
+<li><strong>Range:</strong> 1-16</li>
+<li><strong>Purpose:</strong> CPU workers for black reference/z-attenuation processing</li>
+</ul>
+<h4 id="gpu_workers-int"><code>gpu_workers</code> (int)<a class="headerlink" href="#gpu_workers-int" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>2</code></li>
+<li><strong>Range:</strong> 1-8</li>
+<li><strong>Purpose:</strong> GPU workers for denoising</li>
+<li><strong>Note:</strong> Each GPU worker uses significant VRAM</li>
+</ul>
+<h4 id="denoise_save_raw-bool"><code>denoise_save_raw</code> (bool)<a class="headerlink" href="#denoise_save_raw-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>True</code></li>
+<li><strong>Purpose:</strong> Save raw image data to <code>project/Raw</code> before preprocessing</li>
+<li><strong>When to disable:</strong> Storage-limited, re-processing previously saved data</li>
+</ul>
 <hr />
 <h2 id="3-test-cropping-parameters">3. Test Cropping Parameters<a class="headerlink" href="#3-test-cropping-parameters" title="Permanent link">&para;</a></h2>
 <p><strong>NEW FEATURE</strong> (v2.0): Speed up testing by cropping to a small ROI.</p>
@@ -1493,6 +1603,62 @@
 <li><strong>When to use <code>False</code>:</strong></li>
 <li>Flat monolayers (&lt;30 planes)</li>
 <li>Don't need full Z-range for testing</li>
+</ul>
+<h4 id="crop_use_gpu-bool"><code>crop_use_gpu</code> (bool)<a class="headerlink" href="#crop_use_gpu-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>True</code></li>
+<li><strong>Purpose:</strong> Use GPU acceleration for ROI detection during crop calculation</li>
+<li><strong>Keep <code>True</code>:</strong> Much faster for large volumes</li>
+</ul>
+<h4 id="crop_roi_channel-int"><code>crop_roi_channel</code> (int)<a class="headerlink" href="#crop_roi_channel-int" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>0</code></li>
+<li><strong>Purpose:</strong> Which channel to use for ROI detection</li>
+<li><strong>Set to:</strong> Channel with strongest signal (usually nuclear)</li>
+</ul>
+<h4 id="crop_min_component_pct-float"><code>crop_min_component_pct</code> (float)<a class="headerlink" href="#crop_min_component_pct-float" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>5.0</code></li>
+<li><strong>Range:</strong> 1.0-20.0</li>
+<li><strong>Purpose:</strong> Minimum component size as percentage of image to consider as ROI</li>
+<li><strong>Lower:</strong> Detect smaller tissue regions</li>
+<li><strong>Higher:</strong> Ignore small debris</li>
+</ul>
+<h4 id="crop_remove_zero_padding-bool"><code>crop_remove_zero_padding</code> (bool)<a class="headerlink" href="#crop_remove_zero_padding-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>False</code></li>
+<li><strong>Purpose:</strong> Remove zero-padded borders from the image</li>
+<li><strong>Set to <code>True</code>:</strong> Images with artificial zero-padding (e.g., tiled acquisitions)</li>
+</ul>
+<h4 id="crop_use_specific_timepoint-bool"><code>crop_use_specific_timepoint</code> (bool)<a class="headerlink" href="#crop_use_specific_timepoint-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>False</code></li>
+<li><strong>Purpose:</strong> Use a specific timepoint for ROI detection instead of first frame</li>
+</ul>
+<h4 id="crop_timepoint-int"><code>crop_timepoint</code> (int)<a class="headerlink" href="#crop_timepoint-int" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>0</code></li>
+<li><strong>Purpose:</strong> Which timepoint to use for ROI detection (if <code>crop_use_specific_timepoint=True</code>)</li>
+</ul>
+<h4 id="crop_threshold_mode-str"><code>crop_threshold_mode</code> (str)<a class="headerlink" href="#crop_threshold_mode-str" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>"Auto (robust)"</code></li>
+<li><strong>Options:</strong> <code>"Auto (robust)"</code> | <code>"Percentile"</code> | <code>"Manual"</code></li>
+<li><strong>Purpose:</strong> Method for thresholding during ROI detection</li>
+<li><strong>Auto (robust):</strong> Automatic Otsu-like thresholding (recommended)</li>
+<li><strong>Percentile:</strong> Use a percentile value (tune with <code>crop_threshold_percentile</code>)</li>
+<li><strong>Manual:</strong> Fixed threshold value (tune with <code>crop_threshold_manual</code>)</li>
+</ul>
+<h4 id="crop_threshold_percentile-float"><code>crop_threshold_percentile</code> (float)<a class="headerlink" href="#crop_threshold_percentile-float" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>97.0</code></li>
+<li><strong>Range:</strong> 90.0-99.9</li>
+<li><strong>Purpose:</strong> Percentile threshold (only when <code>crop_threshold_mode="Percentile"</code>)</li>
+</ul>
+<h4 id="crop_threshold_manual-float"><code>crop_threshold_manual</code> (float)<a class="headerlink" href="#crop_threshold_manual-float" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>150.0</code></li>
+<li><strong>Purpose:</strong> Manual intensity threshold (only when <code>crop_threshold_mode="Manual"</code>)</li>
 </ul>
 <h3 id="33-crop-coordinates-calculated-automatically">3.3 Crop Coordinates (calculated automatically)<a class="headerlink" href="#33-crop-coordinates-calculated-automatically" title="Permanent link">&para;</a></h3>
 <p>After clicking "Calculate Crop Coordinates" in UI, these are auto-populated:</p>
@@ -2043,17 +2209,32 @@
 <li><strong>Purpose:</strong> Output maximum intensity (16-bit)</li>
 </ul>
 <h3 id="67-cp3-environment-setup">6.7 CP3 Environment Setup<a class="headerlink" href="#67-cp3-environment-setup" title="Permanent link">&para;</a></h3>
-<h4 id="cp3_python-str"><code>cp3_python</code> (str)<a class="headerlink" href="#cp3_python-str" title="Permanent link">&para;</a></h4>
+<h4 id="cp3_env_type-str"><code>cp3_env_type</code> (str)<a class="headerlink" href="#cp3_env_type-str" title="Permanent link">&para;</a></h4>
 <ul>
-<li><strong>Default:</strong> <code>""</code> (auto-detect)</li>
-<li><strong>Purpose:</strong> Path to CP3 Python executable</li>
-<li><strong>Example:</strong> <code>C:/Anaconda3/envs/cellpose3/python.exe</code></li>
+<li><strong>Default:</strong> <code>"uv"</code></li>
+<li><strong>Options:</strong> <code>"conda"</code> | <code>"uv"</code> | <code>"venv"</code> | <code>"direct"</code></li>
+<li><strong>Purpose:</strong> Type of Python environment hosting Cellpose 3</li>
+<li><strong>Options explained:</strong></li>
+<li><strong><code>"uv"</code></strong>: UV-managed virtual environment (recommended, fastest)</li>
+<li><strong><code>"conda"</code></strong>: Conda environment (use <code>cp3_env_name</code>)</li>
+<li><strong><code>"venv"</code></strong>: Standard Python venv (use <code>cp3_env_path</code>)</li>
+<li><strong><code>"direct"</code></strong>: Direct Python executable path (use <code>cp3_python</code>)</li>
 </ul>
 <h4 id="cp3_env_name-str"><code>cp3_env_name</code> (str)<a class="headerlink" href="#cp3_env_name-str" title="Permanent link">&para;</a></h4>
 <ul>
-<li><strong>Default:</strong> <code>"cellpose3"</code></li>
-<li><strong>Purpose:</strong> Conda environment name for CP3</li>
-<li><strong>Use when:</strong> CP3 in conda environment (recommended)</li>
+<li><strong>Default:</strong> <code>"bfs2-cp3"</code></li>
+<li><strong>Purpose:</strong> Conda environment name for CP3 (if <code>cp3_env_type=conda</code>)</li>
+</ul>
+<h4 id="cp3_env_path-str"><code>cp3_env_path</code> (str)<a class="headerlink" href="#cp3_env_path-str" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>".venv-cp3"</code></li>
+<li><strong>Purpose:</strong> Path to venv/uv environment (if <code>cp3_env_type=uv</code> or <code>venv</code>)</li>
+</ul>
+<h4 id="cp3_python-str"><code>cp3_python</code> (str)<a class="headerlink" href="#cp3_python-str" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>""</code> (auto-detect)</li>
+<li><strong>Purpose:</strong> Path to CP3 Python executable (if <code>cp3_env_type=direct</code>)</li>
+<li><strong>Example:</strong> <code>C:/Anaconda3/envs/cellpose3/python.exe</code></li>
 </ul>
 <hr />
 <h2 id="7-segmentation-parameters">7. Segmentation Parameters<a class="headerlink" href="#7-segmentation-parameters" title="Permanent link">&para;</a></h2>
@@ -2138,24 +2319,39 @@
 | Spheroid (100+ µm) | <code>3d_flows</code> | True 3D needed |
 | Organoid (50-150 µm) | <code>both</code> | Complex shapes |
 | Embryo (200+ µm) | <code>3d_flows</code> or <code>both</code> | Thick, continuous |</p>
+<h4 id="seg_nuclei_method-str"><code>seg_nuclei_method</code> (str)<a class="headerlink" href="#seg_nuclei_method-str" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>"3d_flows"</code></li>
+<li><strong>Options:</strong> <code>"2d_stitched"</code> | <code>"3d_flows"</code></li>
+<li><strong>Purpose:</strong> Segmentation method specifically for nuclei channel</li>
+<li><strong>Note:</strong> Allows choosing different methods per object type (nuclei vs cytoplasm)</li>
+</ul>
+<h4 id="seg_cell_method-str"><code>seg_cell_method</code> (str)<a class="headerlink" href="#seg_cell_method-str" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>"2d_stitched"</code></li>
+<li><strong>Options:</strong> <code>"2d_stitched"</code> | <code>"3d_flows"</code></li>
+<li><strong>Purpose:</strong> Segmentation method specifically for cytoplasm/cell channel</li>
+</ul>
 <h4 id="seg_workers-int"><code>seg_workers</code> (int)<a class="headerlink" href="#seg_workers-int" title="Permanent link">&para;</a></h4>
 <ul>
-<li><strong>Default:</strong> <code>6</code></li>
+<li><strong>Default:</strong> <code>4</code></li>
 <li><strong>Range:</strong> 1-32</li>
 <li><strong>Purpose:</strong> Max parallel workers for segmentation</li>
-<li><strong>Recommendations:</strong></li>
-<li>GPU (single): 1-2 (GPU saturates)</li>
-<li>GPU (multi): Match GPU count</li>
-<li>CPU: Match cores (4-16)</li>
 </ul>
 <h4 id="seg_batch_size-int"><code>seg_batch_size</code> (int)<a class="headerlink" href="#seg_batch_size-int" title="Permanent link">&para;</a></h4>
 <ul>
-<li><strong>Default:</strong> <code>8</code></li>
-<li><strong>Range:</strong> 1-32</li>
+<li><strong>Default:</strong> <code>32</code></li>
+<li><strong>Range:</strong> 1-64</li>
 <li><strong>Purpose:</strong> Number of slices/crops processed together on GPU</li>
 <li><strong>Larger batch:</strong> Faster, more memory</li>
 <li><strong>Smaller batch:</strong> Slower, less memory</li>
 <li><strong>OOM errors:</strong> Reduce batch_size</li>
+</ul>
+<h4 id="seg_batch_workers-int"><code>seg_batch_workers</code> (int)<a class="headerlink" href="#seg_batch_workers-int" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>2</code></li>
+<li><strong>Range:</strong> 1-8</li>
+<li><strong>Purpose:</strong> Number of worker threads for batch data loading</li>
 </ul>
 <h4 id="seg_downsample-int"><code>seg_downsample</code> (int)<a class="headerlink" href="#seg_downsample-int" title="Permanent link">&para;</a></h4>
 <ul>
@@ -2169,12 +2365,13 @@
 <li><strong>When to use 1×:</strong> High magnification, small cells</li>
 <li><strong>When to use 4×:</strong> Large cells, fast testing</li>
 </ul>
-<h3 id="73-cellpose-parameters">7.3 Cellpose Parameters<a class="headerlink" href="#73-cellpose-parameters" title="Permanent link">&para;</a></h3>
-<h4 id="seg_flow_threshold-float"><code>seg_flow_threshold</code> (float)<a class="headerlink" href="#seg_flow_threshold-float" title="Permanent link">&para;</a></h4>
+<h3 id="73-cellpose-parameters-nuclei">7.3 Cellpose Parameters (Nuclei)<a class="headerlink" href="#73-cellpose-parameters-nuclei" title="Permanent link">&para;</a></h3>
+<p>These parameters control Cellpose behavior for the nuclei channel. Equivalent parameters exist for cell/cytoplasm segmentation (prefix <code>seg_cell_</code> instead of <code>seg_nuclei_</code>).</p>
+<h4 id="seg_nuclei_flow_threshold-float"><code>seg_nuclei_flow_threshold</code> (float)<a class="headerlink" href="#seg_nuclei_flow_threshold-float" title="Permanent link">&para;</a></h4>
 <ul>
 <li><strong>Default:</strong> <code>0.4</code></li>
 <li><strong>Range:</strong> 0.0-1.0</li>
-<li><strong>Purpose:</strong> Flow error threshold for cell boundary detection</li>
+<li><strong>Purpose:</strong> Flow error threshold for nuclei boundary detection</li>
 <li><strong>Effect:</strong></li>
 <li><strong>Lower (0.2-0.3):</strong> More permissive, more cells merged</li>
 <li><strong>Higher (0.5-0.6):</strong> Stricter, more cells split</li>
@@ -2182,7 +2379,7 @@
 <li>Over-segmentation → Increase flow_threshold</li>
 <li>Under-segmentation → Decrease flow_threshold</li>
 </ul>
-<h4 id="seg_cellprob_threshold-float"><code>seg_cellprob_threshold</code> (float)<a class="headerlink" href="#seg_cellprob_threshold-float" title="Permanent link">&para;</a></h4>
+<h4 id="seg_nuclei_cellprob_threshold-float"><code>seg_nuclei_cellprob_threshold</code> (float)<a class="headerlink" href="#seg_nuclei_cellprob_threshold-float" title="Permanent link">&para;</a></h4>
 <ul>
 <li><strong>Default:</strong> <code>0.0</code></li>
 <li><strong>Range:</strong> -6.0 to 6.0</li>
@@ -2202,15 +2399,20 @@
 <a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a>Missing dim cells     → Keep same       Decrease
 <a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a>False positives       → Keep same       Increase
 </code></pre></div></p>
-<h4 id="seg_flow3d_smooth-float"><code>seg_flow3d_smooth</code> (float)<a class="headerlink" href="#seg_flow3d_smooth-float" title="Permanent link">&para;</a></h4>
+<h4 id="seg_nuclei_flow3d_smooth_z-float"><code>seg_nuclei_flow3d_smooth_z</code> (float)<a class="headerlink" href="#seg_nuclei_flow3d_smooth_z-float" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>2.0</code></li>
+<li><strong>Range:</strong> 0.0-5.0</li>
+<li><strong>Purpose:</strong> Smoothing of 3D flow fields along Z axis</li>
+<li><strong>When to increase:</strong> Noisy flows, Z-discontinuities</li>
+</ul>
+<h4 id="seg_nuclei_flow3d_smooth_xy-float"><code>seg_nuclei_flow3d_smooth_xy</code> (float)<a class="headerlink" href="#seg_nuclei_flow3d_smooth_xy-float" title="Permanent link">&para;</a></h4>
 <ul>
 <li><strong>Default:</strong> <code>0.0</code></li>
 <li><strong>Range:</strong> 0.0-5.0</li>
-<li><strong>Purpose:</strong> Smoothing of 3D flow fields</li>
-<li><strong>When to increase:</strong> Noisy flows, Z-discontinuities</li>
-<li><strong>Typical:</strong> 0.0-2.0</li>
+<li><strong>Purpose:</strong> Smoothing of 3D flow fields in XY plane</li>
 </ul>
-<h4 id="seg_min_size-int"><code>seg_min_size</code> (int)<a class="headerlink" href="#seg_min_size-int" title="Permanent link">&para;</a></h4>
+<h4 id="seg_nuclei_min_size-int"><code>seg_nuclei_min_size</code> (int)<a class="headerlink" href="#seg_nuclei_min_size-int" title="Permanent link">&para;</a></h4>
 <ul>
 <li><strong>Default:</strong> <code>200</code></li>
 <li><strong>Range:</strong> 50-5000</li>
@@ -2219,6 +2421,37 @@
 <li><strong>Large cells:</strong> 1000-5000</li>
 <li><strong>Removes:</strong> Small debris, noise</li>
 </ul>
+<h4 id="seg_nuclei_stitch_threshold-float"><code>seg_nuclei_stitch_threshold</code> (float)<a class="headerlink" href="#seg_nuclei_stitch_threshold-float" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>0.3</code></li>
+<li><strong>Range:</strong> 0.0-1.0</li>
+<li><strong>Purpose:</strong> IoU threshold for stitching 2D slices to 3D (only for <code>2d_stitched</code> method)</li>
+<li><strong>Higher:</strong> More conservative stitching (fewer false merges)</li>
+<li><strong>Lower:</strong> More aggressive stitching (fewer false splits)</li>
+</ul>
+<h4 id="seg_nuclei_normalize-bool"><code>seg_nuclei_normalize</code> (bool)<a class="headerlink" href="#seg_nuclei_normalize-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>True</code></li>
+<li><strong>Purpose:</strong> Enable Cellpose internal normalization for nuclei</li>
+</ul>
+<h4 id="seg_nuclei_niter-int"><code>seg_nuclei_niter</code> (int)<a class="headerlink" href="#seg_nuclei_niter-int" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>0</code> (auto)</li>
+<li><strong>Range:</strong> 0-400</li>
+<li><strong>Purpose:</strong> Number of flow integration iterations (0 = auto-detect based on image size)</li>
+</ul>
+<h3 id="73b-cellpose-parameters-cellcytoplasm">7.3b Cellpose Parameters (Cell/Cytoplasm)<a class="headerlink" href="#73b-cellpose-parameters-cellcytoplasm" title="Permanent link">&para;</a></h3>
+<p>Equivalent parameters for cytoplasm segmentation:</p>
+<h4 id="seg_cell_flow_threshold-float-default-04"><code>seg_cell_flow_threshold</code> (float) — Default: <code>0.4</code><a class="headerlink" href="#seg_cell_flow_threshold-float-default-04" title="Permanent link">&para;</a></h4>
+<h4 id="seg_cell_cellprob_threshold-float-default-00"><code>seg_cell_cellprob_threshold</code> (float) — Default: <code>0.0</code><a class="headerlink" href="#seg_cell_cellprob_threshold-float-default-00" title="Permanent link">&para;</a></h4>
+<h4 id="seg_cell_flow3d_smooth_z-float-default-20"><code>seg_cell_flow3d_smooth_z</code> (float) — Default: <code>2.0</code><a class="headerlink" href="#seg_cell_flow3d_smooth_z-float-default-20" title="Permanent link">&para;</a></h4>
+<h4 id="seg_cell_flow3d_smooth_xy-float-default-00"><code>seg_cell_flow3d_smooth_xy</code> (float) — Default: <code>0.0</code><a class="headerlink" href="#seg_cell_flow3d_smooth_xy-float-default-00" title="Permanent link">&para;</a></h4>
+<h4 id="seg_cell_min_size-int-default-200"><code>seg_cell_min_size</code> (int) — Default: <code>200</code><a class="headerlink" href="#seg_cell_min_size-int-default-200" title="Permanent link">&para;</a></h4>
+<h4 id="seg_cell_stitch_threshold-float-default-03"><code>seg_cell_stitch_threshold</code> (float) — Default: <code>0.3</code><a class="headerlink" href="#seg_cell_stitch_threshold-float-default-03" title="Permanent link">&para;</a></h4>
+<h4 id="seg_cell_normalize-bool-default-true"><code>seg_cell_normalize</code> (bool) — Default: <code>True</code><a class="headerlink" href="#seg_cell_normalize-bool-default-true" title="Permanent link">&para;</a></h4>
+<h4 id="seg_cell_niter-int-default-0"><code>seg_cell_niter</code> (int) — Default: <code>0</code><a class="headerlink" href="#seg_cell_niter-int-default-0" title="Permanent link">&para;</a></h4>
+<p>Same purpose as nuclei equivalents but independently tunable for the cell channel.</p>
+<h3 id="73c-anisotropy">7.3c Anisotropy<a class="headerlink" href="#73c-anisotropy" title="Permanent link">&para;</a></h3>
 <h4 id="anisotropy_ratio-float_1"><code>anisotropy_ratio</code> (float)<a class="headerlink" href="#anisotropy_ratio-float_1" title="Permanent link">&para;</a></h4>
 <ul>
 <li><strong>Default:</strong> Auto-calculated from voxel sizes</li>
@@ -2227,6 +2460,17 @@
 <li><strong>Formula:</strong> <code>anisotropy = voxel_size_z / voxel_size_xy</code></li>
 <li><strong>Example:</strong> 0.5 µm XY, 2.0 µm Z → anisotropy = 4.0</li>
 <li><strong>Impact:</strong> Wrong anisotropy → squashed/stretched cells!</li>
+</ul>
+<h4 id="seg_anisotropy_override-bool"><code>seg_anisotropy_override</code> (bool)<a class="headerlink" href="#seg_anisotropy_override-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>False</code></li>
+<li><strong>Purpose:</strong> Override auto-calculated anisotropy ratio</li>
+<li><strong>Set to <code>True</code>:</strong> When metadata is incorrect or missing</li>
+</ul>
+<h4 id="seg_anisotropy_override_value-float"><code>seg_anisotropy_override_value</code> (float)<a class="headerlink" href="#seg_anisotropy_override_value-float" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>3.125</code></li>
+<li><strong>Purpose:</strong> Explicit anisotropy ratio value when override enabled</li>
 </ul>
 <h3 id="74-segmentation-modes">7.4 Segmentation Modes<a class="headerlink" href="#74-segmentation-modes" title="Permanent link">&para;</a></h3>
 <h4 id="seg_run_nuclei-bool"><code>seg_run_nuclei</code> (bool)<a class="headerlink" href="#seg_run_nuclei-bool" title="Permanent link">&para;</a></h4>
@@ -2251,14 +2495,93 @@
 <li><strong>Why:</strong> Cytoplasm segmentation can produce artifacts without nuclei</li>
 <li><strong>Keep <code>True</code>:</strong> Standard workflow</li>
 </ul>
+<h3 id="74b-gpu-model-configuration">7.4b GPU &amp; Model Configuration<a class="headerlink" href="#74b-gpu-model-configuration" title="Permanent link">&para;</a></h3>
+<h4 id="seg_use_gpu-bool"><code>seg_use_gpu</code> (bool)<a class="headerlink" href="#seg_use_gpu-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>True</code></li>
+<li><strong>Purpose:</strong> Use GPU for Cellpose segmentation</li>
+<li><strong>Keep <code>True</code>:</strong> 10-50× faster than CPU</li>
+</ul>
+<h4 id="seg_gpu_device-int"><code>seg_gpu_device</code> (int)<a class="headerlink" href="#seg_gpu_device-int" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>0</code></li>
+<li><strong>Purpose:</strong> Primary GPU device ID</li>
+<li><strong>Multi-GPU:</strong> Set to specific GPU index</li>
+</ul>
+<h4 id="seg_gpu_devices-str"><code>seg_gpu_devices</code> (str)<a class="headerlink" href="#seg_gpu_devices-str" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>"0"</code></li>
+<li><strong>Purpose:</strong> Comma-separated GPU device IDs for multi-GPU processing</li>
+<li><strong>Example:</strong> <code>"0,1"</code> for two GPUs, <code>"0,1,2,3"</code> for four</li>
+</ul>
+<h4 id="seg_gpu_slots_per_device-int"><code>seg_gpu_slots_per_device</code> (int)<a class="headerlink" href="#seg_gpu_slots_per_device-int" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>2</code></li>
+<li><strong>Range:</strong> 1-4</li>
+<li><strong>Purpose:</strong> Number of concurrent jobs per GPU device</li>
+<li><strong>Higher:</strong> Better GPU utilization, more memory needed</li>
+</ul>
+<h4 id="seg_gpu_auto_tune-bool"><code>seg_gpu_auto_tune</code> (bool)<a class="headerlink" href="#seg_gpu_auto_tune-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>True</code></li>
+<li><strong>Purpose:</strong> Automatically tune GPU slots based on available VRAM</li>
+</ul>
+<h4 id="seg_use_tensorrt-bool"><code>seg_use_tensorrt</code> (bool)<a class="headerlink" href="#seg_use_tensorrt-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>False</code></li>
+<li><strong>Purpose:</strong> Enable TensorRT optimization for Cellpose inference</li>
+<li><strong>Speedup:</strong> ~1.5-2× faster inference</li>
+<li><strong>Requirements:</strong> <code>tensorrt</code> package installed (<code>pip install "bfs2[tensorrt]"</code>)</li>
+<li><strong>Note:</strong> First run compiles the model (slow), subsequent runs are fast</li>
+</ul>
+<h4 id="seg_compile_model-bool"><code>seg_compile_model</code> (bool)<a class="headerlink" href="#seg_compile_model-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>False</code></li>
+<li><strong>Purpose:</strong> Use <code>torch.compile</code> with max-autotune mode</li>
+<li><strong>Speedup:</strong> ~1.5× faster, no extra dependencies</li>
+<li><strong>Note:</strong> Compilation overhead on first run</li>
+</ul>
+<h4 id="seg_use_bfloat16-bool"><code>seg_use_bfloat16</code> (bool)<a class="headerlink" href="#seg_use_bfloat16-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>True</code></li>
+<li><strong>Purpose:</strong> Use bfloat16 model weights (matches Cellpose 4 default)</li>
+<li><strong>Benefit:</strong> ~5× TFLOPS vs fp32 on modern GPUs (Ampere+)</li>
+<li><strong>Keep <code>True</code>:</strong> Unless seeing numerical issues</li>
+</ul>
+<h4 id="seg_generate_performance_report-bool"><code>seg_generate_performance_report</code> (bool)<a class="headerlink" href="#seg_generate_performance_report-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>False</code></li>
+<li><strong>Purpose:</strong> Generate a timing report CSV after segmentation</li>
+<li><strong>Output:</strong> Detailed per-timepoint timing breakdown</li>
+<li><strong>Use for:</strong> Benchmarking, identifying bottlenecks</li>
+</ul>
+<h4 id="seg_skip_existing-bool"><code>seg_skip_existing</code> (bool)<a class="headerlink" href="#seg_skip_existing-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>False</code></li>
+<li><strong>Purpose:</strong> Skip segmentation if output masks already exist</li>
+<li><strong>Set to <code>True</code>:</strong> Resume interrupted runs</li>
+</ul>
 <h3 id="75-roi-detection">7.5 ROI Detection<a class="headerlink" href="#75-roi-detection" title="Permanent link">&para;</a></h3>
 <p>ROI (Region of Interest) detection automatically finds tissue/cell regions, ignoring background. Useful for:
 - Embryos with dark exterior
 - Organoids in media
 - Samples with large empty regions</p>
+<h4 id="seg_roi_source-str"><code>seg_roi_source</code> (str)<a class="headerlink" href="#seg_roi_source-str" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>"channel"</code></li>
+<li><strong>Options:</strong> <code>"channel"</code> | <code>"composite"</code> | <code>"mip"</code></li>
+<li><strong>Purpose:</strong> What image data to use for ROI detection</li>
+<li><strong>channel:</strong> Use a specific channel (set by <code>seg_roi_source_channel_index</code>)</li>
+<li><strong>composite:</strong> Use a composite of multiple channels</li>
+</ul>
+<h4 id="seg_roi_source_channel_index-int"><code>seg_roi_source_channel_index</code> (int)<a class="headerlink" href="#seg_roi_source_channel_index-int" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>0</code></li>
+<li><strong>Purpose:</strong> Which channel to use for ROI detection (when <code>seg_roi_source="channel"</code>)</li>
+</ul>
 <h4 id="seg_roi_enable-bool"><code>seg_roi_enable</code> (bool)<a class="headerlink" href="#seg_roi_enable-bool" title="Permanent link">&para;</a></h4>
 <ul>
-<li><strong>Default:</strong> <code>False</code></li>
+<li><strong>Default:</strong> <code>True</code></li>
 <li><strong>Purpose:</strong> Enable automatic ROI detection</li>
 <li><strong>When to enable:</strong></li>
 <li>Embryo imaging (dark exterior)</li>
@@ -2434,6 +2757,12 @@
 <li><strong>Purpose:</strong> Unsharp mask radius (enhance edges)</li>
 <li><strong>Rarely needed:</strong> CP3 already enhances edges</li>
 </ul>
+<h4 id="seg_stitch_stretch_method-str"><code>seg_stitch_stretch_method</code> (str)<a class="headerlink" href="#seg_stitch_stretch_method-str" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>"percentile"</code></li>
+<li><strong>Options:</strong> <code>"percentile"</code> | <code>"minmax"</code> | <code>"none"</code></li>
+<li><strong>Purpose:</strong> Contrast stretch method for 2D stitched preprocessing</li>
+</ul>
 <h4 id="seg_stitch_tile_norm_blocksize-int"><code>seg_stitch_tile_norm_blocksize</code> (int)<a class="headerlink" href="#seg_stitch_tile_norm_blocksize-int" title="Permanent link">&para;</a></h4>
 <ul>
 <li><strong>Default:</strong> <code>0</code></li>
@@ -2447,29 +2776,91 @@
 <li><strong>Default:</strong> <code>0</code></li>
 <li><strong>Purpose:</strong> Smoothing for tile normalization boundaries</li>
 </ul>
+<h4 id="seg_stitch_noise_floor_enable-bool"><code>seg_stitch_noise_floor_enable</code> (bool)<a class="headerlink" href="#seg_stitch_noise_floor_enable-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>False</code></li>
+<li><strong>Purpose:</strong> Enable noise floor subtraction for 2D stitched mode</li>
+<li><strong>When to use:</strong> Camera with significant dark current</li>
+</ul>
+<h4 id="seg_stitch_noise_floor_value-float"><code>seg_stitch_noise_floor_value</code> (float)<a class="headerlink" href="#seg_stitch_noise_floor_value-float" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>100.0</code></li>
+<li><strong>Purpose:</strong> Noise floor intensity value to subtract</li>
+</ul>
 <h3 id="79-preprocessing-3d-flows-mode">7.9 Preprocessing - 3D Flows Mode<a class="headerlink" href="#79-preprocessing-3d-flows-mode" title="Permanent link">&para;</a></h3>
 <p>Similar parameters for 3D flows method (separate tuning):</p>
-<h4 id="seg_flow_enable_percentile_stretch-bool"><code>seg_flow_enable_percentile_stretch</code> (bool)<a class="headerlink" href="#seg_flow_enable_percentile_stretch-bool" title="Permanent link">&para;</a></h4>
-<h4 id="seg_flow_percentile_low-float"><code>seg_flow_percentile_low</code> (float)<a class="headerlink" href="#seg_flow_percentile_low-float" title="Permanent link">&para;</a></h4>
-<h4 id="seg_flow_percentile_high-float"><code>seg_flow_percentile_high</code> (float)<a class="headerlink" href="#seg_flow_percentile_high-float" title="Permanent link">&para;</a></h4>
-<h4 id="seg_flow_norm3d-bool"><code>seg_flow_norm3d</code> (bool)<a class="headerlink" href="#seg_flow_norm3d-bool" title="Permanent link">&para;</a></h4>
-<h4 id="seg_flow_invert-bool"><code>seg_flow_invert</code> (bool)<a class="headerlink" href="#seg_flow_invert-bool" title="Permanent link">&para;</a></h4>
-<h4 id="seg_flow_smooth_radius-int"><code>seg_flow_smooth_radius</code> (int)<a class="headerlink" href="#seg_flow_smooth_radius-int" title="Permanent link">&para;</a></h4>
-<h4 id="seg_flow_sharpen_radius-int"><code>seg_flow_sharpen_radius</code> (int)<a class="headerlink" href="#seg_flow_sharpen_radius-int" title="Permanent link">&para;</a></h4>
-<h4 id="seg_flow_tile_norm_blocksize-int"><code>seg_flow_tile_norm_blocksize</code> (int)<a class="headerlink" href="#seg_flow_tile_norm_blocksize-int" title="Permanent link">&para;</a></h4>
-<h4 id="seg_flow_tile_norm_smooth3d-int"><code>seg_flow_tile_norm_smooth3d</code> (int)<a class="headerlink" href="#seg_flow_tile_norm_smooth3d-int" title="Permanent link">&para;</a></h4>
+<h4 id="seg_flow_enable_percentile_stretch-bool-default-true"><code>seg_flow_enable_percentile_stretch</code> (bool) — Default: <code>True</code><a class="headerlink" href="#seg_flow_enable_percentile_stretch-bool-default-true" title="Permanent link">&para;</a></h4>
+<h4 id="seg_flow_percentile_low-float-default-10"><code>seg_flow_percentile_low</code> (float) — Default: <code>1.0</code><a class="headerlink" href="#seg_flow_percentile_low-float-default-10" title="Permanent link">&para;</a></h4>
+<h4 id="seg_flow_percentile_high-float-default-900"><code>seg_flow_percentile_high</code> (float) — Default: <code>90.0</code><a class="headerlink" href="#seg_flow_percentile_high-float-default-900" title="Permanent link">&para;</a></h4>
+<h4 id="seg_flow_norm3d-bool-default-true"><code>seg_flow_norm3d</code> (bool) — Default: <code>True</code><a class="headerlink" href="#seg_flow_norm3d-bool-default-true" title="Permanent link">&para;</a></h4>
+<h4 id="seg_flow_invert-bool-default-false"><code>seg_flow_invert</code> (bool) — Default: <code>False</code><a class="headerlink" href="#seg_flow_invert-bool-default-false" title="Permanent link">&para;</a></h4>
+<h4 id="seg_flow_smooth_radius-int-default-0"><code>seg_flow_smooth_radius</code> (int) — Default: <code>0</code><a class="headerlink" href="#seg_flow_smooth_radius-int-default-0" title="Permanent link">&para;</a></h4>
+<h4 id="seg_flow_sharpen_radius-int-default-0"><code>seg_flow_sharpen_radius</code> (int) — Default: <code>0</code><a class="headerlink" href="#seg_flow_sharpen_radius-int-default-0" title="Permanent link">&para;</a></h4>
+<h4 id="seg_flow_stretch_method-str-default-percentile"><code>seg_flow_stretch_method</code> (str) — Default: <code>"percentile"</code><a class="headerlink" href="#seg_flow_stretch_method-str-default-percentile" title="Permanent link">&para;</a></h4>
+<h4 id="seg_flow_tile_norm_blocksize-int-default-0"><code>seg_flow_tile_norm_blocksize</code> (int) — Default: <code>0</code><a class="headerlink" href="#seg_flow_tile_norm_blocksize-int-default-0" title="Permanent link">&para;</a></h4>
+<h4 id="seg_flow_tile_norm_smooth3d-int-default-0"><code>seg_flow_tile_norm_smooth3d</code> (int) — Default: <code>0</code><a class="headerlink" href="#seg_flow_tile_norm_smooth3d-int-default-0" title="Permanent link">&para;</a></h4>
+<h4 id="seg_flow_noise_floor_enable-bool-default-false"><code>seg_flow_noise_floor_enable</code> (bool) — Default: <code>False</code><a class="headerlink" href="#seg_flow_noise_floor_enable-bool-default-false" title="Permanent link">&para;</a></h4>
+<h4 id="seg_flow_noise_floor_value-float-default-1000"><code>seg_flow_noise_floor_value</code> (float) — Default: <code>100.0</code><a class="headerlink" href="#seg_flow_noise_floor_value-float-default-1000" title="Permanent link">&para;</a></h4>
 <p><strong>Same purposes as 2D stitched equivalents.</strong> Tune independently for each method.</p>
+<h4 id="seg_flow3d_smooth-float"><code>seg_flow3d_smooth</code> (float)<a class="headerlink" href="#seg_flow3d_smooth-float" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>2.0</code></li>
+<li><strong>Range:</strong> 0.0-5.0</li>
+<li><strong>Purpose:</strong> Global 3D flow smoothing factor (applied during flow integration)</li>
+<li><strong>When to increase:</strong> Noisy flows, Z-discontinuities</li>
+</ul>
+<h3 id="79b-per-model-preprocessing">7.9b Per-Model Preprocessing<a class="headerlink" href="#79b-per-model-preprocessing" title="Permanent link">&para;</a></h3>
+<p>When running both nuclei and cell segmentation, each can have independent preprocessing. The parameters follow the pattern <code>seg_{nuclei|cell}_{2d|3d}_{param}</code>:</p>
+<p><strong>Nuclei 2D preprocessing:</strong>
+- <code>seg_nuclei_2d_stretch_method</code> (str) — Default: <code>"percentile"</code>
+- <code>seg_nuclei_2d_enable_percentile_stretch</code> (bool) — Default: <code>True</code>
+- <code>seg_nuclei_2d_percentile_low</code> (float) — Default: <code>1.0</code>
+- <code>seg_nuclei_2d_percentile_high</code> (float) — Default: <code>90.0</code>
+- <code>seg_nuclei_2d_norm3d</code> (bool) — Default: <code>True</code>
+- <code>seg_nuclei_2d_invert</code> (bool) — Default: <code>False</code></p>
+<p><strong>Nuclei 3D preprocessing:</strong>
+- <code>seg_nuclei_3d_stretch_method</code> (str) — Default: <code>"percentile"</code>
+- <code>seg_nuclei_3d_enable_percentile_stretch</code> (bool) — Default: <code>True</code>
+- <code>seg_nuclei_3d_percentile_low</code> (float) — Default: <code>1.0</code>
+- <code>seg_nuclei_3d_percentile_high</code> (float) — Default: <code>90.0</code>
+- <code>seg_nuclei_3d_norm3d</code> (bool) — Default: <code>True</code>
+- <code>seg_nuclei_3d_invert</code> (bool) — Default: <code>False</code></p>
+<p><strong>Cell/Cytoplasm 2D preprocessing:</strong> Same parameters with <code>seg_cell_2d_</code> prefix.
+<strong>Cell/Cytoplasm 3D preprocessing:</strong> Same parameters with <code>seg_cell_3d_</code> prefix.</p>
+<p>These override the global <code>seg_stitch_*</code> and <code>seg_flow_*</code> parameters when per-model settings are configured.</p>
 <h3 id="710-merged-nuclei-detection">7.10 Merged Nuclei Detection<a class="headerlink" href="#710-merged-nuclei-detection" title="Permanent link">&para;</a></h3>
 <p>Detects and re-segments cells that were incorrectly merged by initial segmentation (dividing cells, touching nuclei).</p>
 <h4 id="seg_enable_merged-bool"><code>seg_enable_merged</code> (bool)<a class="headerlink" href="#seg_enable_merged-bool" title="Permanent link">&para;</a></h4>
 <ul>
-<li><strong>Default:</strong> <code>False</code></li>
+<li><strong>Default:</strong> <code>True</code></li>
 <li><strong>Purpose:</strong> Enable merged nuclei detection and re-segmentation</li>
 <li><strong>When to enable:</strong></li>
 <li>Dividing cells visible</li>
 <li>High cell density</li>
 <li>Frequent touching nuclei</li>
 <li><strong>Trade-off:</strong> Slower, but more accurate cell counts</li>
+</ul>
+<h4 id="seg_merged_threshold-float"><code>seg_merged_threshold</code> (float)<a class="headerlink" href="#seg_merged_threshold-float" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>0.5</code></li>
+<li><strong>Range:</strong> 0.1-1.0</li>
+<li><strong>Purpose:</strong> Overall merge detection score threshold</li>
+</ul>
+<h4 id="seg_merged_min_volume-int"><code>seg_merged_min_volume</code> (int)<a class="headerlink" href="#seg_merged_min_volume-int" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>500</code></li>
+<li><strong>Purpose:</strong> Minimum volume (voxels) to consider for merge detection</li>
+</ul>
+<h4 id="seg_merged_max_volume-int"><code>seg_merged_max_volume</code> (int)<a class="headerlink" href="#seg_merged_max_volume-int" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>100000</code></li>
+<li><strong>Purpose:</strong> Maximum volume (voxels) for merge detection (skip very large objects)</li>
+</ul>
+<h4 id="seg_merged_reseg_method-str"><code>seg_merged_reseg_method</code> (str)<a class="headerlink" href="#seg_merged_reseg_method-str" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>"3d_flows"</code></li>
+<li><strong>Options:</strong> <code>"3d_flows"</code> | <code>"2d_stitched"</code></li>
+<li><strong>Purpose:</strong> Segmentation method to use for re-segmenting merged nuclei</li>
 </ul>
 <h4 id="seg_merged_volume_threshold-float"><code>seg_merged_volume_threshold</code> (float)<a class="headerlink" href="#seg_merged_volume_threshold-float" title="Permanent link">&para;</a></h4>
 <ul>
@@ -2613,6 +3004,32 @@
 <li><strong>Default:</strong> <code>True</code></li>
 <li><strong>Purpose:</strong> Use GPU for object filtering (faster)</li>
 </ul>
+<h4 id="seg_relabel_mode-str"><code>seg_relabel_mode</code> (str)<a class="headerlink" href="#seg_relabel_mode-str" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>"sequential"</code></li>
+<li><strong>Options:</strong> <code>"sequential"</code> | <code>"none"</code></li>
+<li><strong>Purpose:</strong> How to relabel objects after filtering</li>
+<li><strong>sequential:</strong> Renumber labels 1, 2, 3, ... (clean output)</li>
+<li><strong>none:</strong> Keep original label IDs</li>
+</ul>
+<h4 id="seg_boundary_mode-str"><code>seg_boundary_mode</code> (str)<a class="headerlink" href="#seg_boundary_mode-str" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>"none"</code></li>
+<li><strong>Options:</strong> <code>"none"</code> | <code>"erode"</code> | <code>"dilate"</code></li>
+<li><strong>Purpose:</strong> Post-processing of object boundaries</li>
+<li><strong>erode:</strong> Shrink objects slightly (separate touching)</li>
+<li><strong>dilate:</strong> Expand objects slightly (fill holes)</li>
+</ul>
+<h4 id="seg_keep_unmatched-bool"><code>seg_keep_unmatched</code> (bool)<a class="headerlink" href="#seg_keep_unmatched-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>True</code></li>
+<li><strong>Purpose:</strong> Keep objects that don't match between methods (when using <code>both</code> seg method)</li>
+</ul>
+<h4 id="seg_ensure_sequential-bool"><code>seg_ensure_sequential</code> (bool)<a class="headerlink" href="#seg_ensure_sequential-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>True</code></li>
+<li><strong>Purpose:</strong> Ensure all label IDs are sequential with no gaps</li>
+</ul>
 <h3 id="713-io-settings">7.13 I/O Settings<a class="headerlink" href="#713-io-settings" title="Permanent link">&para;</a></h3>
 <h4 id="seg_resize_method-str"><code>seg_resize_method</code> (str)<a class="headerlink" href="#seg_resize_method-str" title="Permanent link">&para;</a></h4>
 <ul>
@@ -2644,7 +3061,60 @@
 <li><strong>Range:</strong> 1-4</li>
 <li><strong>Purpose:</strong> Workers for async I/O</li>
 </ul>
-<h3 id="714-debug-logging">7.14 Debug &amp; Logging<a class="headerlink" href="#714-debug-logging" title="Permanent link">&para;</a></h3>
+<h4 id="seg_save_preprocess_crops-bool"><code>seg_save_preprocess_crops</code> (bool)<a class="headerlink" href="#seg_save_preprocess_crops-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>False</code></li>
+<li><strong>Purpose:</strong> Save preprocessed crop images for debugging</li>
+<li><strong>Use for:</strong> Verifying preprocessing is working correctly</li>
+</ul>
+<h4 id="seg_save_preprocess_seg_crops-bool"><code>seg_save_preprocess_seg_crops</code> (bool)<a class="headerlink" href="#seg_save_preprocess_seg_crops-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>False</code></li>
+<li><strong>Purpose:</strong> Save segmentation results on crops for debugging</li>
+</ul>
+<h4 id="seg_output_folder-str"><code>seg_output_folder</code> (str)<a class="headerlink" href="#seg_output_folder-str" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>""</code> (auto-generated)</li>
+<li><strong>Purpose:</strong> Custom output folder name for segmentation results</li>
+</ul>
+<h3 id="714-multi-channel-input">7.14 Multi-Channel Input<a class="headerlink" href="#714-multi-channel-input" title="Permanent link">&para;</a></h3>
+<h4 id="seg_multichannel_input-bool"><code>seg_multichannel_input</code> (bool)<a class="headerlink" href="#seg_multichannel_input-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>False</code></li>
+<li><strong>Purpose:</strong> Enable multi-channel input for segmentation</li>
+</ul>
+<h4 id="seg_input_channel_handling-str"><code>seg_input_channel_handling</code> (str)<a class="headerlink" href="#seg_input_channel_handling-str" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>"select"</code></li>
+<li><strong>Options:</strong> <code>"select"</code> | <code>"composite"</code></li>
+<li><strong>Purpose:</strong> How to handle multiple channels for segmentation input</li>
+</ul>
+<h4 id="seg_input_channel_axis-int"><code>seg_input_channel_axis</code> (int)<a class="headerlink" href="#seg_input_channel_axis-int" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>1</code></li>
+<li><strong>Purpose:</strong> Axis index for channel dimension in input array</li>
+</ul>
+<h4 id="seg_input_channel_index-int"><code>seg_input_channel_index</code> (int)<a class="headerlink" href="#seg_input_channel_index-int" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>1</code></li>
+<li><strong>Purpose:</strong> Which channel index to use for segmentation (when <code>handling=select</code>)</li>
+</ul>
+<h4 id="seg_composite_channel_axis-int"><code>seg_composite_channel_axis</code> (int)<a class="headerlink" href="#seg_composite_channel_axis-int" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>1</code></li>
+<li><strong>Purpose:</strong> Channel axis for composite mode</li>
+</ul>
+<h4 id="seg_nuclei_channel_index-int"><code>seg_nuclei_channel_index</code> (int)<a class="headerlink" href="#seg_nuclei_channel_index-int" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>1</code></li>
+<li><strong>Purpose:</strong> Channel index for nuclei in the segmentation input</li>
+</ul>
+<h4 id="seg_cyto_channel_index-int"><code>seg_cyto_channel_index</code> (int)<a class="headerlink" href="#seg_cyto_channel_index-int" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>0</code></li>
+<li><strong>Purpose:</strong> Channel index for cytoplasm in the segmentation input</li>
+</ul>
+<h3 id="715-debug-logging">7.15 Debug &amp; Logging<a class="headerlink" href="#715-debug-logging" title="Permanent link">&para;</a></h3>
 <h4 id="seg_verbose_logging-bool"><code>seg_verbose_logging</code> (bool)<a class="headerlink" href="#seg_verbose_logging-bool" title="Permanent link">&para;</a></h4>
 <ul>
 <li><strong>Default:</strong> <code>True</code></li>
@@ -2660,51 +3130,110 @@
 <hr />
 <h2 id="8-tracking-parameters">8. Tracking Parameters<a class="headerlink" href="#8-tracking-parameters" title="Permanent link">&para;</a></h2>
 <h3 id="81-overview">8.1 Overview<a class="headerlink" href="#81-overview" title="Permanent link">&para;</a></h3>
-<p>Tracking links segmented cells across timepoints using distance-based assignment with optional gap closing and division detection.</p>
+<p>Tracking links segmented cells across timepoints using IoU-based bipartite matching with optional global optimization, gap closing, and cell division detection.</p>
+<p><strong>Algorithm:</strong> BFS2 uses overlap-based tracking with CP-SAT global optimization, which considers multiple frames simultaneously for more robust assignments than simple frame-to-frame matching.</p>
 <h3 id="82-core-parameters">8.2 Core Parameters<a class="headerlink" href="#82-core-parameters" title="Permanent link">&para;</a></h3>
-<h4 id="track_max_distance-float"><code>track_max_distance</code> (float)<a class="headerlink" href="#track_max_distance-float" title="Permanent link">&para;</a></h4>
+<h4 id="track_method-str"><code>track_method</code> (str)<a class="headerlink" href="#track_method-str" title="Permanent link">&para;</a></h4>
 <ul>
-<li><strong>Default:</strong> <code>30.0</code></li>
-<li><strong>Range:</strong> 10.0-100.0 (µm or pixels, depending on calibration)</li>
-<li><strong>Purpose:</strong> Maximum distance a cell can move between frames</li>
-<li><strong>Critical:</strong> Depends on frame rate and cell speed</li>
-<li><strong>Formula:</strong> <code>max_distance = max_cell_speed × time_interval × safety_factor</code></li>
-<li><strong>Example:</strong></li>
-<li>Cell speed: 0.5 µm/min</li>
-<li>Frame interval: 10 min</li>
-<li>Movement: 5 µm</li>
-<li>Recommend: 10 µm (2× safety)</li>
+<li><strong>Default:</strong> <code>"hybrid"</code></li>
+<li><strong>Options:</strong> <code>"overlap"</code> | <code>"hungarian"</code> | <code>"hybrid"</code></li>
+<li><strong>Purpose:</strong> Tracking algorithm</li>
+<li><strong>overlap:</strong> IoU-based overlap matching (fast, good for high frame rate)</li>
+<li><strong>hungarian:</strong> Hungarian algorithm with cost matrix (classic)</li>
+<li><strong>hybrid:</strong> Combine overlap with global optimization (recommended)</li>
 </ul>
-<h4 id="track_z_scale-float"><code>track_z_scale</code> (float)<a class="headerlink" href="#track_z_scale-float" title="Permanent link">&para;</a></h4>
+<h4 id="track_search_radius-str-or-float"><code>track_search_radius</code> (str or float)<a class="headerlink" href="#track_search_radius-str-or-float" title="Permanent link">&para;</a></h4>
 <ul>
-<li><strong>Default:</strong> Auto from anisotropy</li>
-<li><strong>Purpose:</strong> Z-scaling for distance calculations</li>
-<li><strong>Must match:</strong> <code>anisotropy_ratio</code> from segmentation</li>
-<li><strong>Critical:</strong> Wrong Z-scale → incorrect distances!</li>
+<li><strong>Default:</strong> <code>"auto"</code></li>
+<li><strong>Options:</strong> <code>"auto"</code> or numeric value (pixels)</li>
+<li><strong>Purpose:</strong> Maximum search distance for linking cells between frames</li>
+<li><strong>auto:</strong> Automatically calculated from average cell diameter</li>
+<li><strong>Manual:</strong> Set in pixels (e.g., <code>30.0</code>)</li>
 </ul>
-<h4 id="track_min_track_length-int"><code>track_min_track_length</code> (int)<a class="headerlink" href="#track_min_track_length-int" title="Permanent link">&para;</a></h4>
+<h4 id="track_physical_units-bool"><code>track_physical_units</code> (bool)<a class="headerlink" href="#track_physical_units-bool" title="Permanent link">&para;</a></h4>
 <ul>
-<li><strong>Default:</strong> <code>3</code></li>
-<li><strong>Range:</strong> 2-20</li>
-<li><strong>Purpose:</strong> Minimum frames a track must span to keep</li>
-<li><strong>Larger value:</strong> Remove transient false detections</li>
-<li><strong>Smaller value:</strong> Keep short-lived cells</li>
+<li><strong>Default:</strong> <code>False</code></li>
+<li><strong>Purpose:</strong> Use physical units (µm) instead of pixels for distance parameters</li>
 </ul>
-<h3 id="83-gap-closing">8.3 Gap Closing<a class="headerlink" href="#83-gap-closing" title="Permanent link">&para;</a></h3>
+<h4 id="track_search_radius_um-float"><code>track_search_radius_um</code> (float)<a class="headerlink" href="#track_search_radius_um-float" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>10.0</code></li>
+<li><strong>Purpose:</strong> Search radius in µm (when <code>track_physical_units=True</code>)</li>
+</ul>
+<h3 id="83-cost-function">8.3 Cost Function<a class="headerlink" href="#83-cost-function" title="Permanent link">&para;</a></h3>
+<h4 id="track_dist_weight_in_cost-float"><code>track_dist_weight_in_cost</code> (float)<a class="headerlink" href="#track_dist_weight_in_cost-float" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>0.03</code></li>
+<li><strong>Range:</strong> 0.0-1.0</li>
+<li><strong>Purpose:</strong> Weight of distance term in the IoU cost function</li>
+<li><strong>Higher:</strong> Penalize distant matches more</li>
+</ul>
+<h4 id="track_size_weight-float"><code>track_size_weight</code> (float)<a class="headerlink" href="#track_size_weight-float" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>0.2</code></li>
+<li><strong>Range:</strong> 0.0-1.0</li>
+<li><strong>Purpose:</strong> Weight of size similarity in cost function</li>
+</ul>
+<h4 id="track_motion_weight-float"><code>track_motion_weight</code> (float)<a class="headerlink" href="#track_motion_weight-float" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>0.0</code></li>
+<li><strong>Range:</strong> 0.0-1.0</li>
+<li><strong>Purpose:</strong> Weight of motion prediction in cost function</li>
+<li><strong>Higher:</strong> Favor matches consistent with predicted motion</li>
+</ul>
+<h4 id="track_min_overlap_fraction-float"><code>track_min_overlap_fraction</code> (float)<a class="headerlink" href="#track_min_overlap_fraction-float" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>0.1</code></li>
+<li><strong>Range:</strong> 0.0-1.0</li>
+<li><strong>Purpose:</strong> Minimum IoU overlap fraction to consider a match</li>
+</ul>
+<h4 id="track_max_jump_factor-float"><code>track_max_jump_factor</code> (float)<a class="headerlink" href="#track_max_jump_factor-float" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>1.8</code></li>
+<li><strong>Range:</strong> 1.0-5.0</li>
+<li><strong>Purpose:</strong> Maximum displacement per frame as multiple of average cell diameter</li>
+<li><strong>Higher:</strong> Allow larger jumps (fast-moving cells)</li>
+</ul>
+<h4 id="track_max_z_step-float"><code>track_max_z_step</code> (float)<a class="headerlink" href="#track_max_z_step-float" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>6.0</code></li>
+<li><strong>Purpose:</strong> Maximum Z-index change per frame (in slices)</li>
+<li><strong>Set higher:</strong> Fast Z-movement</li>
+<li><strong>Set to <code>0</code>:</strong> Disable Z constraint</li>
+</ul>
+<h3 id="84-anisotropy">8.4 Anisotropy<a class="headerlink" href="#84-anisotropy" title="Permanent link">&para;</a></h3>
+<h4 id="track_anisotropy-bool"><code>track_anisotropy</code> (bool)<a class="headerlink" href="#track_anisotropy-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>True</code></li>
+<li><strong>Purpose:</strong> Enable anisotropy correction for 3D distance calculations</li>
+<li><strong>Uses:</strong> Z-scale derived from <code>voxel_z_um / voxel_xy_um</code></li>
+</ul>
+<h3 id="85-gap-closing">8.5 Gap Closing<a class="headerlink" href="#85-gap-closing" title="Permanent link">&para;</a></h3>
+<h4 id="track_gap_closing-bool"><code>track_gap_closing</code> (bool)<a class="headerlink" href="#track_gap_closing-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>True</code></li>
+<li><strong>Purpose:</strong> Enable gap closing (bridge temporary disappearances)</li>
+</ul>
 <h4 id="track_gap_frames-int"><code>track_gap_frames</code> (int)<a class="headerlink" href="#track_gap_frames-int" title="Permanent link">&para;</a></h4>
 <ul>
 <li><strong>Default:</strong> <code>2</code></li>
 <li><strong>Range:</strong> 0-10</li>
-<li><strong>Purpose:</strong> Max frames allowed to skip for gap closing</li>
+<li><strong>Purpose:</strong> Max frames a cell can disappear and still be re-linked</li>
 <li><strong>Example:</strong> <code>2</code> = cell can disappear for 2 frames, still linked</li>
 </ul>
-<h4 id="track_gap_distance-float"><code>track_gap_distance</code> (float)<a class="headerlink" href="#track_gap_distance-float" title="Permanent link">&para;</a></h4>
+<h4 id="track_max_gap_distance-float"><code>track_max_gap_distance</code> (float)<a class="headerlink" href="#track_max_gap_distance-float" title="Permanent link">&para;</a></h4>
 <ul>
 <li><strong>Default:</strong> <code>50.0</code></li>
-<li><strong>Purpose:</strong> Max distance for gap closing (typically &gt; max_distance)</li>
+<li><strong>Purpose:</strong> Max distance for gap closing (pixels)</li>
+<li><strong>Typically:</strong> 1.5-2× the search radius</li>
 </ul>
-<h3 id="84-division-detection">8.4 Division Detection<a class="headerlink" href="#84-division-detection" title="Permanent link">&para;</a></h3>
-<h4 id="track_enable_division-bool"><code>track_enable_division</code> (bool)<a class="headerlink" href="#track_enable_division-bool" title="Permanent link">&para;</a></h4>
+<h4 id="track_max_gap_dist_um-float"><code>track_max_gap_dist_um</code> (float)<a class="headerlink" href="#track_max_gap_dist_um-float" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>15.0</code></li>
+<li><strong>Purpose:</strong> Max gap closing distance in µm (when <code>track_physical_units=True</code>)</li>
+</ul>
+<h3 id="86-cell-division-mitosis">8.6 Cell Division (Mitosis)<a class="headerlink" href="#86-cell-division-mitosis" title="Permanent link">&para;</a></h3>
+<h4 id="track_allow_division-bool"><code>track_allow_division</code> (bool)<a class="headerlink" href="#track_allow_division-bool" title="Permanent link">&para;</a></h4>
 <ul>
 <li><strong>Default:</strong> <code>False</code></li>
 <li><strong>Purpose:</strong> Enable cell division detection</li>
@@ -2713,17 +3242,138 @@
 <li>Need lineage information</li>
 <li>Cell proliferation analysis</li>
 </ul>
-<h4 id="track_division_distance-float"><code>track_division_distance</code> (float)<a class="headerlink" href="#track_division_distance-float" title="Permanent link">&para;</a></h4>
-<ul>
-<li><strong>Default:</strong> <code>40.0</code></li>
-<li><strong>Purpose:</strong> Max distance for mother-daughter assignment</li>
-</ul>
-<h3 id="85-post-filtering">8.5 Post-Filtering<a class="headerlink" href="#85-post-filtering" title="Permanent link">&para;</a></h3>
-<h4 id="track_outlier_filter-bool"><code>track_outlier_filter</code> (bool)<a class="headerlink" href="#track_outlier_filter-bool" title="Permanent link">&para;</a></h4>
+<h4 id="track_save_lineage-bool"><code>track_save_lineage</code> (bool)<a class="headerlink" href="#track_save_lineage-bool" title="Permanent link">&para;</a></h4>
 <ul>
 <li><strong>Default:</strong> <code>False</code></li>
-<li><strong>Purpose:</strong> Remove tracks with outlier movements</li>
-<li><strong>Set to <code>True</code>:</strong> Noisy tracking, jumpy trajectories</li>
+<li><strong>Purpose:</strong> Save lineage tree data (parent-child relationships)</li>
+</ul>
+<h3 id="87-track-filtering">8.7 Track Filtering<a class="headerlink" href="#87-track-filtering" title="Permanent link">&para;</a></h3>
+<h4 id="track_min_length-int"><code>track_min_length</code> (int)<a class="headerlink" href="#track_min_length-int" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>3</code></li>
+<li><strong>Range:</strong> 2-20</li>
+<li><strong>Purpose:</strong> Minimum frames a track must span to keep</li>
+<li><strong>Larger value:</strong> Remove transient false detections</li>
+</ul>
+<h4 id="track_max_length-int"><code>track_max_length</code> (int)<a class="headerlink" href="#track_max_length-int" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>0</code> (unlimited)</li>
+<li><strong>Purpose:</strong> Maximum track length (0 = no limit)</li>
+</ul>
+<h4 id="track_min_displacement-float"><code>track_min_displacement</code> (float)<a class="headerlink" href="#track_min_displacement-float" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>0.0</code></li>
+<li><strong>Purpose:</strong> Minimum total displacement (pixels) to keep a track</li>
+<li><strong>Set higher:</strong> Remove stationary objects (debris)</li>
+</ul>
+<h4 id="track_max_displacement-float"><code>track_max_displacement</code> (float)<a class="headerlink" href="#track_max_displacement-float" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>0.0</code> (unlimited)</li>
+<li><strong>Purpose:</strong> Maximum total displacement (0 = no limit)</li>
+<li><strong>Set:</strong> To remove erroneously large jumps</li>
+</ul>
+<h4 id="track_start_before-int"><code>track_start_before</code> (int)<a class="headerlink" href="#track_start_before-int" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>0</code></li>
+<li><strong>Purpose:</strong> Track must start before this frame to be kept (0 = no constraint)</li>
+</ul>
+<h4 id="track_end_after-int"><code>track_end_after</code> (int)<a class="headerlink" href="#track_end_after-int" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>0</code></li>
+<li><strong>Purpose:</strong> Track must end after this frame to be kept (0 = no constraint)</li>
+</ul>
+<h4 id="track_max_gap_frac-float"><code>track_max_gap_frac</code> (float)<a class="headerlink" href="#track_max_gap_frac-float" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>0.5</code></li>
+<li><strong>Range:</strong> 0.0-1.0</li>
+<li><strong>Purpose:</strong> Maximum fraction of track that can be gaps</li>
+<li><strong>Lower:</strong> Require more continuous tracks</li>
+</ul>
+<h4 id="track_remove_edge-bool"><code>track_remove_edge</code> (bool)<a class="headerlink" href="#track_remove_edge-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>False</code></li>
+<li><strong>Purpose:</strong> Remove tracks that touch the image edge</li>
+</ul>
+<h4 id="track_remove_incomplete-bool"><code>track_remove_incomplete</code> (bool)<a class="headerlink" href="#track_remove_incomplete-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>False</code></li>
+<li><strong>Purpose:</strong> Remove tracks that don't span the full timeseries</li>
+</ul>
+<h4 id="track_remove_div_artifacts-bool"><code>track_remove_div_artifacts</code> (bool)<a class="headerlink" href="#track_remove_div_artifacts-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>False</code></li>
+<li><strong>Purpose:</strong> Remove division artifacts (tracks that appear to divide incorrectly)</li>
+</ul>
+<h3 id="88-gpu-configuration">8.8 GPU Configuration<a class="headerlink" href="#88-gpu-configuration" title="Permanent link">&para;</a></h3>
+<h4 id="track_use_gpu-bool"><code>track_use_gpu</code> (bool)<a class="headerlink" href="#track_use_gpu-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>True</code></li>
+<li><strong>Purpose:</strong> Use GPU for tracking computations</li>
+</ul>
+<h4 id="track_gpu_devices-str"><code>track_gpu_devices</code> (str)<a class="headerlink" href="#track_gpu_devices-str" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>"0"</code></li>
+<li><strong>Purpose:</strong> Comma-separated GPU device IDs</li>
+</ul>
+<h4 id="track_gpu_device-int"><code>track_gpu_device</code> (int)<a class="headerlink" href="#track_gpu_device-int" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>0</code></li>
+<li><strong>Purpose:</strong> Primary GPU device ID</li>
+</ul>
+<h4 id="track_gpu_slots_per_device-int"><code>track_gpu_slots_per_device</code> (int)<a class="headerlink" href="#track_gpu_slots_per_device-int" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>2</code></li>
+<li><strong>Purpose:</strong> Number of concurrent GPU slots per device</li>
+</ul>
+<h4 id="track_gpu_auto_tune-bool"><code>track_gpu_auto_tune</code> (bool)<a class="headerlink" href="#track_gpu_auto_tune-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>True</code></li>
+<li><strong>Purpose:</strong> Automatically tune GPU slots based on available VRAM</li>
+</ul>
+<h3 id="89-parallel-processing">8.9 Parallel Processing<a class="headerlink" href="#89-parallel-processing" title="Permanent link">&para;</a></h3>
+<h4 id="track_use_features-bool"><code>track_use_features</code> (bool)<a class="headerlink" href="#track_use_features-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>False</code></li>
+<li><strong>Purpose:</strong> Use pre-computed features for tracking cost calculation</li>
+</ul>
+<h4 id="track_workers-int"><code>track_workers</code> (int)<a class="headerlink" href="#track_workers-int" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>4</code></li>
+<li><strong>Range:</strong> 1-16</li>
+<li><strong>Purpose:</strong> Worker threads for parallel position processing</li>
+</ul>
+<h4 id="track_chunk_frames-int"><code>track_chunk_frames</code> (int)<a class="headerlink" href="#track_chunk_frames-int" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>10</code></li>
+<li><strong>Purpose:</strong> Number of frames per processing chunk</li>
+</ul>
+<h4 id="track_prefetch-int"><code>track_prefetch</code> (int)<a class="headerlink" href="#track_prefetch-int" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>2</code></li>
+<li><strong>Purpose:</strong> Prefetch factor for data loading</li>
+</ul>
+<h3 id="810-output">8.10 Output<a class="headerlink" href="#810-output" title="Permanent link">&para;</a></h3>
+<h4 id="track_output_format-str"><code>track_output_format</code> (str)<a class="headerlink" href="#track_output_format-str" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>"csv"</code></li>
+<li><strong>Options:</strong> <code>"csv"</code> | <code>"parquet"</code></li>
+<li><strong>Purpose:</strong> Output file format for tracking results</li>
+</ul>
+<h4 id="track_save_costs-bool"><code>track_save_costs</code> (bool)<a class="headerlink" href="#track_save_costs-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>False</code></li>
+<li><strong>Purpose:</strong> Save cost matrices for debugging</li>
+<li><strong>Warning:</strong> Can produce large files</li>
+</ul>
+<h4 id="track_skip_existing-bool"><code>track_skip_existing</code> (bool)<a class="headerlink" href="#track_skip_existing-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>False</code></li>
+<li><strong>Purpose:</strong> Skip tracking if output already exists</li>
+</ul>
+<h4 id="track_debug-bool"><code>track_debug</code> (bool)<a class="headerlink" href="#track_debug-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>False</code></li>
+<li><strong>Purpose:</strong> Enable debug mode with extra logging and diagnostics</li>
 </ul>
 <hr />
 <h2 id="9-feature-extraction-parameters">9. Feature Extraction Parameters<a class="headerlink" href="#9-feature-extraction-parameters" title="Permanent link">&para;</a></h2>
@@ -2735,25 +3385,467 @@
 <li><strong>Purpose:</strong> Convert voxel counts to physical units</li>
 <li><strong>Impact:</strong> All volume, area, distance features!</li>
 </ul>
-<h3 id="92-feature-categories">9.2 Feature Categories<a class="headerlink" href="#92-feature-categories" title="Permanent link">&para;</a></h3>
-<h4 id="feat_morphology-bool"><code>feat_morphology</code> (bool)<a class="headerlink" href="#feat_morphology-bool" title="Permanent link">&para;</a></h4>
-<ul>
-<li><strong>Default:</strong> <code>True</code></li>
-<li><strong>Features:</strong> Volume, surface area, sphericity, etc.</li>
-</ul>
-<h4 id="feat_intensity-bool"><code>feat_intensity</code> (bool)<a class="headerlink" href="#feat_intensity-bool" title="Permanent link">&para;</a></h4>
-<ul>
-<li><strong>Default:</strong> <code>True</code></li>
-<li><strong>Features:</strong> Mean, median, std intensity per channel</li>
-</ul>
-<h4 id="feat_texture-bool"><code>feat_texture</code> (bool)<a class="headerlink" href="#feat_texture-bool" title="Permanent link">&para;</a></h4>
+<h4 id="feat_physical_units-bool"><code>feat_physical_units</code> (bool)<a class="headerlink" href="#feat_physical_units-bool" title="Permanent link">&para;</a></h4>
 <ul>
 <li><strong>Default:</strong> <code>False</code></li>
-<li><strong>Features:</strong> Haralick textures (slower, advanced)</li>
+<li><strong>Purpose:</strong> Convert measurements to physical units (µm, µm², µm³)</li>
+<li><strong>When <code>True</code>:</strong> Uses voxel sizes to convert voxel counts to real dimensions</li>
+<li><strong>When <code>False</code>:</strong> Report in voxel/pixel units</li>
+</ul>
+<h3 id="92-input-mask-selection">9.2 Input &amp; Mask Selection<a class="headerlink" href="#92-input-mask-selection" title="Permanent link">&para;</a></h3>
+<h4 id="feat_input_source-str"><code>feat_input_source</code> (str)<a class="headerlink" href="#feat_input_source-str" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> Based on preprocessing pipeline</li>
+<li><strong>Purpose:</strong> Select which preprocessed images to measure features from</li>
+<li><strong>Options vary</strong> based on which preprocessing steps were run</li>
+</ul>
+<h4 id="feat_masks_selected-list"><code>feat_masks_selected</code> (list)<a class="headerlink" href="#feat_masks_selected-list" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Purpose:</strong> Which mask sets to measure (e.g., nuclei, cytoplasm, tracked)</li>
+<li><strong>Default:</strong> All available masks</li>
+<li><strong>Widget:</strong> Multi-select in UI</li>
+</ul>
+<h3 id="93-gpu-basic-measurements">9.3 GPU Basic Measurements<a class="headerlink" href="#93-gpu-basic-measurements" title="Permanent link">&para;</a></h3>
+<h4 id="feat_gpu_basic_enabled-bool"><code>feat_gpu_basic_enabled</code> (bool)<a class="headerlink" href="#feat_gpu_basic_enabled-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>True</code></li>
+<li><strong>Purpose:</strong> Enable fast GPU-accelerated basic measurements</li>
+</ul>
+<h4 id="feat_basic_metrics-list"><code>feat_basic_metrics</code> (list)<a class="headerlink" href="#feat_basic_metrics-list" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>["voxels", "int_mean"]</code></li>
+<li><strong>Options:</strong> <code>"voxels"</code>, <code>"int_mean"</code>, <code>"int_std"</code>, <code>"min"</code>, <code>"max"</code>, <code>"centroid"</code>, <code>"bbox"</code></li>
+<li><strong>Purpose:</strong> Which basic intensity statistics to compute</li>
+<li><strong>Widget:</strong> Multi-select in UI</li>
+</ul>
+<h4 id="feat_position_metrics-list"><code>feat_position_metrics</code> (list)<a class="headerlink" href="#feat_position_metrics-list" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>["centroid"]</code></li>
+<li><strong>Options:</strong> <code>"centroid"</code>, <code>"bbox"</code></li>
+<li><strong>Purpose:</strong> Which position metrics to compute</li>
+</ul>
+<h3 id="94-cellprofiler-measurements">9.4 CellProfiler Measurements<a class="headerlink" href="#94-cellprofiler-measurements" title="Permanent link">&para;</a></h3>
+<p>BFS2 integrates CellProfiler-compatible measurements via <code>cp_measure</code>. These provide publication-standard morphological and texture features.</p>
+<h4 id="feat_cp_enabled-bool"><code>feat_cp_enabled</code> (bool)<a class="headerlink" href="#feat_cp_enabled-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>False</code></li>
+<li><strong>Purpose:</strong> Enable CellProfiler-compatible measurements</li>
+<li><strong>Note:</strong> Slower than GPU basic measurements, but provides standardized features</li>
+</ul>
+<h4 id="cp_use_gpu-bool"><code>cp_use_gpu</code> (bool)<a class="headerlink" href="#cp_use_gpu-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>True</code></li>
+<li><strong>Purpose:</strong> Use GPU acceleration (CuPy) for CellProfiler measurements</li>
+</ul>
+<h3 id="94a-core-cellprofiler-measurements">9.4a Core CellProfiler Measurements<a class="headerlink" href="#94a-core-cellprofiler-measurements" title="Permanent link">&para;</a></h3>
+<h4 id="cp_enable_intensity-bool"><code>cp_enable_intensity</code> (bool)<a class="headerlink" href="#cp_enable_intensity-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>False</code></li>
+<li><strong>Features:</strong> Mean, median, std, min, max, integrated intensity per object</li>
+</ul>
+<h4 id="cp_enable_sizeshape-bool"><code>cp_enable_sizeshape</code> (bool)<a class="headerlink" href="#cp_enable_sizeshape-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>False</code></li>
+<li><strong>Features:</strong> Area, volume, perimeter, eccentricity, solidity, extent, Euler number</li>
+</ul>
+<h4 id="cp_enable_texture-bool"><code>cp_enable_texture</code> (bool)<a class="headerlink" href="#cp_enable_texture-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>False</code></li>
+<li><strong>Features:</strong> Haralick GLCM texture features (contrast, correlation, energy, homogeneity, etc.)</li>
+<li><strong>Note:</strong> Computationally expensive</li>
+</ul>
+<h4 id="cp_enable_granularity-bool"><code>cp_enable_granularity</code> (bool)<a class="headerlink" href="#cp_enable_granularity-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>False</code></li>
+<li><strong>Features:</strong> Granular spectrum (size distribution of bright structures)</li>
+</ul>
+<h4 id="cp_enable_radial_distribution-bool"><code>cp_enable_radial_distribution</code> (bool)<a class="headerlink" href="#cp_enable_radial_distribution-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>False</code></li>
+<li><strong>Features:</strong> Radial intensity distribution from center to edge</li>
+</ul>
+<h4 id="cp_enable_radial_zernikes-bool"><code>cp_enable_radial_zernikes</code> (bool)<a class="headerlink" href="#cp_enable_radial_zernikes-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>False</code></li>
+<li><strong>Features:</strong> Zernike polynomial-based radial intensity distribution</li>
+</ul>
+<h4 id="cp_enable_zernike-bool"><code>cp_enable_zernike</code> (bool)<a class="headerlink" href="#cp_enable_zernike-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>False</code></li>
+<li><strong>Features:</strong> Zernike shape descriptors (rotation-invariant shape representation)</li>
+</ul>
+<h4 id="cp_enable_ferret-bool"><code>cp_enable_ferret</code> (bool)<a class="headerlink" href="#cp_enable_ferret-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>False</code></li>
+<li><strong>Features:</strong> Feret diameter (caliper diameter in all orientations)</li>
+</ul>
+<h3 id="94b-colocalization-measurements">9.4b Colocalization Measurements<a class="headerlink" href="#94b-colocalization-measurements" title="Permanent link">&para;</a></h3>
+<p>Require two channels. Set <code>cp_intensity_channel</code> and <code>cp_second_channel</code>.</p>
+<h4 id="cp_enable_pearson-bool-pearson-correlation-coefficient"><code>cp_enable_pearson</code> (bool) — Pearson correlation coefficient<a class="headerlink" href="#cp_enable_pearson-bool-pearson-correlation-coefficient" title="Permanent link">&para;</a></h4>
+<h4 id="cp_enable_manders-bool-manders-m1m2-colocalization-coefficients"><code>cp_enable_manders</code> (bool) — Manders M1/M2 colocalization coefficients<a class="headerlink" href="#cp_enable_manders-bool-manders-m1m2-colocalization-coefficients" title="Permanent link">&para;</a></h4>
+<h4 id="cp_enable_costes-bool-costes-automatic-threshold-colocalization"><code>cp_enable_costes</code> (bool) — Costes automatic threshold colocalization<a class="headerlink" href="#cp_enable_costes-bool-costes-automatic-threshold-colocalization" title="Permanent link">&para;</a></h4>
+<h4 id="cp_enable_rwc-bool-rank-weighted-colocalization"><code>cp_enable_rwc</code> (bool) — Rank-weighted colocalization<a class="headerlink" href="#cp_enable_rwc-bool-rank-weighted-colocalization" title="Permanent link">&para;</a></h4>
+<h3 id="94c-multi-mask-measurements">9.4c Multi-Mask Measurements<a class="headerlink" href="#94c-multi-mask-measurements" title="Permanent link">&para;</a></h3>
+<h4 id="cp_enable_overlap-bool"><code>cp_enable_overlap</code> (bool)<a class="headerlink" href="#cp_enable_overlap-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>False</code></li>
+<li><strong>Features:</strong> Object overlap metrics between mask sets</li>
+</ul>
+<h4 id="cp_enable_neighbors-bool"><code>cp_enable_neighbors</code> (bool)<a class="headerlink" href="#cp_enable_neighbors-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>False</code></li>
+<li><strong>Features:</strong> Neighbor relationships (touching objects, distances)</li>
+</ul>
+<h4 id="cp_neighbor_mask-str"><code>cp_neighbor_mask</code> (str)<a class="headerlink" href="#cp_neighbor_mask-str" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>"tracked"</code></li>
+<li><strong>Purpose:</strong> Which mask to use for neighbor detection</li>
+</ul>
+<h4 id="cp_neighbor_distance_method-str"><code>cp_neighbor_distance_method</code> (str)<a class="headerlink" href="#cp_neighbor_distance_method-str" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>"centroid"</code></li>
+<li><strong>Options:</strong> <code>"centroid"</code> | <code>"border"</code></li>
+<li><strong>Purpose:</strong> How to measure distance between neighbors</li>
+</ul>
+<h4 id="cp_neighbor_distance-float"><code>cp_neighbor_distance</code> (float)<a class="headerlink" href="#cp_neighbor_distance-float" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>50.0</code></li>
+<li><strong>Purpose:</strong> Maximum distance (pixels) to consider as neighbor</li>
+</ul>
+<h3 id="95-cellprofiler-channel-configuration">9.5 CellProfiler Channel Configuration<a class="headerlink" href="#95-cellprofiler-channel-configuration" title="Permanent link">&para;</a></h3>
+<h4 id="cp_intensity_channel-int"><code>cp_intensity_channel</code> (int)<a class="headerlink" href="#cp_intensity_channel-int" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>0</code></li>
+<li><strong>Purpose:</strong> Primary channel for intensity measurements</li>
+</ul>
+<h4 id="cp_second_channel-int"><code>cp_second_channel</code> (int)<a class="headerlink" href="#cp_second_channel-int" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>1</code></li>
+<li><strong>Purpose:</strong> Second channel for colocalization measurements</li>
+</ul>
+<h3 id="96-cellprofiler-advanced-parameters">9.6 CellProfiler Advanced Parameters<a class="headerlink" href="#96-cellprofiler-advanced-parameters" title="Permanent link">&para;</a></h3>
+<h4 id="cp_texture_scales-str"><code>cp_texture_scales</code> (str)<a class="headerlink" href="#cp_texture_scales-str" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>"3"</code></li>
+<li><strong>Purpose:</strong> Distance scales for texture computation (comma-separated)</li>
+<li><strong>Example:</strong> <code>"3,5,10"</code> for multi-scale texture</li>
+</ul>
+<h4 id="cp_texture_gray_levels-int"><code>cp_texture_gray_levels</code> (int)<a class="headerlink" href="#cp_texture_gray_levels-int" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>256</code></li>
+<li><strong>Purpose:</strong> Gray level quantization for GLCM</li>
+</ul>
+<h4 id="cp_granularity_subsample-float"><code>cp_granularity_subsample</code> (float)<a class="headerlink" href="#cp_granularity_subsample-float" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>0.25</code></li>
+<li><strong>Range:</strong> 0.1-1.0</li>
+<li><strong>Purpose:</strong> Subsampling factor for granularity computation (faster at lower values)</li>
+</ul>
+<h4 id="cp_granularity_element_size-int"><code>cp_granularity_element_size</code> (int)<a class="headerlink" href="#cp_granularity_element_size-int" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>10</code></li>
+<li><strong>Purpose:</strong> Structuring element radius for granularity</li>
+</ul>
+<h4 id="cp_granularity_spectrum_length-int"><code>cp_granularity_spectrum_length</code> (int)<a class="headerlink" href="#cp_granularity_spectrum_length-int" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>16</code></li>
+<li><strong>Purpose:</strong> Number of bins in granularity spectrum</li>
+</ul>
+<h4 id="cp_zernike_degree-int"><code>cp_zernike_degree</code> (int)<a class="headerlink" href="#cp_zernike_degree-int" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>9</code></li>
+<li><strong>Range:</strong> 1-20</li>
+<li><strong>Purpose:</strong> Maximum Zernike polynomial degree</li>
+</ul>
+<h4 id="cp_radial_bin_count-int"><code>cp_radial_bin_count</code> (int)<a class="headerlink" href="#cp_radial_bin_count-int" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>4</code></li>
+<li><strong>Range:</strong> 2-10</li>
+<li><strong>Purpose:</strong> Number of radial bins for distribution</li>
+</ul>
+<h4 id="cp_radial_scaled-bool"><code>cp_radial_scaled</code> (bool)<a class="headerlink" href="#cp_radial_scaled-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>True</code></li>
+<li><strong>Purpose:</strong> Scale bins to object size (True) or use fixed pixel radius (False)</li>
+</ul>
+<h4 id="cp_sizeshape_advanced-bool"><code>cp_sizeshape_advanced</code> (bool)<a class="headerlink" href="#cp_sizeshape_advanced-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>True</code></li>
+<li><strong>Purpose:</strong> Calculate advanced moment-based shape features</li>
+</ul>
+<h4 id="cp_sizeshape_new_features-bool"><code>cp_sizeshape_new_features</code> (bool)<a class="headerlink" href="#cp_sizeshape_new_features-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>True</code></li>
+<li><strong>Purpose:</strong> Include non-standard features from cp_measure</li>
+</ul>
+<h4 id="cp_coloc_threshold-int"><code>cp_coloc_threshold</code> (int)<a class="headerlink" href="#cp_coloc_threshold-int" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>15</code></li>
+<li><strong>Purpose:</strong> Threshold percentile for colocalization analysis</li>
+</ul>
+<h3 id="97-channel-configuration">9.7 Channel Configuration<a class="headerlink" href="#97-channel-configuration" title="Permanent link">&para;</a></h3>
+<h4 id="feat_channels-str"><code>feat_channels</code> (str)<a class="headerlink" href="#feat_channels-str" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>"0"</code></li>
+<li><strong>Purpose:</strong> Channels to measure features from</li>
+<li><strong>Example:</strong> <code>"0"</code> for single channel, <code>"0,1"</code> for two channels</li>
+</ul>
+<h4 id="feat_all_channels-bool"><code>feat_all_channels</code> (bool)<a class="headerlink" href="#feat_all_channels-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>False</code></li>
+<li><strong>Purpose:</strong> Extract features from all available channels</li>
+</ul>
+<h4 id="feat_normalize_channel-bool"><code>feat_normalize_channel</code> (bool)<a class="headerlink" href="#feat_normalize_channel-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>False</code></li>
+<li><strong>Purpose:</strong> Normalize intensity per channel before measurement</li>
+</ul>
+<h4 id="feat_channel_prefix-bool"><code>feat_channel_prefix</code> (bool)<a class="headerlink" href="#feat_channel_prefix-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>True</code></li>
+<li><strong>Purpose:</strong> Include channel name prefix in feature column names</li>
+</ul>
+<h3 id="98-timepoint-configuration">9.8 Timepoint Configuration<a class="headerlink" href="#98-timepoint-configuration" title="Permanent link">&para;</a></h3>
+<h4 id="feat_all_timepoints-bool"><code>feat_all_timepoints</code> (bool)<a class="headerlink" href="#feat_all_timepoints-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>True</code></li>
+<li><strong>Purpose:</strong> Process all timepoints</li>
+</ul>
+<h4 id="feat_start_tp-int"><code>feat_start_tp</code> (int)<a class="headerlink" href="#feat_start_tp-int" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>1</code></li>
+<li><strong>Purpose:</strong> Start timepoint (when <code>feat_all_timepoints=False</code>)</li>
+</ul>
+<h4 id="feat_end_tp-int"><code>feat_end_tp</code> (int)<a class="headerlink" href="#feat_end_tp-int" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>1</code></li>
+<li><strong>Purpose:</strong> End timepoint (when <code>feat_all_timepoints=False</code>)</li>
+</ul>
+<h4 id="feat_tp_step-int"><code>feat_tp_step</code> (int)<a class="headerlink" href="#feat_tp_step-int" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>1</code></li>
+<li><strong>Purpose:</strong> Timepoint step size (e.g., <code>2</code> = every other frame)</li>
+</ul>
+<h3 id="99-output-configuration">9.9 Output Configuration<a class="headerlink" href="#99-output-configuration" title="Permanent link">&para;</a></h3>
+<h4 id="feat_output_format-str"><code>feat_output_format</code> (str)<a class="headerlink" href="#feat_output_format-str" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>"csv"</code></li>
+<li><strong>Options:</strong> <code>"csv"</code> | <code>"parquet"</code></li>
+<li><strong>Purpose:</strong> Output file format</li>
+</ul>
+<h4 id="feat_output_csv_compression-str"><code>feat_output_csv_compression</code> (str)<a class="headerlink" href="#feat_output_csv_compression-str" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>"none"</code></li>
+<li><strong>Options:</strong> <code>"none"</code> | <code>"gzip"</code> | <code>"bz2"</code></li>
+<li><strong>Purpose:</strong> Compression for CSV output</li>
+</ul>
+<h4 id="feat_split_tp-bool"><code>feat_split_tp</code> (bool)<a class="headerlink" href="#feat_split_tp-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>False</code></li>
+<li><strong>Purpose:</strong> Write separate output file per timepoint</li>
+</ul>
+<h4 id="feat_include_meta-bool"><code>feat_include_meta</code> (bool)<a class="headerlink" href="#feat_include_meta-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>True</code></li>
+<li><strong>Purpose:</strong> Include metadata columns (timepoint, scene, etc.)</li>
+</ul>
+<h4 id="feat_output_add_timestamp-bool"><code>feat_output_add_timestamp</code> (bool)<a class="headerlink" href="#feat_output_add_timestamp-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>False</code></li>
+<li><strong>Purpose:</strong> Add timestamp to output filename (prevents overwriting)</li>
+</ul>
+<h3 id="910-gpu-configuration">9.10 GPU Configuration<a class="headerlink" href="#910-gpu-configuration" title="Permanent link">&para;</a></h3>
+<h4 id="feature_use_gpu-bool"><code>feature_use_gpu</code> (bool)<a class="headerlink" href="#feature_use_gpu-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>True</code></li>
+<li><strong>Purpose:</strong> Use GPU for feature computation</li>
+</ul>
+<h4 id="feat_gpu_device-list"><code>feat_gpu_device</code> (list)<a class="headerlink" href="#feat_gpu_device-list" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>[0]</code></li>
+<li><strong>Purpose:</strong> GPU device IDs to use (multi-select in UI)</li>
+</ul>
+<h4 id="feat_gpu_batch_size-int"><code>feat_gpu_batch_size</code> (int)<a class="headerlink" href="#feat_gpu_batch_size-int" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>1000</code></li>
+<li><strong>Purpose:</strong> Number of objects per GPU batch</li>
+</ul>
+<h4 id="feat_clear_cache-bool"><code>feat_clear_cache</code> (bool)<a class="headerlink" href="#feat_clear_cache-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>False</code></li>
+<li><strong>Purpose:</strong> Clear GPU cache between timepoints (reduces OOM risk)</li>
+</ul>
+<h4 id="feat_gpu_slots-int"><code>feat_gpu_slots</code> (int)<a class="headerlink" href="#feat_gpu_slots-int" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>4</code></li>
+<li><strong>Purpose:</strong> Max concurrent GPU operations per device</li>
+</ul>
+<h4 id="feat_gpu_auto_tune-bool"><code>feat_gpu_auto_tune</code> (bool)<a class="headerlink" href="#feat_gpu_auto_tune-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>True</code></li>
+<li><strong>Purpose:</strong> Automatically tune GPU slots based on available VRAM</li>
+</ul>
+<h3 id="911-parallel-processing-memory">9.11 Parallel Processing &amp; Memory<a class="headerlink" href="#911-parallel-processing-memory" title="Permanent link">&para;</a></h3>
+<h4 id="feat_io_workers-int"><code>feat_io_workers</code> (int)<a class="headerlink" href="#feat_io_workers-int" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>4</code></li>
+<li><strong>Range:</strong> 1-16</li>
+<li><strong>Purpose:</strong> I/O worker threads for loading images and masks</li>
+</ul>
+<h4 id="feat_compute_workers-int"><code>feat_compute_workers</code> (int)<a class="headerlink" href="#feat_compute_workers-int" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>4</code></li>
+<li><strong>Range:</strong> 1-16</li>
+<li><strong>Purpose:</strong> Compute worker threads</li>
+</ul>
+<h4 id="feat_chunk_size-int"><code>feat_chunk_size</code> (int)<a class="headerlink" href="#feat_chunk_size-int" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>500</code></li>
+<li><strong>Purpose:</strong> Number of objects to process per chunk</li>
+</ul>
+<h4 id="feat_prefetch-int"><code>feat_prefetch</code> (int)<a class="headerlink" href="#feat_prefetch-int" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>2</code></li>
+<li><strong>Purpose:</strong> Prefetch queue size for data loading</li>
+</ul>
+<h4 id="feat_memory_limit-float"><code>feat_memory_limit</code> (float)<a class="headerlink" href="#feat_memory_limit-float" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>0.0</code> (auto-detect)</li>
+<li><strong>Range:</strong> 0-256 GB</li>
+<li><strong>Purpose:</strong> Maximum memory usage in GB (0 = auto-detect based on system)</li>
+</ul>
+<h3 id="912-compartment-encoding">9.12 Compartment Encoding<a class="headerlink" href="#912-compartment-encoding" title="Permanent link">&para;</a></h3>
+<h4 id="feat_compartment_encoding-str"><code>feat_compartment_encoding</code> (str)<a class="headerlink" href="#feat_compartment_encoding-str" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>"label"</code></li>
+<li><strong>Options:</strong> <code>"label"</code> | <code>"binary"</code></li>
+<li><strong>Purpose:</strong> How to encode compartment (mask) information in features</li>
+</ul>
+<h3 id="913-control-flags">9.13 Control Flags<a class="headerlink" href="#913-control-flags" title="Permanent link">&para;</a></h3>
+<h4 id="feat_skip_existing-bool"><code>feat_skip_existing</code> (bool)<a class="headerlink" href="#feat_skip_existing-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>False</code></li>
+<li><strong>Purpose:</strong> Skip feature extraction if output already exists</li>
+</ul>
+<h4 id="feat_debug-bool"><code>feat_debug</code> (bool)<a class="headerlink" href="#feat_debug-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>False</code></li>
+<li><strong>Purpose:</strong> Enable debug mode with extra logging</li>
 </ul>
 <hr />
-<h2 id="10-parameter-tuning-guide">10. Parameter Tuning Guide<a class="headerlink" href="#10-parameter-tuning-guide" title="Permanent link">&para;</a></h2>
-<h3 id="101-by-sample-type">10.1 By Sample Type<a class="headerlink" href="#101-by-sample-type" title="Permanent link">&para;</a></h3>
+<h2 id="10-postprocessing-parameters">10. Postprocessing Parameters<a class="headerlink" href="#10-postprocessing-parameters" title="Permanent link">&para;</a></h2>
+<h3 id="101-overview">10.1 Overview<a class="headerlink" href="#101-overview" title="Permanent link">&para;</a></h3>
+<p>Postprocessing converts TIFF outputs to OME-Zarr format and optionally copies results to network storage with manifest files. This stage is useful for:
+- Converting to cloud-friendly chunked format (OME-Zarr)
+- Copying results to shared network drives
+- Generating manifest files for downstream analysis tools</p>
+<h3 id="102-ome-zarr-conversion">10.2 OME-Zarr Conversion<a class="headerlink" href="#102-ome-zarr-conversion" title="Permanent link">&para;</a></h3>
+<h4 id="pp_enabled-bool"><code>pp_enabled</code> (bool)<a class="headerlink" href="#pp_enabled-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>False</code></li>
+<li><strong>Purpose:</strong> Enable postprocessing stage</li>
+</ul>
+<h4 id="post_xy_chunk-int"><code>post_xy_chunk</code> (int)<a class="headerlink" href="#post_xy_chunk-int" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>1024</code></li>
+<li><strong>Range:</strong> 256-2048</li>
+<li><strong>Purpose:</strong> XY chunk size for Zarr output</li>
+<li><strong>Larger:</strong> Better for sequential reads, fewer chunks</li>
+<li><strong>Smaller:</strong> Better for random access</li>
+</ul>
+<h4 id="post_z_chunk-int"><code>post_z_chunk</code> (int)<a class="headerlink" href="#post_z_chunk-int" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>64</code></li>
+<li><strong>Range:</strong> 16-128</li>
+<li><strong>Purpose:</strong> Z chunk size for Zarr output</li>
+</ul>
+<h4 id="post_clevel-int"><code>post_clevel</code> (int)<a class="headerlink" href="#post_clevel-int" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>1</code></li>
+<li><strong>Range:</strong> 1-9</li>
+<li><strong>Purpose:</strong> Compression level (higher = smaller files, slower writes)</li>
+</ul>
+<h4 id="post_threads-int"><code>post_threads</code> (int)<a class="headerlink" href="#post_threads-int" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>8</code></li>
+<li><strong>Range:</strong> 1-16</li>
+<li><strong>Purpose:</strong> Threads per worker for compression</li>
+</ul>
+<h4 id="post_workers-int"><code>post_workers</code> (int)<a class="headerlink" href="#post_workers-int" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>8</code></li>
+<li><strong>Range:</strong> 1-16</li>
+<li><strong>Purpose:</strong> Parallel workers for conversion</li>
+</ul>
+<h4 id="post_zarr_format-str"><code>post_zarr_format</code> (str)<a class="headerlink" href="#post_zarr_format-str" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>"ome-zarr"</code></li>
+<li><strong>Options:</strong> <code>"ome-zarr"</code> | <code>"zarr"</code></li>
+<li><strong>Purpose:</strong> Output Zarr format variant</li>
+</ul>
+<h4 id="post_output_dir_name-str"><code>post_output_dir_name</code> (str)<a class="headerlink" href="#post_output_dir_name-str" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>"ZarrOut"</code></li>
+<li><strong>Purpose:</strong> Output directory name within project</li>
+</ul>
+<h4 id="post_overwrite-bool"><code>post_overwrite</code> (bool)<a class="headerlink" href="#post_overwrite-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>False</code></li>
+<li><strong>Purpose:</strong> Overwrite existing Zarr outputs</li>
+</ul>
+<h3 id="103-folder-selection">10.3 Folder Selection<a class="headerlink" href="#103-folder-selection" title="Permanent link">&para;</a></h3>
+<h4 id="pp_include_images-bool"><code>pp_include_images</code> (bool)<a class="headerlink" href="#pp_include_images-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>True</code></li>
+<li><strong>Purpose:</strong> Include image TIFF folders in conversion</li>
+</ul>
+<h4 id="pp_include_masks-bool"><code>pp_include_masks</code> (bool)<a class="headerlink" href="#pp_include_masks-bool" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>True</code></li>
+<li><strong>Purpose:</strong> Include mask TIFF folders in conversion</li>
+</ul>
+<h4 id="pp_channel_pattern-str"><code>pp_channel_pattern</code> (str)<a class="headerlink" href="#pp_channel_pattern-str" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>"_C(\\d+)_"</code></li>
+<li><strong>Purpose:</strong> Regex pattern to extract channel index from TIFF filenames</li>
+</ul>
+<h4 id="pp_time_pattern-str"><code>pp_time_pattern</code> (str)<a class="headerlink" href="#pp_time_pattern-str" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>"_T(\\d+)"</code></li>
+<li><strong>Purpose:</strong> Regex pattern to extract timepoint from TIFF filenames</li>
+</ul>
+<h3 id="104-network-destination">10.4 Network Destination<a class="headerlink" href="#104-network-destination" title="Permanent link">&para;</a></h3>
+<h4 id="post_network_base-str"><code>post_network_base</code> (str)<a class="headerlink" href="#post_network_base-str" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>""</code> (disabled)</li>
+<li><strong>Purpose:</strong> Network base path for copying Zarr files (UNC path)</li>
+<li><strong>Example:</strong> <code>\\\\server\\share\\microscopy\\</code></li>
+</ul>
+<h4 id="post_manifest_output-str"><code>post_manifest_output</code> (str)<a class="headerlink" href="#post_manifest_output-str" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>""</code></li>
+<li><strong>Purpose:</strong> Path for manifest file output</li>
+</ul>
+<h4 id="post_copy_workers-int"><code>post_copy_workers</code> (int)<a class="headerlink" href="#post_copy_workers-int" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>8</code></li>
+<li><strong>Range:</strong> 1-16</li>
+<li><strong>Purpose:</strong> Parallel workers for network copy</li>
+</ul>
+<h4 id="post_manifest_format-str"><code>post_manifest_format</code> (str)<a class="headerlink" href="#post_manifest_format-str" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>"yaml"</code></li>
+<li><strong>Options:</strong> <code>"yaml"</code> | <code>"csv"</code></li>
+<li><strong>Purpose:</strong> Manifest file format</li>
+</ul>
+<h4 id="post_manifest_name-str"><code>post_manifest_name</code> (str)<a class="headerlink" href="#post_manifest_name-str" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Default:</strong> <code>""</code></li>
+<li><strong>Purpose:</strong> Short descriptor for the manifest (included in filename)</li>
+</ul>
+<hr />
+<h2 id="11-parameter-tuning-guide">11. Parameter Tuning Guide<a class="headerlink" href="#11-parameter-tuning-guide" title="Permanent link">&para;</a></h2>
+<h3 id="111-by-sample-type">11.1 By Sample Type<a class="headerlink" href="#111-by-sample-type" title="Permanent link">&para;</a></h3>
 <h4 id="tall-spheroids-300-z-planes">Tall Spheroids (300+ Z-planes)<a class="headerlink" href="#tall-spheroids-300-z-planes" title="Permanent link">&para;</a></h4>
 <p><strong>Key parameters:</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="c1"># Fast testing</span>
@@ -2799,7 +3891,7 @@
 <a id="__codelineno-9-9" name="__codelineno-9-9" href="#__codelineno-9-9"></a><span class="nt">seg_roi_percentile_value</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">97</span><span class="w">    </span><span class="c1"># High - only tissue</span>
 <a id="__codelineno-9-10" name="__codelineno-9-10" href="#__codelineno-9-10"></a><span class="nt">seg_cellprob_threshold</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">-2.0</span><span class="w">    </span><span class="c1"># Lower - detect dim cells</span>
 </code></pre></div></p>
-<h3 id="102-by-imaging-quality">10.2 By Imaging Quality<a class="headerlink" href="#102-by-imaging-quality" title="Permanent link">&para;</a></h3>
+<h3 id="112-by-imaging-quality">11.2 By Imaging Quality<a class="headerlink" href="#112-by-imaging-quality" title="Permanent link">&para;</a></h3>
 <h4 id="low-snr">Low SNR<a class="headerlink" href="#low-snr" title="Permanent link">&para;</a></h4>
 <p><strong>Key parameters:</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="c1"># Preprocessing</span>
@@ -2823,7 +3915,7 @@
 <a id="__codelineno-11-6" name="__codelineno-11-6" href="#__codelineno-11-6"></a><span class="nt">seg_flow_threshold</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.5</span><span class="w">         </span><span class="c1"># Higher - less merging</span>
 <a id="__codelineno-11-7" name="__codelineno-11-7" href="#__codelineno-11-7"></a><span class="nt">seg_cellprob_threshold</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.0</span><span class="w">     </span><span class="c1"># Standard</span>
 </code></pre></div></p>
-<h3 id="103-by-performance-needs">10.3 By Performance Needs<a class="headerlink" href="#103-by-performance-needs" title="Permanent link">&para;</a></h3>
+<h3 id="113-by-performance-needs">11.3 By Performance Needs<a class="headerlink" href="#113-by-performance-needs" title="Permanent link">&para;</a></h3>
 <h4 id="fast-testing">Fast Testing<a class="headerlink" href="#fast-testing" title="Permanent link">&para;</a></h4>
 <p><strong>Key parameters:</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="c1"># Crop</span>
@@ -2858,7 +3950,7 @@
 <a id="__codelineno-13-13" name="__codelineno-13-13" href="#__codelineno-13-13"></a><span class="nt">seg_verbose_logging</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">True</span>
 </code></pre></div></p>
 <hr />
-<h2 id="11-common-issues-solutions">11. Common Issues &amp; Solutions<a class="headerlink" href="#11-common-issues-solutions" title="Permanent link">&para;</a></h2>
+<h2 id="12-common-issues-solutions">12. Common Issues &amp; Solutions<a class="headerlink" href="#12-common-issues-solutions" title="Permanent link">&para;</a></h2>
 <h3 id="over-segmentation-too-many-cells">Over-segmentation (too many cells)<a class="headerlink" href="#over-segmentation-too-many-cells" title="Permanent link">&para;</a></h3>
 <p><strong>Symptoms:</strong> Single cells split into multiple objects</p>
 <p><strong>Solutions:</strong>
@@ -2913,9 +4005,9 @@
 - Use GPU if available
 - Process fewer timepoints for testing</p>
 <hr />
-<h2 id="12-appendices">12. Appendices<a class="headerlink" href="#12-appendices" title="Permanent link">&para;</a></h2>
-<h3 id="12a-parameter-quick-reference">12.A Parameter Quick Reference<a class="headerlink" href="#12a-parameter-quick-reference" title="Permanent link">&para;</a></h3>
-<p><strong>Load Data (7 parameters)</strong>
+<h2 id="13-appendices">13. Appendices<a class="headerlink" href="#13-appendices" title="Permanent link">&para;</a></h2>
+<h3 id="13a-parameter-quick-reference">13.A Parameter Quick Reference<a class="headerlink" href="#13a-parameter-quick-reference" title="Permanent link">&para;</a></h3>
+<p><strong>Load Data (11 parameters)</strong>
 | Parameter | Default | Range/Options |
 |-----------|---------|---------------|
 | <code>raw</code> | <code>""</code> | File path |
@@ -2924,13 +4016,21 @@
 | <code>tp_range</code> | <code>""</code> | <code>""</code>, <code>"0-10"</code>, <code>"5"</code> |
 | <code>nuclei_channel_index</code> | <code>0</code> | 0-10 |
 | <code>cyto_channel_index</code> | <code>1</code> | 0-10 |
-| <code>voxel_size_xy_um</code>, <code>voxel_size_z_um</code> | Auto | 0.1-10.0 µm |</p>
-<p><strong>Crop (9 parameters)</strong>
+| <code>voxel_size_xy_um</code>, <code>voxel_size_z_um</code> | Auto | 0.1-10.0 µm |
+| <code>io_workers</code> | <code>8</code> | 1-32 |
+| <code>cpu_workers</code> | <code>4</code> | 1-16 |
+| <code>gpu_workers</code> | <code>2</code> | 1-8 |
+| <code>denoise_save_raw</code> | <code>True</code> | Boolean |</p>
+<p><strong>Crop (14 parameters)</strong>
 | Parameter | Default | Range/Options |
 |-----------|---------|---------------|
 | <code>crop_enabled</code> | <code>False</code> | Boolean |
 | <code>crop_percentage</code> | <code>20</code> | 10-50% |
 | <code>crop_xy_only</code> | <code>True</code> | Boolean |
+| <code>crop_use_gpu</code> | <code>True</code> | Boolean |
+| <code>crop_roi_channel</code> | <code>0</code> | 0-10 |
+| <code>crop_min_component_pct</code> | <code>5.0</code> | 1.0-20.0 |
+| <code>crop_threshold_mode</code> | <code>"Auto (robust)"</code> | <code>Auto</code>, <code>Percentile</code>, <code>Manual</code> |
 | <code>crop_[z/y/x]_min/max</code> | Auto | Calculated |</p>
 <p><strong>Black Reference (13 parameters)</strong>
 | Parameter | Default | Range/Options |
@@ -2953,7 +4053,7 @@
 | <code>zatt_boost_only_z</code> | <code>True</code> | Boolean |
 | <code>zatt_boost_only_t</code> | <code>True</code> | Boolean |
 | <code>zatt_target_percentile</code> | <code>60.0</code> | 50.0-90.0 |</p>
-<p><strong>Denoise (16 parameters)</strong>
+<p><strong>Denoise (19 parameters)</strong>
 | Parameter | Default | Range/Options |
 |-----------|---------|---------------|
 | <code>denoise_enabled</code> | <code>True</code> | Boolean |
@@ -2963,17 +4063,46 @@
 | <code>denoise_p_high</code> | <code>99.0</code> | 95.0-99.9 |
 | <code>denoise_black_offset</code> | <code>100</code> | 0-500 (auto 0 if BR) |
 | <code>denoise_max_workers</code> | <code>4</code> | 1-16 |
-| <code>denoise_channels</code> | <code>"0"</code> | <code>"0"</code>, <code>"0,1"</code>, <code>"all"</code> |</p>
-<p><strong>Segmentation (60+ parameters - see Section 7)</strong></p>
-<p><strong>Tracking (10 parameters)</strong>
+| <code>denoise_channels</code> | <code>"0"</code> | <code>"0"</code>, <code>"0,1"</code>, <code>"all"</code> |
+| <code>cp3_env_type</code> | <code>"uv"</code> | <code>conda</code>, <code>uv</code>, <code>venv</code>, <code>direct</code> |
+| <code>cp3_env_name</code> | <code>"bfs2-cp3"</code> | Conda env name |
+| <code>cp3_env_path</code> | <code>".venv-cp3"</code> | venv/uv path |</p>
+<p><strong>Segmentation (100+ parameters - see Section 7)</strong></p>
+<p><strong>Tracking (35+ parameters)</strong>
 | Parameter | Default | Range/Options |
 |-----------|---------|---------------|
-| <code>track_max_distance</code> | <code>30.0</code> | 10.0-100.0 |
-| <code>track_z_scale</code> | Auto | Match anisotropy |
-| <code>track_min_track_length</code> | <code>3</code> | 2-20 |
+| <code>track_method</code> | <code>"hybrid"</code> | <code>overlap</code>, <code>hungarian</code>, <code>hybrid</code> |
+| <code>track_search_radius</code> | <code>"auto"</code> | <code>auto</code> or numeric |
+| <code>track_dist_weight_in_cost</code> | <code>0.03</code> | 0.0-1.0 |
+| <code>track_max_jump_factor</code> | <code>1.8</code> | 1.0-5.0 |
 | <code>track_gap_frames</code> | <code>2</code> | 0-10 |
-| <code>track_enable_division</code> | <code>False</code> | Boolean |</p>
-<h3 id="12b-file-format-specifications">12.B File Format Specifications<a class="headerlink" href="#12b-file-format-specifications" title="Permanent link">&para;</a></h3>
+| <code>track_allow_division</code> | <code>False</code> | Boolean |
+| <code>track_min_length</code> | <code>3</code> | 2-20 |
+| <code>track_workers</code> | <code>4</code> | 1-16 |
+| <code>track_output_format</code> | <code>"csv"</code> | <code>csv</code>, <code>parquet</code> |</p>
+<p><strong>Feature Extraction (45+ parameters)</strong>
+| Parameter | Default | Range/Options |
+|-----------|---------|---------------|
+| <code>feat_gpu_basic_enabled</code> | <code>True</code> | Boolean |
+| <code>feat_cp_enabled</code> | <code>False</code> | Boolean |
+| <code>cp_enable_intensity</code> | <code>False</code> | Boolean |
+| <code>cp_enable_sizeshape</code> | <code>False</code> | Boolean |
+| <code>cp_enable_texture</code> | <code>False</code> | Boolean |
+| <code>feat_output_format</code> | <code>"csv"</code> | <code>csv</code>, <code>parquet</code> |
+| <code>feat_io_workers</code> | <code>4</code> | 1-16 |
+| <code>feat_compute_workers</code> | <code>4</code> | 1-16 |</p>
+<p><strong>Postprocessing (17 parameters)</strong>
+| Parameter | Default | Range/Options |
+|-----------|---------|---------------|
+| <code>pp_enabled</code> | <code>False</code> | Boolean |
+| <code>post_xy_chunk</code> | <code>1024</code> | 256-2048 |
+| <code>post_z_chunk</code> | <code>64</code> | 16-128 |
+| <code>post_clevel</code> | <code>1</code> | 1-9 |
+| <code>post_workers</code> | <code>8</code> | 1-16 |
+| <code>post_zarr_format</code> | <code>"ome-zarr"</code> | <code>ome-zarr</code>, <code>zarr</code> |
+| <code>post_network_base</code> | <code>""</code> | UNC path |
+| <code>post_manifest_format</code> | <code>"yaml"</code> | <code>yaml</code>, <code>csv</code> |</p>
+<h3 id="13b-file-format-specifications">13.B File Format Specifications<a class="headerlink" href="#13b-file-format-specifications" title="Permanent link">&para;</a></h3>
 <p><strong>Supported input formats:</strong>
 - <strong>ND2</strong> (Nikon): Multi-scene, multi-channel, timeseries
 - <strong>CZI</strong> (Zeiss): Full metadata support
@@ -2981,10 +4110,12 @@
 - <strong>TIFF</strong>: Multi-page, 3D+time stacks</p>
 <p><strong>Output formats:</strong>
 - Segmentation masks: 16-bit TIFF (labels as integers)
-- Features: CSV tables
-- Tracking: CSV with track IDs
-- QC plots: PDF</p>
-<h3 id="12c-computational-requirements">12.C Computational Requirements<a class="headerlink" href="#12c-computational-requirements" title="Permanent link">&para;</a></h3>
+- Features: CSV or Parquet tables
+- Tracking: CSV or Parquet with track IDs
+- QC plots: PDF
+- Postprocessing: OME-Zarr (chunked, compressed)
+- Manifests: YAML or CSV</p>
+<h3 id="13c-computational-requirements">13.C Computational Requirements<a class="headerlink" href="#13c-computational-requirements" title="Permanent link">&para;</a></h3>
 <p><strong>Minimum:</strong>
 - CPU: 4 cores, 16 GB RAM
 - GPU: Optional (10×+ speedup)
@@ -3000,13 +4131,15 @@
 | Segment | 2 hr | 15 min |
 | Track | 10 min | 10 min |
 | Features | 20 min | 20 min |</p>
-<h3 id="12d-glossary">12.D Glossary<a class="headerlink" href="#12d-glossary" title="Permanent link">&para;</a></h3>
+<h3 id="13d-glossary">13.D Glossary<a class="headerlink" href="#13d-glossary" title="Permanent link">&para;</a></h3>
 <ul>
 <li><strong>Anisotropy:</strong> Ratio of Z-step to XY pixel size</li>
 <li><strong>Black Reference (BR):</strong> Camera fixed pattern noise image</li>
 <li><strong>Cellpose:</strong> Deep learning segmentation algorithm (BFS2 uses Cellpose 4)</li>
 <li><strong>CP-SAM (cpsam):</strong> Cellpose 4 generalist model based on Segment Anything Model - works for both nuclei and cytoplasm</li>
 <li><strong>Flow threshold:</strong> Cellpose parameter controlling cell boundaries</li>
+<li><strong>IoU:</strong> Intersection over Union - overlap metric for tracking</li>
+<li><strong>OME-Zarr:</strong> Open Microscopy Environment chunked array format for cloud-friendly storage</li>
 <li><strong>Photobleaching:</strong> Fluorophore degradation over time</li>
 <li><strong>ROI:</strong> Region of Interest (tissue-containing region)</li>
 <li><strong>Z-attenuation:</strong> Depth-dependent signal loss</li>
@@ -3014,8 +4147,8 @@
 </ul>
 <hr />
 <h2 id="document-information">Document Information<a class="headerlink" href="#document-information" title="Permanent link">&para;</a></h2>
-<p><strong>Version:</strong> 2.0.0
-<strong>Document Date:</strong> 2025-11-01
+<p><strong>Version:</strong> 2.1.0
+<strong>Document Date:</strong> 2026-03-08
 <strong>Software:</strong> BFS2 (Bioimage Feature Suite 2)
 <strong>Contact:</strong> See repository documentation for support</p>
 <p><strong>Citation:</strong> If you use BFS2 in your research, please cite [publication details].</p>

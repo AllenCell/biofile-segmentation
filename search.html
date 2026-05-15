@@ -84,7 +84,19 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="./installation/#installation-overview">Installation Overview</a>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="./installation/#quick-install-recommended">Quick Install (Recommended)</a>
+    <li class="toctree-l2"><a class="reference internal" href="./installation/#quick-install-recommended-install-scripts">Quick Install (Recommended): Install Scripts</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="./installation/#windows">Windows</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="./installation/#linuxwsl">Linux/WSL</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="./installation/#verify-installation">Verify Installation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="./installation/#run-tests-optional">Run Tests (Optional)</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="./installation/#alternative-conda-installation">Alternative: Conda Installation</a>
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="./installation/#step-1-install-condamamba">Step 1: Install Conda/Mamba</a>
     </li>
@@ -110,7 +122,7 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="./installation/#platform-specific-instructions">Platform-Specific Instructions</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="./installation/#windows">Windows</a>
+    <li class="toctree-l3"><a class="reference internal" href="./installation/#windows_1">Windows</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="./installation/#macos">macOS</a>
     </li>
@@ -401,6 +413,8 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#24-pixel-size-calibration">2.4 Pixel Size Calibration</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#25-worker-configuration">2.5 Worker Configuration</a>
+    </li>
         </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="./BFS2_Parameter_Guide/#3-test-cropping-parameters">3. Test Cropping Parameters</a>
@@ -475,9 +489,15 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#72-core-settings">7.2 Core Settings</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#73-cellpose-parameters">7.3 Cellpose Parameters</a>
+    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#73-cellpose-parameters-nuclei">7.3 Cellpose Parameters (Nuclei)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#73b-cellpose-parameters-cellcytoplasm">7.3b Cellpose Parameters (Cell/Cytoplasm)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#73c-anisotropy">7.3c Anisotropy</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#74-segmentation-modes">7.4 Segmentation Modes</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#74b-gpu-model-configuration">7.4b GPU &amp; Model Configuration</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#75-roi-detection">7.5 ROI Detection</a>
     </li>
@@ -489,6 +509,8 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#79-preprocessing-3d-flows-mode">7.9 Preprocessing - 3D Flows Mode</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#79b-per-model-preprocessing">7.9b Per-Model Preprocessing</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#710-merged-nuclei-detection">7.10 Merged Nuclei Detection</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#711-merged-nuclei-crop-preprocessing">7.11 Merged Nuclei Crop Preprocessing</a>
@@ -497,7 +519,9 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#713-io-settings">7.13 I/O Settings</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#714-debug-logging">7.14 Debug &amp; Logging</a>
+    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#714-multi-channel-input">7.14 Multi-Channel Input</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#715-debug-logging">7.15 Debug &amp; Logging</a>
     </li>
         </ul>
     </li>
@@ -507,11 +531,21 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#82-core-parameters">8.2 Core Parameters</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#83-gap-closing">8.3 Gap Closing</a>
+    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#83-cost-function">8.3 Cost Function</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#84-division-detection">8.4 Division Detection</a>
+    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#84-anisotropy">8.4 Anisotropy</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#85-post-filtering">8.5 Post-Filtering</a>
+    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#85-gap-closing">8.5 Gap Closing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#86-cell-division-mitosis">8.6 Cell Division (Mitosis)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#87-track-filtering">8.7 Track Filtering</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#88-gpu-configuration">8.8 GPU Configuration</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#89-parallel-processing">8.9 Parallel Processing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#810-output">8.10 Output</a>
     </li>
         </ul>
     </li>
@@ -519,21 +553,61 @@
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#91-pixel-size-critical">9.1 Pixel Size (CRITICAL!)</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#92-feature-categories">9.2 Feature Categories</a>
+    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#92-input-mask-selection">9.2 Input &amp; Mask Selection</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#93-gpu-basic-measurements">9.3 GPU Basic Measurements</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#94-cellprofiler-measurements">9.4 CellProfiler Measurements</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#94a-core-cellprofiler-measurements">9.4a Core CellProfiler Measurements</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#94b-colocalization-measurements">9.4b Colocalization Measurements</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#94c-multi-mask-measurements">9.4c Multi-Mask Measurements</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#95-cellprofiler-channel-configuration">9.5 CellProfiler Channel Configuration</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#96-cellprofiler-advanced-parameters">9.6 CellProfiler Advanced Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#97-channel-configuration">9.7 Channel Configuration</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#98-timepoint-configuration">9.8 Timepoint Configuration</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#99-output-configuration">9.9 Output Configuration</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#910-gpu-configuration">9.10 GPU Configuration</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#911-parallel-processing-memory">9.11 Parallel Processing &amp; Memory</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#912-compartment-encoding">9.12 Compartment Encoding</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#913-control-flags">9.13 Control Flags</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="./BFS2_Parameter_Guide/#10-parameter-tuning-guide">10. Parameter Tuning Guide</a>
+    <li class="toctree-l2"><a class="reference internal" href="./BFS2_Parameter_Guide/#10-postprocessing-parameters">10. Postprocessing Parameters</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#101-by-sample-type">10.1 By Sample Type</a>
+    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#101-overview">10.1 Overview</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#102-by-imaging-quality">10.2 By Imaging Quality</a>
+    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#102-ome-zarr-conversion">10.2 OME-Zarr Conversion</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#103-by-performance-needs">10.3 By Performance Needs</a>
+    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#103-folder-selection">10.3 Folder Selection</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#104-network-destination">10.4 Network Destination</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="./BFS2_Parameter_Guide/#11-common-issues-solutions">11. Common Issues &amp; Solutions</a>
+    <li class="toctree-l2"><a class="reference internal" href="./BFS2_Parameter_Guide/#11-parameter-tuning-guide">11. Parameter Tuning Guide</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#111-by-sample-type">11.1 By Sample Type</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#112-by-imaging-quality">11.2 By Imaging Quality</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#113-by-performance-needs">11.3 By Performance Needs</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="./BFS2_Parameter_Guide/#12-common-issues-solutions">12. Common Issues &amp; Solutions</a>
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#over-segmentation-too-many-cells">Over-segmentation (too many cells)</a>
     </li>
@@ -551,15 +625,15 @@
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="./BFS2_Parameter_Guide/#12-appendices">12. Appendices</a>
+    <li class="toctree-l2"><a class="reference internal" href="./BFS2_Parameter_Guide/#13-appendices">13. Appendices</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#12a-parameter-quick-reference">12.A Parameter Quick Reference</a>
+    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#13a-parameter-quick-reference">13.A Parameter Quick Reference</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#12b-file-format-specifications">12.B File Format Specifications</a>
+    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#13b-file-format-specifications">13.B File Format Specifications</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#12c-computational-requirements">12.C Computational Requirements</a>
+    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#13c-computational-requirements">13.C Computational Requirements</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#12d-glossary">12.D Glossary</a>
+    <li class="toctree-l3"><a class="reference internal" href="./BFS2_Parameter_Guide/#13d-glossary">13.D Glossary</a>
     </li>
         </ul>
     </li>
@@ -572,6 +646,12 @@
     <li class="toctree-l2"><a class="reference internal" href="./cli/#overview">Overview</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="./cli/#quick-start">Quick Start</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="./cli/#python-fire-cli-recommended">Python Fire CLI (recommended)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="./cli/#legacy-csv-based-cli">Legacy CSV-based CLI</a>
+    </li>
+        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="./cli/#arguments">Arguments</a>
         <ul>
