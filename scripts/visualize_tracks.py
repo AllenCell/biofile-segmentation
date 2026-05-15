@@ -51,7 +51,17 @@ Original lines: 1661-1736
 """
 
 import argparse
+import os
 import sys
+from pathlib import Path
+
+# Enable napari async mode for proper slicing of 4D Dask arrays in 3D view
+# See napari issue #7407 - the bug occurs with async DISABLED (default)
+# With async enabled, 3D slicing happens correctly in the background
+os.environ['NAPARI_ASYNC'] = '1'
+
+# Add parent directory to path to find bfs2 module
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import napari
 

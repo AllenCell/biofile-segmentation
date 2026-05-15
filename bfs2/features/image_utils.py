@@ -308,6 +308,32 @@ def is_plain_tiff(path: str) -> bool:
     return (p.endswith(".tif") or p.endswith(".tiff")) and not is_ome_tiff(p)
 
 
+def _extract_timepoint_from_filename(filename: str) -> int | None:
+    """
+    Extract timepoint number from a filename.
+
+    Looks for common patterns like T0, T00, T000, t0, t00, etc.
+
+    Parameters
+    ----------
+    filename : str
+        Filename (not full path)
+
+    Returns
+    -------
+    int or None
+        Extracted timepoint number, or None if not found
+    """
+    import re
+
+    # Match patterns like T0, T00, T000, t0, t00 (case insensitive)
+    # The pattern should match T followed by digits, not preceded by another letter
+    match = re.search(r'(?<![A-Za-z])T(\d+)', filename, re.IGNORECASE)
+    if match:
+        return int(match.group(1))
+    return None
+
+
 def format_dir_path(
     raw_dir: str,
     pattern: str,
@@ -325,7 +351,7 @@ def format_dir_path(
         Filename pattern with {t} and optionally {c} placeholders
         Example: "volume_T{t:03d}_C{c}.tif"
     t : int
-        Timepoint index
+        Timepoint value (the actual timepoint number to look for)
     c : int or None
         Channel index (can be None if pattern has no {c})
 
@@ -337,14 +363,16 @@ def format_dir_path(
     Raises
     ------
     FileNotFoundError
-        If no files match glob pattern
+        If no files match glob pattern or requested timepoint not found
 
     Notes
     -----
     Original: lines 226-237
 
     If pattern contains {t}, uses str.format() with t and optionally c.
-    If pattern has no {t}, treats pattern as glob and returns the t-th match.
+    If pattern has no {t}, treats pattern as glob and:
+      1. First tries to find a file with matching timepoint number in filename
+      2. Falls back to using t as index if no timepoint patterns found in filenames
     """
     if "{t" in pattern:
         kwargs = {"t": t}
@@ -354,8 +382,34 @@ def format_dir_path(
     else:
         # Glob fallback (pattern has no {t})
         matches = sorted(glob.glob(os.path.join(raw_dir, pattern)))
+        if not matches:
+            raise FileNotFoundError(
+                f"No file for t={t} using glob {pattern} (no files matched)"
+            )
+
+        # Try to extract timepoint from filenames and build a mapping
+        timepoint_to_file: dict[int, str] = {}
+        for filepath in matches:
+            filename = os.path.basename(filepath)
+            extracted_t = _extract_timepoint_from_filename(filename)
+            if extracted_t is not None:
+                timepoint_to_file[extracted_t] = filepath
+
+        # If we found timepoint patterns in filenames, use the mapping
+        if timepoint_to_file:
+            if t in timepoint_to_file:
+                return timepoint_to_file[t]
+            else:
+                available = sorted(timepoint_to_file.keys())
+                raise FileNotFoundError(
+                    f"No file for t={t} using glob {pattern}. "
+                    f"Available timepoints: {available}"
+                )
+
+        # Fallback: no timepoint patterns found, use index-based access
         if t < 0 or t >= len(matches):
             raise FileNotFoundError(
-                f"No raw file for t={t} using glob {pattern}"
+                f"No file for t={t} using glob {pattern} "
+                f"(only {len(matches)} files found, indices 0-{len(matches)-1})"
             )
         return matches[t]

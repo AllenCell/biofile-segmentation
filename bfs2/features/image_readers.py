@@ -137,12 +137,16 @@ class RawReader:
         if not (os.path.isdir(self.raw) and self.raw_pattern):
             return False
 
+        # Pattern with {c} placeholder means multi-channel, not single-channel dir
+        if "{c" in self.raw_pattern:
+            return False
+
         path = format_dir_path(self.raw, self.raw_pattern, t_probe, None)
 
         if is_ome_tiff(path):
             return False
 
-        if is_plain_tiff(path) and "{c" not in self.raw_pattern:
+        if is_plain_tiff(path):
             return True
 
         return False

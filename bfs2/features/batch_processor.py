@@ -47,6 +47,7 @@ import pandas as pd
 from tqdm import tqdm
 
 from .image_readers import MaskReader, RawReader
+from .image_utils import _extract_timepoint_from_filename
 from .measurement_pipeline import process_timepoint
 
 # Optional psutil for RAM detection
@@ -343,12 +344,9 @@ def run_feature_extraction(args) -> None:
     gpu_metrics = parse_gpu_metrics(args.gpu_metrics)
 
     # Check GPU availability
-    try:
-        import cupy as cp
-        _CUPY_AVAILABLE = True
-    except ImportError:
-        _CUPY_AVAILABLE = False
+    import importlib.util
 
+    _CUPY_AVAILABLE = importlib.util.find_spec("cupy") is not None
     gpu = _CUPY_AVAILABLE if args.gpu == "auto" else False
 
     if args.require_gpu and not gpu:
@@ -361,7 +359,10 @@ def run_feature_extraction(args) -> None:
     raw_args = (args.raw, args.raw_pattern, args.norm, args.p_low, args.p_high)
     mask_args = (args.masks, args.mask_pattern)
 
-    # Determine t_stop (inclusive)
+    # Determine timepoints to process
+    # For glob patterns without {t}, extract actual timepoints from filenames
+    explicit_timepoints: list[int] | None = None
+
     if args.t_stop is not None:
         t_stop = args.t_stop
     else:
@@ -369,9 +370,32 @@ def run_feature_extraction(args) -> None:
         if "{t" in args.mask_pattern:
             t_stop = 10**9  # Effectively unbounded
         else:
-            # Glob fallback
+            # Glob fallback - extract actual timepoints from filenames
             matches = sorted(glob.glob(os.path.join(args.masks, args.mask_pattern)))
-            t_stop = len(matches) - 1
+            if matches:
+                # Try to extract timepoints from filenames
+                extracted_timepoints = []
+                for filepath in matches:
+                    filename = os.path.basename(filepath)
+                    tp = _extract_timepoint_from_filename(filename)
+                    if tp is not None:
+                        extracted_timepoints.append(tp)
+
+                if extracted_timepoints:
+                    # Use extracted timepoints
+                    extracted_timepoints = sorted(set(extracted_timepoints))
+                    explicit_timepoints = [
+                        tp for tp in extracted_timepoints if tp >= args.t_start
+                    ]
+                    t_stop = max(explicit_timepoints) if explicit_timepoints else args.t_start
+                    sys.stderr.write(
+                        f"[info] Detected timepoints from filenames: {explicit_timepoints}\n"
+                    )
+                else:
+                    # No timepoint patterns found, fall back to index-based
+                    t_stop = len(matches) - 1
+            else:
+                t_stop = args.t_start  # No files found
 
     # Open output file (newline='' avoids extra blank rows on Windows CSV)
     need_header = (not args.append) or (not os.path.exists(args.out))
@@ -425,11 +449,24 @@ def run_feature_extraction(args) -> None:
         else None
     )
 
-    # Progress bar setup (inclusive range)
-    total = (t_stop - args.t_start + 1) if (t_stop < 10**9) else None
+    # Build list of timepoints to process
+    if explicit_timepoints is not None:
+        # Use explicitly detected timepoints from filenames
+        timepoints_to_process = explicit_timepoints
+    else:
+        # Sequential range from t_start to t_stop (inclusive)
+        if t_stop < 10**9:
+            timepoints_to_process = list(range(args.t_start, t_stop + 1))
+        else:
+            timepoints_to_process = None  # Unbounded, will iterate until FileNotFoundError
+
+    # Progress bar setup
+    total = len(timepoints_to_process) if timepoints_to_process is not None else None
     pbar = tqdm(total=total, desc="Timepoints", unit="tp", smoothing=0.1)
 
-    next_t = args.t_start
+    # Index into timepoints_to_process (or sequential counter for unbounded)
+    next_idx = 0
+    next_t = timepoints_to_process[0] if timepoints_to_process else args.t_start
 
     # Process pool with spawn context (Windows-safe)
     ctx = mp.get_context("spawn")
@@ -451,19 +488,46 @@ def run_feature_extraction(args) -> None:
                 args.free_gpu_between_tp,
             )
 
+        def get_next_timepoint():
+            """Get the next timepoint to process, or None if done."""
+            nonlocal next_idx, next_t
+            if timepoints_to_process is not None:
+                if next_idx < len(timepoints_to_process):
+                    tp = timepoints_to_process[next_idx]
+                    next_idx += 1
+                    return tp
+                return None
+            else:
+                # Unbounded: sequential iteration
+                if next_t <= t_stop:
+                    tp = next_t
+                    next_t += 1
+                    return tp
+                return None
+
         # Submit initial batch
-        while next_t <= t_stop and len(pending) < inflight_cap:
-            pending.add(submit(next_t))
-            next_t += 1
+        while len(pending) < inflight_cap:
+            tp = get_next_timepoint()
+            if tp is None:
+                break
+            pending.add(submit(tp))
 
         # Buffer to enforce global sort by timepoint
         pending_by_tp: dict[int, pd.DataFrame] = {}
-        next_write_tp = args.t_start
+        # Track which timepoint to write next (index into timepoints_to_process or sequential)
+        write_idx = 0
+        next_write_tp = timepoints_to_process[0] if timepoints_to_process else args.t_start
 
         # Physical voxel volume conversion factor
         voxel_um3 = (
             float(args.voxel_xy_um) * float(args.voxel_xy_um) * float(args.voxel_z_um)
         )
+
+        # Get optional scene_id and input_source for column naming
+        scene_id = getattr(args, 'scene_id', None)
+        input_source = getattr(args, 'input_source', None)
+        # Clean up input_source for column suffix (e.g., "FixedOffsetCorrected" -> "_FixedOffsetCorrected")
+        source_suffix = f"_{input_source}" if input_source else ""
 
         # Process completed tasks
         while pending:
@@ -476,18 +540,32 @@ def run_feature_extraction(args) -> None:
                 if df is None:
                     continue
 
+                # Add scene_id column if provided
+                if scene_id:
+                    df.insert(0, "scene_id", scene_id)
+
                 # Convert voxels → µm³ and drop voxels columns
+                # Include source suffix in column name
                 voxel_cols = [c for c in df.columns if c.startswith("gpu_voxels_C")]
                 for c in voxel_cols:
                     ch_suffix = c.split("_C", 1)[1]
-                    new_col = f"gpu_volume_um3_C{ch_suffix}"
+                    new_col = f"gpu_volume_um3_C{ch_suffix}{source_suffix}"
                     df[new_col] = df[c].astype(np.float64) * voxel_um3
                     df.drop(columns=[c], inplace=True)
+
+                # Rename other gpu_* columns to include source suffix
+                if source_suffix:
+                    rename_map = {}
+                    for c in df.columns:
+                        if c.startswith("gpu_") and "_C" in c and not c.endswith(source_suffix):
+                            rename_map[c] = f"{c}{source_suffix}"
+                    if rename_map:
+                        df.rename(columns=rename_map, inplace=True)
 
                 # Round numeric columns to 3 decimals for requested keys
                 round_cols = [
                     c for c in df.columns
-                    if c.startswith("gpu_volume_um3_C") or c.startswith("gpu_int_mean_C")
+                    if "gpu_volume_um3_C" in c or "gpu_int_mean_C" in c
                 ]
                 for c in round_cols:
                     df[c] = pd.to_numeric(df[c], errors="coerce").round(3)
@@ -502,7 +580,8 @@ def run_feature_extraction(args) -> None:
                     )
 
                 # Sort within the timepoint by track_id
-                df.sort_values(by=["timepoint", "track_id"], inplace=True)
+                sort_cols = ["scene_id", "timepoint", "track_id"] if scene_id else ["timepoint", "track_id"]
+                df.sort_values(by=sort_cols, inplace=True)
 
                 tp = int(df["timepoint"].iloc[0])
                 pending_by_tp[tp] = df
@@ -512,12 +591,19 @@ def run_feature_extraction(args) -> None:
                 dfw = pending_by_tp.pop(next_write_tp)
                 dfw.to_csv(fout, index=False, header=need_header, lineterminator="\n")
                 need_header = False
-                next_write_tp += 1
+                # Advance to next timepoint in sequence
+                write_idx += 1
+                if timepoints_to_process is not None and write_idx < len(timepoints_to_process):
+                    next_write_tp = timepoints_to_process[write_idx]
+                else:
+                    next_write_tp += 1
 
             # Submit next timepoints as capacity allows
-            while next_t <= t_stop and len(pending) < inflight_cap:
-                pending.add(submit(next_t))
-                next_t += 1
+            while len(pending) < inflight_cap:
+                tp = get_next_timepoint()
+                if tp is None:
+                    break
+                pending.add(submit(tp))
 
         # Flush any remaining buffered (should be none, but just in case)
         for tp in sorted(pending_by_tp.keys()):
