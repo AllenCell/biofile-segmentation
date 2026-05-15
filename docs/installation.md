@@ -293,8 +293,10 @@ conda activate bfs2
 # Install PyTorch (CPU)
 conda install pytorch torchvision cpuonly -c pytorch
 
-# OR PyTorch (GPU with CUDA 13.x)
-pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu130
+# OR PyTorch (GPU with CUDA 13.2 — default, needs NVIDIA driver R580+)
+pip3 install torch==2.12.0 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu132
+# Fallback (CUDA 13.0, R570+ drivers):
+# pip3 install torch==2.12.0 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu130
 
 # Install uv for fast package management
 pip install uv
@@ -548,7 +550,10 @@ nvidia-smi
 nvcc --version
 
 # Reinstall PyTorch with correct CUDA version
-pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu130
+# Default (R580+ drivers, Blackwell-optimized):
+pip3 install torch==2.12.0 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu132
+# Or R570+ drivers (cu130 fallback):
+# pip3 install torch==2.12.0 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu130
 ```
 
 ### Cellpose Version Conflicts

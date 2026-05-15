@@ -358,6 +358,7 @@ class BFS2CLI:
 
     def __init__(self):
         self.beaker = BeakerCommands()
+        self.analytics = AnalyticsCommands()
 
     @staticmethod
     def _write_simple_processing_log(
@@ -3156,6 +3157,152 @@ class BFS2CLI:
             # Table format
             print(df.to_string(max_rows=limit))
             print(f"\n({len(df)} rows)")
+
+
+def _open_analytics_catalog(catalog_dir: str = ""):
+    """Open the global feature catalog. Exits if duckdb is missing."""
+    try:
+        from .analytics.catalog import HAS_DUCKDB, FeatureCatalog
+    except ImportError:
+        print("Error: DuckDB not installed. Install with: pip install duckdb")
+        sys.exit(1)
+    if not HAS_DUCKDB:
+        print("Error: DuckDB not installed. Install with: pip install duckdb")
+        sys.exit(1)
+    return FeatureCatalog.from_global(catalog_dir or None)
+
+
+class AnalyticsCommands:
+    """Manage the global feature catalog: list, tag, and export training sets.
+
+    Examples:
+        bfs analytics list
+        bfs analytics list --tag cohort:hela
+        bfs analytics register run_001 /path/to/features
+        bfs analytics tag run_001 cohort:hela,batch:2026-05
+        bfs analytics export-training-set --tag cohort:hela --output train.parquet
+    """
+
+    def list(
+        self,
+        tag: str = "",
+        catalog_dir: str = "",
+        output: str = "table",
+    ) -> None:
+        """List registered runs, optionally filtered by tag."""
+        catalog = _open_analytics_catalog(catalog_dir)
+        runs = list(catalog.list_runs(tag=tag or None))
+        if output == "json":
+            import json
+
+            print(json.dumps([r.to_dict() for r in runs], indent=2, default=str))
+            return
+        if not runs:
+            print("No runs registered." if not tag else f"No runs with tag {tag!r}.")
+            return
+        print(f"{'run_id':<32} {'rows':>10} {'files':>6}  tags")
+        for r in runs:
+            print(f"{r.run_id:<32} {r.total_rows:>10} {r.num_files:>6}  {','.join(r.tags)}")
+
+    def register(
+        self,
+        run_id: str,
+        features_path: str,
+        tags: str = "",
+        catalog_dir: str = "",
+        force: bool = False,
+    ) -> None:
+        """Register a feature directory with the global catalog."""
+        catalog = _open_analytics_catalog(catalog_dir)
+        info = catalog.register_run(
+            run_id=run_id,
+            features_path=features_path,
+            tags=tags or None,
+            force=force,
+        )
+        print(f"Registered {info.run_id} -> {info.path} ({info.total_rows} rows)")
+
+    def unregister(self, run_id: str, catalog_dir: str = "") -> None:
+        """Remove a run from the catalog (does not delete files)."""
+        catalog = _open_analytics_catalog(catalog_dir)
+        if catalog.unregister_run(run_id):
+            print(f"Unregistered {run_id}")
+        else:
+            print(f"Run not found: {run_id}")
+            sys.exit(1)
+
+    def tag(
+        self,
+        run_id: str,
+        tags: str,
+        replace: bool = False,
+        catalog_dir: str = "",
+    ) -> None:
+        """Apply one or more tags (comma-separated) to a registered run."""
+        catalog = _open_analytics_catalog(catalog_dir)
+        info = catalog.tag_run(run_id, tags, replace=replace)
+        print(f"{info.run_id} tags: {','.join(info.tags)}")
+
+    def untag(self, run_id: str, tags: str, catalog_dir: str = "") -> None:
+        """Remove tags from a registered run."""
+        catalog = _open_analytics_catalog(catalog_dir)
+        info = catalog.untag_run(run_id, tags)
+        print(f"{info.run_id} tags: {','.join(info.tags)}")
+
+    def tags(self, catalog_dir: str = "") -> None:
+        """List all tags in the catalog with their associated runs."""
+        catalog = _open_analytics_catalog(catalog_dir)
+        for tag, runs in sorted(catalog.list_tags().items()):
+            print(f"{tag}: {', '.join(runs)}")
+
+    def export_training_set(
+        self,
+        output: str,
+        tag: str = "",
+        run_ids: str = "",
+        columns: str = "",
+        union_mode: str = "by_name",
+        format: str = "parquet",
+        drop_na: bool = False,
+        catalog_dir: str = "",
+    ) -> None:
+        """Materialize a pooled training set to a single Parquet/CSV file.
+
+        Provide either --tag or --run-ids (comma-separated).
+        """
+        valid_union_modes = {"all", "by_name", "intersect"}
+        if union_mode not in valid_union_modes:
+            print(f"Error: invalid --union-mode {union_mode!r}. Valid options: {sorted(valid_union_modes)}")
+            sys.exit(1)
+        valid_formats = {"parquet", "csv"}
+        if format not in valid_formats:
+            print(f"Error: invalid --format {format!r}. Valid options: {sorted(valid_formats)}")
+            sys.exit(1)
+
+        rid_list = [r.strip() for r in run_ids.split(",") if r.strip()] if run_ids else None
+        if bool(tag) == bool(rid_list):
+            print("Error: provide exactly one of --tag or --run-ids (not both, not neither).")
+            sys.exit(1)
+
+        catalog = _open_analytics_catalog(catalog_dir)
+        from .analytics.query import FeatureQuery
+
+        query = FeatureQuery(catalog)
+        col_list = [c.strip() for c in columns.split(",") if c.strip()] if columns else None
+
+        result = query.export_training_set(
+            output_path=output,
+            run_ids=rid_list,
+            tag=tag or None,
+            columns=col_list,
+            union_mode=union_mode,  # type: ignore[arg-type]
+            format=format,  # type: ignore[arg-type]
+            drop_na=drop_na,
+        )
+        print(
+            f"Exported {result.num_rows} rows x {len(result.columns)} columns "
+            f"to {result.output_path} (union_mode={result.union_mode})"
+        )
 
 
 class BeakerCommands:
