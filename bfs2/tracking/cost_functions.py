@@ -345,6 +345,8 @@ def swap_if_better(
     track_history_dict: dict,
     next_track_id_container: list,
     mitosis_cost_threshold: float = 0.7,
+    max_daughter_parent_ratio: float = 0.80,
+    min_daughter_volume_um3: float = 0.0,
 ) -> None:
     """Swap assignments if better overlap exists, or detect mitosis.
 
@@ -429,6 +431,25 @@ def swap_if_better(
 
             if not plausibility_check_fn(parent_prev, child_n):
                 continue
+
+            # Volume validation for mitosis
+            parent_vol = getattr(parent_prev, "volume_um3", 0.0) or parent_prev.area
+            d1_vol = getattr(old_curr_n, "volume_um3", 0.0) or old_curr_n.area
+            d2_vol = getattr(child_n, "volume_um3", 0.0) or child_n.area
+
+            # Each daughter must exceed minimum volume
+            if min_daughter_volume_um3 > 0 and (d1_vol < min_daughter_volume_um3 or d2_vol < min_daughter_volume_um3):
+                continue
+            # Each daughter must be smaller than parent (prevents re-linking same cell)
+            if parent_vol > 0 and (
+                d1_vol > max_daughter_parent_ratio * parent_vol or d2_vol > max_daughter_parent_ratio * parent_vol
+            ):
+                continue
+            # Combined volume must approximate parent (mass conservation)
+            if parent_vol > 0:
+                combined = d1_vol + d2_vol
+                if combined < 0.60 * parent_vol or combined > 1.40 * parent_vol:
+                    continue
 
             # FIX: First child also needs new track_id (currently has parent's)
             # Remove first child from parent's track

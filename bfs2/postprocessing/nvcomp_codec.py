@@ -224,10 +224,13 @@ def encode_batch_on_gpu(
             total_in / max(0.001, t_download - t0),
         )
         return results
-    except RuntimeError:
+    except RuntimeError as batch_err:
         logger.warning(
-            "nvCOMP batch encode failed (device=%d), falling back to sequential.",
+            "nvCOMP batch encode failed (device=%d, %d bufs, %.0f MB): %s — falling back to sequential.",
             device_id,
+            len(buffers),
+            sum(len(_as_uint8_view(b)) for b in buffers) / (1024 * 1024),
+            batch_err,
         )
         # Fall back to one-by-one encoding
         results = []
@@ -306,9 +309,7 @@ class NvcompZstdCompat(numcodecs.Zstd):
         import time as _time
 
         if not HAVE_NVCOMP:
-            raise RuntimeError(
-                "nvCOMP compression requested but nvidia-nvcomp is not installed"
-            )
+            raise RuntimeError("nvCOMP compression requested but nvidia-nvcomp is not installed")
         device_id = self._pick_device_id()
         _set_cuda_device(device_id)
         codec = get_nvcomp_codec(device_id, self._uncomp_chunk_size)
@@ -328,9 +329,15 @@ class NvcompZstdCompat(numcodecs.Zstd):
             logger.info(
                 "nvcomp encode: %.0f MB -> %.0f MB (%.1fx) on GPU %d | "
                 "view=%.3fs encode=%.3fs copy=%.3fs total=%.3fs (%.0f MB/s)",
-                src_mb, out_mb, src_mb / max(0.001, out_mb), device_id,
-                t_view - t0, t_enc - t_view, t_copy - t_enc,
-                t_copy - t0, src_mb / max(0.001, t_copy - t0),
+                src_mb,
+                out_mb,
+                src_mb / max(0.001, out_mb),
+                device_id,
+                t_view - t0,
+                t_enc - t_view,
+                t_copy - t_enc,
+                t_copy - t0,
+                src_mb / max(0.001, t_copy - t0),
             )
             return result
         except RuntimeError:
@@ -350,7 +357,10 @@ class NvcompZstdCompat(numcodecs.Zstd):
             src_mb = len(src) / (1024 * 1024)
             logger.info(
                 "CPU zstd fallback: %.0f MB in %.3fs (%.0f MB/s) on thread for GPU %d",
-                src_mb, t_fb1 - t_fb0, src_mb / max(0.001, t_fb1 - t_fb0), device_id,
+                src_mb,
+                t_fb1 - t_fb0,
+                src_mb / max(0.001, t_fb1 - t_fb0),
+                device_id,
             )
             return result
 
@@ -376,10 +386,7 @@ class MultiThreadZstdCodec(Codec):
         # threads=0: auto-select based on CPU count / expected concurrency
         self.threads = int(threads)
         if not HAVE_ZSTANDARD:
-            raise RuntimeError(
-                "zstandard package not installed. "
-                "Install with: pip install zstandard"
-            )
+            raise RuntimeError("zstandard package not installed. Install with: pip install zstandard")
         self._local = threading.local()
 
     def _get_compressor(self) -> Any:
@@ -392,9 +399,7 @@ class MultiThreadZstdCodec(Codec):
                 # vs oversubscription (e.g. 64-core CPU with 8 dask workers)
                 cpu_count = os.cpu_count() or 8
                 t = max(4, cpu_count // 8)
-            self._local.compressor = _zstd.ZstdCompressor(
-                level=self.level, threads=t
-            )
+            self._local.compressor = _zstd.ZstdCompressor(level=self.level, threads=t)
             comp = self._local.compressor
         return comp
 
@@ -418,7 +423,9 @@ class MultiThreadZstdCodec(Codec):
         src_mb /= 1024 * 1024
         logger.info(
             "mt_zstd encode: %.0f MB in %.3fs (%.0f MB/s)",
-            src_mb, elapsed, src_mb / max(0.001, elapsed),
+            src_mb,
+            elapsed,
+            src_mb / max(0.001, elapsed),
         )
         return result
 
@@ -426,9 +433,7 @@ class MultiThreadZstdCodec(Codec):
         decompressed = self._get_decompressor().decompress(buf)
         if out is not None:
             if isinstance(out, np.ndarray):
-                out.view(np.uint8).reshape(-1)[:] = np.frombuffer(
-                    decompressed, dtype=np.uint8
-                )
+                out.view(np.uint8).reshape(-1)[:] = np.frombuffer(decompressed, dtype=np.uint8)
                 return out
             out[:] = decompressed
             return out

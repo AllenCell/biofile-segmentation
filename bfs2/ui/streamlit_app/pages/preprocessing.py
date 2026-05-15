@@ -2151,21 +2151,37 @@ def render_performance_tab(params: dict):
         if not default_labels:
             default_labels = [gpu_labels[0]]
 
-        selected = st.multiselect(
+        # Delete key before create to avoid key/default conflict
+        _preproc_gpu_sel = default_labels
+        if "gpu_devices_select" in st.session_state:
+            _ss_val = st.session_state["gpu_devices_select"]
+            if isinstance(_ss_val, list):
+                _valid = [v for v in _ss_val if v in gpu_labels]
+                if _valid:
+                    _preproc_gpu_sel = _valid
+            try:
+                del st.session_state["gpu_devices_select"]
+            except Exception:
+                pass
+
+        def _on_preproc_gpu_change():
+            _sel = st.session_state.get("gpu_devices_select", [])
+            _ids = sorted(gpu_id_by_label[lbl] for lbl in _sel) if _sel else [gpus[0][0]]
+            _new_str = ",".join(str(i) for i in _ids)
+            _saved = str(get_param(get_params(), "gpu_devices", ""))
+            if _new_str != _saved:
+                set_param("gpu_devices", _new_str, save=True)
+            if _ids[0] != int(get_param(get_params(), "gpu_device", 0)):
+                set_param("gpu_device", _ids[0], save=True)
+
+        st.multiselect(
             "GPU Devices",
             options=gpu_labels,
-            default=default_labels,
+            default=_preproc_gpu_sel,
             key="gpu_devices_select",
+            on_change=_on_preproc_gpu_change,
             help="Select one or more GPUs for preprocessing (z-attenuation, denoise).",
         )
-        selected_ids = sorted(gpu_id_by_label[lbl] for lbl in selected) if selected else [gpus[0][0]]
-        gpu_devices_str = ",".join(str(i) for i in selected_ids)
-        if gpu_devices_str != saved_ids_str:
-            set_param("gpu_devices", gpu_devices_str, save=True)
-
-        primary_device = selected_ids[0]
-        if primary_device != int(get_param(params, "gpu_device", 0)):
-            set_param("gpu_device", primary_device, save=True)
     else:
         st.info("No GPU detected. GPU preprocessing stages will use CPU.")
 

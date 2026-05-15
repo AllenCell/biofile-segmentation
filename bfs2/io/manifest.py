@@ -291,6 +291,34 @@ def hash_file(file_path: Path) -> str:
     return sha256.hexdigest()
 
 
+def _find_project_root(output_dir: Path) -> Path:
+    """Walk up from output_dir to find the project root.
+
+    Checks for ``configs/`` subdir first (definitive marker), then for
+    stage directories (``segmented/``, ``tracked/``, ``preprocessed/``)
+    as siblings (heuristic). Falls back to ``output_dir.parent`` if
+    output_dir looks like a scene subfolder inside a stage directory.
+    """
+    _STAGE_DIRS = {"segmented", "tracked", "preprocessed", "features"}
+
+    d = output_dir
+    for _ in range(5):
+        if (d / "configs").is_dir():
+            return d
+        # If this directory *contains* stage subdirs, it is likely the project root
+        children = {c.name for c in d.iterdir() if c.is_dir()} if d.is_dir() else set()
+        if children & _STAGE_DIRS:
+            return d
+        parent = d.parent
+        if parent == d:
+            break
+        d = parent
+    # Last resort: if output_dir is nested inside a stage dir, go to its parent
+    if output_dir.parent.name in _STAGE_DIRS:
+        return output_dir.parent.parent
+    return output_dir
+
+
 def _resolve_config_csv_path(request: Any, output_dir: Path) -> str | None:
     """Find the processing_parameters.csv path used for this run."""
     # Check if config_csv_path is explicitly set on the request
@@ -305,13 +333,16 @@ def _resolve_config_csv_path(request: Any, output_dir: Path) -> str | None:
         if csv_path and Path(str(csv_path)).exists():
             return str(csv_path)
 
-    # Try standard location relative to output_dir
-    for candidate in [
-        output_dir / "configs" / "processing_parameters.csv",
-        output_dir.parent / "configs" / "processing_parameters.csv",
-    ]:
+    # Try standard location — walk up to 3 levels from output_dir
+    d = output_dir
+    for _ in range(4):
+        candidate = d / "configs" / "processing_parameters.csv"
         if candidate.exists():
             return str(candidate)
+        parent = d.parent
+        if parent == d:
+            break
+        d = parent
 
     return None
 
@@ -400,15 +431,47 @@ def write_run_manifest(
             if path.exists() and path.is_file():
                 manifest.artifact_checksums[name] = hash_file(path)
 
-    # Write manifest to manifest_logs subfolder, organized by input
-    manifest_logs_dir = output_dir / "manifest_logs"
+    # Write provenance under performance_reports/provenance_run/{scene}/
     input_path = getattr(request, "input_path", None)
+
+    scene_name = ""
+    tp_tag = ""
     if input_path:
-        input_stem = Path(str(input_path)).stem
-        manifest_logs_dir = manifest_logs_dir / input_stem
+        import re as _re
+
+        source_path = Path(str(input_path))
+        # Strip trailing resolution-level suffixes from multiscale zarr paths (e.g. "sample.zarr/0")
+        while source_path.name.isdigit() and source_path.parent.suffix == ".zarr":
+            source_path = source_path.parent
+        stem = source_path.stem
+        name = source_path.name if source_path.is_dir() else stem
+        scene_match = _re.match(r"(.+_S\d+)", name)
+        scene_name = scene_match.group(1) if scene_match else name
+        tp_match = _re.search(r"_T(\d+)", stem)
+        if tp_match:
+            tp_tag = f"_T{tp_match.group(1)}"
+
+    # Place performance_reports at the project root.
+    config_csv = getattr(request, "config_path", None)
+    if config_csv and Path(str(config_csv)).exists():
+        csv_parent = Path(str(config_csv)).parent
+        project_root = csv_parent.parent if csv_parent.name == "configs" else csv_parent
+        base = project_root / "performance_reports"
+    else:
+        project_root = _find_project_root(Path(output_dir))
+        out = Path(output_dir)
+        if project_root == out and scene_name and out.name == scene_name:
+            # Fallback: output_dir is a scene subfolder, go to parent
+            base = out.parent / "performance_reports"
+        else:
+            base = project_root / "performance_reports"
+    manifest_logs_dir = base / "provenance_run"
+    if scene_name:
+        manifest_logs_dir = manifest_logs_dir / scene_name
+
     manifest_logs_dir.mkdir(parents=True, exist_ok=True)
     run_id = manifest.run_id or datetime.now().strftime("%Y%m%d_%H%M%S")
-    manifest_path = manifest_logs_dir / f"provenance_{run_id}.json"
+    manifest_path = manifest_logs_dir / f"provenance{tp_tag}_{run_id}.json"
 
     with open(manifest_path, "w", encoding="utf-8") as f:
         f.write(manifest.to_json())

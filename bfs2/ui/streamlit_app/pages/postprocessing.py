@@ -691,6 +691,25 @@ def render_postprocessing_page():
                 help="Background threads that pre-load TIF files into RAM so the GPU doesn't stall waiting for disk I/O. NVMe: 16-32, SATA SSD: 3-4, HDD: 2. Higher values (32-64) help saturate NVMe bandwidth.",
             )
 
+        row4_c1, row4_c2, _row4_c3 = st.columns(3)
+        with row4_c1:
+            sm.number_input(
+                "GPU Batch Size",
+                "post_gpu_batch_size",
+                default=8,
+                min_value=1,
+                max_value=32,
+                help=(
+                    "Number of 3D volumes uploaded to the GPU in a single nvCOMP batch "
+                    "encode call. Higher values amortize PCIe transfer overhead and "
+                    "improve GPU utilization, but require more GPU memory. "
+                    "Each volume uses ~1.8 GB VRAM (for 859×1053×1076 uint16). "
+                    "Recommended: 4 (safe, ~7 GB/batch), 8 (balanced, ~14 GB/batch), "
+                    "12 (aggressive, ~22 GB/batch for 48 GB GPUs). "
+                    "With dual GPUs, batches alternate between devices via round-robin."
+                ),
+            )
+
         available_channels = _discover_channel_indices(
             params,
             [t for t in tiff_targets if t["label"] in sm.get("post_selected_tiff_targets", [])],
@@ -881,6 +900,7 @@ def render_postprocessing_page():
                 threads=int(sm.get("post_threads", 16)),
                 workers=int(sm.get("post_workers", 4)),
                 prefetch_readers=int(sm.get("post_prefetch_readers", 4)),
+                gpu_batch_size=int(sm.get("post_gpu_batch_size", 8)),
                 zarr_format=zarr_format_val,
                 voxel_xy=float(voxel_xy) if voxel_xy else None,
                 voxel_z=float(voxel_z) if voxel_z else None,
@@ -1138,6 +1158,7 @@ def render_postprocessing_page():
                 threads=int(sm.get("post_threads", 16)),
                 workers=int(sm.get("post_workers", 4)),
                 prefetch_readers=int(sm.get("post_prefetch_readers", 4)),
+                gpu_batch_size=int(sm.get("post_gpu_batch_size", 8)),
                 zarr_format=zarr_format_val,
                 voxel_xy=float(voxel_xy) if voxel_xy else None,
                 voxel_z=float(voxel_z) if voxel_z else None,
@@ -1201,6 +1222,7 @@ def _run_zarr_conversion(
     threads: int,
     workers: int,
     prefetch_readers: int,
+    gpu_batch_size: int = 8,
     zarr_format: int,
     voxel_xy: float | None,
     voxel_z: float | None,
@@ -1342,6 +1364,7 @@ def _run_zarr_conversion(
                     threads=threads,
                     workers=workers,
                     prefetch_readers=prefetch_readers,
+                    gpu_batch_size=gpu_batch_size,
                     zarr_format=zarr_format,
                     voxel_xy_um=voxel_xy,
                     voxel_z_um=voxel_z,

@@ -147,8 +147,12 @@ def performance_timer(
         metadata=metadata,
     )
 
+    _success = True
     try:
         yield result
+    except BaseException:
+        _success = False
+        raise
     finally:
         # Record end state
         end_time = datetime.now()
@@ -174,11 +178,16 @@ def performance_timer(
         result.memory_mb = memory_mb
         result.gpu_memory_mb = gpu_memory_mb
 
-        # Log the completion
-        log_fn = getattr(log, log_level, log.info)
+        # Log the completion or failure
+        if _success:
+            log_fn = getattr(log, log_level, log.info)
+            status = "completed"
+        else:
+            log_fn = getattr(log, "error", log.error)
+            status = "failed"
 
         # Build log message (compatible with both structlog and standard logging)
-        log_parts = [f"{operation} completed in {duration:.4f}s"]
+        log_parts = [f"{operation} {status} in {duration:.4f}s"]
         if memory_mb is not None:
             log_parts.append(f"mem_delta={memory_mb:.2f}MB")
         if gpu_memory_mb is not None:
@@ -202,6 +211,7 @@ def performance_timer(
             end_time=end_time_str,
             scene=scene,
             timepoint=timepoint,
+            success=_success,
             memory_mb=memory_mb,
             gpu_memory_mb=gpu_memory_mb,
             metadata=metadata,

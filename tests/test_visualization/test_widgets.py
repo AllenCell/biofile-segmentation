@@ -117,6 +117,7 @@ class TestTrackFilterUpdate:
             def __init__(self):
                 self.track_id = MockChoices()
                 self.show_selected = MockChoices()
+                self.show_lineage = MockChoices()
 
         state.track_filter_widget = MockWidget()
 
@@ -153,6 +154,7 @@ class TestTrackFilterUpdate:
             def __init__(self):
                 self.track_id = MockChoices()
                 self.show_selected = MockChoices()
+                self.show_lineage = MockChoices()
 
         state.track_filter_widget = MockWidget()
 

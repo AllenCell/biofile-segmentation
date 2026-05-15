@@ -1052,12 +1052,32 @@ def render_channels_tab(params: dict):
             else:
                 default_selection = [seg_display_options[0]]
 
-    # Multi-select for masks
+    # Multi-select for masks — delete key before create to avoid key/default conflict
+    _masks_sel = default_selection
+    if "feat_masks_multiselect" in st.session_state:
+        _ss_val = st.session_state["feat_masks_multiselect"]
+        if isinstance(_ss_val, list):
+            _valid = [v for v in _ss_val if v in seg_display_options]
+            if _valid:
+                _masks_sel = _valid
+        try:
+            del st.session_state["feat_masks_multiselect"]
+        except Exception:
+            pass
+
+    def _on_feat_masks_change():
+        _sel = st.session_state.get("feat_masks_multiselect", [])
+        _new = "|".join(_sel)
+        _cur = str(get_param(get_params(), "feat_masks_selected", ""))
+        if _new != _cur:
+            set_param("feat_masks_selected", _new, save=True)
+
     selected_masks_display = st.multiselect(
         "Masks to Measure",
         options=seg_display_options,
-        default=default_selection,
+        default=_masks_sel,
         key="feat_masks_multiselect",
+        on_change=_on_feat_masks_change,
         help="Select one or more segmentation/tracking outputs to extract features from",
     )
 
@@ -1075,12 +1095,6 @@ def render_channels_tab(params: dict):
                     label = "nuclei"
                 selected_masks_info.append((dir_name, pattern, label))
                 break
-
-    # Store selection — use display names (unique) separated by |
-    # Dir names are ambiguous when Nuclei and Cell share the same directory
-    new_masks_str = "|".join(selected_masks_display)
-    if new_masks_str != current_masks_str:
-        set_param("feat_masks_selected", new_masks_str, save=True)
     # Always save indexed params so run_features_action can resolve directories
     if selected_masks_info:
         set_param("feat_masks_count", str(len(selected_masks_info)), save=True)
@@ -1428,17 +1442,34 @@ def render_performance_tab(params: dict):
                 if not default_labels:
                     default_labels = list(gpu_labels)  # Select all GPUs by default
 
-                selected = st.multiselect(
+                # Delete key before create to avoid key/default conflict
+                _feat_gpu_sel = default_labels
+                if "feat_gpu_device_select" in st.session_state:
+                    _ss_val = st.session_state["feat_gpu_device_select"]
+                    if isinstance(_ss_val, list):
+                        _valid = [v for v in _ss_val if v in gpu_labels]
+                        if _valid:
+                            _feat_gpu_sel = _valid
+                    try:
+                        del st.session_state["feat_gpu_device_select"]
+                    except Exception:
+                        pass
+
+                def _on_feat_gpu_change():
+                    _sel = st.session_state.get("feat_gpu_device_select", [])
+                    _ids = sorted(gpu_id_by_label[lbl] for lbl in _sel) if _sel else [gpus[0][0]]
+                    _new_str = ",".join(str(i) for i in _ids)
+                    if _new_str != str(get_param(get_params(), "feat_gpu_device", "")):
+                        set_param("feat_gpu_device", _new_str, save=True)
+
+                st.multiselect(
                     "GPU Devices",
                     options=gpu_labels,
-                    default=default_labels,
+                    default=_feat_gpu_sel,
                     key="feat_gpu_device_select",
+                    on_change=_on_feat_gpu_change,
                     help="Select one or more GPUs for feature extraction",
                 )
-                selected_ids = sorted(gpu_id_by_label[lbl] for lbl in selected) if selected else [gpus[0][0]]
-                gpu_device_str = ",".join(str(i) for i in selected_ids)
-                if gpu_device_str != saved_ids_str:
-                    set_param("feat_gpu_device", gpu_device_str, save=True)
             else:
                 st.info("No GPU detected. Feature extraction will use CPU.")
                 set_param("feat_gpu_device", "", save=True)
@@ -1543,10 +1574,20 @@ def run_features_action(params: dict):
 
     raw_dir = project_root / feat_input_source
     if not raw_dir.exists():
-        st.error(f"Input source directory not found: {raw_dir}")
-        return
+        # Auto-discover: scan for any existing preprocessing output
+        available_preproc = scan_preprocessing_directories(project_root)
+        if available_preproc:
+            # Use the last (most processed) available source
+            _resolved_display, _resolved_dir = available_preproc[-1]
+            raw_dir = project_root / _resolved_dir
+            st.caption(f"Input source `{feat_input_source}/` pending — using available: `{_resolved_dir}/`")
+            feat_input_source = _resolved_dir
+        else:
+            st.caption(f"Input source pending: `{feat_input_source}/`")
 
-    st.info(f"Using input source: `{feat_input_source}/`")
+    _raw_pending = not raw_dir.exists()
+    if not _raw_pending:
+        st.info(f"Using input source: `{feat_input_source}/`")
 
     # Get selected masks
     masks_selected_str = get_param(params, "feat_masks_selected", "")
@@ -1555,11 +1596,41 @@ def run_features_action(params: dict):
         available_masks = scan_segmentation_outputs(project_root)
         if available_masks:
             masks_selected_str = available_masks[0][1]  # Use first available
-        else:
-            st.error("No segmentation outputs found. Please run segmentation first.")
-            return
 
-    # Validate masks directories exist — prefer indexed params, fallback to re-scan
+    # Scan actual segmentation outputs once — used for resolving pending hints
+    available_outputs = scan_segmentation_outputs(project_root)
+
+    def _infer_label(display_name: str) -> str:
+        dl = display_name.lower()
+        if "cell" in dl and "nuclei" not in dl:
+            return "cell"
+        if "cyto" in dl:
+            return "cyto"
+        return "nuclei"
+
+    # Pending mask hints (from _get_expected_mask_types) use placeholder dir_names
+    # like "nuclei_seg", "cell_seg". When the real segmentation output exists,
+    # resolve the hint to the actual directory by matching on label.
+    _PENDING_HINT_LABELS = {
+        "nuclei_seg": "nuclei",
+        "cell_seg": "cell",
+        "lf_nuclei_seg": "nuclei",
+        "lf_cell_seg": "cell",
+    }
+
+    def _resolve_pending_mask(hint_dir: str, hint_label: str) -> tuple[str, Path, str] | None:
+        """Try to find a real segmentation output matching a pending mask hint."""
+        target_label = _PENDING_HINT_LABELS.get(hint_dir, hint_label)
+        for disp, dn, pat in available_outputs:
+            if _infer_label(disp) == target_label:
+                real_dir = project_root / dn
+                if real_dir.exists():
+                    return dn, real_dir, pat
+        return None
+
+    # Resolve mask directories — accept pending (non-existent) directories so
+    # users can configure the pipeline before upstream stages have run.
+    # When a pending hint dir is used but a real output exists, auto-resolve.
     masks_count = int(get_param(params, "feat_masks_count", "0"))
     valid_masks = []
     if masks_count > 0:
@@ -1567,15 +1638,29 @@ def run_features_action(params: dict):
             dir_name = get_param(params, f"feat_mask_dir_{idx}", "")
             pattern = get_param(params, f"feat_mask_pattern_{idx}", "*.tif")
             label = get_param(params, f"feat_mask_label_{idx}", "nuclei")
-            if dir_name and (project_root / dir_name).exists():
-                valid_masks.append((dir_name, project_root / dir_name, pattern, label))
-            elif dir_name:
-                st.warning(f"Mask directory not found: {dir_name}")
+            if not dir_name:
+                continue
+            mask_dir = project_root / dir_name
+            if mask_dir.exists():
+                valid_masks.append((dir_name, mask_dir, pattern, label))
+            elif dir_name in _PENDING_HINT_LABELS:
+                # Pending hint — try to auto-discover a real output
+                resolved = _resolve_pending_mask(dir_name, label)
+                if resolved:
+                    rdn, rdir, rpat = resolved
+                    valid_masks.append((rdn, rdir, rpat, label))
+                    st.caption(f"  Resolved pending '{dir_name}' → `{rdn}/`")
+                else:
+                    # Keep as pending — will be validated before execution
+                    valid_masks.append((dir_name, mask_dir, pattern, label))
+                    st.caption(f"  Mask '{dir_name}' is pending")
+            else:
+                valid_masks.append((dir_name, mask_dir, pattern, label))
+                if not mask_dir.exists():
+                    st.caption(f"  Mask '{dir_name}' is pending")
 
     if not valid_masks:
-        # Re-resolve from feat_masks_selected using scan_segmentation_outputs
-        # Always try display-name matching first (handles single and multi-selection)
-        available_outputs = scan_segmentation_outputs(project_root)
+        # Re-resolve from feat_masks_selected display names
         avail_by_display = {disp: (dn, pat) for disp, dn, pat in available_outputs}
         avail_by_dir: dict[str, list[tuple[str, str]]] = {}
         for disp, dn, pat in available_outputs:
@@ -1588,49 +1673,54 @@ def run_features_action(params: dict):
             selected_items = [masks_selected_str.strip()] if masks_selected_str.strip() else []
 
         for item in selected_items:
+            # Strip "(pending)" suffix from display name for matching
+            clean = item.replace(" (pending)", "").strip()
             if item in avail_by_display:
-                # Match by display name (new format — single or multi-selection)
                 dn, pattern = avail_by_display[item]
-                mask_dir = project_root / dn
-                if mask_dir.exists():
-                    disp_lower = item.lower()
-                    if "cell" in disp_lower and "nuclei" not in disp_lower:
-                        label = "cell"
-                    elif "cyto" in disp_lower:
-                        label = "cyto"
-                    else:
-                        label = "nuclei"
-                    valid_masks.append((dn, mask_dir, pattern, label))
-                else:
-                    st.warning(f"Mask directory not found: {dn}")
+                valid_masks.append((dn, project_root / dn, pattern, _infer_label(item)))
+            elif clean in avail_by_display:
+                # Pending display name matched after stripping suffix
+                dn, pattern = avail_by_display[clean]
+                valid_masks.append((dn, project_root / dn, pattern, _infer_label(clean)))
             elif item in avail_by_dir:
-                # Match by directory name (legacy format)
                 entries = avail_by_dir[item]
                 disp, pattern = entries[0]
-                mask_dir = project_root / item
-                if mask_dir.exists():
-                    disp_lower = disp.lower()
-                    if "cell" in disp_lower and "nuclei" not in disp_lower:
-                        label = "cell"
-                    elif "cyto" in disp_lower:
-                        label = "cyto"
-                    else:
-                        label = "nuclei"
-                    valid_masks.append((item, mask_dir, pattern, label))
+                valid_masks.append((item, project_root / item, pattern, _infer_label(disp)))
+            elif item:
+                # Pending hint — try auto-discovery by label
+                label = _infer_label(item)
+                resolved = _resolve_pending_mask(item, label)
+                if resolved:
+                    rdn, rdir, rpat = resolved
+                    valid_masks.append((rdn, rdir, rpat, label))
                 else:
-                    st.warning(f"Mask directory not found: {item}")
-            elif (project_root / item).exists():
-                # Direct directory path (legacy fallback)
-                pattern = get_param(params, f"feat_mask_pattern_{item}", "*.tif")
-                valid_masks.append((item, project_root / item, pattern, "nuclei"))
-            else:
-                st.warning(f"Mask directory not found: {item}")
+                    pattern = get_param(params, f"feat_mask_pattern_{item}", "*.tif")
+                    valid_masks.append((item, project_root / item, pattern, label))
 
-    if not valid_masks:
-        st.error("No valid mask directories found. Please run segmentation first.")
+    if not valid_masks and not masks_selected_str:
+        st.error("No mask directories configured. Please select masks in the Measurements tab.")
         return
 
-    st.info(f"Using {len(valid_masks)} mask source(s): {', '.join([m[0] for m in valid_masks])}")
+    # Show mask summary
+    _existing_masks = [m[0] for m in valid_masks if m[1].exists()]
+    _pending_masks = [m[0] for m in valid_masks if not m[1].exists()]
+    if _existing_masks:
+        st.info(f"Using {len(_existing_masks)} mask source(s): {', '.join(_existing_masks)}")
+    if _pending_masks:
+        st.caption(f"Pending mask source(s): {', '.join(_pending_masks)}")
+
+    # --- Validate paths exist before running ---
+    # Parameters have been saved; now check if we can actually execute.
+    _missing = []
+    if _raw_pending:
+        _missing.append(f"Input source: {feat_input_source}")
+    for dir_name, mask_dir, _, _ in valid_masks:
+        if not mask_dir.exists():
+            _missing.append(f"Mask: {dir_name}")
+    if _missing:
+        st.warning("The following directories don't exist yet (pending):\n- " + "\n- ".join(_missing))
+        st.info("Parameters saved. Run upstream pipeline stages first, then re-run features.")
+        return
 
     # Check skip existing (account for input source prefix in filename)
     if get_param(params, "feat_skip_existing", False):
@@ -1746,6 +1836,7 @@ def run_features_action(params: dict):
             channels=channels,
             output_dir=project_root,
             measurements=measurements,
+            gpu_basic_enabled=get_param(params, "feat_gpu_basic_enabled", True),
             # Store selected masks info for multi-compartment processing
             compartments=[{"dir": m[0], "pattern": m[2], "label": m[3] or "nuclei"} for m in valid_masks],
             mask_pattern_nuclei=primary_mask_pattern,

@@ -18,6 +18,59 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 
+def _find_project_root(output_dir: Path) -> Path:
+    """Walk up from output_dir to find the project root.
+
+    Checks for ``configs/`` subdir first (definitive marker), then for
+    stage directories (``segmented/``, ``tracked/``, ``preprocessed/``)
+    as siblings (heuristic).
+    """
+    _STAGE_DIRS = {"segmented", "tracked", "preprocessed", "features"}
+
+    d = output_dir
+    for _ in range(5):
+        if (d / "configs").is_dir():
+            return d
+        children = {c.name for c in d.iterdir() if c.is_dir()} if d.is_dir() else set()
+        if children & _STAGE_DIRS:
+            return d
+        parent = d.parent
+        if parent == d:
+            break
+        d = parent
+    if output_dir.parent.name in _STAGE_DIRS:
+        return output_dir.parent.parent
+    return output_dir
+
+
+def _extract_tp_tag(request: Any) -> str:
+    """Extract a timepoint tag like '_T0001' from a request's input paths."""
+    import re as _re
+
+    for attr in ("nuclei_input_override", "input_path"):
+        _override = getattr(request, attr, None)
+        if _override is not None:
+            _tp_match = _re.search(r"_T(\d+)", str(_override))
+            if _tp_match:
+                return f"_T{_tp_match.group(1)}"
+    return ""
+
+
+def _extract_scene_name(request: Any) -> str:
+    """Extract scene folder name like 'filename_S0' from a request's input path."""
+    import re as _re
+
+    input_path = getattr(request, "input_path", None)
+    if input_path is not None:
+        name = Path(input_path).name if Path(input_path).is_dir() else Path(input_path).stem
+        # Strip channel/timepoint suffixes to get scene base: keep up to _S#
+        match = _re.match(r"(.+_S\d+)", name)
+        if match:
+            return match.group(1)
+        return name
+    return ""
+
+
 def write_processing_log(
     request: Any,
     stage: str,
@@ -25,8 +78,13 @@ def write_processing_log(
 ) -> Path | None:
     """Write a processing log for the given request and stage.
 
-    Serializes all request dataclass fields to a human-readable log file
-    under ``{output_dir}/ProcessingLogs/{stage}_{timestamp}.log``.
+    Logs are written under
+    ``{project_root}/performance_reports/ProcessingLogs/{scene}/``.
+    Falls back to ``{output_dir}/performance_reports/...`` if
+    the request has no config_path.
+
+    Filenames include the timepoint for easy identification:
+    ``{stage}_T0001_{timestamp}_{unique}.log``
 
     Args:
         request: A dataclass request object (PreprocessRequest, etc.)
@@ -39,9 +97,23 @@ def write_processing_log(
     try:
         timestamp = datetime.now().strftime("%Y%m%dT%H%M%S%f")
         unique = uuid.uuid4().hex[:6]
-        log_dir = Path(output_dir) / "ProcessingLogs"
+
+        # Place performance_reports at the project root.
+        # The config CSV lives at {project_root}/configs/params.csv,
+        # so .parent.parent gives the project root.
+        scene_name = _extract_scene_name(request)
+        config_csv = getattr(request, "config_path", None)
+        if config_csv and Path(str(config_csv)).exists():
+            csv_parent = Path(str(config_csv)).parent
+            base = (csv_parent.parent if csv_parent.name == "configs" else csv_parent) / "performance_reports"
+        else:
+            base = _find_project_root(Path(output_dir)) / "performance_reports"
+
+        log_dir = base / "ProcessingLogs" / scene_name if scene_name else base / "ProcessingLogs"
         log_dir.mkdir(parents=True, exist_ok=True)
-        log_path = log_dir / f"{stage}_{timestamp}_{unique}.log"
+
+        _tp_tag = _extract_tp_tag(request)
+        log_path = log_dir / f"{stage}{_tp_tag}_{timestamp}_{unique}.log"
 
         # Extract fields from the dataclass
         if not dataclasses.is_dataclass(request):

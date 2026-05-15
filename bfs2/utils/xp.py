@@ -68,6 +68,31 @@ __all__ = [
 Backend = Literal["numpy", "cupy", "cpu", "gpu"]
 T = TypeVar("T")
 
+
+# Workaround for cupy 14.x bug on WSL: cupy's CUDA path discovery crashes with
+# "AttributeError: 'LoadedDL' object has no attribute 'found_via'" because the
+# cuda-pathfinder package returns LoadedDL objects missing this attribute.
+# Setting CUDA_PATH makes cupy skip the buggy nvrtc-based discovery entirely.
+def _ensure_cuda_path_for_wsl() -> None:
+    """Set CUDA_PATH on WSL if not already set, to bypass cupy bug."""
+    import os
+
+    if os.environ.get("CUDA_PATH"):
+        return
+    try:
+        with open("/proc/version") as f:
+            if "microsoft" not in f.read().lower():
+                return
+    except (FileNotFoundError, PermissionError):
+        return
+
+    # WSL detected - set CUDA toolkit root (must be a full toolkit, not stub libs)
+    if os.path.exists("/usr/local/cuda"):
+        os.environ["CUDA_PATH"] = "/usr/local/cuda"
+
+
+_ensure_cuda_path_for_wsl()
+
 # Check for CuPy availability
 try:
     import cupy as cp
@@ -78,11 +103,14 @@ try:
     _mempool = cp.get_default_memory_pool()
     _pinned_mempool = cp.get_default_pinned_memory_pool()
 
-except ImportError:
+except Exception as _exc:
+    _cupy_import_error = _exc
     cp = None  # type: ignore
     HAS_CUPY = False
     _mempool = None
     _pinned_mempool = None
+else:
+    _cupy_import_error = None
 
 # Type alias that works with or without cupy
 if HAS_CUPY:
@@ -108,7 +136,10 @@ def get_array_module(backend: Backend = "numpy") -> Any:
 
     if backend in ("cupy", "gpu"):
         if not HAS_CUPY:
-            raise ImportError("CuPy not available. Install with: pip install cupy-cuda13x")
+            msg = "CuPy unavailable for GPU backend. Install with: pip install cupy-cuda13x"
+            if _cupy_import_error is not None:
+                msg += f". Root cause: {type(_cupy_import_error).__name__}: {_cupy_import_error}"
+            raise ImportError(msg)
         return cp
     return np
 

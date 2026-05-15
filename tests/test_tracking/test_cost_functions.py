@@ -460,12 +460,12 @@ class TestSwapIfBetter:
         )
 
         prev_nuclei = [
-            MockNucleus(label_id=1, track_id=1, track_length=5),
+            MockNucleus(label_id=1, track_id=1, track_length=5, area=2000),
             MockNucleus(label_id=2, track_id=2, track_length=3),
         ]
         curr_nuclei = [
-            MockNucleus(label_id=1, timepoint=1),
-            MockNucleus(label_id=2, timepoint=1),
+            MockNucleus(label_id=1, timepoint=1, area=1000),  # ~50% of parent
+            MockNucleus(label_id=2, timepoint=1, area=900),  # ~45% of parent
         ]
 
         # Initial matching: prev[0] -> curr[0]

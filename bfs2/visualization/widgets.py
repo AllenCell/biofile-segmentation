@@ -13,6 +13,7 @@ import time
 import numpy as np
 from magicgui import magicgui
 
+from .lineage_tree import LineageTreeWidget
 from .napari_viewer import (
     add_image_layer,
     add_labels_layer,
@@ -79,6 +80,9 @@ class VisualizationState:
         self.current_tracks_layer = None
         self.available_track_ids = []
         self.track_filter_widget = None
+        self.arboretum_widget = None
+        self.lineage_tree_widget = None
+        self.original_track_graph = {}
         self.voxel_size = voxel_size
         self.image_channels = None  # List[int] or None for all
         self.mask_channels = None  # List[int] or None for all
@@ -155,6 +159,8 @@ def create_position_selector_widget(state: VisualizationState, available_scene_i
         state.current_track_data = None
         state.current_tracks_layer = None
         state.available_track_ids = []
+        state.arboretum_widget = None
+        state.lineage_tree_widget = None
 
         # Update track filter to show no tracks available
         update_track_filter_choices(state)
@@ -265,8 +271,10 @@ def create_position_selector_widget(state: VisualizationState, available_scene_i
             return
 
         # Add Tracks layer once if data available (line 1287)
+        print(f"[DIAG] Track data check: tr_data={'None' if tr_data is None else f'shape={tr_data.shape}'}")
         if tr_data is not None and len(tr_data):
             try:
+                print(f"[DIAG] Calling add_tracks_layer for scene={scene_id}, scale={scale}, mask_dir={state.mask_dir}")
                 tracks_layer = add_tracks_layer(
                     state.viewer, tr_data, scene_id, scale, state.mask_dir, blending="additive"
                 )
@@ -274,6 +282,10 @@ def create_position_selector_widget(state: VisualizationState, available_scene_i
                 # Store track data and layer globally (line 1377)
                 state.current_track_data = tr_data.copy()
                 state.current_tracks_layer = tracks_layer
+                state.original_track_graph = dict(tracks_layer.graph)  # Save before clearing
+                # Clear graph on initial load — full graph draws noisy white connectors.
+                # Restored only in lineage mode (Branch A of track filter).
+                tracks_layer.graph = {}
                 # Convert to Python native ints (not numpy int64) for proper ComboBox display
                 state.available_track_ids = sorted(int(x) for x in np.unique(tr_data[:, 0]))
                 print(f"[INFO] Stored track data: {len(state.available_track_ids)} unique track IDs")
@@ -299,10 +311,124 @@ def create_position_selector_widget(state: VisualizationState, available_scene_i
                     callback = create_colormap_change_callback(tracks_layer, first_lbl_layer, tr_data)
                     first_lbl_layer.events.colormap.connect(callback)
 
+                # Add click-to-select callback on tracks layer so clicking a
+                # track in the viewer auto-fills the track filter (works in
+                # both Classify and Visualize paths)
+                def _on_track_click(layer, event):
+                    track_id_val = layer.get_value(event.position, world=True)
+                    if track_id_val is not None:
+                        track_id_int = int(track_id_val)
+                        if track_id_int in state.available_track_ids:
+                            state.current_selected_track_id = track_id_int
+                            if state.track_filter_widget is not None:
+                                state.track_filter_widget.track_id.value = str(track_id_int)
+                                print(f"[INFO] Track clicked: {track_id_int}")
+
+                tracks_layer.mouse_double_click_callbacks.append(_on_track_click)
+
                 print(f"[INFO] Loaded {len(np.unique(tr_data[:, 0]))} tracks")
+
+                # Add arboretum AFTER all color setup to avoid triggering
+                # its update_edge_colors callback before a tree is drawn
+                try:
+                    from napari_arboretum.plugin import Arboretum
+
+                    arb = Arboretum(state.viewer)
+
+                    # --- Guard all arboretum callbacks that crash before a tree is drawn ---
+
+                    # draw_current_time_line fires on every z-slider move;
+                    # crashes with ValueError if tree.tracks is empty
+                    _orig_draw_line = arb.draw_current_time_line
+
+                    def _safe_draw_line(event=None):
+                        try:
+                            if arb.plotter.tree.tracks:
+                                _orig_draw_line(event)
+                        except (ValueError, AttributeError):
+                            pass
+
+                    arb.draw_current_time_line = _safe_draw_line
+                    # Re-connect the patched version on the dims event
+                    try:
+                        arb.viewer.dims.events.current_step.disconnect(_orig_draw_line)
+                        arb.viewer.dims.events.current_step.connect(_safe_draw_line)
+                    except Exception:
+                        pass
+
+                    # update_edge_colors crashes on missing 'edges' attribute
+                    _orig_update = arb.plotter.update_edge_colors
+
+                    def _safe_update(*args, **kwargs):
+                        if hasattr(arb.plotter, "edges"):
+                            _orig_update(*args, **kwargs)
+
+                    arb.plotter.update_edge_colors = _safe_update
+
+                    # export_tree crashes if no track selected
+                    _orig_export = arb.export_tree
+
+                    def _safe_export():
+                        if not hasattr(arb, "_track_id") or not arb.plotter.tree.tracks:
+                            from qtpy.QtWidgets import QMessageBox
+
+                            QMessageBox.information(
+                                arb,
+                                "No track selected",
+                                "Select a track first: use 'Show Selected Track Only' in the track filter, "
+                                "or double-click a track in the viewer.",
+                            )
+                            return
+                        _orig_export()
+
+                    arb.export_button.clicked.disconnect()
+                    arb.export_button.clicked.connect(_safe_export)
+
+                    # --- Pre-wire tracks AFTER all guards are in place ---
+                    if arb.tracks_layers:
+                        arb.tracks = arb.tracks_layers[0]
+
+                    state.viewer.window.add_dock_widget(
+                        arb,
+                        area="right",
+                        name="Arboretum",
+                        add_vertical_stretch=False,
+                    )
+                    state.arboretum_widget = arb
+                    print("[INFO] Added napari-arboretum lineage tree widget")
+                except Exception as e:
+                    print(f"[DEBUG] napari-arboretum not available: {e}")
+
+                # Add matplotlib lineage tree widget (clickable nodes, SVG export)
+                try:
+                    ltw = LineageTreeWidget(state)
+                    dock = state.viewer.window.add_dock_widget(
+                        ltw,
+                        area="right",
+                        name="Lineage Tree",
+                        add_vertical_stretch=False,
+                    )
+                    # Make the dock widget resizable when floated
+                    try:
+                        from qtpy.QtWidgets import QSizePolicy
+
+                        dock.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+                        dock.setMinimumSize(300, 400)
+                        # Also find the inner scroll area that napari wraps widgets in
+                        for child in dock.findChildren(type(ltw)):
+                            child.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+                    except Exception:
+                        pass
+                    state.lineage_tree_widget = ltw
+                    print("[INFO] Added matplotlib lineage tree widget")
+                except Exception as e:
+                    print(f"[DEBUG] Could not add lineage tree widget: {e}")
 
             except Exception as e:
                 print(f"[ERROR] Failed to add tracks layer: {e}")
+                import traceback
+
+                traceback.print_exc()
                 print("[WARN] Continuing without tracks...")
         else:
             print(f"[WARN] No tracking data found for scene_id {scene_id}")
@@ -364,6 +490,43 @@ def create_position_selector_widget(state: VisualizationState, available_scene_i
     return scene_id_selector_widget
 
 
+def _get_subtree_track_ids(graph: dict, track_id: int) -> set[int]:
+    """Get the selected track + all its descendants.
+
+    If the track is a leaf (no children), step up one level to include its
+    parent + siblings so the user sees the division context.
+    If the track IS a parent (has children), start from it directly.
+    """
+    if not graph:
+        return {track_id}
+
+    # Build reverse graph: parent -> [children]
+    reverse_graph: dict[int, list[int]] = {}
+    for child, parents in graph.items():
+        for parent in parents if isinstance(parents, list) else [parents]:
+            reverse_graph.setdefault(parent, []).append(child)
+
+    # Only step up if this track is a leaf (no children)
+    start = track_id
+    is_leaf = track_id not in reverse_graph
+    if is_leaf and track_id in graph:
+        parents = graph[track_id]
+        start = parents[0] if isinstance(parents, list) else parents
+
+    # BFS down from start
+    all_ids: set[int] = set()
+    queue = [start]
+    while queue:
+        node = queue.pop(0)
+        if node in all_ids:
+            continue
+        all_ids.add(node)
+        if node in reverse_graph:
+            queue.extend(reverse_graph[node])
+
+    return all_ids
+
+
 def create_track_filter_widget(state: VisualizationState):
     """
     Create track filtering widget for selecting individual tracks.
@@ -394,15 +557,22 @@ def create_track_filter_widget(state: VisualizationState):
 
     @magicgui(
         show_selected={"widget_type": "CheckBox", "text": "Show Selected Track Only"},
+        show_lineage={"widget_type": "CheckBox", "text": "Show Lineage Tree"},
         track_id={"widget_type": "LineEdit", "label": "Track ID"},
-        auto_call=True,  # Automatically call when parameters change
+        auto_call=True,
         layout="vertical",
     )
-    def track_filter_widget(show_selected: bool = False, track_id: str = ""):
-        """Filter tracks to show only selected track or all tracks."""
+    def track_filter_widget(show_selected: bool = False, show_lineage: bool = False, track_id: str = ""):
+        """Filter tracks to show only selected track, its lineage, or all tracks."""
         if state.current_track_data is None or state.current_tracks_layer is None:
             print("[WARN] No track data loaded. Load a scene first.")
             return
+
+        # Lineage requires a selected track — auto-uncheck if show_selected is off
+        if show_lineage and not show_selected:
+            if track_filter_widget.show_lineage.value:
+                track_filter_widget.show_lineage.value = False
+            # Fall through to Branch C to restore all tracks
 
         # Parse track_id from string field
         parsed_track_id = None
@@ -413,69 +583,123 @@ def create_track_filter_widget(state: VisualizationState):
                 print(f"[WARN] Invalid track ID: {track_id}")
                 parsed_track_id = None
 
-        print(f"[DEBUG] Track filter called: show_selected={show_selected}, track_id={parsed_track_id}")
+        print(
+            f"[DEBUG] Track filter called: show_selected={show_selected}, "
+            f"show_lineage={show_lineage}, track_id={parsed_track_id}"
+        )
 
         try:
-            # If show_selected but no track_id entered, try to get from visualization state
-            # (set by annotation widget when a tracked object is selected)
+            # If show_selected but no track_id entered, try annotation widget state
             if show_selected and parsed_track_id is None:
                 stored_track_id = getattr(state, "current_selected_track_id", None)
                 if stored_track_id is not None and stored_track_id in state.available_track_ids:
                     parsed_track_id = stored_track_id
-                    # Update the text field to reflect this selection
                     track_filter_widget.track_id.value = str(parsed_track_id)
                     print(f"[INFO] Using track_id from annotation widget: {parsed_track_id}")
                 else:
-                    print("[WARN] Show selected is enabled but no track ID selected. Select a tracked object first.")
+                    print("[WARN] Show selected is enabled but no track ID selected.")
                     return
 
-            if show_selected and parsed_track_id is not None and parsed_track_id in state.available_track_ids:
-                # Filter to show only the selected track (line 1562)
-                print(f"[INFO] Filtering to show only track ID: {parsed_track_id}")
+            orig_graph = getattr(state, "original_track_graph", {}) or {}
 
-                # Filter track data to only include the selected track ID
-                track_mask = state.current_track_data[:, 0] == parsed_track_id
+            if show_lineage and parsed_track_id is not None and parsed_track_id in state.available_track_ids:
+                # --- Branch A: Show selected track + descendants (subtree below it) ---
+                lineage_ids = _get_subtree_track_ids(orig_graph, parsed_track_id)
+                print(f"[INFO] Filtering to subtree of track {parsed_track_id} ({len(lineage_ids)} tracks)")
+
+                track_mask = np.isin(state.current_track_data[:, 0].astype(int), list(lineage_ids))
                 filtered_track_data = state.current_track_data[track_mask]
-
-                print(f"[DEBUG] Filtered {len(state.current_track_data)} points to {len(filtered_track_data)} points")
 
                 if len(filtered_track_data) == 0:
                     print(f"[WARN] No track points found for track ID {parsed_track_id}")
                     return
 
-                # Create filtered properties (line 1576)
                 filtered_properties = {
                     "z_position": filtered_track_data[:, 2].copy(),
                     "track_id": filtered_track_data[:, 0].astype(int),
                     "time": filtered_track_data[:, 1].copy(),
                 }
 
-                # Update the tracks layer data
                 state.current_tracks_layer.data = filtered_track_data
                 state.current_tracks_layer.properties = filtered_properties
 
-                print(f"[INFO] Successfully filtered to track {parsed_track_id}: {len(filtered_track_data)} points")
+                # Re-apply lineage graph (napari clears graph on data assignment)
+                filtered_ids = set(filtered_track_data[:, 0].astype(int))
+                filtered_graph = {
+                    k: [p for p in v if p in filtered_ids] for k, v in orig_graph.items() if k in filtered_ids
+                }
+                filtered_graph = {k: v for k, v in filtered_graph.items() if v}
+                state.current_tracks_layer.graph = filtered_graph
+
+                # Sync arboretum
+                arb = state.arboretum_widget
+                if arb is not None:
+                    try:
+                        arb.tracks = state.current_tracks_layer
+                        arb.track_id = parsed_track_id
+                        # Override title to show both root and selected track
+                        from napari_arboretum.graph import get_root_id
+
+                        root_id = get_root_id(state.current_tracks_layer, parsed_track_id)
+                        if root_id != parsed_track_id:
+                            arb.title.setText(f"Lineage Tree #{root_id} (Track {parsed_track_id})")
+                    except Exception as e:
+                        print(f"[DEBUG] Arboretum sync failed: {e}")
+
+                # Sync matplotlib lineage tree widget
+                ltw = state.lineage_tree_widget
+                if ltw is not None:
+                    try:
+                        ltw.show_tree(parsed_track_id)
+                    except Exception as e:
+                        print(f"[DEBUG] Lineage tree widget sync failed: {e}")
+
+                print(
+                    f"[INFO] Lineage of track {parsed_track_id}: "
+                    f"{len(filtered_track_data)} points, {len(filtered_graph)} graph edges"
+                )
+
+            elif show_selected and parsed_track_id is not None and parsed_track_id in state.available_track_ids:
+                # --- Branch B: Show single track only ---
+                track_mask = state.current_track_data[:, 0].astype(int) == parsed_track_id
+                filtered_track_data = state.current_track_data[track_mask]
+
+                if len(filtered_track_data) == 0:
+                    print(f"[WARN] No track points found for track ID {parsed_track_id}")
+                    return
+
+                filtered_properties = {
+                    "z_position": filtered_track_data[:, 2].copy(),
+                    "track_id": filtered_track_data[:, 0].astype(int),
+                    "time": filtered_track_data[:, 1].copy(),
+                }
+
+                state.current_tracks_layer.data = filtered_track_data
+                state.current_tracks_layer.properties = filtered_properties
+                state.current_tracks_layer.graph = {}  # Single track, no lineage edges
+
+                print(f"[INFO] Showing single track {parsed_track_id}: {len(filtered_track_data)} points")
 
             else:
-                # Show all tracks (line 1594)
+                # --- Branch C: Show all tracks ---
                 print(f"[INFO] Showing all tracks ({len(state.available_track_ids)} track IDs)")
 
-                # Restore original track data
                 original_properties = {
                     "z_position": state.current_track_data[:, 2].copy(),
                     "track_id": state.current_track_data[:, 0].astype(int),
                     "time": state.current_track_data[:, 1].copy(),
                 }
 
-                # Update the tracks layer data
                 state.current_tracks_layer.data = state.current_track_data
                 state.current_tracks_layer.properties = original_properties
+                # Clear graph when showing all tracks — the full graph draws
+                # thousands of white connector lines which is visually noisy.
+                # Graph is only useful in lineage mode (Branch A).
+                state.current_tracks_layer.graph = {}
 
-                print(f"[INFO] Successfully restored all tracks: {len(state.current_track_data)} points")
+                print(f"[INFO] Restored all tracks: {len(state.current_track_data)} points")
 
-            # Force refresh of the tracks layer (line 1610)
             state.current_tracks_layer.refresh()
-            print("[DEBUG] Tracks layer refreshed")
 
         except Exception as e:
             print(f"[ERROR] Failed to filter tracks: {e}")
@@ -515,18 +739,37 @@ def update_track_filter_choices(state: VisualizationState):
 
     try:
         if state.available_track_ids:
-            # Enable the widget - track_id field will be set by mouse click
-            state.track_filter_widget.track_id.value = ""  # Clear the field
-            state.track_filter_widget.show_selected.value = False  # Uncheck
+            # Reset all fields
+            state.track_filter_widget.track_id.value = ""
+            state.track_filter_widget.show_selected.value = False
+            state.track_filter_widget.show_lineage.value = False
             state.track_filter_widget.show_selected.enabled = True
+            state.track_filter_widget.show_lineage.enabled = True
             state.track_filter_widget.track_id.enabled = True
+
+            # Add autocomplete so users can discover track IDs
+            try:
+                from qtpy.QtCore import Qt
+                from qtpy.QtWidgets import QCompleter
+
+                completer = QCompleter([str(tid) for tid in state.available_track_ids])
+                completer.setFilterMode(Qt.MatchContains)
+                completer.setMaxVisibleItems(10)
+                native_widget = state.track_filter_widget.track_id.native
+                native_widget.setCompleter(completer)
+                native_widget.setPlaceholderText(f"Type to search ({len(state.available_track_ids)} tracks)")
+            except Exception as e:
+                print(f"[DEBUG] Could not add track ID completer: {e}")
+
             print(f"[DEBUG] Successfully updated track filter: {len(state.available_track_ids)} track IDs available")
         else:
             # Disable the widget when no tracks available
             print("[DEBUG] No track IDs available - disabling widget")
             state.track_filter_widget.track_id.value = ""
             state.track_filter_widget.show_selected.value = False
+            state.track_filter_widget.show_lineage.value = False
             state.track_filter_widget.show_selected.enabled = False
+            state.track_filter_widget.show_lineage.enabled = False
             state.track_filter_widget.track_id.enabled = False
             print("[DEBUG] Disabled track filter - no tracks available")
     except Exception as e:

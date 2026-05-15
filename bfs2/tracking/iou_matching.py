@@ -25,15 +25,34 @@ except ImportError:
     USE_GPU = False
     cp = None
 
-# Try to import GPU Hungarian solver
+# Hungarian solver: prefer cupyx GPU version, fall back to scipy CPU version
+# The 400x400 solver is fast on CPU (~5ms); the GPU advantage is in cost matrix building
 GPU_HUNGARIAN_AVAILABLE = False
+gpu_linear_sum_assignment = None
 if USE_GPU:
     try:
-        from cupyx.scipy.optimize import linear_sum_assignment as gpu_linear_sum_assignment
+        from cupyx.scipy.optimize import linear_sum_assignment as _gpu_lsa
 
+        gpu_linear_sum_assignment = _gpu_lsa
         GPU_HUNGARIAN_AVAILABLE = True
+        logger.info("GPU Hungarian solver available (cupyx.scipy.optimize)")
     except ImportError:
         pass
+
+    if not GPU_HUNGARIAN_AVAILABLE:
+        try:
+            from scipy.optimize import linear_sum_assignment as _cpu_lsa
+
+            def _gpu_cost_cpu_solve(cost_gpu):
+                """Build cost on GPU, solve on CPU (fast for <1000x1000)."""
+                cost_np = cp.asnumpy(cost_gpu)
+                return _cpu_lsa(cost_np)
+
+            gpu_linear_sum_assignment = _gpu_cost_cpu_solve
+            GPU_HUNGARIAN_AVAILABLE = True
+            logger.info("GPU Hungarian: cost matrix on GPU, solver on CPU (scipy fallback)")
+        except ImportError:
+            pass
 
 
 def compute_intersection_counts_gpu(
@@ -184,11 +203,15 @@ def gpu_overlap_hungarian(
     motion_weight: float = 0.0,
     predicted_positions: dict[int, tuple] | None = None,
     z_scale: float = 1.0,
-) -> tuple[set[int], set[int]]:
+) -> tuple[set[int], set[int], np.ndarray | None, dict[int, int]]:
     """Fully GPU-accelerated overlap-based Hungarian matching.
 
     Builds cost matrix with IoU + distance + size + motion term on GPU,
     solves assignment on GPU, and applies plausibility gates.
+
+    Returns matched_prev, matched_curr, cost_matrix (numpy), row_to_curr mapping.
+    The cost matrix and row_to_curr are returned so the caller can run
+    swap_if_better (mitosis detection) and distance_rescue.
 
     Original lines: 885-978
 
@@ -227,11 +250,11 @@ def gpu_overlap_hungarian(
 
     Returns
     -------
-    Tuple[Set[int], Set[int]]
-        (matched_prev_indices, matched_curr_indices)
+    Tuple[Set[int], Set[int], Optional[np.ndarray], Dict[int, int]]
+        (matched_prev_indices, matched_curr_indices, cost_matrix_numpy, row_to_curr_map)
     """
     if not (USE_GPU and GPU_HUNGARIAN_AVAILABLE):
-        return set(), set()
+        return set(), set(), None, {}
 
     try:
         # Initialize cost matrix upfront (always needed)
@@ -348,8 +371,9 @@ def gpu_overlap_hungarian(
 
         # --- Solve on GPU (always runs) ---
         rows_gpu, cols_gpu = gpu_linear_sum_assignment(cost_gpu)
-        rows = cp.asnumpy(rows_gpu)
-        cols = cp.asnumpy(cols_gpu)
+        # cupyx linear_sum_assignment may return numpy or cupy arrays
+        rows = cp.asnumpy(rows_gpu) if hasattr(rows_gpu, "get") else rows_gpu
+        cols = cp.asnumpy(cols_gpu) if hasattr(cols_gpu, "get") else cols_gpu
 
         # Apply assignments with plausibility checks
         matched_prev = set()
@@ -357,7 +381,7 @@ def gpu_overlap_hungarian(
         next_track_id = next_track_id_container[0]
 
         for r, c in zip(rows, cols):
-            if float(cost_gpu[r, c].get()) >= 1.0:
+            if float(cost_gpu[int(r), int(c)]) >= 1.0:
                 continue
 
             prev_n = prev_nuclei[r]
@@ -375,6 +399,9 @@ def gpu_overlap_hungarian(
 
             curr_n.track_id = prev_n.track_id
             curr_n.track_length = prev_n.track_length + 1
+            # Record parent linkage for CellProfiler compatibility
+            curr_n.parent_object_number = prev_n.label_id
+            curr_n.parent_image_number = prev_n.timepoint
             tracks_dict[prev_n.track_id].append(curr_n)
 
             matched_prev.add(int(r))
@@ -382,10 +409,14 @@ def gpu_overlap_hungarian(
 
         next_track_id_container[0] = next_track_id
 
-        return matched_prev, matched_curr
+        # Build row_to_curr mapping and convert cost matrix for swap_if_better
+        row_to_curr = {int(r): int(c) for r, c in zip(rows, cols) if int(r) in matched_prev}
+        cost_np = cp.asnumpy(cost_gpu)
+
+        return matched_prev, matched_curr, cost_np, row_to_curr
 
     except Exception as e:
         import traceback as _tb
 
         logger.warning(f"GPU overlap Hungarian failed: {type(e).__name__}: {e}\n{_tb.format_exc()}")
-        return set(), set()
+        return set(), set(), None, {}

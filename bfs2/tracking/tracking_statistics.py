@@ -8,6 +8,41 @@ This module provides:
 - compute_track_statistics_gpu(): Full CellProfiler-compatible statistics
 - compute_frame_statistics_gpu(): Per-frame summary statistics
 - generate_statistics_dataframe(): Export to DataFrame format
+
+Output: tracking_statistics.csv
+-----------------------------------------
+Per-nucleus per-frame row with columns:
+
+  position              Scene/position identifier
+  timepoint             Frame number (1-indexed)
+  object_id             Segmentation label ID in this frame
+  track_id              Assigned track ID (persists across frames)
+  centroid_z/y/x        3D centroid coordinates
+  area                  Nucleus volume in voxels
+  volume_ratio_to_median  area / median_area_at_this_timepoint (>1.5 suggests merged nuclei)
+  lifetime              Frames elapsed since track started
+  final_age             Same as lifetime, only on the last frame of a track
+  integrated_distance   Cumulative path length from track start
+  displacement          Straight-line distance from track start
+  linearity             displacement / integrated_distance (1.0 = straight line)
+  trajectory_x/y/z      Frame-to-frame displacement vector (0.0 on first frame)
+  distance_traveled     Frame-to-frame distance (0.0 on first frame)
+  parent_object_number  Label ID of parent nucleus (only for mitosis daughters)
+  parent_image_number   Timepoint of parent nucleus (only for mitosis daughters)
+  units                 Distance units ("um" or "voxel")
+
+Output: frame_statistics.csv
+-----------------------------------------
+Per-timepoint summary with columns:
+
+  timepoint             Frame number
+  new_object_count      Nuclei that started new tracks (no parent linkage)
+  lost_object_count     Previous-frame nuclei not linked to any current nucleus
+  split_object_count    Daughter nuclei from mitosis (parent_id set)
+  merged_object_count   Current nuclei that absorbed a lost neighbor
+  merged_object_ids     Semicolon-separated label IDs of merged nuclei
+  total_objects         Total nuclei at this timepoint
+  position              Scene/position identifier
 """
 
 from __future__ import annotations
@@ -140,6 +175,16 @@ def compute_track_statistics_gpu(
     # First, ensure trajectories are computed
     compute_trajectories_batch_gpu(tracks, use_gpu, spacing_zyx=spacing_zyx)
 
+    # Pre-compute median area per timepoint for volume_ratio_to_median
+    _tp_areas: dict[int, list[float]] = {}
+    for _track_id, nuclei_list in tracks.items():
+        for n in nuclei_list:
+            if n.area and n.area > 0:
+                _tp_areas.setdefault(n.timepoint, []).append(float(n.area))
+    timepoint_median_area: dict[int, float] = {}
+    for tp, areas in _tp_areas.items():
+        timepoint_median_area[tp] = float(np.median(areas))
+
     # Prepare batch data structures
     # We'll process all tracks, but need to handle variable lengths
     track_data: list[tuple[int, list[Nucleus]]] = []
@@ -226,6 +271,15 @@ def compute_track_statistics_gpu(
                 "centroid_z": float(centroid[0]),
                 "centroid_y": float(centroid[1]),
                 "centroid_x": float(centroid[2]),
+                "area": nucleus.area,
+                "volume_ratio_to_median": (
+                    round(nucleus.area / timepoint_median_area[nucleus.timepoint], 3)
+                    if nucleus.area
+                    and nucleus.area > 0
+                    and nucleus.timepoint in timepoint_median_area
+                    and timepoint_median_area[nucleus.timepoint] > 0
+                    else None
+                ),
                 # CellProfiler metrics
                 "lifetime": i + 1,
                 "integrated_distance": float(integrated_dists[i]),
@@ -236,9 +290,9 @@ def compute_track_statistics_gpu(
                 "trajectory_y": nucleus.trajectory_y,
                 "trajectory_z": nucleus.trajectory_z,
                 "distance_traveled": nucleus.distance_traveled,
-                # Parent linkage
-                "parent_object_number": nucleus.parent_object_number,
-                "parent_image_number": nucleus.parent_image_number,
+                # Parent linkage (only for daughter nuclei from mitosis)
+                "parent_object_number": nucleus.parent_object_number if nucleus.parent_id is not None else None,
+                "parent_image_number": nucleus.parent_image_number if nucleus.parent_id is not None else None,
                 # Final age (only on last frame)
                 "final_age": None,
             }
@@ -301,6 +355,29 @@ def compute_frame_statistics_gpu(
         # Count splits: objects with parent_id (mitosis parent track)
         split_count = sum(1 for n in nuclei if n.parent_id is not None)
 
+        # Compute population volume statistics for this frame
+        curr_areas = [n.area for n in nuclei if n.area and n.area > 0]
+        median_area = float(np.median(curr_areas)) if curr_areas else 0.0
+
+        # Volume-based merge detection (works for all timepoints including first):
+        # Nuclei with volume >= 2x population median are likely merged objects
+        # (stacked nuclei that segmentation failed to split).
+        # 1.5x is too sensitive — catches the natural upper tail of size variation.
+        merged_object_ids: list[int] = []
+        merged_object_ratios: dict[int, float] = {}
+        merge_volume_threshold = 2.0 * median_area
+        if median_area > 0:
+            for n in nuclei:
+                if n.area and n.area > merge_volume_threshold and n.label_id and int(n.label_id) > 0:
+                    label = int(n.label_id)
+                    ratio = n.area / median_area
+                    merged_object_ids.append(label)
+                    merged_object_ratios[label] = round(ratio, 2)
+                    logger.info(
+                        f"  T{timepoint} merged candidate: label={label}, "
+                        f"vol={n.area}, ratio={ratio:.2f}x median ({median_area:.0f})"
+                    )
+
         # Count lost objects: previous frame nuclei not referenced as parents
         lost_count = 0
         if t_idx > 0:
@@ -317,12 +394,56 @@ def compute_frame_statistics_gpu(
                 if ref not in current_parent_refs:
                     lost_count += 1
 
+            # Proximity-based merge detection (supplements volume-based):
+            # Lost nuclei close to a matched current nucleus were likely absorbed
+            lost_prev = [
+                prev_n for prev_n in prev_nuclei if (prev_n.timepoint, prev_n.label_id) not in current_parent_refs
+            ]
+            if lost_prev and median_area > 0:
+                matched_curr = [n for n in nuclei if n.parent_object_number is not None and n.centroid]
+                if matched_curr:
+                    merge_distance = 2.0 * (3.0 * median_area / (4.0 * np.pi)) ** (1.0 / 3.0)
+                    matched_centroids = np.array([n.centroid for n in matched_curr], dtype=float)
+                    matched_labels = [int(n.label_id) for n in matched_curr]
+
+                    for lost_n in lost_prev:
+                        if not lost_n.centroid:
+                            continue
+                        dists = np.sqrt(
+                            np.sum((matched_centroids - np.array(lost_n.centroid, dtype=float)) ** 2, axis=1)
+                        )
+                        min_idx = int(np.argmin(dists))
+                        if dists[min_idx] < merge_distance:
+                            merged_label = matched_labels[min_idx]
+                            if merged_label > 0 and merged_label not in merged_object_ids:
+                                # Only flag proximity merge if absorber is above volume threshold
+                                absorber_area = next(
+                                    (n.area for n in matched_curr if int(n.label_id) == merged_label), None
+                                )
+                                if absorber_area and absorber_area > merge_volume_threshold:
+                                    ratio = absorber_area / median_area
+                                    merged_object_ids.append(merged_label)
+                                    merged_object_ratios[merged_label] = round(ratio, 2)
+                                    logger.info(
+                                        f"  T{timepoint} proximity merge: label={merged_label}, "
+                                        f"vol={absorber_area}, ratio={ratio:.2f}x median, "
+                                        f"absorbed lost label={lost_n.label_id} (dist={dists[min_idx]:.1f})"
+                                    )
+
+        if merged_object_ids:
+            logger.info(
+                f"T{timepoint}: {len(merged_object_ids)} merged objects detected "
+                f"(threshold=2.0x median, median_vol={median_area:.0f})"
+            )
+
         results[timepoint] = {
             "timepoint": timepoint,
             "new_object_count": new_count,
             "lost_object_count": lost_count,
             "split_object_count": split_count,
-            "merged_object_count": 0,  # Not supported
+            "merged_object_count": len(merged_object_ids),
+            "merged_object_ids": ";".join(str(x) for x in merged_object_ids) if merged_object_ids else "",
+            "merged_object_ratios": merged_object_ratios,
             "total_objects": len(nuclei),
         }
 
@@ -373,6 +494,8 @@ def generate_statistics_dataframe(
         "centroid_z",
         "centroid_y",
         "centroid_x",
+        "area",
+        "volume_ratio_to_median",
         "lifetime",
         "final_age",
         "integrated_distance",

@@ -9,6 +9,7 @@ Original source: Scattered across main processing function (lines 3017-3778)
 
 import inspect
 import logging
+import threading
 
 import numpy as np
 
@@ -110,20 +111,34 @@ def _validate_flow3d_smooth(flow3D_smooth: float | list[float]) -> None:
             )
 
 
+_cellpose_logging_lock = threading.Lock()
+_cellpose_logging_done = False
+
+
 def enable_cellpose_verbose_logging():
     """
     Enable verbose logging for Cellpose operations.
 
     This configures Cellpose's internal logger to output progress information
     during segmentation, similar to the original v18 implementation.
-    """
-    try:
-        from cellpose import io
 
-        io.logger_setup()
-        logger.info("Enabled Cellpose verbose logging")
-    except Exception as e:
-        logger.warning(f"Could not enable Cellpose verbose logging: {e}")
+    Thread-safe: uses double-checked locking so it runs exactly once even
+    when multiple workers call it concurrently.
+    """
+    global _cellpose_logging_done
+    if _cellpose_logging_done:
+        return
+    with _cellpose_logging_lock:
+        if _cellpose_logging_done:
+            return
+        try:
+            from cellpose import io
+
+            io.logger_setup()
+            logger.info("Enabled Cellpose verbose logging")
+            _cellpose_logging_done = True
+        except Exception as e:
+            logger.warning(f"Could not enable Cellpose verbose logging: {e}")
 
 
 def eval_3d_flows(

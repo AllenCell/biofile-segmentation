@@ -149,7 +149,7 @@ pytest -m "unit and not slow" -v
 
 ## Alternative: Conda Installation
 
-For labs already standardized on conda/mamba. This installs the same core packages as the install scripts but through conda channels.
+For labs already standardized on conda/mamba. Conda provides platform-specific packages (PyTorch, CUDA, PyQt). All other Python dependencies are installed from `pyproject.toml` via `pip install -e ".[extras]"`, ensuring versions always match the installer and other install routes.
 
 ### Step 1: Install Conda/Mamba
 
@@ -212,7 +212,7 @@ python -c "import torch; print(f'GPU available: {torch.cuda.is_available()}')"
 **Expected output:**
 ```
 BFS2 imports successful
-Cellpose version: 4.0.7
+Cellpose version: 4.1.1
 GPU available: True  # (if using GPU environment)
 ```
 
@@ -305,8 +305,8 @@ uv pip install --system -r install/requirements/requirements.txt
 # Install GPU dependencies (if GPU environment)
 uv pip install --system -r install/requirements/requirements-gpu.txt
 
-# Install BFS2 in development mode
-uv pip install --system -e .
+# Install optional extras as needed
+uv pip install --system -e ".[features,logging,pydantic,fastapi,analytics]"
 ```
 
 #### 2.2 Cellpose 3 Environment (Manual)
@@ -353,11 +353,16 @@ uv pip install --system -r install/requirements/requirements-dev.txt
 # Install BFS2 in editable mode
 uv pip install --system -e .
 
+
 # Verify development setup
 pytest -m "unit and not slow"
-black --check bfs2/
 ruff check bfs2/
 ```
+
+> **Note:** The conda environment files install BFS2 in editable mode via
+> `pip install -e ".[extras]"`, which reads all dependencies from `pyproject.toml`.
+> This means `pyproject.toml` is the single source of truth for package versions —
+> no need to update multiple files when adding or changing dependencies.
 
 ---
 
@@ -610,6 +615,10 @@ uv pip install --system -e .
 # Run tests to verify
 pytest -m "unit and not slow"
 ```
+
+> **Tip:** Since conda environments install via `-e ".[extras]"` from pyproject.toml,
+> running `uv pip install -e "."` after `git pull` automatically picks up any
+> dependency changes. No need to recreate the environment.
 
 ---
 

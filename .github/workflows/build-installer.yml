@@ -37,6 +37,9 @@ jobs:
         with:
           python-version: "3.13"
 
+      - name: Sync dependency files from pyproject.toml
+        run: python scripts/sync_deps.py
+
       - name: Install PyInstaller
         run: pip install pyinstaller
 

@@ -301,7 +301,7 @@ class BFS2CLI:
             from datetime import datetime
 
             timestamp = datetime.now().strftime("%Y%m%dT%H%M%S")
-            log_dir = Path(output_dir) / "ProcessingLogs"
+            log_dir = Path(output_dir) / "performance_reports" / "ProcessingLogs"
             log_dir.mkdir(parents=True, exist_ok=True)
             log_path = log_dir / f"{stage}_{timestamp}.log"
 
@@ -828,7 +828,7 @@ class BFS2CLI:
             "features",
             "__pycache__",
             "paths_csv",
-            "ProcessingLogs",
+            "performance_reports",
             "classification",
             "plugins",
         }
@@ -2108,7 +2108,7 @@ class BFS2CLI:
 
                 # Write project-level processing log for segmentation.
                 # (run_segmentation writes a per-scene log to scene_output_dir, but the
-                # user expects ALL stage logs under {project}/ProcessingLogs/.)
+                # user expects ALL stage logs under {project}/performance_reports/ProcessingLogs/.)
                 from .utils.processing_log import complete_processing_log, write_processing_log
 
                 _seg_log_request = SegmentationRequest(

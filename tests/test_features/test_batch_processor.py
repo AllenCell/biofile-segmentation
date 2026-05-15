@@ -5,6 +5,8 @@ import pytest
 
 from bfs2.features.batch_processor import (
     _coalesce_duplicate_rows_by_keys,
+    _derive_compartment_label,
+    _estimate_cp_job_bytes_from_mask,
     _normalize_gpu_devices,
     _sanitize_metric_list,
     parse_channels,
@@ -271,3 +273,105 @@ class TestParseGpuMetrics:
         """Test that metric order is preserved."""
         result = parse_gpu_metrics("centroid,voxels,int_mean")
         assert result == ["centroid", "voxels", "int_mean"]
+
+
+@pytest.mark.unit
+class TestDeriveCompartmentLabel:
+    """Tests for _derive_compartment_label."""
+
+    def test_expandcell_path_returns_cell(self):
+        """Test that expandcells path returns cell label."""
+        assert _derive_compartment_label("/seg/mergenucleiexpandcells") == "cell"
+
+    def test_bycell_path_returns_cell(self):
+        """Test that bycell path returns cell label."""
+        assert _derive_compartment_label("/seg/bycell_output") == "cell"
+
+    def test_cyto_path_returns_cyto(self):
+        """Test that cyto path returns cyto label."""
+        assert _derive_compartment_label("/seg/cytoplasm_masks") == "cyto"
+
+    def test_cell_path_returns_cell(self):
+        """Test that cell path without expand returns cell label."""
+        assert _derive_compartment_label("/seg/cell_masks") == "cell"
+
+    def test_nuclei_path_returns_nuclei(self):
+        """Test that nuclei path returns nuclei label."""
+        assert _derive_compartment_label("/seg/nuclei_segmentation") == "nuclei"
+
+    def test_nuc_shorthand_returns_nuclei(self):
+        """Test that nuc shorthand returns nuclei label."""
+        assert _derive_compartment_label("/seg/nuc_output") == "nuclei"
+
+    def test_unrecognized_path_falls_back_to_nuclei(self):
+        """Test that unrecognized path defaults to nuclei."""
+        assert _derive_compartment_label("/seg/unknown_output") == "nuclei"
+
+    def test_case_insensitive(self):
+        """Test that matching is case-insensitive."""
+        assert _derive_compartment_label("/SEG/NUCLEI_OUTPUT") == "nuclei"
+        assert _derive_compartment_label("/SEG/EXPANDCELLS") == "cell"
+
+
+@pytest.mark.unit
+class TestEstimateCpJobBytes:
+    """Tests for _estimate_cp_job_bytes_from_mask."""
+
+    def test_nonexistent_file_returns_zero(self, tmp_path):
+        """Test that nonexistent file returns 0."""
+        result = _estimate_cp_job_bytes_from_mask(tmp_path / "missing.tif")
+        assert result == 0
+
+    def test_invalid_file_returns_zero(self, tmp_path):
+        """Test that invalid (non-TIFF) file returns 0."""
+        bad_file = tmp_path / "bad.tif"
+        bad_file.write_bytes(b"not a tiff file")
+        result = _estimate_cp_job_bytes_from_mask(bad_file)
+        assert result == 0
+
+
+@pytest.mark.unit
+class TestProcessTimepointCpUnifiedGpuDevice:
+    """Tests for _process_timepoint_cp_unified gpu_device pin (lines 1383-1386)."""
+
+    def test_set_gpu_device_called_when_gpu_device_provided(self):
+        """Test that set_gpu_device is called when gpu_device is not None (lines 1383-1386)."""
+        from unittest.mock import MagicMock, patch
+
+        from bfs2.features.batch_processor import _process_timepoint_cp_unified
+
+        # Empty compartment_specs → function returns early after device pin
+        with patch("bfs2.utils.gpu_scheduler.set_gpu_device") as mock_pin:
+            result = _process_timepoint_cp_unified(
+                timepoint=0,
+                compartment_specs=[],
+                channel_specs=[],
+                raw_dir=None,
+                cp_config=MagicMock(),
+                cp_config_image_only=MagicMock(),
+                scene_id="test",
+                neighbor_mask_by_tp={},
+                gpu_device=3,
+            )
+        mock_pin.assert_called_once_with(3)
+        assert result == []
+
+    def test_set_gpu_device_not_called_when_gpu_device_none(self):
+        """Test that set_gpu_device is NOT called when gpu_device is None."""
+        from unittest.mock import MagicMock, patch
+
+        from bfs2.features.batch_processor import _process_timepoint_cp_unified
+
+        with patch("bfs2.utils.gpu_scheduler.set_gpu_device") as mock_pin:
+            _process_timepoint_cp_unified(
+                timepoint=0,
+                compartment_specs=[],
+                channel_specs=[],
+                raw_dir=None,
+                cp_config=MagicMock(),
+                cp_config_image_only=MagicMock(),
+                scene_id="test",
+                neighbor_mask_by_tp={},
+                gpu_device=None,
+            )
+        mock_pin.assert_not_called()

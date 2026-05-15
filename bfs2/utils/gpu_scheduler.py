@@ -279,6 +279,28 @@ def autotune_gpu_slots_per_device(
         return slots
 
 
+def set_gpu_device(device: int | None) -> None:
+    """Pin CuPy and PyTorch to *device* for the calling thread.
+
+    Unlike :func:`bind_gpu_device` (a context manager that restores the
+    previous device on exit), this simply sets the device and returns.
+    Use it at the top of a worker function so that **all** subsequent
+    GPU operations in that thread target the correct device.
+    """
+    if device is None:
+        return
+    if _HAVE_CUPY:
+        try:
+            cp.cuda.Device(int(device)).use()
+        except Exception:
+            pass
+    if _HAVE_TORCH and torch.cuda.is_available():
+        try:
+            torch.cuda.set_device(int(device))
+        except Exception:
+            pass
+
+
 @contextlib.contextmanager
 def bind_gpu_device(device: int | None):
     """
@@ -504,8 +526,7 @@ class GPUDeviceScheduler:
             return "GPU scheduler disabled"
         label = f"{self.label}: " if self.label else ""
         return (
-            f"{label}devices={self.devices}, slots_per_device={self.slots_per_device}, "
-            f"total_slots={self.total_slots}"
+            f"{label}devices={self.devices}, slots_per_device={self.slots_per_device}, total_slots={self.total_slots}"
         )
 
 

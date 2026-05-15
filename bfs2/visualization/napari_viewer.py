@@ -53,13 +53,24 @@ def load_tracks_from_json(json_path: str) -> np.ndarray | None:
     [1.0, 0.0, 50.5, 700.2, 820.1]
     """
     if not os.path.exists(json_path):
+        print(f"[DIAG] tracking JSON not found: {json_path}")
         return None
+
+    print(f"[DIAG] Loading tracking JSON: {json_path} ({os.path.getsize(json_path)} bytes)")
 
     with open(json_path) as fh:
         data = json.load(fh)
 
+    n_tracks = len(data.get("tracks", {}))
+    print(f"[DIAG] JSON contains {n_tracks} tracks")
+    if n_tracks == 0:
+        print("[WARN] JSON has 'tracks' key but it is empty")
+        return None
+
     rows = []
     timepoints_seen = set()
+    skipped_bad_centroid = 0
+    skipped_exception = 0
 
     # Parse all track points (line 238)
     for tid, nuclei in data.get("tracks", {}).items():
@@ -69,12 +80,21 @@ def load_tracks_from_json(json_path: str) -> np.ndarray | None:
                 t = int(n.get("timepoint", 0)) - 1  # Napari is 0-based
                 centroid = n.get("centroid", [0, 0, 0])
                 if len(centroid) != 3:
+                    skipped_bad_centroid += 1
                     continue
                 z, y, x = centroid
                 rows.append([track_id, t, z, y, x])
                 timepoints_seen.add(t)
-            except Exception:
+            except Exception as exc:
+                skipped_exception += 1
+                if skipped_exception <= 3:
+                    print(f"[DIAG] Parse error for track {tid}: {exc} | nucleus={n}")
                 continue
+
+    if skipped_bad_centroid > 0:
+        print(f"[DIAG] Skipped {skipped_bad_centroid} nuclei with bad centroid (len != 3)")
+    if skipped_exception > 0:
+        print(f"[DIAG] Skipped {skipped_exception} nuclei due to parse errors")
 
     if not rows:
         print("[WARN] No track rows parsed from JSON")
@@ -1003,7 +1023,25 @@ def add_tracks_layer(
     compatibility with napari-arboretum plugin.
     """
     print(f"[INFO] Adding tracks layer with {len(track_data)} track points...")
-    print(f"[DEBUG] Track data shape: {track_data.shape}")
+    print(f"[DIAG] Track data shape: {track_data.shape}, dtype: {track_data.dtype}")
+    unique_ids = np.unique(track_data[:, 0])
+    unique_times = np.unique(track_data[:, 1])
+    print(
+        f"[DIAG] Track IDs: {len(unique_ids)} unique (range {unique_ids.min():.0f}-{unique_ids.max():.0f}), "
+        f"timepoints: {len(unique_times)} (range {unique_times.min():.0f}-{unique_times.max():.0f})"
+    )
+    print(
+        f"[DIAG] Coordinate ranges: "
+        f"z=[{track_data[:, 2].min():.1f}, {track_data[:, 2].max():.1f}], "
+        f"y=[{track_data[:, 3].min():.1f}, {track_data[:, 3].max():.1f}], "
+        f"x=[{track_data[:, 4].min():.1f}, {track_data[:, 4].max():.1f}]"
+    )
+
+    # Check for NaN/Inf values
+    if np.any(np.isnan(track_data)) or np.any(np.isinf(track_data)):
+        nan_count = np.sum(np.isnan(track_data))
+        inf_count = np.sum(np.isinf(track_data))
+        print(f"[WARN] Track data contains {nan_count} NaN and {inf_count} Inf values!")
 
     # Add track properties (line 1294)
     track_properties = {
@@ -1019,18 +1057,43 @@ def add_tracks_layer(
     # Build lineage graph (line 1308)
     try:
         graph = load_lineage_graph_from_json(os.path.join(mask_dir, position, "tracking_data.json"))
-    except Exception:
+        print(f"[DIAG] Lineage graph: {len(graph)} entries (before filtering)")
+    except Exception as e:
         graph = {}
+        print(f"[DIAG] No lineage graph loaded: {e}")
+
+    # Filter graph to only include track IDs present in the track data.
+    # napari validates that every node (child + parent) exists in the data
+    # and raises ValueError if any are missing.
+    if graph:
+        valid_ids = set(tr_data_int[:, 0].astype(int))
+        filtered_graph = {}
+        dropped = 0
+        for child_id, parent_ids in graph.items():
+            if child_id not in valid_ids:
+                dropped += 1
+                continue
+            valid_parents = [p for p in parent_ids if p in valid_ids]
+            if valid_parents:
+                filtered_graph[child_id] = valid_parents
+            else:
+                dropped += 1
+        if dropped:
+            print(
+                f"[DIAG] Filtered lineage graph: kept {len(filtered_graph)}, dropped {dropped} entries with missing track IDs"
+            )
+        graph = filtered_graph
 
     # For tracks data [track_id, t, z, y, x], scale needs to be (t, z, y, x)
     # Time scale is 1 (no scaling), spatial scale is (Z, Y, X)
     if len(scale) == 3:
         full_scale = (1,) + tuple(scale)  # (1, Z, Y, X) for (t, z, y, x)
-        print(f"[DEBUG] Expanded scale from {scale} to {full_scale} for tracks")
+        print(f"[DIAG] Expanded scale from {scale} to {full_scale} for tracks")
     else:
         full_scale = scale
 
     # Add tracks layer (line 1313)
+    print(f"[DIAG] Calling viewer.add_tracks() with {tr_data_int.shape[0]} points...")
     tracks_layer = viewer.add_tracks(
         tr_data_int,
         name=f"{position} tracks",
@@ -1044,7 +1107,9 @@ def add_tracks_layer(
         blending=blending,
     )
 
-    print("[INFO] Successfully added tracks layer")
+    print(f"[DIAG] tracks_layer created: {tracks_layer}, visible={tracks_layer.visible}")
+    print(f"[DIAG] Layer in viewer: {tracks_layer.name in [layer.name for layer in viewer.layers]}")
+    print(f"[DIAG] Total viewer layers: {[layer.name for layer in viewer.layers]}")
 
     # Make selection predictable (line 1329)
     try:
@@ -1077,23 +1142,6 @@ def add_tracks_layer(
         print(f"[INFO] Tracks points={tr_data_int.shape[0]}, graph nodes={num_nodes}, branching nodes={num_branch}")
     except Exception:
         pass
-
-    # Try to attach napari-arboretum (line 1361)
-    try:
-        from napari_arboretum.plugin import Arboretum
-
-        arb = Arboretum()
-        # Best-effort wiring depending on plugin version
-        if hasattr(arb, "set_tracks_layer"):
-            arb.set_tracks_layer(tracks_layer)
-        elif hasattr(arb, "tracks_layer"):
-            arb.tracks_layer = tracks_layer
-        elif hasattr(arb, "tracks"):
-            arb.tracks = tracks_layer
-        viewer.window.add_dock_widget(arb, area="right", name="Arboretum")
-        print("[INFO] Added napari-arboretum dock and bound current Tracks layer")
-    except Exception as e:
-        print(f"[DEBUG] napari-arboretum not available: {e}")
 
     return tracks_layer
 

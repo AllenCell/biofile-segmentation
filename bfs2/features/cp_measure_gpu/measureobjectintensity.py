@@ -232,42 +232,71 @@ def get_intensity_gpu(masks: np.ndarray, pixels: np.ndarray, use_gpu: bool | Non
     edge_maxs = cp.where(cp.isinf(edge_maxs), 0.0, edge_maxs)
 
     # =========================================================================
-    # CENTER OF MASS - vectorized using coordinate weighted sums
+    # CENTER OF MASS — Z-chunked to avoid full-volume coordinate arrays.
+    #
+    # Instead of materializing z_flat/y_flat/x_flat for all Z×Y×X voxels
+    # (which costs ~15 GB at 974M voxels), we process chunks of Z-slices.
+    # Y/X coordinates repeat identically every plane so a small template
+    # (~4.5 MB) is tiled per chunk. Z is constant per plane (scalar multiply).
+    # Each chunk runs fully vectorized bincount on ~72M elements.
+    # Peak memory: ~300 MB vs 15 GB.
     # =========================================================================
     Z, Y, X = masks_gpu.shape
-
-    # Compute flat coordinate arrays from linear indices — avoids materializing
-    # full Z×Y×X grids (which cost 248MB each at 62M voxels).
     plane = Y * X
-    flat_idx = cp.arange(Z * Y * X, dtype=cp.int64)
-    z_flat = (flat_idx // plane).astype(cp.float32)
-    y_flat = ((flat_idx % plane) // X).astype(cp.float32)
-    x_flat = (flat_idx % X).astype(cp.float32)
-    del flat_idx  # Free the int64 index array immediately
+    n_bins = max_label + 1
+    # Compute chunk_z dynamically so peak GPU memory stays bounded.
+    # Each chunk allocates 3 float32 arrays of size n*plane (z_vals, y_chunk, x_chunk).
+    target_chunk_voxels = 16_000_000
+    chunk_z = max(1, min(Z, target_chunk_voxels // max(1, plane)))
 
-    # Intensity-weighted coordinate sums (for center of mass)
-    fg_f32 = fg_mask.astype(cp.float32)
-    weighted_pixels = pixels_valid * fg_f32
-    sum_z_weighted = cp.bincount(masks_flat, weights=weighted_pixels * z_flat, minlength=max_label + 1)
-    sum_y_weighted = cp.bincount(masks_flat, weights=weighted_pixels * y_flat, minlength=max_label + 1)
-    sum_x_weighted = cp.bincount(masks_flat, weights=weighted_pixels * x_flat, minlength=max_label + 1)
-    del weighted_pixels
+    # Y/X coordinate templates — reused for every chunk (~4.5 MB each)
+    y_template = (cp.arange(plane, dtype=cp.int32) // X).astype(cp.float32)
+    x_template = (cp.arange(plane, dtype=cp.int32) % X).astype(cp.float32)
+
+    # Accumulators
+    sum_z_w = cp.zeros(n_bins, dtype=cp.float32)
+    sum_y_w = cp.zeros(n_bins, dtype=cp.float32)
+    sum_x_w = cp.zeros(n_bins, dtype=cp.float32)
+    sum_z_uw = cp.zeros(n_bins, dtype=cp.float32)
+    sum_y_uw = cp.zeros(n_bins, dtype=cp.float32)
+    sum_x_uw = cp.zeros(n_bins, dtype=cp.float32)
+
+    for z0 in range(0, Z, chunk_z):
+        z1 = min(z0 + chunk_z, Z)
+        n = z1 - z0
+        off = z0 * plane
+        length = n * plane
+
+        m = masks_flat[off : off + length]
+        fg_chunk = fg_mask[off : off + length].astype(cp.float32)
+        w = pixels_valid[off : off + length] * fg_chunk
+
+        z_vals = cp.repeat(cp.arange(z0, z1, dtype=cp.float32), plane)
+        y_chunk = cp.tile(y_template, n)
+        x_chunk = cp.tile(x_template, n)
+
+        sum_z_w += cp.bincount(m, weights=w * z_vals, minlength=n_bins)
+        sum_y_w += cp.bincount(m, weights=w * y_chunk, minlength=n_bins)
+        sum_x_w += cp.bincount(m, weights=w * x_chunk, minlength=n_bins)
+        sum_z_uw += cp.bincount(m, weights=fg_chunk * z_vals, minlength=n_bins)
+        sum_y_uw += cp.bincount(m, weights=fg_chunk * y_chunk, minlength=n_bins)
+        sum_x_uw += cp.bincount(m, weights=fg_chunk * x_chunk, minlength=n_bins)
+
+        del z_vals, y_chunk, x_chunk, w, fg_chunk
+
+    del y_template, x_template
 
     # Center of mass (intensity-weighted)
-    cmi_z = safe_div(sum_z_weighted, sums)
-    cmi_y = safe_div(sum_y_weighted, sums)
-    cmi_x = safe_div(sum_x_weighted, sums)
-    del sum_z_weighted, sum_y_weighted, sum_x_weighted
+    cmi_z = safe_div(sum_z_w, sums)
+    cmi_y = safe_div(sum_y_w, sums)
+    cmi_x = safe_div(sum_x_w, sums)
+    del sum_z_w, sum_y_w, sum_x_w
 
     # Geometric center (unweighted)
-    sum_z = cp.bincount(masks_flat, weights=z_flat * fg_f32, minlength=max_label + 1)
-    sum_y = cp.bincount(masks_flat, weights=y_flat * fg_f32, minlength=max_label + 1)
-    sum_x = cp.bincount(masks_flat, weights=x_flat * fg_f32, minlength=max_label + 1)
-    del z_flat, y_flat, x_flat, fg_f32
-
-    cm_z = safe_div(sum_z, counts)
-    cm_y = safe_div(sum_y, counts)
-    cm_x = safe_div(sum_x, counts)
+    cm_z = safe_div(sum_z_uw, counts)
+    cm_y = safe_div(sum_y_uw, counts)
+    cm_x = safe_div(sum_x_uw, counts)
+    del sum_z_uw, sum_y_uw, sum_x_uw
 
     # Mass displacement = distance between intensity center and geometric center
     mass_disp = cp.sqrt((cm_x - cmi_x) ** 2 + (cm_y - cmi_y) ** 2 + (cm_z - cmi_z) ** 2)

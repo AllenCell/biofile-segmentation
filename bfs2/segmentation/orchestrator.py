@@ -12,6 +12,7 @@ import logging
 import math
 import os
 import re
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
@@ -28,6 +29,7 @@ from bfs2.utils.gpu_scheduler import (
     format_gpu_runtime_summary,
     make_torch_device,
     resolve_gpu_devices,
+    set_gpu_device,
 )
 
 if TYPE_CHECKING:
@@ -189,14 +191,17 @@ def _maybe_compile_model(
 
 _postprocess_executor: ThreadPoolExecutor | None = None
 _pending_postprocess_futures: list = []
+_postprocess_lock = threading.RLock()
 
 
 def _get_postprocess_executor() -> ThreadPoolExecutor:
-    """Get or create the post-processing executor."""
+    """Get or create the post-processing executor (thread-safe)."""
     global _postprocess_executor
     if _postprocess_executor is None:
-        # Use 2 workers: one for current task, one for overlap
-        _postprocess_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="postprocess")
+        with _postprocess_lock:
+            if _postprocess_executor is None:
+                # Use 2 workers: one for current task, one for overlap
+                _postprocess_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="postprocess")
     return _postprocess_executor
 
 
@@ -214,7 +219,8 @@ def submit_async_postprocess(func, *args, **kwargs):
     """
     executor = _get_postprocess_executor()
     future = executor.submit(func, *args, **kwargs)
-    _pending_postprocess_futures.append(future)
+    with _postprocess_lock:
+        _pending_postprocess_futures.append(future)
     return future
 
 
@@ -225,27 +231,30 @@ def wait_for_pending_postprocess(timeout: float | None = None):
     Call this at the end of batch processing to ensure all tasks finish.
     """
     global _pending_postprocess_futures
-    if not _pending_postprocess_futures:
+    with _postprocess_lock:
+        pending = list(_pending_postprocess_futures)
+        _pending_postprocess_futures = []
+
+    if not pending:
         return
 
-    logger.info(f"Waiting for {len(_pending_postprocess_futures)} pending post-processing tasks...")
-    for future in as_completed(_pending_postprocess_futures, timeout=timeout):
+    logger.info(f"Waiting for {len(pending)} pending post-processing tasks...")
+    for future in as_completed(pending, timeout=timeout):
         try:
             future.result()  # Raise any exceptions
         except Exception as e:
             logger.error(f"Post-processing task failed: {e}")
 
-    _pending_postprocess_futures = []
-
 
 def shutdown_postprocess_executor():
     """Shutdown the post-processing executor."""
     global _postprocess_executor, _pending_postprocess_futures
-    if _postprocess_executor is not None:
-        wait_for_pending_postprocess()
-        _postprocess_executor.shutdown(wait=True)
-        _postprocess_executor = None
-        _pending_postprocess_futures = []
+    with _postprocess_lock:
+        if _postprocess_executor is not None:
+            wait_for_pending_postprocess()
+            _postprocess_executor.shutdown(wait=True)
+            _postprocess_executor = None
+            _pending_postprocess_futures = []
 
 
 # Import debug utilities
@@ -2176,6 +2185,11 @@ def run_segmentation(
     if gpu_device is not None:
         logger.info(f"Segmentation GPU device: {gpu_device}")
 
+    # Pin CuPy + PyTorch to the assigned device for this thread so that
+    # ALL GPU operations (ROI detection, contrast stretch, mask upsampling,
+    # filtering) target the correct device — not just the Cellpose eval call.
+    set_gpu_device(gpu_device)
+
     # Cellpose ignores torch.cuda.set_device(); pass torch.device explicitly
     cp_device = make_torch_device(gpu_device, use_gpu=gpu)
 
@@ -2925,7 +2939,10 @@ def run_segmentation(
             if save_preprocess_seg_crops:
                 submit_async_postprocess(
                     save_preprocess_crop,
-                    nuclei_masks.astype(np.uint16), output_dir, base_name, f"_nuclei{method_suffix}_masks"
+                    nuclei_masks.astype(np.uint16),
+                    output_dir,
+                    base_name,
+                    f"_nuclei{method_suffix}_masks",
                 )
 
             # Always save metadata (ROI bounding box, downsample, original shape) so
@@ -3212,7 +3229,10 @@ def run_segmentation(
                 if save_preprocess_seg_crops:
                     submit_async_postprocess(
                         save_preprocess_crop,
-                        cyto_masks.astype(np.uint16), output_dir, base_name, f"_cyto{method_suffix}_masks"
+                        cyto_masks.astype(np.uint16),
+                        output_dir,
+                        base_name,
+                        f"_cyto{method_suffix}_masks",
                     )
 
                 # Always save metadata (ROI bounding box, downsample, original shape) so
@@ -3804,6 +3824,11 @@ def run_segmentation_batch(
 
     raw_devices = params.get("seg_gpu_devices", params.get("seg_gpu_device", "auto"))
     gpu_devices = resolve_gpu_devices(raw_devices, fallback=0, use_gpu=gpu)
+
+    # Auto-scale workers to GPU count when left at default (1)
+    if batch_workers == 1 and gpu and len(gpu_devices) > 1:
+        batch_workers = len(gpu_devices)
+        logger.info(f"Auto-scaled batch_workers to {batch_workers} (matching {len(gpu_devices)} GPUs)")
     auto_tune = str(params.get("seg_gpu_auto_tune", "True")).lower() in ("true", "1", "yes")
     requested_slots_raw = params.get("seg_gpu_slots_per_device", "1")
     try:
@@ -4257,6 +4282,11 @@ def segment_batch_from_csv(
     use_gpu = params.get("seg_use_gpu", "True").lower() == "true"
     raw_devices = params.get("seg_gpu_devices", params.get("seg_gpu_device", "auto"))
     csv_gpu_devices = resolve_gpu_devices(raw_devices, fallback=0, use_gpu=use_gpu)
+
+    # Auto-scale workers to GPU count when left at default (1)
+    if batch_workers == 1 and use_gpu and len(csv_gpu_devices) > 1:
+        batch_workers = len(csv_gpu_devices)
+        logger.info(f"Auto-scaled batch_workers to {batch_workers} (matching {len(csv_gpu_devices)} GPUs)")
     requested_slots = max(1, int(params.get("seg_gpu_slots_per_device", "1")))
     auto_tune = str(params.get("seg_gpu_auto_tune", "True")).lower() in ("true", "1", "yes")
 
@@ -4434,9 +4464,7 @@ def segment_batch_from_csv(
                     )
 
                 if output_callback:
-                    output_callback(
-                        f"    Processed {total_processed} timepoints across {len(scene_subfolders)} scenes"
-                    )
+                    output_callback(f"    Processed {total_processed} timepoints across {len(scene_subfolders)} scenes")
 
                 if total_processed > 0:
                     if output_callback:

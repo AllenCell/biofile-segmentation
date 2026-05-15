@@ -314,6 +314,12 @@ def process_timepoint(
     # Initialize CuPy on first call (lazy — avoids CUDA context in main process)
     _init_cupy()
 
+    # Pin CuPy + PyTorch to the assigned device for this worker thread
+    if gpu and gpu_device is not None:
+        from bfs2.utils.gpu_scheduler import set_gpu_device
+
+        set_gpu_device(gpu_device)
+
     # Construct readers from serialized arguments
     raw_reader = RawReader(*raw_args)
     mask_reader = MaskReader(*mask_args)
@@ -367,7 +373,7 @@ def process_timepoint(
 
         results: dict[str, np.ndarray] = {}
 
-        if gpu:
+        if gpu and gpu_metrics:
             _select_gpu_device()
             # Acquire GPU semaphore if provided
             if gpu_sema is not None:

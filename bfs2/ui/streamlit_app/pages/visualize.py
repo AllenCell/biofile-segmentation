@@ -1967,13 +1967,53 @@ napari.run()
 '''
 
     try:
-        subprocess.Popen([sys.executable, "-c", script], start_new_session=True)
-        st.success("Napari launched in separate process")
-        st.info(f"Mask directory: {mask_dir}")
-        if raw_dir:
-            st.info(f"Image directory: {raw_dir}")
-        if enable_annotations:
-            st.info(f"Annotations will be saved to: {annotations_file}")
+        import platform
+        import time
+        from datetime import datetime
+
+        log_dir = Path(mask_dir)
+        log_dir.mkdir(parents=True, exist_ok=True)
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        log_file = log_dir / f"napari_launch_{timestamp}.log"
+        log_fh = open(log_file, "w", encoding="utf-8")
+
+        if platform.system() == "Windows":
+            proc = subprocess.Popen(
+                [sys.executable, "-c", script],
+                stdout=log_fh,
+                stderr=subprocess.STDOUT,
+                creationflags=subprocess.CREATE_NEW_CONSOLE,
+            )
+        else:
+            proc = subprocess.Popen(
+                [sys.executable, "-c", script],
+                stdout=log_fh,
+                stderr=subprocess.STDOUT,
+            )
+
+        # Brief poll to detect immediate crashes
+        time.sleep(1.5)
+        exit_code = proc.poll()
+
+        if exit_code is not None:
+            log_fh.close()
+            log_contents = log_file.read_text(encoding="utf-8", errors="replace")
+            st.error("Napari exited immediately (likely a crash).")
+            st.info(f"Exit code: {exit_code}")
+            if log_contents.strip():
+                st.markdown("**Error log:**")
+                st.code(log_contents[-3000:])
+            else:
+                st.warning("No output captured. Try running manually.")
+            st.info(f"Log file: {log_file}")
+        else:
+            st.success("Napari launched in separate process")
+            st.info(f"Mask directory: {mask_dir}")
+            st.info(f"Launch log: {log_file}")
+            if raw_dir:
+                st.info(f"Image directory: {raw_dir}")
+            if enable_annotations:
+                st.info(f"Annotations will be saved to: {annotations_file}")
     except Exception as e:
         st.error(f"Failed to launch Napari subprocess: {e}")
 

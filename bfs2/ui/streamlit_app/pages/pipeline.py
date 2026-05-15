@@ -256,15 +256,31 @@ def render_csv_path_selection(params: dict, project_root: Path):
             st.markdown("#### Filter by Scene")
             unique_scenes = sorted(dataset_paths[scene_col].unique())
 
+            # Delete key before create to avoid key/default conflict
+            _scene_sel = unique_scenes
+            if "pipeline_scenes" in st.session_state:
+                _ss_val = st.session_state["pipeline_scenes"]
+                if isinstance(_ss_val, list):
+                    _valid = [v for v in _ss_val if v in unique_scenes]
+                    if _valid:
+                        _scene_sel = _valid
+                try:
+                    del st.session_state["pipeline_scenes"]
+                except Exception:
+                    pass
+
+            def _on_pipeline_scenes_change():
+                _sel = st.session_state.get("pipeline_scenes", [])
+                if _sel != unique_scenes:
+                    set_param("pipeline_selected_scenes", ",".join(map(str, _sel)), save=True)
+
             scene_selection = st.multiselect(
                 "Select Scenes",
                 options=unique_scenes,
-                default=unique_scenes,
+                default=_scene_sel,
                 key="pipeline_scenes",
+                on_change=_on_pipeline_scenes_change,
             )
-
-            if scene_selection != unique_scenes:
-                set_param("pipeline_selected_scenes", ",".join(map(str, scene_selection)), save=True)
 
             # Apply scene filter
             filtered_df = dataset_paths[dataset_paths[scene_col].isin(scene_selection)]

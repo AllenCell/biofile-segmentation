@@ -655,8 +655,9 @@ def render_launch_annotator_tab(params: dict, project_root: Path):
                         if predictions_file_path is not None and predictions_file_path.exists():
                             cmd.extend(["--predictions_file", str(predictions_file_path)])
 
-                        # Launch in background with output captured to log file
-                        log_file = annotations_dir / "napari_launch.log"
+                        # Launch in background with output captured to timestamped log file
+                        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+                        log_file = annotations_dir / f"napari_launch_{timestamp}.log"
                         log_fh = open(log_file, "w", encoding="utf-8")
 
                         if platform.system() == "Windows":

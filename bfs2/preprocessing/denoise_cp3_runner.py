@@ -90,19 +90,31 @@ class PipelinedSaver:
         with self._futures_lock:
             self.futures.append(future)
 
-    def wait_all(self):
-        """Wait for all pending saves to complete."""
+    def wait_all(self) -> int:
+        """Wait for all pending saves to complete.
+
+        Returns the number of failed writes (0 = all succeeded).
+        """
         with self._futures_lock:
             futures = list(self.futures)
             self.futures.clear()
 
+        errors = 0
         for future in futures:
-            future.result()
+            try:
+                future.result()
+            except Exception as e:
+                errors += 1
+                print(f"[PipelinedSaver] Write failed: {e}", flush=True)
+        if errors:
+            print(f"[PipelinedSaver] {errors}/{len(futures)} write(s) failed", flush=True)
+        return errors
 
-    def shutdown(self):
-        """Shutdown the executor."""
-        self.wait_all()
+    def shutdown(self) -> int:
+        """Shutdown the executor. Returns number of failed writes."""
+        errors = self.wait_all()
         self.executor.shutdown(wait=True)
+        return errors
 
     def stats(self) -> tuple[int, int, int]:
         """Return (submitted, completed, pending)."""
@@ -180,9 +192,7 @@ class ThreadedDenoiser:
         # Bound pending saves tightly — each pending save holds a full output
         # Z-stack in RAM.  2× file_workers gives enough buffer for async I/O
         # without accumulating dozens of GB in the write queue.
-        pending_saves = (
-            max(4, file_workers * 2) if save_queue_depth is None else max(2, int(save_queue_depth))
-        )
+        pending_saves = max(4, file_workers * 2) if save_queue_depth is None else max(2, int(save_queue_depth))
         writer_workers = max(1, int(file_workers))
         self.saver = PipelinedSaver(max_pending=pending_saves, max_workers=writer_workers)
 
@@ -469,14 +479,20 @@ class ThreadedDenoiser:
                 self._completed += 1
                 n = self._completed
                 total = self._total
-            if total > 0 and (n % 5 == 0 or n == total or n == 1):
+            if n == 1 or n % 5 == 0 or (total > 0 and n == total):
                 elapsed = time.time() - self._start_time
                 rate = n / elapsed if elapsed > 0 else 0
-                eta = (total - n) / rate if rate > 0 else 0
                 submitted, completed, pending = self.saver.stats()
+                if total > 0:
+                    eta = (total - n) / rate if rate > 0 else 0
+                    progress = f"{n}/{total} ({100 * n // total}%)"
+                    eta_str = f", ETA {eta:.0f}s"
+                else:
+                    progress = f"{n}/?"
+                    eta_str = ""
                 print(
-                    f"[Progress] {n}/{total} ({100*n//total}%) "
-                    f"T={t_idx} C={ch} | {rate:.1f} tp/s, ETA {eta:.0f}s "
+                    f"[Progress] {progress} "
+                    f"T={t_idx} C={ch} | {rate:.1f} tp/s{eta_str} "
                     f"| writes {completed}/{submitted} pending={pending}",
                     flush=True,
                 )
@@ -1218,8 +1234,7 @@ def main():
 
     try:
         print(
-            f"[CP3 Runner] Mode: {args.mode}  Channels: {channels}  TP range: {tp_range}  "
-            f"Scenes: {len(scene_entries)}",
+            f"[CP3 Runner] Mode: {args.mode}  Channels: {channels}  TP range: {tp_range}  Scenes: {len(scene_entries)}",
             flush=True,
         )
         if tp_stride > 1:
@@ -1310,9 +1325,7 @@ def main():
                         if _is_tiff_dir:
                             tp_iter = _iter_timepoints_tiff_dir_paths(scene_raw, ch, tp_range)
                         else:
-                            tp_iter = _iter_timepoints_single_file(
-                                scene_raw, ch, tp_range, scene_idx
-                            )
+                            tp_iter = _iter_timepoints_single_file(scene_raw, ch, tp_range, scene_idx)
 
                         for t_idx, vol_or_path in tp_iter:
                             if scene_idx is not None and not re.search(r"_S\d+$", raw_stem):
@@ -1326,9 +1339,7 @@ def main():
                                 channel=ch,
                                 vol=None if _is_tiff_dir else vol_or_path,
                                 output_path=out_root / f"{base_filename}.tif",
-                                raw_output_path=(
-                                    out_root / f"{base_filename}_raw.tif" if args.save_raw else None
-                                ),
+                                raw_output_path=(out_root / f"{base_filename}_raw.tif" if args.save_raw else None),
                                 rescale_params={
                                     "raw_max": ch_raw_max,
                                     "out_min": ch_out_min,
@@ -1354,8 +1365,7 @@ def main():
                 n_scenes = len(scene_entries)
                 denoiser._total = total_tasks
                 print(
-                    f"[CP3 Runner] Submitted {total_tasks} tasks across {n_scenes} scene(s) "
-                    f"into flat queue",
+                    f"[CP3 Runner] Submitted {total_tasks} tasks across {n_scenes} scene(s) into flat queue",
                     flush=True,
                 )
 
@@ -1368,8 +1378,7 @@ def main():
                         print(f"[CP3 Runner] Task failed: {e}", flush=True)
 
                 print(
-                    f"[CP3 Runner] Completed {processed}/{total_tasks} tasks "
-                    f"across {n_scenes} scene(s)",
+                    f"[CP3 Runner] Completed {processed}/{total_tasks} tasks across {n_scenes} scene(s)",
                     flush=True,
                 )
 
@@ -1394,7 +1403,10 @@ def main():
                     )
 
             finally:
-                denoiser.shutdown()
+                try:
+                    denoiser.shutdown()
+                except Exception as e:
+                    print(f"[CP3 Runner] Error during shutdown: {e}", flush=True)
 
         # ============================================================
         # SEQUENTIAL MODE: Original processing (fallback)
@@ -1414,7 +1426,11 @@ def main():
             channel_float_stats = {}
 
             # Initialize pipelined saver for async I/O (keeps GPU busy while saving)
-            saver = PipelinedSaver(max_pending=max(8, args.file_workers * 4), max_workers=args.file_workers) if args.pipeline else None
+            saver = (
+                PipelinedSaver(max_pending=max(8, args.file_workers * 4), max_workers=args.file_workers)
+                if args.pipeline
+                else None
+            )
             if saver:
                 print("[CP3 Runner] Pipelined async I/O enabled - GPU will stay busy during file saves", flush=True)
 
@@ -1469,7 +1485,9 @@ def main():
                             saver.save_async(str(raw_out), vol.astype(np.uint16), compression=compression)
                             print(f"[CP3 Runner] queued raw save -> {raw_out}", flush=True)
                         else:
-                            imwrite(str(raw_out), vol.astype(np.uint16), compression=compression, metadata={"axes": "ZYX"})
+                            imwrite(
+                                str(raw_out), vol.astype(np.uint16), compression=compression, metadata={"axes": "ZYX"}
+                            )
                             print(f"[CP3 Runner] saved raw -> {raw_out}", flush=True)
 
                     # Get per-channel rescaling parameters

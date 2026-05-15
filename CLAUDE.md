@@ -242,6 +242,15 @@ def test_<function>_<scenario>_<outcome>():
 - Shared fixtures in `tests/conftest.py`
 - Keep test data <1MB or generate programmatically
 
+### CI Coverage Requirement (CRITICAL)
+- **All new functions MUST have tests** — Codecov CI will fail if patch coverage drops below threshold
+- New UI helpers, utility functions, and non-trivial logic all require unit tests
+- GPU-dependent code: mock CuPy/CUDA with `unittest.mock` and test CPU fallback paths
+- Thread-safe code: test with concurrent threads to validate locking behavior
+- Singletons (e.g. `RunLogger`, `enable_cellpose_verbose_logging`): reset global state in `setup_method`/fixtures
+- When adding a function, add a corresponding `test_<function>_<scenario>_<outcome>` test in the same PR
+- **Never ship a function without at least one unit test** — no exceptions
+
 ### Don't Test
 - Third-party libraries (Cellpose, NumPy)
 - Python built-ins

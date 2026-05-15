@@ -115,6 +115,43 @@ def is_csv_file(path: Path | str) -> bool:
     return str(path).lower().endswith(".csv")
 
 
+def _denoise_scene_complete(
+    input_dir: Path,
+    output_dir: Path,
+    params: dict[str, Any],
+) -> bool:
+    """Check if ALL expected denoise output files exist for a scene.
+
+    Counts input TIFF files per channel and verifies the output directory
+    has a matching file for every one. Returns False if any are missing
+    so the pipeline re-runs and processes only the missing timepoints.
+    """
+    if not output_dir.exists():
+        return False
+
+    # Count input files per channel from the input directory
+    input_tifs = list(input_dir.glob("*.tif")) + list(input_dir.glob("*.tiff"))
+    if not input_tifs:
+        # Non-TIFF input (e.g. CZI/ND2) — can't do per-file check,
+        # fall back to checking via timepoint range from params
+        from .denoise import check_denoise_output_exists, parse_timepoint_range
+
+        tp_range_str = str(params.get("tp_range", "")) if params else ""
+        tp_range = parse_timepoint_range(tp_range_str)
+        channels_str = str(params.get("denoise_channels", "all")) if params else "all"
+        if tp_range:
+            return check_denoise_output_exists(output_dir, channels_str, tp_range)
+        # No input TIFFs and no tp_range — can't verify completeness
+        return bool(any(output_dir.glob("*.tif")))
+
+    # For TIFF directory input, check each input file has a corresponding output
+    output_files = {f.name for f in output_dir.glob("*.tif")}
+    for tif in input_tifs:
+        if tif.name not in output_files:
+            return False
+    return True
+
+
 def _run_checked_denoise(
     *,
     raw_path: Path | str,
@@ -138,11 +175,18 @@ def _run_checked_denoise(
         gpu_device=gpu_device,
     )
     denoised_dir = Path(denoised_dir)
+    has_outputs = any(denoised_dir.rglob("*.tif"))
     if exit_code != 0:
-        raise RuntimeError(
-            f"Denoising failed for {Path(raw_path).name} (exit_code={exit_code}, output_dir={denoised_dir})"
-        )
-    if not any(denoised_dir.rglob("*.tif")):
+        if has_outputs:
+            logger.warning(
+                f"Denoising partially failed for {Path(raw_path).name} "
+                f"(exit_code={exit_code}, output_dir={denoised_dir}) — some outputs were produced"
+            )
+        else:
+            raise RuntimeError(
+                f"Denoising failed for {Path(raw_path).name} (exit_code={exit_code}, output_dir={denoised_dir})"
+            )
+    elif not has_outputs:
         raise RuntimeError(
             f"Denoising reported success for {Path(raw_path).name} but produced no TIFF outputs in {denoised_dir}"
         )
@@ -985,9 +1029,7 @@ def _process_single_stage(
                     # Build per-scene crop_region.
                     # The BR image must be cropped to the SAME sensor region as the
                     # raw data because camera noise is position-dependent.
-                    crop_region = _get_scene_crop_region(
-                        scene_idx, file_params, file_path, logger
-                    )
+                    crop_region = _get_scene_crop_region(scene_idx, file_params, file_path, logger)
 
                     # Parse channel_name_map for BR channel matching
                     channel_name_map = None
@@ -1015,7 +1057,10 @@ def _process_single_stage(
                         br_auto_detect=br_auto,
                         br_manual_paths=br_manual,
                         skip_if_exists=True,
-                        save_br_projections=str(file_params.get("blackref_save_projections", "False")).lower() in ("true", "1", "yes") if file_params else False,
+                        save_br_projections=str(file_params.get("blackref_save_projections", "False")).lower()
+                        in ("true", "1", "yes")
+                        if file_params
+                        else False,
                         workers=int(file_params.get("cpu_workers", 8)) if file_params else 8,
                         scene_index=scene_idx,
                         crop_region=crop_region,
@@ -1072,7 +1117,8 @@ def _process_single_stage(
                         max_gain=float(file_params.get("zatt_max_gain", 10.0)),
                         skip_if_exists=True,
                         params_dict=file_params,
-                        regenerate_plots_only=str(file_params.get("zatt_regenerate_plots_only", "False")).lower() in ("true", "1", "yes"),
+                        regenerate_plots_only=str(file_params.get("zatt_regenerate_plots_only", "False")).lower()
+                        in ("true", "1", "yes"),
                     )
 
             return {"success": True, "stage": stage}
@@ -1129,15 +1175,15 @@ def _process_single_stage(
             for scene_dir in scene_subdirs:
                 scene_match = re.search(r"_S(\d+)$", scene_dir.name)
                 s_idx = int(scene_match.group(1)) if scene_match else None
-                scene_entries.append({
-                    "raw_path": str(scene_dir),
-                    "output_dir": str(dn_output / scene_dir.name),
-                    "scene_idx": s_idx,
-                })
+                scene_entries.append(
+                    {
+                        "raw_path": str(scene_dir),
+                        "output_dir": str(dn_output / scene_dir.name),
+                        "scene_idx": s_idx,
+                    }
+                )
 
-            logger.info(
-                f"[{stage}] Batched denoise: {len(scene_entries)} scene(s), gpu_device={gpu_device}"
-            )
+            logger.info(f"[{stage}] Batched denoise: {len(scene_entries)} scene(s), gpu_device={gpu_device}")
             results = denoise_cp3_batched(
                 scene_entries=scene_entries,
                 params=denoise_params,
@@ -1426,9 +1472,7 @@ def _process_csv_batch(
                 if "channels" in row.index and bool(pd.notna(row.get("channels"))):
                     ch_val = str(row["channels"]).strip("[] ")
                     if ch_val:
-                        row_params["channels_to_process"] = ",".join(
-                            c.strip() for c in ch_val.split(",") if c.strip()
-                        )
+                        row_params["channels_to_process"] = ",".join(c.strip() for c in ch_val.split(",") if c.strip())
 
                 return _process_single_stage(
                     row=row,
@@ -1503,17 +1547,24 @@ def _process_csv_batch(
                     # Find scene subdir
                     scene_idx_dn = int(file_scene_dn) if file_scene_dn else None
                     expected_suffix = f"_S{scene_idx_dn}" if scene_idx_dn is not None else ""
-                    scene_dir_candidates = [
-                        d for d in input_dir_dn.iterdir()
-                        if d.is_dir() and d.name.startswith(file_stem_dn) and d.name.endswith(expected_suffix)
-                    ] if input_dir_dn.exists() else []
+                    scene_dir_candidates = (
+                        [
+                            d
+                            for d in input_dir_dn.iterdir()
+                            if d.is_dir() and d.name.startswith(file_stem_dn) and d.name.endswith(expected_suffix)
+                        ]
+                        if input_dir_dn.exists()
+                        else []
+                    )
 
                     for scene_dir_dn in scene_dir_candidates:
-                        all_scene_entries.append({
-                            "raw_path": str(scene_dir_dn),
-                            "output_dir": str(output_dir_dn / scene_dir_dn.name),
-                            "scene_idx": scene_idx_dn,
-                        })
+                        all_scene_entries.append(
+                            {
+                                "raw_path": str(scene_dir_dn),
+                                "output_dir": str(output_dir_dn / scene_dir_dn.name),
+                                "scene_idx": scene_idx_dn,
+                            }
+                        )
 
                 # Group scenes by GPU assignment (round-robin)
                 denoise_params_batch = dict(params) if params else {}
@@ -1539,14 +1590,16 @@ def _process_csv_batch(
                         batch_futures = {}
                         for dev, entries in per_gpu.items():
                             if entries:
-                                batch_futures[ex.submit(
-                                    denoise_cp3_batched,
-                                    scene_entries=entries,
-                                    params=denoise_params_batch,
-                                    cp3_python=cp3_python_batch if cp3_python_batch else None,
-                                    cp3_env_name=cp3_env_batch,
-                                    gpu_device=dev,
-                                )] = dev
+                                batch_futures[
+                                    ex.submit(
+                                        denoise_cp3_batched,
+                                        scene_entries=entries,
+                                        params=denoise_params_batch,
+                                        cp3_python=cp3_python_batch if cp3_python_batch else None,
+                                        cp3_env_name=cp3_env_batch,
+                                        gpu_device=dev,
+                                    )
+                                ] = dev
                         for fut in as_completed(batch_futures):
                             dev = batch_futures[fut]
                             try:
@@ -2264,9 +2317,7 @@ def _process_single_raw_file(
                 scene_idx = int(scene_match.group(1)) if scene_match else 0
 
                 # Build per-scene crop_region from CSV or params
-                crop_region = _get_scene_crop_region(
-                    scene_idx, params or {}, raw_path, logger
-                )
+                crop_region = _get_scene_crop_region(scene_idx, params or {}, raw_path, logger)
 
                 # Parse channel_name_map for BR channel matching
                 channel_name_map = None
@@ -2535,6 +2586,7 @@ def _process_single_raw_file(
                     logger.info(f"Label-free prediction on {bf_tiff.name}, shape={bf_stack.shape}")
 
                     use_float = lf_rescale_mode == "constant"
+
                     # Run each model on a different GPU in parallel when possible.
                     # Each model acquires its own GPU slot independently.
                     def _run_single_model(model_name: str) -> None:
@@ -2575,9 +2627,7 @@ def _process_single_raw_file(
                         from concurrent.futures import as_completed as _lf_as_completed
 
                         with _LFExecutor(max_workers=len(lf_models)) as model_executor:
-                            model_futures = {
-                                model_executor.submit(_run_single_model, mn): mn for mn in lf_models
-                            }
+                            model_futures = {model_executor.submit(_run_single_model, mn): mn for mn in lf_models}
                             for fut in _lf_as_completed(model_futures):
                                 exc = fut.exception()
                                 if exc:
@@ -2726,7 +2776,9 @@ def _process_single_raw_file(
             scene_out = za_output / scene_dir.name
 
             # Skip if output already exists and skip_if_exists is True
-            skip_if_exists = str(params.get("zatt_skip_if_exists", "True")).lower() in ("true", "1", "yes") if params else True
+            skip_if_exists = (
+                str(params.get("zatt_skip_if_exists", "True")).lower() in ("true", "1", "yes") if params else True
+            )
             if skip_if_exists and scene_out.exists() and any(scene_out.glob("*.tif")):
                 logger.info(f"Skipping z-attenuation for {scene_dir.name} (output exists)")
                 continue
@@ -2740,12 +2792,21 @@ def _process_single_raw_file(
                 use_gpu=str(params.get("zatt_use_gpu", "True")).lower() in ("true", "1", "yes") if params else True,
                 max_gain=float(params.get("zatt_max_gain", 10.0)) if params else 10.0,
                 skip_if_exists=skip_if_exists,
-                save_plots=str(params.get("zatt_save_plots", "False")).lower() in ("true", "1", "yes") if params else False,
-                save_fits=str(params.get("zatt_save_fits", "False")).lower() in ("true", "1", "yes") if params else False,
-                debug_mode=str(params.get("debug_mode_preproc", "False")).lower() in ("true", "1", "yes") if params else False,
+                save_plots=str(params.get("zatt_save_plots", "False")).lower() in ("true", "1", "yes")
+                if params
+                else False,
+                save_fits=str(params.get("zatt_save_fits", "False")).lower() in ("true", "1", "yes")
+                if params
+                else False,
+                debug_mode=str(params.get("debug_mode_preproc", "False")).lower() in ("true", "1", "yes")
+                if params
+                else False,
                 channels_to_process=zatt_channels_to_process,
                 params_dict=params,
-                regenerate_plots_only=str(params.get("zatt_regenerate_plots_only", "False")).lower() in ("true", "1", "yes") if params else False,
+                regenerate_plots_only=str(params.get("zatt_regenerate_plots_only", "False")).lower()
+                in ("true", "1", "yes")
+                if params
+                else False,
             )
 
         current_input = za_output
@@ -2834,14 +2895,16 @@ def _process_single_raw_file(
         denoise_skip = str(params.get("denoise_skip_if_exists", "True")).lower() in ("true", "1", "yes")
 
         if scene_subdirs:
-            # Process each scene subdirectory separately
+            # Process each scene subdirectory separately.
+            # Per-timepoint skip logic lives inside denoise_cp3_parallel —
+            # it checks each output file and only processes missing ones.
+            # We only skip here if ALL expected files are present.
             logger.info(f"Found {len(scene_subdirs)} scene subdirectory(s) for denoising (file: {file_stem})")
             for scene_dir in scene_subdirs:
                 scene_out = dn_output / scene_dir.name
 
-                # Skip if output already exists
-                if denoise_skip and scene_out.exists() and any(scene_out.glob("*.tif")):
-                    logger.info(f"Skipping denoise for {scene_dir.name} (output exists)")
+                if denoise_skip and _denoise_scene_complete(scene_dir, scene_out, denoise_params):
+                    logger.info(f"Skipping denoise for {scene_dir.name} (all outputs exist)")
                     continue
 
                 scene_out.mkdir(parents=True, exist_ok=True)
@@ -2857,7 +2920,7 @@ def _process_single_raw_file(
                 )
         else:
             # No scene subdirs - process current_input directly
-            if not (denoise_skip and dn_output.exists() and any(dn_output.glob("*.tif"))):
+            if not (denoise_skip and _denoise_scene_complete(current_input, dn_output, denoise_params)):
                 _run_checked_denoise(
                     raw_path=current_input,
                     output_dir=dn_output,
@@ -2868,7 +2931,7 @@ def _process_single_raw_file(
                     debug_mode=params.get("debug_mode_preproc", False) if params else False,
                 )
             else:
-                logger.info("Skipping denoise (output exists)")
+                logger.info("Skipping denoise (all outputs exist)")
 
         current_input = dn_output
         stages_run.append("denoise")
@@ -3119,7 +3182,8 @@ def _process_tiff_directory(
                     bf_tiffs = [
                         f
                         for f in bf_tiffs
-                        if (m := _re.search(r"_T(\d+)", f.name)) is None or lf_tp_min <= int(m.group(1)) <= (lf_tp_max if lf_tp_max is not None else int(m.group(1)))  # type: ignore[operator]
+                        if (m := _re.search(r"_T(\d+)", f.name)) is None
+                        or lf_tp_min <= int(m.group(1)) <= (lf_tp_max if lf_tp_max is not None else int(m.group(1)))  # type: ignore[operator]
                     ]
 
                 if bf_tiffs:
@@ -3251,15 +3315,26 @@ def _process_tiff_directory(
                         input_dir=str(scene_dir),
                         output_dir=str(scene_out),
                         z_model=z_attenuation_model,
-                        use_gpu=str(params.get("zatt_use_gpu", "True")).lower() in ("true", "1", "yes") if params else True,
+                        use_gpu=str(params.get("zatt_use_gpu", "True")).lower() in ("true", "1", "yes")
+                        if params
+                        else True,
                         max_gain=float(params.get("zatt_max_gain", 10.0)) if params else 10.0,
                         skip_if_exists=zatt_skip,
-                        save_plots=str(params.get("zatt_save_plots", "False")).lower() in ("true", "1", "yes") if params else False,
-                        save_fits=str(params.get("zatt_save_fits", "False")).lower() in ("true", "1", "yes") if params else False,
-                        debug_mode=str(params.get("debug_mode_preproc", "False")).lower() in ("true", "1", "yes") if params else False,
+                        save_plots=str(params.get("zatt_save_plots", "False")).lower() in ("true", "1", "yes")
+                        if params
+                        else False,
+                        save_fits=str(params.get("zatt_save_fits", "False")).lower() in ("true", "1", "yes")
+                        if params
+                        else False,
+                        debug_mode=str(params.get("debug_mode_preproc", "False")).lower() in ("true", "1", "yes")
+                        if params
+                        else False,
                         channels_to_process=zatt_channels_to_process,
                         params_dict=params,
-                        regenerate_plots_only=str(params.get("zatt_regenerate_plots_only", "False")).lower() in ("true", "1", "yes") if params else False,
+                        regenerate_plots_only=str(params.get("zatt_regenerate_plots_only", "False")).lower()
+                        in ("true", "1", "yes")
+                        if params
+                        else False,
                     )
             else:
                 # No scene subdirs - files are directly in current_input
@@ -3269,13 +3344,24 @@ def _process_tiff_directory(
                     z_model=z_attenuation_model,
                     use_gpu=str(params.get("zatt_use_gpu", "True")).lower() in ("true", "1", "yes") if params else True,
                     max_gain=float(params.get("zatt_max_gain", 10.0)) if params else 10.0,
-                    skip_if_exists=str(params.get("zatt_skip_if_exists", "True")).lower() in ("true", "1", "yes") if params else True,
-                    save_plots=str(params.get("zatt_save_plots", "False")).lower() in ("true", "1", "yes") if params else False,
-                    save_fits=str(params.get("zatt_save_fits", "False")).lower() in ("true", "1", "yes") if params else False,
-                    debug_mode=str(params.get("debug_mode_preproc", "False")).lower() in ("true", "1", "yes") if params else False,
+                    skip_if_exists=str(params.get("zatt_skip_if_exists", "True")).lower() in ("true", "1", "yes")
+                    if params
+                    else True,
+                    save_plots=str(params.get("zatt_save_plots", "False")).lower() in ("true", "1", "yes")
+                    if params
+                    else False,
+                    save_fits=str(params.get("zatt_save_fits", "False")).lower() in ("true", "1", "yes")
+                    if params
+                    else False,
+                    debug_mode=str(params.get("debug_mode_preproc", "False")).lower() in ("true", "1", "yes")
+                    if params
+                    else False,
                     channels_to_process=zatt_channels_to_process,
                     params_dict=params,
-                    regenerate_plots_only=str(params.get("zatt_regenerate_plots_only", "False")).lower() in ("true", "1", "yes") if params else False,
+                    regenerate_plots_only=str(params.get("zatt_regenerate_plots_only", "False")).lower()
+                    in ("true", "1", "yes")
+                    if params
+                    else False,
                 )
             current_input = za_output
             stages_run.append("z_attenuation")
@@ -3358,14 +3444,15 @@ def _process_tiff_directory(
             denoise_skip = str(params.get("denoise_skip_if_exists", "True")).lower() in ("true", "1", "yes")
 
             if scene_subdirs:
-                # Process each scene subdirectory separately
+                # Process each scene subdirectory separately.
+                # Per-timepoint skip logic lives inside denoise_cp3_parallel —
+                # only skip here if ALL expected files are present.
                 logger.info(f"Found {len(scene_subdirs)} scene subdirectory(s) for denoising")
                 for scene_dir in scene_subdirs:
                     scene_out = dn_output / scene_dir.name
 
-                    # Skip if output already exists
-                    if denoise_skip and scene_out.exists() and any(scene_out.glob("*.tif")):
-                        logger.info(f"Skipping denoise for {scene_dir.name} (output exists)")
+                    if denoise_skip and _denoise_scene_complete(scene_dir, scene_out, denoise_params):
+                        logger.info(f"Skipping denoise for {scene_dir.name} (all outputs exist)")
                         continue
 
                     scene_out.mkdir(parents=True, exist_ok=True)
@@ -3381,7 +3468,7 @@ def _process_tiff_directory(
                     )
             else:
                 # No scene subdirs - process denoise_input directly
-                if not (denoise_skip and dn_output.exists() and any(dn_output.glob("*.tif"))):
+                if not (denoise_skip and _denoise_scene_complete(denoise_input, dn_output, denoise_params)):
                     _run_checked_denoise(
                         raw_path=denoise_input,
                         output_dir=dn_output,
@@ -3392,7 +3479,7 @@ def _process_tiff_directory(
                         debug_mode=params.get("debug_mode_preproc", False) if params else False,
                     )
                 else:
-                    logger.info("Skipping denoise (output exists)")
+                    logger.info("Skipping denoise (all outputs exist)")
             current_input = dn_output
             stages_run.append("denoise")
             logger.info(f"Denoising complete: {dn_output}")
