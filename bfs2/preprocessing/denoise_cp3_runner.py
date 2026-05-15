@@ -169,6 +169,135 @@ class DenoiseTask:
     input_path: Path | None = None
 
 
+# Cap on total bytes retained per channel for float_stats percentile/histogram
+# aggregation. Above this, we fall back to unbiased random sampling (never
+# striding, which underestimates sparse high-intensity tails like mitotic
+# nuclei). Default 2 GB ≈ 500 M float32 values — large enough that a typical
+# single-timepoint volume fits whole and only long timelapses get sampled.
+_FLOAT_STATS_BYTES_CAP = 2 * 1024 * 1024 * 1024
+
+# Upper outlier trim for histogram + percentile stats. Drops the top
+# 0.01% of voxels to suppress camera hot pixels in the displayed
+# distribution without cutting into sparse legitimate signal like
+# mitotic nuclei.
+_FLOAT_STATS_TRIM_HI_PERCENTILE = 99.99
+
+
+def _accumulate_for_stats(
+    flats: list[np.ndarray], current_bytes: int, new_arr: np.ndarray, cap: int = _FLOAT_STATS_BYTES_CAP
+) -> int:
+    """Append a flat float32 array to the per-channel stats buffer.
+
+    Returns the new total byte count after a per-volume reservoir rebalance.
+    When the combined buffer would exceed ``cap``, each volume is uniformly
+    random-downsampled to an equal per-volume budget so every timepoint
+    contributes the same number of samples — this avoids biasing
+    percentiles/histogram toward whichever volumes arrived first
+    (e.g. pre-bleaching timepoints in a long timelapse).
+    """
+    arr = np.ascontiguousarray(new_arr.ravel(), dtype=np.float32)
+    flats.append(arr)
+    total_bytes = current_bytes + arr.nbytes
+
+    if total_bytes <= cap:
+        return total_bytes
+
+    # Cap exceeded → rebalance every volume to an equal share so each
+    # timepoint contributes proportionally. ``itemsize`` is the same across
+    # all entries (float32), so byte-cap math reduces to value-cap math.
+    item_size = arr.itemsize
+    per_volume_values = max(1, (cap // item_size) // len(flats))
+    rng = np.random.default_rng()
+    for i, vol_arr in enumerate(flats):
+        if vol_arr.size <= per_volume_values:
+            continue
+        if per_volume_values <= 10_000_000:
+            idx = rng.choice(vol_arr.size, size=per_volume_values, replace=False)
+        else:
+            idx = rng.permutation(vol_arr.size)[:per_volume_values]
+        flats[i] = np.ascontiguousarray(vol_arr[idx], dtype=np.float32)
+
+    return sum(a.nbytes for a in flats)
+
+
+def _compute_float_stats_from_flats(
+    flats: list[np.ndarray], ch: int, mins: list[float], maxs: list[float]
+) -> dict[str, Any] | None:
+    """Compute final per-channel float statistics from accumulated flat arrays.
+
+    Percentiles and histogram are computed on the outlier-trimmed
+    distribution (drops the top 0.01% of voxels — typically camera hot
+    pixels) so a few isolated bright defects don't pull the displayed
+    stats or stretch the histogram range over empty space. The raw
+    min/max from the full input are still reported for context.
+    Returns None if no data.
+    """
+    if not flats:
+        return None
+    full = np.concatenate(flats) if len(flats) > 1 else flats[0]
+    trim_hi = float(np.percentile(full, _FLOAT_STATS_TRIM_HI_PERCENTILE))
+    if trim_hi < float(full.max()):
+        trimmed = full[full <= trim_hi]
+    else:
+        trimmed = full
+    hist_counts, hist_edges = np.histogram(trimmed, bins=400)
+    bin_centers = [(hist_edges[i] + hist_edges[i + 1]) / 2 for i in range(len(hist_counts))]
+    mode_idx = int(np.argmax(hist_counts))
+    return {
+        "channel": ch,
+        "min": min(mins) if mins else float(full.min()),
+        "max": max(maxs) if maxs else float(full.max()),
+        "mean": float(np.mean(trimmed)),
+        "p50": float(np.percentile(trimmed, 50)),
+        "p95": float(np.percentile(trimmed, 95)),
+        "p99": float(np.percentile(trimmed, 99)),
+        "p99.9": float(np.percentile(trimmed, 99.9)),
+        "mode": float(bin_centers[mode_idx]),
+        "samples_used": int(full.size),
+        "samples_trimmed": int(full.size - trimmed.size),
+        "trim_hi": trim_hi,
+        "trim_hi_percentile": float(_FLOAT_STATS_TRIM_HI_PERCENTILE),
+        "histogram": {
+            "counts": hist_counts.tolist(),
+            "bin_edges": hist_edges.tolist(),
+            "bin_centers": [float(c) for c in bin_centers],
+        },
+    }
+
+
+def _worker_thread_cublaslt_works() -> bool:
+    """Probe whether `F.linear` succeeds from a worker thread on the current GPU.
+
+    Observed on Blackwell SM 12.0 + torch 2.12+cu13x: cuBLASLt's lazy handle
+    init fails with CUBLAS_STATUS_NOT_INITIALIZED in worker threads even after
+    the primary context is set. cellpose's UNet style head goes through this
+    path, so threaded inference fails. Returning False here forces the runner
+    into sequential (main-thread) mode, matching how the cellpose CLI runs.
+    """
+    try:
+        import torch
+        import torch.nn.functional as F
+
+        if not torch.cuda.is_available():
+            return True
+
+        result: dict[str, bool] = {"ok": False}
+
+        def _probe() -> None:
+            inp = torch.empty((1, 64), device="cuda", dtype=torch.float32)
+            w = torch.empty((128, 64), device="cuda", dtype=torch.float32)
+            b = torch.empty((128,), device="cuda", dtype=torch.float32)
+            _ = F.linear(inp, w, b)
+            torch.cuda.synchronize()
+            result["ok"] = True
+
+        with ThreadPoolExecutor(max_workers=1) as ex:
+            ex.submit(_probe).result()
+        return bool(result["ok"])
+    except Exception:
+        return False
+
+
 class ThreadedDenoiser:
     """Multithreaded denoiser that supports single or multi-GPU inference.
 
@@ -419,18 +548,24 @@ class ThreadedDenoiser:
             self._slot_queue.put(gpu_idx)
 
     def _update_float_stats(self, ch: int, out: np.ndarray):
-        """Collect float statistics for analysis."""
+        """Collect float statistics for analysis.
+
+        Accumulates full float32 arrays per channel (bounded by a bytes cap)
+        so percentiles and histogram can be computed on the true distribution
+        rather than a strided subsample.
+        """
         with self._stats_lock:
             if ch not in self.channel_float_stats:
-                self.channel_float_stats[ch] = {"samples": [], "mins": [], "maxs": []}
-
-            self.channel_float_stats[ch]["mins"].append(float(out.min()))
-            self.channel_float_stats[ch]["maxs"].append(float(out.max()))
-
-            # Sample pixels for histogram (subsample to limit memory)
-            out_flat = out.flatten()
-            step = max(1, len(out_flat) // 10000)
-            self.channel_float_stats[ch]["samples"].extend(out_flat[::step].tolist())
+                self.channel_float_stats[ch] = {
+                    "flats": [],
+                    "bytes": 0,
+                    "mins": [],
+                    "maxs": [],
+                }
+            entry = self.channel_float_stats[ch]
+            entry["mins"].append(float(out.min()))
+            entry["maxs"].append(float(out.max()))
+            entry["bytes"] = _accumulate_for_stats(entry["flats"], entry["bytes"], out)
 
     def process_task(
         self,
@@ -629,39 +764,15 @@ class ThreadedDenoiser:
     def get_float_stats(self) -> dict[int, dict]:
         """Compute final float statistics for all channels."""
 
-        final_stats = {}
+        final_stats: dict[int, dict] = {}
 
         with self._stats_lock:
             for ch, data in self.channel_float_stats.items():
-                if not data["samples"]:
-                    continue
-
-                samples_arr = np.array(data["samples"])
-                float_stats = {
-                    "channel": ch,
-                    "min": min(data["mins"]),
-                    "max": max(data["maxs"]),
-                    "mean": float(np.mean(samples_arr)),
-                    "p50": float(xp_percentile(samples_arr, 50)),
-                    "p95": float(xp_percentile(samples_arr, 95)),
-                    "p99": float(xp_percentile(samples_arr, 99)),
-                    "p99.9": float(xp_percentile(samples_arr, 99.9)),
-                    "histogram": {"counts": [], "bin_edges": [], "bin_centers": []},
-                }
-
-                # Compute histogram
-                hist_counts, hist_edges = np.histogram(samples_arr, bins=100)
-                float_stats["histogram"]["counts"] = hist_counts.tolist()
-                float_stats["histogram"]["bin_edges"] = hist_edges.tolist()
-                float_stats["histogram"]["bin_centers"] = [
-                    (hist_edges[i] + hist_edges[i + 1]) / 2 for i in range(len(hist_counts))
-                ]
-
-                # Calculate mode
-                mode_idx = int(np.argmax(hist_counts))
-                float_stats["mode"] = float(float_stats["histogram"]["bin_centers"][mode_idx])
-
-                final_stats[ch] = float_stats
+                stats = _compute_float_stats_from_flats(
+                    data.get("flats", []), ch, data.get("mins", []), data.get("maxs", [])
+                )
+                if stats is not None:
+                    final_stats[ch] = stats
 
         return final_stats
 
@@ -747,11 +858,53 @@ def main():
         default="zstd",
         help="TIFF compression for outputs: 'zstd' (recommended), 'zlib', or 'none'.",
     )
+    ap.add_argument(
+        "--denoise_model",
+        type=str,
+        default="denoise_cyto3",
+        help="Cellpose 3 denoise model name (denoise_cyto, denoise_cyto2, denoise_cyto3, denoise_nuclei, etc.)",
+    )
     args = ap.parse_args()
 
     # Validate: either --manifest or both --raw and --out must be provided
     if not args.manifest and (not args.raw or not args.out):
         ap.error("Either --manifest or both --raw and --out are required")
+
+    # Import torch and prime CUDA BEFORE importing bioio / cellpose. On
+    # Blackwell + torch 2.12, importing cellpose before torch is initialized
+    # leaves cuBLASLt in a state where the first F.linear call from main
+    # thread fails with CUBLAS_STATUS_NOT_INITIALIZED. Initialization order
+    # was: argparse → bioio → cellpose → torch → priming → eval (FAIL).
+    # Correct order: argparse → torch → priming → bioio → cellpose → eval.
+    import torch
+
+    # Disable cudnn benchmark to skip per-shape kernel autotuning that costs
+    # ~50s on Blackwell SM 12.0 first inference and re-runs every fresh subprocess.
+    # Inference is a few percent slower per call but no first-call penalty.
+    torch.backends.cudnn.benchmark = False
+    torch.backends.cudnn.deterministic = False  # don't pay determinism cost; just skip autotune
+
+    _device_ids_early: list[int] = []
+    if args.device is not None and args.gpu and torch.cuda.is_available():
+        n_available = torch.cuda.device_count()
+        for d in args.device.split(","):
+            d = d.strip()
+            if d:
+                dev_id = int(d)
+                if dev_id < n_available:
+                    _device_ids_early.append(dev_id)
+        if not _device_ids_early:
+            _device_ids_early = [0]
+
+    if args.gpu and torch.cuda.is_available():
+        try:
+            _devs_to_warm = _device_ids_early if _device_ids_early else [0]
+            for _dev in _devs_to_warm:
+                _ = torch.zeros((1, 1)).to(f"cuda:{_dev}")
+                torch.cuda.synchronize(_dev)
+                print(f"[CP3 Runner] CUDA primed (early) on cuda:{_dev}", flush=True)
+        except Exception as _e:
+            print(f"[CP3 Runner] WARNING: early CUDA priming failed: {_e}", flush=True)
 
     def load_scene_entries(a):
         """Load scene entries from manifest or single --raw/--out args."""
@@ -794,6 +947,14 @@ def main():
     except Exception as e:
         print("Cellpose denoise not available in CP3 env:", e)
         sys.exit(1)
+
+    # Re-assert cudnn.benchmark=False after cellpose import in case it enabled it.
+    # On Blackwell SM 12.0 first-inference autotune is ~50s per fresh subprocess.
+    torch.backends.cudnn.benchmark = False
+    print(
+        f"[CP3 Runner] cudnn.benchmark={torch.backends.cudnn.benchmark} (False = skip autotune)",
+        flush=True,
+    )
 
     def parse_channels(s: str, raw: str):
         if s.strip().lower() == "all":
@@ -1195,6 +1356,9 @@ def main():
             cap = torch.cuda.get_device_capability(i)
             print(f"[CP3 Runner]   GPU {i}: {torch.cuda.get_device_name(i)} (SM {cap[0]}.{cap[1]})", flush=True)
 
+        # CUDA was already primed early (before bioio/cellpose imports) to
+        # work around the Blackwell + torch 2.12 cuBLASLt ordering bug.
+
     # Load gpu_slots model instances per GPU device for concurrent inference.
     # More slots = more concurrent model.eval() calls per GPU.
     slots_per_device = max(1, args.gpu_slots)
@@ -1214,7 +1378,7 @@ def main():
                 model = None
                 for _attempt in range(3):
                     try:
-                        model = cp_denoise.DenoiseModel(gpu=True, model_type="denoise_cyto", nchan=1, chan2=False)
+                        model = cp_denoise.DenoiseModel(gpu=True, model_type=args.denoise_model, nchan=1, chan2=False)
                         break
                     except PermissionError:
                         if _attempt < 2:
@@ -1234,7 +1398,7 @@ def main():
                     model.net = model.net.to(explicit_device)
                 gpu_models.append((dev_id, model))
             print(
-                f"[CP3 Runner] {slots_per_device} model(s) loaded on GPU {dev_id} (device={explicit_device})",
+                f"[CP3 Runner] {slots_per_device} {args.denoise_model} model(s) loaded on GPU {dev_id} (device={explicit_device})",
                 flush=True,
             )
     else:
@@ -1247,7 +1411,7 @@ def main():
             model = None
             for _attempt in range(3):
                 try:
-                    model = cp_denoise.DenoiseModel(gpu=args.gpu, model_type="denoise_cyto", nchan=1, chan2=False)
+                    model = cp_denoise.DenoiseModel(gpu=args.gpu, model_type=args.denoise_model, nchan=1, chan2=False)
                     break
                 except PermissionError:
                     if _attempt < 2:
@@ -1259,7 +1423,10 @@ def main():
                     else:
                         raise
             gpu_models.append((-1, model))
-        print(f"[CP3 Runner] {slots_per_device} model(s) initialized on default GPU", flush=True)
+        print(
+            f"[CP3 Runner] {slots_per_device} {args.denoise_model} model(s) initialized on default GPU",
+            flush=True,
+        )
 
     # Load scene entries (manifest or single --raw/--out)
     scene_entries = load_scene_entries(args)
@@ -1419,6 +1586,14 @@ def main():
 
                 channel_float_stats = denoiser.get_float_stats()
                 if channel_float_stats:
+                    for ch_id, ch_stats in channel_float_stats.items():
+                        print(
+                            f"[CP3 Runner] Ch{ch_id} float stats: "
+                            f"min={ch_stats['min']:.4f}, max={ch_stats['max']:.4f}, "
+                            f"p99={ch_stats['p99']:.4f}, p99.9={ch_stats['p99.9']:.4f}, "
+                            f"mode={ch_stats['mode']:.4f}, samples_used={ch_stats.get('samples_used', 0)}",
+                            flush=True,
+                        )
                     # With flat queue, stats are mixed across scenes.
                     # Save the combined stats to each scene's output dir.
                     for _scene_key, out_root in scene_out_dirs.items():
@@ -1487,10 +1662,14 @@ def main():
 
                 print(f"[CP3 Runner] Channel {ch}: raw_stem={raw_stem}, scene_idx={scene_idx}", flush=True)
 
-                # Initialize float stats collection for this channel
-                ch_float_samples = []
-                ch_float_mins = []
-                ch_float_maxs = []
+                # Initialize float stats collection for this channel.
+                # Accumulate full float arrays (bounded by a bytes cap) so
+                # percentiles/histogram reflect the true distribution rather
+                # than a strided subsample.
+                ch_float_flats: list[np.ndarray] = []
+                ch_float_bytes = 0
+                ch_float_mins: list[float] = []
+                ch_float_maxs: list[float] = []
 
                 # Choose appropriate iterator based on input type
                 if is_tiff_dir:
@@ -1610,13 +1789,13 @@ def main():
                             if zi % max(1, z // 5) == 0:
                                 _log_mem(f"denoise slice z={zi} T={t_idx} C={ch}")
 
-                    # Collect float statistics before conversion
+                    # Collect float statistics before conversion. Append the
+                    # full output (bounded by bytes cap; unbiased random
+                    # sampling when over cap) so percentiles/histogram do not
+                    # miss sparse high-intensity tails like mitotic nuclei.
                     ch_float_mins.append(float(out.min()))
                     ch_float_maxs.append(float(out.max()))
-                    # Sample pixels for histogram (subsample to limit memory)
-                    out_flat = out.flatten()
-                    step = max(1, len(out_flat) // 10000)
-                    ch_float_samples.extend(out_flat[::step].tolist())
+                    ch_float_bytes = _accumulate_for_stats(ch_float_flats, ch_float_bytes, out)
 
                     # Convert denoised float output to uint16
                     print(f"[CP3 Runner] Denoised output range: min={out.min():.4f}, max={out.max():.4f}", flush=True)
@@ -1644,38 +1823,15 @@ def main():
                     _log_mem(f"after save T={t_idx} C={ch}")
                     processed += 1
 
-                # After processing all timepoints for this channel, compute and save float stats
-                if ch_float_samples:
-                    import json
-
-                    samples_arr = np.array(ch_float_samples)
-                    float_stats = {
-                        "channel": ch,
-                        "min": min(ch_float_mins),
-                        "max": max(ch_float_maxs),
-                        "mean": float(np.mean(samples_arr)),
-                        "p50": float(np.percentile(samples_arr, 50)),
-                        "p95": float(np.percentile(samples_arr, 95)),
-                        "p99": float(np.percentile(samples_arr, 99)),
-                        "p99.9": float(np.percentile(samples_arr, 99.9)),
-                        "histogram": {"counts": [], "bin_edges": [], "bin_centers": []},
-                    }
-                    # Compute histogram in float space
-                    hist_counts, hist_edges = np.histogram(samples_arr, bins=100)
-                    float_stats["histogram"]["counts"] = hist_counts.tolist()
-                    float_stats["histogram"]["bin_edges"] = hist_edges.tolist()
-                    float_stats["histogram"]["bin_centers"] = [
-                        (hist_edges[i] + hist_edges[i + 1]) / 2 for i in range(len(hist_counts))
-                    ]
-
-                    # Calculate mode (most frequent bin)
-                    mode_idx = int(np.argmax(hist_counts))
-                    float_stats["mode"] = float(float_stats["histogram"]["bin_centers"][mode_idx])
-
+                # After processing all timepoints for this channel, compute
+                # and save float stats from the accumulated full arrays.
+                float_stats = _compute_float_stats_from_flats(ch_float_flats, ch, ch_float_mins, ch_float_maxs)
+                if float_stats is not None:
                     channel_float_stats[ch] = float_stats
                     print(
                         f"[CP3 Runner] Ch{ch} float stats: min={float_stats['min']:.4f}, max={float_stats['max']:.4f}, "
-                        f"p99={float_stats['p99']:.4f}, mode={float_stats['mode']:.4f}",
+                        f"p99={float_stats['p99']:.4f}, p99.9={float_stats['p99.9']:.4f}, mode={float_stats['mode']:.4f}, "
+                        f"samples_used={float_stats.get('samples_used', 0)}",
                         flush=True,
                     )
 
