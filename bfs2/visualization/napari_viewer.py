@@ -11,7 +11,6 @@ Lines: 226-450, 883-1111, 1185-1433
 import glob
 import json
 import os
-from typing import Optional
 
 import numpy as np
 from scipy import ndimage
@@ -610,7 +609,7 @@ def add_image_layer(
     position: str,
     scale: tuple[float, float, float],
     blending: str = 'additive',
-    channel: Optional[int] = None
+    channel: int | None = None
 ):
     """
     Add raw image layer to Napari viewer with optimized 3D settings.

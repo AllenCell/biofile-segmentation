@@ -25,9 +25,7 @@ locations:
 from __future__ import annotations
 
 import csv
-import json
 import logging
-import os
 import shutil
 import time
 from collections.abc import Callable
@@ -387,7 +385,7 @@ def copy_to_network(
                     shutil.rmtree(dst_path)
                 else:
                     if output_callback:
-                        output_callback(f"  SKIPPED (exists)")
+                        output_callback("  SKIPPED (exists)")
                     success_count += 1
                     continue
 
