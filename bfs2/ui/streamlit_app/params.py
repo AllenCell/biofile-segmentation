@@ -3044,40 +3044,33 @@ def project_root_changed() -> bool:
 
 
 def init_params() -> dict[str, str]:
-    """Initialize parameters from CSV or defaults."""
+    """Initialize parameters from CSV or defaults.
+
+    If the loaded CSV contains a ``project_root`` value that differs from the
+    current session project root, automatically switch to that project root and
+    reload from its CSV.  This ensures the app honours the project_root saved in
+    the CSV rather than always defaulting to ``Path.cwd() / "project"``.
+    """
     csv_path = get_params_csv_path()
     project_root = Path(st.session_state.get("project_root", "project"))
     params = ensure_default_params(csv_path)
+
+    # If the CSV specifies a different project_root, follow it and reload
+    csv_project_root = params.get("project_root", "").strip()
+    if csv_project_root and Path(csv_project_root) != project_root:
+        candidate = Path(csv_project_root)
+        candidate_csv = candidate / "configs" / "processing_parameters.csv"
+        if candidate_csv.exists():
+            st.session_state["project_root"] = str(candidate)
+            project_root = candidate
+            csv_path = candidate_csv
+            params = ensure_default_params(csv_path)
 
     st.session_state["params"] = params
     st.session_state["params_csv_path"] = csv_path
     st.session_state["params_project_root"] = str(project_root)
     st.session_state["_params_widget_reload_required"] = True
     return params
-
-
-def ensure_project_dir_synced(
-    project_root: str | Path,
-    *,
-    file_list_csv: str | Path | None = None,
-) -> Path:
-    """Ensure the project's processing_parameters.csv exists and reflects the
-    current project_root (and optionally file_list_csv).
-
-    Mirrors the "Create Project Dir" sidebar button so callers don't have to
-    click it manually. Idempotent: safe to invoke on every project_root or
-    file-list change. Returns the CSV path.
-    """
-    project_path = Path(project_root)
-    configs_path = project_path / "configs"
-    configs_path.mkdir(parents=True, exist_ok=True)
-    csv_path = configs_path / "processing_parameters.csv"
-    ensure_default_params(csv_path)
-    updates: dict[str, str] = {"project_root": str(project_root)}
-    if file_list_csv is not None:
-        updates["file_list_csv"] = str(file_list_csv)
-    update_params_in_csv(csv_path, updates, stage_hint="io")
-    return csv_path
 
 
 def get_params() -> dict[str, str]:

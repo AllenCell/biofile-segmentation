@@ -2466,11 +2466,6 @@ def render_crop_dimensions_table(file_path: str, meta: dict):
         csv_path = paths_csv_dir / f"file_list_{timestamp}.csv"
         dataset_df.to_csv(csv_path, index=False)
         set_state("csv_filepath", str(csv_path))
-        # Keep processing_parameters.csv consistent with the current
-        # project_root and newly-saved file list.
-        from ..params import ensure_project_dir_synced
-
-        ensure_project_dir_synced(project_root, file_list_csv=csv_path)
         st.success(f"Saved to {csv_path.name}")
 
 
@@ -5391,11 +5386,6 @@ def render_file_table(df: pd.DataFrame, params: dict):
             csv_path = paths_csv_dir / f"file_paths_{timestamp}.csv"
             df.to_csv(csv_path, index=False)
             set_state("csv_filepath", str(csv_path))
-            # Keep processing_parameters.csv consistent with the current
-            # project_root and newly-saved file list.
-            from ..params import ensure_project_dir_synced
-
-            ensure_project_dir_synced(project_root, file_list_csv=csv_path)
             st.success(f"Saved to {csv_path.name}")
 
     # Display columns - include scene, br_path, and crop dimensions if present
