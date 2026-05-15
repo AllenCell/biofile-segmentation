@@ -281,6 +281,11 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$REPO_ROOT"
 
+# Redirect uv's Python installs and cache into the install directory
+# to avoid home directory restrictions (e.g. group policy on Windows/WSL)
+export UV_PYTHON_INSTALL_DIR="${REPO_ROOT}/.uv-python"
+export UV_CACHE_DIR="${REPO_ROOT}/.uv-cache"
+
 echo -e "${YELLOW}[5/8] Working directory: ${REPO_ROOT}${NC}"
 
 # -----------------------------------------------------------------------------
@@ -579,6 +584,14 @@ for dep in deps:
 print()
 print('\033[0;32mInstallation complete!\033[0m')
 "
+
+# Clean up temporary uv Python/cache directories
+for tmp_dir in .uv-python .uv-cache; do
+    if [ -d "${REPO_ROOT}/${tmp_dir}" ]; then
+        echo -e "  Cleaning up ${tmp_dir}..."
+        rm -rf "${REPO_ROOT}/${tmp_dir}"
+    fi
+done
 
 echo ""
 echo -e "${GREEN}=============================================${NC}"
