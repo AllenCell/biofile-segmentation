@@ -64,7 +64,7 @@ def read_repo_url() -> str:
     return "https://github.com/AllenCell/biofile-segmentation.git"
 
 
-def patch_installer_constants(version: str, repo_url: str) -> str:
+def patch_installer_constants(version: str, repo_url: str, branch: str) -> str:
     """Read installer source and patch in current version/repo info."""
     pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text())
     base_deps = pyproject["project"].get("dependencies", [])
@@ -74,6 +74,11 @@ def patch_installer_constants(version: str, repo_url: str) -> str:
     source = re.sub(
         r'BFS2_REPO_URL = "[^"]*"',
         f'BFS2_REPO_URL = "{repo_url}"',
+        source,
+    )
+    source = re.sub(
+        r'BFS2_BRANCH = "[^"]*"',
+        f'BFS2_BRANCH = "{branch}"',
         source,
     )
     source = re.sub(
@@ -230,6 +235,12 @@ def main():
         action="store_true",
         help="Clean build artifacts before building",
     )
+    parser.add_argument(
+        "--tag",
+        default=None,
+        help="Git tag to embed in the installer for clone fallback (e.g., v2.6.0). "
+        "Defaults to 'v{version}' derived from pyproject.toml.",
+    )
     args = parser.parse_args()
 
     output_dir = Path(args.output_dir).resolve()
@@ -237,8 +248,11 @@ def main():
     # Read project metadata from pyproject.toml
     version = read_version()
     repo_url = read_repo_url()
+    tag = args.tag.strip() if args.tag else None
+    tag = tag or f"v{version}"
     print(f"Building BFS2 installer v{version}")
     print(f"  Repository: {repo_url}")
+    print(f"  Branch/tag: {tag}")
     print(f"  Platform:   {platform.system()} {platform.machine()}")
     print(f"  Bundle src: {args.bundle_source}")
     print(f"  Output:     {output_dir}")
@@ -251,7 +265,7 @@ def main():
                 shutil.rmtree(d)
 
     # Patch version into installer source
-    patched_source = patch_installer_constants(version, repo_url)
+    patched_source = patch_installer_constants(version, repo_url, tag)
 
     # Generate spec file
     spec_path = build_spec(
@@ -297,7 +311,7 @@ def main():
     exe_path = output_dir / exe_name
     if exe_path.exists():
         size_mb = exe_path.stat().st_size / (1024 * 1024)
-        print(f"\nBuild successful!")
+        print("\nBuild successful!")
         print(f"  Executable: {exe_path}")
         print(f"  Size:       {size_mb:.1f} MB")
     else:

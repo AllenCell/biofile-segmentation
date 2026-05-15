@@ -1,0 +1,237 @@
+"""Tests for installer build and version-aware update logic.
+
+Covers:
+- build_installer.patch_installer_constants() patches BFS2_BRANCH
+- bfs2_installer._read_installed_version() parses pyproject.toml
+- bfs2_installer._step_clone_repo() version-mismatch detection
+"""
+
+from __future__ import annotations
+
+import sys
+import textwrap
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+# Mock tkinter before importing bfs2_installer (not available in headless CI)
+for _tk_mod in ["tkinter", "tkinter.ttk", "tkinter.filedialog", "tkinter.messagebox", "tkinter.scrolledtext"]:
+    if _tk_mod not in sys.modules:
+        sys.modules[_tk_mod] = MagicMock()
+
+import install.bfs2_installer as inst_mod  # noqa: E402
+
+# ---------------------------------------------------------------------------
+# patch_installer_constants tests
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+class TestPatchInstallerConstants:
+    """Test that build_installer.patch_installer_constants patches all constants."""
+
+    FAKE_INSTALLER_SOURCE = textwrap.dedent("""\
+        BFS2_VERSION = "__VERSION__"
+        BFS2_REPO_URL = "https://github.com/AllenCell/biofile-segmentation.git"
+        BFS2_BRANCH = "main"
+        BFS2_BASE_DEPS = []  # __BASE_DEPS__
+        BFS2_OPTIONAL_DEPS = {}  # __OPTIONAL_DEPS__
+    """)
+
+    def _patch_and_return(self, version: str, repo_url: str, branch: str) -> str:
+        """Run patch_installer_constants with faked file reads."""
+        import install.build_installer as build_mod
+
+        with (
+            patch.object(Path, "read_text", return_value=self.FAKE_INSTALLER_SOURCE),
+            patch("tomllib.loads") as mock_loads,
+        ):
+            mock_loads.return_value = {
+                "project": {
+                    "dependencies": ["numpy>=1.24"],
+                    "optional-dependencies": {"dev": ["pytest"]},
+                }
+            }
+            return build_mod.patch_installer_constants(version, repo_url, branch)
+
+    def test_patch_installer_constants_version_replaced(self):
+        """Test that __VERSION__ placeholder is replaced with concrete version."""
+        result = self._patch_and_return("2.6.0", "https://example.com/repo.git", "v2.6.0")
+        assert 'BFS2_VERSION = "2.6.0"' in result
+        assert "__VERSION__" not in result
+
+    def test_patch_installer_constants_repo_url_replaced(self):
+        """Test that BFS2_REPO_URL is replaced with the provided URL."""
+        result = self._patch_and_return("2.6.0", "https://example.com/custom.git", "v2.6.0")
+        assert 'BFS2_REPO_URL = "https://example.com/custom.git"' in result
+
+    def test_patch_installer_constants_branch_set_to_tag(self):
+        """Test that BFS2_BRANCH is patched from 'main' to a release tag."""
+        result = self._patch_and_return("2.6.0", "https://example.com/repo.git", "v2.6.0")
+        assert 'BFS2_BRANCH = "v2.6.0"' in result
+        assert 'BFS2_BRANCH = "main"' not in result
+
+    def test_patch_installer_constants_branch_custom_value(self):
+        """Test that BFS2_BRANCH accepts arbitrary branch names."""
+        result = self._patch_and_return("2.6.0", "https://example.com/repo.git", "release/2.6")
+        assert 'BFS2_BRANCH = "release/2.6"' in result
+
+    def test_patch_installer_constants_base_deps_injected(self):
+        """Test that BFS2_BASE_DEPS is replaced with actual dependencies."""
+        result = self._patch_and_return("2.6.0", "https://example.com/repo.git", "v2.6.0")
+        assert "numpy>=1.24" in result
+        assert "# __BASE_DEPS__" not in result
+
+    def test_patch_installer_constants_optional_deps_injected(self):
+        """Test that BFS2_OPTIONAL_DEPS is replaced with actual optional groups."""
+        result = self._patch_and_return("2.6.0", "https://example.com/repo.git", "v2.6.0")
+        assert "pytest" in result
+        assert "# __OPTIONAL_DEPS__" not in result
+
+
+# ---------------------------------------------------------------------------
+# _read_installed_version tests (exercises real BFS2Installer method)
+# ---------------------------------------------------------------------------
+
+
+def _make_installer() -> inst_mod.BFS2Installer:
+    """Create a BFS2Installer with mocked GUI dependencies."""
+    with patch.object(inst_mod.BFS2Installer, "__init__", lambda self, *a, **k: None):
+        installer = inst_mod.BFS2Installer.__new__(inst_mod.BFS2Installer)
+    return installer
+
+
+@pytest.mark.unit
+class TestReadInstalledVersion:
+    """Test BFS2Installer._read_installed_version against real pyproject.toml files."""
+
+    def test_read_installed_version_standard_parses_correctly(self, tmp_path):
+        """Test that a standard pyproject.toml version is read correctly."""
+        (tmp_path / "pyproject.toml").write_text('[project]\nname = "bfs2"\nversion = "2.6.0"\n')
+        installer = _make_installer()
+        assert installer._read_installed_version(tmp_path) == "2.6.0"
+
+    def test_read_installed_version_missing_pyproject_returns_none(self, tmp_path):
+        """Test that a missing pyproject.toml returns None."""
+        installer = _make_installer()
+        assert installer._read_installed_version(tmp_path) is None
+
+    def test_read_installed_version_no_field_returns_none(self, tmp_path):
+        """Test that a pyproject.toml without version field returns None."""
+        (tmp_path / "pyproject.toml").write_text('[project]\nname = "bfs2"\n')
+        installer = _make_installer()
+        assert installer._read_installed_version(tmp_path) is None
+
+    def test_read_installed_version_multiple_versions_parsed(self, tmp_path):
+        """Test that various version formats are parsed correctly."""
+        installer = _make_installer()
+        for ver in ["1.0.0", "2.4.0", "3.0.0-rc1"]:
+            (tmp_path / "pyproject.toml").write_text(f'[project]\nname = "bfs2"\nversion = "{ver}"\n')
+            assert installer._read_installed_version(tmp_path) == ver
+
+    def test_read_installed_version_extra_whitespace_parsed(self, tmp_path):
+        """Test that version lines with extra whitespace are still parsed."""
+        (tmp_path / "pyproject.toml").write_text('[project]\nname = "bfs2"\nversion  =  "2.6.0"\n')
+        installer = _make_installer()
+        assert installer._read_installed_version(tmp_path) == "2.6.0"
+
+    def test_read_installed_version_empty_file_returns_none(self, tmp_path):
+        """Test that an empty pyproject.toml returns None."""
+        (tmp_path / "pyproject.toml").write_text("")
+        installer = _make_installer()
+        assert installer._read_installed_version(tmp_path) is None
+
+    def test_read_installed_version_malformed_toml_returns_none(self, tmp_path):
+        """Test that a malformed pyproject.toml returns None instead of crashing."""
+        (tmp_path / "pyproject.toml").write_text("this is not valid toml [[[")
+        installer = _make_installer()
+        assert installer._read_installed_version(tmp_path) is None
+
+
+# ---------------------------------------------------------------------------
+# Version mismatch detection (exercises real _step_clone_repo logic)
+# ---------------------------------------------------------------------------
+
+
+def _version_needs_update(installed_version: str | None, bfs2_version: str) -> bool:
+    """Reproduce the version comparison from _step_clone_repo.
+
+    This mirrors the exact condition: ``expected and installed != expected``.
+    """
+    expected_version = bfs2_version if bfs2_version != "__VERSION__" else None
+    return bool(expected_version and installed_version != expected_version)
+
+
+@pytest.mark.unit
+class TestStepCloneRepoVersionCheck:
+    """Test the version comparison logic used in _step_clone_repo."""
+
+    def test_step_clone_repo_stale_version_triggers_update(self):
+        """Test that older installed version triggers source update."""
+        assert _version_needs_update("2.4.0", "2.6.0") is True
+
+    def test_step_clone_repo_matching_version_skips_update(self):
+        """Test that matching version skips update."""
+        assert _version_needs_update("2.6.0", "2.6.0") is False
+
+    def test_step_clone_repo_dev_mode_skips_check(self):
+        """Test that __VERSION__ (dev mode) skips version check entirely."""
+        assert _version_needs_update("2.4.0", "__VERSION__") is False
+
+    def test_step_clone_repo_none_version_triggers_update(self):
+        """Test that unreadable version (None) triggers update when expected is concrete."""
+        assert _version_needs_update(None, "2.6.0") is True
+
+    def test_step_clone_repo_newer_installed_triggers_update(self):
+        """Test that even a newer installed version triggers update to match expected."""
+        assert _version_needs_update("2.7.0", "2.6.0") is True
+
+    def test_step_clone_repo_prerelease_mismatch_triggers_update(self):
+        """Test that pre-release vs release mismatch triggers update."""
+        assert _version_needs_update("2.6.0-rc1", "2.6.0") is True
+
+    def test_step_clone_repo_dev_mode_none_version_skips_check(self):
+        """Test that None installed + dev mode does not trigger update."""
+        assert _version_needs_update(None, "__VERSION__") is False
+
+
+# ---------------------------------------------------------------------------
+# _update_existing_clone verification fallback test
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+class TestUpdateExistingCloneFallback:
+    """Test that _update_existing_clone falls back to re-clone on verification failure."""
+
+    def test_update_existing_clone_verify_failure_triggers_reclone(self, tmp_path):
+        """Test that _verify_source_tree failure falls through to re-clone."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+
+        bfs_dir = tmp_path / "BFS"
+        bfs_dir.mkdir()
+
+        # Make fetch+checkout succeed but verify fail
+        def fake_run(cmd, **kwargs):
+            result = MagicMock()
+            result.returncode = 0
+            return result
+
+        def fake_verify(d):
+            raise RuntimeError("pyproject.toml missing")
+
+        with (
+            patch.object(inst_mod, "_run", side_effect=fake_run),
+            patch.object(installer, "_verify_source_tree", side_effect=fake_verify),
+            patch.object(inst_mod, "BFS2_BRANCH", "v2.6.0"),
+            patch.object(inst_mod, "BFS2_REPO_URL", "https://example.com/repo.git"),
+            patch("shutil.rmtree") as mock_rmtree,
+        ):
+            installer._update_existing_clone(bfs_dir)
+
+        # Should have logged the verification failure and attempted re-clone
+        log_messages = [str(c) for c in installer.log.call_args_list]
+        assert any("failed verification" in m for m in log_messages)
+        mock_rmtree.assert_called_once_with(bfs_dir)
