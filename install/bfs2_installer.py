@@ -578,7 +578,7 @@ class BFS2Installer:
     def _step_install_bfs2(self):
         bfs_dir = self.install_dir / "BFS"
         venv_dir = bfs_dir / ".venv"
-        extras = []
+        extras = ["label-free"]
         if self.gpu:
             extras.append("gpu")
         if self.dev:
