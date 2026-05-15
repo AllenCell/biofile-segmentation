@@ -186,7 +186,7 @@ def generate_env_bfs2_gpu(core: dict[str, str], opt: dict) -> str:
 
     torch_ver = gpu_deps.get("torch", ">=2.11")
     torchvision_ver = gpu_deps.get("torchvision", ">=0.26")
-    cupy_ver = gpu_deps.get("cupy-cuda13x", ">=14.0")
+    cupy_ver = gpu_deps.get("cupy-cuda13x", "==14.0.1")
     nvcomp_ver = gpu_deps.get("nvidia-nvcomp-cu13", ">=5.1")
 
     lines = textwrap.dedent(f"""\
@@ -479,7 +479,7 @@ def generate_requirements_gpu(opt: dict) -> str:
         "# Check your CUDA version: nvidia-smi",
         "",
         "# GPU array operations (CUDA 13.x)",
-        f"cupy-cuda13x{d.get('cupy-cuda13x', '>=14.0')}",
+        f"cupy-cuda13x{d.get('cupy-cuda13x', '==14.0.1')}",
         "",
         "# GPU compression codec",
         f"nvidia-nvcomp-cu13{d.get('nvidia-nvcomp-cu13', '>=5.1')}",

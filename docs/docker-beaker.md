@@ -84,11 +84,55 @@ The same image runs:
    sudo nvidia-ctk runtime configure --runtime=docker
    sudo systemctl restart docker
    ```
-3. **NVIDIA GPU drivers** (CUDA 13.x compatible)
+3. **NVIDIA GPU drivers** — see [Driver Compatibility](#driver-compatibility) below for exact version requirements.
 
 Verify GPU access:
 ```bash
-docker run --rm --gpus all nvidia/cuda:13.0.1-base-ubuntu24.04 nvidia-smi
+docker run --rm --gpus all nvidia/cuda:13.2.0-base-ubuntu24.04 nvidia-smi
+```
+
+#### Driver Compatibility
+
+The BFS2 Docker image is built on `nvidia/cuda:13.2.0-cudnn-*-ubuntu24.04`. Per the official [NVIDIA CUDA Toolkit Release Notes](https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/), the native driver requirement table is:
+
+| CUDA Toolkit    | Linux x86_64 driver | Windows x86_64 driver |
+|-----------------|---------------------|-----------------------|
+| CUDA 13.2 GA    | ≥ 595.45.04         | N/A                   |
+| CUDA 13.1 U1    | ≥ 590.48.01         | N/A                   |
+| CUDA 13.1 GA    | ≥ 590.44.01         | N/A                   |
+| CUDA 13.0 U2    | ≥ 580.95.05         | N/A                   |
+| CUDA 13.0 U1    | ≥ 580.82.07         | N/A                   |
+| CUDA 13.0 GA    | ≥ 580.65.06         | N/A                   |
+
+NVIDIA lists **N/A for Windows** on all CUDA 13.x releases because Windows users run cross-cut driver branches (e.g. R595) that aren't tied to specific toolkit GA releases. For Windows / WSL2, NVIDIA's R595 branch driver (e.g. **595.97 "optimized for Blackwell"**, released 2026-03-24) is the recommended path.
+
+##### Minor Version Compatibility (MVC)
+
+CUDA 13.x supports **Minor Version Compatibility**: any driver `>= 580` can run any CUDA 13.x toolkit, including 13.2, without upgrading the driver. This is guaranteed by NVIDIA's compatibility contract:
+
+| CTK Version | MVC Driver Range (min → max) |
+|-------------|------------------------------|
+| **13.x**    | **>= 580** → no maximum      |
+
+##### What this means for BFS2
+
+| Host driver                   | Supported? | How |
+|-------------------------------|-----------|-----|
+| **Linux ≥ 595.45.04**         | ✅ Native | CUDA 13.2 native support |
+| **Linux 580–594**             | ✅ MVC    | Forward compat via MVC |
+| **Windows WSL2 / R595 (595.97)** | ✅ Native | R595 branch Blackwell-optimized |
+| **Windows WSL2 / 580+**       | ✅ MVC    | Forward compat via MVC |
+| **Linux < 580 / Windows < 580** | ❌ | Upgrade driver required |
+
+The BFS2 Dockerfile sets `ENV NVIDIA_REQUIRE_CUDA="cuda>=13.2"` to override the base image's strict driver allowlist (which only lists 535/570/580/590 tested branches and would reject 595+ on strict evaluation). The override relies on NVIDIA's MVC guarantee so any driver ≥ 580 is accepted.
+
+Check your host driver:
+```bash
+# Linux
+nvidia-smi --query-gpu=driver_version --format=csv,noheader
+
+# Windows (PowerShell, from host — not inside WSL)
+nvidia-smi.exe --query-gpu=driver_version --format=csv,noheader
 ```
 
 ### For Beaker
@@ -139,8 +183,10 @@ The image uses a multi-stage build for minimal size:
 
 | Stage | Base Image | Purpose | Size |
 |-------|-----------|---------|------|
-| Builder | `nvidia/cuda:13.0.1-devel-ubuntu24.04` | Compile native extensions | ~8 GB |
-| Runtime | `nvidia/cuda:13.0.1-runtime-ubuntu24.04` | Run BFS2 pipeline | ~4 GB |
+| Builder | `nvidia/cuda:13.2.0-cudnn-devel-ubuntu24.04` | Compile native extensions | ~8 GB |
+| Runtime | `nvidia/cuda:13.2.0-cudnn-runtime-ubuntu24.04` | Run BFS2 pipeline | ~4 GB |
+
+The **cudnn** variants include NVIDIA cuDNN which is required by PyTorch and Cellpose for GPU acceleration of convolutional neural networks.
 
 **Dual Python environments:**
 - `.venv` — Main: Cellpose 4, CuPy, PyTorch, all pipeline stages
@@ -626,7 +672,7 @@ Push to main → Release Please → Creates release PR
 
 ```bash
 # Verify NVIDIA runtime is configured
-docker run --rm --gpus all nvidia/cuda:13.0.1-base-ubuntu24.04 nvidia-smi
+docker run --rm --gpus all nvidia/cuda:13.2.0-base-ubuntu24.04 nvidia-smi
 
 # If "could not select device driver", install nvidia-container-toolkit:
 sudo apt-get install -y nvidia-container-toolkit

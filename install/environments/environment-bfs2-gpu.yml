@@ -56,7 +56,7 @@ dependencies:
   - pip
   - pip:
       # GPU acceleration
-      - cupy-cuda13x>=14.0
+      - cupy-cuda13x==14.0.1
       - nvidia-nvcomp-cu13>=5.1
 
       # Cellpose 4 (for segmentation, will use GPU automatically)
