@@ -789,73 +789,6 @@ if ($Dev) {
 $oldErrorAction = $ErrorActionPreference
 $ErrorActionPreference = "Continue"
 
-# Python 3.14: pre-install pylibCZIrw 6.0.1 from a fork release because
-# Zeiss/pylibCZIrw has no cp314 wheels on PyPI yet. bioio-czi will then
-# resolve its transitive dep as already satisfied. Remove once upstream
-# ships cp314 wheels.
-#
-# Gate on the venv's *actual* interpreter, not $PythonVersion. The earlier
-# bootstrap may fall back to a system Python (3.13/3.12) when 3.14 isn't
-# available, so the requested string can diverge from the truth.
-#
-# Append "t" for free-threaded builds so we don't try to install a cp314
-# wheel on a cp314t interpreter — `sys.version_info` reports `(3, 14)` for
-# both, but their ABIs are not compatible.
-$venvPython = Join-Path (Get-Location) ".venv\Scripts\python.exe"
-$actualPyMinor = ""
-if (Test-Path $venvPython) {
-    $pyProbe = 'import sys, sysconfig; t = "t" if sysconfig.get_config_var("Py_GIL_DISABLED") else ""; print(f"{sys.version_info.major}.{sys.version_info.minor}{t}")'
-    # Capture before .Trim() — invoking .Trim() on $null throws
-    # InvalidOperationException and pollutes the log even though the
-    # error-action policy lets execution continue.
-    $probeOut = & $venvPython -c $pyProbe 2>$null
-    if ($LASTEXITCODE -eq 0 -and $probeOut) {
-        $actualPyMinor = ($probeOut | Select-Object -First 1).Trim()
-    }
-}
-# Architecture must match: win_amd64 is the only Windows wheel built.
-# PROCESSOR_ARCHITECTURE returns "x86" when running 32-bit PowerShell under
-# WOW64 on a 64-bit OS, so prefer PROCESSOR_ARCHITEW6432 when present.
-$is64BitOS = [Environment]::Is64BitOperatingSystem
-$procArch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
-$archAMD64 = ($procArch -eq "AMD64") -or ($procArch -eq "x86_64")
-if ($actualPyMinor -eq "3.14" -and $is64BitOS -and $archAMD64) {
-    $pylibczirwWheel = "https://github.com/derekthirstrup/pylibczirw/releases/download/v6.0.1-cp314/pylibczirw-6.0.1-cp314-cp314-win_amd64.whl"
-    $expectedSha = "d5e6a3d3a52b48c82e391c2e75f4c7ec441fb25a4d406d0494d97bcb936380d4"
-    Write-Host "  Pre-installing pylibCZIrw 6.0.1 (cp314 wheel from fork)..." -ForegroundColor Cyan
-    $tmpWheel = Join-Path $env:TEMP "pylibczirw-6.0.1-cp314-cp314-win_amd64.whl"
-    try {
-        Invoke-WebRequest -Uri $pylibczirwWheel -OutFile $tmpWheel -UseBasicParsing
-    } catch {
-        Write-Host "  ERROR: pylibCZIrw cp314 wheel download failed: $_" -ForegroundColor Red
-        $ErrorActionPreference = $oldErrorAction
-        throw "pylibCZIrw cp314 download failed (url: $pylibczirwWheel)"
-    }
-    $actualSha = (Get-FileHash -Path $tmpWheel -Algorithm SHA256).Hash.ToLower()
-    if ($actualSha -ne $expectedSha) {
-        Remove-Item -Force $tmpWheel -ErrorAction SilentlyContinue
-        Write-Host "  ERROR: pylibCZIrw cp314 wheel SHA256 mismatch — refusing to install." -ForegroundColor Red
-        Write-Host "    Expected: $expectedSha" -ForegroundColor Red
-        Write-Host "    Actual:   $actualSha" -ForegroundColor Red
-        $ErrorActionPreference = $oldErrorAction
-        throw "pylibCZIrw cp314 SHA256 mismatch"
-    }
-    Write-Host "  SHA256 verified" -ForegroundColor Green
-    & uv pip install $tmpWheel 2>&1 | Write-Host
-    $installRC = $LASTEXITCODE
-    Remove-Item -Force $tmpWheel -ErrorAction SilentlyContinue
-    if ($installRC -ne 0) {
-        Write-Host "  ERROR: pylibCZIrw cp314 pre-install failed" -ForegroundColor Red
-        $ErrorActionPreference = $oldErrorAction
-        throw "pylibCZIrw cp314 pre-install failed"
-    }
-} elseif ($PythonVersion -eq "3.14") {
-    # User asked for 3.14 but either the venv interpreter didn't match or the
-    # architecture isn't covered. Continue without pre-install — pip will try
-    # a source build (likely to fail without MSVC).
-    Write-Host "  Skipping pylibCZIrw cp314 pre-install: venv Python is '$actualPyMinor' / arch '$env:PROCESSOR_ARCHITECTURE'. Pip may attempt a source build." -ForegroundColor Yellow
-}
-
 if ($extras.Count -gt 0) {
     $extrasStr = $extras -join ","
     Write-Host "  Installing with extras: [$extrasStr]" -ForegroundColor Cyan
@@ -972,35 +905,13 @@ if ($InstallCp3) {
         # Install packages - cellpose<4.0 gets Cellpose 3.x
         & uv pip install --python .venv-cp3 "cellpose>=3.0,<4.0" bioio tifffile numpy psutil 2>&1 | Write-Host
 
-        # Install PyTorch for GPU support if requested.
-        # Default to cu132 (CUDA 13.2 - needs NVIDIA driver R580+). If
-        # nvidia-smi reports an older driver, fall back to cu130 (R570+).
+        # Install PyTorch for GPU support if requested
         if ($InstallGpu) {
             Write-Host "  Installing PyTorch with CUDA for CP3..." -ForegroundColor Cyan
-            $TorchIndex = "https://download.pytorch.org/whl/cu132"
-            $nvSmi = Get-Command nvidia-smi -ErrorAction SilentlyContinue
-            if ($nvSmi) {
-                try {
-                    $driverLine = (& nvidia-smi --query-gpu=driver_version --format=csv,noheader 2>$null | Select-Object -First 1)
-                    if ($driverLine) {
-                        $driverVer = $driverLine.Trim()
-                        $driverMajor = [int]($driverVer -split '\.')[0]
-                        if ($driverMajor -lt 570) {
-                            Write-Host "    Driver $driverVer < R570 - CUDA 13.x is unsupported. Please upgrade your NVIDIA driver to R570 or newer." -ForegroundColor Red
-                            throw "Unsupported NVIDIA driver for GPU install (requires R570+)."
-                        } elseif ($driverMajor -lt 580) {
-                            Write-Host "    Driver $driverVer < R580 - using cu130 fallback for CP3" -ForegroundColor Cyan
-                            $TorchIndex = "https://download.pytorch.org/whl/cu130"
-                        }
-                    }
-                } catch {
-                    Write-Host "    WARNING: Could not parse NVIDIA driver version ($($_.Exception.Message)); defaulting to cu132." -ForegroundColor Yellow
-                }
-            }
-            & uv pip install --python .venv-cp3 torch==2.12.0 torchvision==0.27.0 --index-url $TorchIndex 2>&1 | Write-Host
+            & uv pip install --python .venv-cp3 torch torchvision --index-url https://download.pytorch.org/whl/cu130 2>&1 | Write-Host
         } else {
             Write-Host "  Installing PyTorch CPU-only for CP3..." -ForegroundColor Cyan
-            & uv pip install --python .venv-cp3 torch==2.12.0 torchvision==0.27.0 2>&1 | Write-Host
+            & uv pip install --python .venv-cp3 torch torchvision 2>&1 | Write-Host
         }
 
         $ErrorActionPreference = $oldErrorAction

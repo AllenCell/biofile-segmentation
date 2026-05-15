@@ -27,8 +27,6 @@ import tempfile
 import threading
 import time
 import tkinter as tk
-import urllib.error
-import urllib.request
 import zipfile
 from pathlib import Path
 from tkinter import filedialog, messagebox, scrolledtext, ttk
@@ -44,39 +42,15 @@ BFS2_BRANCH = "main"
 BFS2_BASE_DEPS = []  # __BASE_DEPS__
 BFS2_OPTIONAL_DEPS = {}  # __OPTIONAL_DEPS__
 
-ALL_PYTHON_VERSIONS = ["3.13", "3.14", "3.14t"]
+ALL_PYTHON_VERSIONS = ["3.13", "3.14"]
 DEFAULT_PYTHON = "3.13"
 CP3_PYTHON = "3.13"
-# Default torch wheel index (CUDA 13.2 — needs NVIDIA driver R580+).
-# Installer detects driver at install time and substitutes cu130 if R570.
-PYTORCH_CU132_INDEX = "https://download.pytorch.org/whl/cu132"
-PYTORCH_CU130_INDEX = "https://download.pytorch.org/whl/cu130"
-PYTORCH_CUDA13_EXTRA_INDEX = PYTORCH_CU132_INDEX  # kept as fallback constant
-CU132_MIN_DRIVER_MAJOR = 580
+PYTORCH_CUDA13_EXTRA_INDEX = "https://download.pytorch.org/whl/cu130"
 PYTORCH_PACKAGES = ("torch", "torchvision")
-
-# Upstream pylibCZIrw on PyPI does not yet ship cp314 wheels. Until they do,
-# Python 3.14 installs pull the wheel from a fork release that builds the
-# same 6.0.1 source against 3.14. SHA256s pinned per asset — the installer
-# refuses to use any wheel whose hash doesn't match. Remove this whole
-# block once Zeiss/pylibCZIrw publishes cp314 wheels on PyPI.
-PYLIBCZIRW_CP314_RELEASE = "https://github.com/derekthirstrup/pylibczirw/releases/download/v6.0.1-cp314"
-PYLIBCZIRW_CP314_VERSION = "6.0.1"
-PYLIBCZIRW_CP314_SHA256 = {
-    "win_amd64": "d5e6a3d3a52b48c82e391c2e75f4c7ec441fb25a4d406d0494d97bcb936380d4",
-    "linux_x86_64": "e2cb092fe40ede879d2040fa3dd0d21460e8852e31a5e13a8377db1b6058c89e",
-    "macosx_11_0_arm64": "52e3d6c6292b8f6f65eae0ae39b2ba00b94dc3474c0b9d7e60308451d43fc001",
-}
 
 IS_WINDOWS = platform.system() == "Windows"
 IS_LINUX = platform.system() == "Linux"
-IS_MACOS = platform.system() == "Darwin"
-# platform.machine() returns "x86_64"/"AMD64" on x86-64, "aarch64"/"arm64" on
-# 64-bit ARM. Normalize to handle every common spelling.
-_MACHINE = platform.machine().lower()
-IS_X86_64 = _MACHINE in ("x86_64", "amd64")
-IS_ARM64 = _MACHINE in ("aarch64", "arm64")
-PYTHON_VERSIONS = ALL_PYTHON_VERSIONS
+PYTHON_VERSIONS = ["3.13"] if IS_WINDOWS else ALL_PYTHON_VERSIONS
 
 
 # ---------------------------------------------------------------------------
@@ -183,55 +157,7 @@ class BFS2Installer:
         self._uv: str | None = None
         self._using_bundled_source = False
         self._bundled_wheel: Path | None = None
-        self._torch_index_url: str | None = None  # resolved on first use via _select_torch_index
         self._normalize_requested_python_version()
-
-    def _select_torch_index(self) -> str:
-        """Pick the PyTorch wheel index based on the installed NVIDIA driver.
-
-        Default is cu132 (needs driver R580+ for Blackwell). If nvidia-smi
-        reports a driver major < 580, falls back to cu130 (R570 baseline).
-        If nvidia-smi is unavailable (no GPU, or CLI missing), defaults to cu132
-        on the assumption that the user requested GPU install for a reason.
-        Result is cached for the lifetime of the installer.
-        """
-        if self._torch_index_url is not None:
-            return self._torch_index_url
-        if not self.gpu:
-            self._torch_index_url = PYTORCH_CU132_INDEX
-            return self._torch_index_url
-        try:
-            result = _run(
-                ["nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"],
-                log_fn=lambda _msg: None,
-            )
-            if result.returncode == 0 and result.stdout:
-                first_line = result.stdout.strip().splitlines()[0].strip()
-                driver_major = int(first_line.split(".")[0])
-                if driver_major >= CU132_MIN_DRIVER_MAJOR:
-                    self.log(
-                        f"  Detected NVIDIA driver {first_line} (>= R{CU132_MIN_DRIVER_MAJOR}). "
-                        "Using PyTorch CUDA 13.2 wheels."
-                    )
-                    self._torch_index_url = PYTORCH_CU132_INDEX
-                else:
-                    self.log(
-                        f"  Detected NVIDIA driver {first_line} (< R{CU132_MIN_DRIVER_MAJOR}). "
-                        "Falling back to PyTorch CUDA 13.0 wheels — Blackwell perf "
-                        "improvements present only in cu132 will be unavailable. "
-                        f"Update your driver to R{CU132_MIN_DRIVER_MAJOR}+ for cu132."
-                    )
-                    self._torch_index_url = PYTORCH_CU130_INDEX
-                return self._torch_index_url
-        except (FileNotFoundError, ValueError, IndexError, OSError):
-            pass
-        self.log(
-            "  Could not detect NVIDIA driver via nvidia-smi. "
-            f"Defaulting to PyTorch CUDA 13.2. If your driver is < R{CU132_MIN_DRIVER_MAJOR}, "
-            "torch install will fail — re-run with cu130 by editing PYTORCH_CU132_INDEX."
-        )
-        self._torch_index_url = PYTORCH_CU132_INDEX
-        return self._torch_index_url
 
     # -- Steps ---------------------------------------------------------------
 
@@ -265,37 +191,12 @@ class BFS2Installer:
         return True
 
     def _normalize_requested_python_version(self):
-        """Surface warnings about wheel availability for the chosen Python version."""
-        if self.python_version == "3.14":
-            # Upstream pylibCZIrw on PyPI has no cp314 wheels yet. We pre-install
-            # from a fork release (PYLIBCZIRW_CP314_RELEASE) before the main
-            # `uv pip install` runs; bioio-czi then resolves its dep as already
-            # satisfied. Drop this hop once Zeiss ships cp314 on PyPI.
+        """Collapse user-selected versions to combinations the installer can actually support."""
+        if IS_WINDOWS and self.python_version == "3.14":
+            self.python_version = DEFAULT_PYTHON
             self.log(
-                "  NOTE: Python 3.14 selected. Upstream pylibCZIrw has no cp314 "
-                "wheels on PyPI yet; the installer will pre-install pylibCZIrw "
-                f"{PYLIBCZIRW_CP314_VERSION} from the derekthirstrup/pylibczirw "
-                "fork release."
-            )
-        if self.python_version == "3.14t":
-            # cupy-cuda13x 14.0.1 ships no cp314t wheel (tracking: cupy/cupy#8998).
-            # pylibCZIrw also has no cp314t wheel (upstream or fork) — would have
-            # to build from source. Two install paths:
-            #   (a) If the user has CUDA Toolkit + a C++ compiler, pip falls back
-            #       to building cupy (and pylibCZIrw, if needed) from source.
-            #       Expect ~30–60 minutes on first build.
-            #   (b) If no toolkit/compiler, the build fails. The user can skip
-            #       the GPU extra (CPU-only) or fall back to Python 3.14.
-            # A future GHA that pre-builds cp314t wheels would let us point at
-            # stable URLs and skip the source build entirely.
-            self.log(
-                "  NOTE: Python 3.14t (free-threaded) selected. Neither cupy-cuda13x "
-                "nor pylibCZIrw have cp314t wheels yet (cupy/cupy#8998 and Zeiss "
-                "upstream). Pip will attempt to build them from source — requires "
-                "CUDA Toolkit + C++ compiler; first build takes ~30–60 min. "
-                "Torch 2.12.0 has cp314t wheels and will install normally. If the "
-                "source builds fail, re-run without the GPU extra or downgrade "
-                "to Python 3.14."
+                "  Python 3.14 currently fails on Windows during the "
+                "bioio-czi/pylibczirw dependency install. Using Python 3.13 instead."
             )
 
     def _step_install_uv(self):
@@ -677,16 +578,11 @@ class BFS2Installer:
 
     def _find_system_python(self) -> str | None:
         """Find a system-installed Python >= 3.12, preferring the requested version."""
-        # Candidate executable names, ordered by preference. If the user requested
-        # a free-threaded build (e.g. "3.14t"), try the t-suffixed binary first
-        # since it's a distinct interpreter from the GIL build.
+        # Candidate executable names, ordered by preference
         candidates: list[str] = []
-        is_free_threaded = self.python_version.endswith("t")
         base = self.python_version.replace("t", "")
         major_minor = base.split(".")
         if len(major_minor) == 2:
-            if is_free_threaded:
-                candidates.append(f"python{base}t")
             candidates.append(f"python{base}")
         candidates += ["python3.13", "python3.12", "python3", "python"]
         if IS_WINDOWS:
@@ -772,12 +668,6 @@ class BFS2Installer:
     def _step_install_bfs2(self):
         bfs_dir = self.install_dir / "BFS"
         venv_dir = bfs_dir / ".venv"
-
-        # Pre-install pylibCZIrw cp314 wheel from the fork release when the
-        # user picked Python 3.14, since upstream ships no cp314 wheels on
-        # PyPI yet. Must run before bioio-czi's transitive dep resolution.
-        self._preinstall_pylibczirw_cp314(venv_dir, bfs_dir)
-
         extras = ["label-free"]
         if self.gpu:
             extras.append("gpu")
@@ -826,7 +716,7 @@ class BFS2Installer:
                     ]
                     if self.gpu:
                         self.log("  Installing PyTorch CUDA packages with uv...")
-                        torch_cmd += ["--index-url", self._select_torch_index()]
+                        torch_cmd += ["--index-url", PYTORCH_CUDA13_EXTRA_INDEX]
                     else:
                         self.log("  Installing PyTorch CPU-only packages with uv...")
                     result = _run(
@@ -850,116 +740,6 @@ class BFS2Installer:
         )
         if result.returncode != 0:
             raise RuntimeError(f"pip install failed: {result.stderr}")
-
-    def _detect_venv_python_minor(self, venv_dir: Path) -> str | None:
-        """Return the venv interpreter's "major.minor[t]" tag, or None on failure.
-
-        Examples: "3.13", "3.14", "3.14t" (free-threaded). self.python_version
-        is the user's *requested* version; uv can fall back to a different
-        system Python (3.13/3.12) during venv creation when the requested one
-        is blocked or unavailable. The actual interpreter governs which wheel
-        tag pip will accept, so we gate the cp314 pre-install on it.
-
-        Appending "t" for free-threaded builds matters because
-        sys.version_info reports `(3, 14)` for both regular and free-threaded
-        Python 3.14, but their wheel ABIs (cp314 vs cp314t) are distinct.
-        """
-        py = self._venv_python(venv_dir)
-        if not py or not Path(py).exists():
-            return None
-        probe = (
-            "import sys, sysconfig; "
-            "t = 't' if sysconfig.get_config_var('Py_GIL_DISABLED') else ''; "
-            "print(f'{sys.version_info.major}.{sys.version_info.minor}{t}')"
-        )
-        try:
-            result = _run([py, "-c", probe], log_fn=lambda _msg: None)
-        except (OSError, subprocess.SubprocessError):
-            return None
-        if result.returncode != 0:
-            return None
-        return (result.stdout or "").strip() or None
-
-    def _preinstall_pylibczirw_cp314(self, venv_dir: Path, bfs_dir: Path) -> None:
-        """Install pylibCZIrw from a fork release wheel when the venv is cp314.
-
-        Upstream Zeiss/pylibCZIrw ships no cp314 wheels on PyPI yet, so bioio-czi's
-        transitive resolution would fall back to a source build (requiring MSVC on
-        Windows). Pre-installing satisfies bioio-czi's dep before its own install
-        runs. The wheel is downloaded, its SHA256 verified against
-        PYLIBCZIRW_CP314_SHA256, and installed from the local path — refusing to
-        proceed on hash mismatch. Remove once Zeiss publishes cp314 wheels.
-        """
-        # Gate on the venv's REAL interpreter, not the requested string. uv may
-        # have fallen back to a different system Python during venv creation.
-        venv_py_minor = self._detect_venv_python_minor(venv_dir)
-        if venv_py_minor != "3.14":
-            return
-
-        # Gate on OS *and* CPU architecture. Hardcoding by OS alone would send
-        # a Windows-ARM64 user the win_amd64 wheel and fail at import.
-        if IS_WINDOWS and IS_X86_64:
-            platform_tag = "win_amd64"
-        elif IS_LINUX and IS_X86_64:
-            platform_tag = "linux_x86_64"
-        elif IS_MACOS and IS_ARM64:
-            platform_tag = "macosx_11_0_arm64"
-        else:
-            self.log(
-                f"  Skipping pylibCZIrw cp314 pre-install: no cp314 wheel for "
-                f"{platform.system()}-{platform.machine()}. Pip may attempt a "
-                "source build."
-            )
-            return
-
-        wheel_filename = f"pylibczirw-{PYLIBCZIRW_CP314_VERSION}-cp314-cp314-{platform_tag}.whl"
-        wheel_url = f"{PYLIBCZIRW_CP314_RELEASE}/{wheel_filename}"
-        expected_sha = PYLIBCZIRW_CP314_SHA256.get(platform_tag)
-        if not expected_sha:
-            raise RuntimeError(
-                f"No SHA256 pinned for platform tag '{platform_tag}'. "
-                f"Update PYLIBCZIRW_CP314_SHA256 in bfs2_installer.py."
-            )
-
-        self.log(
-            f"  Pre-installing pylibCZIrw {PYLIBCZIRW_CP314_VERSION} from fork "
-            f"release (cp314 wheel for {platform_tag})..."
-        )
-
-        # Download to a temp file, verify SHA256, install from local path.
-        # Aborting on hash mismatch protects against a compromised/replaced
-        # release asset on the fork.
-        with tempfile.TemporaryDirectory(prefix="pylibczirw_cp314_") as tmpdir:
-            local_path = Path(tmpdir) / wheel_filename
-            self.log(f"  Downloading {wheel_url}")
-            try:
-                urllib.request.urlretrieve(wheel_url, local_path)
-            except (OSError, urllib.error.URLError) as e:
-                raise RuntimeError(f"pylibCZIrw cp314 wheel download failed: {e}\n  URL: {wheel_url}") from e
-
-            hasher = hashlib.sha256()
-            with local_path.open("rb") as fh:
-                for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-                    hasher.update(chunk)
-            actual_sha = hasher.hexdigest()
-            if actual_sha != expected_sha:
-                raise RuntimeError(
-                    "pylibCZIrw cp314 wheel SHA256 mismatch — refusing to install.\n"
-                    f"  URL:      {wheel_url}\n"
-                    f"  Expected: {expected_sha}\n"
-                    f"  Actual:   {actual_sha}\n"
-                    "If you trust a new fork release, update "
-                    "PYLIBCZIRW_CP314_SHA256 in bfs2_installer.py."
-                )
-            self.log(f"  SHA256 verified ({actual_sha[:16]}...)")
-
-            result = _run(
-                [self._uv, "pip", "install", "--python", self._venv_python(venv_dir), str(local_path)],
-                cwd=bfs_dir,
-                log_fn=self.log,
-            )
-            if result.returncode != 0:
-                raise RuntimeError(f"pylibCZIrw cp314 pip install failed: {result.stderr}")
 
     def _resolve_dependency_requirements(self, extras: list[str]) -> list[str]:
         """Expand bundled base and extra dependencies into concrete requirement strings."""
@@ -1094,15 +874,14 @@ class BFS2Installer:
             "--python",
             self._venv_python(cp3_dir),
             "--reinstall",
-            "torch==2.12.0",
-            "torchvision==0.27.0",
+            "torch>=2.11",
+            "torchvision>=0.26",
         ]
         if self.gpu:
             self.log("  Removing any preinstalled CPU PyTorch packages from CP3...")
             self._remove_pytorch_packages(cp3_dir, bfs_dir)
             self.log("  Installing PyTorch with CUDA for CP3...")
-            # CP3 uses the same index as the main env (cu132 default with cu130 fallback).
-            torch_cmd.extend(["--index-url", self._select_torch_index()])
+            torch_cmd.extend(["--index-url", PYTORCH_CUDA13_EXTRA_INDEX])
         else:
             self.log("  Installing PyTorch CPU-only for CP3...")
 

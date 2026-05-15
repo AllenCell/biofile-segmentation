@@ -454,24 +454,22 @@ conda activate BFS-gpu
 # Uninstall existing
 pip uninstall torch torchvision
 
-# Reinstall with CUDA 13.2 (default — R580+ drivers, Blackwell-optimized)
-pip3 install torch==2.12.0 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu132
+# Reinstall with CUDA 13.x
+pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu130
 
 # Verify
 python -c "import torch; print(torch.cuda.is_available())"
 ```
 
-**Solution 3: Check driver / CUDA version compatibility**
+**Solution 3: Check CUDA version compatibility**
 ```bash
-# Check driver version (the toolkit ships with the wheel)
-nvidia-smi --query-gpu=driver_version --format=csv,noheader
+# Check CUDA version
+nvidia-smi | grep "CUDA Version"
 
-# Pick the wheel index based on driver major version:
-# - R580+ → cu132 (default; full Blackwell perf for Cellpose 4)
-pip3 install torch==2.12.0 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu132
-# - R570-R579 → cu130 (fallback)
-pip3 install torch==2.12.0 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu130
-# - Older → upgrade the driver first; CUDA 12.x is no longer supported.
+# Install matching PyTorch
+# CUDA 13.x: pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu130
+# CUDA 12.x (legacy): pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu121
+# CUDA 11.x: pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu118
 ```
 
 ---
@@ -572,16 +570,14 @@ channels:
   - nvidia
   - defaults
 dependencies:
-  - python=3.13
-  - pytorch==2.12.0
-  # PyTorch with CUDA 13.2 (default, R580+ drivers) installed via pip:
-  # pip3 install torch==2.12.0 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu132
-  # Fallback for R570+ drivers:
-  # pip3 install torch==2.12.0 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu130
-  - numpy>=2.4
+  - python=3.12
+  - pytorch>=2.0.0
+  # Install PyTorch with CUDA 13.x via pip:
+  # pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu130
+  - numpy>=1.24.0
   - pip
   - pip:
-      - cupy-cuda13x==14.0.1  # GPU acceleration (CUDA 13.x)
+      - cupy-cuda13x>=13.0.0  # GPU acceleration
       - cellpose>=4.0.7
       - streamlit>=1.28.0
 ```

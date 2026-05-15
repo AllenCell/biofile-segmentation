@@ -197,6 +197,3 @@ track_fps,10,visualization,Track video FPS
 track_tail,10,visualization,Track tail length
 track_color_by,track_id,visualization,Track coloring
 track_show_ids,False,visualization,Show track IDs
-analytics_catalog_dir,,analytics,Override location for the global feature catalog (default: ~/.bfs2/catalog)
-analytics_auto_register,True,analytics,Auto-register feature runs to the catalog after run_features() completes
-analytics_default_union_mode,by_name,analytics,DuckDB union mode for cross-run aggregation: all | by_name | intersect

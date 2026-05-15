@@ -258,10 +258,8 @@ conda activate BFS-gpu
 # Uninstall existing PyTorch
 pip uninstall torch torchvision
 
-# Install with CUDA 13.2 (default; needs NVIDIA driver R580+)
-pip3 install torch==2.12.0 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu132
-# Or CUDA 13.0 fallback (R570+ drivers):
-# pip3 install torch==2.12.0 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu130
+# Install with CUDA 13.x
+pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu130
 
 # Verify
 python -c "import torch; print(f'CUDA available: {torch.cuda.is_available()}')"
@@ -275,24 +273,22 @@ RuntimeError: CUDA error: no kernel image is available for execution on the devi
 ```
 
 **Solution:**
-Check driver version (this is what actually matters — the CUDA toolkit ships with the wheel):
+Check CUDA compatibility:
 ```bash
-nvidia-smi --query-gpu=driver_version --format=csv,noheader
+# Check driver CUDA version
+nvidia-smi
+# Look for "CUDA Version: 13.x"
 
-# Install PyTorch matching the detected driver:
-# R580+ → cu132 (default; full Blackwell perf)
-pip3 install torch==2.12.0 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu132
-# R570-R579 → cu130 (fallback)
-pip3 install torch==2.12.0 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu130
+# Install matching PyTorch
+pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu130
 ```
 
-**Supported CUDA / Driver Matrix:**
-
-| NVIDIA Driver | CUDA Wheel | PyTorch Install | Notes |
-|---|---|---|---|
-| ≥ R580 | cu132 | `pip3 install torch==2.12.0 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu132` | **Default.** Full Blackwell optimizations for Cellpose 4 |
-| ≥ R570, < R580 | cu130 | `pip3 install torch==2.12.0 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu130` | Fallback. Most Blackwell features work; cu132-only kernels unavailable |
-| < R570 | — | upgrade driver to R570+ | CUDA 12.x is no longer supported in this release |
+**CUDA Compatibility Matrix:**
+| GPU Driver | CUDA Toolkit | PyTorch Install |
+|------------|--------------|-----------------|
+| ≥555.42.02 | 13.x | pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu130 |
+| ≥520.61.05 | 12.x | pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu121 |
+| ≥450.80.02 | 11.x | pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu118 |
 
 ### CuPy Installation Issues
 

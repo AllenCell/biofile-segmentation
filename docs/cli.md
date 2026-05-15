@@ -661,35 +661,6 @@ Expected reproducibility target:
 
 ---
 
-## Analytics (cross-run feature catalog)
-
-The `bfs analytics` subcommands manage the global feature catalog that pools
-runs from multiple `output_dir`s into a shared store for ML training and
-cross-run queries. See `workflows/analytics.md` for full details.
-
-```bash
-bfs analytics list                                 # all registered runs
-bfs analytics list --tag cohort:hela               # filter by tag
-bfs analytics register run_001 /path/to/features   # manual registration
-bfs analytics tag run_001 cohort:hela,batch:may    # add tags
-bfs analytics export-training-set \
-    --tag cohort:hela --output train.parquet \
-    --union-mode by_name
-```
-
-By default the catalog lives at `~/.bfs2/catalog`. Resolution precedence
-(highest to lowest):
-
-1. `--catalog-dir` CLI flag
-2. `analytics_catalog_dir` in `processing_parameters.csv`
-3. `BFS2_CATALOG_DIR` environment variable
-4. `~/.bfs2/catalog` (default)
-
-The legacy per-project `bfs query` command remains available for ad-hoc SQL
-on a single project's features directory.
-
----
-
 ## Troubleshooting
 
 ### I do not know the parameter name
