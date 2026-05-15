@@ -23,6 +23,7 @@ try:
         Container,
         Label,
     )
+
     MAGICGUI_AVAILABLE = True
 except ImportError:
     MAGICGUI_AVAILABLE = False
@@ -122,6 +123,7 @@ def create_annotation_widget(state: ClassificationState):
             state.template = AnnotationTemplate()  # Uses DEFAULT_MITOTIC_STAGES
         elif template_choice == "Simple (4 classes)":
             from .annotations import create_custom_template
+
             state.template = create_custom_template(
                 name="simple",
                 description="Simple cell classification",
@@ -130,7 +132,7 @@ def create_annotation_widget(state: ClassificationState):
                     {"name": "apoptotic", "shortcut": "2", "color": "#FF0000", "description": "Dying cell"},
                     {"name": "mitotic", "shortcut": "3", "color": "#0000FF", "description": "Dividing cell"},
                     {"name": "other", "shortcut": "4", "color": "#808080", "description": "Other/uncertain"},
-                ]
+                ],
             )
         # Sync annotation manager with new template
         for cls in state.template.class_names:
@@ -214,7 +216,9 @@ def create_annotation_widget(state: ClassificationState):
             source="manual",
         )
 
-        print(f"[INFO] Annotated object {object_id} at t={timepoint} (scene={state.current_scene_id}) as '{state.current_class}'")
+        print(
+            f"[INFO] Annotated object {object_id} at t={timepoint} (scene={state.current_scene_id}) as '{state.current_class}'"
+        )
 
         # Update counts display
         if hasattr(state, "counts_display"):
@@ -264,7 +268,9 @@ def create_annotation_widget(state: ClassificationState):
                     source="manual",
                 )
 
-                print(f"[INFO] Annotated object {object_id} at t={timepoint} (scene={state.current_scene_id}) as '{state.current_class}'")
+                print(
+                    f"[INFO] Annotated object {object_id} at t={timepoint} (scene={state.current_scene_id}) as '{state.current_class}'"
+                )
                 _update_counts_display(state)
             else:
                 print("[WARN] No object selected. Click on an object first.")
@@ -394,12 +400,11 @@ def create_annotation_widget(state: ClassificationState):
 
                 if len(X) > 0:
                     import pandas as pd
+
                     # Create training data DataFrame
-                    training_df = pd.DataFrame(
-                        X, columns=state.feature_loader.feature_columns
-                    )
-                    training_df['class_label'] = y
-                    training_df['sample_id'] = sample_ids
+                    training_df = pd.DataFrame(X, columns=state.feature_loader.feature_columns)
+                    training_df["class_label"] = y
+                    training_df["sample_id"] = sample_ids
 
                     # Save merged training data
                     training_path = classification_dir / "training_data.csv"
@@ -411,7 +416,8 @@ def create_annotation_widget(state: ClassificationState):
                     class_mapping = dict(enumerate(class_names))
                     class_mapping_path = classification_dir / "class_mapping.json"
                     import json
-                    with open(class_mapping_path, 'w') as f:
+
+                    with open(class_mapping_path, "w") as f:
                         json.dump(class_mapping, f, indent=2)
                     print(f"[INFO] Saved class mapping to: {class_mapping_path}")
                 else:
@@ -427,6 +433,7 @@ def create_annotation_widget(state: ClassificationState):
         except Exception as e:
             print(f"[ERROR] Failed to save training data: {e}")
             import traceback
+
             traceback.print_exc()
 
     # Create container widget
@@ -482,8 +489,10 @@ def create_training_widget(state: ClassificationState):
             state.feature_loader = FeatureLoader.from_csv(features_path)
             state.features_path = features_path
 
-            print(f"[INFO] Loaded {len(state.feature_loader)} samples with "
-                  f"{len(state.feature_loader.feature_columns)} features")
+            print(
+                f"[INFO] Loaded {len(state.feature_loader)} samples with "
+                f"{len(state.feature_loader.feature_columns)} features"
+            )
             print(f"[INFO] Feature columns: {state.feature_loader.feature_columns[:5]}...")
         except Exception as e:
             print(f"[ERROR] Failed to load features: {e}")
@@ -540,7 +549,8 @@ def create_training_widget(state: ClassificationState):
             print(f"[INFO] Training {model_type} classifier on {len(X)} samples...")
             state.trainer = ClassifierTrainer(model_type=model_type)
             result = state.trainer.fit(
-                X, y,
+                X,
+                y,
                 class_names=class_names,
                 feature_names=state.feature_loader.feature_columns,
                 cv_folds=cv_folds,
@@ -553,7 +563,7 @@ def create_training_widget(state: ClassificationState):
             print(f"Accuracy: {result.accuracy:.3f}")
             print(f"Balanced Accuracy: {result.balanced_accuracy:.3f}")
             if result.cv_scores is not None:
-                print(f"CV Accuracy: {result.cv_scores.mean():.3f} (+/- {result.cv_scores.std()*2:.3f})")
+                print(f"CV Accuracy: {result.cv_scores.mean():.3f} (+/- {result.cv_scores.std() * 2:.3f})")
             print("\nPer-class F1 scores:")
             for i, name in enumerate(class_names):
                 print(f"  {name}: {result.f1[i]:.3f}")
@@ -562,6 +572,7 @@ def create_training_widget(state: ClassificationState):
         except Exception as e:
             print(f"[ERROR] Training failed: {e}")
             import traceback
+
             traceback.print_exc()
 
     @magicgui(
@@ -697,6 +708,7 @@ def create_prediction_widget(state: ClassificationState):
         except Exception as e:
             print(f"[ERROR] Prediction failed: {e}")
             import traceback
+
             traceback.print_exc()
 
     @magicgui(
@@ -735,6 +747,7 @@ def create_prediction_widget(state: ClassificationState):
         except Exception as e:
             print(f"[ERROR] Visualization failed: {e}")
             import traceback
+
             traceback.print_exc()
 
     def _visualize_predictions(state):
@@ -744,7 +757,7 @@ def create_prediction_widget(state: ClassificationState):
         # Create color map from template colors (hex to RGBA)
         def hex_to_rgba(hex_color: str, alpha: float = 1.0) -> list:
             """Convert hex color to RGBA list."""
-            hex_color = hex_color.lstrip('#')
+            hex_color = hex_color.lstrip("#")
             r = int(hex_color[0:2], 16) / 255.0
             g = int(hex_color[2:4], 16) / 255.0
             b = int(hex_color[4:6], 16) / 255.0
@@ -906,6 +919,14 @@ def add_classification_to_napari(
         area="right",
         name="Cell Classification",
     )
+    try:
+        from qtpy.QtWidgets import QDockWidget
+
+        dock_widget.setFeatures(
+            QDockWidget.DockWidgetFloatable | QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetClosable
+        )
+    except Exception:
+        pass
     print("[INFO] Added classification dock widget")
     if project_path:
         print(f"[INFO] Project folder: {project_path}")

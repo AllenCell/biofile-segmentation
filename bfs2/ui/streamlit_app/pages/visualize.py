@@ -1001,7 +1001,7 @@ def render_napari_tab(params: dict, project_root: Path):
 
     # ==================== LAUNCH BUTTON ====================
     st.divider()
-    if st.button("Launch Napari", type="primary", use_container_width=True):
+    if st.button("Launch Napari", type="primary", width="stretch"):
         # Get annotation filename settings
         ann_save_name = sm.get("viz_annotation_save_name") or "annotations"
         ann_add_timestamp = bool(sm.get("viz_ann_add_timestamp"))
@@ -1091,7 +1091,7 @@ def render_preview_tab(params: dict, project_root: Path):
             sm.checkbox("Log Scale", "preview_log", default=False)
             use_log_scale = sm.get("preview_log")
 
-        if st.button("Load Preview", use_container_width=True):
+        if st.button("Load Preview", width="stretch"):
             render_preview_image(source_path, source_type, z_slice, channel, timepoint, show_colorbar, use_log_scale)
 
 
@@ -1193,7 +1193,7 @@ def render_export_tab(params: dict, project_root: Path):
     )
     export_name = sm.get("export_name")
 
-    if st.button("Export", type="primary", use_container_width=True):
+    if st.button("Export", type="primary", width="stretch"):
         run_export(export_type, export_format, export_path, export_name, params, project_root)
 
 
@@ -1286,7 +1286,7 @@ def render_figures_tab(params: dict, project_root: Path):
     elif figure_type == "Spatial Distribution":
         render_spatial_figure_options(params)
 
-    if st.button("Generate Figure", type="primary", use_container_width=True):
+    if st.button("Generate Figure", type="primary", width="stretch"):
         generate_figure(figure_type, params, project_root)
 
 
@@ -2039,9 +2039,22 @@ print("[INFO] Creating track filter widget")
 track_filter_widget = create_track_filter_widget(state)
 state.track_filter_widget = track_filter_widget
 
-# Add the widgets to viewer (line 256-261 of launch_annotator.py)
-state.viewer.window.add_dock_widget(position_selector_widget, area="left", name="Position Selector")
-state.viewer.window.add_dock_widget(track_filter_widget, area="left", name="Track Filter")
+# Add the widgets to viewer (re-enable floating so panels can be detached)
+def _add_floatable(widget, **kwargs):
+    dw = state.viewer.window.add_dock_widget(widget, **kwargs)
+    try:
+        from qtpy.QtWidgets import QDockWidget
+        dw.setFeatures(
+            QDockWidget.DockWidgetFloatable
+            | QDockWidget.DockWidgetMovable
+            | QDockWidget.DockWidgetClosable
+        )
+    except Exception:
+        pass
+    return dw
+
+_add_floatable(position_selector_widget, area="left", name="Position Selector")
+_add_floatable(track_filter_widget, area="left", name="Track Filter")
 
 # Resolution scale widget — lets the user pick which pyramid level gets
 # rendered in 3D volume mode so napari does not default to the coarsest

@@ -1244,7 +1244,7 @@ def render_postprocessing_page():
         if st.button(
             "Copy to Network",
             key="btn_copy_network",
-            use_container_width=True,
+            width="stretch",
         ):
             save_params_csv_simple()
             _run_network_copy(
@@ -1260,7 +1260,7 @@ def render_postprocessing_page():
         if st.button(
             "Generate Manifest",
             key="btn_gen_manifest",
-            use_container_width=True,
+            width="stretch",
         ):
             save_params_csv_simple()
             _run_manifest_generation(
@@ -1278,7 +1278,7 @@ def render_postprocessing_page():
     btn_s1, btn_s2 = st.columns(2)
 
     with btn_s1:
-        if st.button("Save Parameters", key="save_params_postproc", use_container_width=True):
+        if st.button("Save Parameters", key="save_params_postproc", width="stretch"):
             save_params_csv_simple()
             st.success("Parameters saved to processing_parameters.csv")
 
@@ -1287,7 +1287,7 @@ def render_postprocessing_page():
             "Run All Postprocessing",
             key="btn_run_all_postproc",
             type="primary",
-            use_container_width=True,
+            width="stretch",
         ):
             save_params_csv_simple()
             # Step 1: OME-Zarr conversion — abort early if channel selection invalid
@@ -2032,7 +2032,7 @@ def _render_plugins_tab() -> None:
     if st.button(
         run_label,
         type="primary",
-        use_container_width=True,
+        width="stretch",
         disabled=any_validation_error,
         key="run_plugin_btn",
     ):

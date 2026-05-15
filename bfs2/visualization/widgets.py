@@ -428,12 +428,18 @@ def create_position_selector_widget(state: VisualizationState, available_scene_i
                     if arb.tracks_layers:
                         arb.tracks = arb.tracks_layers[0]
 
-                    state.viewer.window.add_dock_widget(
+                    _arb_dw = state.viewer.window.add_dock_widget(
                         arb,
                         area="right",
                         name="Arboretum",
                         add_vertical_stretch=False,
                     )
+                    try:
+                        from qtpy.QtWidgets import QDockWidget as _QDW
+
+                        _arb_dw.setFeatures(_QDW.DockWidgetFloatable | _QDW.DockWidgetMovable | _QDW.DockWidgetClosable)
+                    except Exception:
+                        pass
                     state.arboretum_widget = arb
                     print("[INFO] Added napari-arboretum lineage tree widget")
                 except Exception as e:
@@ -448,15 +454,11 @@ def create_position_selector_widget(state: VisualizationState, available_scene_i
                         name="Lineage Tree",
                         add_vertical_stretch=False,
                     )
-                    # Make the dock widget resizable when floated
+                    # Make the dock widget floatable, movable, and resizable
                     try:
-                        from qtpy.QtWidgets import QSizePolicy
+                        from qtpy.QtWidgets import QDockWidget as _QDW
 
-                        dock.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-                        dock.setMinimumSize(300, 400)
-                        # Also find the inner scroll area that napari wraps widgets in
-                        for child in dock.findChildren(type(ltw)):
-                            child.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+                        dock.setFeatures(_QDW.DockWidgetFloatable | _QDW.DockWidgetMovable | _QDW.DockWidgetClosable)
                     except Exception:
                         pass
                     state.lineage_tree_widget = ltw

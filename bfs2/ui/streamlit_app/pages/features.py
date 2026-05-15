@@ -430,14 +430,14 @@ def render_features_page():
     col1, col2, col3, col4, col5 = st.columns(5)
 
     with col1:
-        if st.button("Save Parameters", key="save_params_feat", use_container_width=True):
+        if st.button("Save Parameters", key="save_params_feat", width="stretch"):
             from ..params import save_params_csv_simple
 
             save_params_csv_simple()
             st.success("Parameters saved")
 
     with col2:
-        if st.button("Save & Run Features", type="primary", use_container_width=True, disabled=not can_run):
+        if st.button("Save & Run Features", type="primary", width="stretch", disabled=not can_run):
             from bfs2.utils.stop_flag import clear_stop
 
             from ..params import save_params_csv_simple
@@ -448,7 +448,7 @@ def render_features_page():
             run_features_action(params)
 
     with col3:
-        if st.button("Stop Processing", key="stop_feat", use_container_width=True):
+        if st.button("Stop Processing", key="stop_feat", width="stretch"):
             from bfs2.utils.stop_flag import request_stop
 
             request_stop(project_root)
