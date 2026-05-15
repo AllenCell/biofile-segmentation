@@ -58,9 +58,15 @@ Basic visualization::
     track_widget = create_track_filter_widget(state)
     state.track_filter_widget = track_widget
 
-    # Add to viewer
-    state.viewer.window.add_dock_widget(pos_widget, area='left')
-    state.viewer.window.add_dock_widget(track_widget, area='left')
+    # Add to viewer (re-enable floating so panels can be detached)
+    for _w, _a in [(pos_widget, 'left'), (track_widget, 'left')]:
+        _dw = state.viewer.window.add_dock_widget(_w, area=_a)
+        try:
+            from qtpy.QtWidgets import QDockWidget as _QDW
+
+            _dw.setFeatures(_QDW.DockWidgetFloatable | _QDW.DockWidgetMovable | _QDW.DockWidgetClosable)
+        except Exception:
+            pass
 
     # Run
     napari.run()

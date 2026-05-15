@@ -284,9 +284,21 @@ def main(  # pragma: no cover
     track_filter_widget = create_track_filter_widget(state)
     state.track_filter_widget = track_filter_widget
 
-    # Add the widgets to viewer
-    state.viewer.window.add_dock_widget(position_selector_widget, area="left", name="Position Selector")
-    state.viewer.window.add_dock_widget(track_filter_widget, area="left", name="Track Filter")
+    # Add the widgets to viewer (re-enable floating so panels can be detached)
+    def _add_floatable(widget, **kwargs):
+        dw = state.viewer.window.add_dock_widget(widget, **kwargs)
+        try:
+            from qtpy.QtWidgets import QDockWidget
+
+            dw.setFeatures(
+                QDockWidget.DockWidgetFloatable | QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetClosable
+            )
+        except Exception:
+            pass
+        return dw
+
+    _add_floatable(position_selector_widget, area="left", name="Position Selector")
+    _add_floatable(track_filter_widget, area="left", name="Track Filter")
 
     # Resolution scale widget — lets the user pick which pyramid level
     # gets rendered in 3D volume mode. napari defaults to the coarsest

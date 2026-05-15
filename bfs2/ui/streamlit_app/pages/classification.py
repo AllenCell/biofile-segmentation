@@ -1124,7 +1124,7 @@ def show_evaluation_popup(project_root: Path):
                 cm_df = pd.DataFrame(
                     cm, index=[f"True: {c}" for c in class_names], columns=[f"Pred: {c}" for c in class_names]
                 )
-                st.dataframe(cm_df, use_container_width=True)
+                st.dataframe(cm_df, width="stretch")
 
                 # Try to create a heatmap plot
                 try:
@@ -1209,7 +1209,7 @@ def show_evaluation_popup(project_root: Path):
                 metrics_data.append(row)
 
             metrics_df = pd.DataFrame(metrics_data)
-            st.dataframe(metrics_df, hide_index=True, use_container_width=True)
+            st.dataframe(metrics_df, hide_index=True, width="stretch")
 
         # Feature importance
         st.markdown("---")
@@ -1221,12 +1221,12 @@ def show_evaluation_popup(project_root: Path):
 
             # Bar chart
             try:
-                st.bar_chart(data=top_features.set_index("feature")["importance"], use_container_width=True)
+                st.bar_chart(data=top_features.set_index("feature")["importance"], width="stretch")
             except Exception:
                 pass
 
             # Also show as table
-            st.dataframe(top_features, hide_index=True, use_container_width=True)
+            st.dataframe(top_features, hide_index=True, width="stretch")
         else:
             st.info("Feature importances not available for this model type")
 
@@ -1992,20 +1992,20 @@ def run_prediction(params, project_root, model_path, min_confidence):
                 # Add total column
                 scene_class_counts["Total"] = scene_class_counts.sum(axis=1)
 
-                st.dataframe(scene_class_counts, use_container_width=True)
+                st.dataframe(scene_class_counts, width="stretch")
 
                 # Show as percentage too
                 with st.expander("Class Distribution (Percentages)"):
                     scene_class_pct = scene_class_counts.div(scene_class_counts["Total"], axis=0) * 100
                     scene_class_pct = scene_class_pct.drop(columns=["Total"])
-                    st.dataframe(scene_class_pct.round(1).astype(str) + "%", use_container_width=True)
+                    st.dataframe(scene_class_pct.round(1).astype(str) + "%", width="stretch")
 
             # Show timepoint distribution if available
             if "timepoint" in predictions.columns and predictions["timepoint"].nunique() > 1:
                 st.markdown("#### Class Distribution by Timepoint")
                 tp_class_counts = predictions.groupby(["timepoint", "predicted_class"]).size().unstack(fill_value=0)
                 tp_class_counts["Total"] = tp_class_counts.sum(axis=1)
-                st.dataframe(tp_class_counts, use_container_width=True)
+                st.dataframe(tp_class_counts, width="stretch")
 
             # Overall class distribution
             st.markdown("#### Overall Predicted Class Distribution")

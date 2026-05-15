@@ -2253,13 +2253,27 @@ def create_full_annotation_interface(
     # (handled in _update_object_id_on_select) to keep all masks visible on startup
 
     # Add widgets to viewer as separate dock widgets (following working example pattern)
-    viewer.window.add_dock_widget(annotation_widget, area="right", name="Annotations")
-    viewer.window.add_dock_widget(summary_widget, area="right", name="Annotation Summary")
-    viewer.window.add_dock_widget(bulk_assign_widget, area="right", name="Bulk Assign")
-    viewer.window.add_dock_widget(edit_class_color_widget, area="right", name="Edit Class Colors")
-    viewer.window.add_dock_widget(save_widget, area="right", name="Save Annotations")
-    viewer.window.add_dock_widget(load_widget, area="right", name="Load Annotations")
-    viewer.window.add_dock_widget(clear_widget, area="right", name="Clear Annotation")
+    # Re-enable floating/movable on each dock widget so users can detach
+    # and reposition panels away from the visualization viewport.
+    def _add_floatable(widget, **kwargs):
+        dw = viewer.window.add_dock_widget(widget, **kwargs)
+        try:
+            from qtpy.QtWidgets import QDockWidget
+
+            dw.setFeatures(
+                QDockWidget.DockWidgetFloatable | QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetClosable
+            )
+        except Exception:
+            pass
+        return dw
+
+    _add_floatable(annotation_widget, area="right", name="Annotations")
+    _add_floatable(summary_widget, area="right", name="Annotation Summary")
+    _add_floatable(bulk_assign_widget, area="right", name="Bulk Assign")
+    _add_floatable(edit_class_color_widget, area="right", name="Edit Class Colors")
+    _add_floatable(save_widget, area="right", name="Save Annotations")
+    _add_floatable(load_widget, area="right", name="Load Annotations")
+    _add_floatable(clear_widget, area="right", name="Clear Annotation")
 
     # Create predictions viewer widget if predictions_df is provided
     if predictions_df is not None:
@@ -2269,7 +2283,7 @@ def create_full_annotation_interface(
             predictions_df=predictions_df,
             state=state,
         )
-        viewer.window.add_dock_widget(predictions_widget, area="right", name="View Predictions")
+        _add_floatable(predictions_widget, area="right", name="View Predictions")
         print(f"[INFO] Added predictions viewer with {len(predictions_df)} predictions")
 
         # Connect predictions table selection handler AFTER widget is added to dock

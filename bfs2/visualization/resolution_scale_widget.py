@@ -493,5 +493,11 @@ def add_resolution_widget(
         viewer,
         default_blending=default_blending,
     )
-    viewer.window.add_dock_widget(widget, area=area, name="Resolution Scale")
+    dw = viewer.window.add_dock_widget(widget, area=area, name="Resolution Scale")
+    try:
+        from qtpy.QtWidgets import QDockWidget
+
+        dw.setFeatures(QDockWidget.DockWidgetFloatable | QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetClosable)
+    except Exception:
+        pass
     return widget

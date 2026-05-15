@@ -153,13 +153,13 @@ def render_sidebar():
             # Navigation buttons
             nav_col1, nav_col2 = st.columns(2)
             with nav_col1:
-                if st.button("↑ Parent", key="browse_parent", use_container_width=True):
+                if st.button("↑ Parent", key="browse_parent", width="stretch"):
                     parent = browse_dir.parent
                     if parent.exists():
                         set_state("browse_dir_path", str(parent))
                         st.rerun()
             with nav_col2:
-                if st.button("Select This", key="browse_select", type="primary", use_container_width=True):
+                if st.button("Select This", key="browse_select", type="primary", width="stretch"):
                     # Use pending value pattern to avoid widget-key error
                     # The pending value will be applied before the text_input widget on next rerun
                     set_state("_pending_project_root", str(browse_dir))
@@ -479,22 +479,22 @@ def render_home_page():
     col1, col2, col3, col4 = st.columns(4)
 
     with col1:
-        if st.button("Load Data", use_container_width=True, type="primary"):
+        if st.button("Load Data", width="stretch", type="primary"):
             set_state("current_page", "load_data")
             st.rerun()
 
     with col2:
-        if st.button("Pipeline", use_container_width=True):
+        if st.button("Pipeline", width="stretch"):
             set_state("current_page", "pipeline")
             st.rerun()
 
     with col3:
-        if st.button("Visualize", use_container_width=True):
+        if st.button("Visualize", width="stretch"):
             set_state("current_page", "visualization")
             st.rerun()
 
     with col4:
-        st.link_button("Documentation", "https://github.com/AllenCell/biofile-segmentation", use_container_width=True)
+        st.link_button("Documentation", "https://github.com/AllenCell/biofile-segmentation", width="stretch")
 
     # Show current data status
     st.divider()
