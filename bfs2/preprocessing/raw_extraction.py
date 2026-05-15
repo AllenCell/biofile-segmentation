@@ -599,129 +599,9 @@ def extract_scenes_to_tiff(
         raw_path_stem = raw_path.stem
 
     output_dir = Path(output_dir)
-    if not output_dir.is_absolute():
-        raise ValueError(
-            f"extract_scenes_to_tiff received relative output_dir={output_dir!r}. "
-            f"Callers must pass an absolute path (resolve against project_root before dispatch)."
-        )
-    # Default to True - skip existing outputs by default.
-    # Skip check runs BEFORE any worker-config logging or metadata loading so re-runs
-    # with existing outputs don't spam logs or do wasted work.
-    skip_if_exists = str(params.get("raw_skip_if_exists", "True")).lower() in ("true", "1", "yes")
-    debug_mode = str(params.get("debug_mode", "False")).lower() in ("true", "1", "yes")
-
-    # EARLY EXIT: Check if output already exists before expensive metadata loading.
-    # This avoids loading BioIO, crop calculation, etc. when outputs are already done.
-    # Logs per-scene skip decisions at INFO level (with absolute paths) so users can
-    # diagnose why skip-if-exists fails without enabling debug logging.
-    if skip_if_exists:
-        scenes_to_check = scenes or "all"
-        abs_output = output_dir
-        # Parse channel/timepoint expectations so we can detect partial outputs instead of
-        # skipping when only some expected channel TIFFs are present.
-        expected_channels: set[int] | None = None
-        ch_str = str(params.get("channels_to_process", "all")).strip().strip("[]")
-        if ch_str and ch_str.lower() != "all":
-            try:
-                expected_channels = {int(c.strip()) for c in ch_str.split(",") if c.strip()}
-            except ValueError:
-                expected_channels = None
-
-        expected_tp_count = 1
-        tp_range = params.get("tp_range") or params.get("timepoint_range")
-        if tp_range:
-            try:
-                s, _, e = str(tp_range).partition("-")
-                start = int(s)
-                end = int(e) if e else start
-                expected_tp_count = max(1, end - start + 1)
-            except (ValueError, TypeError):
-                expected_tp_count = 1
-
-        def _scene_complete(sd: Path) -> tuple[bool, str]:
-            if not sd.exists():
-                return False, f"scene dir does not exist: {sd}"
-            tif_count = sum(1 for _ in sd.glob("*.tif"))
-            if tif_count == 0:
-                return False, f"scene dir has no *.tif files: {sd}"
-            if expected_channels is None:
-                return True, f"scene dir has {tif_count} *.tif file(s)"
-            missing: list[str] = []
-            for ch in sorted(expected_channels):
-                for tp in range(1, expected_tp_count + 1):
-                    if not any(sd.glob(f"*_S*_C{ch}_T{tp:04d}.tif")):
-                        missing.append(f"C{ch}_T{tp:04d}")
-                        if len(missing) >= 3:
-                            break
-                if len(missing) >= 3:
-                    break
-            if missing:
-                return False, f"missing expected channel TIFFs ({', '.join(missing)}): {sd}"
-            return True, f"all expected channels present ({len(expected_channels)} ch x {expected_tp_count} tp)"
-
-        if scenes_to_check.lower() == "all":
-            # For scenes='all', we can only safely skip when expected_channels is known.
-            # Without it, we can't distinguish a single completed scene from a partial
-            # multi-scene extraction (we'd glob existing dirs but can't know the total).
-            if expected_channels is None:
-                logger.info(
-                    f"[save_raw] Skip-if-exists bypassed for {raw_path_stem}: "
-                    f"scenes='all' with no explicit channel list — falling through to metadata check"
-                )
-            else:
-                glob_pattern = f"{raw_path_stem}_S*"
-                existing_scene_dirs = [d for d in output_dir.glob(glob_pattern) if d.is_dir()]
-                if not existing_scene_dirs:
-                    logger.info(
-                        f"[save_raw] Skip-if-exists NOT triggered for {raw_path_stem}: "
-                        f"no scene folders matching '{glob_pattern}' under {abs_output}"
-                    )
-                else:
-                    first_incomplete = None
-                    for sd in existing_scene_dirs:
-                        complete, reason = _scene_complete(sd)
-                        if not complete:
-                            first_incomplete = reason
-                            break
-                    if first_incomplete is None:
-                        logger.info(
-                            f"[save_raw] Skip-if-exists triggered for {raw_path_stem}: "
-                            f"{len(existing_scene_dirs)} scene folder(s) complete under {abs_output}"
-                        )
-                        return
-                    logger.info(
-                        f"[save_raw] Skip-if-exists NOT triggered for {raw_path_stem}: "
-                        f"{first_incomplete} (checked under {abs_output})"
-                    )
-        else:
-            try:
-                scene_indices_check = [int(s.strip()) for s in str(scenes_to_check).split(",") if s.strip()]
-            except (ValueError, AttributeError):
-                scene_indices_check = []
-                logger.info(
-                    f"[save_raw] Skip check aborted for {raw_path_stem}: cannot parse scenes={scenes_to_check!r}"
-                )
-            if scene_indices_check:
-                all_complete = True
-                for s_idx in scene_indices_check:
-                    scene_dir = output_dir / f"{raw_path_stem}_S{s_idx}"
-                    complete, reason = _scene_complete(scene_dir)
-                    if not complete:
-                        logger.info(
-                            f"[save_raw] Skip-if-exists NOT triggered for {raw_path_stem} S{s_idx}: {reason} "
-                            f"(checked under {abs_output})"
-                        )
-                        all_complete = False
-                        break
-                if all_complete:
-                    logger.info(
-                        f"[save_raw] Skip-if-exists triggered for {raw_path_stem} scene(s) "
-                        f"{scenes_to_check}: outputs already exist under {abs_output}"
-                    )
-                    return
-
-    # Skip did not fire — proceed with worker setup, format detection, and metadata loading.
     output_dir.mkdir(parents=True, exist_ok=True)
+
+    # Get worker and skip-if-exists settings (need early for debug_mode)
     file_ext = get_file_extension(raw_path_str)
     is_nd2 = file_ext == "nd2"
     is_czi = file_ext == "czi"
@@ -773,6 +653,111 @@ def extract_scenes_to_tiff(
         "  1G NIC + any SSD + 32GB RAM:  io_workers=2-4\n"
         "  Note: io_workers = concurrent Z-stack reads. Inner threads auto-derived."
     )
+
+    # Default to True - skip existing outputs by default
+    skip_if_exists = str(params.get("raw_skip_if_exists", "True")).lower() in ("true", "1", "yes")
+    debug_mode = str(params.get("debug_mode", "False")).lower() in ("true", "1", "yes")
+
+    # EARLY EXIT: Check if output already exists before expensive metadata loading.
+    # This avoids loading BioIO, crop calculation, etc. when outputs are already done.
+    # Logs per-scene skip decisions at INFO level (with absolute paths) so users can
+    # diagnose why skip-if-exists fails without enabling debug logging.
+    if skip_if_exists:
+        scenes_to_check = scenes or "all"
+        abs_output = output_dir if output_dir.is_absolute() else output_dir.resolve()
+        # Parse channel/timepoint expectations so we can detect partial outputs instead of
+        # skipping when only some expected channel TIFFs are present.
+        expected_channels: set[int] | None = None
+        ch_str = str(params.get("channels_to_process", "all")).strip().strip("[]")
+        if ch_str and ch_str.lower() != "all":
+            try:
+                expected_channels = {int(c.strip()) for c in ch_str.split(",") if c.strip()}
+            except ValueError:
+                expected_channels = None
+
+        expected_tp_count = 1
+        tp_range = params.get("tp_range") or params.get("timepoint_range")
+        if tp_range:
+            try:
+                s, _, e = str(tp_range).partition("-")
+                start = int(s)
+                end = int(e) if e else start
+                expected_tp_count = max(1, end - start + 1)
+            except (ValueError, TypeError):
+                expected_tp_count = 1
+
+        def _scene_complete(sd: Path) -> tuple[bool, str]:
+            if not sd.exists():
+                return False, f"scene dir does not exist: {sd}"
+            tif_count = sum(1 for _ in sd.glob("*.tif"))
+            if tif_count == 0:
+                return False, f"scene dir has no *.tif files: {sd}"
+            if expected_channels is None:
+                return True, f"scene dir has {tif_count} *.tif file(s)"
+            missing: list[str] = []
+            for ch in sorted(expected_channels):
+                for tp in range(1, expected_tp_count + 1):
+                    if not any(sd.glob(f"*_S*_C{ch}_T{tp:04d}.tif")):
+                        missing.append(f"C{ch}_T{tp:04d}")
+                        if len(missing) >= 3:
+                            break
+                if len(missing) >= 3:
+                    break
+            if missing:
+                return False, f"missing expected channel TIFFs ({', '.join(missing)}): {sd}"
+            return True, f"all expected channels present ({len(expected_channels)} ch x {expected_tp_count} tp)"
+
+        if scenes_to_check.lower() == "all":
+            glob_pattern = f"{raw_path_stem}_S*"
+            existing_scene_dirs = [d for d in output_dir.glob(glob_pattern) if d.is_dir()]
+            if not existing_scene_dirs:
+                logger.info(
+                    f"[save_raw] Skip-if-exists NOT triggered for {raw_path_stem}: "
+                    f"no scene folders matching '{glob_pattern}' under {abs_output}"
+                )
+            else:
+                first_incomplete = None
+                for sd in existing_scene_dirs:
+                    complete, reason = _scene_complete(sd)
+                    if not complete:
+                        first_incomplete = reason
+                        break
+                if first_incomplete is None:
+                    logger.info(
+                        f"[save_raw] Skip-if-exists triggered for {raw_path_stem}: "
+                        f"{len(existing_scene_dirs)} scene folder(s) complete under {abs_output}"
+                    )
+                    return
+                logger.info(
+                    f"[save_raw] Skip-if-exists NOT triggered for {raw_path_stem}: "
+                    f"{first_incomplete} (checked under {abs_output})"
+                )
+        else:
+            try:
+                scene_indices_check = [int(s.strip()) for s in str(scenes_to_check).split(",") if s.strip()]
+            except (ValueError, AttributeError):
+                scene_indices_check = []
+                logger.info(
+                    f"[save_raw] Skip check aborted for {raw_path_stem}: cannot parse scenes={scenes_to_check!r}"
+                )
+            if scene_indices_check:
+                all_complete = True
+                for s_idx in scene_indices_check:
+                    scene_dir = output_dir / f"{raw_path_stem}_S{s_idx}"
+                    complete, reason = _scene_complete(scene_dir)
+                    if not complete:
+                        logger.info(
+                            f"[save_raw] Skip-if-exists NOT triggered for {raw_path_stem} S{s_idx}: {reason} "
+                            f"(checked under {abs_output})"
+                        )
+                        all_complete = False
+                        break
+                if all_complete:
+                    logger.info(
+                        f"[save_raw] Skip-if-exists triggered for {raw_path_stem} scene(s) "
+                        f"{scenes_to_check}: outputs already exist under {abs_output}"
+                    )
+                    return
 
     logger.info(f"Extracting scenes from: {raw_path_str}")
     logger.info(f"Output directory: {output_dir}")

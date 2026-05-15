@@ -2065,47 +2065,31 @@ def run_z_attenuation_correction(
     ...     max_gain=10.0
     ... )
     """
-    input_dir = Path(input_dir)
-    output_dir = Path(output_dir)
-    if not input_dir.is_absolute() or not output_dir.is_absolute():
-        raise ValueError(
-            f"run_z_attenuation_correction received relative paths "
-            f"(input_dir={input_dir!r}, output_dir={output_dir!r}). "
-            f"Callers must pass absolute paths (resolve against project_root before dispatch)."
-        )
-    # Normalize (symlinks, Windows 8.3 short names) so downstream path joins
-    # are consistent regardless of how the caller formatted the path.
-    input_dir = input_dir.resolve()
-    output_dir = output_dir.resolve()
+    log_step("Starting z-attenuation correction", debug_mode)
 
-    # EARLY EXIT: Check skip-if-exists before log_step, mkdir, or any other setup work.
-    # Mirrors the skip-first pattern in raw_extraction and denoise so re-runs with existing
-    # outputs don't spam logs or create directories unnecessarily.
+    input_dir = Path(input_dir).resolve()
+    output_dir = Path(output_dir).resolve()
+
+    # Create QC_Diagnostics subfolder for diagnostic outputs
     qc_dir = output_dir / "QC_Diagnostics"
+    qc_dir.mkdir(parents=True, exist_ok=True)
+
+    # Early skip check: if skip_if_exists and all outputs already exist, skip entirely
     if skip_if_exists and not regenerate_plots_only:
-        # Compute effective output names respecting any kwargs overrides so the skip check
-        # matches the actual files that would have been written on a previous run.
-        effective_suffix = str(kwargs.get("suffix", ""))
-        effective_plots_pdf = Path(str(kwargs.get("plots_pdf_name", str(qc_dir / "Normalization_QC.pdf"))))
         input_files = sorted(input_dir.glob(pattern))
         if input_files:
             all_outputs_exist = True
             for p in input_files:
-                out_path = output_dir / f"{p.stem}{effective_suffix}{p.suffix}"
+                out_path = output_dir / p.name
                 if not out_path.exists():
                     all_outputs_exist = False
                     break
             if all_outputs_exist:
                 # Also check if plots exist when save_plots is requested
-                plots_exist = not save_plots or effective_plots_pdf.exists()
+                plots_exist = not save_plots or (qc_dir / "Normalization_QC.pdf").exists()
                 if plots_exist:
                     logger.info(f"[SKIP] All {len(input_files)} output files already exist (skip_if_exists=True)")
                     return str(output_dir)
-
-    log_step("Starting z-attenuation correction", debug_mode)
-
-    # Create QC_Diagnostics subfolder for diagnostic outputs (post-skip).
-    qc_dir.mkdir(parents=True, exist_ok=True)
 
     logger.info(f"Z-attenuation correction: {input_dir} -> {output_dir}")
     logger.info(f"Diagnostics will be saved to: {qc_dir}")

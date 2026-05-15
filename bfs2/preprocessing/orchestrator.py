@@ -983,12 +983,6 @@ def _process_single_stage(
     from .crop import get_crop_suffix, get_output_folder_name_with_crop
     from .raw_extraction import extract_scenes_to_tiff, get_path_stem, is_url_path
 
-    if not Path(output_dir).is_absolute():
-        raise ValueError(
-            f"_process_single_stage received relative output_dir={output_dir!r}. "
-            f"Request construction must resolve output_dir against project_root before dispatch."
-        )
-
     file_path = row[path_col]
 
     # Get per-file settings from CSV columns (support both new and legacy column names)
