@@ -978,6 +978,7 @@ class BFS2Installer:
         ui_bat = bfs_dir / "bfs2-ui.bat"
         ui_bat.write_text(
             "@echo off\n"
+            f'cd /d "{bfs_dir}"\n'
             f'call "{bfs_dir}\\.venv\\Scripts\\activate.bat"\n'
             f'python -m streamlit run "{streamlit_launcher}"\n',
         )
@@ -986,7 +987,9 @@ class BFS2Installer:
         # PowerShell launcher for UI (more reliable)
         ui_ps1 = bfs_dir / "bfs2-ui.ps1"
         ui_ps1.write_text(
-            f'& "{bfs_dir}\\.venv\\Scripts\\Activate.ps1"\npython -m streamlit run "{streamlit_launcher}"\n',
+            f'Set-Location -LiteralPath "{bfs_dir}"\n'
+            f'& "{bfs_dir}\\.venv\\Scripts\\Activate.ps1"\n'
+            f'python -m streamlit run "{streamlit_launcher}"\n',
         )
         self.log(f"  Created: {ui_ps1}")
 
@@ -1022,7 +1025,10 @@ class BFS2Installer:
         # Shell script launcher for UI
         ui_sh = bfs_dir / "bfs2-ui.sh"
         ui_sh.write_text(
-            f'#!/bin/bash\nsource "{bfs_dir}/.venv/bin/activate"\npython -m streamlit run "{streamlit_launcher}"\n',
+            "#!/bin/bash\n"
+            f'cd "{bfs_dir}"\n'
+            f'source "{bfs_dir}/.venv/bin/activate"\n'
+            f'python -m streamlit run "{streamlit_launcher}"\n',
         )
         ui_sh.chmod(0o755)
         self.log(f"  Created: {ui_sh}")

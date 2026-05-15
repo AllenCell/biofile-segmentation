@@ -235,3 +235,46 @@ class TestUpdateExistingCloneFallback:
         log_messages = [str(c) for c in installer.log.call_args_list]
         assert any("failed verification" in m for m in log_messages)
         mock_rmtree.assert_called_once_with(bfs_dir)
+
+
+# ---------------------------------------------------------------------------
+# UI launcher CWD tests — bundled Cellpose models live under <bfs_dir>/models
+# and the CSV default cellpose_model_dir is "models/cellpose" (relative). The
+# UI launchers must cd into bfs_dir before starting Streamlit, otherwise the
+# segmentation page only shows the "(built-in)" fallback.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+class TestUILaunchersChangeDir:
+    """Regression: UI launchers must set CWD to bfs_dir so model discovery works."""
+
+    def _run_launcher_creation(self, tmp_path, platform: str):
+        installer = _make_installer()
+        installer.log = MagicMock()
+        bfs_dir = tmp_path / "BFS"
+        (bfs_dir / ".venv" / "Scripts").mkdir(parents=True)
+        (bfs_dir / ".venv" / "bin").mkdir(parents=True)
+        if platform == "windows":
+            installer._create_windows_launchers(bfs_dir)
+        else:
+            installer._create_linux_launchers(bfs_dir)
+        return bfs_dir
+
+    def test_create_windows_launchers_ui_bat_changes_directory_success(self, tmp_path):
+        """Verify generated Windows .bat UI launcher changes to bfs_dir before running Streamlit."""
+        bfs_dir = self._run_launcher_creation(tmp_path, "windows")
+        content = (bfs_dir / "bfs2-ui.bat").read_text()
+        assert f'cd /d "{bfs_dir}"' in content
+
+    def test_create_windows_launchers_ui_ps1_sets_location_success(self, tmp_path):
+        """Verify generated Windows .ps1 UI launcher sets location to bfs_dir before running Streamlit."""
+        bfs_dir = self._run_launcher_creation(tmp_path, "windows")
+        content = (bfs_dir / "bfs2-ui.ps1").read_text()
+        assert f'Set-Location -LiteralPath "{bfs_dir}"' in content
+
+    def test_create_linux_launchers_ui_sh_changes_directory_success(self, tmp_path):
+        """Verify generated Linux .sh UI launcher changes to bfs_dir before running Streamlit."""
+        bfs_dir = self._run_launcher_creation(tmp_path, "linux")
+        content = (bfs_dir / "bfs2-ui.sh").read_text()
+        assert f'cd "{bfs_dir}"' in content

@@ -541,7 +541,7 @@ def render_input_model_settings(params: dict):
                 "Nuclei Segmentation Method",
                 "seg_nuclei_method",
                 options=seg_methods,
-                default="2d_stitched",
+                default="3d_flows",
                 help="2D stitched: segment each Z slice then stitch. 3D flows: native 3D segmentation.",
             )
 
@@ -550,7 +550,7 @@ def render_input_model_settings(params: dict):
             sm.number_input(
                 "Nuclei Flow Threshold",
                 "seg_nuclei_flow_threshold",
-                default=0.4,
+                default=0.0,
                 min_value=0.0,
                 max_value=5.0,
                 step=0.1,
@@ -673,7 +673,7 @@ def render_input_model_settings(params: dict):
                 "Cell Segmentation Method",
                 "seg_cell_method",
                 options=seg_methods,
-                default="2d_stitched",
+                default="3d_flows",
                 help="2D stitched: segment each Z slice then stitch. 3D flows: native 3D segmentation.",
             )
 
@@ -682,7 +682,7 @@ def render_input_model_settings(params: dict):
             sm.number_input(
                 "Cell Flow Threshold",
                 "seg_cell_flow_threshold",
-                default=0.4,
+                default=0.0,
                 min_value=0.0,
                 max_value=5.0,
                 step=0.1,
@@ -1202,8 +1202,8 @@ def render_preprocessing_settings(params: dict):
     # Get current segmentation methods to show relevant preprocessing
     run_nuclei = get_param(params, "seg_run_nuclei", True)
     run_cell = get_param(params, "seg_run_cyto", False)
-    nuc_method = get_param(params, "seg_nuclei_method", "2d_stitched")
-    cell_method = get_param(params, "seg_cell_method", "2d_stitched")
+    nuc_method = get_param(params, "seg_nuclei_method", "3d_flows")
+    cell_method = get_param(params, "seg_cell_method", "3d_flows")
 
     st.info(
         "Preprocessing settings are organized by compartment. "
@@ -2493,8 +2493,13 @@ def run_segmentation_action(params: dict):
             cyto_idx = int(cyto_idx_raw)
 
     # Get compartment-specific segmentation methods
-    nuclei_method = get_param(params, "seg_nuclei_method", "2d_stitched")
-    cell_method = get_param(params, "seg_cell_method", "2d_stitched")
+    _allowed_seg_methods = {"2d_stitched", "3d_flows"}
+    nuclei_method = str(get_param(params, "seg_nuclei_method", "3d_flows"))
+    if nuclei_method not in _allowed_seg_methods:
+        nuclei_method = "3d_flows"
+    cell_method = str(get_param(params, "seg_cell_method", "3d_flows"))
+    if cell_method not in _allowed_seg_methods:
+        cell_method = "3d_flows"
 
     # Use nuclei method for folder naming (primary method)
     seg_method = nuclei_method
@@ -2774,7 +2779,7 @@ def run_segmentation_action(params: dict):
                 model_cyto=get_param(params, "seg_model_cyto", ""),
                 # Nuclei Cellpose parameters
                 nuclei_method=nuclei_method,
-                nuclei_flow_threshold=get_param(params, "seg_nuclei_flow_threshold", 0.4),
+                nuclei_flow_threshold=get_param(params, "seg_nuclei_flow_threshold", 0.0),
                 nuclei_cellprob_threshold=get_param(params, "seg_nuclei_cellprob_threshold", 0.0),
                 nuclei_flow3d_smooth_z=get_param(params, "seg_nuclei_flow3d_smooth_z", 3.0),
                 nuclei_flow3d_smooth_xy=get_param(params, "seg_nuclei_flow3d_smooth_xy", 0.0),
@@ -2782,7 +2787,7 @@ def run_segmentation_action(params: dict):
                 nuclei_stitch_threshold=get_param(params, "seg_nuclei_stitch_threshold", 0.5),
                 # Cell Cellpose parameters
                 cell_method=cell_method,
-                cell_flow_threshold=get_param(params, "seg_cell_flow_threshold", 0.4),
+                cell_flow_threshold=get_param(params, "seg_cell_flow_threshold", 0.0),
                 cell_cellprob_threshold=get_param(params, "seg_cell_cellprob_threshold", 0.0),
                 cell_flow3d_smooth_z=get_param(params, "seg_cell_flow3d_smooth_z", 3.0),
                 cell_flow3d_smooth_xy=get_param(params, "seg_cell_flow3d_smooth_xy", 0.0),

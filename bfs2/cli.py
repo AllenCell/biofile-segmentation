@@ -485,7 +485,7 @@ class BFS2CLI:
         output_dir: str = "project",
         model: str = "cpsam",
         diameter: float | None = None,
-        flow_threshold: float = 0.4,
+        flow_threshold: float = 0.0,
         cellprob_threshold: float = 0.0,
         min_size: int = 100,
         gpu: bool = True,

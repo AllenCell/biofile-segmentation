@@ -26,7 +26,7 @@ from bfs2.classification.model_paths import resolve_classification_model as _res
 Role = Literal["nuclei", "cell"]
 
 BUILTIN_DEFAULTS: dict[Role, str] = {
-    "nuclei": "nuclei",
+    "nuclei": "cpsam",
     "cell": "cpsam",
 }
 

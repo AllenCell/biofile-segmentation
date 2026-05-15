@@ -25,7 +25,7 @@ class TestRequestTypes:
         )
 
         assert request.model_type == "cpsam"
-        assert request.flow_threshold == 0.4
+        assert request.flow_threshold == 0.0
         assert request.cellprob_threshold == 0.0
         assert request.use_gpu is True
         assert request.use_3d is False  # Default seg_method is "2d_stitched"

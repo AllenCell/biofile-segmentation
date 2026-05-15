@@ -144,7 +144,7 @@ def enable_cellpose_verbose_logging():
 def eval_3d_flows(
     model,
     volume: np.ndarray,
-    flow_threshold: float = 0.4,
+    flow_threshold: float = 0.0,
     cellprob_threshold: float = 0.0,
     batch_size: int = 32,
     flow3D_smooth: float | list[float] = 2.0,
@@ -166,7 +166,7 @@ def eval_3d_flows(
         Input volume (Z,Y,X) or (Z,C,Y,X)
         For multichannel: channel 0 = cyto, channel 1 = nuclei (Cellpose 4+ convention)
     flow_threshold : float, optional
-        Flow error threshold (default: 0.4)
+        Flow error threshold (default: 0.0)
     cellprob_threshold : float, optional
         Cell probability threshold (default: 0.0 for single-channel, -1.0 for multi)
     batch_size : int, optional
@@ -291,7 +291,7 @@ def eval_2d_stitched(
     model,
     volume: np.ndarray,
     stitch_threshold: float = 0.5,
-    flow_threshold: float = 0.4,
+    flow_threshold: float = 0.0,
     cellprob_threshold: float = 0.0,
     batch_size: int = 8,
     anisotropy: float = 3.125,
@@ -314,7 +314,7 @@ def eval_2d_stitched(
     stitch_threshold : float, optional
         Stitching threshold (default: 0.5; use 0.0 if <3 slices)
     flow_threshold : float, optional
-        Flow error threshold (default: 0.4)
+        Flow error threshold (default: 0.0)
     cellprob_threshold : float, optional
         Cell probability threshold (default: 0.0)
     batch_size : int, optional
@@ -431,7 +431,7 @@ def eval_3d_flows_for_resegmentation(
     Run Cellpose 3D flows for merged nuclei re-segmentation.
 
     Uses more permissive parameters than primary segmentation:
-    - flow_threshold=0.0 (vs 0.4)
+    - flow_threshold=0.0
     - flow3D_smooth=1.5 (vs 2.0)
     - batch_size=16 (vs 32)
 

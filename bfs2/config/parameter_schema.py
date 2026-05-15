@@ -288,7 +288,7 @@ class SegmentationParameters:
 
     # ===== Cellpose Core Settings =====
     diameter: float | None = None  # Expected diameter (None = auto-detect)
-    flow_threshold: float = 0.4
+    flow_threshold: float = 0.0
     cellprob_threshold: float = 0.0
     anisotropy: float = 2.0  # Z/XY anisotropy ratio
     stitch_threshold: float = 0.3  # For 2D+stitch method

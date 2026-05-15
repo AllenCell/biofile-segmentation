@@ -228,7 +228,7 @@ class SegmentationRequest(BaseRequest):
 
     # Nuclei Cellpose parameters
     nuclei_method: Literal["2d_stitched", "3d_flows"] = "2d_stitched"
-    nuclei_flow_threshold: float = 0.4
+    nuclei_flow_threshold: float = 0.0
     nuclei_cellprob_threshold: float = 0.0
     nuclei_flow3d_smooth_z: float = 3.0  # Z-axis flow smoothing (fixes ring artifacts)
     nuclei_flow3d_smooth_xy: float = 0.0  # XY-axis flow smoothing
@@ -239,7 +239,7 @@ class SegmentationRequest(BaseRequest):
 
     # Cell Cellpose parameters
     cell_method: Literal["2d_stitched", "3d_flows"] = "2d_stitched"
-    cell_flow_threshold: float = 0.4
+    cell_flow_threshold: float = 0.0
     cell_cellprob_threshold: float = 0.0
     cell_flow3d_smooth_z: float = 3.0  # Z-axis flow smoothing (fixes ring artifacts)
     cell_flow3d_smooth_xy: float = 0.0  # XY-axis flow smoothing
@@ -254,7 +254,7 @@ class SegmentationRequest(BaseRequest):
 
     # Legacy parameters (for backwards compatibility)
     model_type: str = "cpsam"
-    flow_threshold: float = 0.4
+    flow_threshold: float = 0.0
     cellprob_threshold: float = 0.0
     stitch_threshold: float = 0.5
     min_size: int = 1000
