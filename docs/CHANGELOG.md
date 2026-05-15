@@ -5,6 +5,20 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.4](https://github.com/AllenCell/biofile-segmentation/compare/v2.1.3...v2.1.4) (2026-04-07)
+
+
+### Fixed
+
+* **features:** address CodeRabbit review issues ([b25def1](https://github.com/AllenCell/biofile-segmentation/commit/b25def196eb46e6325c15c0961cc0d951aabc491))
+* **features:** fix per-channel TIFF loading and bioio warnings ([38e7718](https://github.com/AllenCell/biofile-segmentation/commit/38e77184b61be1f2ed23901f8dd05faf4f127a4c))
+* **features:** fix per-channel TIFF loading in GPU feature extraction ([a5f0b48](https://github.com/AllenCell/biofile-segmentation/commit/a5f0b4807ad284117db122246b9bbddc64570d85))
+
+
+### Performance
+
+* **ui:** cache BR median images to disk and batch ND2 preview reads ([72321f7](https://github.com/AllenCell/biofile-segmentation/commit/72321f75acdb436636ee58e0451b6a9abafd9f3b))
+
 ## [2.1.3](https://github.com/AllenCell/biofile-segmentation/compare/v2.1.2...v2.1.3) (2026-04-07)
 
 
