@@ -653,7 +653,12 @@ def denoise_cp3_parallel(
     resolved_python, resolved_env_name = resolve_cp3_python_from_params(
         params, cp3_python=cp3_python, cp3_env_name=cp3_env_name
     )
-    cp3_env_type = str(params.get("cp3_env_type", "venv")).lower()
+    # Backward compat: older saved configs may omit cp3_env_type entirely while
+    # still supplying a cp3_env_name. Treat an empty/missing type as conda so
+    # those configs keep working instead of hitting the hard-error branch.
+    cp3_env_type = str(params.get("cp3_env_type") or "").lower()
+    if not cp3_env_type:
+        cp3_env_type = "conda"
 
     if resolved_python:
         cp3_python = resolved_python

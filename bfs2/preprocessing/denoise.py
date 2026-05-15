@@ -101,11 +101,8 @@ def _find_bfs_root_candidates() -> list[Path]:
             seen.add(resolved)
             candidates.append(resolved)
 
-    try:
-        _add(Path.cwd())
-    except OSError:
-        pass
-
+    # Prefer package-derived candidates so CP3 resolution depends on where
+    # bfs2/preprocessing/denoise.py lives, not on the launch directory.
     here = Path(__file__).resolve()
     for parent in here.parents:
         if (parent / "BFS.py").exists() or (parent / "pyproject.toml").exists():
@@ -114,6 +111,15 @@ def _find_bfs_root_candidates() -> list[Path]:
             _add(parent.parent)
 
     _add(here.parents[2])
+
+    # Fall back to cwd last, and only when it looks like a BFS root.
+    try:
+        cwd = Path.cwd()
+        if (cwd / "BFS.py").exists() or (cwd / "pyproject.toml").exists():
+            _add(cwd)
+    except OSError:
+        pass
+
     return candidates
 
 
@@ -137,11 +143,14 @@ def resolve_cp3_python_from_params(
         (python_executable_path, resolved_env_name). Python path is None when
         no venv-style executable could be resolved.
     """
-    if cp3_python and Path(cp3_python).exists():
+    # Explicit python paths must point at an actual interpreter file, not a
+    # directory — accepting a directory would silently fall through and pick
+    # the wrong interpreter.
+    if cp3_python and Path(cp3_python).is_file():
         return cp3_python, cp3_env_name
 
     params_python = params.get("cp3_python") or ""
-    if params_python and Path(params_python).exists():
+    if params_python and Path(params_python).is_file():
         return params_python, cp3_env_name
 
     env_type = str(params.get("cp3_env_type", "venv")).lower()
@@ -822,7 +831,12 @@ def build_denoise_command(
     resolved_python, resolved_env_name = resolve_cp3_python_from_params(
         params, cp3_python=cp3_python, cp3_env_name=cp3_env_name
     )
-    cp3_env_type = str(params.get("cp3_env_type", "venv")).lower()
+    # Backward compat: older saved configs may omit cp3_env_type while still
+    # providing cp3_env_name. Treat an empty value as conda so those configs
+    # keep resolving instead of hitting the hard-error branch below.
+    cp3_env_type = str(params.get("cp3_env_type") or "").lower()
+    if not cp3_env_type:
+        cp3_env_type = "conda"
 
     if resolved_python:
         cmd = [resolved_python, str(runner_script)] + base_args
@@ -831,15 +845,19 @@ def build_denoise_command(
         cmd = ["conda", "run", "-n", resolved_env_name, "python", str(runner_script)] + base_args
         logger.info(f"Using conda environment: {resolved_env_name}")
     else:
-        logger.error(
-            "CP3 environment not found (cp3_env_type=%s, cp3_env_name=%s, cp3_env_path=%s). "
+        # Raise instead of returning None so the detailed context (env_type,
+        # env_name, env_path) reaches the caller — otherwise denoise_cp3()
+        # replaces it with a generic message and users have no way to tell why
+        # the CP3 environment resolution failed.
+        detail = (
+            f"CP3 environment not found (cp3_env_type={cp3_env_type}, "
+            f"cp3_env_name={resolved_env_name or ''}, "
+            f"cp3_env_path={params.get('cp3_env_path', '')}). "
             "Set cp3_python to an absolute path, or cp3_env_path to the venv directory, "
-            "or cp3_env_type=conda with a valid cp3_env_name.",
-            cp3_env_type,
-            resolved_env_name or "",
-            params.get("cp3_env_path", ""),
+            "or cp3_env_type=conda with a valid cp3_env_name."
         )
-        return None
+        logger.error(detail)
+        raise ValueError(detail)
 
     # Log the command for debugging
     logger.info(f"Denoise command: {' '.join(cmd)}")
@@ -1098,7 +1116,11 @@ def denoise_cp3(
     )
 
     if not cmd:
-        raise ValueError("Could not build denoising command - check CP3 environment configuration")
+        # build_denoise_command raises ValueError with a detailed message when
+        # CP3 resolution fails; this fallback only fires for other None returns
+        # (e.g. missing runner script after the FileNotFoundError is caught
+        # elsewhere). Keep the generic text short but non-fatal-sounding.
+        raise ValueError("Could not build denoising command — check CP3 environment configuration.")
 
     # Log command for debugging
     logger.info(f"Running denoise with channels: {channels_spec}")
