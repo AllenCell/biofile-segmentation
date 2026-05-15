@@ -22,25 +22,10 @@ from bfs2.utils.xp import (
 logger = logging.getLogger(__name__)
 
 
-def _resolve_torch_device(gpu_device: int | None = None):
-    """Return a torch.device that honors the scheduler's GPU binding.
-
-    When ``gpu_device`` is given, it wins. Otherwise we use
-    ``torch.cuda.current_device()`` so that a thread bound by
-    ``GPUDeviceScheduler.acquire`` / ``bind_gpu_device`` routes work to the
-    assigned GPU instead of defaulting to ``cuda:0``.
-    """
-    import torch
-
-    if not torch.cuda.is_available():
-        return torch.device("cpu")
-    if gpu_device is not None:
-        return torch.device(f"cuda:{int(gpu_device)}")
-    return torch.device(f"cuda:{torch.cuda.current_device()}")
-
-
 def compute_background_noise_floor(
-    volume: np.ndarray, scale_factor: float = 2.0, roi_bounds: tuple[int, int, int, int, int, int] | None = None
+    volume: np.ndarray,
+    scale_factor: float = 2.0,
+    roi_bounds: tuple[int, int, int, int, int, int] | None = None
 ) -> tuple[float, float, float]:
     """
     Compute noise floor from background statistics OUTSIDE the ROI region.
@@ -96,7 +81,7 @@ def compute_background_noise_floor(
         x_indices = xp.arange(0, volume.shape[2], 4)
 
         # Create 3D coordinate grids using meshgrid (vectorized)
-        zz, yy, xx = xp.meshgrid(z_indices, y_indices, x_indices, indexing="ij")
+        zz, yy, xx = xp.meshgrid(z_indices, y_indices, x_indices, indexing='ij')
 
         # Boolean mask for points OUTSIDE the ROI
         # A point is outside ROI if it's NOT (in_z AND in_y AND in_x)
@@ -115,9 +100,7 @@ def compute_background_noise_floor(
             noise_floor = scale_factor * bg_median
             return noise_floor, bg_median, bg_mad
         else:
-            logger.warning(
-                f"Not enough background samples outside ROI ({len(background_values)}), falling back to intensity-based estimation"
-            )
+            logger.warning(f"Not enough background samples outside ROI ({len(background_values)}), falling back to intensity-based estimation")
 
     # Fallback: Sample ~2% of voxels and estimate background from lower 50% of intensities
     xp = get_array_module_from_array(volume)
@@ -153,7 +136,6 @@ def minmax_stretch(
     invert: bool = False,
     smooth_radius: float = 0,
     sharpen_radius: float = 0,
-    gpu_device: int | None = None,
 ) -> np.ndarray:
     """
     Apply min/max intensity stretch normalization.
@@ -197,6 +179,7 @@ def minmax_stretch(
     dtype('float32')
     """
     try:
+        import torch
         from cellpose import transforms
 
         # Convert to float32
@@ -231,7 +214,7 @@ def minmax_stretch(
                 vol_f32,
                 smooth_radius=smooth_radius or 0,
                 sharpen_radius=sharpen_radius or 0,
-                device=_resolve_torch_device(gpu_device),
+                device=torch.device("cuda" if torch.cuda.is_available() else "cpu"),
                 is3D=True,
             )
 
@@ -253,8 +236,7 @@ def normalize_then_filter(
     smooth_radius: float = 0,
     sharpen_radius: float = 0,
     tile_norm_blocksize: float = 0,
-    tile_norm_smooth3D: float = 0,
-    gpu_device: int | None = None,
+    tile_norm_smooth3D: float = 0
 ) -> np.ndarray:
     """
     Apply percentile normalization followed by optional filtering (GUI-matched order).
@@ -323,6 +305,7 @@ def normalize_then_filter(
     True
     """
     try:
+        import torch
         from cellpose import transforms
 
         # Get percentile values - either pre-computed or computed from volume
@@ -332,7 +315,10 @@ def normalize_then_filter(
         else:
             pix_low = float(xp_percentile(volume, p_low))
             pix_high = float(xp_percentile(volume, p_high))
-        logger.info(f"Contrast stretch: percentile=[{p_low}, {p_high}] -> pixel_values=[{pix_low:.1f}, {pix_high:.1f}]")
+        logger.info(
+            f"Contrast stretch: percentile=[{p_low}, {p_high}] -> "
+            f"pixel_values=[{pix_low:.1f}, {pix_high:.1f}]"
+        )
 
         # Step 1: normalize FIRST (percentile stretch)
         if percentile_values is not None:
@@ -353,7 +339,7 @@ def normalize_then_filter(
                 invert=invert,
                 percentile=percentile,
                 sharpen_radius=0,  # Don't apply yet
-                smooth_radius=0,  # Don't apply yet
+                smooth_radius=0,   # Don't apply yet
                 tile_norm_blocksize=tile_norm_blocksize,
                 tile_norm_smooth3D=tile_norm_smooth3D,
             )
@@ -364,7 +350,7 @@ def normalize_then_filter(
                 vol_f32,
                 smooth_radius=smooth_radius or 0,
                 sharpen_radius=sharpen_radius or 0,
-                device=_resolve_torch_device(gpu_device),
+                device=torch.device("cuda" if torch.cuda.is_available() else "cpu"),
                 is3D=True,
             )
 
@@ -393,8 +379,7 @@ def preprocess_flow_volume(
     noise_floor_enable: bool = False,
     noise_floor_scale: float = 2.0,
     noise_floor_min: float = 0,
-    precomputed_noise_floor: float | None = None,
-    gpu_device: int | None = None,
+    precomputed_noise_floor: float | None = None
 ) -> np.ndarray:
     """
     Preprocess volume for 3D flows segmentation path.
@@ -478,7 +463,6 @@ def preprocess_flow_volume(
             invert=invert,
             smooth_radius=smooth_radius,
             sharpen_radius=sharpen_radius,
-            gpu_device=gpu_device,
         )
     else:
         # Get percentile values - either pre-computed from ROI or computed from volume
@@ -507,11 +491,15 @@ def preprocess_flow_volume(
 
             # Apply minimum noise floor if specified
             if noise_floor_min > 0 and noise_floor < noise_floor_min:
-                logger.info(f"Applying noise floor minimum: {noise_floor:.1f} -> {noise_floor_min:.1f}")
+                logger.info(
+                    f"Applying noise floor minimum: {noise_floor:.1f} -> {noise_floor_min:.1f}"
+                )
                 noise_floor = noise_floor_min
 
             if pix_low < noise_floor:
-                logger.info(f"Clamping low percentile from {pix_low:.1f} to noise floor {noise_floor:.1f}")
+                logger.info(
+                    f"Clamping low percentile from {pix_low:.1f} to noise floor {noise_floor:.1f}"
+                )
                 # Clip volume values below noise floor to prevent background noise from affecting normalization
                 volume_to_process = xp_clip(volume, noise_floor, None)
                 pix_low = noise_floor
@@ -532,7 +520,6 @@ def preprocess_flow_volume(
             sharpen_radius=sharpen_radius,
             tile_norm_blocksize=tile_norm_blocksize,
             tile_norm_smooth3D=tile_norm_smooth3D,
-            gpu_device=gpu_device,
         )
 
 
@@ -554,8 +541,7 @@ def preprocess_stitched_volume(
     noise_floor_enable: bool = False,
     noise_floor_scale: float = 2.0,
     noise_floor_min: float = 0,
-    precomputed_noise_floor: float | None = None,
-    gpu_device: int | None = None,
+    precomputed_noise_floor: float | None = None
 ) -> np.ndarray:
     """
     Preprocess volume for 2D+stitching segmentation path.
@@ -639,7 +625,6 @@ def preprocess_stitched_volume(
             invert=invert,
             smooth_radius=smooth_radius,
             sharpen_radius=sharpen_radius,
-            gpu_device=gpu_device,
         )
     else:
         # Get percentile values - either pre-computed from ROI or computed from volume
@@ -668,11 +653,15 @@ def preprocess_stitched_volume(
 
             # Apply minimum noise floor if specified
             if noise_floor_min > 0 and noise_floor < noise_floor_min:
-                logger.info(f"Applying noise floor minimum: {noise_floor:.1f} -> {noise_floor_min:.1f}")
+                logger.info(
+                    f"Applying noise floor minimum: {noise_floor:.1f} -> {noise_floor_min:.1f}"
+                )
                 noise_floor = noise_floor_min
 
             if pix_low < noise_floor:
-                logger.info(f"Clamping low percentile from {pix_low:.1f} to noise floor {noise_floor:.1f}")
+                logger.info(
+                    f"Clamping low percentile from {pix_low:.1f} to noise floor {noise_floor:.1f}"
+                )
                 # Clip volume values below noise floor to prevent background noise from affecting normalization
                 volume_to_process = xp_clip(volume, noise_floor, None)
                 pix_low = noise_floor
@@ -693,7 +682,6 @@ def preprocess_stitched_volume(
             sharpen_radius=sharpen_radius,
             tile_norm_blocksize=tile_norm_blocksize,
             tile_norm_smooth3D=tile_norm_smooth3D,
-            gpu_device=gpu_device,
         )
 
 
@@ -707,8 +695,7 @@ def preprocess_merged_nucleus_crop(
     smooth_radius: float = 0,
     sharpen_radius: float = 0,
     tile_norm_blocksize: float = 0,
-    tile_norm_smooth3D: float = 0,
-    gpu_device: int | None = None,
+    tile_norm_smooth3D: float = 0
 ) -> np.ndarray:
     """
     Preprocess merged nucleus crop for re-segmentation (GUI-matched).
@@ -773,6 +760,7 @@ def preprocess_merged_nucleus_crop(
         return volume_crop
 
     try:
+        import torch
         from cellpose import transforms
 
         logger.debug(f"Applying normalization preprocessing to crop: shape={volume_crop.shape}")
@@ -782,24 +770,31 @@ def preprocess_merged_nucleus_crop(
         pix_low = float(xp_percentile(volume_crop, p_low))
         pix_high = float(xp_percentile(volume_crop, p_high))
         logger.info(
-            f"Crop preprocessing: percentile=[{p_low}, {p_high}] -> pixel_values=[{pix_low:.1f}, {pix_high:.1f}]"
+            f"Crop preprocessing: percentile=[{p_low}, {p_high}] -> "
+            f"pixel_values=[{pix_low:.1f}, {pix_high:.1f}]"
         )
 
         # Log preprocessing parameters to verify they match GUI settings
         preprocessing_params = {
-            "normalize": normalize,
-            "norm3D": norm3D,
-            "invert": invert,
-            "percentile": percentile,
-            "sharpen_radius": sharpen_radius,
-            "smooth_radius": smooth_radius,
-            "tile_norm_blocksize": tile_norm_blocksize,
-            "tile_norm_smooth3D": tile_norm_smooth3D,
+            'normalize': normalize,
+            'norm3D': norm3D,
+            'invert': invert,
+            'percentile': percentile,
+            'sharpen_radius': sharpen_radius,
+            'smooth_radius': smooth_radius,
+            'tile_norm_blocksize': tile_norm_blocksize,
+            'tile_norm_smooth3D': tile_norm_smooth3D
         }
         logger.info(f"Crop preprocessing parameters (match GUI exactly): {preprocessing_params}")
-        logger.info("Processing FULL crop context (not masked) - normalization sees complete intensity range like GUI")
+        logger.info(
+            "Processing FULL crop context (not masked) - normalization sees "
+            "complete intensity range like GUI"
+        )
         if smooth_radius > 0:
-            logger.info(f"Applying Gaussian smoothing (radius={smooth_radius}) - matches GUI custom filter settings")
+            logger.info(
+                f"Applying Gaussian smoothing (radius={smooth_radius}) - "
+                f"matches GUI custom filter settings"
+            )
 
         # CRITICAL FIX: Apply operations in GUI order (normalize FIRST, then smooth)
         # This matches how the GUI processes images, unlike transforms.normalize_img
@@ -812,9 +807,9 @@ def preprocess_merged_nucleus_crop(
             invert=invert,
             percentile=percentile,
             sharpen_radius=0,  # Don't apply filtering yet
-            smooth_radius=0,  # Don't apply filtering yet
+            smooth_radius=0,   # Don't apply filtering yet
             tile_norm_blocksize=tile_norm_blocksize,
-            tile_norm_smooth3D=tile_norm_smooth3D,
+            tile_norm_smooth3D=tile_norm_smooth3D
         )
 
         # Step 2: Apply smoothing/sharpening separately after normalization (like GUI)
@@ -824,8 +819,8 @@ def preprocess_merged_nucleus_crop(
                 processed_crop,
                 smooth_radius=smooth_radius,
                 sharpen_radius=sharpen_radius,
-                device=_resolve_torch_device(gpu_device),
-                is3D=True,
+                device=torch.device("cuda" if torch.cuda.is_available() else "cpu"),
+                is3D=True
             )
 
         logger.info(f"Preprocessing completed: crop range [{processed_crop.min():.3f}, {processed_crop.max():.3f}]")

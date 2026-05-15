@@ -24,12 +24,6 @@ if GPU_AVAILABLE:
     import cupy as cp
 
 
-def _trim_memory_pool() -> None:
-    """Release free CuPy blocks between large neighbor passes."""
-    if GPU_AVAILABLE:
-        cp.get_default_memory_pool().free_all_blocks()
-
-
 def _get_adjacency_offsets(ndim: int) -> list[tuple[int, ...]]:
     """All immediate neighbor offsets (8-connected for 2D, 26-connected for 3D)."""
     offsets = []
@@ -107,13 +101,8 @@ def _compute_neighbors_shift(
     nobjects = len(unique_labels1)
     max_label = max(int(labels1.max()), int(labels2.max())) + 1
 
+    all_pair_ids = []
     touching_mask = cp.zeros_like(labels1, dtype=cp.bool_)
-    unique_labels1_cpu = to_cpu(unique_labels1.astype(cp.int64))
-    label_to_idx_cpu = np.full(max_label, -1, dtype=np.int64)
-    label_to_idx_cpu[unique_labels1_cpu] = np.arange(nobjects, dtype=np.int64)
-    # Lazy dict keyed by object index; avoids allocating N empty sets for
-    # sparse scenes where most objects have no neighbors.
-    neighbor_sets: dict[int, set[int]] = {}
 
     for offset in offsets:
         slices1, slices2 = _compute_slices(offset)
@@ -123,30 +112,40 @@ def _compute_neighbors_shift(
         # Boundary: pixels where labels1 and labels2 have different positive labels
         boundary = (l1 > 0) & (l2 > 0) & (l1 != l2)
 
+        # Encode (label1, label2) pairs as single int64 for efficient unique counting
+        pairs = l1[boundary].astype(cp.int64) * max_label + l2[boundary].astype(cp.int64)
+        if pairs.size > 0:
+            all_pair_ids.append(pairs)
+
         # Track which pixels in labels1 touch a different label in labels2
         touching_mask[slices1] |= boundary
-        if cp.any(boundary):
-            pairs = l1[boundary].astype(cp.int64) * max_label + l2[boundary].astype(cp.int64)
-            unique_pairs_cpu = to_cpu(cp.unique(pairs))
-            if unique_pairs_cpu.size > 0:
-                pair_l1_cpu = (unique_pairs_cpu // max_label).astype(np.int64, copy=False)
-                pair_l2_cpu = (unique_pairs_cpu % max_label).astype(np.int64, copy=False)
-                pair_idx_cpu = label_to_idx_cpu[pair_l1_cpu]
-                valid = (pair_idx_cpu >= 0) & (pair_l2_cpu > 0)
-                for obj_idx, neighbor_label in zip(pair_idx_cpu[valid], pair_l2_cpu[valid]):
-                    neighbor_sets.setdefault(int(obj_idx), set()).add(int(neighbor_label))
-            del pairs
-            _trim_memory_pool()
 
-    neighbor_count = np.fromiter(
-        (len(neighbor_sets.get(i, ())) for i in range(nobjects)),
-        dtype=np.int32,
-        count=nobjects,
-    )
-    neighbor_labels = [
-        ",".join(str(label) for label in sorted(neighbor_sets[i])) if i in neighbor_sets else ""
-        for i in range(nobjects)
-    ]
+    # Count unique neighbors per label using bincount
+    neighbor_count = cp.zeros(nobjects, dtype=cp.int32)
+    neighbor_labels = [""] * nobjects
+    if all_pair_ids:
+        unique_pairs = cp.unique(cp.concatenate(all_pair_ids))
+        pair_l1 = (unique_pairs // max_label).astype(cp.int64)
+        pair_l2 = (unique_pairs % max_label).astype(cp.int64)
+
+        # Map label values to sequential indices
+        label_to_idx = cp.full(max_label, -1, dtype=cp.int64)
+        label_to_idx[unique_labels1.astype(cp.int64)] = cp.arange(nobjects, dtype=cp.int64)
+
+        pair_idx = label_to_idx[pair_l1]
+        # Filter: valid primary label index AND non-background neighbor
+        valid = (pair_idx >= 0) & (pair_l2 > 0)
+        if cp.any(valid):
+            neighbor_count = cp.bincount(pair_idx[valid], minlength=nobjects).astype(cp.int32)
+
+            # Build per-object neighbor label lists (on CPU — small data)
+            pair_idx_cpu = to_cpu(pair_idx[valid])
+            pair_l2_cpu = to_cpu(pair_l2[valid])
+            for obj_idx, neighbor_label in zip(pair_idx_cpu, pair_l2_cpu):
+                if neighbor_labels[obj_idx]:
+                    neighbor_labels[obj_idx] += f",{int(neighbor_label)}"
+                else:
+                    neighbor_labels[obj_idx] = str(int(neighbor_label))
 
     # Percent touching: fraction of each object's pixels that border a different label
     percent_touching = cp.zeros(nobjects, dtype=cp.float64)
@@ -164,92 +163,6 @@ def _compute_neighbors_shift(
         "percent_touching": percent_touching,
         "neighbor_labels": neighbor_labels,
     }
-
-
-def _nearest_neighbor_chunk_size(nobjects1: int, ndim: int, dtype) -> int:
-    """Choose a centroid chunk size that keeps temporary GPU buffers bounded."""
-    itemsize = np.dtype(dtype).itemsize
-    target_bytes = 64 * 1024 * 1024
-    bytes_per_pair = max((ndim + 3) * itemsize, itemsize)
-    chunk = target_bytes // max(nobjects1 * bytes_per_pair, 1)
-    return max(1, min(int(chunk), 4096))
-
-
-def _compute_closest_measurements_chunked(
-    centroids1: "cp.ndarray",
-    centroids2: "cp.ndarray",
-    unique_labels1: "cp.ndarray",
-    unique_labels2: "cp.ndarray",
-    exclude_self: bool,
-    distance_method: str,
-    distance: int,
-) -> tuple["cp.ndarray", "cp.ndarray", "cp.ndarray", "cp.ndarray | None"]:
-    """Compute nearest-neighbor distances without materializing an n1 x n2 matrix."""
-    nobjects1 = int(centroids1.shape[0])
-    nobjects2 = int(centroids2.shape[0])
-    dtype = centroids1.dtype
-    ndim = int(centroids1.shape[1]) if centroids1.ndim == 2 else 1
-
-    first_closest = cp.full(nobjects1, cp.inf, dtype=dtype)
-    second_closest = cp.full(nobjects1, cp.inf, dtype=dtype)
-    closest_idx = cp.full(nobjects1, -1, dtype=cp.int64)
-    within_counts = cp.zeros(nobjects1, dtype=cp.int32) if distance_method == "within" else None
-
-    # Self-exclusion via label matching is only meaningful when labels1 and
-    # labels2 share the same object set. For distinct masks that happen to
-    # reuse IDs, matching label IDs would drop real neighbors.
-    if exclude_self:
-        max_label_both = max(int(unique_labels1.max()), int(unique_labels2.max())) + 1
-        label2_idx = cp.full(max_label_both, -1, dtype=cp.int64)
-        label2_idx[unique_labels2.astype(cp.int64)] = cp.arange(nobjects2, dtype=cp.int64)
-        self_col = label2_idx[unique_labels1.astype(cp.int64)]
-        has_self = self_col >= 0
-    else:
-        self_col = cp.full(nobjects1, -1, dtype=cp.int64)
-        has_self = cp.zeros(nobjects1, dtype=cp.bool_)
-    row_idx = cp.arange(nobjects1, dtype=cp.int64)
-
-    chunk_size = _nearest_neighbor_chunk_size(nobjects1, ndim, dtype)
-    for start in range(0, nobjects2, chunk_size):
-        stop = min(start + chunk_size, nobjects2)
-        chunk = centroids2[start:stop]
-        diff = centroids1[:, cp.newaxis, :] - chunk[cp.newaxis, :, :]
-        dists = cp.sqrt(cp.sum(diff * diff, axis=2))
-        del diff
-
-        if cp.any(has_self):
-            self_in_chunk = has_self & (self_col >= start) & (self_col < stop)
-            if cp.any(self_in_chunk):
-                rows = row_idx[self_in_chunk]
-                cols = self_col[self_in_chunk] - start
-                dists[rows, cols] = cp.inf
-
-        if within_counts is not None:
-            within_counts += cp.sum(dists <= distance, axis=1).astype(cp.int32)
-
-        local_first_idx = cp.argmin(dists, axis=1)
-        local_first = dists[row_idx, local_first_idx]
-        local_first_global = local_first_idx + start
-
-        dists_second = dists.copy()
-        dists_second[row_idx, local_first_idx] = cp.inf
-        local_second = dists_second[row_idx, cp.argmin(dists_second, axis=1)]
-        del dists, dists_second
-
-        better_first = local_first < first_closest
-        updated_first = cp.where(better_first, local_first, first_closest)
-        updated_first_idx = cp.where(better_first, local_first_global, closest_idx)
-
-        candidate_second_a = cp.where(better_first, first_closest, second_closest)
-        candidate_second_b = cp.where(better_first, local_second, local_first)
-        updated_second = cp.minimum(candidate_second_a, candidate_second_b)
-
-        first_closest = updated_first
-        second_closest = updated_second
-        closest_idx = updated_first_idx
-        _trim_memory_pool()
-
-    return first_closest, second_closest, closest_idx, within_counts
 
 
 def _compute_centroids_vectorized(
@@ -403,37 +316,38 @@ def measureobjectneighbors_gpu(
     centroids1 = _compute_centroids_vectorized(labels1_gpu, unique_labels1, nobjects1, max_label1)
     centroids2 = _compute_centroids_vectorized(labels2_gpu, unique_labels2, nobjects2, max_label2)
 
-    # Only exclude label matches when labels1 and labels2 refer to the same
-    # object set. Identity alone is too narrow — callers often pass an equal
-    # copy. Fall back to shared-memory / array_equal for equivalent masks.
-    exclude_self = labels1 is labels2 or (
-        labels1.shape == labels2.shape and (np.shares_memory(labels1, labels2) or np.array_equal(labels1, labels2))
-    )
-    first_closest, second_closest, closest_idx, within_counts = _compute_closest_measurements_chunked(
-        centroids1,
-        centroids2,
-        unique_labels1,
-        unique_labels2,
-        exclude_self,
-        distance_method,
-        distance,
-    )
+    # Vectorized pairwise distances using broadcasting
+    diff = centroids1[:, cp.newaxis, :] - centroids2[cp.newaxis, :, :]  # (n1, n2, ndim)
+    dists = cp.sqrt(cp.sum(diff**2, axis=2))  # (n1, n2)
+
+    # Exclude self-distances for labels appearing in both sets
+    max_label_both = max(max_label1, max_label2)
+    label2_idx = cp.full(max_label_both, -1, dtype=cp.int64)
+    label2_idx[unique_labels2.astype(cp.int64)] = cp.arange(nobjects2, dtype=cp.int64)
+    self_col = label2_idx[unique_labels1.astype(cp.int64)]
+    has_self = self_col >= 0
+    if cp.any(has_self):
+        rows = cp.arange(nobjects1, dtype=cp.int64)[has_self]
+        dists[rows, self_col[has_self]] = cp.inf
 
     # For "within" method, override neighbor count with centroid distance threshold
-    if within_counts is not None:
-        neighbor_info["neighbor_count"] = within_counts
+    if distance_method == "within" and distance > 0:
+        neighbor_info["neighbor_count"] = cp.sum(dists <= distance, axis=1).astype(cp.int32)
+
+    # First and second closest distances
+    sorted_dists = cp.sort(dists, axis=1)
+    first_closest = sorted_dists[:, 0] if nobjects2 > 0 else cp.zeros(nobjects1)
+    second_closest = sorted_dists[:, 1] if sorted_dists.shape[1] > 1 else cp.zeros(nobjects1)
 
     # Replace inf with 0 (no neighbor found)
     first_closest = cp.where(cp.isinf(first_closest), 0.0, first_closest)
     second_closest = cp.where(cp.isinf(second_closest), 0.0, second_closest)
 
     # Angle to closest neighbor (2D projection using last 2 spatial axes)
-    angle_between = cp.zeros(nobjects1, dtype=cp.float64)
-    valid_closest = closest_idx >= 0
-    if cp.any(valid_closest):
-        dy = centroids2[closest_idx[valid_closest], -2] - centroids1[valid_closest, -2]
-        dx = centroids2[closest_idx[valid_closest], -1] - centroids1[valid_closest, -1]
-        angle_between[valid_closest] = cp.arctan2(dy, dx) * 180.0 / cp.pi
+    closest_idx = cp.argmin(dists, axis=1)
+    dy = centroids2[closest_idx, -2] - centroids1[:, -2]
+    dx = centroids2[closest_idx, -1] - centroids1[:, -1]
+    angle_between = cp.arctan2(dy, dx) * 180.0 / cp.pi
 
     return {
         "NumberOfNeighbors": to_cpu(neighbor_info["neighbor_count"]),
