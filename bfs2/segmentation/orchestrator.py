@@ -2651,7 +2651,6 @@ def run_segmentation(
                                 noise_floor_scale=stitch_noise_floor_scale,
                                 noise_floor_min=stitch_noise_floor_min,
                                 precomputed_noise_floor=precomputed_noise_floor,
-                                gpu_device=gpu_device,
                             )
                     else:  # 3d_flows or both
                         if flow_preprocess_enable:
@@ -2670,7 +2669,6 @@ def run_segmentation(
                                 noise_floor_scale=flow_noise_floor_scale,
                                 noise_floor_min=flow_noise_floor_min,
                                 precomputed_noise_floor=precomputed_noise_floor,
-                                gpu_device=gpu_device,
                             )
 
                 if run_cyto and cyto_vol is not None:
@@ -2714,7 +2712,6 @@ def run_segmentation(
                                 noise_floor_scale=stitch_noise_floor_scale,
                                 noise_floor_min=stitch_noise_floor_min,
                                 precomputed_noise_floor=precomputed_noise_floor,
-                                gpu_device=gpu_device,
                             )
                     else:  # 3d_flows or both
                         if flow_preprocess_enable:
@@ -2733,7 +2730,6 @@ def run_segmentation(
                                 noise_floor_scale=flow_noise_floor_scale,
                                 noise_floor_min=flow_noise_floor_min,
                                 precomputed_noise_floor=precomputed_noise_floor,
-                                gpu_device=gpu_device,
                             )
 
                 # Crop preprocessed volumes to ROI for faster segmentation
@@ -2779,7 +2775,6 @@ def run_segmentation(
                         noise_floor_scale=stitch_noise_floor_scale,
                         noise_floor_min=stitch_noise_floor_min,
                         precomputed_noise_floor=None,
-                        gpu_device=gpu_device,
                     )
             else:  # 3d_flows or both
                 if flow_preprocess_enable:
@@ -2797,7 +2792,6 @@ def run_segmentation(
                         noise_floor_scale=flow_noise_floor_scale,
                         noise_floor_min=flow_noise_floor_min,
                         precomputed_noise_floor=None,
-                        gpu_device=gpu_device,
                     )
 
         # Save preprocessed nuclei crop for debugging if enabled
@@ -2865,7 +2859,6 @@ def run_segmentation(
                                 noise_floor_scale=stitch_noise_floor_scale,
                                 noise_floor_min=stitch_noise_floor_min,
                                 precomputed_noise_floor=None,
-                                gpu_device=_cyto_device,
                             )
                     elif flow_preprocess_enable:
                         cyto_vol = preprocess_flow_volume(
@@ -2881,7 +2874,6 @@ def run_segmentation(
                             noise_floor_scale=flow_noise_floor_scale,
                             noise_floor_min=flow_noise_floor_min,
                             precomputed_noise_floor=None,
-                            gpu_device=_cyto_device,
                         )
 
                 composite = create_composite_image(nuclei_vol, cyto_vol)
@@ -3160,7 +3152,6 @@ def run_segmentation(
                                 noise_floor_scale=stitch_noise_floor_scale,
                                 noise_floor_min=stitch_noise_floor_min,
                                 precomputed_noise_floor=None,
-                                gpu_device=gpu_device,
                             )
                     else:  # 3d_flows or both
                         if flow_preprocess_enable:
@@ -3178,7 +3169,6 @@ def run_segmentation(
                                 noise_floor_scale=flow_noise_floor_scale,
                                 noise_floor_min=flow_noise_floor_min,
                                 precomputed_noise_floor=None,
-                                gpu_device=gpu_device,
                             )
 
                 # Save preprocessed cyto crop for debugging if enabled
@@ -3234,7 +3224,6 @@ def run_segmentation(
                                 noise_floor_scale=stitch_noise_floor_scale,
                                 noise_floor_min=stitch_noise_floor_min,
                                 precomputed_noise_floor=None,
-                                gpu_device=gpu_device,
                             )
                     else:  # 3d_flows
                         if flow_preprocess_enable:
@@ -3252,7 +3241,6 @@ def run_segmentation(
                                 noise_floor_scale=flow_noise_floor_scale,
                                 noise_floor_min=flow_noise_floor_min,
                                 precomputed_noise_floor=None,
-                                gpu_device=gpu_device,
                             )
 
                 # Create composite (nuclei + cyto) - results in 4D (Z, 2, Y, X)

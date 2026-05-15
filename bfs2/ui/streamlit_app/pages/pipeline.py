@@ -7,7 +7,6 @@ scene selection, and full pipeline execution.
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
@@ -15,8 +14,46 @@ import pandas as pd
 import streamlit as st
 
 from ..params import get_param, get_params, set_param
+from ..params import save_params_csv_simple as save_params_csv
 from ..state import STAGES, add_completed_stage, get_state, is_stage_completed, reset_all_stages, set_state
 from ..state_manager import sm
+
+
+def _parse_gpu_ids(value: str | int | None) -> list[int]:
+    """Parse comma-separated GPU IDs."""
+    if value is None:
+        return []
+    if isinstance(value, int):
+        return [int(value)]
+    out: list[int] = []
+    seen: set[int] = set()
+    for part in str(value).split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            gpu_id = int(part)
+        except ValueError:
+            continue
+        if gpu_id < 0 or gpu_id in seen:
+            continue
+        seen.add(gpu_id)
+        out.append(gpu_id)
+    return out
+
+
+def _primary_gpu(value: str | int | None) -> int:
+    ids = _parse_gpu_ids(value)
+    return ids[0] if ids else 0
+
+
+def _parse_optional_int(value: str | int | None) -> int | None:
+    if value in (None, ""):
+        return None
+    try:
+        return int(value)
+    except (ValueError, TypeError):
+        return None
 
 
 def _as_bool(value: str | bool | None, default: bool = True) -> bool:
@@ -743,349 +780,207 @@ def validate_pipeline(params: dict, project_root: Path):
             st.warning(f"- {warn}")
 
 
-# (UI stage key, default enabled, CLI stage name) — pipeline execution order
-# matches bfs2.cli.BFS2CLI.batch default: preprocess → segment → features → classify → track → postprocess.
-PIPELINE_STAGE_MAPPING: list[tuple[str, bool, str]] = [
-    ("pipeline_run_preprocess", True, "preprocess"),
-    ("pipeline_run_segment", True, "segment"),
-    ("pipeline_run_features", True, "features"),
-    ("pipeline_run_classify", False, "classify"),
-    ("pipeline_run_track", True, "track"),
-    ("pipeline_run_postprocess", False, "postprocess"),
-]
-
-
-def _compute_enabled_stages(params: dict) -> list[str]:
-    """Return the list of CLI stage names enabled in params, in pipeline order."""
-    enabled: list[str] = []
-    for key, default, cli_name in PIPELINE_STAGE_MAPPING:
-        if _as_bool(get_param(params, key, default), default=default):
-            enabled.append(cli_name)
-    return enabled
-
-
-def _build_file_infos(params: dict, dataset_paths: pd.DataFrame | None) -> list[dict]:
-    """Build the per-file info list used to drive BFS2CLI._run_batch_pipeline.
-
-    Mirrors bfs2.cli.BFS2CLI.batch()'s file_infos construction so the Run
-    Pipeline tab executes through the same code path as headless `bfs batch`.
-    """
-    input_mode = get_param(params, "input_mode", "Single Path")
-    if input_mode == "CSV File of Paths":
-        if dataset_paths is None or not isinstance(dataset_paths, pd.DataFrame) or dataset_paths.empty:
-            raise ValueError(
-                "CSV File of Paths mode is selected but no file list is loaded. Load a file list on the Data tab first."
-            )
-        path_column = next(
-            (col for col in ("scene_path", "path", "file_path", "input_path") if col in dataset_paths.columns),
-            None,
-        )
-        if path_column is None:
-            raise ValueError(
-                "File list is missing a path column. Expected one of: "
-                f"scene_path, path, file_path, input_path. Found: {list(dataset_paths.columns)}"
-            )
-
-        file_list_csv = str(get_param(params, "file_list_csv", "") or get_param(params, "raw", "") or "")
-        base_params = dict(params)
-        base_params["input_mode"] = "CSV File of Paths"
-        base_params["file_list_csv"] = file_list_csv
-        if file_list_csv:
-            base_params["raw"] = file_list_csv
-
-        file_infos: list[dict] = []
-        # Per-row columns that override the global params for this file. Must stay in sync
-        # with bfs2.cli.BFS2CLI.batch() and with the per-row branch in
-        # bfs2.preprocessing.orchestrator._process_file_row (which reads br_path and the
-        # crop_* fields off the file-list row).
-        per_row_columns = (
-            "tp_start",
-            "tp_end",
-            "scene",
-            "channels",
-            "br_path",
-            "crop_z_min",
-            "crop_z_max",
-            "crop_y_min",
-            "crop_y_max",
-            "crop_x_min",
-            "crop_x_max",
-            "crop_use_specific_timepoint",
-            "crop_timepoint",
-        )
-        for _, row in dataset_paths.iterrows():
-            file_path = str(row[path_column])
-            file_params = base_params.copy()
-            for col in per_row_columns:
-                if col in row.index and bool(pd.notna(row[col])):
-                    file_params[col] = str(row[col])
-            file_infos.append(
-                {
-                    "input_path": file_path,
-                    "stem": Path(file_path).stem,
-                    "params": file_params,
-                    "masks_path": None,
-                    "features_path": None,
-                    "predictions_path": None,
-                }
-            )
-        return file_infos
-
-    raw_path = str(get_param(params, "raw", "") or "")
-    if not raw_path:
-        raise ValueError("No input file specified (params['raw'] is empty).")
-    return [
-        {
-            "input_path": raw_path,
-            "stem": Path(raw_path).stem,
-            "params": dict(params),
-            "masks_path": None,
-            "features_path": None,
-            "predictions_path": None,
-        }
-    ]
-
-
-# Per-stage runners that exactly mirror the per-step page buttons. Each action
-# function already handles the full scope of work (all scenes, CSV iteration,
-# model caching, GPU scheduling) in a single call — so the pipeline runner must
-# invoke each action once per stage, not once per file. The previous
-# implementation looped file_infos × stages and re-entered the segment stage
-# per scene, which caused preprocessing to be invoked ~N times (each a cheap
-# skip-if-exists after the first) and made segmentation rebuild models and
-# rescan CSV params for every scene.
-#
-# Stages without a dedicated per-step action fn (classify, postprocess) still
-# fall back to ``BFS2CLI._run_batch_pipeline`` per file.
-def _stage_action_runners() -> dict[str, Callable[[dict], None]]:
-    """Lazy-import map: CLI stage name → per-step action function.
-
-    Imported lazily because each page module pulls in heavy dependencies
-    (Streamlit widget collectors, napari, cellpose) that are not needed when
-    the user only runs a subset of stages.
-    """
-    from bfs2.ui.streamlit_app.pages.features import run_features_action
-    from bfs2.ui.streamlit_app.pages.preprocessing import run_preprocessing_action
-    from bfs2.ui.streamlit_app.pages.segment import run_segmentation_action
-    from bfs2.ui.streamlit_app.pages.track import run_tracking_action
-
-    return {
-        "preprocess": run_preprocessing_action,
-        "segment": run_segmentation_action,
-        "features": run_features_action,
-        "track": run_tracking_action,
-    }
-
-
-# CLI stage name → state stage name used by add_completed_stage / STAGES
-_STAGE_STATE_NAMES = {
-    "preprocess": "preprocessing",
-    "segment": "segmentation",
-    "features": "features",
-    "classify": "classification",
-    "track": "tracking",
-    "postprocess": "postprocessing",
-}
-
-
-_FALLBACK_ONLY_STAGES = {"classify", "postprocess"}
-
-
-def _filter_stages_from_continue(stages: list[str], continue_from: str) -> list[str]:
-    """Drop stages preceding ``continue_from``.
-
-    ``continue_from`` uses state-stage names (``preprocessing``, ``segmentation``,
-    ``features``, ``tracking``) while the ``stages`` list uses CLI names
-    (``preprocess``, ``segment``, ``features``, ``track``). ``beginning`` and
-    ``last_completed`` are treated as "no skip" — the caller has already
-    decided which stages to include.
-    """
-    if continue_from in ("beginning", "last_completed", ""):
-        return list(stages)
-    state_to_cli = {v: k for k, v in _STAGE_STATE_NAMES.items()}
-    target_cli = state_to_cli.get(continue_from, continue_from)
-    if target_cli not in stages:
-        return list(stages)
-    start = stages.index(target_cli)
-    return stages[start:]
-
-
 def run_full_pipeline(params: dict, project_root: Path, continue_from: str, force_rerun: bool):
-    """Execute the pipeline via the same code path as the per-step buttons.
-
-    For every stage that has a dedicated per-step action function (preprocess,
-    segment, features, track), this calls that action once — matching the exact
-    behavior you get by clicking the button on the corresponding page, including
-    internal scene iteration, shared GPU schedulers, and model caching.
-
-    For stages that don't have a single-call action (classify, postprocess),
-    falls back to ``BFS2CLI._run_batch_pipeline`` per file_info.
-    """
+    """Execute the pipeline."""
     from ..state import add_log_message
 
     add_log_message(f"Pipeline started at {project_root}")
+
+    # Determine starting point
     if continue_from != "beginning":
         add_log_message(f"Continuing from: {continue_from}")
-    if force_rerun:
-        add_log_message("Force rerun requested: clearing completed-stage markers")
-        reset_all_stages()
 
+    # Create project directory
     project_root.mkdir(parents=True, exist_ok=True)
+
+    # Save parameters
+    save_params_csv(str(project_root / "processing_parameters.csv"))
+
+    # Build stages list
+    stages = []
+    if get_param(params, "pipeline_run_preprocess", True):
+        stages.append("Preprocess")
+    if get_param(params, "pipeline_run_segment", True):
+        stages.append("Segment")
+    if get_param(params, "pipeline_run_features", True):
+        stages.append("Features")
+    if get_param(params, "pipeline_run_classify", False):
+        stages.append("Classify")
+    if get_param(params, "pipeline_run_track", True):
+        stages.append("Track")
+    if get_param(params, "pipeline_run_postprocess", False):
+        stages.append("Postprocess")
 
     progress_bar = st.progress(0)
     status_text = st.empty()
 
     try:
-        stages = _compute_enabled_stages(params)
-        if not stages:
-            status_text.error("No pipeline stages enabled.")
-            return
-    except ValueError as cfg_err:
-        status_text.error(str(cfg_err))
-        return
-
-    stages = _filter_stages_from_continue(stages, continue_from)
-    if not stages:
-        status_text.error(f"No stages to run after continue_from={continue_from!r}.")
-        return
-
-    gpu = _as_bool(get_param(params, "pipeline_use_gpu", True), default=True)
-    continue_on_error = _as_bool(get_param(params, "pipeline_continue_on_error", False), default=False)
-    set_state("pipeline_stop_requested", False)
-
-    # Only resolve per-step action runners when at least one enabled stage
-    # actually uses them. The fallback-only stages (classify / postprocess)
-    # don't need the preprocess/segment/features/track page imports, which
-    # pull in heavy optional deps.
-    needs_action_runners = any(stage not in _FALLBACK_ONLY_STAGES for stage in stages)
-    action_runners: dict[str, Callable[[dict], None]] = _stage_action_runners() if needs_action_runners else {}
-
-    # Build file_infos only for stages that use the CLI fallback.
-    needs_file_infos = any(stage not in action_runners for stage in stages)
-    file_infos: list[dict] = []
-    if needs_file_infos:
-        try:
-            file_infos = _build_file_infos(params, get_state("dataset_paths"))
-        except ValueError as cfg_err:
-            status_text.error(str(cfg_err))
-            return
-
-    total_steps = max(1, len(stages) + max(0, len(file_infos) - 1) * sum(1 for s in stages if s not in action_runners))
-    step = 0
-
-    overall_success = True
-    stopped = False
-
-    try:
-        for stage in stages:
-            if get_state("pipeline_stop_requested", False):
-                status_text.warning("Stopped by user")
-                stopped = True
-                break
-
+        for i, stage in enumerate(stages):
+            status_text.text(f"Running {stage}...")
             set_state("current_stage", stage)
-            state_stage = _STAGE_STATE_NAMES.get(stage, stage)
+            set_state("stage_progress", i / len(stages))
 
-            if stage in action_runners:
-                status_text.text(f"Running {stage} ({step + 1}/{total_steps})")
-                stage_params = dict(params)
-                if force_rerun:
-                    stage_params["pipeline_force_rerun"] = True
-                try:
-                    action_runners[stage](stage_params)
-                except Exception as e:  # noqa: BLE001
-                    status_text.error(f"{stage} error: {e}")
-                    save_run_history(project_root, stages, f"failed: {stage}: {e}")
-                    overall_success = False
-                    if not continue_on_error:
-                        return
+            # Call appropriate API function for each stage
+            if stage == "Preprocess":
+                from bfs2.api import run_preprocessing
+                from bfs2.types import PreprocessRequest
+
+                raw_path = get_param(params, "raw", "")
+                request = PreprocessRequest(
+                    input_path=Path(raw_path),
+                    output_dir=project_root,
+                    black_reference=get_param(params, "blackref_enabled", False),
+                    z_attenuation=get_param(params, "zatt_enabled", False),
+                    denoise=get_param(params, "denoise_enabled", False),
+                    denoise_model=get_param(params, "denoise_model", "denoise_cyto3"),
+                    gpu_device=_primary_gpu(get_param(params, "gpu_devices", get_param(params, "gpu_device", 0))),
+                    gpu_devices=_parse_gpu_ids(get_param(params, "gpu_devices", get_param(params, "gpu_device", "0"))),
+                    gpu_slots_per_device=int(get_param(params, "gpu_slots_per_device", 1)),
+                    gpu_auto_tune=_as_bool(get_param(params, "gpu_auto_tune", True), default=True),
+                )
+                result = run_preprocessing(request)
+
+            elif stage == "Segment":
+                from bfs2.api import run_segmentation
+                from bfs2.types import SegmentationRequest
+
+                raw_path = get_param(params, "raw", "")
+                request = SegmentationRequest(
+                    input_path=Path(raw_path),
+                    channel=get_param(params, f"ch{get_param(params, 'nuclei_channel_index', 0)}_name", "C0"),
+                    output_dir=project_root,
+                    model_type=get_param(params, "seg_model_nuc", ""),
+                    flow_threshold=get_param(params, "seg_flow_threshold", 0.4),
+                    cellprob_threshold=get_param(params, "seg_cellprob_threshold", 0.0),
+                    min_size=get_param(params, "seg_min_size", 1000),
+                    use_gpu=get_param(params, "pipeline_use_gpu", True),
+                    gpu_device=_primary_gpu(
+                        get_param(params, "seg_gpu_devices", get_param(params, "seg_gpu_device", 0))
+                    ),
+                    gpu_devices=_parse_gpu_ids(
+                        get_param(params, "seg_gpu_devices", get_param(params, "seg_gpu_device", "0"))
+                    ),
+                    gpu_slots_per_device=int(get_param(params, "seg_gpu_slots_per_device", 1)),
+                    gpu_auto_tune=_as_bool(get_param(params, "seg_gpu_auto_tune", True), default=True),
+                    use_tensorrt=_as_bool(get_param(params, "seg_use_tensorrt", False), default=False),
+                    compile_model=_as_bool(get_param(params, "seg_compile_model", False), default=False),
+                    generate_performance_report=_as_bool(
+                        get_param(params, "seg_generate_performance_report", False), default=False
+                    ),
+                )
+                result = run_segmentation(request)
+
+            elif stage == "Features":
+                from bfs2.api import run_features
+                from bfs2.types import FeatureRequest
+
+                request = FeatureRequest(
+                    masks_dir=project_root / "masks",
+                    raw_dir=project_root / "preprocessed",
+                    output_dir=project_root,
+                    use_gpu=get_param(params, "pipeline_use_gpu", True),
+                    gpu_device=_primary_gpu(get_param(params, "feat_gpu_device", 0)),
+                    gpu_devices=_parse_gpu_ids(get_param(params, "feat_gpu_device", "0")),
+                    gpu_slots_per_device=int(get_param(params, "feat_gpu_slots", 1)),
+                    gpu_auto_tune=_as_bool(get_param(params, "feat_gpu_auto_tune", True), default=True),
+                )
+                result = run_features(request)
+
+            elif stage == "Track":
+                from bfs2.api import run_tracking
+                from bfs2.types import TrackingRequest
+                from bfs2.utils.folder_naming import get_track_folder_name
+
+                track_masks_folder = get_param(params, "track_masks_folder", "")
+                if track_masks_folder:
+                    masks_folder = str(track_masks_folder)
                 else:
-                    # Actions call add_completed_stage themselves on success; if
-                    # they failed silently (st.error + early return), the stage
-                    # won't be marked complete. We still advance the progress
-                    # bar either way so the user gets feedback.
-                    if not is_stage_completed(state_stage):
-                        status_text.error(f"{stage} did not complete (see messages above)")
-                        save_run_history(project_root, stages, f"failed: {stage}")
-                        overall_success = False
-                        if not continue_on_error:
-                            return
-                step += 1
-                progress_bar.progress(min(1.0, step / total_steps))
-                continue
-
-            # Fallback path for classify / postprocess — still per-file.
-            from bfs2.cli import BFS2CLI
-
-            cli = BFS2CLI()
-            stage_ok = True
-            for info in file_infos:
-                if get_state("pipeline_stop_requested", False):
-                    status_text.warning("Stopped by user")
-                    stopped = True
-                    break
-                status_text.text(f"Running {stage}: {info['stem']} ({step + 1}/{total_steps})")
-                file_params = dict(info["params"])
-                if force_rerun:
-                    file_params["pipeline_force_rerun"] = True
-                try:
-                    result = cli._run_batch_pipeline(
-                        input_path=info["input_path"],
-                        output_dir=str(project_root),
-                        stages=[stage],
-                        params=file_params,
-                        gpu=gpu,
-                        verbose=False,
-                        masks_path_hint=info.get("masks_path"),
-                        features_path_hint=info.get("features_path"),
-                        predictions_path_hint=info.get("predictions_path"),
+                    seg_output = get_param(params, "seg_output_folder", "masks")
+                    masks_folder = (
+                        str(seg_output) if str(seg_output).startswith("segmented/") else f"segmented/{seg_output}"
                     )
-                except Exception as e:  # noqa: BLE001
-                    status_text.error(f"{stage} error on {info['stem']}: {e}")
-                    save_run_history(project_root, stages, f"failed: {stage} on {info['stem']}: {e}")
-                    overall_success = False
-                    if not continue_on_error:
-                        return
-                    result = False
+                masks_folder_name = (
+                    masks_folder.replace("segmented/", "") if masks_folder.startswith("segmented/") else masks_folder
+                )
+                track_folder = get_track_folder_name(masks_folder_name)
+                track_output_dir = project_root / "tracked" / track_folder
 
-                if isinstance(result, dict):
-                    info["masks_path"] = result.get("masks_path") or info.get("masks_path")
-                    info["features_path"] = result.get("features_path") or info.get("features_path")
-                    info["predictions_path"] = result.get("predictions_path") or info.get("predictions_path")
-                    success = bool(result.get("success", True))
+                request = TrackingRequest(
+                    masks_dir=project_root / masks_folder,
+                    output_dir=track_output_dir,
+                    nuclei_channel_index=_parse_optional_int(get_param(params, "track_mask_channel_index", None)),
+                    search_radius=get_param(params, "track_search_radius", 50.0),
+                    gap_frames=get_param(params, "track_gap_frames", 2),
+                    min_track_length=get_param(params, "track_min_length", 3),
+                    use_gpu=get_param(params, "pipeline_use_gpu", True),
+                    gpu_device=_primary_gpu(
+                        get_param(params, "track_gpu_devices", get_param(params, "track_gpu_device", 0))
+                    ),
+                    gpu_devices=_parse_gpu_ids(
+                        get_param(params, "track_gpu_devices", get_param(params, "track_gpu_device", "0"))
+                    ),
+                    gpu_slots_per_device=int(get_param(params, "track_gpu_slots_per_device", 1)),
+                    gpu_auto_tune=_as_bool(get_param(params, "track_gpu_auto_tune", True), default=True),
+                )
+                result = run_tracking(request)
+
+            elif stage == "Classify":
+                from bfs2.api import run_classification
+                from bfs2.types import ClassificationRequest
+
+                # Resolve features path from params or default
+                cls_features_file = get_param(params, "cls_features_file", "")
+                if cls_features_file:
+                    # Check features/ then FEATURES/ directories
+                    for features_parent in ["features", "FEATURES"]:
+                        candidate = project_root / features_parent / cls_features_file
+                        if candidate.exists():
+                            cls_features_path = candidate
+                            break
+                    else:
+                        cls_features_path = project_root / "features" / cls_features_file
                 else:
-                    success = bool(result)
+                    cls_features_path = project_root / "features" / "features.parquet"
 
-                if not success:
-                    stage_ok = False
-                    overall_success = False
-                    status_text.error(f"{stage} failed on {info['stem']}")
-                    save_run_history(project_root, stages, f"failed: {stage} on {info['stem']}")
-                    if not continue_on_error:
-                        return
+                # Resolve model path from params
+                cls_model_file = get_param(params, "cls_model_file", "")
+                cls_model_path = (project_root / "models" / cls_model_file) if cls_model_file else None
 
-                step += 1
-                progress_bar.progress(min(1.0, step / total_steps))
+                request = ClassificationRequest(
+                    features_path=cls_features_path,
+                    output_dir=project_root,
+                    model_path=cls_model_path,
+                    classifier_type=get_param(
+                        params, "cls_model_type", get_param(params, "classify_type", "random_forest")
+                    ),
+                    use_gpu=get_param(params, "classify_use_gpu", True),
+                )
+                result = run_classification(request)
 
-            if stopped:
-                break
-            if stage_ok:
-                add_completed_stage(state_stage)
+            elif stage == "Postprocess":
+                # Postprocessing is handled separately
+                result = type("Result", (), {"success": True})()
 
-        if stopped:
-            status_text.warning("Pipeline stopped by user")
-            save_run_history(project_root, stages, "stopped")
-        elif overall_success:
-            status_text.success("Pipeline completed successfully!")
-            save_run_history(project_root, stages, "completed")
-        else:
-            status_text.warning("Pipeline finished with errors")
-            save_run_history(project_root, stages, "partial")
-    except Exception as e:  # noqa: BLE001
+            # Check result
+            if hasattr(result, "success") and not result.success:
+                error_msg = getattr(result, "error_message", "Unknown error")
+                status_text.error(f"{stage} failed: {error_msg}")
+                if not get_param(params, "pipeline_continue_on_error", False):
+                    break
+            else:
+                add_completed_stage(stage.lower())
+
+            progress_bar.progress((i + 1) / len(stages))
+
+        # Save to history
+        save_run_history(project_root, stages, "completed")
+
+        set_state("current_stage", None)
+        status_text.success("Pipeline completed successfully!")
+
+    except Exception as e:
         status_text.error(f"Pipeline error: {e}")
         save_run_history(project_root, stages, f"failed: {e}")
-    finally:
-        set_state("current_stage", None)
 
 
 def save_run_history(project_root: Path, stages: list, status: str):

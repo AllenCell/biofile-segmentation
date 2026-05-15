@@ -1662,7 +1662,6 @@ def _process_timepoint_cp_unified(
                     channel=ch["idx"],
                     mask_type=label,
                     scene_id=scene_id,
-                    spacing=cp_config.spacing,
                 )
 
                 if cp_df.empty:
@@ -2211,11 +2210,6 @@ def run_feature_extraction_pipeline(
                 radial_bin_count=params.get("cp_radial_bin_count", 4),
                 radial_max_radius=params.get("cp_radial_max_radius", 100),
                 coloc_threshold=params.get("cp_coloc_threshold", 15),
-                spacing=(
-                    float(params.get("voxel_z_um", 0) or 0),
-                    float(params.get("voxel_xy_um", 0) or 0),
-                    float(params.get("voxel_xy_um", 0) or 0),
-                ),
                 neighbor_distance_method=_map_neighbor_method(
                     params.get("cp_neighbor_distance_method", "Adjacent (touching)")
                 ),
