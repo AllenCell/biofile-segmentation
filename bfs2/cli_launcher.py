@@ -50,9 +50,11 @@ def _open_windows_shell() -> int:
         f'call "{activate}" && '
         "echo BFS2 CLI environment ready. && "
         "echo. && "
-        "echo Run headless commands like: && "
-        "echo   python -m bfs2.cli batch C:\\path\\to\\project\\configs\\processing_parameters.csv C:\\path\\to\\project\\paths_csv\\file_list.csv --stages preprocess,segment,features,track,postprocess --output-dir C:\\path\\to\\project --gpu && "
+        "echo Canonical GUI-to-headless batch command: && "
         "echo   bfs batch C:\\path\\to\\project\\configs\\processing_parameters.csv C:\\path\\to\\project\\paths_csv\\file_list.csv --stages preprocess,segment,features,track,postprocess --output-dir C:\\path\\to\\project --gpu && "
+        "echo. && "
+        "echo Single-file CSV-parity command: && "
+        "echo   bfs pipeline --params-csv C:\\path\\to\\project\\configs\\processing_parameters.csv --input-path C:\\path\\to\\input.nd2 --stages preprocess,segment,features,track --output-dir C:\\path\\to\\project --gpu && "
         "echo. && "
         "title BFS2 CLI"
     )
@@ -64,7 +66,7 @@ def main() -> None:
     if os.name == "nt" and len(sys.argv) == 1:
         raise SystemExit(_open_windows_shell())
 
-    from bfs2.cli import main as cli_main
+    from bfs2.cli_entry import main as cli_main
 
     cli_main()
 

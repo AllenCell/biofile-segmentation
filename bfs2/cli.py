@@ -25,8 +25,6 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-import fire
-
 if TYPE_CHECKING:
     from typing import Literal
 
@@ -3346,13 +3344,20 @@ def _install_signal_handlers():
 
 
 def main():
-    """CLI entrypoint."""
+    """CLI entrypoint.
+
+    Routes through the parity-aware console surface (``bfs2.cli_entry.main``)
+    so that argument-driven and CSV-backed modes share a single entrypoint.
+    Console guards and signal handlers are installed here so they apply
+    regardless of which subcommand the parity console dispatches to.
+    """
+    from .cli_entry import main as _parity_main
     from .utils.console_guard import install_console_guards
 
     install_console_guards()
     _install_signal_handlers()
     try:
-        fire.Fire(BFS2CLI)
+        _parity_main()
     except KeyboardInterrupt:
         print("\nInterrupted by user")
         sys.exit(130)
