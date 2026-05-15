@@ -1611,7 +1611,18 @@ def detect_roi_gpu(
         x1 = min(volume.shape[2], x1 + padding[2])
 
         cov = ((z1 - z0) * (y1 - y0) * (x1 - x0)) / volume.size
-        if cov > 0.85:  # Still too big → fallback to CPU ROI
+        if cov > 0.95:
+            # Near-full coverage (beads, uniform signal) — CPU connected
+            # components would find millions of tiny components and still
+            # return ~100% of the volume.  Skip the expensive fallback.
+            logger.info(
+                f"GPU ROI covers {cov:.1%} of volume (>95%), "
+                "using GPU ROI directly (CPU fallback skipped — "
+                "unlikely to crop further)"
+            )
+        elif cov > 0.85:
+            # Moderate coverage — CPU 3D connected components may find
+            # a tighter crop.
             logger.info(
                 f"GPU ROI covers {cov:.1%} of volume (>85% threshold), "
                 "falling back to CPU 3D connected components for tighter crop"

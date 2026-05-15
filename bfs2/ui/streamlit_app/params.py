@@ -590,7 +590,7 @@ DEFAULT_PARAMS = [
         "Stage": "segment",
         "Description": "Generate performance report CSV after segmentation",
     },
-    {"Parameter": "seg_obj_filtering", "Value": "True", "Stage": "segment", "Description": "Enable object filtering"},
+    {"Parameter": "seg_obj_filtering", "Value": "False", "Stage": "segment", "Description": "Enable object filtering"},
     {"Parameter": "seg_min_z_slices", "Value": "4", "Stage": "segment", "Description": "Minimum Z slices per object"},
     {"Parameter": "seg_min_object_volume", "Value": "5000", "Stage": "segment", "Description": "Minimum object volume"},
     {
@@ -619,7 +619,7 @@ DEFAULT_PARAMS = [
     },
     {
         "Parameter": "seg_filter_cyto_by_nuclei",
-        "Value": "True",
+        "Value": "False",
         "Stage": "segment",
         "Description": "Filter cell masks by nuclei overlap",
     },
@@ -1798,7 +1798,12 @@ DEFAULT_PARAMS = [
         "Description": "Classifier model type",
     },
     {"Parameter": "cls_cv_folds", "Value": "5", "Stage": "classification", "Description": "Cross-validation folds"},
-    {"Parameter": "cls_normalize", "Value": "standard", "Stage": "classification", "Description": "Feature normalization: standard, minmax, none"},
+    {
+        "Parameter": "cls_normalize",
+        "Value": "standard",
+        "Stage": "classification",
+        "Description": "Feature normalization: standard, minmax, none",
+    },
     {
         "Parameter": "cls_template_type",
         "Value": "default",
@@ -2068,11 +2073,41 @@ DEFAULT_PARAMS = [
         "Description": "Comma-separated list of completed pipeline stages",
     },
     # Postprocessing - OME-Zarr Conversion
+    {
+        "Parameter": "post_chunk_mode",
+        "Value": "auto",
+        "Stage": "postprocess",
+        "Description": "Chunking mode: auto, fixed, or nvme",
+    },
     {"Parameter": "post_xy_chunk", "Value": "1024", "Stage": "postprocess", "Description": "XY chunk size for zarr"},
     {"Parameter": "post_z_chunk", "Value": "64", "Stage": "postprocess", "Description": "Z chunk size for zarr"},
+    {
+        "Parameter": "post_full_xy_chunk",
+        "Value": "False",
+        "Stage": "postprocess",
+        "Description": "Use full XY extent as chunk size",
+    },
+    {
+        "Parameter": "post_full_z_chunk",
+        "Value": "False",
+        "Stage": "postprocess",
+        "Description": "Use full Z extent as chunk size",
+    },
     {"Parameter": "post_clevel", "Value": "1", "Stage": "postprocess", "Description": "Compression level (0-5)"},
+    {
+        "Parameter": "post_compression_backend",
+        "Value": "blosc",
+        "Stage": "postprocess",
+        "Description": "Compression backend",
+    },
     {"Parameter": "post_threads", "Value": "8", "Stage": "postprocess", "Description": "Threads per worker"},
     {"Parameter": "post_workers", "Value": "4", "Stage": "postprocess", "Description": "Parallel workers"},
+    {
+        "Parameter": "post_prefetch_readers",
+        "Value": "2",
+        "Stage": "postprocess",
+        "Description": "Prefetch reader count",
+    },
     {
         "Parameter": "post_zarr_format",
         "Value": "2",
@@ -2084,6 +2119,30 @@ DEFAULT_PARAMS = [
         "Value": "ZarrOut",
         "Stage": "postprocess",
         "Description": "Output subdirectory for zarr files",
+    },
+    {
+        "Parameter": "post_nvcomp_devices",
+        "Value": "",
+        "Stage": "postprocess",
+        "Description": "GPU devices for nvCOMP compression",
+    },
+    {
+        "Parameter": "post_selected_tiff_targets",
+        "Value": "",
+        "Stage": "postprocess",
+        "Description": "Pipe-delimited selected folder targets for conversion",
+    },
+    {
+        "Parameter": "post_selected_channel_indices",
+        "Value": "",
+        "Stage": "postprocess",
+        "Description": "Comma-delimited selected channel indices",
+    },
+    {
+        "Parameter": "post_layer_name_components",
+        "Value": "Subfolder|Position",
+        "Stage": "postprocess",
+        "Description": "Pipe-delimited layer name components: Folder|Subfolder|Position",
     },
     # Postprocessing - Network Copy
     {
@@ -2136,6 +2195,36 @@ DEFAULT_PARAMS = [
         "Value": "True",
         "Stage": "postprocess",
         "Description": "Include mask zarrs for copy/manifest",
+    },
+    {
+        "Parameter": "post_selected_zarr_dirs",
+        "Value": "",
+        "Stage": "postprocess",
+        "Description": "Pipe-delimited selected zarr dirs for copy",
+    },
+    {
+        "Parameter": "post_selected_artifact_items",
+        "Value": "",
+        "Stage": "postprocess",
+        "Description": "Pipe-delimited selected artifact items for packaging",
+    },
+    {
+        "Parameter": "post_include_feature_artifacts",
+        "Value": "True",
+        "Stage": "postprocess",
+        "Description": "Include feature artifacts",
+    },
+    {
+        "Parameter": "post_include_classification_artifacts",
+        "Value": "True",
+        "Stage": "postprocess",
+        "Description": "Include classification artifacts",
+    },
+    {
+        "Parameter": "post_include_tracking_artifacts",
+        "Value": "True",
+        "Stage": "postprocess",
+        "Description": "Include tracking artifacts",
     },
     # Classification - extended params
     {
@@ -2600,9 +2689,30 @@ def save_params_csv_simple(csv_path: str | Path | None = None) -> None:
     except (ImportError, AttributeError):
         appstate_defaults = {}
 
+    # Params whose canonical value is set by set_param() and should not be
+    # overwritten by the raw widget value in session_state (which may store
+    # display labels, lists, or other non-canonical formats).
+    _SET_PARAM_CANONICAL = {
+        "post_chunk_mode",
+        "post_zarr_format",
+        "post_selected_tiff_targets",
+        "post_selected_zarr_dirs",
+        "post_selected_artifact_items",
+        "post_compression_backend",
+        "post_manifest_format",
+        "post_layer_name_components",
+    }
+
     # Update params from session_state - but only for widget-set values
     for param_def in DEFAULT_PARAMS:
         name = param_def["Parameter"]
+
+        # For params with canonical values already in params dict via
+        # set_param(), skip the widget value which may be a display label
+        # or list instead of the canonical string.
+        if name in _SET_PARAM_CANONICAL and name in params and params[name]:
+            continue
+
         if name in st.session_state:
             value = st.session_state[name]
 
@@ -2619,7 +2729,16 @@ def save_params_csv_simple(csv_path: str | Path | None = None) -> None:
             if isinstance(value, bool):
                 params[name] = str(value).lower()
             elif isinstance(value, list):
-                params[name] = ",".join(str(v) for v in value)
+                # Multiselect widgets for folder/artifact selections use pipe
+                # delimiter because folder names may contain commas
+                _PIPE_DELIMITED_PARAMS = {
+                    "post_selected_tiff_targets",
+                    "post_selected_zarr_dirs",
+                    "post_selected_artifact_items",
+                    "post_layer_name_components",
+                }
+                sep = "|" if name in _PIPE_DELIMITED_PARAMS else ","
+                params[name] = sep.join(str(v) for v in value)
             elif value is not None:
                 params[name] = str(value)
 

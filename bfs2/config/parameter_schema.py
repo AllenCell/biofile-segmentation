@@ -7,6 +7,7 @@ Usage:
     config.segmentation.nuclei_seg_model = "my_model.pth"
     config.to_csv("processing_parameters.csv")
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -18,12 +19,14 @@ from typing import Literal
 # INPUT/OUTPUT PARAMETERS
 # ============================================================================
 
+
 @dataclass
 class InputParameters:
     """
     Input data parameters.
     Supports: ND2, CZI, OME-TIFF, TIFF folders.
     """
+
     # Primary input
     input_path: str = ""  # Single file or directory
     input_type: str = "auto"  # 'nd2', 'czi', 'ome_tiff', 'tiff_folder', 'auto'
@@ -40,7 +43,7 @@ class InputParameters:
     # Timepoint selection
     timepoint_range: str = "all"  # "all", "1-10", "1,3,5-10", etc.
     start_timepoint: int | None = None  # Alternative: explicit start
-    end_timepoint: int | None = None    # Alternative: explicit end
+    end_timepoint: int | None = None  # Alternative: explicit end
 
     # Channel selection
     channels: list[int] = field(default_factory=lambda: [0])  # [0], [0,1], etc.
@@ -48,7 +51,7 @@ class InputParameters:
 
     # Physical dimensions
     voxel_size_xy_um: float = 0.16  # XY pixel size (microns) - default 40x WI
-    voxel_size_z_um: float = 0.5     # Z step size (microns) - default 40x WI
+    voxel_size_z_um: float = 0.5  # Z step size (microns) - default 40x WI
 
     # Output
     output_base_dir: str = "output"  # Base output directory
@@ -59,12 +62,14 @@ class InputParameters:
 # PREPROCESSING STAGE 1: DENOISING (Cellpose 3 environment)
 # ============================================================================
 
+
 @dataclass
 class DenoiseParameters:
     """
     Denoising parameters.
     Runs in separate Cellpose 3 environment via subprocess.
     """
+
     enable_denoise: bool = True
 
     # Normalization mode
@@ -93,12 +98,14 @@ class DenoiseParameters:
 # PREPROCESSING STAGE 2: BLACK REFERENCE SUBTRACTION
 # ============================================================================
 
+
 @dataclass
 class BlackReferenceParameters:
     """
     Black reference (dark frame) subtraction parameters.
     From: black_ref_subtract_zstacks.py
     """
+
     enable_black_ref: bool = False
 
     # Black reference file paths
@@ -124,12 +131,14 @@ class BlackReferenceParameters:
 # PREPROCESSING STAGE 3: Z ATTENUATION CORRECTION
 # ============================================================================
 
+
 @dataclass
 class AttenuationParameters:
     """
     Z attenuation (depth-dependent intensity loss) correction.
     From: z_norm_timebleach_gpu_cursor_v7.2...py
     """
+
     enable_z_correction: bool = True
 
     # Fitting model
@@ -160,17 +169,18 @@ class AttenuationParameters:
 
     # Memory options
     stream_write: bool = False  # Stream output to disk
-    read_memmap: bool = True    # Memory-map input files
+    read_memmap: bool = True  # Memory-map input files
 
     # Output options
-    save_fits: bool = True   # Save fit parameters
+    save_fits: bool = True  # Save fit parameters
     save_z_fits: bool = True  # Save per-timepoint Z fits
-    save_plots: bool = True   # Save diagnostic plots
+    save_plots: bool = True  # Save diagnostic plots
 
 
 # ============================================================================
 # PREPROCESSING STAGE 4: TIME BLEACH CORRECTION
 # ============================================================================
+
 
 @dataclass
 class BleachParameters:
@@ -178,6 +188,7 @@ class BleachParameters:
     Time-dependent photobleaching correction.
     From: z_norm_timebleach_gpu_cursor_v7.2...py
     """
+
     enable_time_correction: bool = True
 
     # Fitting model
@@ -199,12 +210,14 @@ class BleachParameters:
 # PREPROCESSING STAGE 5: TEST CROP (ROI DETECTION)
 # ============================================================================
 
+
 @dataclass
 class CropParameters:
     """
     Test crop / ROI detection parameters for preprocessing.
     Used to crop volumes to region of interest before processing.
     """
+
     # Enable/disable crop
     crop_enabled: bool = False
 
@@ -238,12 +251,14 @@ class CropParameters:
 # SEGMENTATION PARAMETERS
 # ============================================================================
 
+
 @dataclass
 class SegmentationParameters:
     """
     Cellpose 3D segmentation with merge detection.
     From: run_cellpose_custom_model...v18Final.py
     """
+
     # ===== Models =====
     nuclei_seg_model: str = ""  # Path to Cellpose model (REQUIRED)
     cyto_seg_model: str | None = None  # Optional cytoplasm model
@@ -313,9 +328,9 @@ class SegmentationParameters:
     seg_merge_norm_high: float = 95.0
 
     # ===== Post-filtering =====
-    seg_object_filter: bool = True
+    seg_object_filter: bool = False
     seg_min_z_slices: int = 3  # Min Z slices for valid nucleus
-    seg_min_volume: int = 50   # Min volume (voxels)
+    seg_min_volume: int = 50  # Min volume (voxels)
     seg_gpu_filter: bool = True  # Use GPU for filtering
 
     # ===== Output Options =====
@@ -331,7 +346,7 @@ class SegmentationParameters:
     # ===== Cytoplasm Segmentation (Optional) =====
     cyto_seg_enable: bool = False
     cyto_channels: str = "0,1"  # Two channels for cyto (nuc, membrane)
-    cyto_filter_by_nuclei: bool = True  # Filter cyto by nuclear masks
+    cyto_filter_by_nuclei: bool = False  # Filter cyto by nuclear masks
     cyto_roi_padding: tuple[int, int, int] = (2, 2, 2)
 
 
@@ -339,12 +354,14 @@ class SegmentationParameters:
 # TRACKING PARAMETERS
 # ============================================================================
 
+
 @dataclass
 class TrackingParameters:
     """
     3D nucleus tracking with IoU bipartite matching.
     From: track_pre_segmented_masks_gpu_optimized_async_9.py
     """
+
     # ===== Input Selection =====
     track_masks_folder: str | None = None  # Path to masks folder (e.g., "segmented/FixedOffsetCorrected_3d_flow")
     track_input_source: str = "Raw_Denoised_2d_stitched"  # Legacy: folder name for backwards compatibility
@@ -408,12 +425,14 @@ class TrackingParameters:
 # FEATURE EXTRACTION PARAMETERS
 # ============================================================================
 
+
 @dataclass
 class FeatureExtractionParameters:
     """
     GPU-accelerated feature extraction from masks.
     Includes both custom GPU metrics and CellProfiler measurements via cp_measure.
     """
+
     # ===== GPU Metrics to Compute =====
     gpu_metrics: list[str] = field(default_factory=lambda: ["voxels", "int_mean"])
     # Options: 'voxels', 'int_mean', 'int_std', 'min', 'max', 'centroid', 'bbox'
@@ -499,12 +518,14 @@ class FeatureExtractionParameters:
 # VISUALIZATION PARAMETERS
 # ============================================================================
 
+
 @dataclass
 class VisualizationParameters:
     """
     Napari 3D visualization parameters.
     From: view_tracked_nuclei_magicgui...py
     """
+
     enable_visualization: bool = False
 
     # ===== Display =====
@@ -621,6 +642,7 @@ class BFS2Configuration:
     Complete BFS 2.0 pipeline configuration.
     Contains all parameters for all stages.
     """
+
     # ===== Metadata =====
     timestamp: str = field(default_factory=lambda: datetime.now().isoformat())
     bfs2_version: str = "2.0.0"
@@ -723,6 +745,7 @@ class BFS2Configuration:
 # ============================================================================
 # CONVENIENCE FUNCTIONS
 # ============================================================================
+
 
 def create_default_config(preset: str = "standard") -> BFS2Configuration:
     """Create a default configuration with sensible presets."""

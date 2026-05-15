@@ -21,7 +21,7 @@ pytest -vv
 ```
 ============================= test session starts ==============================
 platform win32 -- Python 3.12.0, pytest-7.4.3, pluggy-1.3.0
-rootdir: C:\Users\YourName\BFS
+rootdir: C:\Users\derek\bfs2_refactor
 plugins: cov-4.1.0, xdist-3.3.1, timeout-2.1.0
 collected 151 items
 

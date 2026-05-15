@@ -22,7 +22,7 @@ conda activate bfs2
 
 ```bash
 cd BFS
-bfs-ui
+streamlit run BFS.py
 ```
 
 The GUI will open in your browser at `http://localhost:8501`

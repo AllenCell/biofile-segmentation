@@ -84,6 +84,9 @@ dependencies = [
     # GUI
     "streamlit>=1.54",
 
+    # Compression
+    "zstandard>=0.23",
+
     # Utilities
     "tqdm>=4.67",
     "psutil>=7.2",
@@ -98,18 +101,20 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# GPU acceleration (CUDA 13.1)
+# GPU acceleration (CUDA 13.x)
 gpu = [
-    "cupy-cuda13x>=14.0.1",
+    "cupy-cuda13x>=14.0",
     "torch>=2.10",
     "torchvision>=0.25",
+    "nvidia-nvcomp-cu13>=5.1",
 ]
 
-# Alternative: GPU acceleration (CUDA 12.x legacy)
+# Alternative: GPU acceleration (CUDA 12.x)
 gpu-cuda12 = [
-    "cupy-cuda12x>=14.0.1",
+    "cupy-cuda12x>=14.0",
     "torch>=2.10",
     "torchvision>=0.25",
+    "nvidia-nvcomp-cu12>=5.1",
 ]
 
 # Structured logging
@@ -174,6 +179,11 @@ docs = [
 gui = [
     "selenium>=4.41",
     "webdriver-manager>=4.0",
+]
+
+# Build standalone installer executable
+installer = [
+    "pyinstaller>=6.0",
 ]
 
 # All optional dependencies

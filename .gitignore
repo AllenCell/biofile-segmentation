@@ -151,23 +151,9 @@ Desktop.ini
 
 # Project-specific
 
-# Root-level standalone test/benchmark scripts (proper tests go in tests/)
-/test_*.py
+# Benchmark scripts and results (local testing only)
 benchmark_s3_threads.py
 benchmark_results_*.txt
-
-# Standalone prototypes and utilities
-nd2_fsspec_reader.py
-remote_nd2_reader_standalone.py
-sync_env.py
-
-# Environment snapshots
-pip_freeze_*.txt
-
-# Internal planning/review documents
-ralph-*.md
-CLEANUP_MANIFEST.txt
-CODE_REVIEW_ISSUES_AND_IMPLEMENTATION_PLAN.md
 
 # Data files (exclude large microscopy files)
 *.nd2

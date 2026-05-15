@@ -75,7 +75,7 @@ original_col = predictions_df.attrs.get("id_column_source", "object_id")
 - Parallel processing capabilities with pytest-xdist
 - Code quality tools (Ruff, Black, mypy)
 - Coverage reporting with Codecov integration
-- **CLI for headless batch processing** (`bfs` command via Python Fire)
+- **CLI interface for headless batch processing** (BFS_cli.py)
 - **OME-Zarr support from S3 and HTTPS URLs**
 - **Image preview feature** in GUI for single path and CSV modes
 - **Checkbox selection** for CSV loaded images
@@ -109,7 +109,7 @@ original_col = predictions_df.attrs.get("id_column_source", "object_id")
 - Channel name extraction with NotImplementedError handling
 - Performance regression with lazy dask array loading for preview
 
-## [2.0.0-alpha] - 2025-01-15
+## [2.0.0-alpha] - 2025-01-XX
 
 ### Initial Alpha Release
 
@@ -164,7 +164,7 @@ This is the first alpha release of BFS2, a complete refactor of the BFS (Biophys
 
 #### Known Limitations
 - Cellpose 3 denoising requires separate environment
-- GPU features require CUDA 13.1
+- GPU features require CUDA 12.x
 - Large 3D volumes (>2048^3) may require memory optimization
 - Some file formats require specific bioio plugins
 
@@ -189,8 +189,7 @@ https://github.com/AllenCell/EMT_image_analysis/tree/instance_segmentation_workf
 
 ## Version History Summary
 
-- **2.0.0** (Current) - Complete refactor with modern architecture
-- **2.0.0-alpha** - Initial alpha release
+- **2.0.0-alpha** (Current) - Complete refactor with modern architecture
 - **1.0.0** (Legacy) - Original BFS implementation
 
 ## Migration Guide

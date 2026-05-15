@@ -282,21 +282,21 @@ def render_input_model_settings(params: dict):
     with mode_cols[2]:
         filter_cyto = st.checkbox(
             "Filter cells by nuclei",
-            value=get_param(params, "seg_filter_cyto_by_nuclei", True),
+            value=get_param(params, "seg_filter_cyto_by_nuclei", False),
             key="seg_filter_cyto_by_nuclei",
             help="Remove cells without overlapping nuclei",
         )
-        if filter_cyto != get_param(params, "seg_filter_cyto_by_nuclei", True):
+        if filter_cyto != get_param(params, "seg_filter_cyto_by_nuclei", False):
             set_param("seg_filter_cyto_by_nuclei", str(filter_cyto).lower(), save=True)
 
     with mode_cols[3]:
         obj_filtering = st.checkbox(
             "Object Filtering",
-            value=get_param(params, "seg_obj_filtering", True),
+            value=get_param(params, "seg_obj_filtering", False),
             key="seg_obj_filtering",
             help="Filter by size and z-span",
         )
-        if obj_filtering != get_param(params, "seg_obj_filtering", True):
+        if obj_filtering != get_param(params, "seg_obj_filtering", False):
             set_param("seg_obj_filtering", str(obj_filtering).lower(), save=True)
 
     st.divider()
@@ -1956,8 +1956,7 @@ def run_segmentation_action(params: dict):
 
         _log = _logging.getLogger(__name__)
         _log.info(
-            f"Model cache ready: nuclei_pool keys={list(nuclei_pool.keys())}, "
-            f"cyto_pool keys={list(cyto_pool.keys())}"
+            f"Model cache ready: nuclei_pool keys={list(nuclei_pool.keys())}, cyto_pool keys={list(cyto_pool.keys())}"
         )
     except Exception as pool_err:
         import logging
@@ -2018,9 +2017,7 @@ def run_segmentation_action(params: dict):
                 else float(get_param(params, "anisotropy_ratio", 3.077)),
                 # Processing options
                 use_gpu=get_param(params, "seg_use_gpu", True),
-                gpu_device=_primary_gpu(
-                    get_param(params, "seg_gpu_devices", get_param(params, "seg_gpu_device", 0))
-                ),
+                gpu_device=_primary_gpu(get_param(params, "seg_gpu_devices", get_param(params, "seg_gpu_device", 0))),
                 gpu_devices=_parse_gpu_ids(
                     get_param(params, "seg_gpu_devices", get_param(params, "seg_gpu_device", "0"))
                 ),
@@ -2037,7 +2034,7 @@ def run_segmentation_action(params: dict):
                 multi_roi=get_param(params, "seg_multi_roi_enable", True),
                 max_rois=get_param(params, "seg_multi_roi_max_components", 6),
                 # Object filtering
-                obj_filtering=get_param(params, "seg_obj_filtering", True),
+                obj_filtering=get_param(params, "seg_obj_filtering", False),
                 min_z_slices=get_param(params, "seg_min_z_slices", 4),
                 min_object_volume=get_param(params, "seg_min_object_volume", 5000),
                 # Merge detection
@@ -2235,9 +2232,7 @@ def run_segmentation_action(params: dict):
         completed_count = 0
         with ThreadPoolExecutor(max_workers=n_workers) as executor:
             futures = {
-                executor.submit(
-                    _process_single_file, file_idx, nuc_file, cyto_file, pp, sod
-                ): (sn, nuc_file)
+                executor.submit(_process_single_file, file_idx, nuc_file, cyto_file, pp, sod): (sn, nuc_file)
                 for sn, file_idx, nuc_file, cyto_file, pp, sod in all_work_items
             }
 

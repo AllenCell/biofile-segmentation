@@ -86,7 +86,7 @@ def load_tracks_from_json(json_path: str) -> np.ndarray | None:
         print(f"[INFO] JSON time coverage (napari 0-based): t={tmin}..{tmax}")
         for tt in range(tmin, tmax + 1):
             if tt not in timepoints_seen:
-                print(f"[WARN] JSON time coverage gap at napari t={tt} (1-based={tt+1})")
+                print(f"[WARN] JSON time coverage gap at napari t={tt} (1-based={tt + 1})")
                 break
     else:
         print("[WARN] No timepoints found in JSON")
@@ -169,10 +169,7 @@ def load_lineage_graph_from_json(json_path: str) -> dict[int, list[int]]:
     return graph
 
 
-def extract_tracks_from_masks_fast(
-    mask_files: list[str],
-    max_timepoints: int = 3
-) -> np.ndarray | None:
+def extract_tracks_from_masks_fast(mask_files: list[str], max_timepoints: int = 3) -> np.ndarray | None:
     """
     Extract track data directly from mask files (fast, limited timepoints).
 
@@ -205,8 +202,9 @@ def extract_tracks_from_masks_fast(
     >>> tracks = extract_tracks_from_masks_fast(mask_files, max_timepoints=5)
     >>> print(f"Extracted {len(tracks)} track points from 5 timepoints")
     """
-    print(f"[INFO] Fast track extraction from mask files "
-          f"(processing {max_timepoints} timepoints for instant startup)...")
+    print(
+        f"[INFO] Fast track extraction from mask files (processing {max_timepoints} timepoints for instant startup)..."
+    )
 
     # Limit processing for speed (line 463)
     n_timepoints = min(len(mask_files), max_timepoints)
@@ -223,10 +221,11 @@ def extract_tracks_from_masks_fast(
     # Process each timepoint (line 474)
     for t_idx, mask_file in enumerate(files_to_process):
         try:
-            print(f"[DEBUG] Processing T{t_idx+1:03d}...", end="", flush=True)
+            print(f"[DEBUG] Processing T{t_idx + 1:03d}...", end="", flush=True)
 
             # Load mask file directly
             import tifffile
+
             mask_3d = tifffile.imread(mask_file)
 
             # Get unique labels (excluding background 0)
@@ -262,11 +261,7 @@ def extract_tracks_from_masks_fast(
         return None
 
 
-def discover_channels(
-    raw_dir: str,
-    mask_dir: str,
-    position: str | None = None
-) -> tuple[list[int], list[int]]:
+def discover_channels(raw_dir: str, mask_dir: str, position: str | None = None) -> tuple[list[int], list[int]]:
     """
     Discover available image and mask channels by scanning directories.
 
@@ -311,8 +306,9 @@ def discover_channels(
             pos_dirs = [os.path.join(mask_dir, position)]
         else:
             # Scan all position subdirectories
-            pos_dirs = [os.path.join(mask_dir, d) for d in os.listdir(mask_dir)
-                       if os.path.isdir(os.path.join(mask_dir, d))]
+            pos_dirs = [
+                os.path.join(mask_dir, d) for d in os.listdir(mask_dir) if os.path.isdir(os.path.join(mask_dir, d))
+            ]
 
         for pos_dir in pos_dirs:
             if os.path.exists(pos_dir):
@@ -324,7 +320,7 @@ def discover_channels(
                 for f in mask_files:
                     basename = os.path.basename(f)
                     # Match patterns like: pos_C0_T001_tracked.tif or pos_C1_cyto.tif
-                    match = re.search(r'_C(\d+)_', basename)
+                    match = re.search(r"_C(\d+)_", basename)
                     if match:
                         mask_channels.add(int(match.group(1)))
                         pos_has_channel_masks = True
@@ -342,7 +338,7 @@ def discover_channels(
                     for pattern in generic_patterns:
                         generic_files = safe_glob(os.path.join(pos_dir, pattern))
                         # Filter out files that have channel patterns (e.g., _C0_ in name)
-                        generic_files = [f for f in generic_files if not re.search(r'_C\d+_', os.path.basename(f))]
+                        generic_files = [f for f in generic_files if not re.search(r"_C\d+_", os.path.basename(f))]
                         if generic_files:
                             # Found masks without channel - treat as channel 0
                             mask_channels.add(0)
@@ -358,9 +354,9 @@ def discover_channels(
         # Try multiple patterns to handle different naming conventions
         raw_patterns = [
             "*_C*_T*.tif",  # Standard: pos_C0_T001.tif
-            "*C*T*.tif",    # Compact: posC0T001.tif
-            "*_C*.tif",     # No time: pos_C0.tif
-            "*.tif",        # Any tif (fallback)
+            "*C*T*.tif",  # Compact: posC0T001.tif
+            "*_C*.tif",  # No time: pos_C0.tif
+            "*.tif",  # Any tif (fallback)
         ]
 
         if position:
@@ -385,8 +381,7 @@ def discover_channels(
         else:
             # Scan all files (try both structures)
             # First try subfolders
-            subdirs = [d for d in os.listdir(raw_dir)
-                      if os.path.isdir(os.path.join(raw_dir, d))]
+            subdirs = [d for d in os.listdir(raw_dir) if os.path.isdir(os.path.join(raw_dir, d))]
             if subdirs:
                 print(f"[DEBUG] Found {len(subdirs)} subdirectories in raw_dir")
                 for subdir in subdirs:
@@ -415,13 +410,13 @@ def discover_channels(
             basename = os.path.basename(f)
             # Try multiple patterns
             # Pattern 1: _C0_T or _C0_ (standard)
-            match = re.search(r'_C(\d+)[_T]', basename)
+            match = re.search(r"_C(\d+)[_T]", basename)
             if not match:
                 # Pattern 2: C0T or C0. (compact)
-                match = re.search(r'C(\d+)[T.]', basename)
+                match = re.search(r"C(\d+)[T.]", basename)
             if not match:
                 # Pattern 3: _C0. (no time)
-                match = re.search(r'_C(\d+)\.', basename)
+                match = re.search(r"_C(\d+)\.", basename)
             if match:
                 image_channels.add(int(match.group(1)))
 
@@ -440,7 +435,7 @@ def load_position_data(
     mask_dir: str,
     voxel_size: tuple[float, float, float] = (0.50, 0.16, 0.16),
     image_channels: list[int] | None = None,
-    mask_channels: list[int] | None = None
+    mask_channels: list[int] | None = None,
 ) -> dict[int, tuple[object | None, object | None, np.ndarray | None, bool]]:
     """
     Load all data for a specific position using Dask for lazy loading.
@@ -511,7 +506,7 @@ def load_position_data(
         print(f"[INFO] Using flat structure for raw files in: {raw_dir}")
         # Debug: show sample of files in raw_dir to help diagnose naming issues
         try:
-            sample_files = [f for f in os.listdir(raw_dir) if f.endswith('.tif')][:5]
+            sample_files = [f for f in os.listdir(raw_dir) if f.endswith(".tif")][:5]
             if sample_files:
                 print(f"[DEBUG] Sample files in raw_dir: {sample_files}")
         except Exception:
@@ -583,7 +578,7 @@ def load_position_data(
                         os.path.join(pos_subdir, f"*_C{channel}_*.tif"),
                         os.path.join(pos_subdir, f"*_C{channel}.tif"),
                         os.path.join(pos_subdir, f"C{channel}_T*.tif"),  # No position prefix
-                        os.path.join(pos_subdir, f"C{channel}*.tif"),    # Minimal pattern
+                        os.path.join(pos_subdir, f"C{channel}*.tif"),  # Minimal pattern
                     ]
                 else:
                     raw_patterns = [
@@ -626,7 +621,9 @@ def load_position_data(
                     try:
                         all_tifs = safe_glob(os.path.join(raw_dir, "*.tif"))
                         if all_tifs:
-                            print(f"[DEBUG] Files in raw_dir ({len(all_tifs)} total): {[os.path.basename(f) for f in all_tifs[:5]]}")
+                            print(
+                                f"[DEBUG] Files in raw_dir ({len(all_tifs)} total): {[os.path.basename(f) for f in all_tifs[:5]]}"
+                            )
                         else:
                             # Check subdirectories
                             for subdir in os.listdir(raw_dir)[:3]:
@@ -634,7 +631,9 @@ def load_position_data(
                                 if os.path.isdir(subdir_path):
                                     sub_tifs = safe_glob(os.path.join(subdir_path, "*.tif"))
                                     if sub_tifs:
-                                        print(f"[DEBUG] Files in {subdir}/: {[os.path.basename(f) for f in sub_tifs[:3]]}")
+                                        print(
+                                            f"[DEBUG] Files in {subdir}/: {[os.path.basename(f) for f in sub_tifs[:3]]}"
+                                        )
                     except Exception:
                         pass
 
@@ -662,13 +661,17 @@ def load_position_data(
                 # If this is channel 0, also try generic patterns (no channel in filename)
                 # This handles cases where masks don't have channel suffix
                 if channel == 0:
-                    tracked_mask_patterns.extend([
-                        os.path.join(pos_mask_dir, "*_tracked.tif"),
-                    ])
-                    segmentation_mask_patterns.extend([
-                        os.path.join(pos_mask_dir, "*_cp_masks.tif"),
-                        os.path.join(pos_mask_dir, "*_masks.tif"),
-                    ])
+                    tracked_mask_patterns.extend(
+                        [
+                            os.path.join(pos_mask_dir, "*_tracked.tif"),
+                        ]
+                    )
+                    segmentation_mask_patterns.extend(
+                        [
+                            os.path.join(pos_mask_dir, "*_cp_masks.tif"),
+                            os.path.join(pos_mask_dir, "*_masks.tif"),
+                        ]
+                    )
 
                 # Try tracked mask patterns first, then segmentation patterns
                 mask_files = []
@@ -737,6 +740,7 @@ def load_position_data(
         except Exception as e:
             print(f"[ERROR] Failed to load channel {channel}: {e}")
             import traceback
+
             traceback.print_exc()
             continue
 
@@ -767,9 +771,9 @@ def add_image_layer(
     img_dask,
     position: str,
     scale: tuple[float, float, float],
-    blending: str = 'additive',
+    blending: str = "additive",
     channel: int | None = None,
-    layer_suffix: str = "raw"
+    layer_suffix: str = "raw",
 ):
     """
     Add raw image layer to Napari viewer with optimized 3D settings.
@@ -823,12 +827,7 @@ def add_image_layer(
     # Add Image layer with auto-contrast (no fixed contrast_limits)
     # cache=True is required for proper 3D mode support with Dask arrays
     img_layer = viewer.add_image(
-        img_dask,
-        name=f"{position} {layer_suffix}",
-        scale=full_scale,
-        cache=True,
-        colormap=colormap,
-        multiscale=False
+        img_dask, name=f"{position} {layer_suffix}", scale=full_scale, cache=True, colormap=colormap, multiscale=False
     )
 
     # Set auto-contrast to continuous mode
@@ -857,7 +856,7 @@ def add_image_layer(
 
     # Set 3D-friendly properties post-creation (line 1215)
     try:
-        img_layer.rendering = 'mip'  # Maximum Intensity Projection
+        img_layer.rendering = "mip"  # Maximum Intensity Projection
         img_layer.blending = blending
         print(f"[DEBUG] Applied 3D rendering settings and {blending} blending")
     except Exception as e:
@@ -879,8 +878,8 @@ def add_labels_layer(
     lbl_dask,
     position: str,
     scale: tuple[float, float, float],
-    blending: str = 'additive',
-    is_tracked: bool = True
+    blending: str = "additive",
+    is_tracked: bool = True,
 ):
     """
     Add labels layer to Napari viewer with optimized 3D settings.
@@ -928,11 +927,7 @@ def add_labels_layer(
     # Add Labels layer (line 1206)
     # cache=True is required for proper 3D mode support with Dask arrays
     lbl_layer = viewer.add_labels(
-        lbl_dask,
-        name=f"{position} {layer_suffix}",
-        scale=full_scale,
-        cache=True,
-        multiscale=False
+        lbl_dask, name=f"{position} {layer_suffix}", scale=full_scale, cache=True, multiscale=False
     )
 
     # Patch get_value to handle IndexError in 3D mode with Dask arrays
@@ -952,7 +947,7 @@ def add_labels_layer(
 
     # Set 3D-friendly properties (line 1217)
     try:
-        lbl_layer.rendering = 'translucent'
+        lbl_layer.rendering = "translucent"
         lbl_layer.blending = blending
         print(f"[DEBUG] Applied 3D rendering settings and {blending} blending")
     except Exception as e:
@@ -975,7 +970,7 @@ def add_tracks_layer(
     position: str,
     scale: tuple[float, float, float],
     mask_dir: str,
-    blending: str = 'additive'
+    blending: str = "additive",
 ):
     """
     Add tracks layer to Napari viewer with lineage graph.
@@ -1012,9 +1007,9 @@ def add_tracks_layer(
 
     # Add track properties (line 1294)
     track_properties = {
-        'z_position': track_data[:, 2].copy(),
-        'track_id': track_data[:, 0].astype(int),
-        'time': track_data[:, 1].copy()
+        "z_position": track_data[:, 2].copy(),
+        "track_id": track_data[:, 0].astype(int),
+        "time": track_data[:, 1].copy(),
     }
 
     # Ensure integer track IDs (line 1302)
@@ -1023,9 +1018,7 @@ def add_tracks_layer(
 
     # Build lineage graph (line 1308)
     try:
-        graph = load_lineage_graph_from_json(
-            os.path.join(mask_dir, position, "tracking_data.json")
-        )
+        graph = load_lineage_graph_from_json(os.path.join(mask_dir, position, "tracking_data.json"))
     except Exception:
         graph = {}
 
@@ -1046,9 +1039,9 @@ def add_tracks_layer(
         tail_length=10,
         tail_width=2,
         head_length=0,
-        color_by='track_id',
+        color_by="track_id",
         graph=graph if graph else None,
-        blending=blending
+        blending=blending,
     )
 
     print("[INFO] Successfully added tracks layer")
@@ -1056,7 +1049,7 @@ def add_tracks_layer(
     # Make selection predictable (line 1329)
     try:
         viewer.layers.selection.active = tracks_layer
-        tracks_layer.mode = 'select'
+        tracks_layer.mode = "select"
         tracks_layer.pickable = True
     except Exception:
         pass
@@ -1064,11 +1057,14 @@ def add_tracks_layer(
     # Create pandas-backed features for features table widget (line 1338)
     try:
         import pandas as pd
-        feats_df = pd.DataFrame({
-            'track_id': tr_data_int[:, 0].astype(int),
-            'time': tr_data_int[:, 1].astype(int),
-            'z_position': tr_data_int[:, 2],
-        })
+
+        feats_df = pd.DataFrame(
+            {
+                "track_id": tr_data_int[:, 0].astype(int),
+                "time": tr_data_int[:, 1].astype(int),
+                "z_position": tr_data_int[:, 2],
+            }
+        )
         tracks_layer.features = feats_df
         print(f"[DEBUG] Set Tracks.features DataFrame with {len(feats_df)} rows")
     except Exception as e:
@@ -1078,23 +1074,23 @@ def add_tracks_layer(
     try:
         num_nodes = len(graph) if graph else 0
         num_branch = sum(1 for v in (graph or {}).values() if len(v) > 1)
-        print(f"[INFO] Tracks points={tr_data_int.shape[0]}, graph nodes={num_nodes}, "
-              f"branching nodes={num_branch}")
+        print(f"[INFO] Tracks points={tr_data_int.shape[0]}, graph nodes={num_nodes}, branching nodes={num_branch}")
     except Exception:
         pass
 
     # Try to attach napari-arboretum (line 1361)
     try:
         from napari_arboretum.plugin import Arboretum
+
         arb = Arboretum()
         # Best-effort wiring depending on plugin version
-        if hasattr(arb, 'set_tracks_layer'):
+        if hasattr(arb, "set_tracks_layer"):
             arb.set_tracks_layer(tracks_layer)
-        elif hasattr(arb, 'tracks_layer'):
+        elif hasattr(arb, "tracks_layer"):
             arb.tracks_layer = tracks_layer
-        elif hasattr(arb, 'tracks'):
+        elif hasattr(arb, "tracks"):
             arb.tracks = tracks_layer
-        viewer.window.add_dock_widget(arb, area='right', name='Arboretum')
+        viewer.window.add_dock_widget(arb, area="right", name="Arboretum")
         print("[INFO] Added napari-arboretum dock and bound current Tracks layer")
     except Exception as e:
         print(f"[DEBUG] napari-arboretum not available: {e}")
@@ -1131,8 +1127,7 @@ def discover_positions(mask_dir: str) -> list[str]:
     >>> print(positions)
     ['plate1_A1_P0', 'plate1_A1_P1', 'plate1_B2_P0']
     """
-    pos_folders = [d for d in os.listdir(mask_dir)
-                   if os.path.isdir(os.path.join(mask_dir, d))]
+    pos_folders = [d for d in os.listdir(mask_dir) if os.path.isdir(os.path.join(mask_dir, d))]
 
     valid_positions = []
     # Patterns to search for mask files
@@ -1148,3 +1143,94 @@ def discover_positions(mask_dir: str) -> list[str]:
                 break  # Found masks, no need to check other patterns
 
     return valid_positions
+
+
+def patch_napari_3d_value_error(viewer=None):
+    """Monkey-patch napari for OME-Zarr compatibility.
+
+    Applies three fixes:
+
+    1. **IndexError in volumetric mode** — napari's ``_get_value_ray``
+       crashes when the async slicer holds a stale 2D slice while the
+       ray-caster expects 3D.  Wraps the method to return ``None``.
+
+    2. **napari-ome-zarr .pop() mutation** — ``transform_scale`` mutates
+       the cached ``coordinateTransformations`` via ``.pop()``.  Wraps
+       the function to deep-copy metadata first.
+
+    3. **Additive blending for OME-Zarr layers** — napari-ome-zarr does
+       not read the ``blending`` key from OMERO metadata.  napari defaults
+       the first channel to ``translucent_no_depth`` and the rest to
+       ``additive``.  This patch sets all Image layers loaded from
+       OME-Zarr to additive blending.
+
+    Call once after creating the napari ``Viewer``::
+
+        import napari
+        viewer = napari.Viewer()
+
+        from bfs2.visualization.napari_viewer import patch_napari_3d_value_error
+        patch_napari_3d_value_error(viewer)
+
+    Parameters
+    ----------
+    viewer : napari.Viewer, optional
+        If provided, hooks into layer insertion events to set additive
+        blending on all new Image layers.  Without a viewer, only the
+        class-level patches (1 & 2) are applied.
+    """
+    try:
+        from napari.layers._scalar_field.scalar_field import ScalarFieldBase
+    except ImportError:
+        return  # napari not installed
+
+    original = ScalarFieldBase._get_value_ray
+
+    def _safe_get_value_ray(self, start_point, end_point, dims_displayed):
+        try:
+            return original(self, start_point, end_point, dims_displayed)
+        except (IndexError, ValueError):
+            # Transient: async slicer hasn't loaded the 3D volume yet
+            return None
+
+    ScalarFieldBase._get_value_ray = _safe_get_value_ray
+
+    # Also patch napari-ome-zarr's transform_scale to avoid mutating
+    # the cached coordinateTransformations via .pop().  The original
+    # code does ``scale.pop(channel_axis)`` which corrupts the shared
+    # metadata dict for any subsequent reads.
+    try:
+        import napari_ome_zarr._reader as _noz_reader
+
+        _orig_transform_scale = _noz_reader.transform_scale
+
+        def _safe_transform_scale(node_metadata, metadata, channel_axis):
+            import copy
+
+            safe_meta = copy.deepcopy(node_metadata)
+            return _orig_transform_scale(safe_meta, metadata, channel_axis)
+
+        _noz_reader.transform_scale = _safe_transform_scale
+    except (ImportError, AttributeError):
+        pass  # napari-ome-zarr not installed or API changed
+
+    # Hook into viewer layer events to force additive blending on all
+    # Image layers.  napari-ome-zarr does NOT read the "blending" key
+    # from OMERO metadata, so we must set it after layers are created.
+    if viewer is not None:
+        try:
+            from napari.layers import Image as NapariImage
+
+            def _on_layer_inserted(event):
+                layer = event.value
+                if isinstance(layer, NapariImage):
+                    layer.blending = "additive"
+
+            viewer.layers.events.inserted.connect(_on_layer_inserted)
+
+            # Also fix any layers already loaded
+            for layer in viewer.layers:
+                if isinstance(layer, NapariImage):
+                    layer.blending = "additive"
+        except (ImportError, AttributeError):
+            pass

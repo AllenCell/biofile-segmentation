@@ -316,7 +316,8 @@ def run_segmentation(
     ):
         log.info(
             f"Starting segmentation: input={request.input_path}, "
-            f"channel={request.channel}, model={request.model_type}, gpu={request.use_gpu}"
+            f"channel={request.channel}, model_nuc={request.model_nuc}, "
+            f"model_cyto={request.model_cyto}, gpu={request.use_gpu}"
         )
 
         # Start tracking the segmentation step
@@ -434,7 +435,7 @@ def run_segmentation(
                         "seg_multi_roi_enable": str(getattr(request, "multi_roi", False)).lower(),
                         "seg_multi_roi_max_components": getattr(request, "max_rois", 5),
                         # Object filtering
-                        "seg_obj_filtering": str(getattr(request, "obj_filtering", True)).lower(),
+                        "seg_obj_filtering": str(getattr(request, "obj_filtering", False)).lower(),
                         "seg_min_z_slices": getattr(request, "min_z_slices", 4),
                         "seg_min_object_volume": getattr(request, "min_object_volume", 5000),
                         "seg_max_object_volume": getattr(request, "max_object_volume", 1000000),

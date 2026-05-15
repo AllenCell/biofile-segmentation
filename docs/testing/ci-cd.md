@@ -660,7 +660,7 @@ Add badges to README.md:
 
 1. **Prepare machine:**
    - Linux machine with NVIDIA GPU
-   - CUDA 13.1 drivers installed
+   - CUDA 12.x drivers installed
    - Docker installed
 
 2. **Register runner:**

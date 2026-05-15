@@ -494,7 +494,7 @@ if [ "$INSTALL_CP3" = true ]; then
     # Install PyTorch for GPU support if requested
     if [ "$INSTALL_GPU" = true ]; then
         echo -e "${BLUE}  Installing PyTorch with CUDA for CP3...${NC}"
-        uv pip install --python .venv-cp3 torch torchvision --index-url https://download.pytorch.org/whl/cu130
+        uv pip install --python .venv-cp3 torch torchvision --index-url https://download.pytorch.org/whl/cu121
     else
         echo -e "${BLUE}  Installing PyTorch CPU-only for CP3...${NC}"
         uv pip install --python .venv-cp3 torch torchvision

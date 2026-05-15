@@ -36,10 +36,11 @@ import logging
 import os
 import re
 import shutil
+import threading
 import time
 import traceback
 from collections.abc import Callable
-from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -50,7 +51,13 @@ import numcodecs
 import numpy as np
 import zarr
 
-from .nvcomp_codec import HAVE_NVCOMP, NvcompZstdCompat
+from .nvcomp_codec import (
+    HAVE_NVCOMP,
+    HAVE_ZSTANDARD,
+    MultiThreadZstdCodec,
+    NvcompZstdCompat,
+    encode_batch_on_gpu,
+)
 
 if TYPE_CHECKING:
     pass
@@ -75,14 +82,601 @@ def _configure_thread_env(blosc_threads: int = 1) -> None:
     os.environ["BLOSC_NTHREADS"] = str(max(1, int(blosc_threads)))
 
 
+# ---------------------------------------------------------------------------
+# Global shared I/O pool for prefetch caches
+# ---------------------------------------------------------------------------
+# When multiple folders convert in parallel, each _PrefetchCache submits work
+# to this single shared pool.  This prevents disk thrashing from 6+ folders
+# each spawning 8 I/O threads (48+ concurrent readers).  The pool size is set
+# once on first use and stays fixed for the process lifetime.
+
+_GLOBAL_IO_POOL: ThreadPoolExecutor | None = None
+_GLOBAL_IO_POOL_LOCK = threading.Lock()
+_GLOBAL_IO_POOL_REFS = 0  # number of active caches using the pool
+
+
+def _get_global_io_pool(max_workers: int) -> ThreadPoolExecutor:
+    """Get or create the global I/O thread pool."""
+    global _GLOBAL_IO_POOL, _GLOBAL_IO_POOL_REFS
+    with _GLOBAL_IO_POOL_LOCK:
+        if _GLOBAL_IO_POOL is None:
+            _GLOBAL_IO_POOL = ThreadPoolExecutor(
+                max_workers=max_workers,
+                thread_name_prefix="prefetch",
+            )
+            logger.info("Global prefetch pool created: %d I/O threads", max_workers)
+        _GLOBAL_IO_POOL_REFS += 1
+        return _GLOBAL_IO_POOL
+
+
+def _release_global_io_pool() -> None:
+    """Decrement ref count; shut down pool when no caches remain."""
+    global _GLOBAL_IO_POOL, _GLOBAL_IO_POOL_REFS
+    with _GLOBAL_IO_POOL_LOCK:
+        _GLOBAL_IO_POOL_REFS = max(0, _GLOBAL_IO_POOL_REFS - 1)
+        if _GLOBAL_IO_POOL_REFS == 0 and _GLOBAL_IO_POOL is not None:
+            _GLOBAL_IO_POOL.shutdown(wait=False)
+            _GLOBAL_IO_POOL = None
+            logger.info("Global prefetch pool shut down")
+
+
+class _PrefetchCache:
+    """Order-independent read-ahead cache for TIF files.
+
+    GPU compression is orders of magnitude faster than disk reads (~50ms vs
+    ~1.5s per file).  Without prefetching, dask worker threads block on
+    imread while the GPU sits idle.
+
+    Handles arbitrary access order (dask doesn't guarantee sequential chunk
+    processing).  Maintains a sequential read-ahead pipeline while also
+    submitting any out-of-order file on demand.  Memory is bounded to
+    ~``ahead`` files per cache.  Multiple caches share the global I/O pool.
+
+    Usage::
+
+        cache = _PrefetchCache(paths, shape, dtype, ahead=4, io_workers=4)
+        cache.start()           # kick off first `ahead` reads
+        arr = cache.get(path)   # blocks if not yet loaded
+        cache.shutdown()
+    """
+
+    def __init__(
+        self,
+        paths: list[str],
+        shape: tuple[int, int, int],
+        dtype: np.dtype,
+        ahead: int = 4,
+        io_workers: int = 4,
+    ) -> None:
+        self._paths = paths
+        self._path_to_idx = {p: i for i, p in enumerate(paths)}
+        self._shape = shape
+        self._dtype = dtype
+        self._io_workers = io_workers
+        self._ahead = ahead
+        self._cache: dict[str, np.ndarray] = {}
+        self._lock = threading.Lock()
+        self._ready: dict[str, threading.Event] = {p: threading.Event() for p in paths}
+        self._pool: ThreadPoolExecutor | None = None
+        # Track which files have been submitted (by index).
+        self._submitted: set[int] = set()
+        self._submit_lock = threading.Lock()
+        # Sequential cursor for read-ahead pipeline.
+        self._seq_cursor = 0
+
+    def _read_one(self, path: str) -> None:
+        """Read a single TIF file into the cache (never blocks)."""
+        import tifffile
+
+        t0 = time.perf_counter()
+        data = tifffile.imread(path)
+        data = _normalize_tiff_volume(data)
+        if data.dtype != self._dtype:
+            data = data.astype(self._dtype)
+        elapsed = time.perf_counter() - t0
+        mb = data.nbytes / (1024 * 1024)
+        logger.info(
+            "prefetch: %s %.0f MB in %.2fs (%.0f MB/s)",
+            Path(path).name,
+            mb,
+            elapsed,
+            mb / max(0.001, elapsed),
+        )
+        with self._lock:
+            self._cache[path] = data
+        self._ready[path].set()
+
+    def _ensure_submitted(self, idx: int) -> None:
+        """Submit file at *idx* if not already submitted (call under lock).
+
+        Respects memory backpressure: won't submit if cache already holds
+        ``_ahead`` unconsumed files (unless this is an on-demand request
+        from ``get()``).
+        """
+        if idx not in self._submitted and idx < len(self._paths):
+            self._submitted.add(idx)
+            self._pool.submit(self._read_one, self._paths[idx])
+
+    def _advance_sequential(self, count: int = 1) -> None:
+        """Advance the sequential cursor, submitting the next files.
+
+        Applies memory backpressure: stops submitting if the cache already
+        holds ``_ahead`` unconsumed files to prevent unbounded RAM growth.
+        """
+        with self._submit_lock:
+            for _ in range(count):
+                # Backpressure: don't prefetch if cache is already full.
+                with self._lock:
+                    cache_size = len(self._cache)
+                if cache_size >= self._ahead:
+                    break
+                # Skip already-submitted indices.
+                while self._seq_cursor < len(self._paths) and self._seq_cursor in self._submitted:
+                    self._seq_cursor += 1
+                if self._seq_cursor < len(self._paths):
+                    self._ensure_submitted(self._seq_cursor)
+                    self._seq_cursor += 1
+
+    def start(self) -> None:
+        """Submit the first ``ahead`` reads to the shared global I/O pool."""
+        self._pool = _get_global_io_pool(self._io_workers)
+        n_initial = min(self._ahead, len(self._paths))
+        with self._submit_lock:
+            for i in range(n_initial):
+                self._ensure_submitted(i)
+            self._seq_cursor = n_initial
+
+    def get(self, path: str) -> np.ndarray:
+        """Return pre-loaded array, blocking if not yet ready.
+
+        If the requested file hasn't been submitted yet (dask accessing
+        out of order), it is submitted immediately.  After consuming,
+        the sequential read-ahead cursor advances to keep the pipeline full.
+        """
+        idx = self._path_to_idx[path]
+        # If dask requests a file we haven't queued yet, submit it now.
+        with self._submit_lock:
+            self._ensure_submitted(idx)
+
+        self._ready[path].wait()
+        with self._lock:
+            data = self._cache.pop(path)
+        # Advance sequential read-ahead to replace the consumed file.
+        self._advance_sequential(count=1)
+        return data
+
+    def shutdown(self) -> None:
+        """Release ref to global pool and free cached data."""
+        self._cache.clear()
+        _release_global_io_pool()
+        self._pool = None
+
+
 def _store_dask_array(source: da.Array, target: zarr.Array, threads: int) -> None:
     """Write chunks in parallel without serializing the entire store call."""
-    with dask.config.set({
-        "scheduler": "threads",
-        "num_workers": int(max(1, threads)),
-        "optimization.fuse.active": True,
-    }):
+    chunk_bytes = np.prod(source.chunksize) * source.dtype.itemsize
+    n_chunks = source.npartitions
+    logger.info(
+        "da.store: %d chunks, chunk_shape=%s, chunk_size=%.1f MB, threads=%d, dtype=%s, total=%.1f GB",
+        n_chunks,
+        source.chunksize,
+        chunk_bytes / (1024 * 1024),
+        threads,
+        source.dtype,
+        source.nbytes / (1024**3),
+    )
+    t0 = time.perf_counter()
+    with dask.config.set(
+        {
+            "scheduler": "threads",
+            "num_workers": int(max(1, threads)),
+            "optimization.fuse.active": True,
+        }
+    ):
         da.store(source, target, lock=False, compute=True)
+    elapsed = time.perf_counter() - t0
+    total_gb = source.nbytes / (1024**3)
+    logger.info(
+        "da.store complete: %.1f GB in %.1f s = %.1f MB/s",
+        total_gb,
+        elapsed,
+        (total_gb * 1024) / max(0.001, elapsed),
+    )
+
+
+def _mmap_store_direct(
+    organized: dict[tuple[int, int], str],
+    zarr_array: zarr.Array,
+    shape_5d: tuple[int, int, int, int, int],
+    dtype: np.dtype,
+    threads: int,
+    prefetch_cache: _PrefetchCache | None = None,  # unused, kept for API compat
+) -> None:
+    """Write volumes directly to zarr via mmap, bypassing dask entirely.
+
+    When compression is disabled (clevel=0), zarr chunks are raw binary files
+    whose on-disk layout matches the in-memory numpy layout.  Each worker
+    thread reads one TIF and immediately writes it via mmap, so reads and
+    writes overlap continuously across threads — no phase separation, no
+    bursty I/O.
+
+    Falls back to ``zarr_array[t, c] = volume`` if mmap setup fails.
+    """
+    import mmap as mmap_mod
+
+    import tifffile
+
+    n_t, n_c, z_size, y_size, x_size = shape_5d
+    total_files = len(organized)
+    total_bytes = 0
+    t0 = time.perf_counter()
+
+    # Pre-compute store path and chunk shape once (shared across threads).
+    chunk_shape = zarr_array.chunks
+    is_single_zyx_chunk = chunk_shape[2] >= z_size and chunk_shape[3] >= y_size and chunk_shape[4] >= x_size
+    expected_bytes = int(np.prod(chunk_shape)) * dtype.itemsize
+
+    store_path: Path | None = None
+    if is_single_zyx_chunk:
+        store_path = _resolve_store_path(zarr_array)
+
+    v3_fmt = _is_zarr_v3(zarr_array)
+
+    logger.info(
+        "mmap_store_direct: %d files, shape=%s, dtype=%s, threads=%d, chunk=%s (%.1f MB), mmap=%s, zarr_v3=%s",
+        total_files,
+        shape_5d,
+        dtype,
+        threads,
+        chunk_shape,
+        expected_bytes / (1024 * 1024),
+        "yes" if store_path else "no (fallback to setitem)",
+        v3_fmt,
+    )
+
+    def _read_write_one(item: tuple[tuple[int, int], str]) -> int:
+        """Read one TIF then immediately write it — no cache separation."""
+        (chan_idx, time_idx), file_path = item
+
+        # ---- READ: inline per-thread, no prefetch cache ----
+        rt0 = time.perf_counter()
+        vol = tifffile.imread(file_path)
+        vol = _normalize_tiff_volume(vol)
+        if vol.dtype != dtype:
+            vol = vol.astype(dtype)
+        read_ms = (time.perf_counter() - rt0) * 1000
+
+        # ---- WRITE: mmap or fallback ----
+        wt0 = time.perf_counter()
+        wrote_via_mmap = False
+        if store_path is not None:
+            chunk_file = _chunk_key_path(store_path, (time_idx, chan_idx, 0, 0, 0), v3_fmt)
+            chunk_file.parent.mkdir(parents=True, exist_ok=True)
+
+            try:
+                with open(chunk_file, "wb") as f:
+                    f.truncate(expected_bytes)
+
+                with open(chunk_file, "r+b") as f:
+                    mm = mmap_mod.mmap(f.fileno(), expected_bytes)
+                    try:
+                        vol_bytes = vol.tobytes()
+                        mm[: len(vol_bytes)] = vol_bytes
+                    finally:
+                        mm.close()
+                wrote_via_mmap = True
+            except Exception as exc:
+                logger.debug("mmap write failed for t=%d c=%d: %s", time_idx, chan_idx, exc)
+
+        if not wrote_via_mmap:
+            zarr_array[time_idx, chan_idx] = vol
+
+        write_ms = (time.perf_counter() - wt0) * 1000
+
+        nbytes = vol.nbytes
+        mb = nbytes / (1024 * 1024)
+        logger.debug(
+            "rw: %s t=%d c=%d %.0f MB  read=%.0fms  write=%.0fms",
+            Path(file_path).name,
+            time_idx,
+            chan_idx,
+            mb,
+            read_ms,
+            write_ms,
+        )
+        del vol
+        return nbytes
+
+    # Process all (channel, time) pairs in a thread pool.
+    # Each thread reads + writes independently — reads and writes from
+    # different threads overlap on the NVMe, giving sustained throughput
+    # instead of bursty read-then-write phases.
+    items = list(organized.items())
+
+    with ThreadPoolExecutor(max_workers=max(1, threads)) as pool:
+        futures = {pool.submit(_read_write_one, item): item for item in items}
+        for _idx, future in enumerate(as_completed(futures), 1):
+            try:
+                nbytes = future.result()
+                total_bytes += nbytes
+            except Exception as exc:
+                key = futures[future][0]
+                logger.error("mmap_store_direct: failed t=%d c=%d: %s", key[1], key[0], exc)
+                raise
+
+    elapsed = time.perf_counter() - t0
+    total_gb = total_bytes / (1024**3)
+    logger.info(
+        "mmap_store_direct complete: %.1f GB in %.1f s = %.1f MB/s",
+        total_gb,
+        elapsed,
+        (total_gb * 1024) / max(0.001, elapsed),
+    )
+
+
+def _is_zarr_v3(zarr_array: zarr.Array) -> bool:
+    """Check if a zarr array uses v3 storage format."""
+    try:
+        return zarr_array.metadata.zarr_format >= 3
+    except AttributeError:
+        return False
+
+
+def _chunk_key_path(store_path: Path, chunk_coords: tuple[int, ...], is_v3: bool) -> Path:
+    """Build the filesystem path for a chunk file.
+
+    Zarr v2 uses ``t/c/0/0/0``; v3 default key encoding adds a ``c/`` prefix.
+    """
+    parts = [str(i) for i in chunk_coords]
+    if is_v3:
+        return store_path / "c" / Path(*parts) if parts else store_path / "c"
+    return store_path / Path(*parts) if parts else store_path
+
+
+def _resolve_store_path(zarr_array: zarr.Array) -> Path | None:
+    """Extract the filesystem path from a zarr array's store.
+
+    Handles zarr-python 3.x ``file://`` URI prefixes on Windows.
+    Returns ``None`` if the path cannot be resolved.
+    """
+    try:
+        raw = zarr_array.store.path
+    except AttributeError:
+        try:
+            raw = str(zarr_array.store)
+        except Exception:
+            return None
+
+    if raw is None:
+        return None
+    raw = str(raw)
+    if raw.startswith("file://"):
+        raw = raw[len("file://") :]
+    elif raw.startswith("file:\\\\"):
+        raw = raw[len("file:\\\\") :]
+    elif raw.startswith("file:"):
+        raw = raw[len("file:") :]
+    return Path(raw) / zarr_array.path
+
+
+def _direct_store_compressed(
+    organized: dict[tuple[int, int], str],
+    zarr_array: zarr.Array,
+    shape_5d: tuple[int, int, int, int, int],
+    dtype: np.dtype,
+    threads: int,
+    gpu_concurrency: int = 4,
+    nvcomp_device_ids: list[int] | None = None,
+    batch_size: int = 0,
+) -> None:
+    """Batched GPU compression with parallel read and write stages.
+
+    Uses the nvcomp **batch API** (``codec.encode([arr1, arr2, ...])``)
+    to compress multiple volumes in a single GPU kernel launch, amortizing
+    PCIe transfer latency across the batch.
+
+    Pipeline (3 overlapping stages):
+    1. **Read** — ``threads`` workers read TIFs from NVMe in parallel.
+    2. **Batch compress** — one batch per GPU, submitted concurrently
+       across GPUs.  Each batch does one bulk CPU→GPU upload, one GPU
+       kernel, one bulk GPU→CPU download.
+    3. **Write** — ``threads`` workers write compressed chunk files in
+       parallel directly to disk, bypassing zarr's codec pipeline.
+
+    Falls back to per-chunk sequential encoding if batch API fails.
+    Falls back to ``zarr_array[t, c] = vol`` if direct path unavailable.
+    """
+    import tifffile
+
+    n_t, n_c, z_size, y_size, x_size = shape_5d
+    total_files = len(organized)
+    total_bytes = 0
+    t0 = time.perf_counter()
+
+    # Resolve device list and batch size
+    device_ids = nvcomp_device_ids or [0]
+    n_gpus = len(device_ids)
+    use_nvcomp = HAVE_NVCOMP and n_gpus > 0
+    if batch_size <= 0:
+        # Auto: batch enough to keep GPU busy but not exhaust GPU memory.
+        # Each volume is ~shape Z*Y*X*dtype bytes.  With 48GB GPU, we can
+        # fit many; cap at 8 per GPU for manageable PCIe transfer.
+        batch_size = 8
+
+    # Resolve store path for direct chunk file writes
+    store_path = _resolve_store_path(zarr_array)
+    v3_fmt = _is_zarr_v3(zarr_array)
+
+    # Get compressor config from the zarr array for CPU fallback
+    clevel = 1
+    try:
+        comp = zarr_array.metadata.compressor
+        if hasattr(comp, "level"):
+            clevel = comp.level
+    except Exception:
+        pass
+    # For zarr v3, compression level is in the codecs pipeline
+    if v3_fmt and clevel == 1:
+        try:
+            for codec in zarr_array.metadata.codecs:
+                if hasattr(codec, "level"):
+                    clevel = codec.level
+                    break
+        except Exception:
+            pass
+
+    logger.info(
+        "direct_store_compressed: %d files, shape=%s, dtype=%s, threads=%d, "
+        "%d GPUs, batch_size=%d, chunk=%s, direct_write=%s, backend=%s",
+        total_files,
+        shape_5d,
+        dtype,
+        threads,
+        n_gpus,
+        batch_size,
+        zarr_array.chunks,
+        "yes" if store_path else "no",
+        "nvcomp" if use_nvcomp else "cpu_zstd",
+    )
+
+    items = list(organized.items())
+
+    # ---- PHASE 1: Read all TIF files in parallel ----
+    rt0 = time.perf_counter()
+    volumes: list[tuple[tuple[int, int], np.ndarray]] = [None] * len(items)  # type: ignore[list-item]
+
+    def _read_one(idx_item: tuple[int, tuple[tuple[int, int], str]]) -> None:
+        idx, ((chan_idx, time_idx), file_path) = idx_item
+        vol = tifffile.imread(file_path)
+        vol = _normalize_tiff_volume(vol)
+        if vol.dtype != dtype:
+            vol = vol.astype(dtype)
+        volumes[idx] = ((chan_idx, time_idx), vol)
+
+    with ThreadPoolExecutor(max_workers=max(1, threads)) as pool:
+        list(pool.map(_read_one, enumerate(items)))
+
+    read_elapsed = time.perf_counter() - rt0
+    total_read_mb = sum(v[1].nbytes for v in volumes) / (1024 * 1024)
+    logger.info(
+        "direct_store_compressed read phase: %.0f MB in %.1fs (%.0f MB/s)",
+        total_read_mb,
+        read_elapsed,
+        total_read_mb / max(0.001, read_elapsed),
+    )
+
+    # ---- PHASE 2: Batch compress on GPUs ----
+    ct0 = time.perf_counter()
+    # Stripe volumes across GPUs in round-robin batches
+    gpu_batches: dict[int, list[tuple[int, tuple[int, int]]]] = {gid: [] for gid in device_ids}
+    for vol_idx, ((chan_idx, time_idx), _vol) in enumerate(volumes):
+        gpu_id = device_ids[vol_idx % n_gpus]
+        gpu_batches[gpu_id].append((vol_idx, (chan_idx, time_idx)))
+
+    # For each GPU, process its assigned volumes in sub-batches
+    compressed_results: dict[int, bytes] = {}
+
+    def _compress_gpu_batch(gpu_id: int) -> None:
+        """Compress all volumes assigned to this GPU in sub-batches."""
+        assigned = gpu_batches[gpu_id]
+        for sub_start in range(0, len(assigned), batch_size):
+            sub = assigned[sub_start : sub_start + batch_size]
+            vol_indices = [s[0] for s in sub]
+            bufs = [np.ascontiguousarray(volumes[vi][1]) for vi in vol_indices]
+
+            if use_nvcomp:
+                comp_list = encode_batch_on_gpu(bufs, device_id=gpu_id, level=clevel)
+            elif HAVE_ZSTANDARD:
+                import zstandard as _zstd_mod
+
+                zcomp = _zstd_mod.ZstdCompressor(level=clevel)
+                comp_list = [zcomp.compress(b.tobytes()) for b in bufs]
+            else:
+                zcodec = numcodecs.Zstd(level=clevel)
+                comp_list = [zcodec.encode(b) for b in bufs]
+
+            for vi, cb in zip(vol_indices, comp_list):
+                compressed_results[vi] = cb
+
+    # Run GPU batches concurrently (one thread per GPU)
+    with ThreadPoolExecutor(max_workers=n_gpus) as pool:
+        futures = {pool.submit(_compress_gpu_batch, gid): gid for gid in device_ids}
+        for f in as_completed(futures):
+            f.result()  # raise on error
+
+    compress_elapsed = time.perf_counter() - ct0
+    total_comp_mb = sum(len(v) for v in compressed_results.values()) / (1024 * 1024)
+    logger.info(
+        "direct_store_compressed compress phase: %.0f MB -> %.0f MB in %.1fs (%.0f MB/s input throughput)",
+        total_read_mb,
+        total_comp_mb,
+        compress_elapsed,
+        total_read_mb / max(0.001, compress_elapsed),
+    )
+
+    # Free uncompressed volumes — we only need compressed bytes now
+    for i in range(len(volumes)):
+        total_bytes += volumes[i][1].nbytes
+        volumes[i] = (volumes[i][0], np.empty(0, dtype=dtype))  # release memory
+    gc.collect()
+
+    # ---- PHASE 3: Write compressed chunk files in parallel ----
+    wt0 = time.perf_counter()
+
+    def _write_one(vol_idx: int) -> None:
+        (chan_idx, time_idx) = items[vol_idx][0]
+        compressed = compressed_results[vol_idx]
+
+        wrote_direct = False
+        if store_path is not None:
+            chunk_file = _chunk_key_path(store_path, (time_idx, chan_idx, 0, 0, 0), v3_fmt)
+            chunk_file.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                chunk_file.write_bytes(compressed)
+                wrote_direct = True
+            except Exception as exc:
+                logger.debug(
+                    "direct write failed t=%d c=%d: %s",
+                    time_idx,
+                    chan_idx,
+                    exc,
+                )
+
+        if not wrote_direct:
+            # Fallback: re-read and let zarr handle it
+            file_path = items[vol_idx][1]
+            vol_reload = tifffile.imread(file_path)
+            vol_reload = _normalize_tiff_volume(vol_reload)
+            if vol_reload.dtype != dtype:
+                vol_reload = vol_reload.astype(dtype)
+            zarr_array[time_idx, chan_idx] = vol_reload
+            del vol_reload
+
+    with ThreadPoolExecutor(max_workers=max(1, threads)) as pool:
+        list(pool.map(_write_one, range(len(items))))
+
+    write_elapsed = time.perf_counter() - wt0
+    logger.info(
+        "direct_store_compressed write phase: %.0f MB in %.1fs (%.0f MB/s)",
+        total_comp_mb,
+        write_elapsed,
+        total_comp_mb / max(0.001, write_elapsed),
+    )
+
+    # Clear compressed data
+    compressed_results.clear()
+
+    elapsed = time.perf_counter() - t0
+    total_gb = total_bytes / (1024**3)
+    logger.info(
+        "direct_store_compressed complete: %.1f GB in %.1f s = %.1f MB/s (read=%.1fs compress=%.1fs write=%.1fs)",
+        total_gb,
+        elapsed,
+        (total_gb * 1024) / max(0.001, elapsed),
+        read_elapsed,
+        compress_elapsed,
+        write_elapsed,
+    )
 
 
 def _align_down(value: int, step: int, minimum: int = 1) -> int:
@@ -100,9 +694,27 @@ def resolve_chunk_shape(
     z_chunk: int,
     target_chunk_mb: int = 32,
 ) -> tuple[int, int, int, int, int]:
-    """Resolve a practical chunk tuple for the given array shape."""
+    """Resolve a practical chunk tuple for the given array shape.
+
+    Modes
+    -----
+    fixed : Use xy_chunk / z_chunk directly (default 1024 / 64).
+    nvme  : Larger chunks optimized for NVMe SSD throughput.
+            Uses 2048 XY and full Z extent to produce ~512 MB+ chunks,
+            reducing filesystem overhead and GPU round-trips.
+    auto  : Target a configurable chunk size in MB.
+    """
     t, c, z, y, x = shape_5d
     chunk_mode = str(chunk_mode or "fixed").strip().lower()
+
+    if chunk_mode == "nvme":
+        # Large chunks for maximum sequential write throughput.
+        # Full Z extent eliminates Z-axis chunk boundaries.
+        # Use actual Y/X dims (not square) to avoid reshape errors
+        # when Y != X and the full extent fits in one chunk.
+        nvme_y = min(2048, y)
+        nvme_x = min(2048, x)
+        return (1, 1, z, nvme_y, nvme_x)
 
     if chunk_mode != "auto":
         return (
@@ -128,7 +740,7 @@ def resolve_chunk_shape(
         chunk_z = _align_down(chunk_z, 4, minimum=1)
         return (1, 1, min(z, chunk_z), chunk_y, chunk_x)
 
-    side = int(target_voxels ** 0.5)
+    side = int(target_voxels**0.5)
     side = min(side, y, x)
     side = _align_down(side, 64, minimum=min(y, x, 64))
     chunk_y = min(y, max(64, side)) if y >= 64 else y
@@ -163,6 +775,7 @@ def _set_nvcomp_device(device_id: int | None) -> None:
 # =============================================================================
 # HELPER FUNCTIONS
 # =============================================================================
+
 
 def parse_index_list(spec: str | None) -> list[int] | None:
     """
@@ -220,8 +833,9 @@ def parse_ome_sizes(ome_xml: str) -> tuple[int | None, ...]:
     tuple
         (SizeX, SizeY, SizeZ, SizeC, SizeT, DimensionOrder)
     """
+
     def find_int(tag: str) -> int | None:
-        m = re.search(fr'{tag}="(\d+)"', ome_xml)
+        m = re.search(rf'{tag}="(\d+)"', ome_xml)
         return int(m.group(1)) if m else None
 
     sx = find_int("SizeX")
@@ -388,12 +1002,32 @@ def _lazy_tiff_volume_to_dask(
     shape: tuple[int, int, int],
     dtype: np.dtype,
     chunks_zyx: tuple[int, int, int] | None = None,
+    prefetch_cache: _PrefetchCache | None = None,
 ) -> da.Array:
-    """Prefer chunked memmap-backed reads; fall back to delayed full-volume reads."""
+    """Prefer chunked memmap-backed reads; fall back to delayed full-volume reads.
+
+    When *prefetch_cache* is provided, data is served from the read-ahead
+    cache instead of doing synchronous I/O — this keeps the GPU busy while
+    the next batch of files loads in the background.
+    """
     import tifffile
 
     if chunks_zyx is not None:
         chunks_zyx = tuple(min(int(chunk), int(size)) for chunk, size in zip(chunks_zyx, shape, strict=False))
+
+    # If we have a prefetch cache, skip memmap and use the cache directly.
+    # Files that fail memmap (tracked masks) are the common case, and the
+    # prefetch cache already has them loading in the background.
+    if prefetch_cache is not None:
+
+        def _load_prefetched() -> np.ndarray:
+            return prefetch_cache.get(path)
+
+        delayed_data = dask.delayed(_load_prefetched)()
+        arr = da.from_delayed(delayed_data, shape=shape, dtype=dtype)
+        if chunks_zyx is not None and chunks_zyx != shape:
+            arr = arr.rechunk(chunks_zyx)
+        return arr
 
     try:
         mm = tifffile.memmap(path)
@@ -401,13 +1035,26 @@ def _lazy_tiff_volume_to_dask(
         arr = da.from_array(mm, chunks=chunks_zyx or mm.shape, asarray=False, fancy=False)
         if arr.dtype != dtype:
             arr = arr.astype(dtype)
+        logger.info("memmap OK: %s, shape=%s, chunks=%s", Path(path).name, mm.shape, chunks_zyx)
         return arr
-    except Exception:
+    except Exception as exc:
+        logger.info("memmap failed for %s (%s), using delayed imread", Path(path).name, exc)
+
         def _load() -> np.ndarray:
+            t0 = time.perf_counter()
             data = tifffile.imread(path)
             data = _normalize_tiff_volume(data)
             if data.dtype != dtype:
                 data = data.astype(dtype)
+            elapsed = time.perf_counter() - t0
+            mb = data.nbytes / (1024 * 1024)
+            logger.info(
+                "imread: %s %.0f MB in %.2fs (%.0f MB/s)",
+                Path(path).name,
+                mb,
+                elapsed,
+                mb / max(0.001, elapsed),
+            )
             return data
 
         delayed_data = dask.delayed(_load)()
@@ -475,6 +1122,78 @@ def ensure_axes_order(
 # ZARR HELPERS (v2/v3 compatible)
 # =============================================================================
 
+# Wavelength-to-color mapping for common fluorescence channels.
+# Maps substrings found in channel labels to hex RGB colors.
+_WAVELENGTH_COLORS: list[tuple[str, str]] = [
+    ("405", "0000FF"),  # blue  (DAPI / Hoechst)
+    ("440", "0000FF"),  # blue
+    ("488", "00FF00"),  # green (GFP / FITC / Alexa 488)
+    ("gfp", "00FF00"),  # green
+    ("fitc", "00FF00"),  # green
+    ("514", "00FF80"),  # cyan-green
+    ("546", "FFFF00"),  # yellow
+    ("561", "FF8000"),  # orange (RFP / Cy3)
+    ("568", "FF8000"),  # orange
+    ("594", "FF4000"),  # red-orange
+    ("cy3", "FF8000"),  # orange
+    ("rfp", "FF4000"),  # red-orange
+    ("640", "FF0000"),  # red   (Cy5 / Alexa 647)
+    ("647", "FF0000"),  # red
+    ("cy5", "FF0000"),  # red
+    ("680", "FF0000"),  # far red
+    ("750", "FF00FF"),  # magenta (near IR)
+]
+
+
+def _wavelength_to_color(label: str) -> str:
+    """Map a channel label to a hex color based on wavelength substrings.
+
+    Falls back to white (FFFFFF) if no wavelength keyword is found.
+    """
+    label_lower = label.lower()
+    for keyword, color in _WAVELENGTH_COLORS:
+        if keyword in label_lower:
+            return color
+    return "FFFFFF"
+
+
+def _get_zarr_storage_format(root: zarr.Group) -> int:
+    """Return 2 or 3 based on the group's zarr_format."""
+    try:
+        return root.metadata.zarr_format
+    except AttributeError:
+        return 2
+
+
+def write_ome_metadata(
+    root: zarr.Group,
+    multiscales: list[dict],
+    omero: dict | None = None,
+) -> None:
+    """Write OME-NGFF metadata, using the correct format for v2 or v3.
+
+    For Zarr v2 (NGFF 0.4): metadata is written as top-level attrs.
+    For Zarr v3 (NGFF 0.5): metadata is wrapped under ``root.attrs["ome"]``.
+    """
+    fmt = _get_zarr_storage_format(root)
+
+    if fmt >= 3:
+        # NGFF 0.5: wrap under "ome" key, single version at top level.
+        # Strip per-block "version" from multiscales and omero entries
+        # since NGFF 0.5 uses a single ome.version instead.
+        clean_multiscales = [{k: v for k, v in ms.items() if k != "version"} for ms in multiscales]
+        ome_attrs: dict = {"version": "0.5", "multiscales": clean_multiscales}
+        if omero is not None:
+            omero_clean = {k: v for k, v in omero.items() if k != "version"}
+            ome_attrs["omero"] = omero_clean
+        root.attrs["ome"] = ome_attrs
+    else:
+        # NGFF 0.4: top-level attrs with per-block version
+        root.attrs["multiscales"] = multiscales
+        if omero is not None:
+            root.attrs["omero"] = omero
+
+
 def open_zarr_group(
     out_path: str,
     overwrite: bool,
@@ -495,8 +1214,8 @@ def open_zarr_group(
     fmt = zarr_format if zarr_format is not None else 2
 
     # Detect zarr-python library version
-    zarr_lib_version = getattr(zarr, '__version__', '2.0.0')
-    is_zarr_lib_v3 = zarr_lib_version.startswith('3')
+    zarr_lib_version = getattr(zarr, "__version__", "2.0.0")
+    is_zarr_lib_v3 = zarr_lib_version.startswith("3")
 
     logger.info(f"Creating Zarr group: format={fmt}, zarr-python={zarr_lib_version}")
 
@@ -507,6 +1226,7 @@ def open_zarr_group(
             # zarr-python 3.x: use LocalStore with explicit zarr_format=2
             try:
                 from zarr.storage import LocalStore
+
                 store = LocalStore(out_path)
                 grp = zarr.open_group(store=store, mode="w", zarr_format=2)
                 logger.info(f"Created Zarr v2 group using LocalStore at {out_path}")
@@ -523,12 +1243,14 @@ def open_zarr_group(
             # This is required for ome-zarr reader compatibility (expects nested chunks)
             try:
                 from zarr.storage import NestedDirectoryStore
+
                 store = NestedDirectoryStore(out_path)
                 grp = zarr.group(store=store, overwrite=overwrite)
                 logger.info(f"Created Zarr v2 group using NestedDirectoryStore at {out_path}")
             except ImportError:
                 # Fallback to DirectoryStore (uses "." separator)
                 from zarr.storage import DirectoryStore
+
                 store = DirectoryStore(out_path)
                 grp = zarr.group(store=store, overwrite=overwrite)
                 logger.warning(f"NestedDirectoryStore not available, using DirectoryStore at {out_path}")
@@ -537,6 +1259,7 @@ def open_zarr_group(
         if is_zarr_lib_v3:
             try:
                 from zarr.storage import LocalStore
+
                 store = LocalStore(out_path)
                 grp = zarr.open_group(store=store, mode="w", zarr_format=3)
                 logger.info(f"Created Zarr v3 group using LocalStore at {out_path}")
@@ -547,10 +1270,12 @@ def open_zarr_group(
             logger.warning("zarr-python 2.x doesn't support Zarr v3 format, using v2")
             try:
                 from zarr.storage import NestedDirectoryStore
+
                 store = NestedDirectoryStore(out_path)
                 grp = zarr.group(store=store, overwrite=overwrite)
             except ImportError:
                 from zarr.storage import DirectoryStore
+
                 store = DirectoryStore(out_path)
                 grp = zarr.group(store=store, overwrite=overwrite)
 
@@ -565,6 +1290,8 @@ def create_zarr_array(
     dtype: np.dtype,
     clevel: int,
     compression_backend: str = "blosc",
+    nvcomp_device_ids: list[int] | None = None,
+    dimension_names: list[str] | None = None,
 ) -> zarr.Array:
     """
     Create a compressed array under the Zarr group.
@@ -573,8 +1300,8 @@ def create_zarr_array(
     The array inherits the zarr_format from its parent group.
     """
     # Detect zarr-python library version
-    zarr_lib_version = getattr(zarr, '__version__', '2.0.0')
-    is_zarr_lib_v3 = zarr_lib_version.startswith('3')
+    zarr_lib_version = getattr(zarr, "__version__", "2.0.0")
+    is_zarr_lib_v3 = zarr_lib_version.startswith("3")
 
     # Determine zarr storage format from group metadata
     # In zarr-python 3.x, groups have a metadata.zarr_format attribute
@@ -600,8 +1327,24 @@ def create_zarr_array(
             return None
         if compression_backend == "nvcomp":
             if HAVE_NVCOMP:
-                return NvcompZstdCompat(level=max(1, int(clevel)))
-            logger.warning("nvCOMP requested but not installed; falling back to Blosc Zstd")
+                return NvcompZstdCompat(
+                    level=max(1, int(clevel)),
+                    device_ids=nvcomp_device_ids,
+                )
+            if HAVE_ZSTANDARD:
+                logger.warning(
+                    "nvCOMP requested but nvidia-nvcomp is NOT installed. "
+                    "Falling back to multi-threaded CPU Zstd (zstandard)."
+                )
+                return MultiThreadZstdCodec(level=max(1, int(clevel)), threads=0)
+            logger.warning(
+                "nvCOMP requested but nvidia-nvcomp is NOT installed. "
+                "Falling back to CPU Blosc Zstd — expect much slower writes, "
+                "especially with large chunks (NVMe mode). "
+                "Install nvidia-nvcomp or zstandard for better performance."
+            )
+        if HAVE_ZSTANDARD:
+            return MultiThreadZstdCodec(level=int(clevel), threads=0)
         return numcodecs.Blosc(
             cname="zstd",
             clevel=int(clevel),
@@ -615,39 +1358,42 @@ def create_zarr_array(
             # Use "/" dimension separator for ome-zarr reader compatibility
             # In zarr-python 3.x, this is set via chunk_key_encoding
             return root.create_array(
-                name, shape=shape, chunks=chunks, dtype=dtype,
-                compressor=compressor, overwrite=True,
-                chunk_key_encoding={'name': 'v2', 'separator': '/'}
+                name,
+                shape=shape,
+                chunks=chunks,
+                dtype=dtype,
+                compressor=compressor,
+                overwrite=True,
+                chunk_key_encoding={"name": "v2", "separator": "/"},
             )
         else:
             # Zarr v3 storage format: use zarr.codecs
-            if compression_backend == "nvcomp":
-                logger.warning("nvCOMP compression is only enabled for Zarr v2 storage; using Blosc for v3")
+            # Use ZstdCodec (raw zstd frames) so that nvcomp GPU-compressed
+            # output is byte-compatible with direct chunk file writes.
             if clevel > 0:
-                from zarr.codecs import BloscCodec
-                compressors = [BloscCodec(cname="zstd", clevel=int(clevel), shuffle="bitshuffle")]
+                from zarr.codecs import ZstdCodec
+
+                compressors = [ZstdCodec(level=int(clevel))]
             else:
                 compressors = None
 
-            return root.create_array(
-                name, shape=shape, chunks=chunks, dtype=dtype,
-                compressors=compressors, overwrite=True
-            )
+            kwargs = {"shape": shape, "chunks": chunks, "dtype": dtype, "compressors": compressors, "overwrite": True}
+            if dimension_names:
+                kwargs["dimension_names"] = dimension_names
+            return root.create_array(name, **kwargs)
     else:
         compressor = _build_v2_compressor()
 
         # Check if it's Zarr 2.x (has create_dataset) or 3.x (has create_array)
-        root_type = type(root).__module__ + '.' + type(root).__name__
+        root_type = type(root).__module__ + "." + type(root).__name__
 
-        if 'hierarchy' in root_type:
+        if "hierarchy" in root_type:
             return root.create_dataset(
-                name, shape=shape, chunks=chunks, dtype=dtype,
-                compressor=compressor, overwrite=True
+                name, shape=shape, chunks=chunks, dtype=dtype, compressor=compressor, overwrite=True
             )
         else:
             return root.create_array(
-                name, shape=shape, chunks=chunks, dtype=dtype,
-                compressor=compressor, overwrite=True
+                name, shape=shape, chunks=chunks, dtype=dtype, compressor=compressor, overwrite=True
             )
 
 
@@ -663,6 +1409,7 @@ def write_omezarr(
     overwrite: bool = False,
     channel_label: str | None = None,
     zarr_format: int | None = None,
+    nvcomp_device_ids: list[int] | None = None,
 ) -> None:
     """
     Write (t,c,z,y,x) dask array to OME-Zarr format.
@@ -693,7 +1440,10 @@ def write_omezarr(
         Zarr version (2 or 3), default 2
     """
     root = open_zarr_group(out_path, overwrite=overwrite, zarr_format=zarr_format)
-    _configure_thread_env(blosc_threads=1)
+    # nvcomp handles its own threading; for CPU Blosc, use 4 threads per chunk
+    # so large chunks (NVMe mode) don't bottleneck on single-threaded compression.
+    blosc_thr = 1 if (compression_backend == "nvcomp" and HAVE_NVCOMP) else 4
+    _configure_thread_env(blosc_threads=blosc_thr)
 
     chunks_eff = resolve_chunk_shape(
         darr.shape,
@@ -706,19 +1456,22 @@ def write_omezarr(
     darr = darr.rechunk(chunks_eff)
 
     zds = create_zarr_array(
-        root, "0",
+        root,
+        "0",
         shape=darr.shape,
         chunks=chunks_eff,
         dtype=darr.dtype,
         clevel=clevel,
         compression_backend=compression_backend,
+        nvcomp_device_ids=nvcomp_device_ids,
+        dimension_names=["t", "c", "z", "y", "x"],
     )
 
     _store_dask_array(darr, zds, threads=threads)
 
     # OME-NGFF metadata
-    root.attrs.update({
-        "multiscales": [{
+    multiscales = [
+        {
             "version": "0.4",
             "datasets": [{"path": "0"}],
             "axes": [
@@ -727,14 +1480,23 @@ def write_omezarr(
                 {"name": "z", "type": "space"},
                 {"name": "y", "type": "space"},
                 {"name": "x", "type": "space"},
-            ]
-        }]
-    })
-
-    if channel_label is not None:
-        root.attrs["omero"] = {
-            "channels": [{"label": str(channel_label), "active": True}]
+            ],
         }
+    ]
+    omero = None
+    if channel_label is not None:
+        ch_color = _wavelength_to_color(str(channel_label))
+        omero = {
+            "channels": [
+                {
+                    "label": str(channel_label),
+                    "active": True,
+                    "blending": "additive",
+                    "color": ch_color,
+                }
+            ],
+        }
+    write_ome_metadata(root, multiscales, omero)
 
     try:
         zarr.consolidate_metadata(root)
@@ -745,6 +1507,7 @@ def write_omezarr(
 # =============================================================================
 # MAIN CONVERSION FUNCTIONS
 # =============================================================================
+
 
 def convert_single_file(
     in_path: str,
@@ -912,6 +1675,7 @@ def convert_folder(
     nvcomp_devices: str | list[int] | tuple[int, ...] | None = None,
     threads: int = 8,
     workers: int = 1,
+    prefetch_readers: int = 4,
     combine_time: bool = True,
     time_regex: str = r"_T(\d+)",
     dtype: str | None = None,
@@ -922,6 +1686,8 @@ def convert_folder(
     channel_name_map: dict[int, str] | None = None,
     voxel_xy_um: float | None = None,
     voxel_z_um: float | None = None,
+    layer_name_prefix: str | None = None,
+    include_position_in_prefix: bool = True,
     progress_callback: Callable[[int, int, str], None] | None = None,
     output_callback: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
@@ -1035,6 +1801,7 @@ def convert_folder(
             nvcomp_devices=normalized_nvcomp_devices,
             threads=threads,
             workers=workers,
+            prefetch_readers=prefetch_readers,
             channel_regex=channel_regex,
             time_regex=time_regex,
             dtype=dtype,
@@ -1044,6 +1811,8 @@ def convert_folder(
             voxel_size_um=voxel_size_um,
             progress_callback=progress_callback,
             output_callback=output_callback,
+            layer_name_prefix=layer_name_prefix,
+            include_position_in_prefix=include_position_in_prefix,
         )
 
     # Fallback: collect all files and process
@@ -1065,9 +1834,7 @@ def convert_folder(
     if output_callback:
         output_callback(f"Found {total_files} files to convert")
         if compression_backend == "nvcomp" and total_files < 2:
-            output_callback(
-                "WARNING: Only one file task is available, so nvCOMP compression will only use one GPU."
-            )
+            output_callback("WARNING: Only one file task is available, so nvCOMP compression will only use one GPU.")
 
     # Handle timelapse combination mode
     if combine_time:
@@ -1197,6 +1964,17 @@ def convert_folder(
     return summary
 
 
+_SKIP_SUBFOLDERS = {
+    "sensorqc",
+    "preprocesscrops",
+    "roi_viz",
+    "qc",
+    "thumbnails",
+    "preview",
+    "__pycache__",
+}
+
+
 def _find_position_subfolders(
     input_dir: Path,
     patterns: str,
@@ -1207,31 +1985,32 @@ def _find_position_subfolders(
 
     BFS2 structure: Raw/Position_S0/*.tif, Raw/Position_S1/*.tif, etc.
     Returns list of position directories that contain matching files.
+    Skips known non-position folders (SensorQC, PreprocessCrops, etc.).
     """
-    candidate_dirs: list[Path] = []
     pats = [p.strip() for p in patterns.split(",") if p.strip()]
     selected = {name for name in (selected_subdirs or []) if name}
 
-    for subdir in [input_dir, *sorted(p for p in input_dir.rglob("*") if p.is_dir())]:
+    # Only scan immediate children — position folders are always direct
+    # subdirectories of the input dir.  Subfolders within position dirs
+    # (PreprocessCrops, roi_viz, etc.) are NOT separate positions.
+    position_dirs: list[Path] = []
+    for subdir in sorted(input_dir.iterdir()):
         if not subdir.is_dir():
             continue
-        # Skip hidden directories and special folders
-        rel_parts = subdir.relative_to(input_dir).parts if subdir != input_dir else ()
-        if any(part.startswith(".") for part in rel_parts) or subdir.name in ("roi_viz", "logs", "debug"):
+        if subdir.name.startswith("."):
             continue
-        if selected and rel_parts and rel_parts[0] not in selected:
+        if subdir.name.lower() in _SKIP_SUBFOLDERS:
             continue
-
+        if selected and subdir.name not in selected:
+            continue
         if any(subdir.glob(pat) for pat in pats):
-            candidate_dirs.append(subdir)
+            position_dirs.append(subdir)
 
-    leaf_dirs: list[Path] = []
-    for subdir in sorted(candidate_dirs):
-        if any(subdir != other and subdir in other.parents for other in candidate_dirs):
-            continue
-        leaf_dirs.append(subdir)
+    # If no position subdirs found, check if input_dir itself has files
+    if not position_dirs and any(input_dir.glob(pat) for pat in pats):
+        position_dirs.append(input_dir)
 
-    return leaf_dirs
+    return position_dirs
 
 
 def _convert_position_folders(
@@ -1248,6 +2027,7 @@ def _convert_position_folders(
     nvcomp_devices: list[int],
     threads: int,
     workers: int,
+    prefetch_readers: int,
     channel_regex: str,
     time_regex: str,
     dtype: str | None,
@@ -1255,8 +2035,10 @@ def _convert_position_folders(
     zarr_format: int | None,
     channel_name_map: dict[int, str] | None,
     voxel_size_um: tuple[float, float, float] | None,
-    progress_callback: Callable | None,
-    output_callback: Callable | None,
+    progress_callback: Callable | None = None,
+    output_callback: Callable | None = None,
+    layer_name_prefix: str | None = None,
+    include_position_in_prefix: bool = True,
 ) -> dict[str, Any]:
     """
     Convert position subfolders to individual OME-Zarr files.
@@ -1289,6 +2071,7 @@ def _convert_position_folders(
                 compression_backend=compression_backend,
                 nvcomp_device=nvcomp_devices[0] if compression_backend == "nvcomp" else None,
                 threads=threads,
+                prefetch_readers=prefetch_readers,
                 channel_regex=channel_regex,
                 time_regex=time_regex,
                 dtype=dtype,
@@ -1296,6 +2079,10 @@ def _convert_position_folders(
                 zarr_format=zarr_format,
                 channel_name_map=channel_name_map,
                 voxel_size_um=voxel_size_um,
+                # Pass all GPUs so batched store stripes across both
+                nvcomp_device_ids=nvcomp_devices if compression_backend == "nvcomp" else None,
+                layer_name_prefix=layer_name_prefix,
+                include_position_in_prefix=include_position_in_prefix,
             )
 
             if progress_callback:
@@ -1320,6 +2107,7 @@ def _convert_position_folders(
             clevel=clevel,
             compression_backend=compression_backend,
             threads=threads,
+            prefetch_readers=prefetch_readers,
             channel_regex=channel_regex,
             time_regex=time_regex,
             dtype=dtype,
@@ -1327,6 +2115,8 @@ def _convert_position_folders(
             zarr_format=zarr_format,
             channel_name_map=channel_name_map,
             voxel_size_um=voxel_size_um,
+            layer_name_prefix=layer_name_prefix,
+            include_position_in_prefix=include_position_in_prefix,
         )
 
         with ProcessPoolExecutor(max_workers=workers) as executor:
@@ -1392,20 +2182,32 @@ def _convert_position_worker(
     compression_backend: str,
     nvcomp_device: int | None,
     threads: int,
-    channel_regex: str,
-    time_regex: str,
-    dtype: str | None,
-    overwrite: bool,
-    zarr_format: int | None,
-    channel_name_map: dict[int, str] | None,
-    voxel_size_um: tuple[float, float, float] | None,
+    prefetch_readers: int = 4,
+    channel_regex: str = r"_C(\d+)_",
+    time_regex: str = r"_T(\d+)",
+    dtype: str | None = None,
+    overwrite: bool = False,
+    zarr_format: int | None = 2,
+    channel_name_map: dict[int, str] | None = None,
+    voxel_size_um: tuple[float, float, float] | None = None,
+    nvcomp_device_ids: list[int] | None = None,
+    layer_name_prefix: str | None = None,
+    include_position_in_prefix: bool = True,
 ) -> tuple[str, bool, str]:
     """Convert one position folder and return a compact status tuple."""
     _configure_thread_env(blosc_threads=1)
     _set_nvcomp_device(nvcomp_device if compression_backend == "nvcomp" else None)
+    # If explicit device list not provided, use the single assigned device
+    if nvcomp_device_ids is None and nvcomp_device is not None:
+        nvcomp_device_ids = [nvcomp_device]
 
     pos_name = pos_dir.name
     zarr_out_path = output_dir / f"{pos_name}.zarr"
+
+    # Build per-position layer name prefix from selected components.
+    # Position is appended only when include_position_in_prefix is True.
+    parts = [p for p in [layer_name_prefix, pos_name if include_position_in_prefix else None] if p]
+    effective_prefix = "_".join(parts)
 
     try:
         if zarr_out_path.exists():
@@ -1435,11 +2237,14 @@ def _convert_position_worker(
             clevel=clevel,
             compression_backend=compression_backend,
             threads=threads,
+            prefetch_readers=prefetch_readers,
             dtype=dtype,
             zarr_format=zarr_format,
+            nvcomp_device_ids=nvcomp_device_ids,
             output_callback=None,
             channel_labels=resolved_channel_labels,
             voxel_size_um=voxel_size_um,
+            layer_name_prefix=effective_prefix,
         )
         return pos_name, True, f"SUCCESS: {zarr_out_path.name}"
 
@@ -1521,11 +2326,14 @@ def _convert_position_to_zarr(
     clevel: int,
     compression_backend: str,
     threads: int,
-    dtype: str | None,
-    zarr_format: int | None,
-    output_callback: Callable | None,
+    prefetch_readers: int = 4,
+    dtype: str | None = None,
+    zarr_format: int | None = None,
+    nvcomp_device_ids: list[int] | None = None,
+    output_callback: Callable | None = None,
     channel_labels: list[str | int] | None = None,
     voxel_size_um: tuple[float, float, float] | None = None,
+    layer_name_prefix: str | None = None,
 ) -> None:
     """
     Convert organized position files to a single OME-Zarr.
@@ -1554,6 +2362,9 @@ def _convert_position_to_zarr(
         Force output dtype
     zarr_format : int, optional
         Zarr version
+    layer_name_prefix : str, optional
+        Prefix for channel labels in OMERO metadata, making napari layer
+        names unique across zarr files (e.g. "S0_BROffsetCorrected_Crop")
     output_callback : callable, optional
         Output callback
     channel_labels : list[str | int], optional
@@ -1591,63 +2402,111 @@ def _convert_position_to_zarr(
     )
 
     zds = create_zarr_array(
-        root, "0",
+        root,
+        "0",
         shape=(n_timepoints, n_channels, z_size, y_size, x_size),
         chunks=chunks_eff,
         dtype=arr_dtype,
         clevel=clevel,
         compression_backend=compression_backend,
+        nvcomp_device_ids=nvcomp_device_ids,
+        dimension_names=["t", "c", "z", "y", "x"],
     )
 
-    chunk_zyx = chunks_eff[2:]
+    # ---- Fast path: mmap direct read+write when no compression ----
+    # Each thread reads one TIF and immediately writes via mmap — reads and
+    # writes overlap across threads for sustained NVMe throughput instead of
+    # bursty read-then-write phases.  No prefetch cache needed.
+    if clevel <= 0:
+        # Force chunks to full spatial extent so every (t,c) is exactly one
+        # chunk file.  Without this, non-square images (e.g. Y=871, X=847)
+        # get multiple spatial chunks and mmap can't write a single file.
+        # No compression means no benefit from smaller chunks anyway.
+        full_spatial_chunks = (1, 1, z_size, y_size, x_size)
+        if full_spatial_chunks != chunks_eff:
+            logger.info(
+                "mmap fast path: overriding chunks %s -> %s (full spatial extent)",
+                chunks_eff,
+                full_spatial_chunks,
+            )
+            # Re-create the zarr array with full spatial chunks
+            zds = create_zarr_array(
+                root,
+                "0",
+                shape=(n_timepoints, n_channels, z_size, y_size, x_size),
+                chunks=full_spatial_chunks,
+                dtype=arr_dtype,
+                clevel=0,
+                compression_backend=compression_backend,
+                nvcomp_device_ids=nvcomp_device_ids,
+                dimension_names=["t", "c", "z", "y", "x"],
+            )
 
-    # Build list of lazy arrays for each (t, c) position
-    delayed_arrays = []
-    for (chan_idx, time_idx), file_path in sorted(organized.items()):
-        darr = _lazy_tiff_volume_to_dask(
-            file_path,
-            shape=(z_size, y_size, x_size),
+        if output_callback:
+            output_callback(f"  Writing with mmap direct path ({threads} threads, no compression)...")
+
+        _mmap_store_direct(
+            organized=organized,
+            zarr_array=zds,
+            shape_5d=(n_timepoints, n_channels, z_size, y_size, x_size),
             dtype=arr_dtype,
-            chunks_zyx=chunk_zyx,
+            threads=threads,
         )
-        darr = darr[None, None, :, :, :]
-        delayed_arrays.append((time_idx, chan_idx, darr))
+    else:
+        # ---- Compressed path: pipelined read → compress → write ----
+        # Force chunks to full spatial extent so every (t,c) is exactly one
+        # chunk file.  Without this, non-square images (e.g. Y=871, X=847)
+        # get multiple spatial chunks but _direct_store_compressed writes
+        # the whole volume into a single chunk file → shape mismatch on read.
+        full_spatial_chunks = (1, 1, z_size, y_size, x_size)
+        if full_spatial_chunks != chunks_eff:
+            logger.info(
+                "compressed fast path: overriding chunks %s -> %s (full spatial extent)",
+                chunks_eff,
+                full_spatial_chunks,
+            )
+            zds = create_zarr_array(
+                root,
+                "0",
+                shape=(n_timepoints, n_channels, z_size, y_size, x_size),
+                chunks=full_spatial_chunks,
+                dtype=arr_dtype,
+                clevel=clevel,
+                compression_backend=compression_backend,
+                nvcomp_device_ids=nvcomp_device_ids,
+                dimension_names=["t", "c", "z", "y", "x"],
+            )
 
-    # Build full 5D array by stacking
-    # First, organize by timepoint then channel
-    time_arrays = {}
-    for time_idx, chan_idx, darr in delayed_arrays:
-        if time_idx not in time_arrays:
-            time_arrays[time_idx] = {}
-        time_arrays[time_idx][chan_idx] = darr
+        blosc_thr = 1 if (compression_backend == "nvcomp" and HAVE_NVCOMP) else 4
+        _configure_thread_env(blosc_threads=blosc_thr)
 
-    # Stack channels for each timepoint, then stack timepoints
-    timepoint_stacks = []
-    for t in range(n_timepoints):
-        if t in time_arrays:
-            channel_list = []
-            for c in range(n_channels):
-                if c in time_arrays[t]:
-                    channel_list.append(time_arrays[t][c])
-                else:
-                    # Missing channel - create zeros
-                    zeros = da.zeros((1, 1, z_size, y_size, x_size), dtype=arr_dtype)
-                    channel_list.append(zeros)
-            # Concatenate along channel axis (axis=1)
-            t_stack = da.concatenate(channel_list, axis=1)
+        # GPU concurrency: 2 per GPU — enough to keep the GPU busy while
+        # the previous encode's GPU→CPU copy overlaps with the next upload.
+        # Higher values cause PCIe bus contention (copy spikes to 2000ms).
+        # For CPU-only compression, allow higher concurrency.
+        if compression_backend == "nvcomp" and HAVE_NVCOMP:
+            n_gpus = len(nvcomp_device_ids) if nvcomp_device_ids else 1
+            gpu_conc = n_gpus * 2
         else:
-            # Missing timepoint - create zeros
-            t_stack = da.zeros((1, n_channels, z_size, y_size, x_size), dtype=arr_dtype)
-        timepoint_stacks.append(t_stack)
+            # CPU compression: no GPU bottleneck, let threads run freely
+            gpu_conc = threads
 
-    # Concatenate along time axis (axis=0)
-    full_array = da.concatenate(timepoint_stacks, axis=0)
+        if output_callback:
+            output_callback(
+                f"  Writing with direct compressed path ({threads} threads, "
+                f"gpu_concurrency={gpu_conc}, "
+                f"clevel={clevel}, backend={compression_backend})..."
+            )
 
-    if output_callback:
-        output_callback(f"  Writing with {threads} threads...")
-
-    _configure_thread_env(blosc_threads=1)
-    _store_dask_array(full_array, zds, threads=threads)
+        _direct_store_compressed(
+            organized=organized,
+            zarr_array=zds,
+            shape_5d=(n_timepoints, n_channels, z_size, y_size, x_size),
+            dtype=arr_dtype,
+            threads=threads,
+            gpu_concurrency=gpu_conc,
+            nvcomp_device_ids=nvcomp_device_ids,
+        )
 
     # Build OME-NGFF metadata following bioio spec
     # Reference: https://github.com/bioio-devs/bioio-ome-zarr
@@ -1659,10 +2518,7 @@ def _convert_position_to_zarr(
         z_um, y_um, x_um = voxel_size_um
         # Scale transform: physical size per pixel for each axis (t, c, z, y, x)
         # t and c use 1.0 as they don't have physical units
-        scale_transform = {
-            "type": "scale",
-            "scale": [1.0, 1.0, float(z_um), float(y_um), float(x_um)]
-        }
+        scale_transform = {"type": "scale", "scale": [1.0, 1.0, float(z_um), float(y_um), float(x_um)]}
         coordinate_transforms = [scale_transform]
     else:
         # No voxel sizes - use identity scale
@@ -1680,22 +2536,16 @@ def _convert_position_to_zarr(
             {"name": "y", "type": "space", "unit": "micrometer"},
             {"name": "x", "type": "space", "unit": "micrometer"},
         ],
-        "datasets": [{
-            "path": "0",
-            "coordinateTransformations": coordinate_transforms
-        }],
-        # Root-level coordinateTransformations (optional, for global transforms)
-        "coordinateTransformations": [{"type": "identity"}],
+        "datasets": [{"path": "0", "coordinateTransformations": coordinate_transforms}],
     }
-
-    root.attrs["multiscales"] = [multiscales_entry]
 
     # Build OMERO channel metadata following bioio spec
     labels = channel_labels if channel_labels else list(range(n_channels))
 
-    # Use grayscale (white) for all channels - napari displays this correctly
-    # FFFFFF = white/grayscale, which works well for fluorescence microscopy
-    grayscale_color = "FFFFFF"
+    # Build layer name prefix from zarr filename + subfolder if not provided
+    # This makes napari layer names unique when multiple zarr files are opened
+    if layer_name_prefix is None:
+        layer_name_prefix = ""
 
     # Determine contrast limits based on dtype
     if arr_dtype == np.uint8:
@@ -1711,10 +2561,14 @@ def _convert_position_to_zarr(
             label_text = f"C{int(label)}"
         else:
             label_text = str(label).strip() or "Channel"
+        if layer_name_prefix:
+            label_text = f"{layer_name_prefix}_{label_text}"
+        channel_color = _wavelength_to_color(label_text)
         channel_meta = {
             "active": True,
+            "blending": "additive",
             "coefficient": 1,
-            "color": grayscale_color,
+            "color": channel_color,
             "family": "linear",
             "inverted": False,
             "label": label_text,
@@ -1723,7 +2577,7 @@ def _convert_position_to_zarr(
                 "end": dtype_max,
                 "min": dtype_min,
                 "max": dtype_max,
-            }
+            },
         }
         omero_channels.append(channel_meta)
 
@@ -1733,13 +2587,9 @@ def _convert_position_to_zarr(
         "name": image_name,
         "version": "0.4",
         "channels": omero_channels,
-        "rdefs": {
-            "defaultT": 0,
-            "defaultZ": z_size // 2,
-            "model": "greyscale"
-        }
+        "rdefs": {"defaultT": 0, "defaultZ": z_size // 2, "model": "color"},
     }
-    root.attrs["omero"] = omero_meta
+    write_ome_metadata(root, [multiscales_entry], omero_meta)
 
     try:
         zarr.consolidate_metadata(root)
@@ -2058,20 +2908,22 @@ def _concatenate_timepoint_zarrs(
     )
 
     combined_arr = create_zarr_array(
-        root, "0",
+        root,
+        "0",
         shape=stacked.shape,
         chunks=chunks,
         dtype=stacked.dtype,
         clevel=clevel,
         compression_backend=compression_backend,
+        dimension_names=["t", "c", "z", "y", "x"],
     )
 
     _configure_thread_env(blosc_threads=1)
     _store_dask_array(stacked, combined_arr, threads=threads)
 
     # Add metadata
-    root.attrs.update({
-        "multiscales": [{
+    multiscales = [
+        {
             "version": "0.4",
             "datasets": [{"path": "0"}],
             "axes": [
@@ -2080,12 +2932,23 @@ def _concatenate_timepoint_zarrs(
                 {"name": "z", "type": "space"},
                 {"name": "y", "type": "space"},
                 {"name": "x", "type": "space"},
-            ]
-        }]
-    })
-
+            ],
+        }
+    ]
+    omero = None
     if channel_token is not None:
-        root.attrs["omero"] = {"channels": [{"label": str(channel_token), "active": True}]}
+        ch_color = _wavelength_to_color(str(channel_token))
+        omero = {
+            "channels": [
+                {
+                    "label": str(channel_token),
+                    "active": True,
+                    "blending": "additive",
+                    "color": ch_color,
+                }
+            ],
+        }
+    write_ome_metadata(root, multiscales, omero)
 
     try:
         zarr.consolidate_metadata(root)

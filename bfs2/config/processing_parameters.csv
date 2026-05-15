@@ -1,6 +1,6 @@
 Parameter,Value,Stage,Description
-raw,,io,Path to raw image file or directory
-project_root,,io,Root folder for outputs
+raw,\\allen\aics\lumenoid\assay_optimization\data\NIKON1_20250904_CAAX_GFP_H2B_FarRed\20250904_2d_1min_0.5zstep_caxx_h2b_C3-1.nd2,io,Path to raw image file or directory
+project_root,D:\scripts\bfs2_refactor\project,io,Root folder for outputs
 scene,0,io,"Scene selection (name, index, range, or 'all')"
 tp_range,1-2,io,"Timepoint range (e.g., '1-10' or '5')"
 nuclei_channel_index,1,io,"Nuclei channel index (e.g., 0 for DAPI)"
@@ -17,7 +17,7 @@ denoise_p_low,1.0,denoise,Lower percentile
 denoise_p_high,99.0,denoise,Upper percentile
 denoise_channels,"0,1",denoise,"Channels to denoise (0 or 0,1 or all)"
 denoise_black_offset,100,denoise,Black reference pixel offset
-denoise_eval_mode,slice,denoise,Evaluation mode: slice|3d
+denoise_eval_mode,3d,denoise,Evaluation mode: slice|3d
 const_raw_max,2000,denoise,Raw max (constant mode)
 const_p99,8000,denoise,99th percentile (constant mode)
 const_out_min,0,denoise,Output min (constant mode)
@@ -28,8 +28,8 @@ cp3_env_path,.venv-cp3,denoise,CP3 venv/uv path (if env_type=uv or venv)
 cp3_python,,denoise,CP3 Python executable path (if env_type=direct)
 seg_use_denoised,False,segment,Use denoised output as input
 seg_use_raw,True,segment,Use raw output directory as input
-seg_model_nuc,,segment,Cellpose nuclei model path
-seg_model_cyto,,segment,Cellpose cytoplasm model path
+seg_model_nuc,D:\CAAX_488_H2B_640\CAAX_488_H2B_640_BF_1Timepoint\NucSeg_H2B_640\NewZNormH2B640Model\Images\models\cpsam_20250926_160202,segment,Cellpose nuclei model path
+seg_model_cyto,D:\CAAX_488_H2B_640\CAAX_488_H2B_640_BF_1Timepoint\CellSeg\zboost_3dMasks\images\models\cpsam_20250930_083829,segment,Cellpose cytoplasm model path
 seg_workers,1,segment,Max workers
 seg_downsample,2,segment,Downsample factor
 seg_method,3d_flows,segment,2d_stitched|3d_flows|both

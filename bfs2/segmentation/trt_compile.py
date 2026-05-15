@@ -15,17 +15,8 @@ import logging
 from pathlib import Path
 from typing import Any
 
-try:
-    import torch
-    import torch.nn as nn
-
-    _HAVE_TORCH = True
-except ImportError:
-    torch = None  # type: ignore[assignment]
-    nn = None  # type: ignore[assignment]
-    _HAVE_TORCH = False
-
-_BaseModule: type = nn.Module if _HAVE_TORCH else object
+import torch
+import torch.nn as nn
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +47,7 @@ def _plan_filename(
     return f"{model_name}_b{batch_size}_{bsize}x{bsize}_{precision}.plan"
 
 
-class _CPNetWrapper(_BaseModule):  # type: ignore[misc]
+class _CPNetWrapper(nn.Module):
     """Wrap Cellpose net to expose exactly (y, style) for ONNX export."""
 
     def __init__(self, net: nn.Module):
@@ -68,7 +59,7 @@ class _CPNetWrapper(_BaseModule):  # type: ignore[misc]
         return y, style
 
 
-class TRTEngineModule(_BaseModule):  # type: ignore[misc]
+class TRTEngineModule(nn.Module):
     """Wraps a TensorRT .plan engine as a torch.nn.Module.
 
     Implements the same forward(x) → (y, style) interface as Cellpose's net.
@@ -290,13 +281,6 @@ def compile_model_trt(
     bsize : int
         Tile size (spatial dimensions are fixed at bsize × bsize).
     """
-    if not _HAVE_TORCH:
-        logger.warning(
-            "PyTorch is not installed — TensorRT optimization disabled. "
-            "Install with: pip install torch"
-        )
-        return model
-
     try:
         import tensorrt as trt  # noqa: F401
     except ImportError:
@@ -399,13 +383,6 @@ def compile_model_torch(model: Any) -> Any:
         Same model with ``model.net`` replaced by compiled version.
         On failure, returns the original model unchanged.
     """
-    if not _HAVE_TORCH:
-        logger.warning(
-            "PyTorch is not installed — torch.compile optimization disabled. "
-            "Install with: pip install torch"
-        )
-        return model
-
     if not hasattr(model, "net"):
         logger.warning("Model has no .net attribute — cannot apply torch.compile")
         return model

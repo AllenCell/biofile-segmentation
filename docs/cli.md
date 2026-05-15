@@ -1,36 +1,20 @@
-# BFS2 CLI - Headless Pipeline Execution
+# BFS 2.0 CLI - Headless Pipeline Execution
 
 ## Overview
 
-BFS2 supports headless command-line execution for automated pipeline processing. This allows you to run the entire pipeline (preprocessing, segmentation, tracking, feature extraction) without the Streamlit GUI.
+BFS 2.0 supports headless command-line execution for automated pipeline processing. This allows you to run the entire pipeline (preprocessing, segmentation, tracking, feature extraction) without the Streamlit GUI.
 
 ## Quick Start
 
-### Python Fire CLI (recommended)
-
 ```bash
-# Run segmentation
-bfs segment --input-path data/image.nd2 --channel DAPI
+# Using BFS_cli.py
+python BFS_cli.py configs/processing_parameters.csv data/dataset_paths.csv
 
-# Run tracking
-bfs track --masks-dir project/masks/DAPI
-
-# Run full pipeline
-bfs pipeline --input-path data/image.nd2 --stages segment,track,features
-
-# Get help
-bfs --help
-bfs segment --help
-```
-
-### Legacy CSV-based CLI
-
-```bash
-# Using BFS_cli.py with CSV configuration files
-python BFS_cli.py processing_parameters.csv data/dataset_paths.csv
+# Using BFS.py directly
+python BFS.py configs/processing_parameters.csv data/dataset_paths.csv
 
 # With custom log file
-python BFS_cli.py processing_parameters.csv data/dataset_paths.csv --log-file my_pipeline.log
+python BFS_cli.py configs/processing_parameters.csv data/dataset_paths.csv --log-file my_pipeline.log
 ```
 
 ## Arguments
