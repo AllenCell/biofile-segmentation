@@ -36,7 +36,7 @@ Raw Data -> Load Data -> [Crop] -> [Black Ref] -> [Z-Atten] -> [Denoise]
 - **GPU Acceleration**: CUDA-optimized processing with dual-GPU support
 - **Remote File Support**: Stream data from S3/HTTPS URLs using byte-range requests
 - **Batch Processing**: Process multiple files with CLI or CSV-driven workflows
-- **Comprehensive Testing**: 700+ tests across unit, integration, and GUI suites
+- **Comprehensive Testing**: 1,400+ tests across unit, integration, and GUI suites
 
 ## Getting Started
 

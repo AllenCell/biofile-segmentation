@@ -81,7 +81,7 @@ BFS2 (Bioimage Feature Suite 2) is a comprehensive pipeline for processing 3D+ti
 - OME-Zarr postprocessing with auto-discovery of all output folders
 - Plugin system for custom postprocessing analyses
 - Dual-GPU support with per-stage device selection
-- 700+ tests with CI on Linux and Windows
+- 1,400+ tests with CI on Linux and Windows
 
 ## License
 

@@ -20,19 +20,23 @@ pytest -vv
 **Expected output:**
 ```
 ============================= test session starts ==============================
-platform win32 -- Python 3.12.0, pytest-7.4.3, pluggy-1.3.0
+platform win32 -- Python 3.12.0, pytest-8.3.4, pluggy-1.5.0
 rootdir: C:\Users\derek\bfs2_refactor
-plugins: cov-4.1.0, xdist-3.3.1, timeout-2.1.0
-collected 151 items
+plugins: cov-6.0.0, xdist-3.5.0, timeout-2.3.1
+collected 1452 items
 
-tests/test_preprocessing/test_crop.py ........... [  7%]
-tests/test_preprocessing/test_denoise.py ......................... [ 24%]
-tests/test_preprocessing/test_black_reference.py ....................... [ 42%]
-tests/test_preprocessing/test_z_attenuation.py .................... [ 54%]
-tests/test_integration/test_pipeline_e2e.py ............... [ 64%]
-tests/test_integration/test_streamlit_logic.py ............................ [100%]
+tests/test_preprocessing/ ................................................ [  3%]
+tests/test_segmentation/ ................................................. [ 10%]
+tests/test_tracking/ ..................................................... [ 18%]
+tests/test_features/ ..................................................... [ 31%]
+tests/test_integration/ .................................................. [ 33%]
+tests/test_io/ ........................................................... [ 44%]
+tests/test_postprocessing/ ............................................... [ 50%]
+tests/test_ui/ ........................................................... [ 58%]
+tests/test_utils/ ........................................................ [ 75%]
+tests/ .................................................................. [100%]
 
-============================== 151 passed in 8.23s ==============================
+============================ 1452 passed in 45.12s =============================
 ```
 
 ### Run Specific Tests
@@ -215,7 +219,7 @@ pytest --cov=bfs2 --cov-config=pyproject.toml
 pytest -n auto
 
 # Faster execution for large test suites
-# Example: 151 tests in 8s (serial) → 2s (parallel on 8 cores)
+# Example: 1,400+ tests in 45s (serial) → 12s (parallel on 8 cores)
 ```
 
 ### Specify Worker Count
