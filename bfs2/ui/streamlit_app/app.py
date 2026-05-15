@@ -124,8 +124,12 @@ def render_sidebar():
             reset_project_state()
             # Reinitialize params from the new project location
             # This updates params dict, params_csv_path, and params_project_root
-            from .params import init_params, set_param
+            from .params import ensure_project_dir_synced, init_params, set_param
 
+            # Ensure the new project's CSV exists and has the correct
+            # project_root BEFORE init_params() reads it, so a stale
+            # project_root row in a copied CSV cannot mislead the app.
+            ensure_project_dir_synced(project_root, file_list_csv=get_state("csv_filepath"))
             init_params()
             # Save project_root to params
             set_param("project_root", project_root, save=True)
@@ -163,12 +167,18 @@ def render_sidebar():
                     # Use pending value pattern to avoid widget-key error
                     # The pending value will be applied before the text_input widget on next rerun
                     set_state("_pending_project_root", str(browse_dir))
+                    # Also update non-widget project_root state now so init_params
+                    # reads the new CSV location (not the previous project's).
+                    set_state("project_root", str(browse_dir))
                     save_last_project_root(str(browse_dir))
                     # Clear all project-specific state from previous project
                     reset_project_state()
                     # Reinitialize params from the new project location
-                    from .params import init_params, set_param
+                    from .params import ensure_project_dir_synced, init_params, set_param
 
+                    # Pre-empt stale project_root rows in the target CSV,
+                    # mirroring the typed-input flow above.
+                    ensure_project_dir_synced(str(browse_dir), file_list_csv=get_state("csv_filepath"))
                     init_params()
                     set_param("project_root", str(browse_dir), save=True)
                     # Auto-detect completed stages from the new project directory
@@ -201,15 +211,9 @@ def render_sidebar():
         # Create project directory if needed
         project_path = Path(project_root)
         if st.button("Create Project Dir", key="create_proj_btn"):
-            project_path.mkdir(parents=True, exist_ok=True)
-            # Also create configs subfolder and save project_root to CSV
-            configs_path = project_path / "configs"
-            configs_path.mkdir(parents=True, exist_ok=True)
-            from .params import ensure_default_params, update_params_in_csv
+            from .params import ensure_project_dir_synced
 
-            csv_path = configs_path / "processing_parameters.csv"
-            ensure_default_params(csv_path)  # Create with defaults if doesn't exist
-            update_params_in_csv(csv_path, {"project_root": project_root}, stage_hint="io")
+            ensure_project_dir_synced(project_root, file_list_csv=get_state("csv_filepath"))
             st.success(f"Created: {project_path}")
 
         # Parameters CSV management

@@ -274,6 +274,138 @@ def _get_scene_crop_region(
     return None
 
 
+def _parse_channel_filter(params: dict[str, Any]) -> set[int] | None:
+    """Parse the `channels_to_process` param into a set of channel indices.
+
+    Returns None when unset, empty, or "all" (meaning no channel filter).
+    Returns an empty set only when the value is explicitly unparseable.
+    """
+    ch_str = str(params.get("channels_to_process", "all")).strip().strip("[]")
+    if not ch_str or ch_str.lower() == "all":
+        return None
+    try:
+        return {int(c.strip()) for c in ch_str.split(",") if c.strip()}
+    except ValueError:
+        return None
+
+
+def _parse_tp_count(params: dict[str, Any]) -> int:
+    """Parse tp_range / timepoint_range into the expected timepoint count.
+
+    Returns 1 for any input that can't be cleanly parsed, which matches the
+    extraction default of processing a single timepoint.
+    """
+    tp_range = params.get("tp_range") or params.get("timepoint_range")
+    if not tp_range:
+        return 1
+    try:
+        s, _, e = str(tp_range).partition("-")
+        start = int(s)
+        end = int(e) if e else start
+        return max(1, end - start + 1)
+    except (ValueError, TypeError):
+        return 1
+
+
+def _scene_preprocessing_complete(
+    scene_dir: Path,
+    channels: set[int] | None,
+    tp_count: int = 1,
+) -> tuple[bool, str]:
+    """Return whether ``scene_dir`` has the expected TIFFs on disk.
+
+    When ``channels`` is None we fall back to the legacy "any *.tif" behaviour.
+    Otherwise we verify that every (channel, timepoint) pair exists, which
+    prevents false positives when a prior run only wrote a subset of channels.
+    """
+    if not scene_dir.exists():
+        return False, f"scene dir does not exist: {scene_dir}"
+    tif_count = sum(1 for _ in scene_dir.glob("*.tif"))
+    if tif_count == 0:
+        return False, f"scene dir has no *.tif files: {scene_dir}"
+    if channels is None:
+        return True, f"scene dir has {tif_count} *.tif file(s)"
+
+    missing: list[str] = []
+    for ch in sorted(channels):
+        for tp in range(1, tp_count + 1):
+            pattern = f"*_S*_C{ch}_T{tp:04d}.tif"
+            if not any(scene_dir.glob(pattern)):
+                missing.append(f"C{ch}_T{tp:04d}")
+                if len(missing) >= 3:
+                    break
+        if len(missing) >= 3:
+            break
+    if missing:
+        return False, f"scene dir missing expected channel TIFFs ({', '.join(missing)}): {scene_dir}"
+    return True, f"all expected channels present ({len(channels)} ch x {tp_count} tp)"
+
+
+def _evaluate_scene_skip(
+    stage_label: str,
+    output_dir: Path,
+    file_stem: str,
+    scenes: str | None,
+    params: dict[str, Any],
+    log: logging.Logger,
+) -> bool:
+    """Decide whether a stage can skip because its outputs already exist.
+
+    Logs the decision (with the absolute paths examined) at INFO level so
+    users can diagnose skip-if-exists failures without enabling debug logging.
+    """
+    channels = _parse_channel_filter(params)
+    tp_count = _parse_tp_count(params)
+    abs_output = output_dir if output_dir.is_absolute() else output_dir.resolve()
+
+    if scenes and str(scenes).lower() != "all":
+        try:
+            scene_indices = [int(s.strip()) for s in str(scenes).split(",") if s.strip()]
+        except (ValueError, AttributeError):
+            log.info(f"[{stage_label}] Skip check aborted: cannot parse scenes={scenes!r}")
+            return False
+        for s_idx in scene_indices:
+            scene_dir = output_dir / f"{file_stem}_S{s_idx}"
+            complete, reason = _scene_preprocessing_complete(scene_dir, channels, tp_count)
+            if not complete:
+                log.info(
+                    f"[{stage_label}] Skip-if-exists NOT triggered for {file_stem} S{s_idx}: {reason} "
+                    f"(checked under {abs_output})"
+                )
+                return False
+        log.info(
+            f"[{stage_label}] Skip-if-exists triggered for {file_stem} scene(s) {scenes}: "
+            f"outputs already exist under {abs_output}"
+        )
+        return True
+
+    # scenes is None, "", or "all" -> check every existing scene folder
+    if not output_dir.exists():
+        log.info(
+            f"[{stage_label}] Skip-if-exists NOT triggered for {file_stem}: output dir does not exist: {abs_output}"
+        )
+        return False
+    scene_dirs = [d for d in output_dir.iterdir() if d.is_dir() and d.name.startswith(f"{file_stem}_S")]
+    if not scene_dirs:
+        log.info(
+            f"[{stage_label}] Skip-if-exists NOT triggered for {file_stem}: "
+            f"no scene folders matching '{file_stem}_S*' under {abs_output}"
+        )
+        return False
+    for scene_dir in scene_dirs:
+        complete, reason = _scene_preprocessing_complete(scene_dir, channels, tp_count)
+        if not complete:
+            log.info(
+                f"[{stage_label}] Skip-if-exists NOT triggered for {file_stem}: {reason} (checked under {abs_output})"
+            )
+            return False
+    log.info(
+        f"[{stage_label}] Skip-if-exists triggered for {file_stem}: "
+        f"{len(scene_dirs)} scene folder(s) complete under {abs_output}"
+    )
+    return True
+
+
 def _cleanup_stale_channels(
     raw_dir: Path,
     file_stem: str,
@@ -865,32 +997,12 @@ def _process_single_stage(
             # Clean up stale channel files if channels_to_process changed
             _cleanup_stale_channels(raw_dir, file_stem, file_params, scenes, logger)
 
-            # Orchestrator-level skip check (avoids calling extract_scenes_to_tiff entirely)
+            # Orchestrator-level skip check (avoids calling extract_scenes_to_tiff entirely).
+            # Verifies that every expected channel TIFF already exists, and logs the decision
+            # (with resolved absolute paths) so users can diagnose skip failures.
             skip_raw = str(file_params.get("raw_skip_if_exists", "True")).lower() in ("true", "1", "yes")
-            if skip_raw:
-                raw_skip_triggered = False
-                if scenes and scenes.lower() != "all":
-                    try:
-                        scene_indices_raw = [int(s.strip()) for s in str(scenes).split(",") if s.strip()]
-                        raw_skip_triggered = all(
-                            (raw_dir / f"{file_stem}_S{s_idx}").exists()
-                            and any((raw_dir / f"{file_stem}_S{s_idx}").glob("*.tif"))
-                            for s_idx in scene_indices_raw
-                        )
-                    except (ValueError, AttributeError):
-                        pass
-                else:
-                    # scenes == "all": check for any scene folders with TIFFs
-                    scene_dirs = (
-                        [d for d in raw_dir.iterdir() if d.is_dir() and d.name.startswith(f"{file_stem}_S")]
-                        if raw_dir.exists()
-                        else []
-                    )
-                    raw_skip_triggered = bool(scene_dirs) and all(any(d.glob("*.tif")) for d in scene_dirs)
-
-                if raw_skip_triggered:
-                    logger.info(f"[SKIP] Raw output already exists for {file_stem} scene(s) {scenes} - skipping")
-                    return {"success": True, "stage": stage}
+            if skip_raw and _evaluate_scene_skip("save_raw", raw_dir, file_stem, scenes, file_params, logger):
+                return {"success": True, "stage": stage}
 
             logger.info(f"[{stage}] Extracting raw TIFFs: {file_stem} scene={file_scene}")
             extract_scenes_to_tiff(
@@ -911,36 +1023,15 @@ def _process_single_stage(
             # Clean up stale channel files if channels_to_process changed
             _cleanup_stale_channels(extract_dir, file_stem, file_params, scenes, logger)
 
-            # Orchestrator-level skip check
+            # Orchestrator-level skip check. Logs absolute paths and per-channel presence so
+            # skip failures are visible at INFO level.
             skip_extract = str(file_params.get("raw_skip_if_exists", "True")).lower() in (
                 "true",
                 "1",
                 "yes",
             )
-            if skip_extract:
-                ext_skip_triggered = False
-                if scenes and scenes.lower() != "all":
-                    try:
-                        scene_indices_ext = [int(s.strip()) for s in str(scenes).split(",") if s.strip()]
-                        ext_skip_triggered = all(
-                            (extract_dir / f"{file_stem}_S{s_idx}").exists()
-                            and any((extract_dir / f"{file_stem}_S{s_idx}").glob("*.tif"))
-                            for s_idx in scene_indices_ext
-                        )
-                    except (ValueError, AttributeError):
-                        pass
-                else:
-                    # scenes == "all": check for any scene folders with TIFFs
-                    scene_dirs = (
-                        [d for d in extract_dir.iterdir() if d.is_dir() and d.name.startswith(f"{file_stem}_S")]
-                        if extract_dir.exists()
-                        else []
-                    )
-                    ext_skip_triggered = bool(scene_dirs) and all(any(d.glob("*.tif")) for d in scene_dirs)
-
-                if ext_skip_triggered:
-                    logger.info(f"[SKIP] Extraction output already exists for {file_stem} scene(s) {scenes} - skipping")
-                    return {"success": True, "stage": stage}
+            if skip_extract and _evaluate_scene_skip("extraction", extract_dir, file_stem, scenes, file_params, logger):
+                return {"success": True, "stage": stage}
 
             logger.info(f"[{stage}] Extracting: {file_stem} scene={file_scene}")
             extract_scenes_to_tiff(
@@ -966,32 +1057,16 @@ def _process_single_stage(
             _cleanup_stale_channels(raw_dir_br, file_stem, file_params, scenes, logger)
             _cleanup_stale_channels(extract_dir, file_stem, file_params, scenes, logger)
 
-            # Skip if BR output already exists for this scene
+            # Skip if BR output already exists for this scene. Uses the same helper as save_raw
+            # so the skip criterion is consistent and failure reasons are logged.
+            # BR output naming mirrors the input channel list, so the same channel filter applies.
             skip_br = str(file_params.get("blackref_skip_if_exists", "True")).lower() in ("true", "1", "yes")
             if skip_br:
-                br_skip_triggered = False
-                if scenes and scenes.lower() != "all":
-                    try:
-                        scene_indices_br = [int(s.strip()) for s in str(scenes).split(",") if s.strip()]
-                        br_skip_triggered = True
-                        for s_idx in scene_indices_br:
-                            br_scene_dir = extract_dir / f"{file_stem}_S{s_idx}"
-                            if not br_scene_dir.exists() or not any(br_scene_dir.glob("*.tif")):
-                                br_skip_triggered = False
-                                break
-                    except (ValueError, AttributeError):
-                        pass
-                else:
-                    # scenes == "all": check for any scene folders with TIFFs
-                    br_scene_dirs = (
-                        [d for d in extract_dir.iterdir() if d.is_dir() and d.name.startswith(f"{file_stem}_S")]
-                        if extract_dir.exists()
-                        else []
-                    )
-                    br_skip_triggered = bool(br_scene_dirs) and all(any(d.glob("*.tif")) for d in br_scene_dirs)
-
-                if br_skip_triggered:
-                    logger.info(f"[SKIP] BR output already exists for {file_stem} scene(s) {scenes} - skipping")
+                br_skip_params = dict(file_params)
+                br_channels_param = file_params.get("blackref_channels", "")
+                if br_channels_param and str(br_channels_param).lower() != "all":
+                    br_skip_params["channels_to_process"] = str(br_channels_param)
+                if _evaluate_scene_skip("black_reference", extract_dir, file_stem, scenes, br_skip_params, logger):
                     return {"success": True, "stage": stage}
 
             # Check if we can reuse saved raw TIFFs
