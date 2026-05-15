@@ -851,6 +851,7 @@ class BFS2CLI:
         # --- Network copy filtering ---
         selected_zarr_dirs: list[str] | None = None,
         selected_artifact_items: list[str] | None = None,
+        manifest_grouping: str = "per_scene",
     ) -> bool:
         """Shared TIFF-to-OME-Zarr conversion, network copy, and manifest generation.
 
@@ -868,6 +869,8 @@ class BFS2CLI:
             "manifest_logs",
             "FEATURES",
             "features",
+            "CLASSIFICATION",
+            "classifier_predictions",
             "__pycache__",
             "paths_csv",
             "performance_reports",
@@ -1146,13 +1149,15 @@ class BFS2CLI:
                 return []
             items: list[dict] = []
             for label in selected_artifact_items:
-                artifact_path = project_path / label
+                # Strip display-label prefix (e.g. "Features: FEATURES/morphology.csv" -> "FEATURES/morphology.csv")
+                raw = label.split(": ", 1)[-1] if ": " in label else label
+                artifact_path = project_path / raw
                 if artifact_path.exists():
                     items.append(
                         {
                             "name": artifact_path.name,
                             "path": str(artifact_path),
-                            "relative_path": label,
+                            "relative_path": raw,
                             "item_type": "file",
                         }
                     )
@@ -1166,6 +1171,9 @@ class BFS2CLI:
                 _filter_zarr_items(scan_zarr_outputs(str(zarr_output_base), recursive=True))
             )
             artifact_items = _build_artifact_items()
+            if not artifact_items and not selected_artifact_items:
+                # Auto-discover only when no explicit selection was provided
+                artifact_items = self._discover_project_artifacts(project_path)
             copy_items = zarr_items + artifact_items
             if copy_items:
                 print(f"{indent}  Copying {len(copy_items)} item(s) to network...")
@@ -1194,25 +1202,57 @@ class BFS2CLI:
             # Discover non-zarr artifacts (features, classification, tracking CSVs)
             # so they are also catalogued in the manifest.
             artifact_items = _build_artifact_items()
-            if not artifact_items:
-                # Auto-discover artifacts when no explicit selection
+            if not artifact_items and not selected_artifact_items:
+                # Auto-discover only when no explicit selection was provided
                 artifact_items = self._discover_project_artifacts(project_path)
 
             all_manifest_items = zarr_items + artifact_items
             if all_manifest_items:
                 mname = manifest_name or project_path.name
                 ext = ".yaml" if manifest_format == "yaml" else ".csv"
-                out_file = manifest_dir / f"{mname}{ext}"
-                generate_manifest(
-                    zarr_items=all_manifest_items,
-                    output_path=out_file,
-                    format=manifest_format,
-                    network_base_path=network_base if network_base else None,
-                    manifest_name=mname,
-                )
-                print(
-                    f"{indent}  Manifest generated: {out_file} ({len(zarr_items)} zarr + {len(artifact_items)} artifacts)"
-                )
+
+                # Group items for separate manifests based on manifest_grouping
+                groups: dict[str, list[dict]] = {}
+                for item in all_manifest_items:
+                    if manifest_grouping == "per_type":
+                        key = str(item.get("artifact_group") or item.get("item_type") or "output")
+                    else:  # per_scene
+                        key = str(
+                            item.get("scene_name") or Path(str(item.get("relative_path", ""))).parts[0]
+                            if item.get("relative_path")
+                            else "output"
+                        )
+                    groups.setdefault(key, []).append(item)
+
+                if len(groups) <= 1:
+                    # Single group — generate one manifest as before
+                    out_file = manifest_dir / f"{mname}{ext}"
+                    generate_manifest(
+                        zarr_items=all_manifest_items,
+                        output_path=out_file,
+                        format=manifest_format,
+                        network_base_path=network_base if network_base else None,
+                        manifest_name=mname,
+                    )
+                    print(
+                        f"{indent}  Manifest generated: {out_file} ({len(zarr_items)} zarr + {len(artifact_items)} artifacts)"
+                    )
+                else:
+                    for group_name, items in groups.items():
+                        group_label = group_name.replace("/", "_").replace("\\", "_")
+                        group_mname = f"{mname}_{group_label}"
+                        out_file = manifest_dir / f"{group_mname}{ext}"
+                        generate_manifest(
+                            zarr_items=items,
+                            output_path=out_file,
+                            format=manifest_format,
+                            network_base_path=network_base if network_base else None,
+                            manifest_name=group_mname,
+                        )
+                    print(
+                        f"{indent}  Generated {len(groups)} manifests ({manifest_grouping}): "
+                        f"{len(zarr_items)} zarr + {len(artifact_items)} artifacts"
+                    )
             else:
                 print(f"{indent}  Warning: No outputs found for manifest generation")
 
@@ -1259,8 +1299,25 @@ class BFS2CLI:
         # Tracking CSV outputs
         for file_path in sorted(project_path.rglob("*.csv")):
             lower_parts = {part.lower() for part in file_path.parts}
+            # Skip files that belong to performance_reports or configs directories
+            if "performance_reports" in lower_parts or "configs" in lower_parts:
+                continue
             if "track" in lower_parts or any("track" in part for part in lower_parts):
                 _add_file(file_path, "tracking")
+
+        # Performance reports
+        perf_root = project_path / "performance_reports"
+        if perf_root.exists():
+            for file_path in sorted(perf_root.rglob("*")):
+                if file_path.is_file():
+                    _add_file(file_path, "performance_reports")
+
+        # Config files
+        config_root = project_path / "configs"
+        if config_root.exists():
+            for file_path in sorted(config_root.rglob("*")):
+                if file_path.is_file():
+                    _add_file(file_path, "config")
 
         return artifacts
 
@@ -2800,6 +2857,7 @@ class BFS2CLI:
                 layer_name_components=_layer_name_components,
                 selected_zarr_dirs=_selected_zarr_dirs,
                 selected_artifact_items=_selected_artifact_items,
+                manifest_grouping=optional_param("post_manifest_grouping", default="per_scene") or "per_scene",
             )
 
             _post_duration = time.perf_counter() - _post_start
