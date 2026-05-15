@@ -26,14 +26,14 @@ graph TB
 
 | Aspect | Streamlit AppTest | Selenium |
 |--------|-------------------|----------|
-| **Speed** | ⚡ Fast (~400ms/test) | 🐌 Slow (~5s/test) |
-| **Browser** | ❌ No browser needed | ✅ Real browser |
-| **Setup** | ✅ Simple | ⚠️ Requires WebDriver |
-| **Debugging** | ✅ Easy | ⚠️ Complex |
-| **Widget Testing** | ✅ Excellent | ⚠️ Limited |
-| **Visual Testing** | ❌ Not supported | ✅ Screenshots |
-| **File Uploads** | ⚠️ Mocked | ✅ Real files |
-| **Network Requests** | ⚠️ Mocked | ✅ Real |
+| **Speed** |  Fast (~400ms/test) |  Slow (~5s/test) |
+| **Browser** |  No browser needed |  Real browser |
+| **Setup** |  Simple |  Requires WebDriver |
+| **Debugging** |  Easy |  Complex |
+| **Widget Testing** |  Excellent |  Limited |
+| **Visual Testing** |  Not supported |  Screenshots |
+| **File Uploads** |  Mocked |  Real files |
+| **Network Requests** |  Mocked |  Real |
 
 ---
 
@@ -42,17 +42,17 @@ graph TB
 ### When to Use
 
 **Best for:**
-- ✅ Widget state changes
-- ✅ Form submissions
-- ✅ Session state mutations
-- ✅ Parameter validation
-- ✅ Fast iteration during development
+-  Widget state changes
+-  Form submissions
+-  Session state mutations
+-  Parameter validation
+-  Fast iteration during development
 
 **Not suitable for:**
-- ❌ Visual layout testing
-- ❌ Browser-specific behavior
-- ❌ File upload workflows
-- ❌ Network request testing
+-  Visual layout testing
+-  Browser-specific behavior
+-  File upload workflows
+-  Network request testing
 
 ### Installation
 
@@ -249,16 +249,16 @@ def test_complete_parameter_workflow():
 ### When to Use
 
 **Best for:**
-- ✅ Full browser workflows
-- ✅ Visual regression testing
-- ✅ File upload testing
-- ✅ Network request testing
-- ✅ Screenshot comparison
+-  Full browser workflows
+-  Visual regression testing
+-  File upload testing
+-  Network request testing
+-  Screenshot comparison
 
 **Not suitable for:**
-- ❌ Fast unit testing
-- ❌ CI without browser support
-- ❌ Simple widget testing
+-  Fast unit testing
+-  CI without browser support
+-  Simple widget testing
 
 ### Installation
 
@@ -524,13 +524,13 @@ class TestParameterWorkflow:
 
 ### AppTest
 
-✅ **DO:**
+ **DO:**
 - Test widget logic and state changes
 - Use for fast iteration during development
 - Mock expensive operations
 - Test error handling
 
-❌ **DON'T:**
+ **DON'T:**
 - Test visual layout
 - Test browser-specific behavior
 - Use for file upload testing
@@ -538,13 +538,13 @@ class TestParameterWorkflow:
 
 ### Selenium
 
-✅ **DO:**
+ **DO:**
 - Test complete user workflows
 - Take screenshots for visual regression
 - Test file uploads and downloads
 - Use headless mode in CI
 
-❌ **DON'T:**
+ **DON'T:**
 - Use for simple widget testing
 - Run without cleanup (always quit driver)
 - Hardcode wait times (use WebDriverWait)

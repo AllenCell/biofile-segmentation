@@ -751,14 +751,14 @@ def resource(request):
 
 ### DO:
 
-✅ **Use descriptive names**
+ **Use descriptive names**
 ```python
 @pytest.fixture
 def synthetic_4d_timelapse_volume():  # Clear
     pass
 ```
 
-✅ **Document fixture purpose and returns**
+ **Document fixture purpose and returns**
 ```python
 @pytest.fixture
 def default_parameters() -> dict:
@@ -772,7 +772,7 @@ def default_parameters() -> dict:
     """
 ```
 
-✅ **Keep fixtures focused**
+ **Keep fixtures focused**
 ```python
 @pytest.fixture
 def temp_output_dir(tmp_path):
@@ -782,7 +782,7 @@ def temp_output_dir(tmp_path):
     return output
 ```
 
-✅ **Use appropriate scope**
+ **Use appropriate scope**
 ```python
 @pytest.fixture(scope="module")  # Expensive, shared
 def large_dataset():
@@ -795,7 +795,7 @@ def small_array():
 
 ### DON'T:
 
-❌ **Create fixtures that do too much**
+ **Create fixtures that do too much**
 ```python
 @pytest.fixture
 def everything():  # Too broad
@@ -803,14 +803,14 @@ def everything():  # Too broad
     pass
 ```
 
-❌ **Use module scope for mutable data**
+ **Use module scope for mutable data**
 ```python
 @pytest.fixture(scope="module")
 def shared_list():  # Tests might interfere!
     return []
 ```
 
-❌ **Forget cleanup**
+ **Forget cleanup**
 ```python
 @pytest.fixture
 def temp_file():
@@ -818,7 +818,7 @@ def temp_file():
     return f  # Missing cleanup!
 ```
 
-❌ **Hardcode paths**
+ **Hardcode paths**
 ```python
 @pytest.fixture
 def output_dir():
