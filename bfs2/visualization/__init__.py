@@ -1,0 +1,161 @@
+"""
+Visualization module for tracked nuclei in Napari.
+
+Provides lazy-loaded 4D microscopy visualization with interactive track exploration,
+color synchronization, and multi-position support.
+
+Public API
+----------
+Dask Loaders:
+    create_lazy_stack : Create Dask array from TIFF files
+    extract_timepoint : Extract timepoint from filename
+    validate_file_alignment : Align raw and mask files to common timepoints
+
+Napari Viewer:
+    load_tracks_from_json : Load tracks from tracking_data.json
+    load_lineage_graph_from_json : Load lineage graph from JSON
+    load_position_data : Load all data for a position
+    add_image_layer : Add raw image layer to viewer
+    add_labels_layer : Add tracked labels layer to viewer
+    add_tracks_layer : Add tracks layer with lineage
+    discover_positions : Find all available positions
+    discover_channels : Discover available image and mask channels
+
+Track Coloring:
+    sync_track_colors_via_colormap : Synchronize track and label colors
+    sync_track_colors_direct : Direct color assignment fallback
+    create_colormap_change_callback : Create callback for colormap changes
+
+Widgets:
+    VisualizationState : State manager for widgets
+    create_position_selector_widget : Create position selector widget
+    create_track_filter_widget : Create track filter widget
+    update_track_filter_choices : Update track filter choices
+
+Example Usage
+-------------
+Basic visualization::
+
+    import napari
+    from bfs2.visualization import (
+        VisualizationState,
+        discover_positions,
+        create_position_selector_widget,
+        create_track_filter_widget,
+    )
+
+    # Initialize state
+    state = VisualizationState()
+    state.viewer = napari.Viewer()
+    state.raw_dir = "/path/to/raw"
+    state.mask_dir = "/path/to/masks"
+
+    # Discover positions
+    state.available_positions = discover_positions(state.mask_dir)
+
+    # Create widgets
+    pos_widget = create_position_selector_widget(state, state.available_positions)
+    track_widget = create_track_filter_widget(state)
+    state.track_filter_widget = track_widget
+
+    # Add to viewer
+    state.viewer.window.add_dock_widget(pos_widget, area='left')
+    state.viewer.window.add_dock_widget(track_widget, area='left')
+
+    # Run
+    napari.run()
+
+Programmatic data loading::
+
+    from bfs2.visualization import load_position_data, add_image_layer
+
+    img, lbl, tracks = load_position_data(
+        "plate1_A1_P0", "/path/to/raw", "/path/to/masks"
+    )
+
+    viewer = napari.Viewer()
+    img_layer = add_image_layer(viewer, img, "pos1", (0.5, 0.16, 0.16))
+"""
+
+from typing import TYPE_CHECKING
+
+# Lazy import mapping: attribute name -> (module, attribute)
+_LAZY_IMPORTS = {
+    # Dask loaders
+    "create_lazy_stack": (".dask_loaders", "create_lazy_stack"),
+    "extract_timepoint": (".dask_loaders", "extract_timepoint"),
+    "get_tiff_metadata": (".dask_loaders", "get_tiff_metadata"),
+    "validate_file_alignment": (".dask_loaders", "validate_file_alignment"),
+    # Napari viewer
+    "add_image_layer": (".napari_viewer", "add_image_layer"),
+    "add_labels_layer": (".napari_viewer", "add_labels_layer"),
+    "add_tracks_layer": (".napari_viewer", "add_tracks_layer"),
+    "discover_channels": (".napari_viewer", "discover_channels"),
+    "discover_positions": (".napari_viewer", "discover_positions"),
+    "extract_tracks_from_masks_fast": (".napari_viewer", "extract_tracks_from_masks_fast"),
+    "load_lineage_graph_from_json": (".napari_viewer", "load_lineage_graph_from_json"),
+    "load_position_data": (".napari_viewer", "load_position_data"),
+    "load_tracks_from_json": (".napari_viewer", "load_tracks_from_json"),
+    # Track coloring
+    "create_colormap_change_callback": (".track_coloring", "create_colormap_change_callback"),
+    "create_direct_label_colormap": (".track_coloring", "create_direct_label_colormap"),
+    "get_label_layer_colors": (".track_coloring", "get_label_layer_colors"),
+    "sync_track_colors_direct": (".track_coloring", "sync_track_colors_direct"),
+    "sync_track_colors_via_colormap": (".track_coloring", "sync_track_colors_via_colormap"),
+    # Widgets
+    "VisualizationState": (".widgets", "VisualizationState"),
+    "create_position_selector_widget": (".widgets", "create_position_selector_widget"),
+    "create_track_filter_widget": (".widgets", "create_track_filter_widget"),
+    "update_track_filter_choices": (".widgets", "update_track_filter_choices"),
+}
+
+__all__ = list(_LAZY_IMPORTS.keys())
+
+
+def __getattr__(name: str):
+    """Lazy import handler for module attributes."""
+    if name in _LAZY_IMPORTS:
+        module_path, attr_name = _LAZY_IMPORTS[name]
+        import importlib
+        module = importlib.import_module(module_path, __package__)
+        return getattr(module, attr_name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__():
+    """Return list of available attributes for autocompletion."""
+    return __all__
+
+
+# Type checking imports for IDE support
+if TYPE_CHECKING:
+    from .dask_loaders import (
+        create_lazy_stack,
+        extract_timepoint,
+        get_tiff_metadata,
+        validate_file_alignment,
+    )
+    from .napari_viewer import (
+        add_image_layer,
+        add_labels_layer,
+        add_tracks_layer,
+        discover_channels,
+        discover_positions,
+        extract_tracks_from_masks_fast,
+        load_lineage_graph_from_json,
+        load_position_data,
+        load_tracks_from_json,
+    )
+    from .track_coloring import (
+        create_colormap_change_callback,
+        create_direct_label_colormap,
+        get_label_layer_colors,
+        sync_track_colors_direct,
+        sync_track_colors_via_colormap,
+    )
+    from .widgets import (
+        VisualizationState,
+        create_position_selector_widget,
+        create_track_filter_widget,
+        update_track_filter_choices,
+    )

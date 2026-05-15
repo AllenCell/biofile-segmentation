@@ -236,8 +236,8 @@ def test_default_params_rows_stages():
     # Extract unique stages
     stages = set(row["Stage"] for row in rows)
 
-    # Should have all major stages
-    expected_stages = {"io", "load_data", "preprocessing", "denoise", "segment", "track", "features", "visualize"}
+    # Should have all major stages (general and pipeline are also valid stages)
+    expected_stages = {"io", "load_data", "preprocessing", "denoise", "segment", "track", "features"}
     assert expected_stages.issubset(stages)
 
 
@@ -518,7 +518,7 @@ def test_default_params_stage_values():
 
     valid_stages = {
         "io", "load_data", "preprocessing", "denoise", "segment",
-        "track", "features", "visualize", "batch"
+        "track", "features", "general", "pipeline"
     }
 
     for row in rows:
@@ -541,7 +541,7 @@ def test_blackref_params_complete():
         "blackref_workers",
         "blackref_save_projections",
         "blackref_glob",
-        "blackref_overwrite",
+        "blackref_skip_if_exists",
         "blackref_bigtiff",
         "blackref_compression",
         "blackref_compresslevel"

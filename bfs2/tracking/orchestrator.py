@@ -1,0 +1,641 @@
+"""Tracking orchestrator for BFS 2.0 pipeline.
+
+Coordinates tracking execution with file discovery, tracker initialization,
+mask loading, and output saving. Follows the same pattern as bfs2/segmentation/orchestrator.py.
+
+Original implementation: track_pre_segmented_masks_gpu_optimized_async_9.py
+Lines: 2446-2740 (process_position_group), 3160-3557 (main entry point)
+"""
+
+import json
+import logging
+import time
+import traceback
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+import numpy as np
+
+from .file_utils import estimate_search_radius, find_mask_files, group_files_by_position_and_channel, load_single_mask
+from .nucleus_tracker import NucleusTracker, extract_nuclei_from_mask
+from .track_postprocessing import run_post_filter
+
+logger = logging.getLogger(__name__)
+
+# Check GPU availability
+try:
+    import cupy as cp
+    GPU_AVAILABLE = True
+    GPU_INFO = {
+        'available': True,
+        'version': cp.__version__,
+        'device_name': None,
+        'memory_total': None
+    }
+    try:
+        device = cp.cuda.Device()
+        GPU_INFO['device_name'] = device.name.decode('utf-8') if isinstance(device.name, bytes) else str(device.name)
+        mem_info = device.mem_info
+        GPU_INFO['memory_total'] = mem_info[1] / 1e9  # Convert to GB
+    except Exception:
+        pass
+except ImportError:
+    GPU_AVAILABLE = False
+    GPU_INFO = {'available': False}
+    cp = None
+
+# Try to import tifffile
+try:
+    import tifffile
+except ImportError:
+    tifffile = None
+    logger.warning("tifffile not available, mask saving will fail")
+
+# Try to import tqdm for progress bars
+try:
+    from tqdm import tqdm
+except ImportError:
+    # Fallback if tqdm not available
+    def tqdm(iterable, **kwargs):
+        return iterable
+
+
+def process_position_group(
+    position_key: tuple[str, str],
+    file_list: list[tuple[str, int]],
+    output_dir: Path,
+    params: dict[str, Any],
+    progress_callback: Optional[Callable] = None,
+    output_callback: Optional[Callable] = None
+) -> dict[str, Any]:
+    """Process tracking for a single position/channel group.
+
+    Loads masks sequentially, runs tracking frame-by-frame, and saves outputs.
+
+    Parameters
+    ----------
+    position_key : Tuple[str, str]
+        (position, channel) identifier tuple.
+    file_list : List[Tuple[str, int]]
+        List of (file_path, timepoint) tuples sorted by timepoint.
+    output_dir : Path
+        Base output directory for tracked results.
+    params : Dict[str, Any]
+        Tracking parameters (search_radius, gap_closing, etc.).
+    progress_callback : Optional[Callable], optional
+        Progress callback: callback(current, total, message).
+    output_callback : Optional[Callable], optional
+        Output callback for logging: callback(message).
+
+    Returns
+    -------
+    dict
+        Result dictionary with 'position', 'channel', 'stats', 'files_processed'.
+
+    Notes
+    -----
+    Original implementation: track_pre_segmented_masks_gpu_optimized_async_9.py
+    Lines: 2446-2740
+    """
+    position, channel = position_key
+    logger.info(f"Processing position {position}, channel {channel} with {len(file_list)} files")
+
+    if output_callback:
+        try:
+            output_callback(f"Processing {position}_{channel}: {len(file_list)} files")
+        except Exception:
+            pass
+
+    # Extract parameters
+    search_radius = params.get('search_radius', 20.0)
+    tracking_method = params.get('tracking_method', 'overlap')
+    gap_closing = params.get('gap_closing', True)
+    max_gap_length = int(params.get('max_gap_length', 3))
+    global_window = int(params.get('global_window', 0))
+    max_jump_factor = params.get('max_jump_factor', 1.9)
+    max_z_step = params.get('max_z_step', None)
+    z_scale = params.get('z_scale', 3.125)
+    dist_weight_in_cost = params.get('dist_weight_in_cost', 0.5)
+    params.get('min_overlap_fraction', 0.2)
+    enable_mitosis = params.get('enable_mitosis', True)
+
+    # Post-processing options
+    split_on_outlier = params.get('split_on_outlier_step', False)
+    outlier_k_sigma = params.get('outlier_k_sigma', 4.0)
+    post_filter = params.get('post_filter', False)
+    post_filter_params = {
+        'batch_size': int(params.get('post_filter_batch_size', 1000)),
+        'min_track_length_later': int(params.get('post_filter_min_track_len', 10)),
+        'early_timepoint_threshold': int(params.get('post_filter_early_tp', 10)),
+        'max_displacement_per_frame': float(params.get('post_filter_max_dpf', 50.0)),
+        'max_total_displacement': float(params.get('post_filter_max_total', 300.0)),
+        'max_area_cv': float(params.get('post_filter_max_area_cv', 0.5)),
+        'max_displacement_cv': float(params.get('post_filter_max_disp_cv', 1.0)),
+    }
+
+    write_outputs = params.get('write_outputs', True)
+    debug_mode = params.get('debug_mode', False)
+
+    # Initialize tracker
+    tracker = NucleusTracker(
+        search_radius=float(search_radius),
+        cost_weights=[0.7, 0.2, 0.1],  # Default weights
+        enable_mitosis=enable_mitosis,
+        enable_gap_closing=gap_closing,
+        max_gap_length=max_gap_length,
+        matcher=tracking_method if tracking_method != 'hybrid' else 'overlap',
+        global_window=global_window,
+        max_jump_factor=max_jump_factor,
+        max_z_step=max_z_step,
+        z_scale=z_scale,
+        dist_weight_in_cost=dist_weight_in_cost
+    )
+
+    # Determine output directory structure
+    # If output_dir already looks scene-specific (ends with _S#), use it directly
+    # Otherwise, create a position_channel subdirectory
+    import re
+    if re.search(r'_S\d+$', output_dir.name):
+        # output_dir is already scene-specific (e.g., .../3500006256_19_raw_converted_S0)
+        # Write directly to it without creating another subdirectory
+        position_output_dir = output_dir
+    else:
+        # Create position-specific output directory
+        position_output_dir = output_dir / f"{position}_{channel}"
+
+    if write_outputs:
+        position_output_dir.mkdir(parents=True, exist_ok=True)
+
+    # Process files in timepoint order
+    total_files = len(file_list)
+    saved_timepoints = set()  # Track which timepoints have been saved
+
+    for i, (file_path, timepoint) in enumerate(file_list):
+        if progress_callback:
+            try:
+                progress_callback(i + 1, total_files, f"{position}_{channel}_T{timepoint:03d}")
+            except Exception:
+                pass
+
+        try:
+            # Load mask
+            mask = load_single_mask(file_path, debug_mode=debug_mode)
+            if mask is None:
+                logger.warning(f"Skipping timepoint {timepoint}: failed to load mask")
+                continue
+
+            # Extract nuclei
+            nuclei = extract_nuclei_from_mask(mask, timepoint)
+
+            # Add to tracker and track
+            tracker.add_timepoint(timepoint, nuclei, mask)
+            committed_tps = tracker.track_timepoint(timepoint)
+
+            # Save committed frames
+            for tp_commit in committed_tps:
+                # Get committed mask from tracker cache or reload
+                commit_mask = tracker.timepoint_masks.get(tp_commit, None)
+                if commit_mask is None:
+                    if tp_commit == timepoint:
+                        commit_mask = mask
+                    else:
+                        try:
+                            commit_path = next(fp for fp, tp in file_list if tp == tp_commit)
+                            commit_mask = load_single_mask(commit_path)
+                        except Exception:
+                            commit_mask = mask
+
+                # Build tracked mask with track IDs
+                if commit_mask is not None:
+                    tracked_mask = tracker.build_tracked_mask(tp_commit, commit_mask)
+
+                    if write_outputs and tracked_mask is not None and tifffile is not None:
+                        # Generate output filename
+                        try:
+                            commit_path = next(fp for fp, tp in file_list if tp == tp_commit)
+                        except Exception:
+                            commit_path = file_path
+
+                        base_name = Path(commit_path).stem
+                        # Remove _cp_masks suffix and add _tracked
+                        if base_name.endswith('_cp_masks'):
+                            tracked_base_name = base_name[:-9] + '_tracked'
+                        else:
+                            tracked_base_name = base_name + '_tracked'
+
+                        tracked_mask_path = position_output_dir / f"{tracked_base_name}.tif"
+
+                        # Save tracked mask
+                        try:
+                            tifffile.imwrite(
+                                str(tracked_mask_path),
+                                tracked_mask.astype(np.uint16),
+                                compression='lzw'
+                            )
+                            saved_timepoints.add(tp_commit)  # Track that this timepoint was saved
+                            if debug_mode:
+                                logger.debug(f"Saved tracked mask: {tracked_mask_path}")
+                        except Exception as e:
+                            logger.warning(f"Failed to save tracked mask {tracked_mask_path}: {e}")
+
+            # Clean up mask to save memory
+            del mask
+
+        except Exception as exc:
+            logger.error(f"Exception while processing timepoint {timepoint} for {position}_{channel}: {exc}")
+            if debug_mode:
+                logger.debug(traceback.format_exc())
+
+    # Flush any remaining uncommitted frames (global window mode only)
+    if global_window > 0 and hasattr(tracker, 'window_timepoints'):
+        try:
+            while len(tracker.window_timepoints) > 0:
+                if len(tracker.window_timepoints) >= 2:
+                    committed_tps = tracker._optimize_window_and_commit_first()
+                else:
+                    # Final frame: just commit it
+                    last_tp = tracker.window_timepoints.popleft()
+                    committed_tps = [last_tp]
+
+                for tp_commit in committed_tps:
+                    try:
+                        commit_path = next(fp for fp, tp in file_list if tp == tp_commit)
+                        commit_mask = load_single_mask(commit_path)
+                    except Exception:
+                        commit_path = file_list[0][0]
+                        commit_mask = load_single_mask(commit_path)
+
+                    if commit_mask is not None:
+                        tracked_mask = tracker.build_tracked_mask(tp_commit, commit_mask)
+
+                        if write_outputs and tracked_mask is not None and tifffile is not None:
+                            base_name = Path(commit_path).stem
+                            if base_name.endswith('_cp_masks'):
+                                tracked_base_name = base_name[:-9] + '_tracked'
+                            else:
+                                tracked_base_name = base_name + '_tracked'
+
+                            tracked_mask_path = position_output_dir / f"{tracked_base_name}.tif"
+
+                            try:
+                                tifffile.imwrite(
+                                    str(tracked_mask_path),
+                                    tracked_mask.astype(np.uint16),
+                                    compression='lzw'
+                                )
+                                saved_timepoints.add(tp_commit)
+                                if debug_mode:
+                                    logger.debug(f"Saved tracked mask: {tracked_mask_path}")
+                            except Exception as e:
+                                logger.warning(f"Failed to save tracked mask {tracked_mask_path}: {e}")
+        except Exception as e:
+            logger.warning(f"Error while flushing global window: {e}")
+            if debug_mode:
+                logger.debug(traceback.format_exc())
+
+    # Save tracking data (JSON, pickle, CSV)
+    if write_outputs:
+        try:
+            tracker.save_tracking_data(str(output_dir), f"{position}_{channel}")
+        except Exception as e:
+            logger.warning(f"Failed to save tracking data: {e}")
+
+    # Optional post-processing: split on outlier steps
+    if write_outputs and split_on_outlier:
+        try:
+            num_splits = tracker.split_on_outlier_step(k_sigma=outlier_k_sigma)
+            if num_splits > 0:
+                logger.info(f"Split {num_splits} tracks on outlier steps")
+                # Re-save tracking data after splitting
+                tracker.save_tracking_data(str(output_dir), f"{position}_{channel}")
+        except Exception as e:
+            logger.warning(f"Outlier splitting failed: {e}")
+            if debug_mode:
+                logger.debug(traceback.format_exc())
+
+    # Optional post-filtering
+    if write_outputs and post_filter:
+        try:
+            json_path = position_output_dir / 'tracking_data.json'
+            if json_path.exists():
+                filtered_path = position_output_dir / 'tracking_data_filtered.json'
+                run_post_filter(
+                    input_path=str(json_path),
+                    output_path=str(filtered_path),
+                    use_gpu=True,
+                    **post_filter_params
+                )
+                logger.info(f"Post-filtered tracking JSON written to {filtered_path}")
+        except Exception as e:
+            logger.warning(f"Post-filter step failed: {e}")
+            if debug_mode:
+                logger.debug(traceback.format_exc())
+
+    # Get statistics
+    stats = tracker.get_tracking_statistics()
+
+    logger.info(f"Position {position}_{channel} completed: {stats.get('total_tracks', 0)} tracks, "
+                f"{stats.get('total_nuclei', 0)} nuclei")
+
+    if output_callback:
+        try:
+            output_callback(f"Completed {position}_{channel}: {stats.get('total_tracks', 0)} tracks")
+        except Exception:
+            pass
+
+    return {
+        'position': position,
+        'channel': channel,
+        'stats': stats,
+        'files_processed': len(file_list),
+        'tracker': tracker
+    }
+
+
+def run_tracking(
+    input_dir: Path,
+    output_dir: Path,
+    params: dict[str, Any],
+    progress_callback: Optional[Callable] = None,
+    output_callback: Optional[Callable] = None
+) -> dict[str, Any]:
+    """Main tracking orchestration function.
+
+    Discovers mask files, groups by position/channel, and runs tracking for each group.
+
+    Parameters
+    ----------
+    input_dir : Path
+        Directory containing segmentation mask files (*_cp_masks.tif*).
+    output_dir : Path
+        Output directory for tracked masks and data.
+    params : Dict[str, Any]
+        Tracking parameters including:
+        - search_radius: float or 'auto' (default: 'auto')
+        - tracking_method: str (default: 'overlap')
+        - gap_closing: bool (default: True)
+        - max_gap_length: int (default: 3)
+        - max_workers: int (default: 1) - for parallel position processing
+        - And many more (see process_position_group)
+    progress_callback : Optional[Callable], optional
+        Progress callback: callback(current, total, message).
+    output_callback : Optional[Callable], optional
+        Output callback for logging: callback(message).
+
+    Returns
+    -------
+    dict
+        Summary statistics with keys:
+        - total_positions: int
+        - total_files: int
+        - total_tracks: int
+        - total_nuclei: int
+        - processing_time: float
+        - position_results: List[dict]
+
+    Notes
+    -----
+    Original implementation: track_pre_segmented_masks_gpu_optimized_async_9.py
+    Lines: 3160-3557 (main function)
+
+    Examples
+    --------
+    >>> from pathlib import Path
+    >>> params = {'search_radius': 'auto', 'gap_closing': True}
+    >>> result = run_tracking(
+    ...     input_dir=Path("segment_output"),
+    ...     output_dir=Path("track_output"),
+    ...     params=params
+    ... )
+    >>> print(f"Tracked {result['total_tracks']} tracks")
+    """
+    input_dir = Path(input_dir)
+    output_dir = Path(output_dir)
+
+    logger.info("=" * 80)
+    logger.info("BFS 2.0 Nucleus Tracking (Refactored)")
+    logger.info("=" * 80)
+    logger.info(f"Input: {input_dir}")
+    logger.info(f"Output: {output_dir}")
+
+    # Log GPU status
+    if GPU_AVAILABLE:
+        gpu_msg = f"GPU Status: ENABLED (CuPy {GPU_INFO['version']})"
+        if GPU_INFO['device_name']:
+            gpu_msg += f" - {GPU_INFO['device_name']}"
+        if GPU_INFO['memory_total']:
+            gpu_msg += f" [{GPU_INFO['memory_total']:.1f} GB]"
+        logger.info(gpu_msg)
+    else:
+        logger.info("GPU Status: DISABLED (CuPy not found, using CPU fallback)")
+
+    logger.info(f"Matcher: {params.get('tracking_method', 'overlap')}")
+    logger.info("=" * 80)
+
+    if output_callback:
+        try:
+            output_callback(f"Starting tracking: {input_dir} -> {output_dir}")
+            if GPU_AVAILABLE:
+                gpu_status = "GPU ENABLED"
+                if GPU_INFO['device_name']:
+                    gpu_status += f" ({GPU_INFO['device_name']})"
+            else:
+                gpu_status = "GPU DISABLED (using CPU)"
+            output_callback(f"GPU Status: {gpu_status}")
+        except Exception:
+            pass
+
+    # Validate input directory
+    if not input_dir.exists():
+        error_msg = f"Input directory does not exist: {input_dir}"
+        logger.error(error_msg)
+        raise FileNotFoundError(error_msg)
+
+    if not input_dir.is_dir():
+        error_msg = f"Input path is not a directory: {input_dir}"
+        logger.error(error_msg)
+        raise NotADirectoryError(error_msg)
+
+    # Create output directory
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    # Find mask files
+    logger.info("Scanning for mask files...")
+    mask_files = find_mask_files(input_dir, pattern="*_cp_masks.tif*")
+
+    if not mask_files:
+        error_msg = f"No mask files found in {input_dir}"
+        logger.error(error_msg)
+        raise FileNotFoundError(error_msg)
+
+    logger.info(f"Found {len(mask_files)} mask files")
+
+    if output_callback:
+        try:
+            output_callback(f"Found {len(mask_files)} mask files")
+        except Exception:
+            pass
+
+    # Estimate search radius if set to 'auto'
+    search_radius = params.get('search_radius', 'auto')
+    if search_radius is None or (isinstance(search_radius, str) and search_radius.lower() == 'auto'):
+        logger.info("Estimating search radius from data...")
+        if output_callback:
+            try:
+                output_callback("Estimating search radius...")
+            except Exception:
+                pass
+        search_radius = estimate_search_radius([str(f) for f in mask_files], sample_size=5)
+        params['search_radius'] = search_radius
+    else:
+        search_radius = float(search_radius)
+        params['search_radius'] = search_radius
+
+    logger.info(f"Search radius: {search_radius:.2f} pixels")
+
+    # Group files by position and channel
+    logger.info("Grouping files by position and channel...")
+    mask_file_paths = [str(f) for f in mask_files]
+    grouped_files = group_files_by_position_and_channel(mask_file_paths)
+
+    if not grouped_files:
+        error_msg = "No valid file groups found"
+        logger.error(error_msg)
+        raise ValueError(error_msg)
+
+    logger.info(f"Found {len(grouped_files)} position/channel groups:")
+    for (position, channel), file_list in grouped_files.items():
+        logger.info(f"  {position}_{channel}: {len(file_list)} files")
+
+    # Apply timepoint range filtering if specified
+    start_timepoint = params.get('start_timepoint', None)
+    end_timepoint = params.get('end_timepoint', None)
+
+    if start_timepoint is not None or end_timepoint is not None:
+        logger.info("Applying timepoint range filtering...")
+        start_tp = start_timepoint if start_timepoint is not None else 1
+        end_tp = end_timepoint if end_timepoint is not None else float('inf')
+
+        filtered_grouped_files = {}
+        for (position, channel), file_list in grouped_files.items():
+            filtered_file_list = [
+                (fp, tp) for fp, tp in file_list
+                if start_tp <= tp <= end_tp
+            ]
+            if filtered_file_list:
+                filtered_grouped_files[(position, channel)] = filtered_file_list
+
+        grouped_files = filtered_grouped_files
+        logger.info(f"After filtering: {len(grouped_files)} groups")
+
+    # Process each position group
+    max_workers = int(params.get('max_workers', 1))
+    logger.info(f"Starting position processing (max_workers={max_workers})...")
+
+    if output_callback:
+        try:
+            output_callback(f"Processing {len(grouped_files)} position groups...")
+        except Exception:
+            pass
+
+    start_time = time.time()
+    all_results = []
+
+    if max_workers > 1:
+        # Parallel processing
+        logger.info(f"Using {max_workers} parallel workers for position processing")
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            futures = {}
+            for position_key, file_list in grouped_files.items():
+                future = executor.submit(
+                    process_position_group,
+                    position_key,
+                    file_list,
+                    output_dir,
+                    params,
+                    progress_callback,
+                    output_callback
+                )
+                futures[future] = position_key
+
+            for future in as_completed(futures):
+                position_key = futures[future]
+                try:
+                    result = future.result()
+                    all_results.append(result)
+                except Exception as e:
+                    logger.error(f"Failed to process {position_key}: {e}")
+                    logger.debug(traceback.format_exc())
+    else:
+        # Sequential processing
+        for position_key, file_list in grouped_files.items():
+            try:
+                result = process_position_group(
+                    position_key,
+                    file_list,
+                    output_dir,
+                    params,
+                    progress_callback,
+                    output_callback
+                )
+                all_results.append(result)
+            except Exception as e:
+                logger.error(f"Failed to process {position_key}: {e}")
+                logger.debug(traceback.format_exc())
+
+    end_time = time.time()
+    processing_time = end_time - start_time
+
+    # Aggregate statistics
+    total_tracks = sum(r['stats'].get('total_tracks', 0) for r in all_results)
+    total_nuclei = sum(r['stats'].get('total_nuclei', 0) for r in all_results)
+    total_files = sum(r['files_processed'] for r in all_results)
+
+    logger.info("=" * 80)
+    logger.info("TRACKING COMPLETE")
+    logger.info("=" * 80)
+    logger.info(f"Positions processed: {len(all_results)}")
+    logger.info(f"Files processed: {total_files}")
+    logger.info(f"Total tracks: {total_tracks}")
+    logger.info(f"Total nuclei: {total_nuclei}")
+    logger.info(f"Processing time: {processing_time:.2f} seconds")
+    logger.info("=" * 80)
+
+    if output_callback:
+        try:
+            output_callback(f"Tracking complete: {total_tracks} tracks, {total_nuclei} nuclei")
+        except Exception:
+            pass
+
+    # Save summary
+    summary = {
+        'total_positions': len(all_results),
+        'total_files': total_files,
+        'total_tracks': total_tracks,
+        'total_nuclei': total_nuclei,
+        'processing_time': processing_time,
+        'position_results': all_results,
+        'params': params
+    }
+
+    # Write summary to file
+    summary_path = output_dir / 'tracking_summary.json'
+    try:
+        with open(summary_path, 'w') as f:
+            # Convert non-serializable objects
+            serializable_summary = {
+                k: v for k, v in summary.items()
+                if k != 'position_results'  # Exclude tracker objects
+            }
+            serializable_summary['position_results'] = [
+                {k: v for k, v in r.items() if k != 'tracker'}
+                for r in all_results
+            ]
+            json.dump(serializable_summary, f, indent=2)
+        logger.info(f"Summary saved to: {summary_path}")
+    except Exception as e:
+        logger.warning(f"Failed to save summary: {e}")
+
+    return summary
+

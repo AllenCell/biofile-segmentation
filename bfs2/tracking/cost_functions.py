@@ -1,0 +1,557 @@
+"""Cost matrix computation for nucleus tracking.
+
+This module computes assignment costs between nuclei in consecutive frames using
+overlap (IoU), distance, and area similarity. The cost is minimized by the
+Hungarian algorithm to find optimal assignments.
+
+Original implementation: track_pre_segmented_masks_gpu_optimized_async_9.py
+Lines: 1535-1548, 1761-1886, 1899-1982
+"""
+
+import logging
+from typing import Optional
+
+import numpy as np
+from scipy.optimize import linear_sum_assignment
+from scipy.spatial.distance import cdist
+
+logger = logging.getLogger(__name__)
+
+# Try to import GPU libraries
+try:
+    import cupy as cp
+    USE_GPU = True
+except ImportError:
+    USE_GPU = False
+    cp = None
+
+
+def calculate_single_cost(
+    n_prev,
+    n_curr,
+    search_radius: float,
+    cost_weights: list[float]
+) -> float:
+    """Calculate cost for a single nucleus pair (legacy matcher).
+
+    Uses weighted combination of normalized distance and area difference.
+
+    Original lines: 1535-1548
+
+    Parameters
+    ----------
+    n_prev
+        Previous nucleus object with centroid and area attributes.
+    n_curr
+        Current nucleus object with centroid and area attributes.
+    search_radius : float
+        Maximum search distance for normalization.
+    cost_weights : list[float]
+        [distance_weight, area_weight, ...] for cost calculation.
+
+    Returns
+    -------
+    float
+        Assignment cost (lower is better).
+    """
+    try:
+        if USE_GPU:
+            a = cp.asarray(n_prev.centroid, dtype=cp.float32)
+            b = cp.asarray(n_curr.centroid, dtype=cp.float32)
+            dist = float(cp.sqrt(cp.sum((a - b) ** 2)).get())
+        else:
+            dist = np.sqrt(
+                np.sum((np.array(n_prev.centroid) - np.array(n_curr.centroid)) ** 2)
+            )
+    except Exception:
+        dist = np.sqrt(
+            np.sum((np.array(n_prev.centroid) - np.array(n_curr.centroid)) ** 2)
+        )
+
+    area_diff = abs(n_prev.area - n_curr.area) / max(n_prev.area, n_curr.area, 1)
+    cost = (
+        cost_weights[0] * (dist / search_radius) +
+        cost_weights[1] * area_diff
+    )
+
+    return cost
+
+
+def build_overlap_cost_matrix(
+    prev_mask: np.ndarray,
+    curr_mask: np.ndarray,
+    prev_nuclei: list,
+    curr_nuclei: list,
+    areas_prev: np.ndarray,
+    areas_curr: np.ndarray,
+    search_radius: float,
+    dist_weight: float,
+    intersection_counts: Optional[np.ndarray],
+    dummy_cost: float = 2.0
+) -> np.ndarray:
+    """Build dense cost matrix using IoU + distance.
+
+    Cost = (1 - IoU) + dist_weight * (distance / search_radius)
+
+    Pairs with <20% overlap in either direction are assigned dummy_cost.
+
+    Original lines: 1802-1862
+
+    Parameters
+    ----------
+    prev_mask : np.ndarray
+        Previous frame's labeled mask.
+    curr_mask : np.ndarray
+        Current frame's labeled mask.
+    prev_nuclei : list
+        List of Nucleus objects from previous frame.
+    curr_nuclei : list
+        List of Nucleus objects from current frame.
+    areas_prev : np.ndarray
+        Per-label areas for previous mask.
+    areas_curr : np.ndarray
+        Per-label areas for current mask.
+    search_radius : float
+        Maximum search distance for normalization.
+    dist_weight : float
+        Weight for distance term in cost.
+    intersection_counts : Optional[np.ndarray]
+        Flattened intersection matrix from iou_matching module, or None.
+    dummy_cost : float, optional
+        Cost for non-overlapping pairs, by default 2.0.
+
+    Returns
+    -------
+    np.ndarray
+        Cost matrix of shape (n_prev, n_curr).
+    """
+    n_prev = len(prev_nuclei)
+    n_curr = len(curr_nuclei)
+    cost_mat = np.full((n_prev, n_curr), dummy_cost, dtype=np.float32)
+
+    max_prev_label = int(prev_mask.max())
+    max_curr_label = int(curr_mask.max())
+
+    # Reshape intersection counts to 2D matrix
+    if intersection_counts is not None and intersection_counts.size:
+        inter_mat = intersection_counts.reshape((max_prev_label + 1, max_curr_label + 1))
+
+        # Build label-to-index maps
+        prev_label_to_idx = {n.label_id: i for i, n in enumerate(prev_nuclei)}
+        curr_label_to_idx = {n.label_id: i for i, n in enumerate(curr_nuclei)}
+
+        # Get nonzero intersections
+        p_labels, c_labels = np.nonzero(inter_mat)
+
+        # Filter to valid labels
+        mask_keep = (
+            (p_labels > 0)
+            & (c_labels > 0)
+            & np.array([
+                pl in prev_label_to_idx and cl in curr_label_to_idx
+                for pl, cl in zip(p_labels, c_labels)
+            ])
+        )
+        p_labels = p_labels[mask_keep]
+        c_labels = c_labels[mask_keep]
+
+        if p_labels.size:
+            inter_vals = inter_mat[p_labels, c_labels].astype(np.float32)
+
+            # Compute overlaps
+            overlap_prev = inter_vals / np.maximum(areas_prev[p_labels], 1)
+            overlap_curr = inter_vals / np.maximum(areas_curr[c_labels], 1)
+
+            # Filter by 20% threshold in both directions
+            good = (overlap_prev >= 0.20) & (overlap_curr >= 0.20)
+
+            if np.any(good):
+                p_labels = p_labels[good]
+                c_labels = c_labels[good]
+                inter_vals = inter_vals[good]
+
+                # Map to indices
+                p_indices = np.array(
+                    [prev_label_to_idx[pl] for pl in p_labels],
+                    dtype=np.int32
+                )
+                c_indices = np.array(
+                    [curr_label_to_idx[cl] for cl in c_labels],
+                    dtype=np.int32
+                )
+
+                # Compute centroids and distances
+                cent_prev = np.asarray(
+                    [n.centroid for n in prev_nuclei],
+                    dtype=np.float32
+                )
+                cent_curr = np.asarray(
+                    [n.centroid for n in curr_nuclei],
+                    dtype=np.float32
+                )
+                diffs = cent_prev[p_indices] - cent_curr[c_indices]
+                dists = np.sqrt(np.sum(diffs * diffs, axis=1))
+
+                # Compute IoU
+                overlap_frac = inter_vals / (
+                    areas_prev[p_labels] + areas_curr[c_labels] - inter_vals
+                )
+
+                # Compute costs
+                costs = (1.0 - overlap_frac) + dist_weight * (
+                    dists / max(search_radius, 1e-6)
+                )
+                cost_mat[p_indices, c_indices] = costs.astype(np.float32)
+
+    return cost_mat
+
+
+def solve_assignment(
+    cost_matrix: np.ndarray,
+    prev_nuclei: list,
+    curr_nuclei: list,
+    plausibility_check_fn,
+    tracks_dict: dict,
+    track_history_dict: dict,
+    next_track_id_container: list,
+    cost_threshold: float = 1.0
+) -> tuple[set[int], set[int], dict[int, int]]:
+    """Solve Hungarian assignment and create links.
+
+    Original lines: 1863-1886
+
+    Parameters
+    ----------
+    cost_matrix : np.ndarray
+        Cost matrix of shape (n_prev, n_curr).
+    prev_nuclei : list
+        List of Nucleus objects from previous frame.
+    curr_nuclei : list
+        List of Nucleus objects from current frame.
+    plausibility_check_fn : callable
+        Function(prev_nucleus, curr_nucleus) -> bool for validation.
+    tracks_dict : dict
+        Dictionary mapping track_id to list of nuclei.
+    track_history_dict : dict
+        Dictionary mapping track_id to list of timepoints.
+    next_track_id_container : list
+        Mutable container [next_track_id].
+    cost_threshold : float, optional
+        Maximum cost to accept assignment, by default 1.0.
+
+    Returns
+    -------
+    Tuple[Set[int], Set[int], Dict[int, int]]
+        (matched_prev_indices, matched_curr_indices, row_to_curr_map)
+    """
+    rows, cols = linear_sum_assignment(cost_matrix)
+
+    matched_prev: set[int] = set()
+    matched_curr: set[int] = set()
+    row_to_curr: dict[int, int] = {}
+    next_track_id = next_track_id_container[0]
+
+    for r, c in zip(rows, cols):
+        if cost_matrix[r, c] >= cost_threshold:
+            continue  # Ignore high-cost assignments
+
+        prev_n = prev_nuclei[r]
+        curr_n = curr_nuclei[c]
+
+        # Plausibility check
+        if not plausibility_check_fn(prev_n, curr_n):
+            continue
+
+        # Assign track ID (create new track if needed)
+        if prev_n.track_id not in tracks_dict:
+            prev_n.track_id = next_track_id
+            tracks_dict[next_track_id] = [prev_n]
+            track_history_dict[next_track_id] = [prev_n.timepoint]
+            next_track_id += 1
+
+        curr_n.track_id = prev_n.track_id
+        curr_n.track_length = prev_n.track_length + 1
+        tracks_dict[prev_n.track_id].append(curr_n)
+
+        matched_prev.add(r)
+        matched_curr.add(c)
+        row_to_curr[r] = c
+
+    next_track_id_container[0] = next_track_id
+
+    return matched_prev, matched_curr, row_to_curr
+
+
+def swap_if_better(
+    cost_matrix: np.ndarray,
+    prev_nuclei: list,
+    curr_nuclei: list,
+    matched_prev: set[int],
+    matched_curr: set[int],
+    row_to_curr: dict[int, int],
+    plausibility_check_fn,
+    tracks_dict: dict,
+    track_history_dict: dict,
+    next_track_id_container: list,
+    mitosis_cost_threshold: float = 0.7
+) -> None:
+    """Swap assignments if better overlap exists, or detect mitosis.
+
+    For every unmatched current nucleus, check if it overlaps a previous nucleus
+    better than that nucleus's current match. If so, swap. If both overlaps are
+    strong, treat as mitosis.
+
+    Original lines: 1888-1982
+
+    Parameters
+    ----------
+    cost_matrix : np.ndarray
+        Cost matrix of shape (n_prev, n_curr).
+    prev_nuclei : list
+        List of Nucleus objects from previous frame.
+    curr_nuclei : list
+        List of Nucleus objects from current frame.
+    matched_prev : Set[int]
+        Set of matched previous indices (modified in-place).
+    matched_curr : Set[int]
+        Set of matched current indices (modified in-place).
+    row_to_curr : Dict[int, int]
+        Map from previous index to current index (modified in-place).
+    plausibility_check_fn : callable
+        Function(prev_nucleus, curr_nucleus) -> bool.
+    tracks_dict : dict
+        Dictionary mapping track_id to list of nuclei.
+    track_history_dict : dict
+        Dictionary mapping track_id to list of timepoints.
+    next_track_id_container : list
+        Mutable container [next_track_id].
+    mitosis_cost_threshold : float, optional
+        Threshold for detecting mitosis (both costs must be below this).
+    """
+    n_curr = len(curr_nuclei)
+    next_track_id = next_track_id_container[0]
+
+    for curr_idx_unmatched in (set(range(n_curr)) - matched_curr):
+        col = cost_matrix[:, curr_idx_unmatched]
+        best_row = int(np.argmin(col))
+        best_cost = float(col[best_row])
+
+        if best_cost >= 1.0:  # No meaningful overlap
+            continue
+
+        if best_row not in row_to_curr:
+            # Previous nucleus not matched - easy case
+            prev_n = prev_nuclei[best_row]
+            curr_n = curr_nuclei[curr_idx_unmatched]
+
+            if not plausibility_check_fn(prev_n, curr_n):
+                continue
+
+            curr_n.track_id = prev_n.track_id
+            curr_n.track_length = prev_n.track_length + 1
+            tracks_dict[prev_n.track_id].append(curr_n)
+
+            matched_prev.add(best_row)
+            matched_curr.add(curr_idx_unmatched)
+            row_to_curr[best_row] = curr_idx_unmatched
+            continue
+
+        # Previous nucleus already linked - compare costs
+        old_curr_idx = row_to_curr[best_row]
+        old_cost = float(cost_matrix[best_row, old_curr_idx])
+
+        # Case A: Both links are strong -> mitosis
+        if old_cost < mitosis_cost_threshold and best_cost < mitosis_cost_threshold:
+            parent_prev = prev_nuclei[best_row]
+            child_n = curr_nuclei[curr_idx_unmatched]
+
+            if not plausibility_check_fn(parent_prev, child_n):
+                continue
+
+            # Start new child track
+            child_n.track_id = next_track_id
+            child_n.parent_id = parent_prev.track_id
+            tracks_dict[next_track_id] = [child_n]
+            track_history_dict[next_track_id] = [child_n.timepoint]
+
+            # Record on parent
+            try:
+                parent_prev.children_ids.append(child_n.track_id)
+            except Exception:
+                parent_prev.children_ids = [child_n.track_id]
+
+            next_track_id += 1
+            matched_curr.add(curr_idx_unmatched)
+            continue
+
+        # Case B: Alternative is strictly better -> swap
+        if best_cost + 1e-6 < old_cost:
+            # Unlink old current nucleus
+            old_curr_n = curr_nuclei[old_curr_idx]
+
+            # Remove from original track
+            try:
+                tracks_dict[prev_nuclei[best_row].track_id].remove(old_curr_n)
+            except (ValueError, KeyError):
+                logger.debug(
+                    f"Warning: Could not remove nucleus from track "
+                    f"{prev_nuclei[best_row].track_id}"
+                )
+
+            # Give it a fresh track ID
+            old_curr_n.track_id = next_track_id
+            tracks_dict[next_track_id] = [old_curr_n]
+            track_history_dict[next_track_id] = [old_curr_n.timepoint]
+            next_track_id += 1
+
+            matched_curr.remove(old_curr_idx)
+
+            # Link the better nucleus
+            prev_n = prev_nuclei[best_row]
+            new_curr_n = curr_nuclei[curr_idx_unmatched]
+
+            if not plausibility_check_fn(prev_n, new_curr_n):
+                continue
+
+            new_curr_n.track_id = prev_n.track_id
+            new_curr_n.track_length = prev_n.track_length + 1
+            tracks_dict[prev_n.track_id].append(new_curr_n)
+
+            matched_curr.add(curr_idx_unmatched)
+            row_to_curr[best_row] = curr_idx_unmatched
+
+    next_track_id_container[0] = next_track_id
+
+
+def distance_rescue(
+    prev_nuclei: list,
+    curr_nuclei: list,
+    matched_prev: set[int],
+    matched_curr: set[int],
+    proximity_gate: float,
+    min_volume_threshold: float,
+    plausibility_check_fn,
+    tracks_dict: dict,
+    track_history_dict: dict,
+    next_track_id_container: list,
+    max_volume_ratio: float = 5.0
+) -> None:
+    """Distance-based fallback for unmatched nuclei.
+
+    Links remaining nuclei by proximity if they are within proximity_gate and
+    pass volume ratio and plausibility checks.
+
+    Original lines: 1983-2093
+
+    Parameters
+    ----------
+    prev_nuclei : list
+        List of Nucleus objects from previous frame.
+    curr_nuclei : list
+        List of Nucleus objects from current frame.
+    matched_prev : Set[int]
+        Set of matched previous indices (modified in-place).
+    matched_curr : Set[int]
+        Set of matched current indices (modified in-place).
+    proximity_gate : float
+        Maximum distance for rescue links.
+    min_volume_threshold : float
+        Minimum nucleus volume to consider.
+    plausibility_check_fn : callable
+        Function(prev_nucleus, curr_nucleus) -> bool.
+    tracks_dict : dict
+        Dictionary mapping track_id to list of nuclei.
+    track_history_dict : dict
+        Dictionary mapping track_id to list of timepoints.
+    next_track_id_container : list
+        Mutable container [next_track_id].
+    max_volume_ratio : float, optional
+        Maximum area ratio to allow, by default 5.0.
+    """
+    n_prev = len(prev_nuclei)
+    n_curr = len(curr_nuclei)
+
+    remaining_prev = [idx for idx in range(n_prev) if idx not in matched_prev]
+    remaining_curr = [idx for idx in range(n_curr) if idx not in matched_curr]
+
+    if not (remaining_prev and remaining_curr):
+        return
+
+    # Filter by volume threshold
+    indices_prev = []
+    prev_pts_list = []
+    for idx in remaining_prev:
+        pn = prev_nuclei[idx]
+        if pn.centroid is None or pn.area < min_volume_threshold:
+            continue
+        indices_prev.append(idx)
+        prev_pts_list.append(pn.centroid)
+
+    indices_curr = []
+    curr_pts_list = []
+    for idx in remaining_curr:
+        cn = curr_nuclei[idx]
+        if cn.centroid is None or cn.area < min_volume_threshold:
+            continue
+        indices_curr.append(idx)
+        curr_pts_list.append(cn.centroid)
+
+    if not (prev_pts_list and curr_pts_list):
+        return
+
+    # Compute distances (GPU if available)
+    if USE_GPU:
+        try:
+            prev_pts = cp.asarray(prev_pts_list, dtype=cp.float32)
+            curr_pts = cp.asarray(curr_pts_list, dtype=cp.float32)
+            diffs = prev_pts[:, None, :] - curr_pts[None, :, :]
+            dists = cp.sqrt(cp.sum(diffs * diffs, axis=2))
+            dists_np = cp.asnumpy(dists)
+        except Exception:
+            prev_pts = np.asarray(prev_pts_list, dtype=np.float32)
+            curr_pts = np.asarray(curr_pts_list, dtype=np.float32)
+            dists_np = cdist(prev_pts, curr_pts)
+    else:
+        prev_pts = np.asarray(prev_pts_list, dtype=np.float32)
+        curr_pts = np.asarray(curr_pts_list, dtype=np.float32)
+        dists_np = cdist(prev_pts, curr_pts)
+
+    next_track_id = next_track_id_container[0]
+
+    for ip, prev_idx in enumerate(indices_prev):
+        jc = int(np.argmin(dists_np[ip]))
+        dist_val = float(dists_np[ip, jc])
+
+        if dist_val > proximity_gate:
+            continue
+
+        curr_idx = indices_curr[jc]
+        prev_n = prev_nuclei[prev_idx]
+        curr_n = curr_nuclei[curr_idx]
+
+        # Volume ratio check
+        volume_ratio = max(prev_n.area, curr_n.area) / max(
+            min(prev_n.area, curr_n.area), 1
+        )
+        if volume_ratio > max_volume_ratio:
+            continue
+
+        # Plausibility check
+        if not plausibility_check_fn(prev_n, curr_n):
+            continue
+
+        # Create track if needed
+        if prev_n.track_id not in tracks_dict:
+            prev_n.track_id = next_track_id
+            tracks_dict[next_track_id] = [prev_n]
+            track_history_dict[next_track_id] = [prev_n.timepoint]
+            next_track_id += 1
+
+        curr_n.track_id = prev_n.track_id
+        curr_n.track_length = prev_n.track_length + 1
+        tracks_dict[prev_n.track_id].append(curr_n)
+
+        matched_prev.add(prev_idx)
+        matched_curr.add(curr_idx)
+
+    next_track_id_container[0] = next_track_id

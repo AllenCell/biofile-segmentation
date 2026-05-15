@@ -20,7 +20,7 @@ pytest -vv
 **Expected output:**
 ```
 ============================= test session starts ==============================
-platform win32 -- Python 3.11.0, pytest-7.4.3, pluggy-1.3.0
+platform win32 -- Python 3.12.0, pytest-7.4.3, pluggy-1.3.0
 rootdir: C:\Users\derek\bfs2_refactor
 plugins: cov-4.1.0, xdist-3.3.1, timeout-2.1.0
 collected 151 items
@@ -147,7 +147,7 @@ pytest --cov=bfs2.preprocessing --cov=bfs2.segmentation
 
 **Expected output:**
 ```
----------- coverage: platform win32, python 3.11.0 -----------
+---------- coverage: platform win32, python 3.12.0 -----------
 Name                                    Stmts   Miss  Cover
 -------------------------------------------------------------
 bfs2/__init__.py                           5      0   100%

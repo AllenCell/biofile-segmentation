@@ -170,7 +170,9 @@ BlackRefSubtracted/
 AttenuationCorrected/
 SEG/
 TRACK/
-FEATURES/
+# Output features directories (uppercase, excluding bfs2/features source code)
+/FEATURES/
+!/bfs2/features/
 
 # Test data (keep small samples)
 test_data/
@@ -201,5 +203,4 @@ logs/
 
 # Virtual environment names
 cellpose3/
-bfs2/
 bfs2-gpu/

@@ -1,0 +1,122 @@
+Parameter,Value,Stage,Description
+raw,\\allen\aics\lumenoid\assay_optimization\data\NIKON1_20250904_CAAX_GFP_H2B_FarRed\20250904_2d_1min_0.5zstep_caxx_h2b_C3-1.nd2,io,Path to raw image file or directory
+project_root,D:\scripts\bfs2_refactor\project,io,Root folder for outputs
+scene,0,io,"Scene selection (name, index, range, or 'all')"
+tp_range,1-2,io,"Timepoint range (e.g., '1-10' or '5')"
+nuclei_channel_index,1,io,"Nuclei channel index (e.g., 0 for DAPI)"
+cyto_channel_index,0,io,"Cytoplasm channel index (e.g., 1 for GFP)"
+denoise_save_raw,True,preprocessing,Save raw image data to project/Raw
+denoise_enabled,False,denoise,Run CP3 denoising
+denoise_skip_if_exists,True,denoise,Skip denoising if output already exists
+denoise_method,Dynamic Rescaling,denoise,Dynamic Rescaling|Constant Rescaling
+denoise_norm,percentile,denoise,Normalization: none|minmax|percentile
+denoise_p_low,1.0,denoise,Lower percentile
+denoise_p_high,99.0,denoise,Upper percentile
+denoise_max_workers,4,denoise,Max parallel workers
+denoise_file_workers,2,denoise,File I/O workers
+denoise_channels,"0,1",denoise,"Channels to denoise (0 or 0,1 or all)"
+denoise_black_offset,100,denoise,Black reference pixel offset
+denoise_eval_mode,slice,denoise,Evaluation mode: slice|3d
+denoise_save_raw,True,denoise,Save raw image data
+const_raw_max,2000,denoise,Raw max (constant mode)
+const_p99,8000,denoise,99th percentile (constant mode)
+const_out_min,0,denoise,Output min (constant mode)
+const_out_max,65535,denoise,Output max (constant mode)
+cp3_python,C:\Users\derekt\.conda\envs\cp3\python.exe,denoise,CP3 Python executable path
+cp3_env_name,cp3,denoise,CP3 Conda environment name
+seg_use_denoised,False,segment,Use denoised output as input
+seg_use_raw,True,segment,Use raw output directory as input
+seg_model_nuc,D:\CAAX_488_H2B_640\CAAX_488_H2B_640_BF_1Timepoint\NucSeg_H2B_640\NewZNormH2B640Model\Images\models\cpsam_20250926_160202,segment,Cellpose nuclei model path
+seg_model_cyto,D:\CAAX_488_H2B_640\CAAX_488_H2B_640_BF_1Timepoint\CellSeg\zboost_3dMasks\images\models\cpsam_20250930_083829,segment,Cellpose cytoplasm model path
+seg_workers,1,segment,Max workers
+seg_downsample,2,segment,Downsample factor
+seg_method,3d_flows,segment,2d_stitched|3d_flows|both
+seg_run_nuclei,True,segment,Run nuclei segmentation
+seg_run_cyto,False,segment,Run cytoplasm segmentation
+seg_filter_cyto_by_nuclei,False,segment,Filter cytoplasm by nuclei masks
+seg_roi_enable,True,segment,Enable ROI detection
+seg_gpu_roi,True,segment,GPU ROI detection
+seg_enable_merged,False,segment,Enable merged nuclei detection
+seg_obj_filtering,False,segment,Object filtering
+seg_roi_timeout,15,segment,ROI detection timeout (seconds)
+seg_roi_min_size,5000,segment,ROI minimum size (voxels)
+seg_roi_threshold_method,percentile,segment,otsu|percentile|manual
+seg_roi_percentile_value,95.0,segment,ROI percentile threshold value
+seg_roi_padding,"1,10,10",segment,"ROI padding (z,y,x)"
+seg_roi_skip_first,True,segment,Skip first Z slice in ROI detection
+seg_roi_top_z_include_margin,2,segment,Top Z include margin
+seg_save_roi_visualization,True,segment,Save ROI visualization
+seg_save_roi_binary_mask,True,segment,Save ROI binary mask
+seg_roi_viz_every_n,1,segment,Visualize ROI every N timepoints
+seg_skip_roi_if_slow,False,segment,Skip ROI if detection is slow
+seg_multi_roi_enable,False,segment,Enable multi-ROI (multi-colony)
+seg_multi_roi_max_components,6,segment,Max ROI components
+seg_multi_roi_min_gap_vox,0,segment,Min gap between ROIs (voxels)
+seg_multi_roi_open_radius,1,segment,ROI morphological open radius
+seg_roi_temporal_smoothing,True,segment,Enable ROI temporal smoothing
+seg_roi_smoothing_window,5,segment,ROI temporal smoothing window
+seg_stitch_enable_percentile_stretch,True,segment,Enable percentile stretch (2D)
+seg_stitch_percentile_low,1.0,segment,Percentile low (2D)
+seg_stitch_percentile_high,90.0,segment,Percentile high (2D)
+seg_stitch_norm3d,True,segment,3D normalization (2D)
+seg_stitch_invert,False,segment,Invert image (2D)
+seg_stitch_smooth_radius,0,segment,Smooth radius (2D)
+seg_stitch_sharpen_radius,0,segment,Sharpen radius (2D)
+seg_stitch_tile_norm_blocksize,0,segment,Tile norm blocksize (2D)
+seg_stitch_tile_norm_smooth3d,0,segment,Tile norm smooth 3D (2D)
+seg_flow_enable_percentile_stretch,True,segment,Enable percentile stretch (3D)
+seg_flow_percentile_low,1.0,segment,Percentile low (3D)
+seg_flow_percentile_high,90.0,segment,Percentile high (3D)
+seg_flow_norm3d,True,segment,3D normalization (3D)
+seg_flow_invert,False,segment,Invert image (3D)
+seg_flow_smooth_radius,0,segment,Smooth radius (3D)
+seg_flow_sharpen_radius,0,segment,Sharpen radius (3D)
+seg_flow_tile_norm_blocksize,0,segment,Tile norm blocksize (3D)
+seg_flow_tile_norm_smooth3d,0,segment,Tile norm smooth 3D (3D)
+seg_merged_volume_threshold,2.0,segment,Merged volume threshold
+seg_merged_z_peak_threshold,2,segment,Merged Z peak threshold
+seg_merged_score_threshold,0.4,segment,Merged score threshold
+seg_merged_smoothing_sigma,1.0,segment,Merged smoothing sigma
+seg_merged_peak_height_ratio,0.15,segment,Merged peak height ratio
+seg_merged_peak_prominence_ratio,0.1,segment,Merged peak prominence ratio
+seg_merged_peak_distance,4,segment,Merged peak min distance
+seg_merged_padding,"1,1,1",segment,"Merged padding (z,y,x)"
+seg_merged_min_overlap_ratio,0.5,segment,Merged min overlap ratio
+seg_save_merged_analysis,True,segment,Save merged analysis results
+seg_save_merged_crops,True,segment,Save merged nuclei crops
+seg_reseg_batch_size,16,segment,Re-segmentation batch size
+seg_enable_crop_preprocessing,True,segment,Enable crop preprocessing
+seg_crop_normalize,True,segment,Crop normalization
+seg_crop_norm3d,True,segment,Crop 3D normalization
+seg_crop_invert,False,segment,Crop invert
+seg_crop_percentile_low,1.0,segment,Crop percentile low
+seg_crop_percentile_high,90.0,segment,Crop percentile high
+seg_crop_sharpen_radius,0,segment,Crop sharpen radius
+seg_crop_smooth_radius,0,segment,Crop smooth radius
+seg_crop_tile_norm_blocksize,0,segment,Crop tile norm blocksize
+seg_crop_tile_norm_smooth3d,0,segment,Crop tile norm smooth 3D
+seg_min_z_slices,4,segment,Minimum Z slices per object
+seg_min_object_volume,5000,segment,Minimum object volume
+seg_use_gpu_filtering,True,segment,Use GPU for object filtering
+seg_resize_method,nearest,segment,nearest|bilinear|bicubic
+seg_save_individual_slices,False,segment,Save individual Z slices
+seg_save_3d_masks,True,segment,Save 3D segmentation masks
+seg_write_async,True,segment,Asynchronous I/O writing
+seg_io_max_workers,2,segment,Max I/O worker threads
+seg_verbose_logging,True,segment,Enable verbose logging
+seg_debug_mode,True,segment,Enable debug mode
+track_method,hybrid,track,overlap|hungarian|hybrid
+track_search_radius,auto,track,Search radius
+track_gap_closing,TRUE,track,Enable gap closing
+feat_channels,0,features,Channels to measure
+voxel_xy_um,0.16,features,XY voxel size (um)
+voxel_z_um,0.5,features,Z voxel size (um)
+seg_multichannel_input,False,segment,
+seg_input_channel_handling,select,segment,
+seg_input_channel_axis,1,segment,
+seg_input_channel_index,1,segment,
+seg_composite_channel_axis,1,segment,
+seg_roi_source,channel,segment,
+seg_roi_source_channel_index,1,segment,
+seg_cyto_channel_index,0,segment,
+seg_nuclei_channel_index,1,segment,

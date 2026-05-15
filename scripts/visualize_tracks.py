@@ -82,7 +82,8 @@ def check_dependencies():
         return False
 
 
-def main(raw_dir: str, mask_dir: str, voxel_size=(0.50, 0.16, 0.16)):
+def main(raw_dir: str, mask_dir: str, voxel_size=(0.50, 0.16, 0.16),
+         positions=None, image_channels=None, mask_channels=None):
     """
     Main entry point for tracked nuclei visualization.
 
@@ -94,6 +95,12 @@ def main(raw_dir: str, mask_dir: str, voxel_size=(0.50, 0.16, 0.16)):
         Root directory containing position subdirectories with tracked masks
     voxel_size : Tuple[float, float, float], default=(0.50, 0.16, 0.16)
         Voxel dimensions in microns (Z, Y, X)
+    positions : List[str], optional
+        List of specific positions to load. If None, loads all available.
+    image_channels : List[int], optional
+        List of image channel numbers to load. If None, loads all available.
+    mask_channels : List[int], optional
+        List of mask channel numbers to load. If None, loads all available.
 
     Notes
     -----
@@ -106,12 +113,23 @@ def main(raw_dir: str, mask_dir: str, voxel_size=(0.50, 0.16, 0.16)):
     state = VisualizationState(voxel_size=voxel_size)
     state.raw_dir = raw_dir
     state.mask_dir = mask_dir
+    state.image_channels = image_channels
+    state.mask_channels = mask_channels
 
     # Discover available positions (line 1683)
-    state.available_positions = discover_positions(mask_dir)
+    all_positions = discover_positions(mask_dir)
 
-    if not state.available_positions:
+    if not all_positions:
         raise SystemExit(f"No valid positions found in {mask_dir}")
+    
+    # Filter to selected positions if specified
+    if positions:
+        state.available_positions = [p for p in positions if p in all_positions]
+        if not state.available_positions:
+            raise SystemExit(f"None of the specified positions found in {mask_dir}")
+        print(f"[INFO] Filtered to {len(state.available_positions)} selected position(s)")
+    else:
+        state.available_positions = all_positions
 
     print(f"[INFO] Found {len(state.available_positions)} positions: {state.available_positions}")
 
@@ -195,13 +213,38 @@ Expected directory structure:
         "--voxel_xy", type=float, default=0.16,
         help="XY voxel size in microns (default: 0.16)"
     )
+    ap.add_argument(
+        "--positions", type=str, default=None,
+        help="Comma-separated list of positions to load (e.g., 'pos1,pos2,pos3'). If not specified, loads all."
+    )
+    ap.add_argument(
+        "--image_channels", type=str, default=None,
+        help="Comma-separated list of image channels to load (e.g., '0,1,2'). If not specified, loads all."
+    )
+    ap.add_argument(
+        "--mask_channels", type=str, default=None,
+        help="Comma-separated list of mask channels to load (e.g., '0,1'). If not specified, loads all."
+    )
 
     args = ap.parse_args()
 
     voxel_size = (args.voxel_z, args.voxel_xy, args.voxel_xy)
+    
+    # Parse comma-separated lists
+    positions = None
+    if args.positions:
+        positions = [p.strip() for p in args.positions.split(',')]
+    
+    image_channels = None
+    if args.image_channels:
+        image_channels = [int(c.strip()) for c in args.image_channels.split(',')]
+    
+    mask_channels = None
+    if args.mask_channels:
+        mask_channels = [int(c.strip()) for c in args.mask_channels.split(',')]
 
     try:
-        main(args.raw_dir, args.mask_dir, voxel_size)
+        main(args.raw_dir, args.mask_dir, voxel_size, positions, image_channels, mask_channels)
     except Exception as e:
         print(f"[ERROR] Visualization failed: {e}", file=sys.stderr)
         import traceback

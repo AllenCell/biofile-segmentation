@@ -2,7 +2,7 @@
 
 [![Tests](https://img.shields.io/github/actions/workflow/status/your-org/bfs2/test.yml?branch=main&label=tests)](https://github.com/your-org/bfs2/actions)
 [![Coverage](https://img.shields.io/codecov/c/github/your-org/bfs2?label=coverage)](https://codecov.io/gh/your-org/bfs2)
-[![Python](https://img.shields.io/badge/python-3.9%20%7C%203.10%20%7C%203.11-blue)](https://www.python.org)
+[![Python](https://img.shields.io/badge/python-3.12-blue)](https://www.python.org)
 
 Complete testing guide for the BFS2 (Bioimage Feature Suite 2) project.
 
@@ -183,7 +183,7 @@ pytest -n 4
 ### Terminal Output
 
 ```
----------- coverage: platform win32, python 3.11.0 -----------
+---------- coverage: platform win32, python 3.12.0 -----------
 Name                                    Stmts   Miss  Cover   Missing
 ---------------------------------------------------------------------
 bfs2/__init__.py                           5      0   100%
@@ -331,7 +331,7 @@ graph TD
 
 ##  Performance Benchmarks
 
-Test execution times on Ubuntu, Python 3.11, 8-core machine:
+Test execution times on Ubuntu, Python 3.12, 8-core machine:
 
 ### By Category
 
@@ -379,16 +379,12 @@ Test execution times on Ubuntu, Python 3.11, 8-core machine:
 ```mermaid
 graph LR
     A[Push/PR] --> B[Test Job Matrix]
-    B --> C[Ubuntu × Py3.9]
-    B --> D[Ubuntu × Py3.10]
-    B --> E[Ubuntu × Py3.11]
-    B --> F[Windows × Py3.11]
-    B --> G[macOS × Py3.11]
+    B --> C[Ubuntu × Py3.12]
+    B --> D[Windows × Py3.12]
+    B --> E[macOS × Py3.12]
     C --> H[Coverage Merge]
     D --> H
     E --> H
-    F --> H
-    G --> H
     H --> I[Codecov Upload]
     A --> J[Lint Job]
     A --> K[Docs Job]
@@ -407,7 +403,7 @@ graph LR
 
 **1. Test Job (Matrix)**
 - Runs on: Ubuntu, Windows, macOS
-- Python: 3.9, 3.10, 3.11
+- Python: 3.12
 - Tests: Unit + Integration
 - Uploads: Coverage XML, artifacts
 
@@ -470,7 +466,7 @@ Add to README.md:
 [![Tests](https://github.com/your-org/bfs2/actions/workflows/test.yml/badge.svg)](https://github.com/your-org/bfs2/actions/workflows/test.yml)
 [![Coverage](https://codecov.io/gh/your-org/bfs2/branch/main/graph/badge.svg)](https://codecov.io/gh/your-org/bfs2)
 [![Docs](https://img.shields.io/badge/docs-mkdocs-blue)](https://your-org.github.io/bfs2/)
-[![Python](https://img.shields.io/badge/python-3.9%20%7C%203.10%20%7C%203.11-blue)](https://www.python.org)
+[![Python](https://img.shields.io/badge/python-3.12-blue)](https://www.python.org)
 ```
 
 ---

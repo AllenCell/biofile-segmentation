@@ -7,13 +7,22 @@ import numpy as np
 import pytest
 import sys
 import os
+from unittest.mock import patch
+
+# Skip all tests in this module if scipy is not available (required for tracking)
+scipy = pytest.importorskip("scipy", reason="scipy not installed")
 
 # Add parent directory to path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '../..')))
 
+# Force CPU mode for tests to avoid CUDA driver issues in CI
+import bfs2.tracking.nucleus_tracker as tracker_module
+tracker_module.USE_GPU = False
+
 from bfs2.tracking import Nucleus, NucleusTracker, extract_nuclei_from_mask
 
 
+@pytest.mark.unit
 def test_nucleus_creation():
     """Test Nucleus object creation."""
     centroid = (10.0, 20.0, 30.0)
@@ -32,6 +41,7 @@ def test_nucleus_creation():
     assert nucleus.track_id is None
 
 
+@pytest.mark.unit
 def test_extract_nuclei_from_mask():
     """Test nucleus extraction from labeled mask."""
     # Create simple 3D mask with two nuclei
@@ -47,6 +57,7 @@ def test_extract_nuclei_from_mask():
     assert all(n.centroid is not None for n in nuclei)
 
 
+@pytest.mark.unit
 def test_tracker_initialization():
     """Test NucleusTracker initialization."""
     tracker = NucleusTracker(
@@ -64,6 +75,7 @@ def test_tracker_initialization():
     assert len(tracker.tracks) == 0
 
 
+@pytest.mark.unit
 def test_first_timepoint_tracking():
     """Test tracking of first timepoint."""
     # Create simple mask
@@ -81,6 +93,7 @@ def test_first_timepoint_tracking():
     assert all(n.track_id == 1 for n in nuclei)
 
 
+@pytest.mark.unit
 def test_two_timepoint_tracking():
     """Test tracking across two timepoints."""
     tracker = NucleusTracker(search_radius=50.0)
@@ -108,6 +121,7 @@ def test_two_timepoint_tracking():
     assert tracker.tracks[1][1].timepoint == 2
 
 
+@pytest.mark.unit
 def test_build_tracked_mask():
     """Test building tracked mask from assignments."""
     tracker = NucleusTracker(search_radius=50.0)
@@ -127,6 +141,7 @@ def test_build_tracked_mask():
     assert np.max(tracked_mask) > 0  # Has track IDs assigned
 
 
+@pytest.mark.unit
 def test_tracking_statistics():
     """Test tracking statistics computation."""
     tracker = NucleusTracker(search_radius=50.0)

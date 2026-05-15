@@ -24,8 +24,8 @@ We are committed to providing a welcoming and inclusive environment for all cont
 Fork the BFS2 repository to your GitHub account and clone it locally:
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/bfs2_refactor.git
-cd bfs2_refactor
+git clone https://github.com/AllenCell/biofile-segmentation.git
+cd BFS
 ```
 
 ### 2. Set Up Development Environments
@@ -35,24 +35,24 @@ BFS2 requires two separate conda environments:
 **Main BFS2 environment (for development):**
 ```bash
 # CPU-only
-conda env create -f environment-bfs2.yml
-conda activate bfs2
+conda env create -f environment-BFS.yml
+conda activate BFS
 
 # OR GPU-enabled
-conda env create -f environment-bfs2-gpu.yml
-conda activate bfs2-gpu
+conda env create -f environment-BFS-gpu.yml
+conda activate BFS-gpu
 ```
 
 **Cellpose 3 environment (for denoising):**
 ```bash
 conda env create -f environment-cp3.yml
-conda activate bfs2-cp3
+conda activate BFS-cp3
 ```
 
 ### 3. Install Development Dependencies
 
 ```bash
-conda activate bfs2
+conda activate BFS
 pip install -r requirements-dev.txt
 ```
 
@@ -66,7 +66,7 @@ pytest -m "unit and not slow"
 ruff check .
 
 # Run type checking
-mypy bfs2/
+mypy BFS/
 ```
 
 ## Development Workflow
@@ -119,7 +119,7 @@ pytest -m integration    # Integration tests
 pytest -m "not slow"     # Skip slow tests
 
 # Run with coverage
-pytest --cov=bfs2 --cov-report=html
+pytest --cov=BFS --cov-report=html
 ```
 
 ### Writing Tests
@@ -174,13 +174,13 @@ We use **Ruff** for linting and **Black** for formatting:
 
 ```bash
 # Format code
-black bfs2/ tests/
+black BFS/ tests/
 
 # Lint code
-ruff check bfs2/ tests/
+ruff check BFS/ tests/
 
 # Auto-fix issues
-ruff check --fix bfs2/ tests/
+ruff check --fix BFS/ tests/
 ```
 
 ### Style Guidelines
@@ -245,8 +245,8 @@ import pandas as pd
 from bioio import BioImage
 
 # Local
-from bfs2.preprocessing.crop import calculate_crop_coords
-from bfs2.utils.io import load_parameters
+from BFS.preprocessing.crop import calculate_crop_coords
+from BFS.utils.io import load_parameters
 ```
 
 ## Submitting Changes
@@ -319,7 +319,7 @@ Related to #456
 
 ### Before Submitting
 
-1. Check existing [issues](https://github.com/YOUR_USERNAME/bfs2_refactor/issues)
+1. Check existing [issues](https://github.com/AllenCell/biofile-segmentation/issues)
 2. Try to reproduce with minimal example
 3. Gather system information:
    ```bash
@@ -345,7 +345,7 @@ What you expected to happen
 
 ## Environment
 - OS: [e.g., Windows 10, Ubuntu 22.04]
-- Python version: [e.g., 3.10.12]
+- Python version: [e.g., 3.12.0]
 - BFS2 version: [e.g., 2.0.0]
 - Cellpose version: [e.g., 4.0.7]
 - GPU: [Yes/No, model if applicable]
@@ -415,7 +415,7 @@ mkdocs build
 ## Questions?
 
 If you have questions about contributing:
-- Open a [Discussion](https://github.com/YOUR_USERNAME/bfs2_refactor/discussions)
+- Open a [Discussion](https://github.com/AllenCell/biofile-segmentation/discussions)
 - Tag maintainers in an issue
 - Email the development team
 

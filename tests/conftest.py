@@ -20,26 +20,52 @@ import tifffile
 def synthetic_3d_volume() -> np.ndarray:
     """Generate small synthetic 3D volume for testing.
 
+    Creates a volume with a bright central blob to enable ROI detection.
+
     Returns
     -------
     np.ndarray
-        3D array of shape (10, 100, 100), dtype uint16
+        3D array of shape (20, 100, 100), dtype uint16
     """
     np.random.seed(42)
-    return np.random.randint(0, 1000, (10, 100, 100), dtype=np.uint16)
+    # Create background with low noise
+    volume = np.random.randint(50, 150, (20, 100, 100), dtype=np.uint16)
+    # Add bright central blob for ROI detection (centered at z=10, y=50, x=50)
+    z_center, y_center, x_center = 10, 50, 50
+    for z in range(5, 15):
+        for y in range(30, 70):
+            for x in range(30, 70):
+                # Distance from center
+                dist = ((z - z_center)**2 + (y - y_center)**2 + (x - x_center)**2) ** 0.5
+                if dist < 25:
+                    volume[z, y, x] = np.uint16(min(5000 + np.random.randint(0, 1000), 65535))
+    return volume
 
 
 @pytest.fixture
 def synthetic_4d_volume() -> np.ndarray:
     """Generate small synthetic 4D volume (Z, C, Y, X) for testing.
 
+    Creates a volume with a bright central blob to enable ROI detection.
+
     Returns
     -------
     np.ndarray
-        4D array of shape (10, 2, 100, 100), dtype uint16
+        4D array of shape (20, 2, 100, 100), dtype uint16
     """
     np.random.seed(42)
-    return np.random.randint(0, 1000, (10, 2, 100, 100), dtype=np.uint16)
+    # Create background with low noise
+    volume = np.random.randint(50, 150, (20, 2, 100, 100), dtype=np.uint16)
+    # Add bright central blob for ROI detection
+    z_center, y_center, x_center = 10, 50, 50
+    for z in range(5, 15):
+        for y in range(30, 70):
+            for x in range(30, 70):
+                dist = ((z - z_center)**2 + (y - y_center)**2 + (x - x_center)**2) ** 0.5
+                if dist < 25:
+                    for c in range(2):
+                        volume[z, c, y, x] = np.uint16(min(5000 + np.random.randint(0, 1000), 65535))
+    return volume
 
 
 @pytest.fixture

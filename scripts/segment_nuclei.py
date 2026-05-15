@@ -171,9 +171,9 @@ def parse_arguments() -> argparse.Namespace:
                            help='Padding around objects (z,y,x) (default: "1,10,10")')
     roi_group.add_argument('--roi_min_size', type=int, default=5000,
                            help='Minimum component size (default: 5000)')
-    roi_group.add_argument('--roi_threshold_method', type=str, default='percentile',
-                           choices=['otsu', 'percentile', 'manual'],
-                           help='Threshold method (default: percentile)')
+    roi_group.add_argument('--roi_threshold_method', type=str, default='robust',
+                           choices=['robust', 'otsu', 'percentile', 'manual'],
+                           help='Threshold method (default: robust). "robust" recommended for sparse foreground')
     roi_group.add_argument('--roi_percentile_value', type=float, default=95.0,
                            help='Percentile for percentile method (default: 95.0)')
     roi_group.add_argument('--roi_skip_first_slice', action='store_true', default=True,
@@ -211,14 +211,29 @@ def parse_arguments() -> argparse.Namespace:
                           choices=['3d_flows', '2d_stitched', 'both'],
                           help='Segmentation approach (default: 3d_flows)')
 
-    # 2D stitched preprocessing (percentile stretch)
-    stitch_group = parser.add_argument_group('2D Stitched Preprocessing')
+    # 2D stitched preprocessing (contrast stretch)
+    stitch_group = parser.add_argument_group('2D Stitched Contrast Stretch')
+    stitch_group.add_argument('--stitch_stretch_method', type=str, default='percentile',
+                              choices=['percentile', 'minmax'],
+                              help='Contrast stretch method for 2D stitched (default: percentile)')
     stitch_group.add_argument('--stitch_enable_percentile_stretch', action='store_true', default=True,
                               help='Enable percentile stretch for 2D stitched (default: True)')
     stitch_group.add_argument('--stitch_percentile_low', type=float, default=1.0,
                               help='Low percentile for 2D stitched (default: 1.0)')
     stitch_group.add_argument('--stitch_percentile_high', type=float, default=90.0,
                               help='High percentile for 2D stitched (default: 90.0)')
+    stitch_group.add_argument('--stitch_noise_floor_enable', action='store_true', default=False,
+                              help='Enable auto noise floor clamping for 2D stitched (default: False)')
+    stitch_group.add_argument('--stitch_noise_floor_scale', type=float, default=2.0,
+                              help='Noise floor scale (median multiplier) for 2D stitched (default: 2.0 = 2x median)')
+    stitch_group.add_argument('--stitch_noise_floor_min', type=float, default=0,
+                              help='Noise floor minimum value for 2D stitched (default: 0 = disabled)')
+    stitch_group.add_argument('--stitch_minmax_auto', action='store_true', default=False,
+                              help='Use automatic min/max for 2D stitched (default: False)')
+    stitch_group.add_argument('--stitch_minmax_min', type=float, default=0,
+                              help='Fixed min value for 2D stitched (default: 0)')
+    stitch_group.add_argument('--stitch_minmax_max', type=float, default=65535,
+                              help='Fixed max value for 2D stitched (default: 65535)')
     stitch_group.add_argument('--stitch_norm3d', action='store_true', default=True,
                               help='Use 3D normalization for 2D stitched (default: True)')
     stitch_group.add_argument('--stitch_invert', action='store_true',
@@ -232,14 +247,29 @@ def parse_arguments() -> argparse.Namespace:
     stitch_group.add_argument('--stitch_tile_norm_smooth3d', type=int, default=0,
                               help='Tile norm smoothing for 2D stitched (default: 0)')
 
-    # 3D flows preprocessing (percentile stretch)
-    flow_group = parser.add_argument_group('3D Flows Preprocessing')
+    # 3D flows preprocessing (contrast stretch)
+    flow_group = parser.add_argument_group('3D Flows Contrast Stretch')
+    flow_group.add_argument('--flow_stretch_method', type=str, default='percentile',
+                            choices=['percentile', 'minmax'],
+                            help='Contrast stretch method for 3D flows (default: percentile)')
     flow_group.add_argument('--flow_enable_percentile_stretch', action='store_true', default=True,
                             help='Enable percentile stretch for 3D flows (default: True)')
     flow_group.add_argument('--flow_percentile_low', type=float, default=1.0,
                             help='Low percentile for 3D flows (default: 1.0)')
     flow_group.add_argument('--flow_percentile_high', type=float, default=90.0,
                             help='High percentile for 3D flows (default: 90.0)')
+    flow_group.add_argument('--flow_noise_floor_enable', action='store_true', default=False,
+                            help='Enable auto noise floor clamping for 3D flows (default: False)')
+    flow_group.add_argument('--flow_noise_floor_scale', type=float, default=2.0,
+                            help='Noise floor scale (median multiplier) for 3D flows (default: 2.0 = 2x median)')
+    flow_group.add_argument('--flow_noise_floor_min', type=float, default=0,
+                            help='Noise floor minimum value for 3D flows (default: 0 = disabled)')
+    flow_group.add_argument('--flow_minmax_auto', action='store_true', default=False,
+                            help='Use automatic min/max for 3D flows (default: False)')
+    flow_group.add_argument('--flow_minmax_min', type=float, default=0,
+                            help='Fixed min value for 3D flows (default: 0)')
+    flow_group.add_argument('--flow_minmax_max', type=float, default=65535,
+                            help='Fixed max value for 3D flows (default: 65535)')
     flow_group.add_argument('--flow_norm3d', action='store_true', default=True,
                             help='Use 3D normalization for 3D flows (default: True)')
     flow_group.add_argument('--flow_invert', action='store_true',

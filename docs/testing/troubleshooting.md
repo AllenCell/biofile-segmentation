@@ -97,7 +97,7 @@ pytest test_preprocessing/test_crop.py
 
 **3. Use absolute path**
 ```bash
-pytest /full/path/to/bfs2_refactor/tests/test_preprocessing/test_crop.py
+pytest /full/path/to/BFS/tests/test_preprocessing/test_crop.py
 ```
 
 ---
@@ -108,25 +108,25 @@ pytest /full/path/to/bfs2_refactor/tests/test_preprocessing/test_crop.py
 
 **Symptom:**
 ```python
-ImportError: cannot import name 'run_crop' from 'bfs2.preprocessing.crop'
+ImportError: cannot import name 'run_crop' from 'BFS.preprocessing.crop'
 ```
 
 **Solution 1: Install package in editable mode**
 ```bash
 # Ensure you're in project root
-cd bfs2_refactor
+cd BFS
 
 # Install in editable mode
 pip install -e .
 
 # Verify installation
-python -c "from bfs2.preprocessing import crop; print('OK')"
+python -c "from BFS.preprocessing import crop; print('OK')"
 ```
 
 **Solution 2: Check PYTHONPATH**
 ```bash
 # Add project root to PYTHONPATH
-export PYTHONPATH="/path/to/bfs2_refactor:$PYTHONPATH"
+export PYTHONPATH="/path/to/BFS:$PYTHONPATH"
 
 # Verify
 python -c "import sys; print(sys.path)"
@@ -139,7 +139,7 @@ which python
 conda info --envs
 
 # Activate correct environment
-conda activate bfs2
+conda activate BFS
 ```
 
 ---
@@ -422,7 +422,7 @@ pytest --markers | grep gpu
 
 **Symptom:**
 ```python
-ModuleNotFoundError: No module named 'bfs2'
+ModuleNotFoundError: No module named 'BFS'
 ```
 
 **Solution:**
@@ -434,7 +434,7 @@ pip install -e .
 export PYTHONPATH="$(pwd):$PYTHONPATH"
 
 # Verify
-python -c "import bfs2; print('OK')"
+python -c "import BFS; print('OK')"
 ```
 
 ---
@@ -536,11 +536,11 @@ def test_2():
 
 **Symptom:**
 ```bash
-$ pytest --cov=bfs2
+$ pytest --cov=BFS
 ---------- coverage: platform linux -----------
 Name                    Stmts   Miss  Cover
 -------------------------------------------
-bfs2/__init__.py            0      0   100%
+BFS/__init__.py            0      0   100%
 -------------------------------------------
 TOTAL                       0      0   100%
 ```
@@ -550,17 +550,17 @@ TOTAL                       0      0   100%
 **1. Check source parameter**
 ```bash
 # Specify source explicitly
-pytest --cov=bfs2 --cov-source=bfs2
+pytest --cov=BFS --cov-source=BFS
 ```
 
 **2. Check working directory**
 ```bash
 # Must be in project root
-cd bfs2_refactor
-pytest --cov=bfs2
+cd BFS
+pytest --cov=BFS
 ```
 
-**3. Check bfs2 is installed**
+**3. Check BFS is installed**
 ```bash
 pip install -e .
 ```
@@ -589,12 +589,12 @@ pytest -s test_file.py::test_function
 
 **2. Check coverage with -v to see which tests run**
 ```bash
-pytest --cov=bfs2 --cov-report=term-missing -v
+pytest --cov=BFS --cov-report=term-missing -v
 ```
 
 **3. Check HTML report for details**
 ```bash
-pytest --cov=bfs2 --cov-report=html
+pytest --cov=BFS --cov-report=html
 open htmlcov/index.html
 ```
 
@@ -791,13 +791,13 @@ When in pdb debugger:
 If you're still stuck:
 
 1. **Check existing issues:**
-   - [GitHub Issues](https://github.com/YOUR_USERNAME/bfs2_refactor/issues)
+   - [GitHub Issues](https://github.com/AllenCell/biofile-segmentation/issues)
 
 2. **Search pytest documentation:**
    - [Pytest docs](https://docs.pytest.org/)
 
 3. **Ask in discussions:**
-   - [GitHub Discussions](https://github.com/YOUR_USERNAME/bfs2_refactor/discussions)
+   - [GitHub Discussions](https://github.com/AllenCell/biofile-segmentation/discussions)
 
 4. **Provide minimal reproducible example:**
    ```python

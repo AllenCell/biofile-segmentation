@@ -7,9 +7,13 @@ Validates widget creation and state management logic.
 import numpy as np
 import pytest
 
+# Skip all tests in this module if magicgui is not available
+magicgui = pytest.importorskip("magicgui", reason="magicgui not installed")
+
 from bfs2.visualization.widgets import VisualizationState, update_track_filter_choices
 
 
+@pytest.mark.unit
 class TestVisualizationState:
     """Test VisualizationState class."""
 
@@ -46,6 +50,18 @@ class TestVisualizationState:
         assert len(state.available_positions) == 2
 
 
+import os
+import sys
+
+# Skip widget creation tests on headless CI environments
+_SKIP_WIDGET_TESTS = (
+    os.environ.get("CI", "false").lower() == "true" or
+    os.environ.get("DISPLAY", "") == "" and sys.platform == "linux"
+)
+
+
+@pytest.mark.unit
+@pytest.mark.skipif(_SKIP_WIDGET_TESTS, reason="Widget tests require display/Qt backend")
 class TestWidgetCreation:
     """Test widget creation functions."""
 
@@ -75,6 +91,7 @@ class TestWidgetCreation:
         assert hasattr(widget, '__call__')
 
 
+@pytest.mark.unit
 class TestTrackFilterUpdate:
     """Test track filter choice updates."""
 
@@ -176,6 +193,7 @@ class TestTrackFilterUpdate:
         update_track_filter_choices(state)
 
 
+@pytest.mark.unit
 class TestTrackFiltering:
     """Test track filtering logic (via widget callback simulation)."""
 

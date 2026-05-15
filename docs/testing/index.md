@@ -45,7 +45,7 @@ graph TB
 | **Total Tests** | 151 |
 | **Coverage** | 92% |
 | **CI/CD Time** | ~5-8 minutes |
-| **Supported Python** | 3.9, 3.10, 3.11 |
+| **Supported Python** | 3.12 |
 | **Supported OS** | Ubuntu, Windows, macOS |
 
 ### Test Categories
@@ -115,14 +115,14 @@ pytest -n auto
 
 [![Tests](https://img.shields.io/github/actions/workflow/status/your-org/bfs2/test.yml?branch=main&label=tests)](https://github.com/your-org/bfs2/actions)
 [![Coverage](https://img.shields.io/codecov/c/github/your-org/bfs2?label=coverage)](https://codecov.io/gh/your-org/bfs2)
-[![Python](https://img.shields.io/badge/python-3.9%20%7C%203.10%20%7C%203.11-blue)](https://www.python.org)
+[![Python](https://img.shields.io/badge/python-3.12-blue)](https://www.python.org)
 
 ## Need Help?
 
 - Check the [Troubleshooting Guide](troubleshooting.md)
 - See [Examples](examples.md) for code templates
 - Review [Test Fixtures](test-fixtures.md) for available test helpers
-- Read the root [TESTING.md](../../TESTING.md) for comprehensive guide
+- Read the root [TESTING.md](https://github.com/AllenCell/biofile-segmentation/blob/main/TESTING.md) for comprehensive guide
 
 ## Contributing
 

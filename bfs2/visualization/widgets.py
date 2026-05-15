@@ -1,0 +1,416 @@
+"""
+MagicGUI widgets for interactive Napari track visualization.
+
+Implements position selection and track filtering widgets for exploring
+multi-position time-lapse datasets with tracked nuclei.
+
+Original source: view_tracked_nuclei_magicgui_fast_nojson_ViewSingleTrack_SetBlending_additive2.py
+Lines: 1115-1657
+"""
+
+
+import numpy as np
+from magicgui import magicgui
+
+from .napari_viewer import (
+    add_image_layer,
+    add_labels_layer,
+    add_tracks_layer,
+    load_position_data,
+)
+from .track_coloring import (
+    create_colormap_change_callback,
+    sync_track_colors_via_colormap,
+)
+
+
+class VisualizationState:
+    """
+    Global state manager for visualization widgets.
+
+    Attributes
+    ----------
+    viewer : napari.Viewer or None
+        Active Napari viewer instance
+    raw_dir : str
+        Directory containing raw TIFF files
+    mask_dir : str
+        Root directory containing tracked masks
+    available_positions : List[str]
+        List of valid position identifiers
+    current_track_data : np.ndarray or None
+        Current track data array
+    current_tracks_layer : napari.layers.Tracks or None
+        Current tracks layer reference
+    available_track_ids : List[int]
+        List of unique track IDs in current dataset
+    track_filter_widget : magicgui widget or None
+        Reference to track filter widget
+    voxel_size : Tuple[float, float, float]
+        Voxel dimensions (Z, Y, X) in microns
+
+    Notes
+    -----
+    Original implementation used global variables at lines 129-139
+    Refactored as class for better encapsulation and testability
+    """
+
+    def __init__(self, voxel_size=(0.50, 0.16, 0.16)):
+        """Initialize visualization state."""
+        self.viewer = None
+        self.raw_dir = ""
+        self.mask_dir = ""
+        self.available_positions = []
+        self.current_track_data = None
+        self.current_tracks_layer = None
+        self.available_track_ids = []
+        self.track_filter_widget = None
+        self.voxel_size = voxel_size
+        self.image_channels = None  # List[int] or None for all
+        self.mask_channels = None   # List[int] or None for all
+        self.selected_positions = None  # List[str] - filtered list from Streamlit
+
+
+def create_position_selector_widget(
+    state: VisualizationState,
+    available_positions: list[str]
+):
+    """
+    Create position selector widget with magicgui.
+
+    Parameters
+    ----------
+    state : VisualizationState
+        Visualization state manager
+    available_positions : List[str]
+        List of valid position identifiers
+
+    Returns
+    -------
+    widget : magicgui widget
+        Position selector widget with ComboBox and Load button
+
+    Notes
+    -----
+    Original function: create_position_selector() at line 1115
+
+    The widget loads all data for selected position and creates
+    three Napari layers: raw image, tracked labels, and tracks.
+
+    Examples
+    --------
+    >>> state = VisualizationState()
+    >>> state.viewer = napari.Viewer()
+    >>> positions = ["pos1", "pos2", "pos3"]
+    >>> widget = create_position_selector_widget(state, positions)
+    >>> viewer.window.add_dock_widget(widget, area='left')
+    """
+    @magicgui(
+        position={"widget_type": "ComboBox", "choices": available_positions},
+        call_button="Load Position",
+        layout="vertical"
+    )
+    def position_selector_widget(
+        position: str = available_positions[0] if available_positions else ""
+    ):
+        """Select and load a specific position for visualization."""
+        print(f"[DEBUG] position_selector called with: '{position}'")
+
+        if not position or position not in available_positions:
+            print(f"[DEBUG] Skipping invalid position: '{position}'")
+            return
+
+        # Clear existing layers and reset track data (line 1135)
+        state.viewer.layers.clear()
+
+        # Reset global track data
+        state.current_track_data = None
+        state.current_tracks_layer = None
+        state.available_track_ids = []
+
+        # Update track filter to show no tracks available
+        update_track_filter_choices(state)
+
+        # Load data for selected position (line 1146)
+        try:
+            channel_data = load_position_data(
+                position, state.raw_dir, state.mask_dir, state.voxel_size,
+                image_channels=state.image_channels,
+                mask_channels=state.mask_channels
+            )
+        except Exception as e:
+            print(f"[ERROR] Exception in load_position_data: {e}")
+            import traceback
+            traceback.print_exc()
+            return
+
+        if not channel_data:
+            print(f"[ERROR] Could not load data for position {position}")
+            return
+
+        scale = state.voxel_size  # (z, y, x) - napari will prepend time axis
+
+        # Track data (shared across all channels)
+        tr_data = None
+        first_lbl_layer = None
+
+        # Add layers for each channel (line 1196)
+        try:
+            for channel, (img, lbl, tr) in channel_data.items():
+                # Store track data from first channel that has it
+                if tr_data is None and tr is not None:
+                    tr_data = tr
+
+                # Add image layer if available
+                if img is not None:
+                    print(f"[INFO] Validating image dimensions for channel {channel}: {img.shape}")
+                    if img.ndim != 4:
+                        print(f"[ERROR] Image must be 4D (T,Z,Y,X), got {img.ndim}D")
+                        continue
+
+                    add_image_layer(
+                        state.viewer, img, f"{position}_C{channel}", scale, blending='additive'
+                    )
+                    print(f"[INFO] Added image layer: {position}_C{channel} raw")
+
+                # Add labels layer if available
+                if lbl is not None:
+                    print(f"[INFO] Validating labels dimensions for channel {channel}: {lbl.shape}")
+                    if lbl.ndim != 4:
+                        print(f"[ERROR] Labels must be 4D (T,Z,Y,X), got {lbl.ndim}D")
+                        continue
+
+                    lbl_layer = add_labels_layer(
+                        state.viewer, lbl, f"{position}_C{channel}", scale, blending='additive'
+                    )
+                    print(f"[INFO] Added labels layer: {position}_C{channel} labels")
+
+                    # Store first labels layer for track color synchronization
+                    if first_lbl_layer is None:
+                        first_lbl_layer = lbl_layer
+
+            print(f"[INFO] Successfully added layers for {len(channel_data)} channel(s)")
+        except Exception as e:
+            print(f"[ERROR] Failed to add layers: {e}")
+            import traceback
+            traceback.print_exc()
+            return
+
+        # Add Tracks layer once if data available (line 1287)
+        if tr_data is not None and len(tr_data):
+            try:
+                tracks_layer = add_tracks_layer(
+                    state.viewer, tr_data, position, scale,
+                    state.mask_dir, blending='additive'
+                )
+
+                # Store track data and layer globally (line 1377)
+                state.current_track_data = tr_data.copy()
+                state.current_tracks_layer = tracks_layer
+                state.available_track_ids = sorted(np.unique(tr_data[:, 0]).astype(int))
+                print(f"[INFO] Stored track data: {len(state.available_track_ids)} unique track IDs")
+
+                # Update track filter widget choices (line 1389)
+                update_track_filter_choices(state)
+
+                # Synchronize track colors with first labels layer (line 1398)
+                if first_lbl_layer is not None:
+                    print("[INFO] Attempting to synchronize track colors with labels...")
+                    try:
+                        success = sync_track_colors_via_colormap(
+                            tracks_layer, first_lbl_layer, tr_data
+                        )
+                        if success:
+                            print("[INFO] Track colors successfully synchronized")
+                        else:
+                            print("[WARN] Could not sync colors, using default colormap")
+                            tracks_layer.colormap = 'tab20'
+                            tracks_layer.color_by = 'track_id'
+                    except Exception as e:
+                        print(f"[WARN] Color sync failed: {e}")
+
+                    # Set up event listener for colormap changes (line 1418)
+                    callback = create_colormap_change_callback(
+                        tracks_layer, first_lbl_layer, tr_data
+                    )
+                    first_lbl_layer.events.colormap.connect(callback)
+
+                print(f"[INFO] Loaded {len(np.unique(tr_data[:, 0]))} tracks")
+
+            except Exception as e:
+                print(f"[ERROR] Failed to add tracks layer: {e}")
+                print("[WARN] Continuing without tracks...")
+        else:
+            print(f"[WARN] No tracking data found for position {position}")
+            update_track_filter_choices(state)
+
+        # Ensure we start in 2D mode for stability (line 1453)
+        state.viewer.dims.ndisplay = 2
+
+        print(f"[INFO] Loaded position {position} with {len(channel_data)} channel(s)")
+        print("[INFO] Started in 2D mode. Use Ctrl+Y to toggle to 3D mode")
+
+    return position_selector_widget
+
+
+def create_track_filter_widget(state: VisualizationState):
+    """
+    Create track filtering widget for selecting individual tracks.
+
+    Parameters
+    ----------
+    state : VisualizationState
+        Visualization state manager
+
+    Returns
+    -------
+    widget : magicgui widget
+        Track filter widget with checkbox and ComboBox
+
+    Notes
+    -----
+    Original function: create_track_filter_widget() at line 1535
+
+    Allows filtering to show only a single selected track or all tracks.
+    Updates automatically when show_selected or track_id changes.
+
+    Examples
+    --------
+    >>> state = VisualizationState()
+    >>> widget = create_track_filter_widget(state)
+    >>> viewer.window.add_dock_widget(widget, area='left')
+    """
+    @magicgui(
+        show_selected={"widget_type": "CheckBox", "text": "Show Selected Track Only"},
+        track_id={"widget_type": "ComboBox", "choices": []},
+        auto_call=True,  # Automatically call when parameters change
+        layout="vertical"
+    )
+    def track_filter_widget(show_selected: bool = False, track_id=None):
+        """Filter tracks to show only selected track or all tracks."""
+        if state.current_track_data is None or state.current_tracks_layer is None:
+            print("[WARN] No track data loaded. Load a position first.")
+            return
+
+        print(f"[DEBUG] Track filter called: show_selected={show_selected}, track_id={track_id}")
+
+        try:
+            if show_selected and track_id is None:
+                print("[WARN] Show selected is enabled but no track ID selected.")
+                return
+            elif show_selected and track_id is not None and track_id in state.available_track_ids:
+                # Filter to show only the selected track (line 1562)
+                print(f"[INFO] Filtering to show only track ID: {track_id}")
+
+                # Filter track data to only include the selected track ID
+                track_mask = state.current_track_data[:, 0] == track_id
+                filtered_track_data = state.current_track_data[track_mask]
+
+                print(f"[DEBUG] Filtered {len(state.current_track_data)} points to "
+                      f"{len(filtered_track_data)} points")
+
+                if len(filtered_track_data) == 0:
+                    print(f"[WARN] No track points found for track ID {track_id}")
+                    return
+
+                # Create filtered properties (line 1576)
+                filtered_properties = {
+                    'z_position': filtered_track_data[:, 2].copy(),
+                    'track_id': filtered_track_data[:, 0].astype(int),
+                    'time': filtered_track_data[:, 1].copy()
+                }
+
+                # Update the tracks layer data
+                state.current_tracks_layer.data = filtered_track_data
+                state.current_tracks_layer.properties = filtered_properties
+
+                print(f"[INFO] Successfully filtered to track {track_id}: "
+                      f"{len(filtered_track_data)} points")
+
+            else:
+                # Show all tracks (line 1594)
+                print(f"[INFO] Showing all tracks ({len(state.available_track_ids)} track IDs)")
+
+                # Restore original track data
+                original_properties = {
+                    'z_position': state.current_track_data[:, 2].copy(),
+                    'track_id': state.current_track_data[:, 0].astype(int),
+                    'time': state.current_track_data[:, 1].copy()
+                }
+
+                # Update the tracks layer data
+                state.current_tracks_layer.data = state.current_track_data
+                state.current_tracks_layer.properties = original_properties
+
+                print(f"[INFO] Successfully restored all tracks: "
+                      f"{len(state.current_track_data)} points")
+
+            # Force refresh of the tracks layer (line 1610)
+            state.current_tracks_layer.refresh()
+            print("[DEBUG] Tracks layer refreshed")
+
+        except Exception as e:
+            print(f"[ERROR] Failed to filter tracks: {e}")
+            import traceback
+            traceback.print_exc()
+
+    return track_filter_widget
+
+
+def update_track_filter_choices(state: VisualizationState):
+    """
+    Update track filter widget choices when new track data is loaded.
+
+    Parameters
+    ----------
+    state : VisualizationState
+        Visualization state manager
+
+    Notes
+    -----
+    Original function: update_track_filter_choices() at line 1621
+
+    Called after loading new position data to populate the track ID dropdown
+    with available tracks, or disable the widget if no tracks are present.
+
+    Examples
+    --------
+    >>> state = VisualizationState()
+    >>> state.available_track_ids = [1, 2, 3, 5, 8]
+    >>> update_track_filter_choices(state)
+    [DEBUG] Successfully updated track filter choices: 5 track IDs
+    """
+    print(f"[DEBUG] update_track_filter_choices called with "
+          f"{len(state.available_track_ids)} track IDs")
+
+    if state.track_filter_widget is None:
+        print("[ERROR] track_filter_widget is None - widget not stored correctly")
+        return
+
+    try:
+        if state.available_track_ids:
+            # Enable the widget and update choices (line 1634)
+            print(f"[DEBUG] Setting track_id choices to: {state.available_track_ids}")
+            state.track_filter_widget.track_id.choices = state.available_track_ids
+
+            if len(state.available_track_ids) > 0:
+                state.track_filter_widget.track_id.value = state.available_track_ids[0]
+                print(f"[DEBUG] Set track_id value to: {state.available_track_ids[0]}")
+
+            state.track_filter_widget.show_selected.enabled = True
+            state.track_filter_widget.track_id.enabled = True
+            print(f"[DEBUG] Successfully updated track filter choices: "
+                  f"{len(state.available_track_ids)} track IDs")
+        else:
+            # Disable the widget when no tracks available (line 1645)
+            print("[DEBUG] No track IDs available - disabling widget")
+            state.track_filter_widget.track_id.choices = []
+            state.track_filter_widget.track_id.value = None
+            state.track_filter_widget.show_selected.value = False
+            state.track_filter_widget.show_selected.enabled = False
+            state.track_filter_widget.track_id.enabled = False
+            print("[DEBUG] Disabled track filter - no tracks available")
+    except Exception as e:
+        print(f"[ERROR] Failed to update track filter choices: {e}")
+        import traceback
+        traceback.print_exc()

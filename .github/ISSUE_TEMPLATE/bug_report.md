@@ -28,7 +28,7 @@ What actually happened instead.
 ## Environment
 
 **OS:** [e.g., Windows 10, Ubuntu 22.04, macOS 13]
-**Python version:** [e.g., 3.10.12]
+**Python version:** [e.g., 3.12.0]
 **BFS2 version/commit:** [e.g., v2.0.0 or commit hash]
 
 **Dependencies:**

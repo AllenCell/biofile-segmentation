@@ -542,7 +542,7 @@ Now that you've run your first analysis:
 2. **Optimize Settings:** Experiment with segmentation parameters
 3. **Batch Process:** Scale up to multiple datasets
 4. **Extract Features:** Analyze feature outputs in Python/R
-5. **Contribute:** See [CONTRIBUTING.md](../CONTRIBUTING.md)
+5. **Contribute:** See [CONTRIBUTING.md](https://github.com/AllenCell/biofile-segmentation/blob/main/CONTRIBUTING.md)
 
 ---
 
@@ -578,6 +578,6 @@ For more troubleshooting, see [troubleshooting.md](troubleshooting.md).
 
 ## Support
 
-- Documentation: [docs/](https://bfs2.readthedocs.io/)
-- Issues: [GitHub Issues](https://github.com/YOUR_USERNAME/bfs2_refactor/issues)
-- Discussions: [GitHub Discussions](https://github.com/YOUR_USERNAME/bfs2_refactor/discussions)
+- Documentation: [https://allencell.github.io/biofile-segmentation/](https://allencell.github.io/biofile-segmentation/)
+- Issues: [GitHub Issues](https://github.com/AllenCell/biofile-segmentation/issues)
+- Discussions: [GitHub Discussions](https://github.com/AllenCell/biofile-segmentation/discussions)
