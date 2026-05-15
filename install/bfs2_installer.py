@@ -42,10 +42,15 @@ BFS2_BRANCH = "main"
 BFS2_BASE_DEPS = []  # __BASE_DEPS__
 BFS2_OPTIONAL_DEPS = {}  # __OPTIONAL_DEPS__
 
-ALL_PYTHON_VERSIONS = ["3.13", "3.14"]
+ALL_PYTHON_VERSIONS = ["3.13", "3.14", "3.14t"]
 DEFAULT_PYTHON = "3.13"
 CP3_PYTHON = "3.13"
-PYTORCH_CUDA13_EXTRA_INDEX = "https://download.pytorch.org/whl/cu130"
+# Default torch wheel index (CUDA 13.2 — needs NVIDIA driver R580+).
+# Installer detects driver at install time and substitutes cu130 if R570.
+PYTORCH_CU132_INDEX = "https://download.pytorch.org/whl/cu132"
+PYTORCH_CU130_INDEX = "https://download.pytorch.org/whl/cu130"
+PYTORCH_CUDA13_EXTRA_INDEX = PYTORCH_CU132_INDEX  # kept as fallback constant
+CU132_MIN_DRIVER_MAJOR = 580
 PYTORCH_PACKAGES = ("torch", "torchvision")
 
 IS_WINDOWS = platform.system() == "Windows"
@@ -157,7 +162,55 @@ class BFS2Installer:
         self._uv: str | None = None
         self._using_bundled_source = False
         self._bundled_wheel: Path | None = None
+        self._torch_index_url: str | None = None  # resolved on first use via _select_torch_index
         self._normalize_requested_python_version()
+
+    def _select_torch_index(self) -> str:
+        """Pick the PyTorch wheel index based on the installed NVIDIA driver.
+
+        Default is cu132 (needs driver R580+ for Blackwell). If nvidia-smi
+        reports a driver major < 580, falls back to cu130 (R570 baseline).
+        If nvidia-smi is unavailable (no GPU, or CLI missing), defaults to cu132
+        on the assumption that the user requested GPU install for a reason.
+        Result is cached for the lifetime of the installer.
+        """
+        if self._torch_index_url is not None:
+            return self._torch_index_url
+        if not self.gpu:
+            self._torch_index_url = PYTORCH_CU132_INDEX
+            return self._torch_index_url
+        try:
+            result = _run(
+                ["nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"],
+                log_fn=lambda _msg: None,
+            )
+            if result.returncode == 0 and result.stdout:
+                first_line = result.stdout.strip().splitlines()[0].strip()
+                driver_major = int(first_line.split(".")[0])
+                if driver_major >= CU132_MIN_DRIVER_MAJOR:
+                    self.log(
+                        f"  Detected NVIDIA driver {first_line} (>= R{CU132_MIN_DRIVER_MAJOR}). "
+                        "Using PyTorch CUDA 13.2 wheels."
+                    )
+                    self._torch_index_url = PYTORCH_CU132_INDEX
+                else:
+                    self.log(
+                        f"  Detected NVIDIA driver {first_line} (< R{CU132_MIN_DRIVER_MAJOR}). "
+                        "Falling back to PyTorch CUDA 13.0 wheels — Blackwell perf "
+                        "improvements present only in cu132 will be unavailable. "
+                        f"Update your driver to R{CU132_MIN_DRIVER_MAJOR}+ for cu132."
+                    )
+                    self._torch_index_url = PYTORCH_CU130_INDEX
+                return self._torch_index_url
+        except (FileNotFoundError, ValueError, IndexError, OSError):
+            pass
+        self.log(
+            "  Could not detect NVIDIA driver via nvidia-smi. "
+            f"Defaulting to PyTorch CUDA 13.2. If your driver is < R{CU132_MIN_DRIVER_MAJOR}, "
+            "torch install will fail — re-run with cu130 by editing PYTORCH_CU132_INDEX."
+        )
+        self._torch_index_url = PYTORCH_CU132_INDEX
+        return self._torch_index_url
 
     # -- Steps ---------------------------------------------------------------
 
@@ -192,11 +245,31 @@ class BFS2Installer:
 
     def _normalize_requested_python_version(self):
         """Collapse user-selected versions to combinations the installer can actually support."""
-        if IS_WINDOWS and self.python_version == "3.14":
+        if IS_WINDOWS and self.python_version in ("3.14", "3.14t"):
+            requested = self.python_version
             self.python_version = DEFAULT_PYTHON
             self.log(
-                "  Python 3.14 currently fails on Windows during the "
+                f"  Python {requested} currently fails on Windows during the "
                 "bioio-czi/pylibczirw dependency install. Using Python 3.13 instead."
+            )
+        if self.python_version == "3.14t":
+            # cupy-cuda13x 14.0.1 ships no cp314t wheel (tracking: cupy/cupy#8998).
+            # Two install paths apply:
+            #   (a) If the user has the CUDA Toolkit + a C++ compiler installed, pip
+            #       falls back to building cupy from source. This is the default;
+            #       expect a 30–60 minute build the first time.
+            #   (b) If no toolkit/compiler, cupy install will fail. The user can
+            #       skip the GPU extra (CPU-only) or fall back to Python 3.14.
+            # A future GitHub Action that pre-builds cp314t wheels and publishes
+            # them as release artifacts would let us point this at a stable URL
+            # and skip the source build entirely.
+            self.log(
+                "  NOTE: Python 3.14t (free-threaded) selected. cupy-cuda13x has no "
+                "cp314t wheel yet (cupy/cupy#8998); pip will attempt to build cupy "
+                "from source. Requires CUDA Toolkit + C++ compiler; first build "
+                "takes ~30–60 min. Torch 2.12.0 has cp314t wheels and will install "
+                "normally. If the cupy source build fails, re-run without the GPU "
+                "extra or downgrade to Python 3.14."
             )
 
     def _step_install_uv(self):
@@ -578,11 +651,16 @@ class BFS2Installer:
 
     def _find_system_python(self) -> str | None:
         """Find a system-installed Python >= 3.12, preferring the requested version."""
-        # Candidate executable names, ordered by preference
+        # Candidate executable names, ordered by preference. If the user requested
+        # a free-threaded build (e.g. "3.14t"), try the t-suffixed binary first
+        # since it's a distinct interpreter from the GIL build.
         candidates: list[str] = []
+        is_free_threaded = self.python_version.endswith("t")
         base = self.python_version.replace("t", "")
         major_minor = base.split(".")
         if len(major_minor) == 2:
+            if is_free_threaded:
+                candidates.append(f"python{base}t")
             candidates.append(f"python{base}")
         candidates += ["python3.13", "python3.12", "python3", "python"]
         if IS_WINDOWS:
@@ -716,7 +794,7 @@ class BFS2Installer:
                     ]
                     if self.gpu:
                         self.log("  Installing PyTorch CUDA packages with uv...")
-                        torch_cmd += ["--index-url", PYTORCH_CUDA13_EXTRA_INDEX]
+                        torch_cmd += ["--index-url", self._select_torch_index()]
                     else:
                         self.log("  Installing PyTorch CPU-only packages with uv...")
                     result = _run(
@@ -874,14 +952,15 @@ class BFS2Installer:
             "--python",
             self._venv_python(cp3_dir),
             "--reinstall",
-            "torch>=2.11",
-            "torchvision>=0.26",
+            "torch==2.12.0",
+            "torchvision==0.27.0",
         ]
         if self.gpu:
             self.log("  Removing any preinstalled CPU PyTorch packages from CP3...")
             self._remove_pytorch_packages(cp3_dir, bfs_dir)
             self.log("  Installing PyTorch with CUDA for CP3...")
-            torch_cmd.extend(["--index-url", PYTORCH_CUDA13_EXTRA_INDEX])
+            # CP3 uses the same index as the main env (cu132 default with cu130 fallback).
+            torch_cmd.extend(["--index-url", self._select_torch_index()])
         else:
             self.log("  Installing PyTorch CPU-only for CP3...")
 
