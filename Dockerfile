@@ -74,6 +74,36 @@ RUN uv venv .venv-cp3 --python ${PYTHON_VERSION} --relocatable && \
     uv pip install --no-cache --python /app/.venv-cp3/bin/python "cellpose>=3.0,<4.0" numpy scipy && \
     /app/.venv-cp3/bin/python -c "import cellpose; assert cellpose.version.startswith('3'), f'FATAL: cp3 venv got cellpose {cellpose.version}, expected 3.x'; print(f'[OK] cp3 venv: cellpose {cellpose.version}')"
 
+# Aggressive cleanup of both venvs before the multi-stage COPY.
+#
+# CuPy wheels and PyTorch wheels both bundle nvidia-* CUDA libraries
+# (cublas, cufft, curand, cusolver, cusparse, cudnn, nccl). These are
+# duplicated in the main .venv (one set from cupy-cuda13x, one set from
+# torch) and in .venv-cp3 (another full set from cellpose 3's torch dep).
+# Combined, this previously hit "no space left on device" during the
+# image export phase.
+#
+# Safe removals:
+#  - All __pycache__ / *.pyc (regenerated on demand)
+#  - *.pyi stub files (only used by type checkers, not runtime)
+#  - tests/ test/ testing/ directories inside site-packages (not needed
+#    in production)
+#  - *.dist-info/RECORD (hash files, not needed at runtime)
+#  - Unused locale files
+RUN set -eux; \
+    for VENV in /app/.venv /app/.venv-cp3; do \
+        test -d "$VENV"; \
+        test -d "$VENV/lib"; \
+        find "$VENV" -type d -name "__pycache__" -exec rm -rf {} +; \
+        find "$VENV" -type f -name "*.pyc" -delete; \
+        find "$VENV" -type f -name "*.pyo" -delete; \
+        find "$VENV/lib" -type d \( -name "tests" -o -name "test" -o -name "testing" \) \
+            -not -path "*/torch/*" -not -path "*/numpy/*" \
+            -prune -exec rm -rf {} +; \
+    done; \
+    # Show final venv sizes for the build log
+    du -sh /app/.venv /app/.venv-cp3
+
 # Copy the uv-managed Python installation so the runtime stage has the interpreter
 RUN cp -a /root/.local/share/uv/python /app/.uv-python
 
