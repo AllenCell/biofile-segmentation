@@ -143,6 +143,80 @@ def _extract_model_name(model_path_or_type: str) -> str:
     return model_path_or_type
 
 
+def _resolve_model_path(model_path_or_type: str) -> tuple[str, bool]:
+    """Return ``(resolved_path_or_type, is_custom)``.
+
+    - File path → absolute path, ``is_custom=True``.
+    - Directory path (legacy CSVs from pre-fix UI) → resolve to the single
+      weights file whose stem matches the folder name, or the sole file if
+      the folder contains exactly one. Ambiguous folders raise ``ValueError``
+      rather than silently picking a sidecar (README, config.json, …).
+    - An absolute path or a relative path containing a separator that does
+      not exist on disk is kept as a custom entry: classifying a stale
+      user-supplied path as ``built-in`` would produce misleading
+      ``built-in …`` log lines instead of surfacing the missing file.
+    - Bare strings (built-in ids like ``"nuclei"`` / ``"cpsam"``, empty
+      string) → returned unchanged, ``is_custom=False``.
+    """
+    # Empty string collapses to ``Path(".")`` which would spuriously look
+    # like a custom model; treat it as a built-in sentinel instead.
+    if not model_path_or_type:
+        return model_path_or_type, False
+    p = Path(model_path_or_type)
+    if p.is_file():
+        return str(p.resolve()), True
+    if p.is_dir():
+        try:
+            children = [c for c in p.iterdir() if c.is_file() and not c.name.startswith(".")]
+        except PermissionError:
+            return str(p.resolve()), True
+        if not children:
+            return str(p.resolve()), True
+        stem_match = [c for c in children if c.stem == p.name]
+        if len(stem_match) == 1:
+            return str(stem_match[0].resolve()), True
+        if len(children) == 1:
+            return str(children[0].resolve()), True
+        raise ValueError(
+            f"Custom model directory '{p}' is ambiguous: expected exactly one "
+            f"weights file, or one whose stem matches '{p.name}'. "
+            f"Found: {sorted(c.name for c in children)}. "
+            f"Rename the weights file to '{p.name}' or remove sidecar files."
+        )
+    # Bare built-in id (no separator and no extension) — return unchanged.
+    has_separator = os.sep in model_path_or_type or (os.altsep is not None and os.altsep in model_path_or_type)
+    if not has_separator and not p.suffix:
+        return model_path_or_type, False
+    # A stale custom path (absolute or relative with separator) — preserve
+    # so the log and ``CellposeModel`` surface "file not found" instead of
+    # silently falling back to a built-in model.
+    return str(p.resolve()) if p.is_absolute() else model_path_or_type, True
+
+
+def _trt_cache_for(
+    resolved_model: str,
+    is_custom: bool,
+    project_root: str | Path,
+) -> Path:
+    """Return the TensorRT engine-cache directory for a resolved model.
+
+    Custom models cache next to their weights file (so bundled model
+    directories stay self-contained); built-in models cache under
+    ``<project_root>/.trt_cache``. Per-model derivation prevents cache
+    collisions when nuclei is built-in and cell is custom (or vice versa).
+    """
+    if is_custom:
+        return Path(resolved_model).parent / ".trt_cache"
+    return Path(project_root) / ".trt_cache"
+
+
+def _format_model_source(role: str, model_path_or_type: str) -> str:
+    """Describe a model as ``built-in`` or ``custom`` with its resolved path/id."""
+    resolved, is_custom = _resolve_model_path(model_path_or_type)
+    kind = "custom" if is_custom else "built-in"
+    return f"{kind} {role} model: {resolved}"
+
+
 def _maybe_compile_model(
     model: Any,
     params: dict[str, Any],
@@ -2263,30 +2337,25 @@ def run_segmentation(
     _nuc_borrowed = False
     _cyto_borrowed = False
 
-    # TRT cache directory: use model's parent dir for custom models, else project root
-    _trt_cache_dir = None
-    if Path(nuclei_model).exists():
-        _trt_cache_dir = Path(nuclei_model).parent / ".trt_cache"
-    else:
-        _trt_cache_dir = Path(project_root) / ".trt_cache"
-
     if run_nuclei and nuclei_cp_model is None and model_cache is None:
         log_step("Loading Cellpose models", debug_mode)
-        logger.info(f"Loading nuclei model: {nuclei_model}")
+        nuclei_resolved, nuclei_is_custom = _resolve_model_path(nuclei_model)
+        nuclei_trt_cache = _trt_cache_for(nuclei_resolved, nuclei_is_custom, project_root)
+        logger.info(f"Loading {_format_model_source('nuclei', nuclei_model)}")
         logger.info(f"Using GPU: {gpu}, device: {cp_device}")
-        with PerformanceTimer(f"Loading nuclei model ({nuclei_model})", debug_mode):
+        with PerformanceTimer(f"Loading nuclei model ({nuclei_resolved})", debug_mode):
             with bind_gpu_device(gpu_device):
-                if Path(nuclei_model).exists():
+                if nuclei_is_custom:
                     nuclei_cp_model = models.CellposeModel(
                         gpu=gpu,
-                        pretrained_model=nuclei_model,
+                        pretrained_model=nuclei_resolved,
                         device=cp_device,
                         use_bfloat16=use_bfloat16,
                     )
                 else:
                     nuclei_cp_model = models.CellposeModel(
                         gpu=gpu,
-                        model_type=nuclei_model,
+                        model_type=nuclei_resolved,
                         device=cp_device,
                         use_bfloat16=use_bfloat16,
                     )
@@ -2294,8 +2363,8 @@ def run_segmentation(
                     nuclei_cp_model,
                     params,
                     device_id=gpu_device,
-                    cache_dir=_trt_cache_dir,
-                    model_name=_extract_model_name(nuclei_model),
+                    cache_dir=nuclei_trt_cache,
+                    model_name=_extract_model_name(nuclei_resolved),
                 )
     elif run_nuclei and nuclei_cp_model is not None:
         logger.info("Using pre-loaded nuclei model (batch mode)")
@@ -2303,20 +2372,22 @@ def run_segmentation(
         logger.debug("Will borrow nuclei model from pool before eval")
 
     if run_cyto and cyto_cp_model is None and model_cache is None:
-        logger.info(f"Loading cytoplasm model: {cyto_model}")
-        with PerformanceTimer(f"Loading cytoplasm model ({cyto_model})", debug_mode):
+        cyto_resolved, cyto_is_custom = _resolve_model_path(cyto_model)
+        cyto_trt_cache = _trt_cache_for(cyto_resolved, cyto_is_custom, project_root)
+        logger.info(f"Loading {_format_model_source('cell', cyto_model)}")
+        with PerformanceTimer(f"Loading cytoplasm model ({cyto_resolved})", debug_mode):
             with bind_gpu_device(gpu_device):
-                if Path(cyto_model).exists():
+                if cyto_is_custom:
                     cyto_cp_model = models.CellposeModel(
                         gpu=gpu,
-                        pretrained_model=cyto_model,
+                        pretrained_model=cyto_resolved,
                         device=cp_device,
                         use_bfloat16=use_bfloat16,
                     )
                 else:
                     cyto_cp_model = models.CellposeModel(
                         gpu=gpu,
-                        model_type=cyto_model,
+                        model_type=cyto_resolved,
                         device=cp_device,
                         use_bfloat16=use_bfloat16,
                     )
@@ -2324,8 +2395,8 @@ def run_segmentation(
                     cyto_cp_model,
                     params,
                     device_id=gpu_device,
-                    cache_dir=_trt_cache_dir,
-                    model_name=_extract_model_name(cyto_model),
+                    cache_dir=cyto_trt_cache,
+                    model_name=_extract_model_name(cyto_resolved),
                 )
     elif run_cyto and cyto_cp_model is not None:
         logger.info("Using pre-loaded cytoplasm model (batch mode)")
@@ -3972,35 +4043,39 @@ def run_segmentation_batch(
     else:
         nuclei_model_pool: dict[int, Queue] = {}
         if run_nuclei:
-            # TRT cache directory
-            if Path(nuclei_model).exists():
-                _trt_cache = Path(nuclei_model).parent / ".trt_cache"
-            else:
-                _trt_cache = Path(project_root) / ".trt_cache"
+            nuclei_resolved, nuclei_is_custom = _resolve_model_path(nuclei_model)
+            _trt_cache = _trt_cache_for(nuclei_resolved, nuclei_is_custom, project_root)
 
-            logger.info(f"Pre-loading nuclei model pool: {nuclei_model} ({slots_per_device} per device)")
+            logger.info(
+                f"Pre-loading nuclei model pool — {_format_model_source('nuclei', nuclei_model)} "
+                f"({slots_per_device} per device)"
+            )
             for dev in model_devices:
                 key = _model_key(dev)
                 cp_device = make_torch_device(dev, use_gpu=gpu)
                 q: Queue = Queue()
                 for _ in range(slots_per_device):
                     with bind_gpu_device(dev):
-                        if Path(nuclei_model).exists():
+                        if nuclei_is_custom:
                             m = models.CellposeModel(
                                 gpu=gpu,
-                                pretrained_model=nuclei_model,
+                                pretrained_model=nuclei_resolved,
                                 device=cp_device,
                                 use_bfloat16=use_bfloat16,
                             )
                         else:
                             m = models.CellposeModel(
                                 gpu=gpu,
-                                model_type=nuclei_model,
+                                model_type=nuclei_resolved,
                                 device=cp_device,
                                 use_bfloat16=use_bfloat16,
                             )
                         m = _maybe_compile_model(
-                            m, params, device_id=dev, cache_dir=_trt_cache, model_name=_extract_model_name(nuclei_model)
+                            m,
+                            params,
+                            device_id=dev,
+                            cache_dir=_trt_cache,
+                            model_name=_extract_model_name(nuclei_resolved),
                         )
                     q.put(m)
                 nuclei_model_pool[key] = q
@@ -4012,29 +4087,30 @@ def run_segmentation_batch(
     else:
         cyto_model_pool: dict[int, Queue] = {}
         if run_cyto:
-            if Path(cyto_model).exists():
-                _trt_cache_cyto = Path(cyto_model).parent / ".trt_cache"
-            else:
-                _trt_cache_cyto = Path(project_root) / ".trt_cache"
+            cyto_resolved, cyto_is_custom = _resolve_model_path(cyto_model)
+            _trt_cache_cyto = _trt_cache_for(cyto_resolved, cyto_is_custom, project_root)
 
-            logger.info(f"Pre-loading cytoplasm model pool: {cyto_model} ({slots_per_device} per device)")
+            logger.info(
+                f"Pre-loading cell model pool — {_format_model_source('cell', cyto_model)} "
+                f"({slots_per_device} per device)"
+            )
             for dev in model_devices:
                 key = _model_key(dev)
                 cp_device = make_torch_device(dev, use_gpu=gpu)
                 q = Queue()
                 for _ in range(slots_per_device):
                     with bind_gpu_device(dev):
-                        if Path(cyto_model).exists():
+                        if cyto_is_custom:
                             m = models.CellposeModel(
                                 gpu=gpu,
-                                pretrained_model=cyto_model,
+                                pretrained_model=cyto_resolved,
                                 device=cp_device,
                                 use_bfloat16=use_bfloat16,
                             )
                         else:
                             m = models.CellposeModel(
                                 gpu=gpu,
-                                model_type=cyto_model,
+                                model_type=cyto_resolved,
                                 device=cp_device,
                                 use_bfloat16=use_bfloat16,
                             )
@@ -4043,11 +4119,11 @@ def run_segmentation_batch(
                             params,
                             device_id=dev,
                             cache_dir=_trt_cache_cyto,
-                            model_name=_extract_model_name(cyto_model),
+                            model_name=_extract_model_name(cyto_resolved),
                         )
                     q.put(m)
                 cyto_model_pool[key] = q
-            logger.info("Cytoplasm model pool loaded")
+            logger.info("Cell model pool loaded")
 
     def _process_single_timepoint(file_idx: int, nuclei_file: Path) -> tuple[bool, str, str | None]:
         cyto_file = cyto_files[file_idx] if file_idx < len(cyto_files) else None
@@ -4754,11 +4830,10 @@ def preload_segmentation_models(
     cyto_model = str(params.get("seg_model_cyto", "")).strip() or "cpsam"
     use_bfloat16 = str(params.get("seg_use_bfloat16", "False")).lower() == "true"
 
-    # TRT cache directory
-    if Path(nuclei_model).exists():
-        _trt_cache = Path(nuclei_model).parent / ".trt_cache"
-    else:
-        _trt_cache = Path.cwd() / ".trt_cache"
+    nuclei_resolved, nuclei_is_custom = _resolve_model_path(nuclei_model) if run_nuclei else ("", False)
+    cyto_resolved, cyto_is_custom = _resolve_model_path(cyto_model) if run_cyto else ("", False)
+    nuclei_trt_cache = _trt_cache_for(nuclei_resolved, nuclei_is_custom, Path.cwd())
+    cyto_trt_cache = _trt_cache_for(cyto_resolved, cyto_is_custom, Path.cwd())
 
     model_devices: list[int | None] = list(devices) if devices else [None]
 
@@ -4769,7 +4844,10 @@ def preload_segmentation_models(
     cyto_pool: dict[int, Queue] = {}
 
     if run_nuclei:
-        logger.info(f"Pre-loading nuclei model pool: {nuclei_model} ({slots_per_device} per device)")
+        logger.info(
+            f"Pre-loading nuclei model pool — {_format_model_source('nuclei', nuclei_model)} "
+            f"({slots_per_device} per device)"
+        )
         for dev in model_devices:
             key = _key(dev)
             cp_device = make_torch_device(dev, use_gpu=use_gpu)
@@ -4777,29 +4855,35 @@ def preload_segmentation_models(
             q: Queue = Queue()
             for _ in range(slots_per_device):
                 with bind_gpu_device(dev):
-                    if Path(nuclei_model).exists():
+                    if nuclei_is_custom:
                         m = models.CellposeModel(
                             gpu=use_gpu,
-                            pretrained_model=nuclei_model,
+                            pretrained_model=nuclei_resolved,
                             device=cp_device,
                             use_bfloat16=use_bfloat16,
                         )
                     else:
                         m = models.CellposeModel(
                             gpu=use_gpu,
-                            model_type=nuclei_model,
+                            model_type=nuclei_resolved,
                             device=cp_device,
                             use_bfloat16=use_bfloat16,
                         )
                     m = _maybe_compile_model(
-                        m, params, device_id=dev, cache_dir=_trt_cache, model_name=_extract_model_name(nuclei_model)
+                        m,
+                        params,
+                        device_id=dev,
+                        cache_dir=nuclei_trt_cache,
+                        model_name=_extract_model_name(nuclei_resolved),
                     )
                 q.put(m)
             nuclei_pool[key] = q
         logger.info("Nuclei model pool loaded")
 
     if run_cyto:
-        logger.info(f"Pre-loading cytoplasm model pool: {cyto_model} ({slots_per_device} per device)")
+        logger.info(
+            f"Pre-loading cell model pool — {_format_model_source('cell', cyto_model)} ({slots_per_device} per device)"
+        )
         for dev in model_devices:
             key = _key(dev)
             cp_device = make_torch_device(dev, use_gpu=use_gpu)
@@ -4807,26 +4891,30 @@ def preload_segmentation_models(
             q = Queue()
             for _ in range(slots_per_device):
                 with bind_gpu_device(dev):
-                    if Path(cyto_model).exists():
+                    if cyto_is_custom:
                         m = models.CellposeModel(
                             gpu=use_gpu,
-                            pretrained_model=cyto_model,
+                            pretrained_model=cyto_resolved,
                             device=cp_device,
                             use_bfloat16=use_bfloat16,
                         )
                     else:
                         m = models.CellposeModel(
                             gpu=use_gpu,
-                            model_type=cyto_model,
+                            model_type=cyto_resolved,
                             device=cp_device,
                             use_bfloat16=use_bfloat16,
                         )
                     m = _maybe_compile_model(
-                        m, params, device_id=dev, cache_dir=_trt_cache, model_name=_extract_model_name(cyto_model)
+                        m,
+                        params,
+                        device_id=dev,
+                        cache_dir=cyto_trt_cache,
+                        model_name=_extract_model_name(cyto_resolved),
                     )
                 q.put(m)
             cyto_pool[key] = q
-        logger.info("Cytoplasm model pool loaded")
+        logger.info("Cell model pool loaded")
 
     return nuclei_pool, cyto_pool
 

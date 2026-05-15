@@ -4,6 +4,8 @@ Tests for segmentation orchestrator module.
 These tests validate mask harmonization functions.
 """
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -85,15 +87,11 @@ class TestNucleiByCell:
         assert nucleus_label == 1, f"Nucleus should be labeled as Cell 1, got {nucleus_label}"
 
         # Verify ALL nucleus voxels have the same label (Cell 1)
-        assert np.all(
-            result_nuclei[nuclei_masks == 1] == 1
-        ), "All nucleus voxels should be assigned to Cell 1"
+        assert np.all(result_nuclei[nuclei_masks == 1] == 1), "All nucleus voxels should be assigned to Cell 1"
 
         # Verify Cell 1 expanded to cover nucleus voxels that were in Cell 2's territory
         # The voxels at z=9 should now belong to Cell 1
-        assert np.all(
-            result_cyto[9, :, :] == 1
-        ), "Cell 1 should expand to cover nucleus voxels in Cell 2's territory"
+        assert np.all(result_cyto[9, :, :] == 1), "Cell 1 should expand to cover nucleus voxels in Cell 2's territory"
 
     def test_nuclei_by_cell_expand_tiebreaker_uses_lower_cell_id(self):
         """Test that equal overlaps use lower cell ID as tiebreaker."""
@@ -120,9 +118,9 @@ class TestNucleiByCell:
         )
 
         # With equal overlap, lower cell ID (1) should win
-        assert np.all(
-            result_nuclei[nuclei_masks == 1] == 1
-        ), "With equal overlap, nucleus should be assigned to lower cell ID (1)"
+        assert np.all(result_nuclei[nuclei_masks == 1] == 1), (
+            "With equal overlap, nucleus should be assigned to lower cell ID (1)"
+        )
 
     def test_nuclei_by_cell_expand_multiple_nuclei_different_primary_cells(self):
         """Test that multiple nuclei are correctly assigned to their respective primary cells."""
@@ -286,3 +284,194 @@ class TestPreloadSegmentationModelsWarmup:
         params = self._make_params(run_nuclei=True, run_cyto=False, use_bfloat16=True)
         _run_preload(params, devices=[], mock_warmup=mock_warmup)
         mock_warmup.assert_called_once_with(None, use_bfloat16=True)
+
+
+@pytest.mark.unit
+class TestResolveModelPath:
+    """Tests for ``_resolve_model_path`` — back-compat path normalization."""
+
+    def test_builtin_id_returns_unchanged_and_false(self):
+        from bfs2.segmentation.orchestrator import _resolve_model_path
+
+        resolved, is_custom = _resolve_model_path("cpsam")
+        assert resolved == "cpsam"
+        assert is_custom is False
+
+    def test_builtin_nuclei_id_returns_unchanged(self):
+        from bfs2.segmentation.orchestrator import _resolve_model_path
+
+        resolved, is_custom = _resolve_model_path("nuclei")
+        assert resolved == "nuclei"
+        assert is_custom is False
+
+    def test_empty_string_returns_unchanged_and_false(self):
+        """Empty string must not be classified as custom — ``Path("")`` otherwise resolves to cwd."""
+        from bfs2.segmentation.orchestrator import _resolve_model_path
+
+        resolved, is_custom = _resolve_model_path("")
+        assert resolved == ""
+        assert is_custom is False
+
+    def test_absolute_nonexistent_path_stays_custom(self, tmp_path):
+        """Stale absolute paths must keep ``is_custom=True`` so logs surface the missing file."""
+        from bfs2.segmentation.orchestrator import _resolve_model_path
+
+        # ``tmp_path`` is absolute on both Linux and Windows — using a literal
+        # POSIX-style "/does/not/exist" would be treated as a *relative* path
+        # on Windows (no drive letter) and hit the preserved-as-is branch.
+        missing = tmp_path / "never_created" / "model.pt"
+        assert not missing.exists()
+
+        resolved, is_custom = _resolve_model_path(str(missing))
+        assert resolved == str(missing.resolve())
+        assert is_custom is True
+
+    def test_relative_path_with_separator_stays_custom(self):
+        """Relative paths containing separators are custom entries, not built-in ids."""
+        from bfs2.segmentation.orchestrator import _resolve_model_path
+
+        resolved, is_custom = _resolve_model_path("sub/model.pt")
+        assert resolved == "sub/model.pt"
+        assert is_custom is True
+
+    def test_bare_builtin_id_with_extension_stays_custom(self):
+        """A bare name with a weights extension is treated as a (missing) custom path."""
+        from bfs2.segmentation.orchestrator import _resolve_model_path
+
+        resolved, is_custom = _resolve_model_path("model_v1.pt")
+        assert resolved == "model_v1.pt"
+        assert is_custom is True
+
+    def test_ambiguous_directory_raises_value_error(self, tmp_path):
+        """A folder with multiple unlabelled files must raise with an actionable message."""
+        from bfs2.segmentation.orchestrator import _resolve_model_path
+
+        folder = tmp_path / "ambiguous"
+        folder.mkdir()
+        (folder / "weights_a.pt").write_bytes(b"a")
+        (folder / "weights_b.pt").write_bytes(b"b")
+
+        with pytest.raises(ValueError, match="ambiguous"):
+            _resolve_model_path(str(folder))
+
+    def test_empty_directory_returns_folder_path(self, tmp_path):
+        """Degenerate empty folder falls back to the folder path rather than raising."""
+        from bfs2.segmentation.orchestrator import _resolve_model_path
+
+        folder = tmp_path / "empty"
+        folder.mkdir()
+
+        resolved, is_custom = _resolve_model_path(str(folder))
+        assert resolved == str(folder.resolve())
+        assert is_custom is True
+
+
+@pytest.mark.unit
+class TestTrtCacheFor:
+    """Tests for ``_trt_cache_for`` — per-model TRT engine cache derivation."""
+
+    def test_builtin_uses_project_root(self, tmp_path):
+        from bfs2.segmentation.orchestrator import _trt_cache_for
+
+        cache = _trt_cache_for("cpsam", is_custom=False, project_root=tmp_path)
+        assert cache == tmp_path / ".trt_cache"
+
+    def test_custom_caches_next_to_weights_file(self, tmp_path):
+        from bfs2.segmentation.orchestrator import _trt_cache_for
+
+        weights = tmp_path / "models" / "my_nuc" / "my_nuc.pt"
+        cache = _trt_cache_for(str(weights), is_custom=True, project_root="/irrelevant")
+        assert cache == weights.parent / ".trt_cache"
+
+    def test_nuclei_and_cell_custom_models_get_separate_caches(self, tmp_path):
+        """Different custom models must not share a cache directory."""
+        from bfs2.segmentation.orchestrator import _trt_cache_for
+
+        nuc_weights = tmp_path / "nuc" / "n.pt"
+        cell_weights = tmp_path / "cell" / "c.pt"
+        nuc_cache = _trt_cache_for(str(nuc_weights), is_custom=True, project_root=tmp_path)
+        cell_cache = _trt_cache_for(str(cell_weights), is_custom=True, project_root=tmp_path)
+        assert nuc_cache != cell_cache
+        assert nuc_cache == nuc_weights.parent / ".trt_cache"
+        assert cell_cache == cell_weights.parent / ".trt_cache"
+
+    def test_mixed_builtin_nuclei_and_custom_cell_do_not_collide(self, tmp_path):
+        """Built-in nuclei cache stays under project_root while custom cell caches next to weights."""
+        from bfs2.segmentation.orchestrator import _trt_cache_for
+
+        cell_weights = tmp_path / "cell" / "c.pt"
+        nuc_cache = _trt_cache_for("nuclei", is_custom=False, project_root=tmp_path)
+        cell_cache = _trt_cache_for(str(cell_weights), is_custom=True, project_root=tmp_path)
+        assert nuc_cache == tmp_path / ".trt_cache"
+        assert cell_cache == cell_weights.parent / ".trt_cache"
+        assert nuc_cache != cell_cache
+
+    def test_file_path_returns_resolved_absolute_path(self, tmp_path):
+        from bfs2.segmentation.orchestrator import _resolve_model_path
+
+        weights = tmp_path / "my_model.pt"
+        weights.write_bytes(b"w")
+
+        resolved, is_custom = _resolve_model_path(str(weights))
+        assert resolved == str(weights.resolve())
+        assert is_custom is True
+
+    def test_directory_resolves_to_weights_file_matching_folder_name(self, tmp_path):
+        from bfs2.segmentation.orchestrator import _resolve_model_path
+
+        folder = tmp_path / "my_model"
+        folder.mkdir()
+        (folder / "README.txt").write_bytes(b"notes")
+        weights = folder / "my_model"
+        weights.write_bytes(b"w")
+
+        resolved, is_custom = _resolve_model_path(str(folder))
+        assert resolved == str(weights.resolve())
+        assert is_custom is True
+
+    def test_directory_with_single_file_resolves_to_that_file(self, tmp_path):
+        from bfs2.segmentation.orchestrator import _resolve_model_path
+
+        folder = tmp_path / "solo"
+        folder.mkdir()
+        weights = folder / "weights.pth"
+        weights.write_bytes(b"w")
+
+        resolved, is_custom = _resolve_model_path(str(folder))
+        assert resolved == str(weights.resolve())
+        assert is_custom is True
+
+
+@pytest.mark.unit
+class TestFormatModelSource:
+    """Tests for ``_format_model_source`` — log string builder."""
+
+    def test_builtin_cell_shows_role_and_model_id(self):
+        from bfs2.segmentation.orchestrator import _format_model_source
+
+        assert _format_model_source("cell", "cpsam") == "built-in cell model: cpsam"
+
+    def test_builtin_nuclei_shows_role_and_model_id(self):
+        from bfs2.segmentation.orchestrator import _format_model_source
+
+        assert _format_model_source("nuclei", "nuclei") == "built-in nuclei model: nuclei"
+
+    def test_custom_file_path_shows_custom_prefix_and_resolved_path(self, tmp_path):
+        from bfs2.segmentation.orchestrator import _format_model_source
+
+        weights = tmp_path / "custom_nuc.pt"
+        weights.write_bytes(b"w")
+
+        text = _format_model_source("nuclei", str(weights))
+        assert text == f"custom nuclei model: {weights.resolve()}"
+
+    def test_custom_directory_resolves_to_weights_filename(self, tmp_path):
+        from bfs2.segmentation.orchestrator import _format_model_source
+
+        folder = tmp_path / "my_cell_model"
+        folder.mkdir()
+        weights = folder / "my_cell_model"
+        weights.write_bytes(b"w")
+
+        text = _format_model_source("cell", str(folder))
+        assert text == f"custom cell model: {weights.resolve()}"
