@@ -443,12 +443,16 @@ source .venv/bin/activate
 echo -e "${YELLOW}[7/8] Installing BFS2 package...${NC}"
 
 # Build extras string
-EXTRAS="label-free"
+EXTRAS=""
 if [ "$INSTALL_GPU" = true ]; then
-    EXTRAS="${EXTRAS},gpu"
+    EXTRAS="gpu"
 fi
 if [ "$INSTALL_DEV" = true ]; then
-    EXTRAS="${EXTRAS},dev"
+    if [ -n "$EXTRAS" ]; then
+        EXTRAS="${EXTRAS},dev"
+    else
+        EXTRAS="dev"
+    fi
 fi
 
 if [ -n "$EXTRAS" ]; then
