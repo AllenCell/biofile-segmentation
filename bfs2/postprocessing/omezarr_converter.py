@@ -50,6 +50,8 @@ import numcodecs
 import numpy as np
 import zarr
 
+from .nvcomp_codec import HAVE_NVCOMP, NvcompZstdCompat
+
 if TYPE_CHECKING:
     pass
 
@@ -62,6 +64,100 @@ try:
 except ImportError:
     HAVE_BIOIO = False
     logger.warning("bioio not available; ND2/CZI will use TIFF path")
+
+
+def _configure_thread_env(blosc_threads: int = 1) -> None:
+    """Keep nested native threading from fighting Dask chunk parallelism."""
+    os.environ["OMP_NUM_THREADS"] = "1"
+    os.environ["MKL_NUM_THREADS"] = "1"
+    os.environ["OPENBLAS_NUM_THREADS"] = "1"
+    os.environ["NUMEXPR_NUM_THREADS"] = "1"
+    os.environ["BLOSC_NTHREADS"] = str(max(1, int(blosc_threads)))
+
+
+def _store_dask_array(source: da.Array, target: zarr.Array, threads: int) -> None:
+    """Write chunks in parallel without serializing the entire store call."""
+    with dask.config.set({
+        "scheduler": "threads",
+        "num_workers": int(max(1, threads)),
+        "optimization.fuse.active": True,
+    }):
+        da.store(source, target, lock=False, compute=True)
+
+
+def _align_down(value: int, step: int, minimum: int = 1) -> int:
+    """Round down to a useful chunk boundary without dropping below minimum."""
+    if value <= minimum:
+        return minimum
+    return max(minimum, (value // step) * step)
+
+
+def resolve_chunk_shape(
+    shape_5d: tuple[int, int, int, int, int],
+    dtype: np.dtype,
+    chunk_mode: str,
+    xy_chunk: int,
+    z_chunk: int,
+    target_chunk_mb: int = 32,
+) -> tuple[int, int, int, int, int]:
+    """Resolve a practical chunk tuple for the given array shape."""
+    t, c, z, y, x = shape_5d
+    chunk_mode = str(chunk_mode or "fixed").strip().lower()
+
+    if chunk_mode != "auto":
+        return (
+            1,
+            1,
+            min(int(z_chunk), z),
+            min(int(xy_chunk), y),
+            min(int(xy_chunk), x),
+        )
+
+    itemsize = max(1, np.dtype(dtype).itemsize)
+    target_bytes = max(1, int(target_chunk_mb)) * 1024 * 1024
+    target_voxels = max(1, target_bytes // itemsize)
+    volume_voxels = max(1, z * y * x)
+
+    if volume_voxels <= target_voxels:
+        return (1, 1, z, y, x)
+
+    if y * x <= target_voxels:
+        chunk_y = y
+        chunk_x = x
+        chunk_z = max(1, min(z, target_voxels // max(1, chunk_y * chunk_x)))
+        chunk_z = _align_down(chunk_z, 4, minimum=1)
+        return (1, 1, min(z, chunk_z), chunk_y, chunk_x)
+
+    side = int(target_voxels ** 0.5)
+    side = min(side, y, x)
+    side = _align_down(side, 64, minimum=min(y, x, 64))
+    chunk_y = min(y, max(64, side)) if y >= 64 else y
+    chunk_x = min(x, max(64, side)) if x >= 64 else x
+
+    plane_voxels = max(1, chunk_y * chunk_x)
+    chunk_z = max(1, min(z, target_voxels // plane_voxels))
+    if chunk_z > 1:
+        chunk_z = _align_down(chunk_z, 4, minimum=1)
+
+    return (1, 1, min(z, chunk_z), chunk_y, chunk_x)
+
+
+def _normalize_nvcomp_devices(nvcomp_devices: str | list[int] | tuple[int, ...] | None) -> list[int]:
+    """Parse nvCOMP device selection into a normalized device-id list."""
+    if nvcomp_devices is None:
+        return [0]
+    if isinstance(nvcomp_devices, str):
+        tokens = [tok.strip() for tok in nvcomp_devices.split(",") if tok.strip()]
+        return [int(tok) for tok in tokens] if tokens else [0]
+    return [int(device) for device in nvcomp_devices] or [0]
+
+
+def _set_nvcomp_device(device_id: int | None) -> None:
+    """Bind the current process to one nvCOMP device selection."""
+    if device_id is None:
+        os.environ.pop("BFS2_NVCOMP_DEVICE_ID", None)
+    else:
+        os.environ["BFS2_NVCOMP_DEVICE_ID"] = str(int(device_id))
 
 
 # =============================================================================
@@ -235,29 +331,16 @@ def tiff_to_dask(path: str, lazy: bool = True) -> tuple[da.Array, tuple[str, ...
             raise ValueError(f"Unsupported TIFF shape {shape} for {path}")
 
     if lazy:
-        # Lazy loading using dask delayed
-        def _load_tiff():
-            data = tifffile.imread(path)
-            # Reshape if needed
-            if data.ndim == 2:
-                data = data[None, ...]
-            elif data.ndim > 3:
-                data = np.squeeze(data)
-                if data.ndim == 2:
-                    data = data[None, ...]
-            return data
-
-        delayed_load = dask.delayed(_load_tiff)()
-        darr = da.from_delayed(delayed_load, shape=final_shape, dtype=file_dtype)
+        darr = _lazy_tiff_volume_to_dask(
+            path,
+            shape=final_shape,
+            dtype=file_dtype,
+            chunks_zyx=None,
+        )
     else:
         # Immediate loading
         data = tifffile.imread(path)
-        if data.ndim == 2:
-            data = data[None, ...]
-        elif data.ndim > 3:
-            data = np.squeeze(data)
-            if data.ndim == 2:
-                data = data[None, ...]
+        data = _normalize_tiff_volume(data)
         darr = da.from_array(data, chunks=data.shape)
 
     return darr, dims
@@ -287,6 +370,51 @@ def get_tiff_metadata(path: str) -> tuple[tuple[int, ...], np.dtype, str]:
             shape = squeezed
 
     return shape, file_dtype, ome_xml
+
+
+def _normalize_tiff_volume(data: np.ndarray) -> np.ndarray:
+    """Normalize TIFF data to a plain (Z, Y, X) volume view."""
+    if data.ndim == 2:
+        return data[None, ...]
+    if data.ndim > 3:
+        data = np.squeeze(data)
+        if data.ndim == 2:
+            return data[None, ...]
+    return data
+
+
+def _lazy_tiff_volume_to_dask(
+    path: str,
+    shape: tuple[int, int, int],
+    dtype: np.dtype,
+    chunks_zyx: tuple[int, int, int] | None = None,
+) -> da.Array:
+    """Prefer chunked memmap-backed reads; fall back to delayed full-volume reads."""
+    import tifffile
+
+    if chunks_zyx is not None:
+        chunks_zyx = tuple(min(int(chunk), int(size)) for chunk, size in zip(chunks_zyx, shape, strict=False))
+
+    try:
+        mm = tifffile.memmap(path)
+        mm = _normalize_tiff_volume(mm)
+        arr = da.from_array(mm, chunks=chunks_zyx or mm.shape, asarray=False, fancy=False)
+        if arr.dtype != dtype:
+            arr = arr.astype(dtype)
+        return arr
+    except Exception:
+        def _load() -> np.ndarray:
+            data = tifffile.imread(path)
+            data = _normalize_tiff_volume(data)
+            if data.dtype != dtype:
+                data = data.astype(dtype)
+            return data
+
+        delayed_data = dask.delayed(_load)()
+        arr = da.from_delayed(delayed_data, shape=shape, dtype=dtype)
+        if chunks_zyx is not None and chunks_zyx != shape:
+            arr = arr.rechunk(chunks_zyx)
+        return arr
 
 
 def subset_axes(
@@ -436,6 +564,7 @@ def create_zarr_array(
     chunks: tuple[int, ...],
     dtype: np.dtype,
     clevel: int,
+    compression_backend: str = "blosc",
 ) -> zarr.Array:
     """
     Create a compressed array under the Zarr group.
@@ -456,16 +585,32 @@ def create_zarr_array(
         except AttributeError:
             pass
 
-    logger.debug(f"Creating array '{name}': zarr-python={zarr_lib_version}, storage_format={zarr_storage_format}")
+    logger.debug(
+        "Creating array '%s': zarr-python=%s, storage_format=%s, compression_backend=%s",
+        name,
+        zarr_lib_version,
+        zarr_storage_format,
+        compression_backend,
+    )
+
+    compression_backend = str(compression_backend or "blosc").strip().lower()
+
+    def _build_v2_compressor():
+        if clevel <= 0:
+            return None
+        if compression_backend == "nvcomp":
+            if HAVE_NVCOMP:
+                return NvcompZstdCompat(level=max(1, int(clevel)))
+            logger.warning("nvCOMP requested but not installed; falling back to Blosc Zstd")
+        return numcodecs.Blosc(
+            cname="zstd",
+            clevel=int(clevel),
+            shuffle=numcodecs.Blosc.BITSHUFFLE,
+        )
 
     if is_zarr_lib_v3:
         if zarr_storage_format == 2:
-            # Zarr v2 storage format: use numcodecs for compression
-            compressor = numcodecs.Blosc(
-                cname="zstd",
-                clevel=int(clevel),
-                shuffle=numcodecs.Blosc.BITSHUFFLE,
-            ) if clevel > 0 else None
+            compressor = _build_v2_compressor()
 
             # Use "/" dimension separator for ome-zarr reader compatibility
             # In zarr-python 3.x, this is set via chunk_key_encoding
@@ -476,6 +621,8 @@ def create_zarr_array(
             )
         else:
             # Zarr v3 storage format: use zarr.codecs
+            if compression_backend == "nvcomp":
+                logger.warning("nvCOMP compression is only enabled for Zarr v2 storage; using Blosc for v3")
             if clevel > 0:
                 from zarr.codecs import BloscCodec
                 compressors = [BloscCodec(cname="zstd", clevel=int(clevel), shuffle="bitshuffle")]
@@ -487,12 +634,7 @@ def create_zarr_array(
                 compressors=compressors, overwrite=True
             )
     else:
-        # zarr-python 2.x: uses compressor (single codec from numcodecs)
-        compressor = numcodecs.Blosc(
-            cname="zstd",
-            clevel=int(clevel),
-            shuffle=numcodecs.Blosc.BITSHUFFLE,
-        ) if clevel > 0 else None
+        compressor = _build_v2_compressor()
 
         # Check if it's Zarr 2.x (has create_dataset) or 3.x (has create_array)
         root_type = type(root).__module__ + '.' + type(root).__name__
@@ -512,8 +654,11 @@ def create_zarr_array(
 def write_omezarr(
     darr: da.Array,
     out_path: str,
-    chunks: tuple[int, ...],
+    chunk_mode: str,
+    xy_chunk: int,
+    z_chunk: int,
     clevel: int,
+    compression_backend: str,
     threads: int,
     overwrite: bool = False,
     channel_label: str | None = None,
@@ -528,10 +673,16 @@ def write_omezarr(
         5D dask array in (T, C, Z, Y, X) order
     out_path : str
         Output path for .zarr directory
-    chunks : tuple
-        Chunk sizes (t, c, z, y, x)
+    chunk_mode : str
+        Chunking mode: 'fixed' or 'auto'
+    xy_chunk : int
+        Manual XY chunk size used in fixed mode
+    z_chunk : int
+        Manual Z chunk size used in fixed mode
     clevel : int
         Blosc compression level (0=none, 1-5)
+    compression_backend : str
+        Compression backend: 'blosc' or 'nvcomp'
     threads : int
         Number of Dask threads
     overwrite : bool
@@ -542,15 +693,14 @@ def write_omezarr(
         Zarr version (2 or 3), default 2
     """
     root = open_zarr_group(out_path, overwrite=overwrite, zarr_format=zarr_format)
+    _configure_thread_env(blosc_threads=1)
 
-    # Align chunks to data shape
-    t, c, z, y, x = darr.shape
-    chunks_eff = (
-        min(chunks[0], t),
-        min(chunks[1], c),
-        min(chunks[2], z),
-        min(chunks[3], y),
-        min(chunks[4], x),
+    chunks_eff = resolve_chunk_shape(
+        darr.shape,
+        np.dtype(darr.dtype),
+        chunk_mode=chunk_mode,
+        xy_chunk=xy_chunk,
+        z_chunk=z_chunk,
     )
 
     darr = darr.rechunk(chunks_eff)
@@ -561,16 +711,10 @@ def write_omezarr(
         chunks=chunks_eff,
         dtype=darr.dtype,
         clevel=clevel,
+        compression_backend=compression_backend,
     )
 
-    # Dask settings for parallel I/O
-    dask.config.set({
-        "scheduler": "threads",
-        "num_workers": int(threads),
-        "optimization.fuse.active": True,
-    })
-
-    da.store(darr, zds, lock=True, compute=True)
+    _store_dask_array(darr, zds, threads=threads)
 
     # OME-NGFF metadata
     root.attrs.update({
@@ -605,8 +749,12 @@ def write_omezarr(
 def convert_single_file(
     in_path: str,
     out_dir: str,
-    chunks: tuple[int, ...] = (1, 1, 64, 1024, 1024),
+    chunk_mode: str = "fixed",
+    xy_chunk: int = 1024,
+    z_chunk: int = 64,
     clevel: int = 1,
+    compression_backend: str = "blosc",
+    nvcomp_device: int | None = None,
     threads: int = 8,
     channels: list[int] | None = None,
     times: list[int] | None = None,
@@ -624,10 +772,16 @@ def convert_single_file(
         Input file path
     out_dir : str
         Output directory
-    chunks : tuple
-        Chunk sizes (t, c, z, y, x)
+    chunk_mode : str
+        Chunking mode: 'fixed' or 'auto'
+    xy_chunk : int
+        Manual XY chunk size used in fixed mode
+    z_chunk : int
+        Manual Z chunk size used in fixed mode
     clevel : int
         Compression level
+    compression_backend : str
+        Compression backend: 'blosc' or 'nvcomp'
     threads : int
         Number of compression threads
     channels : list[int], optional
@@ -649,6 +803,7 @@ def convert_single_file(
         Output zarr path
     """
     lower = in_path.lower()
+    _set_nvcomp_device(nvcomp_device if compression_backend == "nvcomp" else None)
 
     # Load file
     if HAVE_BIOIO and lower.endswith((".nd2", ".czi")):
@@ -672,8 +827,11 @@ def convert_single_file(
     write_omezarr(
         darr=darr,
         out_path=str(out_path),
-        chunks=chunks,
+        chunk_mode=chunk_mode,
+        xy_chunk=xy_chunk,
+        z_chunk=z_chunk,
         clevel=clevel,
+        compression_backend=compression_backend,
         threads=threads,
         overwrite=overwrite,
         channel_label=channel_token,
@@ -686,8 +844,12 @@ def convert_single_file(
 def _convert_file_worker(
     in_path: str,
     out_dir: str,
-    chunks: tuple[int, ...],
+    chunk_mode: str,
+    xy_chunk: int,
+    z_chunk: int,
     clevel: int,
+    compression_backend: str,
+    nvcomp_device: int | None,
     threads: int,
     chan_sel: list[int] | None,
     time_sel: list[int] | None,
@@ -701,10 +863,8 @@ def _convert_file_worker(
 
     Returns error message string or None on success.
     """
-    # Set threading limits for worker
-    os.environ.setdefault("OMP_NUM_THREADS", "4")
-    os.environ.setdefault("MKL_NUM_THREADS", "4")
-    os.environ["BLOSC_NTHREADS"] = str(threads)
+    _configure_thread_env(blosc_threads=1)
+    _set_nvcomp_device(nvcomp_device if compression_backend == "nvcomp" else None)
 
     try:
         # Extract channel token from filename
@@ -716,8 +876,12 @@ def _convert_file_worker(
         convert_single_file(
             in_path=in_path,
             out_dir=out_dir,
-            chunks=chunks,
+            chunk_mode=chunk_mode,
+            xy_chunk=xy_chunk,
+            z_chunk=z_chunk,
             clevel=clevel,
+            compression_backend=compression_backend,
+            nvcomp_device=nvcomp_device,
             threads=threads,
             channels=chan_sel,
             times=time_sel,
@@ -740,9 +904,12 @@ def convert_folder(
     channels: str | None = None,
     times: str | None = None,
     channel_regex: str = r"_C(\d+)_",
+    chunk_mode: str = "fixed",
     xy_chunk: int = 1024,
     z_chunk: int = 64,
     clevel: int = 1,
+    compression_backend: str = "blosc",
+    nvcomp_devices: str | list[int] | tuple[int, ...] | None = None,
     threads: int = 8,
     workers: int = 1,
     combine_time: bool = True,
@@ -751,6 +918,8 @@ def convert_folder(
     overwrite: bool = False,
     zarr_format: int | None = 2,
     preserve_structure: bool = True,
+    selected_subdirs: list[str] | None = None,
+    channel_name_map: dict[int, str] | None = None,
     voxel_xy_um: float | None = None,
     voxel_z_um: float | None = None,
     progress_callback: Callable[[int, int, str], None] | None = None,
@@ -803,6 +972,8 @@ def convert_folder(
         Zarr version
     preserve_structure : bool
         Preserve position subfolder structure (each subfolder -> one zarr)
+    selected_subdirs : list[str], optional
+        Restrict conversion to a subset of immediate position subfolders.
     voxel_xy_um : float, optional
         XY voxel size in microns (from metadata/processing_parameters.csv)
     voxel_z_um : float, optional
@@ -821,11 +992,16 @@ def convert_folder(
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    # Set threading environment
-    os.environ.setdefault("OMP_NUM_THREADS", "4")
-    os.environ["BLOSC_NTHREADS"] = str(threads)
+    _configure_thread_env(blosc_threads=1)
 
-    chunks = (1, 1, z_chunk, xy_chunk, xy_chunk)
+    normalized_nvcomp_devices = _normalize_nvcomp_devices(nvcomp_devices)
+    if compression_backend == "nvcomp":
+        _set_nvcomp_device(normalized_nvcomp_devices[0])
+        if output_callback and workers <= 1:
+            output_callback(
+                "WARNING: nvCOMP is currently single-process per conversion. "
+                "With workers <= 1, compression will use one GPU."
+            )
 
     # Build voxel size tuple (z, y, x) - warn if not provided
     if voxel_xy_um is None or voxel_z_um is None:
@@ -837,8 +1013,11 @@ def convert_folder(
     else:
         voxel_size_um = (voxel_z_um, voxel_xy_um, voxel_xy_um)  # z, y, x
 
+    # Parse selections
+    chan_list = parse_index_list(channels)
+
     # Check for position subfolders (BFS2 structure)
-    position_dirs = _find_position_subfolders(input_dir, patterns)
+    position_dirs = _find_position_subfolders(input_dir, patterns, selected_subdirs=selected_subdirs)
 
     if position_dirs and preserve_structure:
         # Process each position subfolder as a single zarr
@@ -847,8 +1026,13 @@ def convert_folder(
             input_dir=input_dir,
             output_dir=output_dir,
             patterns=patterns,
-            chunks=chunks,
+            chan_list=chan_list,
+            chunk_mode=chunk_mode,
+            xy_chunk=xy_chunk,
+            z_chunk=z_chunk,
             clevel=clevel,
+            compression_backend=compression_backend,
+            nvcomp_devices=normalized_nvcomp_devices,
             threads=threads,
             workers=workers,
             channel_regex=channel_regex,
@@ -856,6 +1040,7 @@ def convert_folder(
             dtype=dtype,
             overwrite=overwrite,
             zarr_format=zarr_format,
+            channel_name_map=channel_name_map,
             voxel_size_um=voxel_size_um,
             progress_callback=progress_callback,
             output_callback=output_callback,
@@ -870,8 +1055,6 @@ def convert_folder(
             output_callback(f"WARNING: {msg}")
         return {"status": "no_files", "total": 0}
 
-    # Parse selections
-    chan_list = parse_index_list(channels)
     time_list = parse_index_list(times)
     chan_re = re.compile(channel_regex) if channel_regex else None
 
@@ -881,14 +1064,22 @@ def convert_folder(
 
     if output_callback:
         output_callback(f"Found {total_files} files to convert")
+        if compression_backend == "nvcomp" and total_files < 2:
+            output_callback(
+                "WARNING: Only one file task is available, so nvCOMP compression will only use one GPU."
+            )
 
     # Handle timelapse combination mode
     if combine_time:
         return _convert_with_time_combine(
             files=files,
             output_dir=output_dir,
-            chunks=chunks,
+            chunk_mode=chunk_mode,
+            xy_chunk=xy_chunk,
+            z_chunk=z_chunk,
             clevel=clevel,
+            compression_backend=compression_backend,
+            nvcomp_devices=normalized_nvcomp_devices,
             threads=threads,
             workers=workers,
             chan_list=chan_list,
@@ -916,8 +1107,12 @@ def convert_folder(
                 convert_single_file(
                     in_path=f,
                     out_dir=str(output_dir),
-                    chunks=chunks,
+                    chunk_mode=chunk_mode,
+                    xy_chunk=xy_chunk,
+                    z_chunk=z_chunk,
                     clevel=clevel,
+                    compression_backend=compression_backend,
+                    nvcomp_device=normalized_nvcomp_devices[0],
                     threads=threads,
                     channels=chan_list,
                     times=time_list,
@@ -939,8 +1134,11 @@ def convert_folder(
         convert_func = partial(
             _convert_file_worker,
             out_dir=str(output_dir),
-            chunks=chunks,
+            chunk_mode=chunk_mode,
+            xy_chunk=xy_chunk,
+            z_chunk=z_chunk,
             clevel=clevel,
+            compression_backend=compression_backend,
             threads=threads,
             chan_sel=chan_list,
             time_sel=time_list,
@@ -951,7 +1149,17 @@ def convert_folder(
         )
 
         with ProcessPoolExecutor(max_workers=workers) as executor:
-            futures = {executor.submit(convert_func, f): f for f in files}
+            futures = {}
+            for idx, f in enumerate(files):
+                device_id = None
+                if compression_backend == "nvcomp":
+                    device_id = normalized_nvcomp_devices[idx % len(normalized_nvcomp_devices)]
+                future = executor.submit(
+                    convert_func,
+                    f,
+                    nvcomp_device=device_id,
+                )
+                futures[future] = f
 
             for idx, future in enumerate(as_completed(futures), start=1):
                 f = futures[future]
@@ -992,6 +1200,7 @@ def convert_folder(
 def _find_position_subfolders(
     input_dir: Path,
     patterns: str,
+    selected_subdirs: list[str] | None = None,
 ) -> list[Path]:
     """
     Find position subfolders containing TIFF files.
@@ -999,27 +1208,30 @@ def _find_position_subfolders(
     BFS2 structure: Raw/Position_S0/*.tif, Raw/Position_S1/*.tif, etc.
     Returns list of position directories that contain matching files.
     """
-    position_dirs = []
+    candidate_dirs: list[Path] = []
     pats = [p.strip() for p in patterns.split(",") if p.strip()]
+    selected = {name for name in (selected_subdirs or []) if name}
 
-    for subdir in input_dir.iterdir():
+    for subdir in [input_dir, *sorted(p for p in input_dir.rglob("*") if p.is_dir())]:
         if not subdir.is_dir():
             continue
         # Skip hidden directories and special folders
-        if subdir.name.startswith(".") or subdir.name in ("roi_viz", "logs", "debug"):
+        rel_parts = subdir.relative_to(input_dir).parts if subdir != input_dir else ()
+        if any(part.startswith(".") for part in rel_parts) or subdir.name in ("roi_viz", "logs", "debug"):
+            continue
+        if selected and rel_parts and rel_parts[0] not in selected:
             continue
 
-        # Check if this directory contains matching files
-        has_files = False
-        for pat in pats:
-            if list(subdir.glob(pat)):
-                has_files = True
-                break
+        if any(subdir.glob(pat) for pat in pats):
+            candidate_dirs.append(subdir)
 
-        if has_files:
-            position_dirs.append(subdir)
+    leaf_dirs: list[Path] = []
+    for subdir in sorted(candidate_dirs):
+        if any(subdir != other and subdir in other.parents for other in candidate_dirs):
+            continue
+        leaf_dirs.append(subdir)
 
-    return sorted(position_dirs)
+    return leaf_dirs
 
 
 def _convert_position_folders(
@@ -1027,8 +1239,13 @@ def _convert_position_folders(
     input_dir: Path,
     output_dir: Path,
     patterns: str,
-    chunks: tuple[int, ...],
+    chan_list: list[int] | None,
+    chunk_mode: str,
+    xy_chunk: int,
+    z_chunk: int,
     clevel: int,
+    compression_backend: str,
+    nvcomp_devices: list[int],
     threads: int,
     workers: int,
     channel_regex: str,
@@ -1036,6 +1253,7 @@ def _convert_position_folders(
     dtype: str | None,
     overwrite: bool,
     zarr_format: int | None,
+    channel_name_map: dict[int, str] | None,
     voxel_size_um: tuple[float, float, float] | None,
     progress_callback: Callable | None,
     output_callback: Callable | None,
@@ -1052,62 +1270,100 @@ def _convert_position_folders(
 
     if output_callback:
         output_callback(f"Found {total_positions} position folders to convert")
-
-    for idx, pos_dir in enumerate(position_dirs, start=1):
-        pos_name = pos_dir.name
-        zarr_out_path = output_dir / f"{pos_name}.zarr"
-
-        if progress_callback:
-            progress_callback(idx, total_positions, f"Converting {pos_name}")
-        if output_callback:
-            output_callback(f"\n[{idx}/{total_positions}] Converting: {pos_name}")
-
-        try:
-            # Check if output exists
-            if zarr_out_path.exists():
-                if overwrite:
-                    shutil.rmtree(zarr_out_path)
-                else:
-                    if output_callback:
-                        output_callback(f"  SKIPPED (exists): {zarr_out_path}")
-                    success_count += 1
-                    continue
-
-            # Collect and organize files in this position folder
-            files = _collect_files(pos_dir, patterns, recurse=False)
-            if not files:
-                if output_callback:
-                    output_callback("  SKIPPED (no files)")
-                continue
-
-            # Group files by channel and timepoint
-            organized, orig_channels, orig_timepoints = _organize_position_files(
-                files, channel_regex, time_regex
+        if compression_backend == "nvcomp" and total_positions < 2:
+            output_callback(
+                "WARNING: Only one position task is available, so nvCOMP compression will only use one GPU."
             )
 
-            # Convert to single OME-Zarr
-            _convert_position_to_zarr(
-                organized=organized,
-                out_path=zarr_out_path,
-                chunks=chunks,
+    if workers <= 1:
+        for idx, pos_dir in enumerate(position_dirs, start=1):
+            pos_name, ok, detail = _convert_position_worker(
+                pos_dir=pos_dir,
+                output_dir=output_dir,
+                patterns=patterns,
+                chan_list=chan_list,
+                chunk_mode=chunk_mode,
+                xy_chunk=xy_chunk,
+                z_chunk=z_chunk,
                 clevel=clevel,
+                compression_backend=compression_backend,
+                nvcomp_device=nvcomp_devices[0] if compression_backend == "nvcomp" else None,
                 threads=threads,
+                channel_regex=channel_regex,
+                time_regex=time_regex,
                 dtype=dtype,
+                overwrite=overwrite,
                 zarr_format=zarr_format,
-                output_callback=output_callback,
-                channel_labels=orig_channels,
+                channel_name_map=channel_name_map,
                 voxel_size_um=voxel_size_um,
             )
 
-            success_count += 1
+            if progress_callback:
+                progress_callback(idx, total_positions, f"Converting {pos_name}")
             if output_callback:
-                output_callback(f"  SUCCESS: {zarr_out_path.name}")
+                output_callback(f"\n[{idx}/{total_positions}] Converting: {pos_name}")
+                output_callback(f"  {detail}")
 
-        except Exception as e:
-            failed_positions.append((pos_name, str(e)))
-            if output_callback:
-                output_callback(f"  FAILED: {e}")
-            logger.error(f"Failed to convert {pos_name}: {e}\n{traceback.format_exc()}")
+            if ok:
+                success_count += 1
+            else:
+                failed_positions.append((pos_name, detail))
+    else:
+        worker_func = partial(
+            _convert_position_worker,
+            output_dir=output_dir,
+            patterns=patterns,
+            chan_list=chan_list,
+            chunk_mode=chunk_mode,
+            xy_chunk=xy_chunk,
+            z_chunk=z_chunk,
+            clevel=clevel,
+            compression_backend=compression_backend,
+            threads=threads,
+            channel_regex=channel_regex,
+            time_regex=time_regex,
+            dtype=dtype,
+            overwrite=overwrite,
+            zarr_format=zarr_format,
+            channel_name_map=channel_name_map,
+            voxel_size_um=voxel_size_um,
+        )
+
+        with ProcessPoolExecutor(max_workers=workers) as executor:
+            futures = {}
+            for idx, pos_dir in enumerate(position_dirs):
+                device_id = None
+                if compression_backend == "nvcomp":
+                    device_id = nvcomp_devices[idx % len(nvcomp_devices)]
+                future = executor.submit(
+                    worker_func,
+                    pos_dir,
+                    nvcomp_device=device_id,
+                )
+                futures[future] = pos_dir
+
+            for idx, future in enumerate(as_completed(futures), start=1):
+                pos_dir = futures[future]
+                pos_name = pos_dir.name
+                if progress_callback:
+                    progress_callback(idx, total_positions, f"Converting {pos_name}")
+                if output_callback:
+                    output_callback(f"\n[{idx}/{total_positions}] Converting: {pos_name}")
+
+                try:
+                    pos_name, ok, detail = future.result()
+                    if output_callback:
+                        output_callback(f"  {detail}")
+                    if ok:
+                        success_count += 1
+                    else:
+                        failed_positions.append((pos_name, detail))
+                except Exception as e:
+                    detail = str(e)
+                    failed_positions.append((pos_name, detail))
+                    if output_callback:
+                        output_callback(f"  FAILED: {detail}")
+                    logger.error(f"Failed to convert {pos_name}: {detail}\n{traceback.format_exc()}")
 
     summary = {
         "status": "completed",
@@ -1124,10 +1380,79 @@ def _convert_position_folders(
     return summary
 
 
+def _convert_position_worker(
+    pos_dir: Path,
+    output_dir: Path,
+    patterns: str,
+    chan_list: list[int] | None,
+    chunk_mode: str,
+    xy_chunk: int,
+    z_chunk: int,
+    clevel: int,
+    compression_backend: str,
+    nvcomp_device: int | None,
+    threads: int,
+    channel_regex: str,
+    time_regex: str,
+    dtype: str | None,
+    overwrite: bool,
+    zarr_format: int | None,
+    channel_name_map: dict[int, str] | None,
+    voxel_size_um: tuple[float, float, float] | None,
+) -> tuple[str, bool, str]:
+    """Convert one position folder and return a compact status tuple."""
+    _configure_thread_env(blosc_threads=1)
+    _set_nvcomp_device(nvcomp_device if compression_backend == "nvcomp" else None)
+
+    pos_name = pos_dir.name
+    zarr_out_path = output_dir / f"{pos_name}.zarr"
+
+    try:
+        if zarr_out_path.exists():
+            if overwrite:
+                shutil.rmtree(zarr_out_path)
+            else:
+                return pos_name, True, f"SKIPPED (exists): {zarr_out_path}"
+
+        files = _collect_files(pos_dir, patterns, recurse=False)
+        if not files:
+            return pos_name, True, "SKIPPED (no files)"
+
+        organized, orig_channels, _orig_timepoints = _organize_position_files(
+            files, channel_regex, time_regex, chan_list=chan_list
+        )
+        resolved_channel_labels = [
+            channel_name_map.get(chan_idx, f"C{chan_idx}") if channel_name_map else chan_idx
+            for chan_idx in orig_channels
+        ]
+
+        _convert_position_to_zarr(
+            organized=organized,
+            out_path=zarr_out_path,
+            chunk_mode=chunk_mode,
+            xy_chunk=xy_chunk,
+            z_chunk=z_chunk,
+            clevel=clevel,
+            compression_backend=compression_backend,
+            threads=threads,
+            dtype=dtype,
+            zarr_format=zarr_format,
+            output_callback=None,
+            channel_labels=resolved_channel_labels,
+            voxel_size_um=voxel_size_um,
+        )
+        return pos_name, True, f"SUCCESS: {zarr_out_path.name}"
+
+    except Exception as e:
+        logger.error(f"Failed to convert {pos_name}: {e}\n{traceback.format_exc()}")
+        return pos_name, False, f"FAILED: {e}"
+
+
 def _organize_position_files(
     files: list[str],
     channel_regex: str,
     time_regex: str,
+    chan_list: list[int] | None = None,
 ) -> tuple[dict[tuple[int, int], str], list[int], list[int]]:
     """
     Organize files by (channel, timepoint) indices.
@@ -1164,7 +1489,14 @@ def _organize_position_files(
 
     # Get unique sorted indices
     unique_channels = sorted({c for c, t, f in raw_data})
+    if chan_list is not None:
+        selected_channels = {int(c) for c in chan_list}
+        raw_data = [(c, t, f) for c, t, f in raw_data if c in selected_channels]
+        unique_channels = sorted({c for c, t, f in raw_data})
     unique_timepoints = sorted({t for c, t, f in raw_data})
+
+    if not raw_data:
+        raise ValueError("No files matched the selected channel filter")
 
     # Create mapping from raw indices to 0-based indices
     chan_map = {c: i for i, c in enumerate(unique_channels)}
@@ -1183,13 +1515,16 @@ def _organize_position_files(
 def _convert_position_to_zarr(
     organized: dict[tuple[int, int], str],
     out_path: Path,
-    chunks: tuple[int, ...],
+    chunk_mode: str,
+    xy_chunk: int,
+    z_chunk: int,
     clevel: int,
+    compression_backend: str,
     threads: int,
     dtype: str | None,
     zarr_format: int | None,
     output_callback: Callable | None,
-    channel_labels: list[int] | None = None,
+    channel_labels: list[str | int] | None = None,
     voxel_size_um: tuple[float, float, float] | None = None,
 ) -> None:
     """
@@ -1203,10 +1538,16 @@ def _convert_position_to_zarr(
         Mapping of (channel_idx, time_idx) -> file_path (0-based indices)
     out_path : Path
         Output zarr path
-    chunks : tuple
-        Chunk sizes (t, c, z, y, x)
+    chunk_mode : str
+        Chunking mode: 'fixed' or 'auto'
+    xy_chunk : int
+        Manual XY chunk size used in fixed mode
+    z_chunk : int
+        Manual Z chunk size used in fixed mode
     clevel : int
         Compression level
+    compression_backend : str
+        Compression backend: 'blosc' or 'nvcomp'
     threads : int
         Number of threads for parallel I/O
     dtype : str, optional
@@ -1215,13 +1556,11 @@ def _convert_position_to_zarr(
         Zarr version
     output_callback : callable, optional
         Output callback
-    channel_labels : list[int], optional
-        Original channel indices for labeling
+    channel_labels : list[str | int], optional
+        Original channel labels or friendly channel names
     voxel_size_um : tuple, optional
         Voxel sizes in microns (z, y, x)
     """
-    import tifffile
-
     if not organized:
         raise ValueError("No files to convert")
 
@@ -1243,12 +1582,12 @@ def _convert_position_to_zarr(
     root = open_zarr_group(str(out_path), overwrite=True, zarr_format=zarr_format or 2)
 
     # Align chunks to data shape
-    chunks_eff = (
-        min(chunks[0], n_timepoints),
-        min(chunks[1], n_channels),
-        min(chunks[2], z_size),
-        min(chunks[3], y_size),
-        min(chunks[4], x_size),
+    chunks_eff = resolve_chunk_shape(
+        (n_timepoints, n_channels, z_size, y_size, x_size),
+        arr_dtype,
+        chunk_mode=chunk_mode,
+        xy_chunk=xy_chunk,
+        z_chunk=z_chunk,
     )
 
     zds = create_zarr_array(
@@ -1257,38 +1596,22 @@ def _convert_position_to_zarr(
         chunks=chunks_eff,
         dtype=arr_dtype,
         clevel=clevel,
+        compression_backend=compression_backend,
     )
 
-    # Build lazy dask array for entire dataset
-    # Create delayed loaders for each file
-    def make_loader(fpath, target_dtype):
-        """Create a delayed loader for a single TIFF file."""
-        def _load():
-            data = tifffile.imread(fpath)
-            # Ensure 3D
-            if data.ndim == 2:
-                data = data[None, ...]
-            elif data.ndim > 3:
-                data = np.squeeze(data)
-                if data.ndim == 2:
-                    data = data[None, ...]
-            # Coerce dtype if needed
-            if data.dtype != target_dtype:
-                data = data.astype(target_dtype)
-            return data
-        return dask.delayed(_load)()
+    chunk_zyx = chunks_eff[2:]
 
-    # Build list of delayed arrays for each (t, c) position
+    # Build list of lazy arrays for each (t, c) position
     delayed_arrays = []
-    positions = []
-
     for (chan_idx, time_idx), file_path in sorted(organized.items()):
-        delayed_data = make_loader(file_path, arr_dtype)
-        darr = da.from_delayed(delayed_data, shape=(z_size, y_size, x_size), dtype=arr_dtype)
-        # Add singleton dimensions for t and c
-        darr = darr[None, None, :, :, :]  # Shape: (1, 1, Z, Y, X)
+        darr = _lazy_tiff_volume_to_dask(
+            file_path,
+            shape=(z_size, y_size, x_size),
+            dtype=arr_dtype,
+            chunks_zyx=chunk_zyx,
+        )
+        darr = darr[None, None, :, :, :]
         delayed_arrays.append((time_idx, chan_idx, darr))
-        positions.append((time_idx, chan_idx))
 
     # Build full 5D array by stacking
     # First, organize by timepoint then channel
@@ -1320,21 +1643,11 @@ def _convert_position_to_zarr(
     # Concatenate along time axis (axis=0)
     full_array = da.concatenate(timepoint_stacks, axis=0)
 
-    # Rechunk for optimal write performance
-    full_array = full_array.rechunk(chunks_eff)
-
     if output_callback:
         output_callback(f"  Writing with {threads} threads...")
 
-    # Configure dask for parallel I/O
-    dask.config.set({
-        "scheduler": "threads",
-        "num_workers": int(threads),
-        "optimization.fuse.active": True,
-    })
-
-    # Parallel write using da.store
-    da.store(full_array, zds, lock=True, compute=True)
+    _configure_thread_env(blosc_threads=1)
+    _store_dask_array(full_array, zds, threads=threads)
 
     # Build OME-NGFF metadata following bioio spec
     # Reference: https://github.com/bioio-devs/bioio-ome-zarr
@@ -1394,13 +1707,17 @@ def _convert_position_to_zarr(
 
     omero_channels = []
     for label in labels:
+        if isinstance(label, (int, np.integer)):
+            label_text = f"C{int(label)}"
+        else:
+            label_text = str(label).strip() or "Channel"
         channel_meta = {
             "active": True,
             "coefficient": 1,
             "color": grayscale_color,
             "family": "linear",
             "inverted": False,
-            "label": f"C{label}",
+            "label": label_text,
             "window": {
                 "start": dtype_min,
                 "end": dtype_max,
@@ -1505,8 +1822,12 @@ def _group_files_by_timepoint(
 def _convert_with_time_combine(
     files: list[str],
     output_dir: Path,
-    chunks: tuple[int, ...],
+    chunk_mode: str,
+    xy_chunk: int,
+    z_chunk: int,
     clevel: int,
+    compression_backend: str,
+    nvcomp_devices: list[int],
     threads: int,
     workers: int,
     chan_list: list[int] | None,
@@ -1548,8 +1869,12 @@ def _convert_with_time_combine(
                 convert_single_file(
                     in_path=f,
                     out_dir=str(output_dir),
-                    chunks=chunks,
+                    chunk_mode=chunk_mode,
+                    xy_chunk=xy_chunk,
+                    z_chunk=z_chunk,
                     clevel=clevel,
+                    compression_backend=compression_backend,
+                    nvcomp_device=nvcomp_devices[0] if compression_backend == "nvcomp" else None,
                     threads=threads,
                     channels=chan_list,
                     times=time_list,
@@ -1566,8 +1891,11 @@ def _convert_with_time_combine(
         convert_func = partial(
             _convert_file_worker,
             out_dir=str(output_dir),
-            chunks=chunks,
+            chunk_mode=chunk_mode,
+            xy_chunk=xy_chunk,
+            z_chunk=z_chunk,
             clevel=clevel,
+            compression_backend=compression_backend,
             threads=threads,
             chan_sel=chan_list,
             time_sel=time_list,
@@ -1578,7 +1906,17 @@ def _convert_with_time_combine(
         )
 
         with ProcessPoolExecutor(max_workers=workers) as executor:
-            futures = {executor.submit(convert_func, f): f for f in files}
+            futures = {}
+            for idx, f in enumerate(files):
+                device_id = None
+                if compression_backend == "nvcomp":
+                    device_id = nvcomp_devices[idx % len(nvcomp_devices)]
+                future = executor.submit(
+                    convert_func,
+                    f,
+                    nvcomp_device=device_id,
+                )
+                futures[future] = f
 
             for idx, future in enumerate(as_completed(futures), start=1):
                 f = futures[future]
@@ -1613,6 +1951,12 @@ def _convert_with_time_combine(
                 out_dir=output_dir,
                 channel_token=token,
                 zarr_format=zarr_format,
+                clevel=clevel,
+                threads=threads,
+                chunk_mode=chunk_mode,
+                xy_chunk=xy_chunk,
+                z_chunk=z_chunk,
+                compression_backend=compression_backend,
             )
             concat_success += 1
             if output_callback:
@@ -1647,6 +1991,12 @@ def _concatenate_timepoint_zarrs(
     out_dir: Path,
     channel_token: str | None,
     zarr_format: int | None,
+    clevel: int,
+    threads: int,
+    chunk_mode: str,
+    xy_chunk: int,
+    z_chunk: int,
+    compression_backend: str,
 ) -> None:
     """
     Concatenate individual timepoint zarrs into single time series.
@@ -1680,6 +2030,14 @@ def _concatenate_timepoint_zarrs(
     out_name = f"{base_name}.zarr" if not channel_token else f"{base_name}_C{channel_token}.zarr"
     combined_path = out_dir / out_name
 
+    if len(zarr_paths) == 1:
+        source_path = zarr_paths[0]
+        if source_path != combined_path:
+            if combined_path.exists():
+                shutil.rmtree(combined_path)
+            shutil.move(str(source_path), str(combined_path))
+        return
+
     if combined_path.exists():
         for _retry in range(3):
             try:
@@ -1691,21 +2049,25 @@ def _concatenate_timepoint_zarrs(
     # Create and write
     root = open_zarr_group(str(combined_path), overwrite=False, zarr_format=2)
 
-    t, c, z, y, x = stacked.shape
-    chunk_y = min(1024, y)
-    chunk_x = min(1024, x)
-    chunks = (1, c, z, chunk_y, chunk_x)
+    chunks = resolve_chunk_shape(
+        stacked.shape,
+        np.dtype(stacked.dtype),
+        chunk_mode=chunk_mode,
+        xy_chunk=xy_chunk,
+        z_chunk=z_chunk,
+    )
 
     combined_arr = create_zarr_array(
         root, "0",
         shape=stacked.shape,
         chunks=chunks,
         dtype=stacked.dtype,
-        clevel=1,
+        clevel=clevel,
+        compression_backend=compression_backend,
     )
 
-    dask.config.set({"scheduler": "threads", "num_workers": 32})
-    da.store(stacked, combined_arr, lock=True, compute=True)
+    _configure_thread_env(blosc_threads=1)
+    _store_dask_array(stacked, combined_arr, threads=threads)
 
     # Add metadata
     root.attrs.update({
@@ -1763,9 +2125,11 @@ if __name__ == "__main__":
         channels: str | None = None,
         times: str | None = None,
         channel_regex: str = r"_([^_]+)_T\d+",
+        chunk_mode: str = "fixed",
         xy: int = 1024,
         z: int = 64,
         clevel: int = 1,
+        compression_backend: str = "blosc",
         threads: int = 8,
         workers: int = 1,
         combine_time: bool = False,
@@ -1788,9 +2152,11 @@ if __name__ == "__main__":
             channels=channels,
             times=times,
             channel_regex=channel_regex,
+            chunk_mode=chunk_mode,
             xy_chunk=xy,
             z_chunk=z,
             clevel=clevel,
+            compression_backend=compression_backend,
             threads=threads,
             workers=workers,
             combine_time=combine_time,

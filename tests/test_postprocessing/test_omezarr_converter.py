@@ -348,7 +348,8 @@ def test_convert_single_file_basic(temp_output_dir, synthetic_3d_volume):
     output_path = convert_single_file(
         in_path=str(tiff_path),
         out_dir=str(temp_output_dir),
-        chunks=(1, 1, 20, 100, 100),
+        xy_chunk=100,
+        z_chunk=20,
         clevel=1,
         threads=2,
         overwrite=True,
@@ -398,6 +399,7 @@ def test_convert_folder_empty(temp_output_dir):
         input_dir=str(input_dir),
         output_dir=str(output_dir),
         patterns="*.tif",
+        preserve_structure=False,
     )
 
     assert result["status"] == "no_files"
@@ -427,6 +429,7 @@ def test_convert_folder_with_files(temp_output_dir, synthetic_3d_volume):
         workers=1,
         overwrite=True,
         combine_time=False,  # Disable time combining for simple test
+        preserve_structure=False,
     )
 
     assert result["status"] == "completed"
@@ -465,6 +468,7 @@ def test_convert_folder_with_callbacks(temp_output_dir, synthetic_3d_volume):
         progress_callback=progress_cb,
         output_callback=output_cb,
         workers=1,
+        preserve_structure=False,
     )
 
     assert len(progress_calls) > 0
@@ -497,6 +501,7 @@ def test_convert_folder_parallel(temp_output_dir, synthetic_3d_volume):
         output_dir=str(output_dir),
         workers=1,
         overwrite=True,
+        preserve_structure=False,
     )
 
     assert result["status"] == "completed"
@@ -622,6 +627,7 @@ def test_convert_folder_invalid_pattern(temp_output_dir):
         input_dir=str(input_dir),
         output_dir=str(temp_output_dir / "output"),
         patterns="*.tif",
+        preserve_structure=False,
     )
 
     assert result["status"] == "no_files"
