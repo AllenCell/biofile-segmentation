@@ -90,3 +90,66 @@ jobs:
           files: |
             dist/BFS2-Installer.exe
             dist/BFS2-Installer
+
+  # Auto-update the "latest" release on pushes to main so
+  # README download links (releases/latest/download/) always work
+  update-latest:
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download Windows installer
+        uses: actions/download-artifact@v4
+        with:
+          name: BFS2-Installer.exe
+          path: dist/
+
+      - name: Download Linux installer
+        uses: actions/download-artifact@v4
+        with:
+          name: BFS2-Installer
+          path: dist/
+
+      - name: Get version from pyproject.toml
+        id: version
+        run: |
+          VERSION=$(python -c "
+          import re
+          with open('pyproject.toml') as f:
+              m = re.search(r'version\s*=\s*\"([^\"]+)\"', f.read())
+              print(m.group(1) if m else '0.0.0')
+          ")
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Version: $VERSION"
+
+      - name: Delete existing latest release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete latest --yes --cleanup-tag 2>/dev/null || true
+
+      - name: Create latest release with installers
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create latest \
+            dist/BFS2-Installer.exe \
+            dist/BFS2-Installer \
+            --title "BFS2 v${{ steps.version.outputs.version }} (Latest)" \
+            --notes "Auto-built installers from \`main\` branch.
+
+          **Downloads:**
+          - **Windows**: BFS2-Installer.exe
+          - **Linux**: BFS2-Installer
+
+          Built from commit: ${{ github.sha }}
+          Date: $(date -u +%Y-%m-%d)
+
+          Run the installer — no Python, Git, or command line experience needed." \
+            --latest

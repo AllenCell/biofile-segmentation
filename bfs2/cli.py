@@ -905,7 +905,7 @@ class BFS2CLI:
                 if not top_level.is_dir() or top_level.name.startswith((".", "_")) or top_level.name in _SKIP_DIRS:
                     continue
                 for candidate in _iter_conversion_dirs(top_level):
-                    rel_name = str(candidate.relative_to(project_path))
+                    rel_name = str(candidate.relative_to(project_path)).replace("\\", "/")
                     is_mask = _is_mask_folder(rel_name)
                     if (is_mask and include_mask_folders) or (not is_mask and include_image_folders):
                         available_labels.add(rel_name)
@@ -1083,11 +1083,19 @@ class BFS2CLI:
         def _filter_by_selected_zarrs(items: list) -> list:
             if not selected_zarr_dirs:
                 return items
-            selected_set = set(selected_zarr_dirs)
+            selected_set = {
+                normalized
+                for normalized in (_normalize_selected_zarr_dir(sel) for sel in selected_zarr_dirs)
+                if normalized
+            }
             return [
                 item
                 for item in items
-                if any(sel in item.get("name", "") or sel in item.get("relative_path", "") for sel in selected_set)
+                if any(
+                    sel in str(item.get("name", "")).replace("\\", "/").strip("/")
+                    or sel in str(item.get("relative_path", "")).replace("\\", "/").strip("/")
+                    for sel in selected_set
+                )
             ]
 
         # Build artifact items from selected_artifact_items labels

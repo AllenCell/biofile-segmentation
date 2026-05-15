@@ -10,24 +10,24 @@
 
 ---
 
-##  Key Features
+## Key Features
 
--  **Advanced Segmentation**: Cellpose 4 with TensorRT acceleration for nuclei/cell segmentation, Nellie for organelle structure segmentation
--  **Label-Free Prediction**: Brightfield-to-fluorescence virtual staining using CytoDL DynUNet models with PyTorch and TensorRT backends
--  **Intelligent Denoising**: Cellpose 3 denoising in isolated environment for optimal results
--  **GPU-Accelerated Processing**: Dual-GPU support with per-stage device selection, CUDA-optimized tracking and feature extraction
--  **GUI + Headless Parity**: Optimize parameters interactively in the Streamlit GUI, then run identical settings headlessly on large batches via CLI
--  **Comprehensive Tracking**: Nucleus tracking with mitosis detection, gap closing, and physical-unit distance metrics
--  **Rich Feature Extraction**: 50+ morphological, intensity, and texture features with CellProfiler measure integration
--  **OME-Zarr Postprocessing**: Auto-discovery and conversion of all output folders (preprocessed, segmented, tracked, label-free) to OME-Zarr with manifest generation
--  **Multi-Format Support**: ND2, CZI, OME-TIFF, and standard TIFF files
--  **Scalable Batch Processing**: CSV-driven file lists with per-file scene/timepoint overrides, automatic timepoint clamping for heterogeneous datasets
--  **Well-Documented**: 150+ parameters with detailed guides and examples
--  **Thoroughly Tested**: 700+ tests across unit, integration, and GUI test suites
+- **Advanced Segmentation**: Cellpose 4 with TensorRT acceleration for nuclei/cell segmentation, Nellie for organelle structure segmentation
+- **Label-Free Prediction**: Brightfield-to-fluorescence virtual staining using CytoDL DynUNet models with PyTorch and TensorRT backends
+- **Intelligent Denoising**: Cellpose 3 denoising in isolated environment for optimal results
+- **GPU-Accelerated Processing**: Dual-GPU support with per-stage device selection, CUDA-optimized tracking and feature extraction
+- **GUI + Headless Parity**: Optimize parameters interactively in the Streamlit GUI, then run identical settings headlessly on large batches via CLI
+- **Comprehensive Tracking**: Nucleus tracking with mitosis detection, gap closing, and physical-unit distance metrics
+- **Rich Feature Extraction**: 50+ morphological, intensity, and texture features with CellProfiler measure integration
+- **OME-Zarr Postprocessing**: Auto-discovery and conversion of all output folders (preprocessed, segmented, tracked, label-free) to OME-Zarr with manifest generation
+- **Multi-Format Support**: ND2, CZI, OME-TIFF, and standard TIFF files
+- **Scalable Batch Processing**: CSV-driven file lists with per-file scene/timepoint overrides, automatic timepoint clamping for heterogeneous datasets
+- **Well-Documented**: 150+ parameters with detailed guides and examples
+- **Thoroughly Tested**: 700+ tests across unit, integration, and GUI test suites
 
 ---
 
-##  Quick Start
+## Quick Start
 
 ### Installation
 
@@ -38,11 +38,78 @@ Download the BFS2 installer — no Python, Git, or command line experience neede
 | **Windows** | [BFS2-Installer.exe](https://github.com/AllenCell/biofile-segmentation/releases/latest/download/BFS2-Installer.exe) |
 | **Linux** | [BFS2-Installer](https://github.com/AllenCell/biofile-segmentation/releases/latest/download/BFS2-Installer) |
 
-Run the installer, choose your options (Python version, GPU support, denoising), and it handles everything — downloads `uv`, clones BFS2, creates both environments, and generates launch scripts.
+#### Windows Installation
 
-After installation, launch BFS2 using the generated scripts:
-- **Windows**: double-click `bfs2-ui.bat`
-- **Linux**: run `./bfs2-ui.sh`
+1. **Download** `BFS2-Installer.exe` from the link above
+2. **Double-click** `BFS2-Installer.exe` to launch the graphical installer
+   - Windows may show a SmartScreen warning since the app is unsigned — click **"More info"** then **"Run anyway"**
+3. **Configure your options** in the installer window:
+   - **Install directory**: Where BFS2 will be installed (default: `C:\Users\<you>\BFS2`)
+   - **Python version**: 3.13 (recommended)
+   - **GPU support**: Check if you have an NVIDIA GPU with CUDA (6GB+ VRAM recommended)
+   - **CP3 denoising**: Check to install the Cellpose 3 denoising environment (optional)
+   - **Dev tools**: Check if you plan to develop/contribute to BFS2
+4. **Click "Install"** and wait for the process to complete (5-15 minutes depending on options)
+5. **Launch BFS2** by double-clicking the generated `bfs2-ui.bat` script in your install directory
+
+**CLI mode** (for automated/headless installs):
+```powershell
+# Download and run with default settings
+.\BFS2-Installer.exe --no-gui
+
+# Custom options
+.\BFS2-Installer.exe --no-gui --install-dir D:\BFS2 --no-gpu --no-cp3
+```
+
+#### Linux Installation
+
+1. **Download** the `BFS2-Installer` binary from the link above
+2. **Make it executable** and run:
+   ```bash
+   chmod +x BFS2-Installer
+   ./BFS2-Installer
+   ```
+   - If a display is available, the graphical installer will launch
+   - On headless servers, it automatically falls back to CLI mode
+3. **Configure your options** (same as Windows above):
+   - Install directory (default: `~/BFS2`)
+   - Python version: 3.13 (recommended) or 3.14
+   - GPU support, CP3 denoising, dev tools
+4. **Click "Install"** (GUI) or follow the prompts (CLI) — 5-15 minutes
+5. **Launch BFS2**:
+   ```bash
+   ./bfs2-ui.sh
+   ```
+
+**CLI mode** (recommended for servers without a display):
+```bash
+# Default settings (GPU + CP3 denoising)
+./BFS2-Installer --no-gui
+
+# CPU-only, skip denoising
+./BFS2-Installer --no-gui --install-dir /opt/bfs2 --no-gpu --no-cp3
+
+# Custom Python version with dev tools
+./BFS2-Installer --no-gui --python 3.14 --dev
+```
+
+#### What the Installer Does
+
+The installer automates the entire setup process:
+1. Downloads and installs the `uv` package manager (fast, Rust-based)
+2. Clones the BFS2 repository (or uses bundled source for offline installs)
+3. Creates a Python virtual environment with the selected version
+4. Installs all BFS2 dependencies (including GPU packages if selected)
+5. Optionally creates a separate Cellpose 3 environment for denoising
+6. Generates launch scripts (`bfs2-ui.bat`/`bfs2-ui.sh` for GUI, `bfs2-cli.bat`/`bfs2-cli.sh` for headless)
+
+#### After Installation
+
+| Task | Windows | Linux |
+|------|---------|-------|
+| **Launch GUI** | Double-click `bfs2-ui.bat` | `./bfs2-ui.sh` |
+| **Run headless** | `bfs2-cli.bat batch files.csv --params params.csv` | `./bfs2-cli.sh batch files.csv --params params.csv` |
+| **Update BFS2** | Re-run the installer in the same directory | Re-run the installer in the same directory |
 
 > **Other install methods** (install scripts, manual uv, conda): See the **[Installation Guide](docs/installation.md)** for all options.
 
@@ -77,12 +144,12 @@ tracks = tracker.track(
 
 ---
 
-##  System Requirements
+## System Requirements
 
 ### Minimum Requirements
-- **OS**: Windows 10+, Ubuntu 20.04+, or macOS 11+
+- **OS**: Windows 10+, Ubuntu 20.04+
 - **Python**: 3.12 - 3.14 (installer downloads automatically)
-- **RAM**: 32GB recommended for large datasets
+- **RAM**: 32GB minimum 64-128GB+ for large datasets
 - **Storage**: 10GB+ for software and models
 
 ### Supported Python Versions
@@ -95,7 +162,7 @@ tracks = tracker.track(
 
 ### GPU Requirements (Recommended)
 - **GPU**: NVIDIA GPU with 6GB+ VRAM (compute capability >= 6.0)
-- **CUDA**: 12.x or 13.x
+- **CUDA**: 13.x
 - **Drivers**: Latest NVIDIA drivers
 
 ### No Pre-installed Python Required
@@ -103,7 +170,7 @@ The installer uses `uv` which automatically downloads and manages Python version
 
 ---
 
-##  Features Overview
+## Features Overview
 
 ### Preprocessing Pipeline
 
@@ -205,7 +272,7 @@ The installer uses `uv` which automatically downloads and manages Python version
 
 ---
 
-##  Documentation
+## Documentation
 
 - **[Full Documentation](https://allencell.github.io/biofile-segmentation/)** - Complete guides and API reference
 - **[Parameter Guide](docs/BFS2_Parameter_Guide.md)** - All 150+ parameters explained
@@ -218,7 +285,7 @@ The installer uses `uv` which automatically downloads and manages Python version
 
 ---
 
-##  Usage
+## Usage
 
 ### Streamlit GUI
 
@@ -349,7 +416,7 @@ and guide to writing your own plugins.
 
 ---
 
-##  Example Workflows
+## Example Workflows
 
 ### Basic Segmentation
 
@@ -406,7 +473,7 @@ print(f"Analyzed {results['num_tracks']} nuclei across {results['num_timepoints'
 
 ---
 
-##  Project Structure
+## Project Structure
 
 ```
 BFS/
@@ -435,7 +502,7 @@ BFS/
 
 ---
 
-##  Contributing
+## Contributing
 
 We welcome contributions! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
 
@@ -605,7 +672,7 @@ A PostToolUse hook automatically runs `ruff format` after Claude edits Python fi
 
 ---
 
-##  Testing
+## Testing
 
 BFS2 has comprehensive test coverage:
 
@@ -632,7 +699,7 @@ See [TESTING.md](TESTING.md) for detailed testing documentation.
 
 ---
 
-##  Citation
+## Citation
 
 If you use BFS2 in your research, please cite:
 
@@ -654,7 +721,7 @@ This software uses Cellpose 3 and 4. Please cite:
 
 ---
 
-##  License
+## License
 
 BFS2 is licensed under the **BSD 3-Clause License**. See [LICENSE](LICENSE) for details.
 
@@ -690,7 +757,7 @@ If you experience issues viewing OME-Zarr files in napari with the `napari-ome-z
 
 ---
 
-##  Acknowledgments
+## Acknowledgments
 
 - **Cellpose Team**: For the excellent segmentation and denoising models
 - **Napari Team**: For the powerful visualization framework
@@ -700,7 +767,7 @@ If you experience issues viewing OME-Zarr files in napari with the `napari-ome-z
 
 ---
 
-##  Roadmap
+## Roadmap
 
 ### Current Version (v2.0.0)
 - Complete refactored architecture with typed request/result pattern
@@ -725,16 +792,11 @@ If you experience issues viewing OME-Zarr files in napari with the `napari-ome-z
 - Docker containers
 - Cloud processing integration
 
-### Future Enhancements (v2.2.0+)
-- Multi-object segmentation (nuclei + cytoplasm)
-- Advanced visualization (3D rendering)
-- Machine learning model training UI
-- Integration with OMERO
 
 ---
 
 <!-- Screenshots section: uncomment when images are added to docs/images/
-##  Screenshots
+## Screenshots
 
 ### Streamlit GUI
 ![Streamlit Interface](docs/images/streamlit_gui.png)

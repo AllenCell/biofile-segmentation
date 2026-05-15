@@ -434,7 +434,24 @@ jobs:
           git fetch origin main
           git checkout origin/main
           pytest -m benchmark --benchmark-json=baseline.json
-          python scripts/compare_benchmarks.py baseline.json output.json
+          python -c "
+          import json, sys
+          with open('baseline.json') as f: baseline = json.load(f)
+          with open('output.json') as f: current = json.load(f)
+          has_regression = False
+          # Compare benchmark results
+          for bench in current.get('benchmarks', []):
+              name = bench['name']
+              base = next((b for b in baseline.get('benchmarks', []) if b['name'] == name), None)
+              if base:
+                  ratio = bench['stats']['mean'] / base['stats']['mean']
+                  status = 'REGRESSION' if ratio > 1.1 else 'OK'
+                  print(f'{name}: {ratio:.2f}x ({status})')
+                  if ratio > 1.1:
+                      has_regression = True
+          if has_regression:
+              sys.exit(1)
+          "
 ```
 
 ---
