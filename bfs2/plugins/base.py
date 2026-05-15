@@ -84,6 +84,7 @@ class PluginWidget:
     step: float | None = None
     options: list[str] | None = None
     help: str = ""
+    advanced: bool = False
 
 
 @dataclass

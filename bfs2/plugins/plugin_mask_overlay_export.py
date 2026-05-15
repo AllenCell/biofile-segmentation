@@ -26,6 +26,48 @@ from bfs2.plugins.base import BFS2Plugin, PluginResult, PluginWidget
 
 logger = logging.getLogger(__name__)
 
+# Default glob patterns for mask TIFFs keyed by pipeline source.
+_MASK_GLOBS_OVL: dict[str, str] = {
+    "segmented": "*_cp_masks.tif",
+    "tracked": "*_tracked.tif",
+}
+
+
+def _resolve_dir_ovl(
+    explicit_path: str | None, source_key: str, input_images: dict[str, Path], project_root: Path
+) -> Path | None:
+    """Return the directory to use, preferring an explicit override."""
+    normalized = (explicit_path or "").strip()
+    if normalized:
+        p = Path(normalized)
+        if not p.is_absolute():
+            p = project_root / p
+        if p.is_dir() or p.is_file():
+            return p if p.is_dir() else p.parent
+        return None
+    return input_images.get(source_key)
+
+
+def _only_tiff_ovl(paths: list[Path]) -> list[Path]:
+    """Keep only paths with a TIFF extension."""
+    return [p for p in paths if p.suffix.lower() in {".tif", ".tiff"}]
+
+
+def _glob_tifs_ovl(directory: Path, source_key: str, custom_glob: str) -> list[Path]:
+    """Find TIFFs using source-specific pattern with ``*.tif`` fallback."""
+    if custom_glob:
+        files = _only_tiff_ovl(sorted(directory.glob(custom_glob)))
+        if files:
+            return files
+
+    default_pat = _MASK_GLOBS_OVL.get(source_key, "")
+    if default_pat:
+        files = sorted(directory.glob(default_pat))
+        if files:
+            return files
+
+    return sorted(list(directory.glob("*.tif")) + list(directory.glob("*.tiff")))
+
 
 class MaskOverlayExportPlugin(BFS2Plugin):
     """Export images with mask contour overlays as PNG files.
@@ -99,6 +141,33 @@ class MaskOverlayExportPlugin(BFS2Plugin):
                 default="random",
                 help="Color for mask contours",
             ),
+            PluginWidget(
+                key="image_path",
+                label="Image Directory (override)",
+                widget_type="file_path",
+                default="",
+                help="Explicit image directory. Leave empty to use Image Source above.",
+                advanced=True,
+            ),
+            PluginWidget(
+                key="mask_path",
+                label="Mask Directory (override)",
+                widget_type="file_path",
+                default="",
+                help="Explicit mask directory. Leave empty to use Mask Source above.",
+                advanced=True,
+            ),
+            PluginWidget(
+                key="mask_glob",
+                label="Mask Glob Pattern",
+                widget_type="text_input",
+                default="",
+                help=(
+                    "Glob pattern for mask files. Leave empty to auto-detect "
+                    "(*_cp_masks.tif for segmented, *_tracked.tif for tracked)."
+                ),
+                advanced=True,
+            ),
         ]
 
     def validate_inputs(
@@ -106,9 +175,11 @@ class MaskOverlayExportPlugin(BFS2Plugin):
         params: dict[str, Any],
         input_images: dict[str, Path],
     ) -> str | None:
-        for key in ("image_source", "mask_source"):
+        image_override = (params.get("image_path") or "").strip()
+        mask_override = (params.get("mask_path") or "").strip()
+        for key, override in [("image_source", image_override), ("mask_source", mask_override)]:
             src = params.get(key, "")
-            if src and src not in input_images:
+            if not override and src and src not in input_images:
                 return f"'{src}' not found. Available: {', '.join(sorted(input_images.keys()))}"
         return None
 
@@ -120,15 +191,23 @@ class MaskOverlayExportPlugin(BFS2Plugin):
     ) -> PluginResult:
         from tifffile import imread
 
-        image_dir = input_images[params["image_source"]]
-        mask_dir = input_images[params["mask_source"]]
+        image_src = params.get("image_source", "preprocessed")
+        mask_src = params.get("mask_source", "tracked")
+        image_dir = _resolve_dir_ovl(params.get("image_path", ""), image_src, input_images, project_root)
+        mask_dir = _resolve_dir_ovl(params.get("mask_path", ""), mask_src, input_images, project_root)
+        if image_dir is None:
+            return PluginResult(success=False, error_message=f"Image directory not found for '{image_src}'")
+        if mask_dir is None:
+            return PluginResult(success=False, error_message=f"Mask directory not found for '{mask_src}'")
+
         z_slice = int(params.get("z_slice", 0))
         thickness = int(params.get("contour_thickness", 2))
         brightness_pct = params.get("brightness_percentile", 99.5)
         color_mode = params.get("colormap", "random")
+        mask_glob = (params.get("mask_glob") or "").strip()
 
         image_files = sorted(image_dir.glob("*.tif"))
-        mask_files = sorted(mask_dir.glob("*.tif"))
+        mask_files = _glob_tifs_ovl(mask_dir, mask_src, mask_glob)
 
         if not image_files:
             return PluginResult(

@@ -15,6 +15,7 @@ import numpy as np
 import pytest
 
 from bfs2.plugins.plugin_spheroid_thickness import (
+    _KNOWN_MASK_GLOBS,
     PlotOptions,
     SpheroidThicknessPlugin,
     _auto_discover_labels_path,
@@ -107,12 +108,12 @@ class TestAutoDiscoverLabelsPath:
     def test_finds_matching_files_under_segmented(self, tmp_path):
         segmented = tmp_path / "segmented"
         segmented.mkdir()
-        (segmented / "sampleA_colony_mask_3d.tif").touch()
-        (segmented / "sampleB_colony_mask_3d.tif").touch()
+        (segmented / "sampleA_cp_masks.tif").touch()
+        (segmented / "sampleB_cp_masks.tif").touch()
 
         result = _auto_discover_labels_path(
             {"segmented": segmented},
-            "*_colony_mask_3d.tif",
+            "*_cp_masks.tif",
         )
         assert result == segmented
 
@@ -120,12 +121,12 @@ class TestAutoDiscoverLabelsPath:
         segmented = tmp_path / "segmented"
         sub = segmented / "scene_01"
         sub.mkdir(parents=True)
-        (sub / "colony_mask_3d.tif").touch()
-        (sub / "other_colony_mask_3d.tif").touch()
+        (sub / "sampleA_cp_masks.tif").touch()
+        (sub / "sampleB_cp_masks.tif").touch()
 
         result = _auto_discover_labels_path(
             {"segmented": segmented},
-            "*_colony_mask_3d.tif",
+            "*_cp_masks.tif",
         )
         assert result == sub
 
@@ -134,11 +135,11 @@ class TestAutoDiscoverLabelsPath:
         tracked = tmp_path / "tracked"
         segmented.mkdir()
         tracked.mkdir()
-        (tracked / "sampleA_colony_mask_3d.tif").touch()
+        (tracked / "sampleA_cp_masks.tif").touch()
 
         result = _auto_discover_labels_path(
             {"segmented": segmented, "tracked": tracked},
-            "*_colony_mask_3d.tif",
+            "*_cp_masks.tif",
         )
         assert result == tracked
 
@@ -147,26 +148,52 @@ class TestAutoDiscoverLabelsPath:
         features.mkdir()
         result = _auto_discover_labels_path(
             {"features": features},
-            "*_colony_mask_3d.tif",
+            "*_cp_masks.tif",
         )
         assert result == features
 
     def test_returns_none_when_nothing_available(self, tmp_path):
-        result = _auto_discover_labels_path({}, "*_colony_mask_3d.tif")
+        result = _auto_discover_labels_path({}, "*_cp_masks.tif")
         assert result is None
+
+    def test_fallback_globs_find_cp_masks_when_primary_misses(self, tmp_path):
+        """When the primary glob doesn't match, fallback_globs should still find files."""
+        segmented = tmp_path / "segmented"
+        segmented.mkdir()
+        (segmented / "scene_cp_masks.tif").touch()
+
+        result = _auto_discover_labels_path(
+            {"segmented": segmented},
+            "*_colony_mask_3d.tif",
+            fallback_globs=_KNOWN_MASK_GLOBS,
+        )
+        assert result == segmented
+
+    def test_empty_primary_glob_uses_fallbacks(self, tmp_path):
+        """An empty batch_glob should fall through to fallback patterns."""
+        segmented = tmp_path / "segmented"
+        segmented.mkdir()
+        (segmented / "scene_cp_masks.tif").touch()
+
+        result = _auto_discover_labels_path(
+            {"segmented": segmented},
+            "",
+            fallback_globs=_KNOWN_MASK_GLOBS,
+        )
+        assert result == segmented
 
 
 @pytest.mark.unit
 class TestPluginValidateInputs:
-    def test_blank_labels_path_with_matches_passes(self, tmp_path):
+    def test_blank_labels_path_with_cp_masks_passes(self, tmp_path):
         plugin = SpheroidThicknessPlugin()
         segmented = tmp_path / "segmented"
         segmented.mkdir()
-        (segmented / "scene_colony_mask_3d.tif").touch()
+        (segmented / "scene_cp_masks.tif").touch()
 
         assert (
             plugin.validate_inputs(
-                {"labels_path": "", "batch_glob": "*_colony_mask_3d.tif"},
+                {"labels_path": "", "batch_glob": ""},
                 {"segmented": segmented},
             )
             is None
@@ -175,7 +202,7 @@ class TestPluginValidateInputs:
     def test_blank_labels_path_without_matches_fails(self, tmp_path):
         plugin = SpheroidThicknessPlugin()
         error = plugin.validate_inputs(
-            {"labels_path": "", "batch_glob": "*_colony_mask_3d.tif"},
+            {"labels_path": "", "batch_glob": ""},
             {},
         )
         assert error is not None
@@ -196,6 +223,18 @@ class TestPluginValidateInputs:
         widgets = {w.key: w for w in plugin.get_widgets()}
         assert widgets["labels_path"].default == ""
         assert widgets["spacing"].default == ""
+        assert widgets["batch_glob"].default == ""
+
+    def test_advanced_widgets_marked(self):
+        """batch_glob, time_regex, and cells_csv should be marked as advanced."""
+        plugin = SpheroidThicknessPlugin()
+        widgets = {w.key: w for w in plugin.get_widgets()}
+        assert widgets["batch_glob"].advanced is True
+        assert widgets["time_regex"].advanced is True
+        assert widgets["cells_csv"].advanced is True
+        # Core widgets should NOT be advanced.
+        assert widgets["labels_path"].advanced is False
+        assert widgets["spacing"].advanced is False
 
 
 @pytest.mark.unit

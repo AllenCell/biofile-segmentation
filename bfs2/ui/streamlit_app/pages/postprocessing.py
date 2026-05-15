@@ -2000,9 +2000,17 @@ def _render_plugins_tab() -> None:
 
             st.markdown("**Parameters:**")
             widget_params: dict[str, Any] = {}
-            for widget in plugin.get_widgets():
+            all_widgets = plugin.get_widgets()
+            normal_widgets = [w for w in all_widgets if not getattr(w, "advanced", False)]
+            advanced_widgets = [w for w in all_widgets if getattr(w, "advanced", False)]
+            for widget in normal_widgets:
                 value = _render_plugin_widget(widget, plugin, params)
                 widget_params[widget.key] = value
+            if advanced_widgets:
+                with st.expander("Advanced", expanded=False):
+                    for widget in advanced_widgets:
+                        value = _render_plugin_widget(widget, plugin, params)
+                        widget_params[widget.key] = value
 
             plugin_widget_params[selected_name] = widget_params
             err = plugin.validate_inputs(widget_params, input_images)
