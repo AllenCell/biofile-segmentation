@@ -1,0 +1,527 @@
+"""Headless filelist CSV generation from raw inputs.
+
+Provides two entry points for ``bfs run``:
+
+* :func:`generate_filelist_from_single_path` — start from one multi-scene
+  CZI/ND2 file; emit one row per scene.
+* :func:`generate_filelist_from_paths_csv` — start from a sparse "skeleton"
+  CSV listing one or more files in a ``path`` column; expand each file into
+  its per-scene rows. Any non-empty cells in the input CSV are honored;
+  everything else is filled in.
+
+Both modes optionally compute 3D bounding-box crop coordinates per selected
+scene (when ``crop_params.crop_enabled`` is True), mirroring what the
+Streamlit GUI does on the "Load Data" page so the resulting CSV is
+byte-compatible with what ``bfs batch`` already consumes.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from bfs2.config.parameter_schema import CropParameters
+from bfs2.io.metadata_extractor import extract_metadata
+from bfs2.io.scene_resolver import resolve_selected_scenes
+from bfs2.preprocessing.crop import calculate_test_crop_coords
+
+logger = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# Public schema (must match bfs2/ui/streamlit_app/pages/load_data.py:2440)
+# ---------------------------------------------------------------------------
+
+CSV_COLUMN_ORDER: list[str] = [
+    "path",
+    "br_path",
+    "scene_index",
+    "valid",
+    "selected",
+    "scenes",
+    "tp_start",
+    "tp_end",
+    "channels",
+    "crop_z_min",
+    "crop_z_max",
+    "crop_y_min",
+    "crop_y_max",
+    "crop_x_min",
+    "crop_x_max",
+]
+
+_CROP_COLUMNS: tuple[str, ...] = (
+    "crop_z_min",
+    "crop_z_max",
+    "crop_y_min",
+    "crop_y_max",
+    "crop_x_min",
+    "crop_x_max",
+)
+
+
+# ---------------------------------------------------------------------------
+# Public types
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class FilelistInputRow:
+    """One row of the input skeleton CSV (or a single synthesized row in --path mode).
+
+    Cells from the input CSV that were empty (``""`` / ``NaN`` / missing column)
+    map to ``None`` here. Downstream resolution falls back to CLI flags before
+    using built-in defaults.
+    """
+
+    path: str
+    br_path: str | None = None
+    tp_start: int | None = None
+    tp_end: int | None = None
+    channels: str | None = None
+    pre_selected: bool | None = None
+    crop_coords: tuple[int, int, int, int, int, int] | None = None
+
+
+@dataclass
+class FilelistGenerationResult:
+    csv_path: Path
+    dataframe: pd.DataFrame
+    n_input_files: int
+    n_total_scenes: int
+    n_selected_scenes: int
+    n_crop_computed: int
+    n_crop_failed: int
+    crop_errors: list[tuple[str, int, str]] = field(default_factory=list)
+
+
+ProgressCallback = Callable[[int, int, str], None]
+
+
+# ---------------------------------------------------------------------------
+# Private helpers
+# ---------------------------------------------------------------------------
+
+
+def _is_blank(value: Any) -> bool:
+    """True for ``None``, ``NaN``, or empty/whitespace-only strings."""
+    if value is None:
+        return True
+    if isinstance(value, float) and pd.isna(value):
+        return True
+    if isinstance(value, str) and value.strip() == "":
+        return True
+    return False
+
+
+def _coerce_int_or_none(value: Any) -> int | None:
+    if _is_blank(value):
+        return None
+    try:
+        return int(float(value))
+    except (TypeError, ValueError):
+        return None
+
+
+def _coerce_str_or_none(value: Any) -> str | None:
+    """Stringify a CSV cell.
+
+    Mirrors the per-row coercion in ``BFS2CLI.batch`` (cli.py:1677): integer-valued
+    floats become ``"5"`` rather than ``"5.0"`` since pandas reads numeric columns
+    as float64 by default.
+    """
+    if _is_blank(value):
+        return None
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value).strip()
+
+
+def _coerce_bool_or_none(value: Any) -> bool | None:
+    if _is_blank(value):
+        return None
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    return str(value).strip().lower() in ("true", "1", "yes", "t", "y")
+
+
+def _coerce_crop_coords(row: dict[str, Any]) -> tuple[int, int, int, int, int, int] | None:
+    """Return the 6-tuple if every crop column has a valid value, else None."""
+    coords: list[int] = []
+    for col in _CROP_COLUMNS:
+        val = row.get(col)
+        if _is_blank(val) or val is None:
+            return None
+        try:
+            coords.append(int(float(val)))
+        except (TypeError, ValueError):
+            return None
+    return (coords[0], coords[1], coords[2], coords[3], coords[4], coords[5])
+
+
+def _load_zstack_for_scene(
+    file_path: str,
+    scene_idx: int,
+    *,
+    timepoint: int,
+    channel: int,
+) -> np.ndarray | None:
+    """Load a 3D Z-stack (Z, Y, X) for crop computation. Returns ``None`` on error.
+
+    Routes by extension:
+      * ``.nd2``  → ``RemoteND2Reader.read_zstack``
+      * ``.czi``  → ``aicspylibczi.CziFile`` (handles non-zero S/T/C offsets)
+      * other     → ``bioio.BioImage`` with ``get_image_dask_data("ZYX", T=, C=)``
+    """
+    from bfs2.io.remote_file_utils import get_file_extension
+
+    ext = get_file_extension(file_path)
+
+    if ext == "nd2":
+        try:
+            from bfs2.io.remote_file_utils import RemoteND2Reader
+
+            with RemoteND2Reader(file_path) as reader:
+                return reader.read_zstack(t=timepoint, c=channel, s=scene_idx)
+        except Exception as exc:  # noqa: BLE001 — surface any reader error as None
+            logger.warning("ND2 z-stack load failed (%s scene %d): %s", file_path, scene_idx, exc)
+            return None
+
+    if ext == "czi":
+        try:
+            from aicspylibczi import CziFile
+
+            czi = CziFile(file_path)
+            dims_shape = czi.get_dims_shape()
+            d = dims_shape[0] if dims_shape else {}
+            kwargs: dict[str, int] = {"C": channel + d.get("C", [0])[0]}
+            if "T" in d:
+                kwargs["T"] = timepoint + d["T"][0]
+            if "S" in d:
+                kwargs["S"] = scene_idx + d["S"][0]
+            data, dims_list = czi.read_image(**kwargs)
+            dim_names = [d_[0] for d_ in dims_list]
+            for i in reversed(range(len(dim_names))):
+                if dim_names[i] not in ("Z", "Y", "X") and data.shape[i] == 1:
+                    data = data.squeeze(axis=i)
+            return data
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("CZI z-stack load failed (%s scene %d): %s", file_path, scene_idx, exc)
+            return None
+
+    try:
+        from bioio import BioImage
+
+        bio = BioImage(file_path)
+        if scene_idx > 0:
+            bio.set_scene(scene_idx)
+        return bio.get_image_dask_data("ZYX", T=timepoint, C=channel).compute()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("BioImage z-stack load failed (%s scene %d): %s", file_path, scene_idx, exc)
+        return None
+
+
+def _compute_crop_for_scene(
+    volume: np.ndarray,
+    crop_params: CropParameters,
+) -> tuple[int, int, int, int, int, int]:
+    """Thin wrapper that converts ``CropParameters`` → legacy dict and computes coords.
+
+    Returns the stop-exclusive 6-tuple ``(z_min, z_max, y_min, y_max, x_min, x_max)``.
+    """
+    result = calculate_test_crop_coords(
+        volume,
+        crop_percentage=crop_params.crop_percentage,
+        crop_xy_only=crop_params.crop_xy_only,
+        params=crop_params.to_legacy_dict(),
+    )
+    coords = result[0]
+    return (
+        int(coords[0]),
+        int(coords[1]),
+        int(coords[2]),
+        int(coords[3]),
+        int(coords[4]),
+        int(coords[5]),
+    )
+
+
+def _read_skeleton_csv(paths_csv: Path) -> list[FilelistInputRow]:
+    """Parse a sparse skeleton CSV into ``FilelistInputRow`` instances.
+
+    Required column: ``path``. Other columns optional; empty cells map to ``None``.
+    """
+    df = pd.read_csv(paths_csv)
+    if "path" not in df.columns:
+        raise ValueError(
+            f"Skeleton CSV {paths_csv} is missing required 'path' column. Found columns: {list(df.columns)}"
+        )
+
+    rows: list[FilelistInputRow] = []
+    for _, raw in df.iterrows():
+        path = _coerce_str_or_none(raw.get("path"))
+        if path is None:
+            continue
+        rows.append(
+            FilelistInputRow(
+                path=path,
+                br_path=_coerce_str_or_none(raw.get("br_path")),
+                tp_start=_coerce_int_or_none(raw.get("tp_start")),
+                tp_end=_coerce_int_or_none(raw.get("tp_end")),
+                channels=_coerce_str_or_none(raw.get("channels")),
+                pre_selected=_coerce_bool_or_none(raw.get("selected")),
+                crop_coords=_coerce_crop_coords(raw.to_dict()),
+            )
+        )
+    return rows
+
+
+# ---------------------------------------------------------------------------
+# Core expander
+# ---------------------------------------------------------------------------
+
+
+def _expand_single_file(
+    file_row: FilelistInputRow,
+    *,
+    selected: str | Iterable[str | int] | None,
+    crop_params: CropParameters | None,
+    cli_br_path: str | None,
+    cli_tp_start: int | None,
+    cli_tp_end: int | None,
+    cli_channels: str,
+    progress_callback: ProgressCallback | None = None,
+) -> tuple[list[dict[str, Any]], list[tuple[str, int, str]]]:
+    """Expand one input file row into per-scene row dicts.
+
+    Resolution order for each field is: input row value → CLI fallback → built-in default.
+    Crop is computed only when (a) ``crop_params.crop_enabled`` is True, (b) the scene
+    is selected, and (c) the input row didn't already supply all 6 ``crop_*`` values.
+    """
+    file_path = file_row.path
+    if not Path(file_path).exists() and "://" not in file_path:
+        raise FileNotFoundError(f"Input file not found: {file_path}")
+
+    meta = extract_metadata(file_path)
+    n_scenes = meta.n_scenes
+    scene_names = list(meta.scene_names) if meta.scene_names else [f"Scene {i}" for i in range(n_scenes)]
+
+    selected_indices = set(resolve_selected_scenes(selected, n_scenes=n_scenes, scene_names=scene_names))
+
+    br_path_value = file_row.br_path if file_row.br_path is not None else (cli_br_path or "")
+    tp_start_value = file_row.tp_start if file_row.tp_start is not None else cli_tp_start
+    tp_end_value = file_row.tp_end if file_row.tp_end is not None else cli_tp_end
+    channels_value = file_row.channels if file_row.channels is not None else cli_channels
+
+    crop_enabled = bool(crop_params and crop_params.crop_enabled)
+    pre_supplied_coords = file_row.crop_coords
+
+    rows: list[dict[str, Any]] = []
+    crop_errors: list[tuple[str, int, str]] = []
+
+    for scene_idx in range(n_scenes):
+        scene_label = scene_names[scene_idx] if scene_idx < len(scene_names) else f"Scene {scene_idx}"
+        is_selected = scene_idx in selected_indices
+
+        coords: tuple[int, int, int, int, int, int] | None = None
+        if pre_supplied_coords is not None:
+            coords = pre_supplied_coords
+        elif crop_enabled and is_selected and crop_params is not None:
+            if progress_callback is not None:
+                progress_callback(scene_idx, n_scenes, f"Computing crop for {scene_label}")
+            volume = _load_zstack_for_scene(
+                file_path,
+                scene_idx,
+                timepoint=int(crop_params.crop_timepoint or 0),
+                channel=int(crop_params.crop_roi_channel or 0),
+            )
+            if volume is None:
+                crop_errors.append((file_path, scene_idx, "z-stack load failed"))
+            else:
+                try:
+                    coords = _compute_crop_for_scene(volume, crop_params)
+                except Exception as exc:  # noqa: BLE001
+                    crop_errors.append((file_path, scene_idx, str(exc)))
+
+        rows.append(
+            {
+                "path": file_path,
+                "br_path": br_path_value,
+                "scene_index": scene_idx,
+                "valid": True,
+                "selected": is_selected,
+                "scenes": scene_label,
+                "tp_start": tp_start_value if tp_start_value is not None else "",
+                "tp_end": tp_end_value if tp_end_value is not None else "",
+                "channels": channels_value,
+                "crop_z_min": coords[0] if coords else pd.NA,
+                "crop_z_max": coords[1] if coords else pd.NA,
+                "crop_y_min": coords[2] if coords else pd.NA,
+                "crop_y_max": coords[3] if coords else pd.NA,
+                "crop_x_min": coords[4] if coords else pd.NA,
+                "crop_x_max": coords[5] if coords else pd.NA,
+            }
+        )
+
+    return rows, crop_errors
+
+
+# ---------------------------------------------------------------------------
+# Output helpers
+# ---------------------------------------------------------------------------
+
+
+def _build_dataframe(rows: list[dict[str, Any]]) -> pd.DataFrame:
+    df = pd.DataFrame(rows)
+    # Ensure GUI column order; missing columns get added with NA.
+    df = df.reindex(columns=list(CSV_COLUMN_ORDER))
+    for col in (*_CROP_COLUMNS, "scene_index"):
+        df[col] = df[col].astype("Int64")
+    return df
+
+
+def _resolve_output_path(output_dir: str | Path, csv_filename: str | None) -> Path:
+    paths_csv_dir = Path(output_dir) / "paths_csv"
+    paths_csv_dir.mkdir(parents=True, exist_ok=True)
+    if csv_filename:
+        return paths_csv_dir / csv_filename
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    return paths_csv_dir / f"file_list_{timestamp}.csv"
+
+
+# ---------------------------------------------------------------------------
+# Public entry points
+# ---------------------------------------------------------------------------
+
+
+def generate_filelist_from_single_path(
+    *,
+    path: str | Path,
+    output_dir: str | Path,
+    selected: str | Iterable[str | int] | None = None,
+    br_path: str | Path | None = None,
+    crop_params: CropParameters | None = None,
+    tp_start: int | None = None,
+    tp_end: int | None = None,
+    channels: str = "all",
+    csv_filename: str | None = None,
+    progress_callback: ProgressCallback | None = None,
+) -> FilelistGenerationResult:
+    """Build a GUI-compatible filelist CSV from one multi-scene file.
+
+    Mode A. See module docstring for the broader picture.
+    """
+    path_str = str(path)
+    if not Path(path_str).exists() and "://" not in path_str:
+        raise FileNotFoundError(f"Input file not found: {path_str}")
+
+    file_row = FilelistInputRow(
+        path=path_str,
+        br_path=str(br_path) if br_path else None,
+    )
+    rows, crop_errors = _expand_single_file(
+        file_row,
+        selected=selected,
+        crop_params=crop_params,
+        cli_br_path=str(br_path) if br_path else None,
+        cli_tp_start=tp_start,
+        cli_tp_end=tp_end,
+        cli_channels=channels,
+        progress_callback=progress_callback,
+    )
+
+    df = _build_dataframe(rows)
+    csv_path = _resolve_output_path(output_dir, csv_filename)
+    df.to_csv(csv_path, index=False)
+
+    return FilelistGenerationResult(
+        csv_path=csv_path,
+        dataframe=df,
+        n_input_files=1,
+        n_total_scenes=len(rows),
+        n_selected_scenes=int(df["selected"].sum()),
+        n_crop_computed=int(df["crop_z_min"].notna().sum()),
+        n_crop_failed=len(crop_errors),
+        crop_errors=crop_errors,
+    )
+
+
+def generate_filelist_from_paths_csv(
+    *,
+    paths_csv: str | Path,
+    output_dir: str | Path,
+    selected: str | Iterable[str | int] | None = None,
+    br_path: str | Path | None = None,
+    crop_params: CropParameters | None = None,
+    tp_start: int | None = None,
+    tp_end: int | None = None,
+    channels: str = "all",
+    csv_filename: str | None = None,
+    progress_callback: ProgressCallback | None = None,
+) -> FilelistGenerationResult:
+    """Read sparse skeleton CSV; for each path expand into per-scene rows.
+
+    Mode B. See module docstring. Per-row values from the input CSV take precedence
+    over CLI fallbacks; pre-supplied 6-tuple ``crop_*`` values short-circuit crop
+    recomputation for that file.
+    """
+    skeleton_path = Path(paths_csv)
+    if not skeleton_path.exists():
+        raise FileNotFoundError(f"Skeleton CSV not found: {paths_csv}")
+
+    input_rows = _read_skeleton_csv(skeleton_path)
+    if not input_rows:
+        raise ValueError(f"Skeleton CSV {paths_csv} has no usable rows (empty 'path' column?)")
+
+    cli_br = str(br_path) if br_path else None
+
+    all_rows: list[dict[str, Any]] = []
+    all_errors: list[tuple[str, int, str]] = []
+    skipped_files: list[str] = []
+
+    for file_row in input_rows:
+        try:
+            rows, errors = _expand_single_file(
+                file_row,
+                selected=selected,
+                crop_params=crop_params,
+                cli_br_path=cli_br,
+                cli_tp_start=tp_start,
+                cli_tp_end=tp_end,
+                cli_channels=channels,
+                progress_callback=progress_callback,
+            )
+        except FileNotFoundError as exc:
+            logger.warning("Skipping missing input: %s", exc)
+            skipped_files.append(file_row.path)
+            continue
+
+        all_rows.extend(rows)
+        all_errors.extend(errors)
+
+    if not all_rows:
+        raise ValueError(f"All files in skeleton CSV were skipped (none readable). Missing: {skipped_files}")
+
+    df = _build_dataframe(all_rows)
+    csv_path = _resolve_output_path(output_dir, csv_filename)
+    df.to_csv(csv_path, index=False)
+
+    return FilelistGenerationResult(
+        csv_path=csv_path,
+        dataframe=df,
+        n_input_files=len(input_rows) - len(skipped_files),
+        n_total_scenes=len(all_rows),
+        n_selected_scenes=int(df["selected"].sum()),
+        n_crop_computed=int(df["crop_z_min"].notna().sum()),
+        n_crop_failed=len(all_errors),
+        crop_errors=all_errors,
+    )
