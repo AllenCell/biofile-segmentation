@@ -425,6 +425,47 @@ class BFS2Installer:
                 return matches[-1]
         return None
 
+    def _find_system_python(self) -> str | None:
+        """Find a system-installed Python >= 3.12, preferring the requested version."""
+        # Candidate executable names, ordered by preference
+        candidates: list[str] = []
+        base = self.python_version.replace("t", "")
+        major_minor = base.split(".")
+        if len(major_minor) == 2:
+            candidates.append(f"python{base}")
+        candidates += ["python3.13", "python3.12", "python3", "python"]
+        if IS_WINDOWS:
+            # Also check common Windows install locations
+            for ver in [base, "3.13", "3.12"]:
+                ver_nodot = ver.replace(".", "")
+                for prefix in [
+                    Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Python" / f"Python{ver_nodot}",
+                    Path("C:/Python" + ver_nodot),
+                    Path("C:/Program Files/Python" + ver_nodot),
+                ]:
+                    exe = prefix / "python.exe"
+                    if exe.exists():
+                        candidates.insert(0, str(exe))
+
+        for name in candidates:
+            path = shutil.which(name) or (name if Path(name).is_file() else None)
+            if not path:
+                continue
+            try:
+                out = subprocess.run(
+                    [path, "--version"],
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                ).stdout.strip()
+                # e.g. "Python 3.13.1"
+                m = re.search(r"(\d+)\.(\d+)", out)
+                if m and (int(m.group(1)), int(m.group(2))) >= (3, 12):
+                    return path
+            except Exception:
+                continue
+        return None
+
     def _step_create_main_env(self):
         bfs_dir = self.install_dir / "BFS"
         venv_dir = bfs_dir / ".venv"
@@ -438,7 +479,37 @@ class BFS2Installer:
             [self._uv, "venv", "--python", self.python_version, str(venv_dir)],
             log_fn=self.log,
         )
-        if result.returncode != 0:
+
+        group_policy_blocked = result.returncode != 0 and (
+            "group policy" in (result.stderr or "").lower()
+            or "os error 1260" in (result.stderr or "").lower()
+            or "group policy" in (result.stdout or "").lower()
+            or "os error 1260" in (result.stdout or "").lower()
+        )
+
+        if result.returncode != 0 and group_policy_blocked:
+            self.log("  uv-managed Python blocked by group policy. Searching for a system-installed Python...")
+            system_py = self._find_system_python()
+            if system_py:
+                self.log(f"  Found system Python: {system_py}")
+                # Clean up failed venv attempt
+                if venv_dir.exists():
+                    shutil.rmtree(venv_dir)
+                result = _run(
+                    [self._uv, "venv", "--python", system_py, str(venv_dir)],
+                    log_fn=self.log,
+                )
+                if result.returncode != 0:
+                    raise RuntimeError(f"Failed to create venv with system Python ({system_py}): {result.stderr}")
+            else:
+                raise RuntimeError(
+                    "uv-managed Python is blocked by group policy (os error 1260) "
+                    "and no system Python >= 3.12 was found.\n"
+                    "Fix: install Python from https://www.python.org/downloads/ "
+                    "or ask IT to whitelist "
+                    "C:\\Users\\<you>\\AppData\\Roaming\\uv\\python\\**"
+                )
+        elif result.returncode != 0:
             raise RuntimeError(f"Failed to create venv: {result.stderr}")
 
         self._ensure_pip(venv_dir)
@@ -595,8 +666,29 @@ class BFS2Installer:
             [self._uv, "venv", "--python", cp3_python_version, str(cp3_dir)],
             log_fn=self.log,
         )
+
         if result.returncode != 0:
-            raise RuntimeError(f"Failed to create CP3 venv: {result.stderr}")
+            output = (result.stderr or "") + (result.stdout or "")
+            if "group policy" in output.lower() or "os error 1260" in output.lower():
+                self.log("  uv-managed Python blocked by group policy. Trying system Python for CP3...")
+                system_py = self._find_system_python()
+                if system_py:
+                    self.log(f"  Found system Python: {system_py}")
+                    if cp3_dir.exists():
+                        shutil.rmtree(cp3_dir)
+                    result = _run(
+                        [self._uv, "venv", "--python", system_py, str(cp3_dir)],
+                        log_fn=self.log,
+                    )
+                    if result.returncode != 0:
+                        raise RuntimeError(f"Failed to create CP3 venv with system Python: {result.stderr}")
+                else:
+                    raise RuntimeError(
+                        "uv-managed Python blocked by group policy and no system "
+                        "Python >= 3.12 found. Install Python from python.org."
+                    )
+            else:
+                raise RuntimeError(f"Failed to create CP3 venv: {result.stderr}")
 
         # Install CP3 packages
         self.log("  Installing Cellpose 3 in CP3 environment...")
@@ -722,9 +814,7 @@ class BFS2Installer:
 
         cli_py = bfs_dir / "BFS_cli.py"
         cli_py.write_text(
-            "from bfs2.cli import main\n\n"
-            "if __name__ == '__main__':\n"
-            "    main()\n",
+            "from bfs2.cli import main\n\nif __name__ == '__main__':\n    main()\n",
         )
         self.log(f"  Created: {cli_py}")
 
@@ -742,8 +832,7 @@ class BFS2Installer:
         # PowerShell launcher for UI (more reliable)
         ui_ps1 = bfs_dir / "bfs2-ui.ps1"
         ui_ps1.write_text(
-            f'& "{bfs_dir}\\.venv\\Scripts\\Activate.ps1"\n'
-            f'python -m streamlit run "{streamlit_launcher}"\n',
+            f'& "{bfs_dir}\\.venv\\Scripts\\Activate.ps1"\npython -m streamlit run "{streamlit_launcher}"\n',
         )
         self.log(f"  Created: {ui_ps1}")
 
@@ -779,9 +868,7 @@ class BFS2Installer:
         # Shell script launcher for UI
         ui_sh = bfs_dir / "bfs2-ui.sh"
         ui_sh.write_text(
-            "#!/bin/bash\n"
-            f'source "{bfs_dir}/.venv/bin/activate"\n'
-            f'python -m streamlit run "{streamlit_launcher}"\n',
+            f'#!/bin/bash\nsource "{bfs_dir}/.venv/bin/activate"\npython -m streamlit run "{streamlit_launcher}"\n',
         )
         ui_sh.chmod(0o755)
         self.log(f"  Created: {ui_sh}")
@@ -802,9 +889,7 @@ class BFS2Installer:
         """Write a root-level BFS.py wrapper so Streamlit runs with package imports intact."""
         launcher = bfs_dir / "BFS.py"
         launcher.write_text(
-            "from bfs2.ui.streamlit_app.app import main\n\n"
-            "if __name__ == '__main__':\n"
-            "    main()\n",
+            "from bfs2.ui.streamlit_app.app import main\n\nif __name__ == '__main__':\n    main()\n",
         )
         self.log(f"  Created: {launcher}")
         return launcher
