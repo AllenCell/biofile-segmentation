@@ -606,21 +606,19 @@ def extract_scenes_to_tiff(
     is_nd2 = file_ext == "nd2"
     is_czi = file_ext == "czi"
     use_nd2_reader_local = str(params.get("use_nd2_reader_local", "True")).lower() in ("true", "1", "yes")
-    nd2_reader_threads = int(params.get("io_workers", 4))
+    io_workers = int(params.get("io_workers", 4))
 
-    # Separate read parallelism from inner thread count to avoid thread oversubscription.
-    # With io_workers=12 and no separation: 12 outer × 12 inner = 144 threads all seeking
-    # on the same file, causing massive SMB/NFS contention and bursty throughput.
-    # extraction_read_workers controls OUTER parallelism (concurrent Z-stack reads).
-    # io_workers controls INNER parallelism (threads per Z-stack read).
+    # io_workers controls OUTER parallelism (concurrent Z-stack reads) — this is what
+    # matters for network throughput over VAST/SMB/NFS. The user sets this directly.
+    # Inner thread count (threads per Z-stack read) is auto-derived to avoid
+    # oversubscription while keeping total threads reasonable.
     extraction_read_workers = int(params.get("extraction_read_workers", 0))
     if extraction_read_workers <= 0:
-        # Auto: scale outer workers based on inner thread count.
-        # Target ~64-96 total threads for 100G links, ~48 for 10G.
-        # More outer workers = more concurrent Z-stacks = better network utilization.
-        # Previous cap of 6 was too conservative for 100G NIC.
-        target_total = 72
-        extraction_read_workers = max(4, min(12, target_total // max(nd2_reader_threads, 1)))
+        extraction_read_workers = io_workers
+
+    # Auto-derive inner threads per Z-stack read.
+    # Target ~96 total threads; cap inner at 8 to avoid per-file seek contention.
+    nd2_reader_threads = min(8, max(1, 96 // max(extraction_read_workers, 1)))
 
     # Dedicated TIFF write threads (decoupled from reads for sustained throughput).
     # 0 = sync writes in read threads (legacy behavior).
@@ -643,17 +641,17 @@ def extract_scenes_to_tiff(
             f"buffer={extraction_write_buffer}"
         )
     else:
-        max_workers = int(params.get("io_workers", 16))
+        max_workers = io_workers
 
     # Log tuning guide for different hardware configs
     logger.info(
         "Extraction tuning guide (set in processing_parameters.csv):\n"
-        "  100G NIC + NVMe + 256GB RAM: extraction_read_workers=8-12, io_workers=8, extraction_write_workers=6, extraction_write_buffer=16\n"
-        "  100G NIC + SATA SSD + 128GB: extraction_read_workers=6-8,  io_workers=8, extraction_write_workers=3, extraction_write_buffer=8\n"
-        "  10G NIC + NVMe + 64GB RAM:   extraction_read_workers=4-6,  io_workers=8, extraction_write_workers=3, extraction_write_buffer=8\n"
-        "  10G NIC + SATA + 64GB RAM:   extraction_read_workers=3-4,  io_workers=6, extraction_write_workers=2, extraction_write_buffer=4\n"
-        "  1G NIC + any SSD + 32GB RAM:  extraction_read_workers=2,   io_workers=4, extraction_write_workers=1, extraction_write_buffer=4\n"
-        "  Note: Multi-channel batching automatically enabled for interleaved ND2 with >1 channel (Nx I/O savings)"
+        "  100G NIC + NVMe + 256GB RAM: io_workers=12-16\n"
+        "  100G NIC + SATA SSD + 128GB: io_workers=8-12\n"
+        "  10G NIC + NVMe + 64GB RAM:   io_workers=6-8\n"
+        "  10G NIC + SATA + 64GB RAM:   io_workers=4-6\n"
+        "  1G NIC + any SSD + 32GB RAM:  io_workers=2-4\n"
+        "  Note: io_workers = concurrent Z-stack reads. Inner threads auto-derived."
     )
 
     # Default to True - skip existing outputs by default
