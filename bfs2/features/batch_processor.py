@@ -247,10 +247,12 @@ def _coalesce_duplicate_rows_by_keys(df: pd.DataFrame, key_cols: list[str]) -> p
     # Python-level custom aggregation on very wide CP tables.
     grouped = df.groupby(key_cols, as_index=False, sort=False, dropna=False).first()
     # Ensure numeric key columns sort numerically (not lexicographically).
-    # object_id and timepoint can be stored as strings in some DataFrames.
+    # Only convert columns that are actually numeric (object_id, timepoint),
+    # not string columns like scene_id.
+    _NUMERIC_KEYS = {"object_id", "timepoint"}
     for col in key_cols:
-        if col in grouped.columns:
-            grouped[col] = pd.to_numeric(grouped[col], errors="ignore")
+        if col in grouped.columns and col in _NUMERIC_KEYS:
+            grouped[col] = pd.to_numeric(grouped[col], errors="coerce")
     grouped = grouped.sort_values(key_cols, ignore_index=True)
     return grouped.reindex(columns=df.columns)
 
@@ -1715,13 +1717,17 @@ def _process_timepoint_cp_unified(
                     ]
                 elif first_channel_df is not None and mask_only_cols and first_channel_idx is not None:
                     # Copy mask-only columns from the first channel, renaming
-                    # the suffix to match this channel.
+                    # the suffix to match this channel.  Build all at once to
+                    # avoid DataFrame fragmentation warnings.
                     first_suffix = f"_C{first_channel_idx}_{label}"
                     this_suffix = f"_C{ch['idx']}_{label}"
+                    new_cols = {}
                     for col in mask_only_cols:
                         new_col = col.replace(first_suffix, this_suffix)
                         if new_col not in cp_df.columns:
-                            cp_df[new_col] = first_channel_df[col].values
+                            new_cols[new_col] = first_channel_df[col].values
+                    if new_cols:
+                        cp_df = pd.concat([cp_df, pd.DataFrame(new_cols, index=cp_df.index)], axis=1)
 
                 results.append(cp_df)
 
@@ -1734,16 +1740,16 @@ def _process_timepoint_cp_unified(
 
         gc.collect()
 
-        # Optional per-timepoint GPU cleanup (honors clear_cache behavior for CP path).
-        if clear_gpu_after_timepoint:
-            if gpu_device is not None:
-                try:
-                    import cupy as cp_module
+        # Per-timepoint GPU cleanup: always free the CuPy memory pool to prevent
+        # accumulation across scenes (pool retains blocks even after del).
+        if gpu_device is not None:
+            try:
+                import cupy as cp_module
 
-                    cp_module.cuda.Device(int(gpu_device)).use()
-                except Exception:
-                    pass
-            _cleanup_cp_gpu_resources()
+                cp_module.cuda.Device(int(gpu_device)).use()
+            except Exception:
+                pass
+        _cleanup_cp_gpu_resources()
 
         sys.stderr.write(f"[timing] CP unified {_timing_scene}|T{timepoint}: {time.perf_counter() - t0:.2f}s\n")
 
@@ -2199,6 +2205,7 @@ def run_feature_extraction_pipeline(
                 sizeshape_advanced=bool(shape_advanced) or is_enabled(params.get("cp_sizeshape_advanced", True)),
                 sizeshape_new_features=is_enabled(params.get("cp_sizeshape_new_features", True)),
                 zernike_degree=params.get("cp_zernike_degree", 9),
+                zernike_3d_mode=params.get("cp_zernike_3d_mode", "projections"),
                 radial_scaled=is_enabled(params.get("cp_radial_scaled", True)),
                 radial_bin_count=params.get("cp_radial_bin_count", 4),
                 radial_max_radius=params.get("cp_radial_max_radius", 100),
@@ -2592,211 +2599,253 @@ def run_feature_extraction_pipeline(
 
     # --- CP measurements: single batched call across ALL scenes ---
     if cp_enabled and cp_config is not None and cp_config.any_enabled():
-        import threading as _cp_threading
+        try:
+            import threading as _cp_threading
 
-        neighbor_mask_path_str = str(params.get("cp_neighbor_mask_path", ""))
-        neighbor_mask_pattern_str = str(params.get("cp_neighbor_mask_pattern", ""))
-        cp_channel_specs = [
-            {"idx": ch_idx, "name": channels[ch_idx] if channels and ch_idx < len(channels) else None}
-            for ch_idx in channel_list
-        ]
+            neighbor_mask_path_str = str(params.get("cp_neighbor_mask_path", ""))
+            neighbor_mask_pattern_str = str(params.get("cp_neighbor_mask_pattern", ""))
+            cp_channel_specs = [
+                {"idx": ch_idx, "name": channels[ch_idx] if channels and ch_idx < len(channels) else None}
+                for ch_idx in channel_list
+            ]
 
-        # Build flat list of CP jobs: (scene_id, timepoint, compartment_specs, raw_dir, neighbor_mask_by_tp)
-        cp_jobs: list[tuple] = []
-        for si, scene_csv_path in scene_csvs:
-            sc, smd, srd = scene_info[si]
-            # Build compartment specs for this scene
-            cp_comp_specs = []
-            primary_dir_parts = Path(compartments[0]["dir"]).parts
-            cp_project_root = masks_dir
-            for _ in primary_dir_parts:
-                cp_project_root = cp_project_root.parent
-            for ci, comp in enumerate(compartments):
-                if ci == 0:
-                    cp_md = smd
-                else:
-                    cp_md = cp_project_root / comp["dir"]
+            # Build flat list of CP jobs: (scene_id, timepoint, compartment_specs, raw_dir, neighbor_mask_by_tp)
+            cp_jobs: list[tuple] = []
+            for si, scene_csv_path in scene_csvs:
+                sc, smd, srd = scene_info[si]
+                # Build compartment specs for this scene
+                cp_comp_specs = []
+                primary_dir_parts = Path(compartments[0]["dir"]).parts
+                cp_project_root = masks_dir
+                for _ in primary_dir_parts:
+                    cp_project_root = cp_project_root.parent
+                for ci, comp in enumerate(compartments):
+                    if ci == 0:
+                        cp_md = smd
+                    else:
+                        cp_md = cp_project_root / comp["dir"]
+                        if not cp_md.exists():
+                            cp_md = masks_dir.parent / Path(comp["dir"]).name
+                        if sc and sc != "default" and (cp_md / sc).exists():
+                            cp_md = cp_md / sc
                     if not cp_md.exists():
-                        cp_md = masks_dir.parent / Path(comp["dir"]).name
-                    if sc and sc != "default" and (cp_md / sc).exists():
-                        cp_md = cp_md / sc
-                if not cp_md.exists():
+                        continue
+                    cp_comp_specs.append({"masks_dir": cp_md, "pattern": comp["pattern"], "label": comp["label"]})
+                if not cp_comp_specs:
                     continue
-                cp_comp_specs.append({"masks_dir": cp_md, "pattern": comp["pattern"], "label": comp["label"]})
-            if not cp_comp_specs:
-                continue
 
-            # Discover timepoints for this scene
-            first_comp = cp_comp_specs[0]
-            mask_files = sorted(
-                list(first_comp["masks_dir"].glob(first_comp["pattern"]))
-                or list(first_comp["masks_dir"].glob("*_cp_masks*.tif"))
-                or list(first_comp["masks_dir"].glob("*_masks*.tif"))
-                or list(first_comp["masks_dir"].glob("*.tif"))
-            )
-            scene_tps = []
-            for mf in mask_files:
-                tp = _extract_timepoint_from_filename(mf.name)
-                if tp is not None:
-                    if _t_start is not None and tp < _t_start:
-                        continue
-                    if _t_stop is not None and tp > _t_stop:
-                        continue
-                    scene_tps.append(tp)
-            scene_tps = sorted(set(scene_tps))
+                # Discover timepoints for this scene
+                first_comp = cp_comp_specs[0]
+                mask_files = sorted(
+                    list(first_comp["masks_dir"].glob(first_comp["pattern"]))
+                    or list(first_comp["masks_dir"].glob("*_cp_masks*.tif"))
+                    or list(first_comp["masks_dir"].glob("*_masks*.tif"))
+                    or list(first_comp["masks_dir"].glob("*.tif"))
+                )
+                scene_tps = []
+                for mf in mask_files:
+                    tp = _extract_timepoint_from_filename(mf.name)
+                    if tp is not None:
+                        if _t_start is not None and tp < _t_start:
+                            continue
+                        if _t_stop is not None and tp > _t_stop:
+                            continue
+                        scene_tps.append(tp)
+                scene_tps = sorted(set(scene_tps))
 
-            # Build neighbor mask lookup
-            neighbor_mask_by_tp: dict[int, dict[str, Path]] = {}
-            if neighbor_mask_path_str and neighbor_mask_pattern_str:
-                candidate = output_dir / neighbor_mask_path_str
-                if not candidate.exists():
-                    candidate = masks_dir.parent / Path(neighbor_mask_path_str).name
-                if candidate.exists():
-                    scene_ndir = (
-                        (candidate / sc) if (sc and sc != "default" and (candidate / sc).exists()) else candidate
-                    )
-                    for nf in sorted(scene_ndir.glob(neighbor_mask_pattern_str)):
-                        tp = _extract_timepoint_from_filename(nf.name)
-                        if tp is not None:
-                            for cs in cp_comp_specs:
-                                neighbor_mask_by_tp.setdefault(tp, {})[cs["label"]] = nf
+                # Build neighbor mask lookup
+                neighbor_mask_by_tp: dict[int, dict[str, Path]] = {}
+                if neighbor_mask_path_str and neighbor_mask_pattern_str:
+                    candidate = output_dir / neighbor_mask_path_str
+                    if not candidate.exists():
+                        candidate = masks_dir.parent / Path(neighbor_mask_path_str).name
+                    if candidate.exists():
+                        scene_ndir = (
+                            (candidate / sc) if (sc and sc != "default" and (candidate / sc).exists()) else candidate
+                        )
+                        for nf in sorted(scene_ndir.glob(neighbor_mask_pattern_str)):
+                            tp = _extract_timepoint_from_filename(nf.name)
+                            if tp is not None:
+                                for cs in cp_comp_specs:
+                                    neighbor_mask_by_tp.setdefault(tp, {})[cs["label"]] = nf
 
-            for tp in scene_tps:
-                cp_jobs.append((sc, si, tp, cp_comp_specs, srd, neighbor_mask_by_tp, scene_csv_path))
+                for tp in scene_tps:
+                    cp_jobs.append((sc, si, tp, cp_comp_specs, srd, neighbor_mask_by_tp, scene_csv_path))
 
-        if cp_jobs:
-            cp_config_image_only = cp_config.make_image_only_variant()
+            if cp_jobs:
+                cp_config_image_only = cp_config.make_image_only_variant()
 
-            # GPU setup: use ALL devices, 1 slot each.
-            # Each scene's CP holds masks + images across 4 compartment×channel
-            # combos (~20-25GB for large scenes). 1 slot = exclusive GPU access.
-            # With 2 GPUs: 2 scenes process simultaneously.
-            # Stream affinity is handled by device check in ensure_numpy.
-            cp_gpu_devices = _normalize_gpu_devices(all_gpu_devices, fallback=0)
-            slots_per_device = 1 if cp_config.use_gpu else 0
-            cp_gpu_semaphores = (
-                {dev: _cp_threading.BoundedSemaphore(slots_per_device) for dev in cp_gpu_devices}
-                if slots_per_device > 0
-                else {}
-            )
+                # GPU setup: use ALL devices, 1 slot each.
+                # Each scene's CP holds masks + images across 4 compartment×channel
+                # combos (~20-25GB for large scenes). 1 slot = exclusive GPU access.
+                # With 2 GPUs: 2 scenes process simultaneously.
+                # Stream affinity is handled by device check in ensure_numpy.
+                cp_gpu_devices = _normalize_gpu_devices(all_gpu_devices, fallback=0)
+                slots_per_device = 1 if cp_config.use_gpu else 0
+                cp_gpu_semaphores = (
+                    {dev: _cp_threading.BoundedSemaphore(slots_per_device) for dev in cp_gpu_devices}
+                    if slots_per_device > 0
+                    else {}
+                )
 
-            # Free stale GPU memory from the flat-features phase so CP workers
-            # start with a clean memory pool on each device.
-            if cp_config.use_gpu:
-                try:
-                    import cupy as _cp_gc_pre
-
-                    for dev in cp_gpu_devices:
-                        with _cp_gc_pre.cuda.Device(dev):
-                            _cp_gc_pre.get_default_memory_pool().free_all_blocks()
-                    sys.stderr.write(f"[info] Freed GPU memory pools on devices {cp_gpu_devices} before CP phase\n")
-                except Exception:
-                    pass
-
-            # Cap workers to total GPU slots — more threads just queue on the
-            # semaphore while holding large host arrays, causing OOM on the GPU
-            # when they all transfer simultaneously.
-            total_gpu_slots = max(1, slots_per_device * len(cp_gpu_devices))
-            n_cp_workers = min(total_gpu_slots, len(cp_jobs))
-            sys.stderr.write(
-                f"[info] CP batched: {len(cp_jobs)} jobs across {len(scene_csvs)} scenes, "
-                f"workers={n_cp_workers}, devices={cp_gpu_devices}, "
-                f"gpu_slots_per_device={slots_per_device}\n"
-            )
-
-            t0_cp_all = time.perf_counter()
-            # Collect results tagged by scene_idx for per-scene CSV merging
-            cp_results_by_scene: dict[int, list[pd.DataFrame]] = {}
-
-            with ThreadPoolExecutor(max_workers=n_cp_workers) as cp_executor:
-                cp_futures = {}
-                for submit_idx, job in enumerate(cp_jobs):
-                    sc, si, tp, comp_specs, raw_d, nbr_by_tp, _csv_path = job
-                    assigned_device = cp_gpu_devices[submit_idx % len(cp_gpu_devices)] if cp_config.use_gpu else None
-                    fut = cp_executor.submit(
-                        _process_timepoint_cp_unified,
-                        tp,
-                        comp_specs,
-                        cp_channel_specs,
-                        raw_d,
-                        cp_config,
-                        cp_config_image_only,
-                        sc,
-                        nbr_by_tp,
-                        cp_gpu_semaphores.get(assigned_device),
-                        assigned_device,
-                        _free_gpu_between_tp,
-                    )
-                    cp_futures[fut] = (si, sc, tp)
-
-                for future in tqdm(
-                    as_completed(cp_futures),
-                    total=len(cp_futures),
-                    desc="CP measurements",
-                    file=sys.stderr,
-                ):
-                    si, sc, tp = cp_futures[future]
+                # Free stale GPU memory from the flat-features phase so CP workers
+                # start with a clean memory pool on each device.
+                if cp_config.use_gpu:
                     try:
-                        tp_dfs = future.result()
-                        cp_results_by_scene.setdefault(si, []).extend(tp_dfs)
-                    except Exception as e:
-                        sys.stderr.write(f"[warn] CP failed for scene {sc} T{tp}: {e}\n")
+                        import cupy as _cp_gc_pre
 
-            # GPU cleanup
-            if cp_config.use_gpu:
-                for dev in cp_gpu_devices:
-                    try:
-                        import cupy as _cp_mod
-
-                        _cp_mod.cuda.Device(int(dev)).use()
+                        for dev in cp_gpu_devices:
+                            with _cp_gc_pre.cuda.Device(dev):
+                                _cp_gc_pre.get_default_memory_pool().free_all_blocks()
+                        sys.stderr.write(f"[info] Freed GPU memory pools on devices {cp_gpu_devices} before CP phase\n")
                     except Exception:
                         pass
-                    _cleanup_cp_gpu_resources()
 
-            sys.stderr.write(f"[timing] CP total (all scenes): {time.perf_counter() - t0_cp_all:.2f}s\n")
+                # Cap workers to total GPU slots — more threads just queue on the
+                # semaphore while holding large host arrays, causing OOM on the GPU
+                # when they all transfer simultaneously.
+                if cp_config.use_gpu and slots_per_device > 0:
+                    total_gpu_slots = slots_per_device * len(cp_gpu_devices)
+                else:
+                    # CPU-only: use multiple workers (not serialized to 1)
+                    import os as _os_cp
 
-            # Merge CP results into per-scene CSVs
-            for si, scene_csv_path in scene_csvs:
-                cp_dfs = cp_results_by_scene.get(si, [])
-                if not cp_dfs:
-                    continue
-                sc = scene_info[si][0]
-                cp_df = pd.concat(cp_dfs, ignore_index=True)
-                cp_df = cp_df.drop(columns=["cp_channel", "cp_mask_type"], errors="ignore")
-                cp_key_cols = (
-                    ["scene_id", "timepoint", "object_id"]
-                    if "scene_id" in cp_df.columns
-                    else ["timepoint", "object_id"]
+                    total_gpu_slots = min(_os_cp.cpu_count() or 4, 8)
+                n_cp_workers = max(1, min(total_gpu_slots, len(cp_jobs)))
+                sys.stderr.write(
+                    f"[info] CP batched: {len(cp_jobs)} jobs across {len(scene_csvs)} scenes, "
+                    f"workers={n_cp_workers}, devices={cp_gpu_devices}, "
+                    f"gpu_slots_per_device={slots_per_device}\n"
                 )
-                cp_df = _coalesce_duplicate_rows_by_keys(cp_df, cp_key_cols)
 
-                if scene_csv_path.exists():
-                    try:
-                        full_df = pd.read_csv(scene_csv_path)
-                        merge_keys = ["timepoint", "object_id"]
-                        has_scene_id = "scene_id" in full_df.columns and "scene_id" in cp_df.columns
-                        if has_scene_id:
-                            merge_keys = ["scene_id", "timepoint", "object_id"]
-                        for key in merge_keys:
-                            if key in full_df.columns:
-                                full_df[key] = full_df[key].astype(str)
-                            if key in cp_df.columns:
-                                cp_df[key] = cp_df[key].astype(str)
-                        full_df = _coalesce_duplicate_rows_by_keys(full_df, merge_keys)
-                        cp_df = _coalesce_duplicate_rows_by_keys(cp_df, merge_keys)
-                        # Drop existing cp_ columns, merge fresh
-                        cp_cols = [c for c in full_df.columns if c.startswith("cp_")]
-                        if cp_cols:
-                            full_df = full_df.drop(columns=cp_cols)
-                        merged_df = full_df.merge(cp_df, on=merge_keys, how="left")
-                        merged_df = _coalesce_duplicate_rows_by_keys(merged_df, merge_keys)
-                        for k in ["object_id", "timepoint"]:
-                            if k in merged_df.columns:
-                                merged_df[k] = pd.to_numeric(merged_df[k], errors="coerce").astype("int32")
-                        merged_df.to_csv(scene_csv_path, index=False)
-                        sys.stderr.write(f"[info] Merged CP measurements for {sc} into {scene_csv_path.name}\n")
-                    except Exception as e:
-                        sys.stderr.write(f"[warn] CP merge failed for scene {sc}: {e}\n")
+                t0_cp_all = time.perf_counter()
+                # Collect results tagged by scene_idx for per-scene CSV merging
+                cp_results_by_scene: dict[int, list[pd.DataFrame]] = {}
+
+                with ThreadPoolExecutor(max_workers=n_cp_workers) as cp_executor:
+                    cp_futures = {}
+                    for submit_idx, job in enumerate(cp_jobs):
+                        sc, si, tp, comp_specs, raw_d, nbr_by_tp, _csv_path = job
+                        assigned_device = (
+                            cp_gpu_devices[submit_idx % len(cp_gpu_devices)] if cp_config.use_gpu else None
+                        )
+                        fut = cp_executor.submit(
+                            _process_timepoint_cp_unified,
+                            tp,
+                            comp_specs,
+                            cp_channel_specs,
+                            raw_d,
+                            cp_config,
+                            cp_config_image_only,
+                            sc,
+                            nbr_by_tp,
+                            cp_gpu_semaphores.get(assigned_device),
+                            assigned_device,
+                            _free_gpu_between_tp,
+                        )
+                        cp_futures[fut] = (si, sc, tp)
+
+                    # Track expected timepoints per scene for incremental merge
+                    _scene_tp_counts: dict[int, int] = {}
+                    for _j in cp_jobs:
+                        _scene_tp_counts[_j[1]] = _scene_tp_counts.get(_j[1], 0) + 1
+                    _scene_tp_done: dict[int, int] = {}
+                    # Map scene_idx -> scene_csv_path for merge
+                    _scene_csv_map = dict(scene_csvs)
+
+                    def _merge_scene_cp(scene_idx: int):
+                        """Merge CP results into per-scene CSV and free memory."""
+                        cp_dfs = cp_results_by_scene.get(scene_idx, [])
+                        if not cp_dfs:
+                            return
+                        csv_path = _scene_csv_map.get(scene_idx)
+                        if csv_path is None or not csv_path.exists():
+                            return
+                        sc_name = scene_info[scene_idx][0]
+                        try:
+                            cp_df = pd.concat(cp_dfs, ignore_index=True)
+                            del cp_dfs  # free list
+                            cp_df = cp_df.drop(columns=["cp_channel", "cp_mask_type"], errors="ignore")
+                            cp_key_cols = (
+                                ["scene_id", "timepoint", "object_id"]
+                                if "scene_id" in cp_df.columns
+                                else ["timepoint", "object_id"]
+                            )
+                            cp_df = _coalesce_duplicate_rows_by_keys(cp_df, cp_key_cols)
+                            full_df = pd.read_csv(csv_path)
+                            merge_keys = ["timepoint", "object_id"]
+                            if "scene_id" in full_df.columns and "scene_id" in cp_df.columns:
+                                merge_keys = ["scene_id", "timepoint", "object_id"]
+                            for key in merge_keys:
+                                if key in full_df.columns:
+                                    full_df[key] = full_df[key].astype(str)
+                                if key in cp_df.columns:
+                                    cp_df[key] = cp_df[key].astype(str)
+                            full_df = _coalesce_duplicate_rows_by_keys(full_df, merge_keys)
+                            cp_df = _coalesce_duplicate_rows_by_keys(cp_df, merge_keys)
+                            cp_cols = [c for c in full_df.columns if c.startswith("cp_")]
+                            if cp_cols:
+                                full_df = full_df.drop(columns=cp_cols)
+                            # Debug: log key dtypes and sample values before merge
+                            for _mk in merge_keys:
+                                _fv = full_df[_mk].iloc[:3].tolist() if _mk in full_df.columns else "MISSING"
+                                _cv = cp_df[_mk].iloc[:3].tolist() if _mk in cp_df.columns else "MISSING"
+                                _fd = full_df[_mk].dtype if _mk in full_df.columns else "N/A"
+                                _cd = cp_df[_mk].dtype if _mk in cp_df.columns else "N/A"
+                                sys.stderr.write(f"[debug] merge key '{_mk}': gpu={_fv} ({_fd}), cp={_cv} ({_cd})\n")
+                            merged_df = full_df.merge(cp_df, on=merge_keys, how="left")
+                            merged_df = _coalesce_duplicate_rows_by_keys(merged_df, merge_keys)
+                            for k in ["object_id", "timepoint"]:
+                                if k in merged_df.columns:
+                                    merged_df[k] = pd.to_numeric(merged_df[k], errors="coerce").astype("int32")
+                            merged_df.to_csv(csv_path, index=False)
+                            # Only free after successful write
+                            cp_results_by_scene.pop(scene_idx, None)
+                            sys.stderr.write(f"[info] Merged CP measurements for {sc_name} into {csv_path.name}\n")
+                        except Exception as e:
+                            import traceback as _tb
+
+                            sys.stderr.write(f"[warn] CP merge failed for scene {sc_name}: {e}\n")
+                            sys.stderr.write(f"[warn] CP merge traceback:\n{_tb.format_exc()}\n")
+
+                    for future in tqdm(
+                        as_completed(cp_futures),
+                        total=len(cp_futures),
+                        desc="CP measurements",
+                        file=sys.stderr,
+                    ):
+                        si, sc, tp = cp_futures[future]
+                        try:
+                            tp_dfs = future.result()
+                            cp_results_by_scene.setdefault(si, []).extend(tp_dfs)
+                        except Exception as e:
+                            sys.stderr.write(f"[warn] CP failed for scene {sc} T{tp}: {e}\n")
+                        # Incremental merge: when all timepoints for a scene are done,
+                        # merge CP into its temp CSV immediately and free memory
+                        _scene_tp_done[si] = _scene_tp_done.get(si, 0) + 1
+                        if _scene_tp_done[si] >= _scene_tp_counts.get(si, 1):
+                            _merge_scene_cp(si)
+
+                # GPU cleanup
+                if cp_config.use_gpu:
+                    for dev in cp_gpu_devices:
+                        try:
+                            import cupy as _cp_mod
+
+                            _cp_mod.cuda.Device(int(dev)).use()
+                        except Exception:
+                            pass
+                        _cleanup_cp_gpu_resources()
+
+                sys.stderr.write(f"[timing] CP total (all scenes): {time.perf_counter() - t0_cp_all:.2f}s\n")
+
+                # Merge any remaining scenes that weren't caught by incremental merge
+                for si, _csv_path in scene_csvs:
+                    if si in cp_results_by_scene:
+                        _merge_scene_cp(si)
+        except Exception as _cp_err:
+            sys.stderr.write(f"[error] CP measurement section failed: {_cp_err}\n")
+            sys.stderr.write("[warn] Proceeding with GPU-only features (no CP columns)\n")
 
     # --- Concatenate per-scene CSVs into final output ---
     scene_csvs.sort(key=lambda x: x[0])
@@ -2810,6 +2859,13 @@ def run_feature_extraction_pipeline(
                     sys.stderr.write(f"[warn] Failed to read scene CSV {_csv_path}: {_e}\n")
         if _dfs:
             _final_df = pd.concat(_dfs, ignore_index=True)
+            # Sort by scene, timepoint, object_id (numeric, not lexicographic)
+            _sort_cols = [c for c in ["scene_id", "timepoint", "object_id"] if c in _final_df.columns]
+            if _sort_cols:
+                for _sc in ["object_id", "timepoint"]:
+                    if _sc in _final_df.columns:
+                        _final_df[_sc] = pd.to_numeric(_final_df[_sc], errors="coerce")
+                _final_df = _final_df.sort_values(_sort_cols, ignore_index=True)
             _final_df.to_csv(output_file, index=False)
             sys.stderr.write(f"[info] Combined {len(_dfs)} scene(s) -> {len(_final_df)} rows in {output_file.name}\n")
         for _, _csv_path in scene_csvs:

@@ -973,9 +973,13 @@ def render_preprocessing_page():
     preprocessed_dir = project_root / "preprocessed"
     has_preprocessed = preprocessed_dir.exists() and any(preprocessed_dir.rglob("*.tif"))
 
-    if not raw_path and not has_preprocessed:
-        st.warning("Please load data in the Load Data tab first")
-        st.info("Set the project root and enter the path to your microscopy file, then click 'Save & Mark Complete'")
+    _data_loaded = bool(raw_path or has_preprocessed)
+
+    if not _data_loaded:
+        st.info(
+            "No data loaded yet — you can still configure preprocessing settings below. "
+            "Load data in the **Load Data** tab before running."
+        )
 
         # Provide button to scan for existing data
         if st.button("Scan Project for Existing Data", key="scan_project_preproc"):
@@ -984,8 +988,6 @@ def render_preprocessing_page():
             restored = restore_completed_stages_from_disk(project_root)
             if restored:
                 st.success(f"Found completed stages: {', '.join(restored)}")
-                # Mark load_data as complete if we found any data
-                add_completed_stage("load_data")
             else:
                 st.warning(f"No existing data found in {project_root}")
                 # Show what directories exist
@@ -998,7 +1000,6 @@ def render_preprocessing_page():
                 else:
                     st.error(f"Project root does not exist: {project_root}")
             st.rerun()
-        return
     elif not raw_path and has_preprocessed:
         # We have preprocessed data but no raw path - that's OK, show existing data info
         st.info("Found existing preprocessed data. You can skip preprocessing or re-run with new settings.")
@@ -2240,6 +2241,12 @@ def render_run_section(params: dict):
     raw_path = get_param(params, "raw", "")
     project_root = Path(get_state("project_root", "project"))
     preprocessed_dir = project_root / "preprocessed"
+    has_preprocessed = preprocessed_dir.exists() and any(preprocessed_dir.rglob("*.tif"))
+
+    # Guard: don't show run controls if there's no data at all
+    if not raw_path and not has_preprocessed:
+        st.warning("No data available to process. Load data first or scan for existing data above.")
+        return
 
     if not raw_path and preprocessed_dir.exists():
         # Find existing preprocessed folders

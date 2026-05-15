@@ -5,6 +5,7 @@
 [![Documentation](https://github.com/AllenCell/biofile-segmentation/workflows/Deploy%20Documentation/badge.svg)](https://allencell.github.io/biofile-segmentation/)
 [![Python](https://img.shields.io/badge/python-3.12--3.14-blue)](https://www.python.org)
 [![License](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](LICENSE)
+[![Docker](https://img.shields.io/badge/docker-ghcr.io-blue?logo=docker)](https://github.com/AllenCell/biofile-segmentation/pkgs/container/bfs2-gpu)
 
 **BFS2** is a comprehensive pipeline for 3D bioimage analysis, specializing in nuclei and cell segmentation, tracking, and feature extraction from microscopy data.
 
@@ -273,6 +274,7 @@ The installer uses `uv` which automatically downloads and manages Python version
 ## Documentation
 
 - **[Full Documentation](https://allencell.github.io/biofile-segmentation/)** - Complete guides and API reference
+- **[Docker & Beaker Guide](docs/docker-beaker.md)** - Run on local Docker or AI2 Beaker H100 clusters
 - **[Parameter Guide](docs/BFS2_Parameter_Guide.md)** - All 190+ parameters explained
 - **[Nellie Structure Tuning](docs/nellie_structure_tuning.md)** - Detailed guidance for improving structure segmentation quality and runtime
 - **[Installation Guide](docs/installation.md)** - Detailed setup for all platforms
@@ -472,13 +474,53 @@ if result.success:
 
 ---
 
+## Docker & Cloud Processing
+
+BFS2 provides a GPU-accelerated Docker image for running batch processing on local workstations and AI2 Beaker H100 clusters. Images are published to [**GHCR**](https://github.com/AllenCell/biofile-segmentation/pkgs/container/bfs2-gpu) on every release. See the **[Docker & Beaker Guide](docs/docker-beaker.md)** for full details.
+
+### Quick Start (Docker)
+
+```bash
+# Pull the latest image
+docker pull ghcr.io/allencell/bfs2-gpu:latest
+
+# Run batch processing with all GPUs
+docker run --gpus all \
+  -v ./config:/config:ro -v ./output:/output \
+  ghcr.io/allencell/bfs2-gpu:latest \
+  batch /config/params.csv /config/dataset.csv \
+    --stages preprocess,segment,features,track --output-dir /output
+```
+
+### Quick Start (Beaker H100 Cluster)
+
+```bash
+# Generate experiment spec (4 nodes × 8 H100 GPUs)
+bfs beaker spec my-workspace/config my-workspace/config \
+  --gpu-count 8 --gpu-type h100 --num-nodes 4 \
+  --preemptible --cluster ai2/jupiter-cirrascale-2
+
+# Submit to Beaker
+bfs beaker submit beaker-spec.yaml --workspace ai2/my-workspace
+```
+
+**Key features:**
+- Same `bfs batch` pipeline runs locally and in containers
+- Automatic dataset sharding across multi-node Beaker jobs
+- Preemption-safe checkpoint system — killed jobs resume where they left off
+- S3/cloud paths work natively (fsspec built-in)
+- Docker image auto-built on every release via GitHub Actions
+
+---
+
 ## Project Structure
 
 ```
 BFS/
 ├── bfs2/                      # Main package
-│   ├── cli.py                # Headless batch CLI (bfs batch, bfs pipeline)
+│   ├── cli.py                # Headless batch CLI (bfs batch, bfs beaker)
 │   ├── api.py                # Python API entry points
+│   ├── beaker/               # Beaker experiment spec generator
 │   ├── config/               # Configuration management, parameter schema
 │   ├── features/             # Feature extraction (CPU + GPU backends)
 │   ├── io/                   # File I/O, CZI/ND2 readers, metadata
@@ -489,12 +531,13 @@ BFS/
 │   ├── tracking/             # Nucleus tracking (overlap, Hungarian, hybrid)
 │   ├── types/                # Typed request/result dataclasses
 │   ├── ui/streamlit_app/     # Streamlit GUI (multi-page app)
-│   ├── utils/                # GPU scheduler, logging, folder naming
+│   ├── utils/                # GPU scheduler, checkpoints, logging
 │   └── visualization/        # Napari integration
 ├── tests/                     # Test suite (1,400+ tests)
 ├── docs/                      # MkDocs documentation
-├── models/                    # Label-free model checkpoints
-├── .github/workflows/         # CI/CD pipelines
+├── Dockerfile                 # GPU Docker image (multi-stage, CUDA 13.x)
+├── docker-compose.yml         # Local multi-GPU batch processing
+├── .github/workflows/         # CI/CD: tests, releases, Docker builds
 ├── BFS.py                    # GUI entry point
 └── pyproject.toml            # Package configuration
 ```
@@ -652,10 +695,15 @@ If you experience issues viewing OME-Zarr files in napari with the `napari-ome-z
 - Faster raw extraction with zstd compression and ProcessPoolExecutor
 - ROI minimum component size filtering
 
-### Planned Features (v2.1.0)
+### New in v2.1.5
+- Docker GPU image with dual Python environments (CP3 + CP4)
+- AI2 Beaker cluster support with multi-node dataset sharding
+- Preemption-safe checkpoint system for fault-tolerant batch processing
+- S3/cloud storage support via fsspec (ND2, CZI, OME-Zarr)
+- Automated Docker image builds on every release (GHCR)
+
+### Planned Features
 - PyPI publishing
-- Docker containers
-- Cloud processing integration
 
 
 ---

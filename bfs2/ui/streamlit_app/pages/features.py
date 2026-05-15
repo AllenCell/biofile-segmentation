@@ -832,14 +832,25 @@ def render_measurements_tab(params: dict):
             # Zernike parameters
             if sm.get("cp_enable_zernike") or sm.get("cp_enable_radial_zernikes"):
                 st.markdown("**Zernike Parameters**")
-                sm.number_input(
-                    "Zernike Degree",
-                    "cp_zernike_degree",
-                    default=9,
-                    min_value=1,
-                    max_value=20,
-                    help="Maximum Zernike polynomial degree",
-                )
+                zern_col1, zern_col2 = st.columns(2)
+                with zern_col1:
+                    sm.number_input(
+                        "Zernike Degree",
+                        "cp_zernike_degree",
+                        default=9,
+                        min_value=1,
+                        max_value=20,
+                        help="Maximum Zernike polynomial degree",
+                    )
+                with zern_col2:
+                    sm.selectbox(
+                        "3D Zernike Mode",
+                        "cp_zernike_3d_mode",
+                        options=["projections", "full3d"],
+                        default="projections",
+                        help="projections: 2D Zernike on XY/YZ/XZ max-projections (fast). "
+                        "full3d: true 3D Zernike moments using spherical harmonics (GPU only, more descriptive).",
+                    )
 
             # Radial distribution parameters
             if sm.get("cp_enable_radial_distribution"):
@@ -1883,6 +1894,7 @@ def run_features_action(params: dict):
             cp_sizeshape_advanced=get_param(params, "cp_sizeshape_advanced", True),
             cp_sizeshape_new_features=get_param(params, "cp_sizeshape_new_features", True),
             cp_zernike_degree=get_param(params, "cp_zernike_degree", 9),
+            cp_zernike_3d_mode=get_param(params, "cp_zernike_3d_mode", "projections"),
             # Radial distribution parameters
             cp_radial_scaled=get_param(params, "cp_radial_scaled", True),
             cp_radial_bin_count=get_param(params, "cp_radial_bin_count", 4),

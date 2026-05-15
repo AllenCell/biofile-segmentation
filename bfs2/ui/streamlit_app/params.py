@@ -1813,6 +1813,12 @@ DEFAULT_PARAMS = [
         "Stage": "features",
         "Description": "CP: Maximum Zernike polynomial degree",
     },
+    {
+        "Parameter": "cp_zernike_3d_mode",
+        "Value": "projections",
+        "Stage": "features",
+        "Description": "CP: 3D Zernike mode (projections or full3d)",
+    },
     {"Parameter": "cp_radial_bin_count", "Value": "4", "Stage": "features", "Description": "CP: Number of radial bins"},
     {
         "Parameter": "cp_radial_scaled",
@@ -2031,6 +2037,31 @@ DEFAULT_PARAMS = [
         "Value": "3.0",
         "Stage": "track",
         "Description": "Outlier detection threshold (sigma)",
+    },
+    # Tracking - Phenotype-Based Track Splitting
+    {
+        "Parameter": "phenotype_split",
+        "Value": "False",
+        "Stage": "track",
+        "Description": "Enable phenotype-based track splitting using classifier predictions",
+    },
+    {
+        "Parameter": "phenotype_split_predictions",
+        "Value": "",
+        "Stage": "track",
+        "Description": "Path to predictions CSV (auto-detected from classify stage if empty)",
+    },
+    {
+        "Parameter": "phenotype_split_transitions",
+        "Value": "",
+        "Stage": "track",
+        "Description": "Phenotype transitions that trigger splits (e.g. mitotic:interphase)",
+    },
+    {
+        "Parameter": "phenotype_split_confidence",
+        "Value": "0.5",
+        "Stage": "track",
+        "Description": "Minimum prediction confidence for phenotype splitting",
     },
     # Tracking - Division & Merge
     {
