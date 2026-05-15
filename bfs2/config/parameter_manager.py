@@ -6,7 +6,7 @@ import csv
 import json
 from dataclasses import fields, is_dataclass
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 from .parameter_schema import BFS2Configuration
 
@@ -168,13 +168,13 @@ class ParameterManager:
                             # Try to infer type
                             try:
                                 value = json.loads(value_str)
-                            except Exception:
+                            except (json.JSONDecodeError, ValueError):
                                 value = value_str
                     elif 'List' in str(field.type) or 'Tuple' in str(field.type):
                         # Parse JSON for lists/tuples
                         try:
                             value = json.loads(value_str)
-                        except Exception:
+                        except (json.JSONDecodeError, ValueError):
                             value = eval(value_str)  # Fallback (be careful)
                     else:
                         # String or literal
@@ -239,7 +239,7 @@ class ParameterManager:
     def from_file_with_metadata(cls,
                                 input_path: str,
                                 preset: str = "standard",
-                                scene: Optional[int] = None) -> "ParameterManager":
+                                scene: int | None = None) -> "ParameterManager":
         """
         Create parameter manager with auto-detected metadata.
 

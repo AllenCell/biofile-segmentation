@@ -23,7 +23,7 @@ Original source: lines 1996-2677
 """
 
 import logging
-from typing import Any, Optional
+from typing import Any
 
 import numpy as np
 
@@ -107,7 +107,7 @@ def analyze_z_intensity_profile_gpu(
     merged_peak_height_ratio: float = 0.15,
     merged_peak_prominence_ratio: float = 0.1,
     merged_peak_distance: int = 4
-) -> Optional[dict[str, Any]]:
+) -> dict[str, Any] | None:
     """
     GPU-accelerated Z-intensity profile analysis for a specific object.
 

@@ -16,7 +16,7 @@ Original source: lines 2321-2676
 import json
 import logging
 import os
-from typing import Any, Optional
+from typing import Any
 
 import numpy as np
 import tifffile as tiff
@@ -29,7 +29,7 @@ def create_merged_nucleus_crop_gpu(
     mask: np.ndarray,
     merged_info: dict[str, Any],
     padding: tuple[int, int, int] = (1, 1, 1)
-) -> tuple[Optional[np.ndarray], Optional[np.ndarray], Optional[tuple[int, ...]]]:
+) -> tuple[np.ndarray | None, np.ndarray | None, tuple[int, ...] | None]:
     """
     GPU-accelerated cropping around a merged nucleus for re-segmentation.
 
@@ -283,9 +283,9 @@ def save_merged_nucleus_crops(
     merged_info: dict[str, Any],
     base_name: str,
     output_path: str,
-    split_mask: Optional[np.ndarray] = None,
-    final_object_ids: Optional[list[int]] = None,
-    preprocessed_crop: Optional[np.ndarray] = None,
+    split_mask: np.ndarray | None = None,
+    final_object_ids: list[int] | None = None,
+    preprocessed_crop: np.ndarray | None = None,
     save_merged_crops: bool = True,
     merged_volume_threshold: float = 2.0,
     merged_z_peak_threshold: int = 2,

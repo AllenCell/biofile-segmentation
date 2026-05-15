@@ -13,7 +13,6 @@ Lines: 813-859
 """
 
 import logging
-from typing import Optional
 
 import numpy as np
 
@@ -23,10 +22,10 @@ logger = logging.getLogger(__name__)
 def check_plausible_link(
     prev_nucleus,
     curr_nucleus,
-    avg_diameter: Optional[float],
+    avg_diameter: float | None,
     search_radius: float,
     max_jump_factor: float,
-    max_z_step: Optional[float],
+    max_z_step: float | None,
     z_scale: float
 ) -> bool:
     """Check if a link between two nuclei is physically plausible.
@@ -96,10 +95,10 @@ def check_plausible_link(
 def check_plausible_link_gap(
     prev_nucleus,
     next_nucleus,
-    avg_diameter: Optional[float],
+    avg_diameter: float | None,
     search_radius: float,
     max_jump_factor: float,
-    max_z_step: Optional[float],
+    max_z_step: float | None,
     z_scale: float,
     frames_spanned: int = 2
 ) -> bool:

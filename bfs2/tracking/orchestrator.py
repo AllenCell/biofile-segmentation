@@ -11,9 +11,10 @@ import json
 import logging
 import time
 import traceback
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any
 
 import numpy as np
 
@@ -66,8 +67,8 @@ def process_position_group(
     file_list: list[tuple[str, int]],
     output_dir: Path,
     params: dict[str, Any],
-    progress_callback: Optional[Callable] = None,
-    output_callback: Optional[Callable] = None
+    progress_callback: Callable | None = None,
+    output_callback: Callable | None = None
 ) -> dict[str, Any]:
     """Process tracking for a single position/channel group.
 
@@ -357,8 +358,8 @@ def run_tracking(
     input_dir: Path,
     output_dir: Path,
     params: dict[str, Any],
-    progress_callback: Optional[Callable] = None,
-    output_callback: Optional[Callable] = None
+    progress_callback: Callable | None = None,
+    output_callback: Callable | None = None
 ) -> dict[str, Any]:
     """Main tracking orchestration function.
 

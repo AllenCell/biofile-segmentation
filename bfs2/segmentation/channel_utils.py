@@ -9,7 +9,6 @@ Original source: lines 724-788
 
 import logging
 from pathlib import Path
-from typing import Optional, Union
 
 import numpy as np
 
@@ -21,8 +20,8 @@ def standardize_to_zcyx(
     multichannel_input: bool,
     input_channel_handling: str = "select",
     input_channel_index: int = 1,
-    explicit_channel_axis: Optional[int] = None
-) -> tuple[bool, np.ndarray, Optional[int]]:
+    explicit_channel_axis: int | None = None
+) -> tuple[bool, np.ndarray, int | None]:
     """
     Standardize 3D/4D image to either 3D (Z,Y,X) or 4D (Z,C,Y,X) format.
 
@@ -199,8 +198,8 @@ def extract_visualization_volume(
 
 
 def select_segmentation_input_path(
-    raw_path: Union[str, Path],
-    project_root: Union[str, Path],
+    raw_path: str | Path,
+    project_root: str | Path,
     use_denoised: bool = True,
     use_raw: bool = False,
     custom_input_path: str = "",

@@ -4,7 +4,6 @@ import csv
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
 
 
 @dataclass
@@ -15,8 +14,8 @@ class ProcessingRecord:
     status: str  # "success", "failed", "skipped"
     step: str  # "denoise", "segment", "track", "features"
     timestamp: str
-    error_message: Optional[str] = None
-    output_dir: Optional[str] = None
+    error_message: str | None = None
+    output_dir: str | None = None
 
     def to_dict(self):
         """Convert record to dictionary for CSV writing."""
@@ -66,8 +65,8 @@ class BatchProcessingLogger:
         filepath: str,
         status: str,
         step: str,
-        error_message: Optional[str] = None,
-        output_dir: Optional[str] = None,
+        error_message: str | None = None,
+        output_dir: str | None = None,
     ):
         """
         Add a processing record to the log.

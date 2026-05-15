@@ -720,8 +720,8 @@ def run_segmentation(
     # Import cellpose here to avoid issues if not installed
     try:
         from cellpose import models
-    except ImportError:
-        raise ImportError("Cellpose not installed. Please install cellpose>=4.0")
+    except ImportError as e:
+        raise ImportError("Cellpose not installed. Please install cellpose>=4.0") from e
 
     # Enable verbose Cellpose logging (only once, not for each file in batch)
     from bfs2.segmentation.cellpose_wrapper import enable_cellpose_verbose_logging
@@ -1469,8 +1469,8 @@ def run_segmentation_batch(
     # This avoids reloading models for every file
     try:
         from cellpose import models
-    except ImportError:
-        raise ImportError("Cellpose not installed. Please install cellpose>=4.0")
+    except ImportError as e:
+        raise ImportError("Cellpose not installed. Please install cellpose>=4.0") from e
 
     from bfs2.segmentation.cellpose_wrapper import enable_cellpose_verbose_logging
     enable_cellpose_verbose_logging()

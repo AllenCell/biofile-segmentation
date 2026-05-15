@@ -8,12 +8,12 @@ Original implementation: track_pre_segmented_masks_gpu_optimized_async_9.py
 Lines: 690-2090
 """
 
+import importlib.util
 import json
 import logging
 import pickle
 from collections import deque
 from pathlib import Path
-from typing import Optional
 
 import numpy as np
 
@@ -45,11 +45,7 @@ except ImportError:
     cp = None
 
 # Optional OR-Tools for sliding window optimization
-try:
-    from ortools.sat.python import cp_model as cp_sat
-    HAS_ORTOOLS = True
-except ImportError:
-    HAS_ORTOOLS = False
+HAS_ORTOOLS = importlib.util.find_spec("ortools") is not None
 
 # Import our tracking modules
 from . import cost_functions, gap_closing, iou_matching, plausibility_gates
@@ -92,8 +88,8 @@ class Nucleus:
         label_id: int,
         mask,
         timepoint: int,
-        centroid: Optional[tuple[float, float, float]] = None,
-        area: Optional[int] = None,
+        centroid: tuple[float, float, float] | None = None,
+        area: int | None = None,
         bbox=None
     ):
         """Initialize a Nucleus object.
@@ -131,8 +127,8 @@ class Nucleus:
         self.bbox = bbox
 
         # Tracking metadata
-        self.track_id: Optional[int] = None
-        self.parent_id: Optional[int] = None
+        self.track_id: int | None = None
+        self.parent_id: int | None = None
         self.children_ids: list[int] = []
         self.track_length = 1
         self.last_seen = timepoint
@@ -198,16 +194,16 @@ class NucleusTracker:
     def __init__(
         self,
         search_radius: float = 20.0,
-        cost_weights: Optional[list[float]] = None,
+        cost_weights: list[float] | None = None,
         enable_mitosis: bool = True,
         enable_gap_closing: bool = True,
         max_gap_length: int = 3,
         matcher: str = "overlap",
         global_window: int = 0,
-        max_jump_factor: Optional[float] = None,
-        max_z_step: Optional[float] = None,
-        z_scale: Optional[float] = None,
-        dist_weight_in_cost: Optional[float] = None
+        max_jump_factor: float | None = None,
+        max_z_step: float | None = None,
+        z_scale: float | None = None,
+        dist_weight_in_cost: float | None = None
     ):
         """Initialize NucleusTracker.
 
@@ -254,7 +250,7 @@ class NucleusTracker:
         self.timepoint_masks: dict[int, np.ndarray] = {}
 
         self.prev_frame_shift = np.array([0.0, 0.0, 0.0], dtype=np.float32)
-        self.avg_diameter: Optional[float] = None
+        self.avg_diameter: float | None = None
         self.proximity_factor = 0.6
         self.matcher = matcher
 
@@ -715,7 +711,7 @@ class NucleusTracker:
         self,
         timepoint: int,
         original_mask: np.ndarray
-    ) -> Optional[np.ndarray]:
+    ) -> np.ndarray | None:
         """Build tracked mask with track IDs.
 
         Original lines: 1550-1583

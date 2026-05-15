@@ -68,8 +68,8 @@ def cp_safe_divide(
     """
     try:
         import cupy as cp
-    except ImportError:
-        raise RuntimeError("cp_safe_divide requires CuPy to be installed")
+    except ImportError as e:
+        raise RuntimeError("cp_safe_divide requires CuPy to be installed") from e
 
     den_f = denominator.astype(cp.float32, copy=False)
     return cp.where(den_f != 0, numerator / den_f, cp.zeros_like(numerator))

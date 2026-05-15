@@ -9,7 +9,6 @@ Lines: 1535-1548, 1761-1886, 1899-1982
 """
 
 import logging
-from typing import Optional
 
 import numpy as np
 from scipy.optimize import linear_sum_assignment
@@ -86,7 +85,7 @@ def build_overlap_cost_matrix(
     areas_curr: np.ndarray,
     search_radius: float,
     dist_weight: float,
-    intersection_counts: Optional[np.ndarray],
+    intersection_counts: np.ndarray | None,
     dummy_cost: float = 2.0
 ) -> np.ndarray:
     """Build dense cost matrix using IoU + distance.

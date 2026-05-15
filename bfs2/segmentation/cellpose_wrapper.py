@@ -8,7 +8,6 @@ Original source: Scattered across main processing function (lines 3017-3778)
 """
 
 import logging
-from typing import Optional
 
 import numpy as np
 
@@ -39,10 +38,10 @@ def eval_3d_flows(
     flow3D_smooth: float = 2.0,
     anisotropy: float = 3.125,
     min_size: int = 1000,
-    channel_axis: Optional[int] = None,
+    channel_axis: int | None = None,
     cyto_channel_index: int = 0,
     nuclei_channel_index: int = 1
-) -> tuple[np.ndarray, Optional[np.ndarray], Optional[np.ndarray]]:
+) -> tuple[np.ndarray, np.ndarray | None, np.ndarray | None]:
     """
     Run Cellpose 3D flows segmentation.
 
@@ -151,10 +150,10 @@ def eval_2d_stitched(
     batch_size: int = 8,
     anisotropy: float = 3.125,
     min_size: int = 1000,
-    channel_axis: Optional[int] = None,
+    channel_axis: int | None = None,
     cyto_channel_index: int = 0,
     nuclei_channel_index: int = 1
-) -> tuple[np.ndarray, Optional[np.ndarray], Optional[np.ndarray]]:
+) -> tuple[np.ndarray, np.ndarray | None, np.ndarray | None]:
     """
     Run Cellpose 2D+stitching segmentation.
 
@@ -266,7 +265,7 @@ def eval_3d_flows_for_resegmentation(
     flow3D_smooth: float = 1.5,
     anisotropy: float = 3.125,
     min_size: int = 1000
-) -> tuple[np.ndarray, Optional[np.ndarray], Optional[np.ndarray]]:
+) -> tuple[np.ndarray, np.ndarray | None, np.ndarray | None]:
     """
     Run Cellpose 3D flows for merged nuclei re-segmentation.
 

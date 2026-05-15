@@ -8,7 +8,6 @@ Original source: view_tracked_nuclei_magicgui_fast_nojson_ViewSingleTrack_SetBle
 Lines: 586-867
 """
 
-from typing import Optional
 
 import numpy as np
 
@@ -16,7 +15,7 @@ import numpy as np
 def get_label_layer_colors(
     labels_layer,
     track_ids: np.ndarray
-) -> Optional[dict[int, np.ndarray]]:
+) -> dict[int, np.ndarray] | None:
     """
     Extract color mapping from Napari labels layer colormap.
 

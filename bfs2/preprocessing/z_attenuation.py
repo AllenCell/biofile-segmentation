@@ -76,9 +76,10 @@ import gc
 import logging
 import re
 import threading
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -121,7 +122,8 @@ CHAN_TIME_RE = re.compile(r"_(\d{3,4}|C\d+)_T(\d+)", re.IGNORECASE)
 def parse_channel_time(fname: str) -> tuple[str, int]:
     """Parse channel and time index from filename."""
     m = CHAN_TIME_RE.search(fname)
-    if not m: return ("UNK", 0)
+    if not m:
+        return ("UNK", 0)
     return m.group(1), int(m.group(2))
 
 def _extract_channel_from_filename(filename: str, channel_names: list[str]) -> str | None:
@@ -242,7 +244,7 @@ def _get_channel_names_from_files(files: list[Path], params: dict[str, Any] | No
                 f"Run 'Load Data' and 'Save Data Settings' to fix this."
             )
     except (ValueError, KeyError) as e:
-        raise ValueError(f"CRITICAL ERROR: Failed to parse channel names from params: {e}")
+        raise ValueError(f"CRITICAL ERROR: Failed to parse channel names from params: {e}") from e
 
 def _open_stack(path: Path, use_memmap: bool):
     """Open a TIFF stack with optional memory mapping."""
@@ -257,40 +259,49 @@ def _open_stack(path: Path, use_memmap: bool):
 def _percentiles_multi_chunked(arr3d, qs: list[float], use_gpu: bool,
                                xy_stride: int = 1, z_chunk: int = 8) -> np.ndarray:
     """Per-slice percentiles for qs (0..100). Returns (len(qs), Z)."""
-    if xy_stride < 1: xy_stride = 1
+    if xy_stride < 1:
+        xy_stride = 1
     Z = int(arr3d.shape[0])
     out = np.empty((len(qs), Z), np.float32)
     if use_gpu and _HAVE_CUPY:
         g = cp.asarray(arr3d, dtype=cp.float32)
-        if xy_stride > 1: g = g[:, ::xy_stride, ::xy_stride]
+        if xy_stride > 1:
+            g = g[:, ::xy_stride, ::xy_stride]
         qs_cp = cp.asarray(qs, dtype=cp.float32)
         for s in range(0, Z, z_chunk):
             ge = g[s:s+z_chunk]
-            if ge.size == 0: break
+            if ge.size == 0:
+                break
             flat = ge.reshape(ge.shape[0], -1)
             p = cp.percentile(flat, qs_cp, axis=1, method="linear")
             out[:, s:s+ge.shape[0]] = cp.asnumpy(p).astype(np.float32, copy=False)
     else:
         a = np.asarray(arr3d, dtype=np.float32)
-        if xy_stride > 1: a = a[:, ::xy_stride, ::xy_stride]
+        if xy_stride > 1:
+            a = a[:, ::xy_stride, ::xy_stride]
         for s in range(0, Z, z_chunk):
             ae = a[s:s+z_chunk]
             flat = ae.reshape(ae.shape[0], -1)
-            try:    p = np.percentile(flat, qs, axis=1, method="linear")
-            except TypeError: p = np.percentile(flat, qs, axis=1)
+            try:
+                p = np.percentile(flat, qs, axis=1, method="linear")
+            except TypeError:
+                p = np.percentile(flat, qs, axis=1)
             out[:, s:s+ae.shape[0]] = p.astype(np.float32, copy=False)
     return out
 
 def _smooth_1d(x: np.ndarray, model: str, window: int) -> np.ndarray:
     """Smooth 1D array using exponential fit or moving average."""
-    x = np.asarray(x, dtype=np.float32); n = len(x)
-    if n < 3 or model == "none": return x
+    x = np.asarray(x, dtype=np.float32)
+    n = len(x)
+    if n < 3 or model == "none":
+        return x
     if model == "exp":
         idx = np.arange(n, dtype=np.float32)
         b, a = np.polyfit(idx, np.log(np.clip(x, 1e-9, None)), 1)
         return np.exp(a + b*idx).astype(np.float32)
     # Moving-average with reflect padding to avoid endpoint artifacts
-    w = max(3, min(window, n)); k = max(1, w//2)
+    w = max(3, min(window, n))
+    k = max(1, w//2)
     ker = np.ones(2*k+1, np.float32) / (2*k+1)
     x_pad = np.pad(x, (k, k), mode="reflect")
     y = np.convolve(x_pad, ker, mode="valid")
@@ -358,14 +369,18 @@ def compute_z_gain(arr3d,
             thr_auto = int(np.argmax(hi_est))
 
         thr = thr_auto
-        if z_boost_min_frac is not None:  thr = max(thr, int(np.floor(float(z_boost_min_frac) * Z)))
-        if z_boost_min_index is not None: thr = max(thr, int(z_boost_min_index))
+        if z_boost_min_frac is not None:
+            thr = max(thr, int(np.floor(float(z_boost_min_frac) * Z)))
+        if z_boost_min_index is not None:
+            thr = max(thr, int(z_boost_min_index))
 
         gain_z_raw = target / np.clip(stat_model, 1e-6, None)
         gain_z = np.clip(gain_z_raw, (1.0 if boost_only_z else 1.0/max_gain), max_gain).astype(np.float32)
         if thr > 0:
-            if boost_only_z: gain_z[:thr] = 1.0
-            else:            gain_z[:thr] = np.minimum(gain_z[:thr], 1.0)
+            if boost_only_z:
+                gain_z[:thr] = 1.0
+            else:
+                gain_z[:thr] = np.minimum(gain_z[:thr], 1.0)
 
         info = {
             "bg": bg.astype(np.float32),
@@ -395,16 +410,21 @@ def compute_z_gain(arr3d,
     if z_fit_min_index is not None:
         z_fit_start = int(np.clip(int(z_fit_min_index), 0, max(0, Z-3)))
     elif z_fit_auto == "max_hi":
-        z_fit_start = int(np.argmax(hi));   z_fit_start = int(np.clip(z_fit_start, 0, max(0, Z-3)))
+        z_fit_start = int(np.argmax(hi))
+        z_fit_start = int(np.clip(z_fit_start, 0, max(0, Z-3)))
     elif z_fit_auto == "max_stat":
-        z_fit_start = int(np.argmax(stat)); z_fit_start = int(np.clip(z_fit_start, 0, max(0, Z-3)))
+        z_fit_start = int(np.argmax(stat))
+        z_fit_start = int(np.clip(z_fit_start, 0, max(0, Z-3)))
 
     # model along z
     if z_model == "exp":
         idx_tail = np.arange(z_fit_start, Z, dtype=np.float32)
         y_tail = np.log(np.clip(stat[z_fit_start:], 1e-9, None))
         if len(idx_tail) < 3:
-            stat_model = _smooth_1d(stat, model="ma", window=5); z_exp_a = np.nan; z_exp_b = np.nan; z_model_used = "ma"
+            stat_model = _smooth_1d(stat, model="ma", window=5)
+            z_exp_a = np.nan
+            z_exp_b = np.nan
+            z_model_used = "ma"
         else:
             z_exp_b, z_exp_a = np.polyfit(idx_tail - float(z_fit_start), y_tail, 1)
             tail = np.exp(z_exp_a + z_exp_b * (idx_tail - float(z_fit_start))).astype(np.float32)
@@ -413,7 +433,10 @@ def compute_z_gain(arr3d,
             stat_model[:z_fit_start] = float(tail[0])
             z_model_used = "exp"
     else:
-        stat_model = _smooth_1d(stat, model=z_model, window=9); z_exp_a = np.nan; z_exp_b = np.nan; z_model_used = z_model
+        stat_model = _smooth_1d(stat, model=z_model, window=9)
+        z_exp_a = np.nan
+        z_exp_b = np.nan
+        z_model_used = z_model
 
     target = float(np.percentile(stat, float(target_percentile)))
     gain_z_raw = target / np.clip(stat_model, 1e-6, None)
@@ -429,11 +452,15 @@ def compute_z_gain(arr3d,
         thr_auto = int(np.argmax(hi))
 
     thr = thr_auto
-    if z_boost_min_frac is not None:  thr = max(thr, int(np.floor(float(z_boost_min_frac) * Z)))
-    if z_boost_min_index is not None: thr = max(thr, int(z_boost_min_index))
+    if z_boost_min_frac is not None:
+        thr = max(thr, int(np.floor(float(z_boost_min_frac) * Z)))
+    if z_boost_min_index is not None:
+        thr = max(thr, int(z_boost_min_index))
     if thr > 0:
-        if boost_only_z: gain_z[:thr] = 1.0
-        else:            gain_z[:thr] = np.minimum(gain_z[:thr], 1.0)
+        if boost_only_z:
+            gain_z[:thr] = 1.0
+        else:
+            gain_z[:thr] = np.minimum(gain_z[:thr], 1.0)
 
     info = {
         "bg": bg.astype(np.float32), "hi": hi.astype(np.float32),
@@ -593,7 +620,8 @@ def choose_time_model(stats_t: np.ndarray, time_window: int, time_edge_trim: int
     smooth_w = max(3, min(time_window, max(3, n//3)))
     s_for_fit = _smooth_1d(stats_t, model="ma", window=int(smooth_w))
     et = int(max(0, min(time_edge_trim, max(0, (n-3)//2))))
-    if n - 2*et < 3: et = 0
+    if n - 2*et < 3:
+        et = 0
     idx = np.arange(et, n-et, dtype=np.float32)
     y = np.log(np.clip(s_for_fit[et:n-et], 1e-9, None)) if et > 0 else np.log(np.clip(s_for_fit, 1e-9, None))
     if len(idx) == 0:
@@ -693,7 +721,8 @@ def _run_z_normalization(input_dir: str,
     out_dir.mkdir(parents=True, exist_ok=True)
     files = sorted([p for p in (in_dir.rglob(pattern) if recursive else in_dir.glob(pattern)) if p.is_file()])
     if not files:
-        logging.error("No files matched pattern."); return
+        logging.error("No files matched pattern.")
+        return
 
     # Get full channel list from metadata (prioritizes processing_parameters.csv)
     # Always retrieve channel names for both filtering and C0→name mapping
@@ -802,7 +831,8 @@ def _run_z_normalization(input_dir: str,
                 raise ValueError("No reusable time fits provided.")
             if params_df is not None:
                 psub = params_df[params_df["channel"].astype(str) == str(ch)]
-                if psub.empty: raise ValueError(f"No params for channel {ch} in {reuse_time_params}")
+                if psub.empty:
+                    raise ValueError(f"No params for channel {ch} in {reuse_time_params}")
                 model_used = str(psub["time_model_used"].iloc[0])
                 baseline = float(psub["baseline"].iloc[0])
                 a = float(psub.get("exp_a", pd.Series([0])).iloc[0])
@@ -849,7 +879,8 @@ def _run_z_normalization(input_dir: str,
                 s, snr = estimate_time_stat(arr, q_bg, q_hi, z_model, use_gpu,
                                             prepass_fast, xy_stride, nz_samples, z_chunk,
                                             snr_lo_q, snr_hi_q)
-                stats_t.append(s); snr_t.append(snr)
+                stats_t.append(s)
+                snr_t.append(snr)
                 del arr
             stats_t = np.asarray(stats_t, dtype=np.float32)
             snr_t = np.asarray(snr_t, dtype=np.float32)
@@ -868,8 +899,10 @@ def _run_z_normalization(input_dir: str,
 
             if time_anchor_index is not None:
                 time_indices = [parse_channel_time(pp.name)[1] for pp in lst]
-                try: pos = time_indices.index(int(time_anchor_index))
-                except ValueError: pos = 0
+                try:
+                    pos = time_indices.index(int(time_anchor_index))
+                except ValueError:
+                    pos = 0
                 baseline = float(stats_model[max(0, min(pos, len(stats_model)-1))])
             elif time_anchor_avg_n and time_anchor_avg_n > 1:
                 k = int(time_anchor_avg_n)
@@ -889,7 +922,7 @@ def _run_z_normalization(input_dir: str,
                             "exp_a": float(exp_a), "exp_b": float(exp_b), "snr_t": snr_t}
         if save_fits:
             params_rows, series_rows = [], []
-            for ch, lst in by_chan.items():
+            for ch, _lst in by_chan.items():
                 d = diag[ch]
                 hl = (np.log(2)/abs(d.get("exp_b", np.nan))) if (d["chosen"]=="exp" and d.get("exp_b") not in (None,0)) else np.nan
                 params_rows.append({
@@ -1010,20 +1043,28 @@ def _run_z_normalization(input_dir: str,
                     cp.get_default_pinned_memory_pool().free_all_blocks()
                 except Exception:
                     pass
-            del arr; gc.collect()
+            del arr
+            gc.collect()
             return r, (ch, t, info, reused_z, target_val)
         elif arr.ndim == 4:
-            all_rows = []; last_info = None; reused_z = bool(rparams is not None); target_val = 1.0
+            all_rows = []
+            last_info = None
+            reused_z = bool(rparams is not None)
+            target_val = 1.0
             for c in range(arr.shape[0]):
                 r, info, rz, tv = _handle(arr[c], f"{ch}|C{c}")
-                all_rows.extend(r); last_info = info; reused_z = reused_z or rz; target_val = tv
+                all_rows.extend(r)
+                last_info = info
+                reused_z = reused_z or rz
+                target_val = tv
             if _HAVE_CUPY:
                 try:
                     cp.get_default_memory_pool().free_all_blocks()
                     cp.get_default_pinned_memory_pool().free_all_blocks()
                 except Exception:
                     pass
-            del arr; gc.collect()
+            del arr
+            gc.collect()
             return all_rows, (ch, t, last_info, reused_z, target_val)
         else:
             del arr
@@ -1032,7 +1073,8 @@ def _run_z_normalization(input_dir: str,
     # run (optionally parallel)
     if workers <= 1:
         for p in tqdm(files, desc="[Process] Apply Z+Time gains"):
-            r, it = _process_file(p); rows.extend(r)
+            r, it = _process_file(p)
+            rows.extend(r)
             ch, t, info, reused_z, target_val = it
             if info is not None:
                 # Pre/post SNR along z for overlays
@@ -1065,7 +1107,8 @@ def _run_z_normalization(input_dir: str,
         with ThreadPoolExecutor(max_workers=int(workers)) as ex:
             futs = {ex.submit(_process_file, p): p for p in files}
             for fut in tqdm(as_completed(futs), total=len(futs), desc="[Process] Apply Z+Time gains"):
-                r, it = fut.result(); rows.extend(r)
+                r, it = fut.result()
+                rows.extend(r)
                 ch, t, info, reused_z, target_val = it
                 if info is not None:
                     stat = info["stat_model"]
@@ -1108,7 +1151,8 @@ def _run_z_normalization(input_dir: str,
             "applied","boost_only_z","boost_only_t",
             "time_model_used"
         ])
-        writer.writeheader(); writer.writerows(rows)
+        writer.writeheader()
+        writer.writerows(rows)
     logging.info(f"Images -> {out_dir}")
     logging.info(f"Gains CSV -> {csv_path}")
 
@@ -1123,18 +1167,21 @@ def _run_z_normalization(input_dir: str,
         pdf_path = out_dir / plots_pdf_name
         with PdfPages(pdf_path) as pdf:
             # Time curves per channel
-            for ch, lst in by_chan.items():
-                d = diag[ch]; stats_t = d["stats_t"]
+            for ch, _lst in by_chan.items():
+                d = diag[ch]
+                stats_t = d["stats_t"]
                 mexp, mma = d["model_exp"], d["model_ma"]
                 rmse_exp, rmse_ma, chosen = d["rmse_exp"], d["rmse_ma"], d["chosen"]
-                a = float(d.get("exp_a", np.nan)); b = float(d.get("exp_b", np.nan))
+                a = float(d.get("exp_a", np.nan))
+                b = float(d.get("exp_b", np.nan))
                 t = np.arange(len(stats_t))
                 fig, ax1 = plt.subplots(figsize=(7.2, 4.5))
                 ax1.set_title(f"Time curve (ch {ch}) — chosen: {chosen}")
                 ax1.plot(t, stats_t, marker="o", linestyle="", label="M_t data")
                 ax1.plot(t, mexp, label="exp fit")
                 ax1.plot(t, mma, label="MA fit")
-                ax1.set_xlabel("time index"); ax1.set_ylabel("median_z(Δ̂_z)")
+                ax1.set_xlabel("time index")
+                ax1.set_ylabel("median_z(Δ̂_z)")
                 # Right axis for SNR if available
                 snr_t = d.get("snr_t", None)
                 ax2 = ax1.twinx()
@@ -1151,7 +1198,8 @@ def _run_z_normalization(input_dir: str,
                 lines2, labels2 = ax2.get_legend_handles_labels()
                 ax1.legend(lines1 + lines2, labels1 + labels2, loc="best")
                 fig.tight_layout()
-                pdf.savefig(fig); plt.close(fig)
+                pdf.savefig(fig)
+                plt.close(fig)
 
             # Z overlays (Δ_z raw + fitted + post) for first/last time of each channel
             df = pd.DataFrame(rows)
@@ -1163,11 +1211,13 @@ def _run_z_normalization(input_dir: str,
                     sub = df[df["channel"] == ch]
                     for t_pick in [sub["time_index"].min(), sub["time_index"].max()]:
                         zz = z_overlays.get((ch, t_pick))
-                        if zz is None: continue
+                        if zz is None:
+                            continue
                         z = np.arange(len(zz["stat_model"]))
                         fig2, axz = plt.subplots(figsize=(7.2, 4.5))
                         title = f"Z overlays (ch {ch}, T{t_pick:02d}) — z_fit_start={int(zz['z_fit_start'])}"
-                        if zz.get("reused"): title += " (reuse)"
+                        if zz.get("reused"):
+                            title += " (reuse)"
                         axz.set_title(title)
                         if zz["stat"] is not None:
                             axz.plot(z, zz["stat"], label="Δ_z (raw)")
@@ -1176,7 +1226,8 @@ def _run_z_normalization(input_dir: str,
                         axz.plot(z, zz["stat_model"], label="Δ̂_z (fit)")
                         axz.plot(z, zz["post"], label="Δ̂_z * z_gain (post)")
                         axz.axvline(int(zz["z_fit_start"]), color="k", linestyle=":", linewidth=1)
-                        axz.set_xlabel("z index"); axz.set_ylabel("Δ")
+                        axz.set_xlabel("z index")
+                        axz.set_ylabel("Δ")
                         # SNR pre/post on twin axis
                         axsnr = axz.twinx()
                         if "snr_pre_z" in zz and "snr_post_z" in zz:
@@ -1189,7 +1240,9 @@ def _run_z_normalization(input_dir: str,
                             axz.legend(lines1 + lines2, labels1 + labels2, loc="best")
                         else:
                             axz.legend(loc="best")
-                        fig2.tight_layout(); pdf.savefig(fig2); plt.close(fig2)
+                        fig2.tight_layout()
+                        pdf.savefig(fig2)
+                        plt.close(fig2)
         logging.info(f"QC plots -> {pdf_path}")
 
 # ---------------- Public API wrapper ----------------
@@ -1411,7 +1464,7 @@ def run_z_attenuation_correction(
 
     except Exception as e:
         logger.error(f"Z-attenuation correction failed: {e}")
-        raise RuntimeError(f"Z-attenuation correction failed: {e}")
+        raise RuntimeError(f"Z-attenuation correction failed: {e}") from e
 
 
 def detect_scene_subfolders(parent_dir: Path, base_name: str) -> list[str]:

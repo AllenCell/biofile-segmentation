@@ -9,7 +9,6 @@ Original source: lines 1688-1862
 """
 
 import logging
-from typing import Optional
 
 import numpy as np
 
@@ -19,7 +18,7 @@ logger = logging.getLogger(__name__)
 def compute_background_noise_floor(
     volume: np.ndarray,
     scale_factor: float = 2.0,
-    roi_bounds: Optional[tuple[int, int, int, int, int, int]] = None
+    roi_bounds: tuple[int, int, int, int, int, int] | None = None
 ) -> tuple[float, float, float]:
     """
     Compute noise floor from background statistics OUTSIDE the ROI region.
@@ -124,8 +123,8 @@ def minmax_stretch(
     volume: np.ndarray,
     *,
     auto: bool = True,
-    min_val: Optional[float] = None,
-    max_val: Optional[float] = None,
+    min_val: float | None = None,
+    max_val: float | None = None,
     invert: bool = False,
     smooth_radius: float = 0,
     sharpen_radius: float = 0,
@@ -225,7 +224,7 @@ def normalize_then_filter(
     norm3D: bool = True,
     invert: bool = False,
     percentile: tuple[float, float] = (1.0, 90.0),
-    percentile_values: Optional[tuple[float, float]] = None,
+    percentile_values: tuple[float, float] | None = None,
     smooth_radius: float = 0,
     sharpen_radius: float = 0,
     tile_norm_blocksize: float = 0,
@@ -360,7 +359,7 @@ def preprocess_flow_volume(
     stretch_method: str = "percentile",
     norm3D: bool = True,
     percentile: tuple[float, float] = (1.0, 90.0),
-    percentile_values: Optional[tuple[float, float]] = None,
+    percentile_values: tuple[float, float] | None = None,
     minmax_auto: bool = True,
     minmax_min: float = 0,
     minmax_max: float = 65535,
@@ -372,7 +371,7 @@ def preprocess_flow_volume(
     noise_floor_enable: bool = False,
     noise_floor_scale: float = 2.0,
     noise_floor_min: float = 0,
-    precomputed_noise_floor: Optional[float] = None
+    precomputed_noise_floor: float | None = None
 ) -> np.ndarray:
     """
     Preprocess volume for 3D flows segmentation path.
@@ -522,7 +521,7 @@ def preprocess_stitched_volume(
     stretch_method: str = "percentile",
     norm3D: bool = True,
     percentile: tuple[float, float] = (1.0, 90.0),
-    percentile_values: Optional[tuple[float, float]] = None,
+    percentile_values: tuple[float, float] | None = None,
     minmax_auto: bool = True,
     minmax_min: float = 0,
     minmax_max: float = 65535,
@@ -534,7 +533,7 @@ def preprocess_stitched_volume(
     noise_floor_enable: bool = False,
     noise_floor_scale: float = 2.0,
     noise_floor_min: float = 0,
-    precomputed_noise_floor: Optional[float] = None
+    precomputed_noise_floor: float | None = None
 ) -> np.ndarray:
     """
     Preprocess volume for 2D+stitching segmentation path.
