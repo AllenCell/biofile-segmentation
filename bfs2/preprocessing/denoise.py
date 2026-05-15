@@ -723,9 +723,6 @@ def build_denoise_command(
     print(f"  Parsed tp_range: {tp_range}", flush=True)
     print(f"  channels_spec: '{channels_spec}'", flush=True)
 
-    denoise_model = str(params.get("denoise_model", "denoise_cyto3")).strip() or "denoise_cyto3"
-    logger.info("denoise_model: '%s'", denoise_model)
-
     # Build base arguments
     base_args = [
         "--raw",
@@ -742,8 +739,6 @@ def build_denoise_command(
         str(black_offset),
         "--eval_mode",
         eval_mode,
-        "--denoise_model",
-        denoise_model,
     ]
 
     # NOTE: --save_raw flag is NOT added here
