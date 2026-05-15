@@ -7,48 +7,49 @@ name: bfs2-cp3
 channels:
   - conda-forge
   - pytorch
+  - nvidia
   - defaults
 
 dependencies:
-  # Python (CP3 requires older Python for compatibility)
-  - python=3.10
+  # Python (same version as main env)
+  - python=3.13
 
   # Core scientific computing
-  - numpy>=1.24.0
-  - scipy>=1.10.0
-  - scikit-image>=0.20.0
-  - scikit-learn>=1.3.0
+  - numpy>=2.0
+  - scipy>=1.17
+  - scikit-image>=0.26
 
-  # PyTorch (required for Cellpose 3)
-  - pytorch>=2.0.0
-  - torchvision>=0.15.0
+  # PyTorch (required for Cellpose 3 denoising)
+  - pytorch>=2.10
+  - torchvision>=0.25
+  - pytorch-cuda=13.1
 
   # Image I/O (minimal set for denoising)
-  - tifffile>=2023.0.0
+  - tifffile>=2026.2
 
   # Utilities
-  - tqdm>=4.65.0
-  - psutil>=5.9.0
+  - tqdm>=4.67
+  - psutil>=7.2
 
   # Pip dependencies
   - pip
   - pip:
-      # Cellpose 3 (exact version to avoid conflicts with CP4)
-      - cellpose==3.1.1.2
+      # Cellpose 3 (pinned to 3.x to avoid conflicts with CP4)
+      - cellpose>=3.1,<4.0
 
-      # Basic image I/O
-      - bioio>=3.0.0
-      - bioio-nd2>=1.0.0
-      - bioio-czi>=1.0.0
-      - bioio-ome-tiff>=1.0.0
+      # BioIO readers (for ND2/CZI input)
+      - bioio>=3.2
+      - bioio-nd2>=1.6
+      - bioio-czi>=2.6
+      - bioio-ome-tiff>=1.4
 
 # Installation Instructions:
 # 1. Create environment: conda env create -f environment-cp3.yml
 # 2. Activate: conda activate bfs2-cp3
 # 3. Verify: python -c "import cellpose; print(cellpose.__version__)"
-#    Expected output: 3.1.1.2
+#    Expected output: 3.1.x
 
 # Usage:
-# This environment is ONLY for denoising operations via:
-#   python -m cellpose --dir ... --denoise
+# This environment is ONLY for denoising operations.
+# BFS2 calls it as a subprocess via denoise_cp3_runner.py
 # Do NOT use this environment for the main BFS2 pipeline or GUI

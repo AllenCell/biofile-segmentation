@@ -1,0 +1,92 @@
+name: Build Installer
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'bfs2/**'
+      - 'installer/**'
+      - 'pyproject.toml'
+      - 'requirements*.txt'
+      - '.github/workflows/build-installer.yml'
+  release:
+    types: [published]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            artifact: BFS2-Installer.exe
+          - os: ubuntu-latest
+            artifact: BFS2-Installer
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install PyInstaller
+        run: pip install pyinstaller
+
+      - name: Build installer
+        run: python installer/build_installer.py --bundle-source
+
+      - name: Verify output exists
+        shell: bash
+        run: |
+          if [ -f "dist/${{ matrix.artifact }}" ]; then
+            echo "Build successful: dist/${{ matrix.artifact }}"
+            ls -lh "dist/${{ matrix.artifact }}"
+          else
+            echo "ERROR: dist/${{ matrix.artifact }} not found"
+            ls -la dist/ || echo "dist/ directory does not exist"
+            exit 1
+          fi
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist/${{ matrix.artifact }}
+          retention-days: 90
+
+  # Attach installers to GitHub Release when triggered by a release event
+  release:
+    if: github.event_name == 'release'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download Windows installer
+        uses: actions/download-artifact@v4
+        with:
+          name: BFS2-Installer.exe
+          path: dist/
+
+      - name: Download Linux installer
+        uses: actions/download-artifact@v4
+        with:
+          name: BFS2-Installer
+          path: dist/
+
+      - name: Upload to release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/BFS2-Installer.exe
+            dist/BFS2-Installer

@@ -57,7 +57,7 @@ def analyze_channel_intensities(
         return {
             "error": f"No files found matching *_C{channel}_T*.tif",
             "channel": channel,
-            "input_dir": str(input_dir)
+            "input_dir": str(input_dir),
         }
 
     logger.info(f"Found {len(tiff_files)} files for channel {channel}")
@@ -76,7 +76,7 @@ def analyze_channel_intensities(
         "timepoints": [],
         "overall": {},
         "histogram": {"bins": [], "counts": []},
-        "recommendations": {}
+        "recommendations": {},
     }
 
     all_min: list[int] = []
@@ -90,7 +90,7 @@ def analyze_channel_intensities(
             img = imread(str(tiff_path))
 
             # Extract timepoint from filename
-            tp_match = re.search(r'_T(\d+)', tiff_path.name)
+            tp_match = re.search(r"_T(\d+)", tiff_path.name)
             tp_name = f"T{tp_match.group(1)}" if tp_match else tiff_path.stem
 
             # Compute statistics
@@ -144,7 +144,7 @@ def analyze_channel_intensities(
         results["histogram"] = {
             "counts": hist_counts.tolist(),
             "bin_edges": hist_edges.tolist(),
-            "bin_centers": [(hist_edges[i] + hist_edges[i+1]) / 2 for i in range(len(hist_counts))]
+            "bin_centers": [(hist_edges[i] + hist_edges[i + 1]) / 2 for i in range(len(hist_counts))],
         }
 
     # Recommendations with 2x mitotic headroom
@@ -157,10 +157,12 @@ def analyze_channel_intensities(
         "raw_max_p999_2x": int(p999_max * 2),
         "raw_max_max": actual_max,
         "recommended": int(p99_max * 2),
-        "basis": "P99 × 2 provides headroom for mitotic 2x brightening"
+        "basis": "P99 × 2 provides headroom for mitotic 2x brightening",
     }
 
-    logger.info(f"Channel {channel} analysis complete: P99={p99_max}, recommended raw_max={results['recommendations']['recommended']}")
+    logger.info(
+        f"Channel {channel} analysis complete: P99={p99_max}, recommended raw_max={results['recommendations']['recommended']}"
+    )
 
     return results
 
@@ -220,8 +222,14 @@ def create_intensity_histogram_figure(
 
     if "error" in stats or "histogram" not in stats:
         fig, ax = plt.subplots(figsize=(6, 3))
-        ax.text(0.5, 0.5, f"No data available: {stats.get('error', 'Unknown error')}",
-                ha='center', va='center', transform=ax.transAxes)
+        ax.text(
+            0.5,
+            0.5,
+            f"No data available: {stats.get('error', 'Unknown error')}",
+            ha="center",
+            va="center",
+            transform=ax.transAxes,
+        )
         return fig
 
     fig, ax = plt.subplots(figsize=(6, 3))
@@ -232,8 +240,8 @@ def create_intensity_histogram_figure(
     bin_width = bin_centers[1] - bin_centers[0] if len(bin_centers) > 1 else 1
 
     # Bar chart with log scale for counts
-    ax.bar(bin_centers, counts, width=bin_width * 0.9, alpha=0.7, color='steelblue')
-    ax.set_yscale('log')
+    ax.bar(bin_centers, counts, width=bin_width * 0.9, alpha=0.7, color="steelblue")
+    ax.set_yscale("log")
 
     # Get overall stats for markers
     overall = stats["overall"]
@@ -242,29 +250,27 @@ def create_intensity_histogram_figure(
     max_val = overall["max"]
 
     # Mark percentiles with vertical lines
-    ax.axvline(p99, color='orange', linestyle='--', linewidth=1.5, label=f'P99: {p99:,}')
-    ax.axvline(p999, color='red', linestyle='--', linewidth=1.5, label=f'P99.9: {p999:,}')
-    ax.axvline(max_val, color='darkred', linestyle=':', linewidth=1.5, label=f'Max: {max_val:,}')
+    ax.axvline(p99, color="orange", linestyle="--", linewidth=1.5, label=f"P99: {p99:,}")
+    ax.axvline(p999, color="red", linestyle="--", linewidth=1.5, label=f"P99.9: {p999:,}")
+    ax.axvline(max_val, color="darkred", linestyle=":", linewidth=1.5, label=f"Max: {max_val:,}")
 
     # Mark current raw_max if provided
     if current_raw_max:
-        ax.axvline(current_raw_max, color='green', linestyle='-', linewidth=2,
-                   label=f'Raw Max: {current_raw_max:,}')
+        ax.axvline(current_raw_max, color="green", linestyle="-", linewidth=2, label=f"Raw Max: {current_raw_max:,}")
 
     # Mark recommended (P99 × 2)
     rec = stats["recommendations"]["recommended"]
-    ax.axvline(rec, color='blue', linestyle='-.', linewidth=1.5,
-               label=f'Rec (P99×2): {rec:,}')
+    ax.axvline(rec, color="blue", linestyle="-.", linewidth=1.5, label=f"Rec (P99×2): {rec:,}")
 
-    ax.set_xlabel('Pixel Intensity')
-    ax.set_ylabel('Count (log)')
+    ax.set_xlabel("Pixel Intensity")
+    ax.set_ylabel("Count (log)")
 
-    title = f'Channel {stats["channel"]} Intensity Distribution'
+    title = f"Channel {stats['channel']} Intensity Distribution"
     if channel_name:
-        title = f'{channel_name} Intensity Distribution'
+        title = f"{channel_name} Intensity Distribution"
     ax.set_title(title)
 
-    ax.legend(loc='upper right', fontsize=8)
+    ax.legend(loc="upper right", fontsize=8)
 
     # Set x-axis limits to show main distribution without outlier compression
     # Use P99.9 * 1.5 or max_val, whichever is smaller, to avoid outlier stretching
@@ -308,8 +314,14 @@ def create_output_histogram_figure(
 
     if "error" in stats or "histogram" not in stats:
         fig, ax = plt.subplots(figsize=(6, 3))
-        ax.text(0.5, 0.5, f"No data available: {stats.get('error', 'Unknown error')}",
-                ha='center', va='center', transform=ax.transAxes)
+        ax.text(
+            0.5,
+            0.5,
+            f"No data available: {stats.get('error', 'Unknown error')}",
+            ha="center",
+            va="center",
+            transform=ax.transAxes,
+        )
         return fig, {}
 
     fig, ax = plt.subplots(figsize=(6, 3))
@@ -342,8 +354,8 @@ def create_output_histogram_figure(
             pixel_stats["above_max_pct"] = pixel_stats["above_max"] / total * 100
 
     # Bar chart with log scale for counts
-    ax.bar(bin_centers, counts, width=bin_width * 0.9, alpha=0.7, color='coral')
-    ax.set_yscale('log')
+    ax.bar(bin_centers, counts, width=bin_width * 0.9, alpha=0.7, color="coral")
+    ax.set_yscale("log")
 
     # Get overall stats for markers
     overall = stats["overall"]
@@ -352,30 +364,30 @@ def create_output_histogram_figure(
     p999 = overall["p99.9_max"]
 
     # Mark mode (most common value - good for background/out_min)
-    ax.axvline(mode_val, color='purple', linestyle='-', linewidth=2, label=f'Mode: {mode_val:,}')
+    ax.axvline(mode_val, color="purple", linestyle="-", linewidth=2, label=f"Mode: {mode_val:,}")
 
     # Mark min, max, p99.9 with vertical lines
-    ax.axvline(min_val, color='blue', linestyle=':', linewidth=1.5, label=f'Min: {min_val:,}')
-    ax.axvline(p999, color='orange', linestyle='--', linewidth=1.5, label=f'P99.9: {p999:,}')
-    ax.axvline(max_val, color='red', linestyle='--', linewidth=1.5, label=f'Max: {max_val:,}')
+    ax.axvline(min_val, color="blue", linestyle=":", linewidth=1.5, label=f"Min: {min_val:,}")
+    ax.axvline(p999, color="orange", linestyle="--", linewidth=1.5, label=f"P99.9: {p999:,}")
+    ax.axvline(max_val, color="red", linestyle="--", linewidth=1.5, label=f"Max: {max_val:,}")
 
     # Mark current out_min/out_max if provided
     if current_out_min is not None:
-        ax.axvline(current_out_min, color='green', linestyle='-', linewidth=2,
-                   label=f'Out Min: {current_out_min:,.0f}')
+        ax.axvline(current_out_min, color="green", linestyle="-", linewidth=2, label=f"Out Min: {current_out_min:,.0f}")
     if current_out_max is not None:
-        ax.axvline(current_out_max, color='darkgreen', linestyle='-', linewidth=2,
-                   label=f'Out Max: {current_out_max:,.0f}')
+        ax.axvline(
+            current_out_max, color="darkgreen", linestyle="-", linewidth=2, label=f"Out Max: {current_out_max:,.0f}"
+        )
 
-    ax.set_xlabel('Pixel Intensity')
-    ax.set_ylabel('Count (log)')
+    ax.set_xlabel("Pixel Intensity")
+    ax.set_ylabel("Count (log)")
 
-    title = f'Channel {stats["channel"]} Output Distribution'
+    title = f"Channel {stats['channel']} Output Distribution"
     if channel_name:
-        title = f'{channel_name}'
+        title = f"{channel_name}"
     ax.set_title(title)
 
-    ax.legend(loc='upper right', fontsize=7)
+    ax.legend(loc="upper right", fontsize=7)
     ax.set_xlim(left=0)
 
     plt.tight_layout()
@@ -445,8 +457,7 @@ def create_float_histogram_figure(
 
     if "histogram" not in stats:
         fig, ax = plt.subplots(figsize=(6, 3))
-        ax.text(0.5, 0.5, "No histogram data available",
-                ha='center', va='center', transform=ax.transAxes)
+        ax.text(0.5, 0.5, "No histogram data available", ha="center", va="center", transform=ax.transAxes)
         return fig, {}
 
     fig, ax = plt.subplots(figsize=(6, 3))
@@ -504,8 +515,8 @@ def create_float_histogram_figure(
             pixel_stats["above_max_pct"] = pixel_stats["above_max"] / total * 100
 
     # Bar chart with log scale
-    ax.bar(bin_centers, counts, width=bin_width * 0.9, alpha=0.7, color='coral')
-    ax.set_yscale('log')
+    ax.bar(bin_centers, counts, width=bin_width * 0.9, alpha=0.7, color="coral")
+    ax.set_yscale("log")
 
     # Get stats for markers
     min_val = stats.get("min", 0)
@@ -515,29 +526,29 @@ def create_float_histogram_figure(
     p999 = stats.get("p99.9", max_val)
 
     # Mark mode, percentiles, and range
-    ax.axvline(mode_val, color='purple', linestyle='-', linewidth=2, label=f'Mode: {mode_val:.4f}')
-    ax.axvline(min_val, color='blue', linestyle=':', linewidth=1.5, label=f'Min: {min_val:.4f}')
-    ax.axvline(p99, color='orange', linestyle='--', linewidth=1.5, label=f'P99: {p99:.4f}')
-    ax.axvline(p999, color='darkorange', linestyle='-.', linewidth=1.5, label=f'P99.9: {p999:.4f}')
-    ax.axvline(max_val, color='red', linestyle='--', linewidth=1.5, label=f'Max: {max_val:.4f}')
+    ax.axvline(mode_val, color="purple", linestyle="-", linewidth=2, label=f"Mode: {mode_val:.4f}")
+    ax.axvline(min_val, color="blue", linestyle=":", linewidth=1.5, label=f"Min: {min_val:.4f}")
+    ax.axvline(p99, color="orange", linestyle="--", linewidth=1.5, label=f"P99: {p99:.4f}")
+    ax.axvline(p999, color="darkorange", linestyle="-.", linewidth=1.5, label=f"P99.9: {p999:.4f}")
+    ax.axvline(max_val, color="red", linestyle="--", linewidth=1.5, label=f"Max: {max_val:.4f}")
 
     # Mark current out_min/out_max if provided
     if current_out_min is not None:
-        ax.axvline(current_out_min, color='green', linestyle='-', linewidth=2,
-                   label=f'Out Min: {current_out_min:.4f}')
+        ax.axvline(current_out_min, color="green", linestyle="-", linewidth=2, label=f"Out Min: {current_out_min:.4f}")
     if current_out_max is not None:
-        ax.axvline(current_out_max, color='darkgreen', linestyle='-', linewidth=2,
-                   label=f'Out Max: {current_out_max:.4f}')
+        ax.axvline(
+            current_out_max, color="darkgreen", linestyle="-", linewidth=2, label=f"Out Max: {current_out_max:.4f}"
+        )
 
-    ax.set_xlabel('Float Intensity (denoised)')
-    ax.set_ylabel('Count (log)')
+    ax.set_xlabel("Float Intensity (denoised)")
+    ax.set_ylabel("Count (log)")
 
-    title = f'Channel {stats.get("channel", "?")} Float Distribution'
+    title = f"Channel {stats.get('channel', '?')} Float Distribution"
     if channel_name:
-        title = f'{channel_name}'
+        title = f"{channel_name}"
     ax.set_title(title)
 
-    ax.legend(loc='upper right', fontsize=6)
+    ax.legend(loc="upper right", fontsize=6)
 
     # Set x-axis limits to show main distribution without outlier compression
     # For float data, use P99.9 * 1.5 or max_val, whichever is smaller
@@ -551,6 +562,55 @@ def create_float_histogram_figure(
 
     plt.tight_layout()
     return fig, pixel_stats
+
+
+def compute_float_stats(volume: np.ndarray) -> dict[str, Any]:
+    """Compute float statistics from a float32 volume.
+
+    Returns the same stats dict format used by denoise's float_stats.json,
+    so that ``create_float_histogram_figure`` works for both denoise and
+    label-free outputs.
+
+    Parameters
+    ----------
+    volume : np.ndarray
+        Float32 volume (e.g. raw model output before uint16 rescaling).
+
+    Returns
+    -------
+    dict
+        Keys: min, max, mean, p99, p99.9, mode, histogram {counts, bin_edges, bin_centers}.
+    """
+    flat = volume.ravel()
+    # Subsample for histogram if very large
+    step = max(1, len(flat) // 500_000)
+    sampled = flat[::step]
+
+    min_val = float(np.min(flat))
+    max_val = float(np.max(flat))
+    mean_val = float(np.mean(flat))
+    p99 = float(np.percentile(flat, 99))
+    p999 = float(np.percentile(flat, 99.9))
+
+    hist_counts, hist_edges = np.histogram(sampled, bins=200)
+    bin_centers = [(hist_edges[i] + hist_edges[i + 1]) / 2 for i in range(len(hist_counts))]
+
+    mode_idx = int(np.argmax(hist_counts))
+    mode_val = float(bin_centers[mode_idx])
+
+    return {
+        "min": min_val,
+        "max": max_val,
+        "mean": mean_val,
+        "p99": p99,
+        "p99.9": p999,
+        "mode": mode_val,
+        "histogram": {
+            "counts": hist_counts.tolist(),
+            "bin_edges": hist_edges.tolist(),
+            "bin_centers": [float(c) for c in bin_centers],
+        },
+    }
 
 
 def get_scene_directories(preprocessed_dir: Path, denoise_input_source: str = "auto") -> list[Path]:
@@ -573,10 +633,7 @@ def get_scene_directories(preprocessed_dir: Path, denoise_input_source: str = "a
         return []
 
     # Find scene subdirectories (named like *_S0, *_S1, etc.)
-    scene_dirs = [
-        d for d in preprocessed_dir.iterdir()
-        if d.is_dir() and re.search(r'_S\d+$', d.name)
-    ]
+    scene_dirs = [d for d in preprocessed_dir.iterdir() if d.is_dir() and re.search(r"_S\d+$", d.name)]
 
     return sorted(scene_dirs)
 

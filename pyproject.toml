@@ -66,13 +66,20 @@ dependencies = [
     "zarr>=3.1",
 
     # Segmentation (Cellpose 4)
-    "cellpose>=4.0.8",
+    "cellpose>=4.1.0",
+
+    # Organelle segmentation (Nellie)
+    "nellie>=1.0.3",
 
     # Feature extraction (cp_measure only - centrosome/mahotas require C compiler)
     "cp_measure>=0.1.13",
 
+    # Image processing
+    "opencv-python-headless>=4.13",
+    "imagecodecs>=2026.1",
+
     # Visualization
-    "napari>=0.6.6",
+    "napari>=0.7.0",
     "napari-ome-zarr>=0.6",
     "magicgui>=0.10",
     "vispy>=0.16",
@@ -104,16 +111,16 @@ dependencies = [
 # GPU acceleration (CUDA 13.x)
 gpu = [
     "cupy-cuda13x>=14.0",
-    "torch>=2.10",
-    "torchvision>=0.25",
+    "torch>=2.11",
+    "torchvision>=0.26",
     "nvidia-nvcomp-cu13>=5.1",
 ]
 
 # Alternative: GPU acceleration (CUDA 12.x)
 gpu-cuda12 = [
     "cupy-cuda12x>=14.0",
-    "torch>=2.10",
-    "torchvision>=0.25",
+    "torch>=2.11",
+    "torchvision>=0.26",
     "nvidia-nvcomp-cu12>=5.1",
 ]
 
@@ -139,12 +146,20 @@ fastapi = [
     "uvicorn>=0.41",
 ]
 
+# Label-free prediction (CytoDL models)
+label-free = [
+    "hydra-core>=1.3",
+    "omegaconf>=2.3",
+    "monai>=1.3",
+]
+
 # TensorRT optimization for Cellpose inference (~1.5-2x speedup)
-# Uses ONNX export → TRT Builder API (not torch.compile backend).
+# Uses ONNX export → TRT Builder API and Torch-TensorRT Dynamo IR.
 # Install: uv pip install tensorrt --prerelease=allow
 tensorrt = [
     "onnx>=1.17",
     "tensorrt>=10",
+    "torch-tensorrt>=2.10",
 ]
 
 # Analytics (DuckDB + Arrow)
@@ -188,12 +203,13 @@ installer = [
 
 # All optional dependencies
 all = [
-    "bfs2[gpu,dev,docs,gui,logging,pydantic,fastapi,analytics,features]",
+    "bfs2[gpu,dev,docs,gui,logging,pydantic,fastapi,analytics,features,label-free]",
 ]
 
 [project.scripts]
 bfs = "bfs2.cli:main"
-bfs-ui = "bfs2.ui.streamlit_app.app:main"
+bfs2-cli = "bfs2.cli_launcher:main"
+bfs2-ui = "bfs2.ui.streamlit_launcher:main"
 
 [project.urls]
 Homepage = "https://github.com/AllenCell/biofile-segmentation"

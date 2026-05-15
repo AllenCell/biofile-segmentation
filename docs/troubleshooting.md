@@ -943,7 +943,7 @@ If you're still stuck:
 2. **Check Documentation:**
    - [Installation Guide](installation.md)
    - [Parameter Guide](BFS2_Parameter_Guide.md)
-   - [Testing Docs](testing/)
+   - [Testing Docs](testing/index.md)
 
 3. **Create New Issue:**
    - Include error messages

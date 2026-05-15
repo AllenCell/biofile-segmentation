@@ -7,7 +7,10 @@ and performance analysis. Saves logs to manifest_logs subfolder.
 
 from __future__ import annotations
 
+import hashlib
 import json
+import logging
+import re
 import threading
 import time
 from dataclasses import dataclass, field
@@ -15,10 +18,13 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+logger = logging.getLogger(__name__)
+
 
 @dataclass
 class FileRunInfo:
     """Information about a single file's processing."""
+
     filename: str
     start_time: float = 0.0
     end_time: float = 0.0
@@ -51,6 +57,7 @@ class FileRunInfo:
 @dataclass
 class StepRunInfo:
     """Information about a pipeline step's execution."""
+
     step_name: str
     start_time: float = 0.0
     end_time: float = 0.0
@@ -101,6 +108,7 @@ class StepRunInfo:
 @dataclass
 class RunLog:
     """Complete log of a pipeline run."""
+
     run_id: str
     analysis_id: str
     start_time: str
@@ -109,6 +117,7 @@ class RunLog:
     status: str = "running"
     steps: list[StepRunInfo] = field(default_factory=list)
     config_hash: str | None = None
+    config_csv_path: str | None = None
     input_file: str | None = None
     output_dir: str | None = None
     error_message: str | None = None
@@ -153,6 +162,7 @@ class RunLog:
             "total_duration_seconds": self.total_duration_seconds,
             "status": self.status,
             "config_hash": self.config_hash,
+            "config_csv_path": self.config_csv_path,
             "input_file": self.input_file,
             "output_dir": self.output_dir,
             "error_message": self.error_message,
@@ -177,11 +187,11 @@ class RunLog:
                             "metadata": f.metadata,
                         }
                         for f in s.file_runs
-                    ]
+                    ],
                 }
                 for s in self.steps
             ],
-            "summary": self.get_summary()
+            "summary": self.get_summary(),
         }
 
     def get_summary(self) -> dict[str, Any]:
@@ -224,9 +234,20 @@ class RunLogger:
         output_dir: Path,
         input_file: str | None = None,
         config_hash: str | None = None,
+        config_csv_path: str | None = None,
     ) -> RunLog:
         """Start a new run log."""
-        self._log_dir = output_dir / "manifest_logs"
+        # Create per-input subfolder within manifest_logs to avoid overwrites.
+        # Use a hash suffix to prevent collisions when files share the same basename.
+        log_base = output_dir / "manifest_logs"
+        if input_file:
+            input_stem = Path(input_file).stem
+            # Sanitize for Windows: remove characters invalid in directory names
+            input_stem = re.sub(r'[<>:"|?*\\]', "_", input_stem)
+            _path_hash = hashlib.sha256(str(input_file).encode()).hexdigest()[:8]
+            self._log_dir = log_base / f"{input_stem}-{_path_hash}"
+        else:
+            self._log_dir = log_base
         self._log_dir.mkdir(parents=True, exist_ok=True)
 
         self._current_run = RunLog(
@@ -236,6 +257,7 @@ class RunLogger:
             input_file=input_file,
             output_dir=str(output_dir),
             config_hash=config_hash,
+            config_csv_path=config_csv_path,
         )
         return self._current_run
 
@@ -330,12 +352,13 @@ class RunLogger:
         if self._current_run is None or self._log_dir is None:
             return
 
-        log_file = self._log_dir / f"run_{self._current_run.run_id}.json"
+        log_file = self._log_dir / f"timing_{self._current_run.run_id}.json"
         try:
+            self._log_dir.mkdir(parents=True, exist_ok=True)
             with open(log_file, "w") as f:
                 json.dump(self._current_run.to_dict(), f, indent=2)
         except Exception as e:
-            print(f"Warning: Failed to save run log: {e}")
+            logger.warning("Failed to save run log: path=%s error=%s", log_file, e)
 
     def get_estimated_time(self, step_name: str, num_files: int) -> float:
         """Estimate time for a step based on historical data."""
@@ -344,7 +367,7 @@ class RunLogger:
 
         # Look at recent logs for average times
         try:
-            log_files = sorted(self._log_dir.glob("run_*.json"), reverse=True)[:10]
+            log_files = sorted(self._log_dir.glob("timing_*.json"), reverse=True)[:10]
             times = []
 
             for log_file in log_files:

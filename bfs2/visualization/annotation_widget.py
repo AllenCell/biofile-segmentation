@@ -1070,6 +1070,18 @@ def create_predictions_viewer_widget(
     # Store predictions in state for later access
     state._predictions_df = predictions_df
 
+    # Store initial labels_layer on state if not already set (survives scene changes)
+    if not hasattr(state, "labels_layer") or state.labels_layer is None:
+        state.labels_layer = labels_layer
+
+    def _get_labels_layer():
+        """Get current labels layer (survives scene changes via state)."""
+        return getattr(state, "labels_layer", labels_layer)
+
+    def _get_current_scene_id():
+        """Get current scene_id from state."""
+        return getattr(state, "current_scene_id", None) or ""
+
     # Get unique predicted classes
     pred_classes = predictions_df["predicted_class"].unique().tolist()
     n_predictions = len(predictions_df)
@@ -1181,10 +1193,14 @@ def create_predictions_viewer_widget(
         """Apply prediction-based coloring to the labels layer."""
         from napari.utils.colormaps import DirectLabelColormap
 
+        current_ll = _get_labels_layer()
+        if current_ll is None:
+            return
+
         try:
             # Store original colormap if not already stored
             if _original_colormap[0] is None:
-                _original_colormap[0] = labels_layer.colormap
+                _original_colormap[0] = current_ll.colormap
 
             # Get current timepoint
             current_t = 0
@@ -1196,13 +1212,19 @@ def create_predictions_viewer_widget(
             # Get class colors
             class_colors = get_class_colors()
 
-            # Build color map for all predictions at current timepoint
+            # Build color map for all predictions at current timepoint and scene
             color_map = {}
 
             # Filter predictions for current timepoint
-            t_predictions = predictions_df[predictions_df["timepoint"] == storage_t]
+            filtered = predictions_df[predictions_df["timepoint"] == storage_t]
 
-            for _, row in t_predictions.iterrows():
+            # Also filter by scene_id if available
+            current_scene = _get_current_scene_id()
+            if has_scene_id and current_scene:
+                scene_col = predictions_df["scene_id"].astype(str)
+                filtered = filtered[scene_col.loc[filtered.index] == str(current_scene)]
+
+            for _, row in filtered.iterrows():
                 object_id = int(row["object_id"])
                 pred_class = row["predicted_class"]
                 color = class_colors.get(pred_class, (1.0, 1.0, 0.0, 1.0))  # Yellow default
@@ -1211,13 +1233,14 @@ def create_predictions_viewer_widget(
             # Add default color for unlisted labels
             color_map[None] = np.array([0.5, 0.5, 0.5, 0.3], dtype=np.float32)
 
-            print(f"[DEBUG] Applying prediction colors for {len(color_map) - 1} objects at t={storage_t}")
+            scene_info = f", scene={current_scene}" if has_scene_id and current_scene else ""
+            print(f"[DEBUG] Applying prediction colors for {len(color_map) - 1} objects at t={storage_t}{scene_info}")
 
             # Create DirectLabelColormap
             try:
                 direct_cmap = DirectLabelColormap(color_dict=color_map)
-                labels_layer.colormap = direct_cmap
-                print(f"[INFO] Applied prediction coloring for {len(t_predictions)} cells at t={storage_t}")
+                current_ll.colormap = direct_cmap
+                print(f"[INFO] Applied prediction coloring for {len(filtered)} cells at t={storage_t}{scene_info}")
             except Exception as cmap_err:
                 print(f"[WARN] Could not apply DirectLabelColormap: {cmap_err}")
 
@@ -1230,8 +1253,9 @@ def create_predictions_viewer_widget(
     def restore_original_colors():
         """Restore the original colormap."""
         try:
-            if _original_colormap[0] is not None:
-                labels_layer.colormap = _original_colormap[0]
+            current_ll = _get_labels_layer()
+            if _original_colormap[0] is not None and current_ll is not None:
+                current_ll.colormap = _original_colormap[0]
                 print("[INFO] Restored original colors")
         except Exception as e:
             print(f"[WARN] Could not restore original colormap: {e}")
@@ -1255,20 +1279,10 @@ def create_predictions_viewer_widget(
     except Exception as e:
         logger.debug(f"Could not connect timepoint change handler: {e}")
 
-    # Create button to show all predictions at current timepoint
-    show_current_btn = PushButton(text="Show Current Timepoint")
-
-    def show_current_timepoint():
-        """Filter table to show only predictions at current timepoint."""
-        current_t = 0
-        if viewer.dims.ndim >= 1:
-            current_t = int(viewer.dims.current_step[0])
-        storage_t = current_t + 1
-
-        t_predictions = predictions_df[predictions_df["timepoint"] == storage_t]
-
-        if len(t_predictions) == 0:
-            info_label.value = f"No predictions at t={storage_t}"
+    def _filter_predictions_to_table(filtered, label_text):
+        """Update the predictions table with filtered data."""
+        if len(filtered) == 0:
+            info_label.value = f"No predictions {label_text}"
             empty_data = {
                 "Object ID": [],
                 "Timepoint": [],
@@ -1279,18 +1293,47 @@ def create_predictions_viewer_widget(
                 empty_data = {"Scene ID": [], **empty_data}
             pred_table.value = empty_data
         else:
-            info_label.value = f"{len(t_predictions)} predictions at t={storage_t}"
+            info_label.value = f"{len(filtered)} predictions {label_text}"
             new_data = {
-                "Object ID": t_predictions["object_id"].astype(str).tolist(),
-                "Timepoint": t_predictions["timepoint"].astype(str).tolist(),
-                "Predicted Class": t_predictions["predicted_class"].tolist(),
-                "Confidence": [f"{c:.2f}" for c in t_predictions["confidence"].tolist()],
+                "Object ID": filtered["object_id"].astype(str).tolist(),
+                "Timepoint": filtered["timepoint"].astype(str).tolist(),
+                "Predicted Class": filtered["predicted_class"].tolist(),
+                "Confidence": [f"{c:.2f}" for c in filtered["confidence"].tolist()],
             }
             if has_scene_id:
-                new_data = {"Scene ID": t_predictions["scene_id"].astype(str).tolist(), **new_data}
+                new_data = {"Scene ID": filtered["scene_id"].astype(str).tolist(), **new_data}
             pred_table.value = new_data
 
+    # Create button to show all predictions at current timepoint
+    show_current_btn = PushButton(text="Show Current Timepoint")
+
+    def show_current_timepoint():
+        """Filter table to show only predictions at current timepoint."""
+        current_t = 0
+        if viewer.dims.ndim >= 1:
+            current_t = int(viewer.dims.current_step[0])
+        storage_t = current_t + 1
+
+        filtered = predictions_df[predictions_df["timepoint"] == storage_t]
+        _filter_predictions_to_table(filtered, f"at t={storage_t}")
+
     show_current_btn.changed.connect(show_current_timepoint)
+
+    # Create button to show all predictions at current scene
+    show_current_scene_btn = PushButton(text="Show Current Scene")
+
+    def show_current_scene():
+        """Filter table to show only predictions at current scene."""
+        current_scene = _get_current_scene_id()
+        if not has_scene_id or not current_scene:
+            info_label.value = "No scene_id column in predictions or no scene loaded"
+            return
+
+        scene_col = predictions_df["scene_id"].astype(str)
+        filtered = predictions_df[scene_col == str(current_scene)]
+        _filter_predictions_to_table(filtered, f"for scene={current_scene}")
+
+    show_current_scene_btn.changed.connect(show_current_scene)
 
     def highlight_selected_predictions(selected_object_ids, class_labels):
         """Highlight only selected predictions with class-specific colors.
@@ -1300,13 +1343,14 @@ def create_predictions_viewer_widget(
         import numpy as np
         from napari.utils.colormaps import DirectLabelColormap
 
-        if labels_layer is None or not selected_object_ids:
+        current_ll = _get_labels_layer()
+        if current_ll is None or not selected_object_ids:
             return
 
         try:
             # Store original colormap if not already stored
             if _original_colormap[0] is None:
-                _original_colormap[0] = labels_layer.colormap
+                _original_colormap[0] = current_ll.colormap
 
             # Get class colors
             class_colors = get_class_colors()
@@ -1323,7 +1367,7 @@ def create_predictions_viewer_widget(
             # Apply the colormap
             try:
                 direct_cmap = DirectLabelColormap(color_dict=color_map)
-                labels_layer.colormap = direct_cmap
+                current_ll.colormap = direct_cmap
                 _showing_selected_rows[0] = True
                 print(f"[INFO] Highlighting {len(selected_object_ids)} selected predictions")
             except Exception as cmap_err:
@@ -1331,7 +1375,7 @@ def create_predictions_viewer_widget(
 
             # Set first selected as active
             if selected_object_ids:
-                labels_layer.selected_label = selected_object_ids[0]
+                current_ll.selected_label = selected_object_ids[0]
 
         except Exception as e:
             print(f"[WARN] Could not highlight selected predictions: {e}")
@@ -1414,7 +1458,7 @@ def create_predictions_viewer_widget(
             # Navigate to Z plane of the selected object
             if selected_object_ids:
                 try:
-                    data = labels_layer.data
+                    data = _get_labels_layer().data
                     viewer_t_z = first_timepoint - 1 if first_timepoint is not None else 0
                     if data.ndim == 4:
                         vol = data[viewer_t_z]
@@ -1445,6 +1489,15 @@ def create_predictions_viewer_widget(
     state._predictions_selection_handler = on_table_selection_changed
     state._predictions_table = pred_table
 
+    def _on_predictions_scene_changed():
+        """Reset prediction coloring state after scene change."""
+        _original_colormap[0] = None
+        _showing_selected_rows[0] = False
+        if color_by_prediction_checkbox.value:
+            apply_prediction_colors()
+
+    state._on_predictions_scene_changed = _on_predictions_scene_changed
+
     # Create button to clear selection and restore colors
     clear_selection_btn = PushButton(text="Clear Selection")
 
@@ -1471,6 +1524,7 @@ def create_predictions_viewer_widget(
             dist_label,
             color_by_prediction_checkbox,
             show_current_btn,
+            show_current_scene_btn,
             clear_selection_btn,
             pred_table,
         ],
@@ -2186,6 +2240,11 @@ def create_full_annotation_interface(
             if state._update_scene_id is not None:
                 state._update_scene_id()
 
+            # Re-apply prediction colors for the new scene
+            _pred_scene_cb = getattr(state, "_on_predictions_scene_changed", None)
+            if _pred_scene_cb is not None:
+                _pred_scene_cb()
+
             print(f"[INFO] Reconnected annotation handlers after scene change to {scene_id}")
 
         visualization_state.on_scene_loaded_callbacks.append(_on_scene_loaded)
@@ -2215,8 +2274,9 @@ def create_full_annotation_interface(
 
         # Connect predictions table selection handler AFTER widget is added to dock
         try:
-            # predictions_widget is a Container - table is at index 5
-            pred_table = predictions_widget[5]
+            # predictions_widget is a Container - table is at index 6
+            # (info, dist, checkbox, show_timepoint, show_scene, clear, table)
+            pred_table = predictions_widget[6]
             native_pred_table = pred_table.native
             state._predictions_table_native = native_pred_table
 

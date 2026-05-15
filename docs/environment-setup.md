@@ -26,6 +26,7 @@ BFS2 requires **two separate conda environments** due to conflicting Cellpose ve
 2. **BFS**: Main environment
    - Purpose: All other operations (segmentation, tracking, GUI)
    - Cellpose version: 4.0.7+ (latest)
+   - Nellie: 0.3+ (organelle segmentation, included automatically)
    - Usage: Main pipeline, Streamlit GUI
 
 ```

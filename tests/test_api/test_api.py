@@ -310,6 +310,75 @@ class TestRunSegmentation:
         assert result.success is False
         assert "not found" in result.error_message.lower()
 
+    @pytest.mark.unit
+    def test_run_segmentation_forwards_nellie_tuning_params(self, tmp_path):
+        """Test that Nellie tuning request fields are forwarded to orchestrator params."""
+        input_dir = tmp_path / "preprocessed"
+        input_dir.mkdir()
+        (input_dir / "image_t000.tif").touch()
+
+        request = SegmentationRequest(
+            input_path=input_dir,
+            output_dir=tmp_path,
+            channel="DAPI",
+            seg_structure_enable=True,
+            nellie_label_level="branch",
+            nellie_device="cpu",
+            nellie_low_memory=True,
+            nellie_max_chunk_voxels=123456,
+            nellie_filter_remove_edges=True,
+            nellie_filter_min_radius_um=0.4,
+            nellie_filter_max_radius_um=1.8,
+            nellie_filter_alpha_sq=0.7,
+            nellie_filter_beta_sq=0.9,
+            nellie_filter_frob_thresh=0.12,
+            nellie_filter_frob_thresh_division=3.0,
+            nellie_filter_max_threshold_samples=654321,
+            nellie_label_threshold=0.33,
+            nellie_label_otsu_thresh_intensity=True,
+            nellie_label_chunk_z=7,
+            nellie_label_flush_interval=2,
+            nellie_label_min_radius_um=0.5,
+            nellie_label_threshold_sampling_pixels=765432,
+            nellie_label_histogram_nbins=128,
+            nellie_network_min_radius_um=0.35,
+            nellie_network_max_radius_um=1.7,
+            use_gpu=False,
+        )
+
+        with patch("bfs2.segmentation.orchestrator.run_segmentation_pipeline") as mock_seg:
+            mock_seg.return_value = {
+                "total_objects": 1,
+                "num_timepoints": 1,
+                "objects_per_timepoint": {0: 1},
+            }
+
+            result = run_segmentation(request)
+
+        assert result.success is True
+        seg_params = mock_seg.call_args.kwargs["params"]
+        assert seg_params["seg_nellie_label_level"] == "branch"
+        assert seg_params["seg_nellie_device"] == "cpu"
+        assert seg_params["seg_nellie_low_memory"] == "true"
+        assert seg_params["seg_nellie_max_chunk_voxels"] == 123456
+        assert seg_params["seg_nellie_filter_remove_edges"] == "true"
+        assert seg_params["seg_nellie_filter_min_radius_um"] == 0.4
+        assert seg_params["seg_nellie_filter_max_radius_um"] == 1.8
+        assert seg_params["seg_nellie_filter_alpha_sq"] == 0.7
+        assert seg_params["seg_nellie_filter_beta_sq"] == 0.9
+        assert seg_params["seg_nellie_filter_frob_thresh"] == 0.12
+        assert seg_params["seg_nellie_filter_frob_thresh_division"] == 3.0
+        assert seg_params["seg_nellie_filter_max_threshold_samples"] == 654321
+        assert seg_params["seg_nellie_label_threshold"] == 0.33
+        assert seg_params["seg_nellie_label_otsu_thresh_intensity"] == "true"
+        assert seg_params["seg_nellie_label_chunk_z"] == 7
+        assert seg_params["seg_nellie_label_flush_interval"] == 2
+        assert seg_params["seg_nellie_label_min_radius_um"] == 0.5
+        assert seg_params["seg_nellie_label_threshold_sampling_pixels"] == 765432
+        assert seg_params["seg_nellie_label_histogram_nbins"] == 128
+        assert seg_params["seg_nellie_network_min_radius_um"] == 0.35
+        assert seg_params["seg_nellie_network_max_radius_um"] == 1.7
+
 
 # ============================================================================
 # run_tracking Tests
@@ -351,6 +420,61 @@ class TestRunTracking:
                     assert isinstance(result, TrackingResult)
                     assert result.success is True
                     assert result.num_tracks == 50
+
+    @pytest.mark.unit
+    def test_run_tracking_passes_skip_existing_to_orchestrator(self, tmp_path):
+        """Test tracking skip-existing flag is forwarded to orchestrator params."""
+        masks_dir = tmp_path / "masks"
+        masks_dir.mkdir()
+        (masks_dir / "mask_t000_C1.tif").touch()
+
+        request = TrackingRequest(
+            masks_dir=masks_dir,
+            output_dir=tmp_path,
+            search_radius=50.0,
+            use_gpu=False,
+            skip_existing=True,
+        )
+
+        with patch("bfs2.tracking.orchestrator.process_position_group") as mock_track:
+            with patch("bfs2.tracking.file_utils.find_mask_files") as mock_find:
+                with patch("bfs2.tracking.file_utils.group_files_by_position_and_channel") as mock_group:
+                    mock_find.return_value = [masks_dir / "mask_t000_C1.tif"]
+                    mock_group.return_value = {("S0", "C1"): [(str(masks_dir / "mask_t000_C1.tif"), 0)]}
+                    mock_track.return_value = {
+                        "stats": {"total_tracks": 1},
+                        "output_dir": tmp_path,
+                    }
+
+                    result = run_tracking(request)
+
+                    assert result.success is True
+                    assert mock_track.call_args.kwargs["params"]["track_skip_existing"] is True
+
+    @pytest.mark.unit
+    def test_run_tracking_fails_when_all_groups_fail(self, tmp_path):
+        """Test tracking stage fails instead of returning zero-track success when all groups fail."""
+        masks_dir = tmp_path / "masks"
+        masks_dir.mkdir()
+        (masks_dir / "mask_t000_C1.tif").touch()
+
+        request = TrackingRequest(
+            masks_dir=masks_dir,
+            output_dir=tmp_path,
+            search_radius=50.0,
+            use_gpu=False,
+        )
+
+        with patch("bfs2.tracking.orchestrator.process_position_group", side_effect=RuntimeError("boom")):
+            with patch("bfs2.tracking.file_utils.find_mask_files") as mock_find:
+                with patch("bfs2.tracking.file_utils.group_files_by_position_and_channel") as mock_group:
+                    mock_find.return_value = [masks_dir / "mask_t000_C1.tif"]
+                    mock_group.return_value = {("S0", "C1"): [(str(masks_dir / "mask_t000_C1.tif"), 0)]}
+
+                    result = run_tracking(request)
+
+                    assert result.success is False
+                    assert "all tracking groups failed" in result.error_message.lower()
 
     @pytest.mark.unit
     def test_run_tracking_missing_input(self, tmp_path):

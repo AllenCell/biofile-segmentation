@@ -54,6 +54,25 @@ def test_calculate_test_crop_coords_basic(synthetic_3d_volume):
 
 
 @pytest.mark.unit
+def test_calculate_test_crop_coords_passes_explicit_otsu_mode(synthetic_3d_volume):
+    """Explicit Otsu mode should be forwarded to ROI detection."""
+    from bfs2.preprocessing.crop import calculate_test_crop_coords
+
+    mock_roi = _mock_roi_for_volume(synthetic_3d_volume)
+
+    with patch("bfs2.segmentation.roi_detection.detect_roi_gpu", return_value=mock_roi) as mock_detect:
+        calculate_test_crop_coords(
+            volume=synthetic_3d_volume,
+            crop_percentage=50,
+            crop_xy_only=True,
+            params={"crop_threshold_mode": "Otsu", "crop_use_gpu": "true"},
+        )
+
+    assert mock_detect.called, "ROI detection should be invoked"
+    assert mock_detect.call_args.kwargs["method"] == "otsu"
+
+
+@pytest.mark.unit
 def test_calculate_test_crop_coords_xy_only(synthetic_3d_volume):
     """Test XY-only crop mode (keeps full Z-range)."""
     from bfs2.preprocessing.crop import calculate_test_crop_coords

@@ -6,19 +6,19 @@ Complete installation instructions for BFS2, including dual environment setup fo
 
 ### Minimum Requirements
 - **OS:** Windows 10/11 or Linux (Ubuntu 20.04+)
-- **Python:** 3.12
+- **Python:** 3.13 (recommended) or 3.14
 - **RAM:** 32GB minimum
 - **Disk Space:** 10GB for environments and dependencies
 
 ### Recommended Requirements
 - **RAM:** 32GB (for large 3D datasets)
 - **GPU:** NVIDIA GPU with 6GB+ VRAM (for GPU acceleration)
-- **CUDA:** 12.x drivers (for GPU support)
+- **CUDA:** 13.x drivers (for GPU support)
 - **Disk Space:** 50GB+ (for data and outputs)
 
 ### GPU Requirements (Optional but Recommended)
 - NVIDIA GPU with compute capability ≥ 6.0 (Pascal or newer)
-- CUDA 12.x drivers installed
+- CUDA 13.x drivers installed
 - At least 6GB VRAM (8GB+ recommended for large volumes)
 
 To check GPU compatibility:
@@ -30,7 +30,7 @@ nvidia-smi
 
 ## Installation Overview
 
-BFS2 uses Cellpose 4 for segmentation and optionally Cellpose 3 for denoising. Because CP3 and CP4 have conflicting dependencies, denoising requires a **separate Python environment** that BFS2 calls as a subprocess.
+BFS2 uses Cellpose 4 for nuclei/cell segmentation and Nellie for structure/organelle segmentation (both can run together). Optionally, Cellpose 3 can be used for denoising. Because CP3 and CP4 have conflicting dependencies, denoising requires a **separate Python environment** that BFS2 calls as a subprocess. Nellie is included as a core dependency and requires no separate environment.
 
 ```mermaid
 graph LR
@@ -45,9 +45,34 @@ graph LR
 
 ---
 
-## Quick Install (Recommended): Install Scripts
+## Standalone Installer (Recommended)
 
-The easiest way to install BFS2 is with the provided install scripts. **No Python, conda, or uv needs to be pre-installed** — the scripts download everything automatically.
+Download and run the BFS2 installer — no Python, Git, or command line experience needed.
+
+| Platform | Download |
+|----------|----------|
+| **Windows** | [BFS2-Installer.exe](https://github.com/AllenCell/biofile-segmentation/releases/latest/download/BFS2-Installer.exe) |
+| **Linux** | [BFS2-Installer](https://github.com/AllenCell/biofile-segmentation/releases/latest/download/BFS2-Installer) |
+
+The installer provides a GUI where you choose:
+- **Install location**
+- **Python version** (3.13 recommended, or 3.14)
+- **GPU support** (NVIDIA CUDA)
+- **CP3 denoising** (Cellpose 3 in a separate environment)
+
+It automatically downloads `uv`, clones BFS2, creates both `.venv` (main) and `.venv-cp3` (denoising) environments, and creates launch scripts.
+
+After installation, use the generated launchers:
+- **Windows**: `bfs2-ui.bat` (GUI) or `bfs2-cli.bat --help` (CLI)
+- **Linux**: `./bfs2-ui.sh` (GUI) or `./bfs2-cli.sh --help` (CLI)
+
+> **CLI mode**: Run the installer without a GUI: `./BFS2-Installer --no-gui --python 3.13 --install-dir ~/BFS2`
+
+---
+
+## Install Scripts (Alternative)
+
+If you prefer using the shell-based install scripts (requires Git):
 
 ### Windows
 ```powershell
@@ -64,14 +89,33 @@ chmod +x install.sh
 ./install.sh
 ```
 
-The installer will:
+The install scripts will:
 1. Download and install `uv` (fast Python package manager)
-2. Download Python (your choice of 3.12, 3.13, or 3.14)
+2. Download Python (your choice of 3.13 or 3.14)
 3. Create `.venv` with all BFS2 dependencies (Cellpose 4, PyTorch, etc.)
 4. Optionally create `.venv-cp3` for Cellpose 3 denoising
 5. Configure GPU support if selected
 
-See the project README for a step-by-step walkthrough with screenshots.
+#### Install Script Options
+
+| Option | Windows | Linux | Description |
+|--------|---------|-------|-------------|
+| Specific Python | `.\install.ps1 -PythonVersion 3.13` | `./install.sh --python 3.13` | Choose Python version |
+| CPU only | `.\install.ps1 -NoGpu` | `./install.sh --no-gpu` | Skip GPU support |
+| Non-interactive | `.\install.ps1 -NoPrompt` | `./install.sh --no-prompt` | Use defaults (CI/CD) |
+| With dev tools | `.\install.ps1 -Dev` | `./install.sh --dev` | Include testing tools |
+
+#### Launching After Install Script
+
+```bash
+# Windows PowerShell
+.\.venv\Scripts\Activate.ps1
+bfs2-ui
+
+# Linux/WSL
+source .venv/bin/activate
+bfs2-ui
+```
 
 ### Verify Installation
 
@@ -87,6 +131,9 @@ python -c "from bfs2.preprocessing import crop, denoise; print('BFS2 imports suc
 
 # Check Cellpose 4
 python -c "import cellpose; print(f'Cellpose version: {cellpose.__version__}')"
+
+# Check Nellie (alternative segmentation backend)
+python -c "import nellie; print(f'Nellie version: {nellie.__version__}')"
 
 # Check GPU (if GPU install)
 python -c "import torch; print(f'GPU available: {torch.cuda.is_available()}')"
@@ -229,7 +276,7 @@ conda activate bfs2-cp3
 
 # Verify
 python -c "import cellpose; print(cellpose.__version__)"
-# Expected: 3.0.11
+# Expected: 3.1.x
 ```
 
 ### Method 2: Manual Installation
@@ -240,7 +287,7 @@ If you need to customize the installation:
 
 ```bash
 # Create base environment
-conda create -n bfs2 python=3.12 -y
+conda create -n bfs2 python=3.13 -y
 conda activate bfs2
 
 # Install PyTorch (CPU)
@@ -266,7 +313,7 @@ uv pip install --system -e .
 
 ```bash
 # Create CP3 environment
-conda create -n bfs2-cp3 python=3.12 -y
+conda create -n bfs2-cp3 python=3.13 -y
 conda activate bfs2-cp3
 
 # Install PyTorch
@@ -275,11 +322,11 @@ conda install pytorch torchvision -c pytorch
 # Install uv for fast package management
 pip install uv
 
-# Install Cellpose 3 (exact version)
-uv pip install --system cellpose==3.0.11
+# Install Cellpose 3
+uv pip install --system "cellpose>=3.1,<4.0"
 
 # Install minimal dependencies
-uv pip install --system numpy scipy scikit-image tifffile bioio bioio-nd2 tqdm
+uv pip install --system numpy scipy scikit-image tifffile bioio bioio-nd2 bioio-czi tqdm psutil
 ```
 
 ---
@@ -539,7 +586,7 @@ After installation:
 1. **Quick Start:** Follow [quickstart.md](quickstart.md) to run your first analysis
 2. **Parameter Guide:** Read [BFS2_Parameter_Guide.md](BFS2_Parameter_Guide.md)
 3. **Testing:** See [testing/running-tests.md](testing/running-tests.md)
-4. **GUI Tutorial:** Launch Streamlit interface with `streamlit run BFS.py`
+4. **GUI Tutorial:** Launch with `bfs2-ui.bat` (Windows) or `./bfs2-ui.sh` (Linux), or `streamlit run BFS.py`
 
 ---
 

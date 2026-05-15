@@ -103,9 +103,33 @@ class StreamPool:
             for stream in self._streams:
                 stream.synchronize()
 
+    def reset_for_device(self):
+        """Recreate streams on the CURRENT device. Call after cp.cuda.Device(x).use()."""
+        if not GPU_AVAILABLE:
+            return
+        with self._lock:
+            # Sync and discard old streams (bound to previous device)
+            for s in self._streams:
+                try:
+                    s.synchronize()
+                except Exception:
+                    pass
+            self._streams = [cp.cuda.Stream(non_blocking=True) for _ in range(self.num_streams)]
+            self._current_idx = 0
+
 
 # Global stream pool
 _stream_pool = StreamPool(num_streams=4) if GPU_AVAILABLE else None
+
+
+def reset_stream_pool_for_device():
+    """Recreate the global stream pool on the current GPU device.
+
+    Call this after ``cp.cuda.Device(x).use()`` to avoid
+    "stream created on device N doesn't match current device M" errors.
+    """
+    if _stream_pool is not None:
+        _stream_pool.reset_for_device()
 
 
 @contextmanager
@@ -251,8 +275,20 @@ def ensure_numpy(result: dict) -> dict:
     if not gpu_keys:
         return result
 
-    # Use a stream for async transfers
+    # Use a stream for async transfers (only if stream matches current device)
     stream = _stream_pool.get_stream() if _stream_pool else None
+
+    # Check device affinity — streams are bound to the device they were
+    # created on.  When running multi-GPU CP, a thread on device 1 must
+    # not use a stream pool created on device 0.
+    if stream is not None:
+        try:
+            stream_dev = stream.device_id if hasattr(stream, "device_id") else None
+            current_dev = cp.cuda.runtime.getDevice()
+            if stream_dev is not None and stream_dev != current_dev:
+                stream = None  # Device mismatch — fall back to sync transfer
+        except Exception:
+            stream = None
 
     if stream is not None:
         with stream:
@@ -262,7 +298,7 @@ def ensure_numpy(result: dict) -> dict:
         # Single sync point after all transfers initiated
         stream.synchronize()
     else:
-        # Fallback: sequential transfers
+        # Fallback: sequential transfers (safe across devices)
         for k in gpu_keys:
             result[k] = cp.asnumpy(result[k])
 

@@ -6,6 +6,7 @@ Handles black reference, z-attenuation, and denoising settings.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import streamlit as st
@@ -18,12 +19,252 @@ from bfs2.utils.folder_naming import (
 )
 from bfs2.utils.path_utils import is_url_path
 
-from ..params import get_param, get_params, set_param
+from ..params import DEFAULT_PARAMS, get_cached_params_csv_path, get_param, get_params, set_param
 from ..state import add_completed_stage, get_state, restore_completed_stages_from_disk, set_state
+from ..state_manager import sm
 
 # Display value mappings for radio buttons (param values -> display text)
 BLACKREF_MODE_DISPLAY = {"offset": "Fixed Pixel Offset", "image": "Image Subtraction"}
 DENOISE_METHOD_DISPLAY = {"dynamic": "Dynamic Rescaling", "constant": "Constant Rescaling"}
+
+_PARAM_DEFAULTS = {entry["Parameter"]: entry["Value"] for entry in DEFAULT_PARAMS}
+
+_PREPROCESSING_PARAM_WIDGET_KEYS = [
+    "save_raw",
+    "raw_skip_if_exists",
+    "debug_mode_preproc",
+    "blackref_enabled",
+    "blackref_skip_if_exists",
+    "blackref_mode",
+    "blackref_pixel_offset",
+    "blackref_save_projections",
+    "zatt_enabled",
+    "zatt_skip_if_exists",
+    "zatt_regenerate_plots_only",
+    "zatt_input_source",
+    "zatt_z_model",
+    "zatt_z_fit_auto",
+    "zatt_z_boost_min_auto",
+    "zatt_target_percentile",
+    "zatt_time_model",
+    "zatt_time_window",
+    "zatt_max_gain",
+    "zatt_boost_only",
+    "zatt_apply_gain",
+    "zatt_boost_only_z",
+    "zatt_boost_only_t",
+    "zatt_z_chunk",
+    "zatt_xy_stride",
+    "zatt_prepass_fast",
+    "zatt_save_plots",
+    "zatt_save_z_fits",
+    "zatt_save_fits",
+    "zatt_use_gpu",
+    "denoise_enabled",
+    "denoise_skip_if_exists",
+    "denoise_model",
+    "denoise_method",
+    "denoise_input_source",
+    "denoise_input_path",
+    "denoise_norm",
+    "denoise_p_low",
+    "denoise_p_high",
+    "denoise_eval_mode",
+    "denoise_use_gpu",
+    "cp3_env_type",
+    "cp3_env_name",
+    "cp3_env_path",
+    "cp3_python",
+    "const_ch0_raw_max",
+    "const_ch0_out_min",
+    "const_ch0_out_max",
+    "const_ch1_raw_max",
+    "const_ch1_out_min",
+    "const_ch1_out_max",
+    "const_ch2_raw_max",
+    "const_ch2_out_min",
+    "const_ch2_out_max",
+    "const_ch3_raw_max",
+    "const_ch3_out_min",
+    "const_ch3_out_max",
+    "intensity_sample_count",
+    "label_free_enabled",
+    "lf_model_variant",
+    "label_free_backend",
+    "lf_roi_size",
+    "lf_sw_batch_size",
+    "lf_overlap",
+    "lf_rescale_mode",
+    "lf_ch0_out_min",
+    "lf_ch0_out_max",
+    "lf_ch1_out_min",
+    "lf_ch1_out_max",
+    "io_workers",
+    "cpu_workers",
+    "gpu_workers",
+    "gpu_devices",
+    "gpu_device",
+    "gpu_slots_per_device",
+    "gpu_auto_tune",
+    "parallel_scenes",
+]
+
+
+def _typed_param_default(param_name: str):
+    raw_default = _PARAM_DEFAULTS.get(param_name, "")
+    if isinstance(raw_default, str):
+        lowered = raw_default.lower()
+        if lowered in {"true", "false"}:
+            return lowered == "true"
+        if re.fullmatch(r"-?\d+", raw_default):
+            return int(raw_default)
+        if re.fullmatch(r"-?(?:\d+\.\d*|\d*\.\d+)", raw_default):
+            return float(raw_default)
+    return raw_default
+
+
+def _preprocessing_params_signature(params: dict[str, str]) -> tuple:
+    csv_path = get_cached_params_csv_path()
+    relevant_keys = sorted(
+        set(
+            _PREPROCESSING_PARAM_WIDGET_KEYS
+            + [
+                "blackref_channels",
+                "denoise_channels",
+                "zatt_channels",
+                "gpu_devices",
+                "gpu_device",
+                "channel_count",
+                "project_root",
+            ]
+            + [f"ch{i}_name" for i in range(8)]
+        )
+    )
+    return (
+        str(csv_path),
+        tuple((key, str(params.get(key, ""))) for key in relevant_keys),
+    )
+
+
+def _sync_channel_checkbox_state(
+    *,
+    prefix: str,
+    params_key: str,
+    params: dict,
+    project_root: Path,
+    default_when_empty: str,
+) -> None:
+    channel_count = int(get_param(params, "channel_count", 0))
+    if channel_count <= 0:
+        return
+
+    current_value = str(get_param(params, params_key, default_when_empty))
+    select_all = current_value.lower() == "all"
+    selected_indices: set[int] = set()
+    if not select_all and current_value:
+        try:
+            selected_indices = {int(x.strip()) for x in current_value.split(",") if x.strip()}
+        except ValueError:
+            selected_indices = set()
+
+    proj_hash = hash(str(project_root)) % 100000
+    sync_key = f"{prefix}_channels_synced_{proj_hash}"
+    for i in range(channel_count):
+        st.session_state[f"{prefix}_ch_{proj_hash}_{i}"] = select_all or i in selected_indices
+    st.session_state[sync_key] = current_value
+
+
+def _sync_preprocessing_widget_state_from_params(params: dict) -> None:
+    project_root = Path(get_state("project_root", "project"))
+    sync_signature = _preprocessing_params_signature(params)
+    if st.session_state.get("_preprocessing_widget_sync_signature") == sync_signature:
+        return
+
+    # Params that contain comma-separated lists must use string defaults
+    # to prevent get_param from trying int("0,1") and losing the value.
+    _comma_list_keys = {"gpu_devices", "gpu_device", "seg_roi_padding", "seg_merged_padding"}
+    for key in _PREPROCESSING_PARAM_WIDGET_KEYS:
+        default = _PARAM_DEFAULTS.get(key, "") if key in _comma_list_keys else _typed_param_default(key)
+        st.session_state[key] = get_param(params, key, default)
+
+    # Rehydrate custom float-rescaling widget aliases used by the histogram UI.
+    # These widgets do not use the canonical param name as their Streamlit key,
+    # so they must be explicitly seeded from the saved params snapshot.
+    for ch in range(4):
+        st.session_state[f"denoise_const_ch{ch}_out_min"] = float(get_param(params, f"const_ch{ch}_out_min", 0.0))
+        st.session_state[f"denoise_const_ch{ch}_out_max"] = float(get_param(params, f"const_ch{ch}_out_max", 1.0))
+
+    for ch in range(2):
+        st.session_state[f"lf_lf_ch{ch}_out_min"] = float(get_param(params, f"lf_ch{ch}_out_min", 0.0))
+        st.session_state[f"lf_lf_ch{ch}_out_max"] = float(get_param(params, f"lf_ch{ch}_out_max", 1.0))
+
+    _sync_channel_checkbox_state(
+        prefix="blackref",
+        params_key="blackref_channels",
+        params=params,
+        project_root=project_root,
+        default_when_empty="all",
+    )
+    _sync_channel_checkbox_state(
+        prefix="zatt",
+        params_key="zatt_channels",
+        params=params,
+        project_root=project_root,
+        default_when_empty="all",
+    )
+    _sync_channel_checkbox_state(
+        prefix="denoise",
+        params_key="denoise_channels",
+        params=params,
+        project_root=project_root,
+        default_when_empty="0",
+    )
+
+    saved_ids_str = str(get_param(params, "gpu_devices", get_param(params, "gpu_device", "0")))
+    saved_ids = {int(x.strip()) for x in saved_ids_str.split(",") if x.strip().isdigit()}
+    try:
+        from bfs2.utils.gpu_scheduler import detect_gpus
+
+        gpus = detect_gpus()
+    except Exception:
+        gpus = []
+    if gpus:
+        gpu_labels = [f"GPU {gid}: {name} ({mem // (1024**3)} GB)" for gid, name, mem in gpus]
+        st.session_state["gpu_devices_select"] = [
+            label for label in gpu_labels if int(label.split(":")[0].split()[-1]) in saved_ids
+        ]
+        if not st.session_state["gpu_devices_select"]:
+            st.session_state["gpu_devices_select"] = [gpu_labels[0]]
+
+    st.session_state["_preprocessing_widget_sync_signature"] = sync_signature
+
+
+def _lf_model_dir_fingerprint(model_dir_str: str) -> str:
+    """Quick fingerprint of model directory contents for cache invalidation."""
+    model_dir = Path(model_dir_str)
+    if not model_dir.exists():
+        return "missing"
+    # Count subdirs and check for key files — changes when models are added/removed
+    parts = []
+    for d in sorted(model_dir.iterdir()):
+        if d.is_dir():
+            subfiles = sorted(f.name for f in d.rglob("config.yaml"))
+            parts.append(f"{d.name}:{len(subfiles)}")
+    return "|".join(parts) or "empty"
+
+
+@st.cache_data(show_spinner=False)
+def _cached_discover_lf_variants(model_dir_str: str, fingerprint: str) -> list[str]:
+    from bfs2.preprocessing.label_free_prediction import discover_model_variants
+
+    return discover_model_variants(Path(model_dir_str))
+
+
+@st.cache_resource(show_spinner=False)
+def _cached_discover_lf_models(model_dir_str: str, variant: str, fingerprint: str) -> dict:
+    from bfs2.preprocessing.label_free_prediction import discover_models
+
+    return discover_models(Path(model_dir_str), variant=variant)
 
 
 def _parse_gpu_ids(value: str | int | None) -> list[int]:
@@ -90,7 +331,181 @@ def _apply_param_and_sync(param_name: str, value: int | float | str):
         st.session_state[param_name] = value
 
 
-def render_constant_rescaling_ui(params: dict, paths: dict):
+def _get_selected_denoise_channels(params: dict, project_root: Path) -> list[int]:
+    """Return the currently selected denoise channels, preferring live checkbox state."""
+    from bfs2.preprocessing.intensity_analysis import parse_channel_list
+
+    channel_count = int(get_param(params, "channel_count", 0))
+    if channel_count <= 0:
+        return [0]
+
+    proj_hash = hash(str(project_root)) % 100000
+    selected_from_widgets: list[int] = []
+    saw_widget_state = False
+    for i in range(channel_count):
+        checkbox_key = f"denoise_ch_{proj_hash}_{i}"
+        if checkbox_key in st.session_state:
+            saw_widget_state = True
+            if st.session_state[checkbox_key]:
+                selected_from_widgets.append(i)
+
+    if saw_widget_state:
+        return selected_from_widgets or [0]
+
+    denoise_channels_str = get_param(params, "denoise_channels", "0")
+    parsed = parse_channel_list(denoise_channels_str)
+    return parsed or [0]
+
+
+def render_float_output_rescaling(
+    ch: int,
+    ch_name: str,
+    param_prefix: str,
+    state_prefix: str,
+    output_stats: dict | None,
+    output_scene_name: str,
+    params: dict,
+    project_root: Path,
+):
+    """Render float output histogram + recommendation buttons + number inputs for one channel.
+
+    Shared between denoise constant rescaling and label-free constant rescaling.
+
+    Parameters
+    ----------
+    ch : int
+        Channel index (0-based within the prefix's namespace).
+    ch_name : str
+        Display name for the channel.
+    param_prefix : str
+        Parameter prefix for out_min/out_max keys, e.g. "const_ch" or "lf_ch".
+    state_prefix : str
+        Session-state prefix for widget key isolation, e.g. "denoise" or "lf".
+    output_stats : dict | None
+        Float stats dict (from float_stats.json or compute_float_stats).
+    output_scene_name : str
+        Scene name string for header display.
+    params : dict
+        Processing parameters dict.
+    project_root : Path
+        Project root for saving plots.
+    """
+    output_header = f"**Output Float Stats** - {output_scene_name}" if output_scene_name else "**Output Float Stats**"
+    st.markdown(output_header)
+
+    has_stats = bool(output_stats and "error" not in output_stats)
+    if output_stats and "error" in output_stats:
+        st.warning(f"Error: {output_stats['error']}")
+    elif not has_stats:
+        st.info("Generate or load float stats to see histogram and recommendations.")
+
+    if has_stats:
+        # Stats summary
+        st.caption(
+            f"Min: {output_stats.get('min', 0):.4f} | Max: {output_stats.get('max', 1):.4f} | "
+            f"P99: {output_stats.get('p99', 0):.4f} | Mode: {output_stats.get('mode', 0):.4f}"
+        )
+
+        # Histogram
+        if output_stats.get("histogram") and output_stats["histogram"].get("counts"):
+            try:
+                import matplotlib.pyplot as plt
+
+                from bfs2.preprocessing.intensity_analysis import create_float_histogram_figure
+
+                current_out_min = float(get_param(params, f"{param_prefix}{ch}_out_min", 0.0))
+                current_out_max = float(get_param(params, f"{param_prefix}{ch}_out_max", 1.0))
+
+                fig, pixel_stats = create_float_histogram_figure(
+                    output_stats, current_out_min, current_out_max, f"{ch_name} Float Output"
+                )
+                st.pyplot(fig)
+
+                # Pixel distribution stats
+                if pixel_stats and pixel_stats.get("total", 0) > 0:
+                    below_pct = pixel_stats.get("below_min_pct", 0)
+                    in_range_pct = pixel_stats.get("in_range_pct", 0)
+                    above_pct = pixel_stats.get("above_max_pct", 0)
+                    st.caption(
+                        f"[LOW] Below out_min (->0): {pixel_stats['below_min']:,} ({below_pct:.1f}%) | "
+                        f"[OK] In range (stretched): {pixel_stats['in_range']:,} ({in_range_pct:.1f}%) | "
+                        f"[HIGH] Above out_max (->65535): {pixel_stats['above_max']:,} ({above_pct:.1f}%)"
+                    )
+
+                # Save button
+                if st.button(
+                    "Save", key=f"save_{state_prefix}_outplot_ch{ch}", help="Save plot to preprocessed folder"
+                ):
+                    save_fig, _ = create_float_histogram_figure(
+                        output_stats, current_out_min, current_out_max, f"{ch_name} Float Output"
+                    )
+                    plots_dir = project_root / "preprocessed" / f"{state_prefix}_intensity_plots"
+                    plots_dir.mkdir(parents=True, exist_ok=True)
+                    scene_prefix = output_scene_name.replace("_", "-") if output_scene_name else "scene"
+                    filename = f"{scene_prefix}_ch{ch}_output_float.png"
+                    save_fig.savefig(plots_dir / filename, dpi=150, bbox_inches="tight")
+                    plt.close(save_fig)
+                    st.success(f"Saved: {filename}")
+
+                plt.close(fig)
+            except Exception as e:
+                st.warning(f"Could not render histogram: {e}")
+
+        # Recommendation buttons
+        from bfs2.preprocessing.intensity_analysis import get_float_histogram_mode
+
+        mode_val = get_float_histogram_mode(output_stats)
+        p99_val = output_stats.get("p99")
+        max_val = output_stats.get("max")
+
+        st.markdown("**Apply to Output Range (float):**")
+
+        out_btn1, out_btn2 = st.columns(2)
+        with out_btn1:
+            st.caption("Out Min (float)")
+            if mode_val is not None:
+                if st.button(f"Mode: {mode_val:.4f}", key=f"apply_{state_prefix}_outmin_mode_ch{ch}"):
+                    _apply_param_and_sync(f"{param_prefix}{ch}_out_min", mode_val)
+                    st.rerun()
+        with out_btn2:
+            st.caption("Out Max (float)")
+            if p99_val is not None:
+                if st.button(f"P99: {p99_val:.4f}", key=f"apply_{state_prefix}_outmax_p99_ch{ch}"):
+                    _apply_param_and_sync(f"{param_prefix}{ch}_out_max", p99_val)
+                    st.rerun()
+            if max_val is not None:
+                if st.button(f"Max: {max_val:.4f}", key=f"apply_{state_prefix}_outmax_max_ch{ch}"):
+                    _apply_param_and_sync(f"{param_prefix}{ch}_out_max", max_val)
+                    st.rerun()
+
+    # Number inputs for manual control
+    st.markdown("**Manual Output Range (float):**")
+    sm.number_input(
+        "Out Min (float)",
+        f"{state_prefix}_{param_prefix}{ch}_out_min",
+        default=0.0,
+        min_value=0.0,
+        max_value=10000.0,
+        step=0.001,
+        format="%.4f",
+        param_name=f"{param_prefix}{ch}_out_min",
+        help="Float threshold: values below this become 0 (use Mode for background)",
+    )
+
+    sm.number_input(
+        "Out Max (float)",
+        f"{state_prefix}_{param_prefix}{ch}_out_max",
+        default=1.0,
+        min_value=0.0,
+        max_value=10000.0,
+        step=0.01,
+        format="%.4f",
+        param_name=f"{param_prefix}{ch}_out_max",
+        help="Float threshold: this value maps to 65535. Values above are clipped.",
+    )
+
+
+def render_constant_rescaling_ui(params: dict, paths: dict, channels_to_denoise: list[int] | None = None):
     """
     Render per-channel constant rescaling parameters with intensity analysis.
 
@@ -112,14 +527,17 @@ def render_constant_rescaling_ui(params: dict, paths: dict):
         "Analyze intensities to determine optimal rescaling values. Input analysis helps set raw_max; output analysis helps set out_min/out_max."
     )
 
-    # Get channels to denoise
-    denoise_channels_str = get_param(params, "denoise_channels", "0")
-    from bfs2.preprocessing.intensity_analysis import parse_channel_list
-
-    channels_to_denoise = parse_channel_list(denoise_channels_str)
+    # Get channels to denoise from the caller when available.
+    channel_count = int(get_param(params, "channel_count", 0))
+    if channels_to_denoise is None:
+        channels_to_denoise = _get_selected_denoise_channels(
+            params, project_root=Path(get_state("project_root", "project"))
+        )
+    if not channels_to_denoise:
+        st.info("Select at least one channel to configure constant rescaling.")
+        return
 
     # Get channel names for display
-    channel_count = int(get_param(params, "channel_count", 0))
     channel_names = {}
     for i in range(max(channel_count, max(channels_to_denoise) + 1 if channels_to_denoise else 1)):
         ch_name = get_param(params, f"ch{i}_name", f"Channel {i}")
@@ -144,10 +562,10 @@ def render_constant_rescaling_ui(params: dict, paths: dict):
     dataset_df = get_state("dataset_paths")
     selected_scene_indices = None
     if dataset_df is not None and len(dataset_df) > 0:
-        if "selected" in dataset_df.columns and "scene" in dataset_df.columns:
-            selected_rows = dataset_df[dataset_df["selected"]]
+        if "selected" in dataset_df.columns and "scene_index" in dataset_df.columns:
+            selected_rows = dataset_df[dataset_df["selected"].fillna(False).astype(bool)]
             if len(selected_rows) > 0:
-                selected_scene_indices = set(selected_rows["scene"].unique().tolist())
+                selected_scene_indices = set(selected_rows["scene_index"].unique().tolist())
 
     # Filter scene directories to only those matching selected scenes
     if selected_scene_indices is not None and all_scene_dirs:
@@ -172,14 +590,14 @@ def render_constant_rescaling_ui(params: dict, paths: dict):
 
     ctrl_col1, ctrl_col2, ctrl_col3 = st.columns([1, 1, 1])
     with ctrl_col1:
-        sample_count = st.number_input(
+        sm.number_input(
             "Timepoints to sample",
-            min_value=3,
+            "intensity_sample_count",
+            default=5,
+            min_value=1,
             max_value=20,
-            value=get_param(params, "intensity_sample_count", 5),
-            key="intensity_sample_count",
         )
-        set_param("intensity_sample_count", sample_count, save=True)
+        sample_count = sm.get("intensity_sample_count")
     with ctrl_col2:
         # Scene selector - use scene names directly as options to avoid format_func caching issues
         if available_scenes:
@@ -389,28 +807,31 @@ def render_constant_rescaling_ui(params: dict, paths: dict):
         # ---- Output Analysis (right column) ----
         with plot_col2:
             is_float_stats = get_state("output_is_float_stats", False)
-            output_header = (
-                f"**Output Float Stats** - {output_scene_name}" if output_scene_name else "**Output Float Stats**"
-            )
-            st.markdown(output_header)
 
-            if output_stats and "error" not in output_stats:
-                # Stats table - different formatting for float vs uint16
-                if is_float_stats:
-                    # Float stats from denoise runner
-                    st.caption(
-                        f"Min: {output_stats.get('min', 0):.4f} | Max: {output_stats.get('max', 1):.4f} | "
-                        f"P99: {output_stats.get('p99', 0):.4f} | Mode: {output_stats.get('mode', 0):.4f}"
-                    )
-                elif output_stats.get("overall"):
-                    # Legacy uint16 stats
+            if is_float_stats:
+                # Delegate to shared float output rescaling renderer
+                render_float_output_rescaling(
+                    ch=ch,
+                    ch_name=ch_name,
+                    param_prefix="const_ch",
+                    state_prefix="denoise",
+                    output_stats=output_stats,
+                    output_scene_name=output_scene_name,
+                    params=params,
+                    project_root=project_root,
+                )
+            elif output_stats and "error" not in output_stats:
+                # Legacy uint16 stats path
+                output_header = f"**Output Stats** - {output_scene_name}" if output_scene_name else "**Output Stats**"
+                st.markdown(output_header)
+
+                if output_stats.get("overall"):
                     overall = output_stats["overall"]
                     st.caption(
                         f"Min: {overall['min']:,} | Max: {overall['max']:,} | "
                         f"P99: {overall['p99_max']:,} | P99.9: {overall['p99.9_max']:,}"
                     )
 
-                # Histogram
                 if output_stats.get("histogram") and output_stats["histogram"].get("counts"):
                     try:
                         import matplotlib.pyplot as plt
@@ -418,23 +839,13 @@ def render_constant_rescaling_ui(params: dict, paths: dict):
                         current_out_min = float(get_param(params, f"const_ch{ch}_out_min", 0.0))
                         current_out_max = float(get_param(params, f"const_ch{ch}_out_max", 1.0))
 
-                        if is_float_stats:
-                            # Use float histogram
-                            from bfs2.preprocessing.intensity_analysis import create_float_histogram_figure
+                        from bfs2.preprocessing.intensity_analysis import create_output_histogram_figure
 
-                            fig, pixel_stats = create_float_histogram_figure(
-                                output_stats, current_out_min, current_out_max, f"{ch_name} Float Output"
-                            )
-                        else:
-                            # Fallback to uint16 histogram
-                            from bfs2.preprocessing.intensity_analysis import create_output_histogram_figure
-
-                            fig, pixel_stats = create_output_histogram_figure(
-                                output_stats, current_out_min, current_out_max, f"{ch_name} Output"
-                            )
+                        fig, pixel_stats = create_output_histogram_figure(
+                            output_stats, current_out_min, current_out_max, f"{ch_name} Output"
+                        )
                         st.pyplot(fig)
 
-                        # Display pixel distribution stats
                         if pixel_stats and pixel_stats.get("total", 0) > 0:
                             below_pct = pixel_stats.get("below_min_pct", 0)
                             in_range_pct = pixel_stats.get("in_range_pct", 0)
@@ -445,24 +856,16 @@ def render_constant_rescaling_ui(params: dict, paths: dict):
                                 f"[HIGH] Above out_max (->65535): {pixel_stats['above_max']:,} ({above_pct:.1f}%)"
                             )
 
-                        # Save button for output plot
                         if st.button("Save", key=f"save_output_plot_ch{ch}", help="Save plot to preprocessed folder"):
-                            if is_float_stats:
-                                from bfs2.preprocessing.intensity_analysis import create_float_histogram_figure
+                            from bfs2.preprocessing.intensity_analysis import create_output_histogram_figure
 
-                                save_fig, _ = create_float_histogram_figure(
-                                    output_stats, current_out_min, current_out_max, f"{ch_name} Float Output"
-                                )
-                            else:
-                                from bfs2.preprocessing.intensity_analysis import create_output_histogram_figure
-
-                                save_fig, _ = create_output_histogram_figure(
-                                    output_stats, current_out_min, current_out_max, f"{ch_name} Output"
-                                )
+                            save_fig, _ = create_output_histogram_figure(
+                                output_stats, current_out_min, current_out_max, f"{ch_name} Output"
+                            )
                             plots_dir = project_root / "preprocessed" / "constant_denoise_intensity_plots"
                             plots_dir.mkdir(parents=True, exist_ok=True)
                             scene_prefix = output_scene_name.replace("_", "-") if output_scene_name else "scene"
-                            filename = f"{scene_prefix}_ch{ch}_output_float.png"
+                            filename = f"{scene_prefix}_ch{ch}_output.png"
                             save_fig.savefig(plots_dir / filename, dpi=150, bbox_inches="tight")
                             plt.close(save_fig)
                             st.success(f"Saved: {filename}")
@@ -471,36 +874,7 @@ def render_constant_rescaling_ui(params: dict, paths: dict):
                     except Exception as e:
                         st.warning(f"Could not render histogram: {e}")
 
-                # Recommendation buttons for out_min/out_max
-                if is_float_stats:
-                    from bfs2.preprocessing.intensity_analysis import get_float_histogram_mode
-
-                    mode_val = get_float_histogram_mode(output_stats)
-                    p99_val = output_stats.get("p99")
-                    output_stats.get("p99.9")
-                    max_val = output_stats.get("max")
-
-                    st.markdown("**Apply to Output Range (float):**")
-
-                    # Out Min options
-                    out_btn1, out_btn2 = st.columns(2)
-                    with out_btn1:
-                        st.caption("Out Min (float)")
-                        if mode_val is not None:
-                            if st.button(f"Mode: {mode_val:.4f}", key=f"apply_outmin_mode_ch{ch}"):
-                                _apply_param_and_sync(f"const_ch{ch}_out_min", mode_val)
-                                st.rerun()
-                    with out_btn2:
-                        st.caption("Out Max (float)")
-                        if p99_val is not None:
-                            if st.button(f"P99: {p99_val:.4f}", key=f"apply_outmax_p99_ch{ch}"):
-                                _apply_param_and_sync(f"const_ch{ch}_out_max", p99_val)
-                                st.rerun()
-                        if max_val is not None:
-                            if st.button(f"Max: {max_val:.4f}", key=f"apply_outmax_max_ch{ch}"):
-                                _apply_param_and_sync(f"const_ch{ch}_out_max", max_val)
-                                st.rerun()
-                elif output_stats.get("overall"):
+                if output_stats.get("overall"):
                     from bfs2.preprocessing.intensity_analysis import get_histogram_mode
 
                     overall = output_stats["overall"]
@@ -508,7 +882,6 @@ def render_constant_rescaling_ui(params: dict, paths: dict):
 
                     st.markdown("**Apply to Output Range:**")
 
-                    # Out Min options
                     out_btn1, out_btn2 = st.columns(2)
                     with out_btn1:
                         st.caption("Out Min")
@@ -547,48 +920,40 @@ def render_constant_rescaling_ui(params: dict, paths: dict):
             col1, col2, col3 = st.columns(3)
 
             with col1:
-                raw_max = st.number_input(
+                sm.number_input(
                     "Raw Max",
+                    f"const_ch{ch}_raw_max",
+                    default=2000,
                     min_value=1,
                     max_value=100000,
-                    value=int(get_param(params, f"const_ch{ch}_raw_max", 2000)),
-                    key=f"const_ch{ch}_raw_max",
                     help="Input scaling: image / raw_max → [0, 1]",
                 )
-                if raw_max != int(get_param(params, f"const_ch{ch}_raw_max", 2000)):
-                    set_param(f"const_ch{ch}_raw_max", str(raw_max))
 
             with col2:
                 # Allow larger range since denoised floats can exceed 1.0 significantly
-                out_min_val = float(get_param(params, f"const_ch{ch}_out_min", 0.0))
-                out_min = st.number_input(
+                sm.number_input(
                     "Out Min (float)",
+                    f"const_ch{ch}_out_min",
+                    default=0.0,
                     min_value=0.0,
                     max_value=10000.0,
-                    value=out_min_val,
                     step=0.001,
                     format="%.4f",
-                    key=f"const_ch{ch}_out_min",
                     help="Float threshold: denoised values below this become 0 (use Mode for background)",
                 )
-                if out_min != out_min_val:
-                    set_param(f"const_ch{ch}_out_min", str(out_min))
 
             with col3:
                 # Allow larger range since denoised floats can exceed 1.0 significantly
-                out_max_val = float(get_param(params, f"const_ch{ch}_out_max", 1.0))
-                out_max = st.number_input(
+                sm.number_input(
                     "Out Max (float)",
+                    f"const_ch{ch}_out_max",
+                    default=1.0,
                     min_value=0.0,
                     max_value=10000.0,
-                    value=out_max_val,
                     step=0.01,
                     format="%.4f",
-                    key=f"const_ch{ch}_out_max",
                     help="Float threshold: this value maps to 65535. Values above are clipped.",
                 )
-                if out_max != out_max_val:
-                    set_param(f"const_ch{ch}_out_max", str(out_max))
 
 
 def render_preprocessing_page():
@@ -596,6 +961,7 @@ def render_preprocessing_page():
     st.subheader("Preprocessing")
 
     params = get_params()
+    _sync_preprocessing_widget_state_from_params(params)
 
     # Check if data is loaded
     raw_path = get_param(params, "raw", "")
@@ -650,36 +1016,30 @@ def render_preprocessing_page():
     with top_col1:
         raw_col1, raw_col2 = st.columns(2)
         with raw_col1:
-            save_raw = st.checkbox(
+            sm.checkbox(
                 "Save Raw TIFFs",
-                value=get_param(params, "save_raw", False),
-                key="save_raw_tiffs",
+                "save_raw",
+                default=False,
                 help="Extract and save raw TIFFs before preprocessing",
             )
-            if save_raw != get_param(params, "save_raw", False):
-                set_param("save_raw", str(save_raw).lower())
         with raw_col2:
-            skip_raw = st.checkbox(
+            sm.checkbox(
                 "Skip if exists",
-                value=get_param(params, "raw_skip_if_exists", True),
-                key="raw_skip_if_exists",
+                "raw_skip_if_exists",
+                default=True,
                 help="Skip raw extraction if output already exists",
             )
-            if skip_raw != get_param(params, "raw_skip_if_exists", True):
-                set_param("raw_skip_if_exists", str(skip_raw).lower())
 
     with top_col2:
-        debug_mode = st.checkbox(
+        sm.checkbox(
             "Debug Mode",
-            value=get_param(params, "debug_mode_preproc", False),
-            key="debug_mode_preproc",
+            "debug_mode_preproc",
+            default=False,
             help="Enable verbose console logging",
         )
-        if debug_mode != get_param(params, "debug_mode_preproc", False):
-            set_param("debug_mode_preproc", str(debug_mode).lower())
 
     # Create tabs for each preprocessing stage
-    tabs = st.tabs(["Black Reference", "Z-Attenuation", "Denoise", "Performance"])
+    tabs = st.tabs(["Black Reference", "Z-Attenuation", "Denoise", "Label-Free Prediction", "Performance"])
 
     # ==================== BLACK REFERENCE ====================
     with tabs[0]:
@@ -693,13 +1053,24 @@ def render_preprocessing_page():
     with tabs[2]:
         render_denoise_tab(params)
 
-    # ==================== PERFORMANCE ====================
+    # ==================== LABEL-FREE PREDICTION ====================
     with tabs[3]:
+        render_label_free_tab(params)
+
+    # ==================== PERFORMANCE ====================
+    with tabs[4]:
         render_performance_tab(params)
 
     # ==================== RUN BUTTON ====================
     st.divider()
     render_run_section(params)
+
+    # Update signature AFTER all widgets have rendered and updated params,
+    # so the next rerun sees a matching signature and skips the full resync.
+    # Without this, every widget change causes a signature mismatch on the
+    # next rerun, triggering _sync_preprocessing_widget_state_from_params to
+    # overwrite all widget states from params — which can reset checkboxes.
+    st.session_state["_preprocessing_widget_sync_signature"] = _preprocessing_params_signature(params)
 
 
 def render_black_reference_tab(params: dict):
@@ -708,46 +1079,37 @@ def render_black_reference_tab(params: dict):
 
     col1, col2 = st.columns([2, 1])
     with col1:
-        blackref_enabled = st.checkbox(
+        sm.checkbox(
             "Enable Black Reference Correction",
-            value=get_param(params, "blackref_enabled", False),
-            key="blackref_enabled",
+            "blackref_enabled",
+            default=False,
             help="Subtract camera dark current / black level",
         )
-        if blackref_enabled != get_param(params, "blackref_enabled", False):
-            set_param("blackref_enabled", str(blackref_enabled).lower())
 
     with col2:
-        skip_br = st.checkbox(
+        sm.checkbox(
             "Skip if exists",
-            value=get_param(params, "blackref_skip_if_exists", True),
-            key="blackref_skip_if_exists",
+            "blackref_skip_if_exists",
+            default=True,
             help="Skip if output already exists",
         )
-        if skip_br != get_param(params, "blackref_skip_if_exists", True):
-            set_param("blackref_skip_if_exists", str(skip_br).lower())
 
-    if not blackref_enabled:
+    if not sm.get("blackref_enabled"):
         return
 
     # Display input/output paths
     project_root = Path(get_state("project_root", "project"))
     _render_path_display(project_root, params, "black_reference")
 
-    current_mode = get_param(params, "blackref_mode", "offset")
-    if current_mode not in BLACKREF_MODE_DISPLAY:
-        current_mode = "offset"
-    mode_val = st.radio(
+    sm.radio(
         "Correction Mode",
+        "blackref_mode",
         options=list(BLACKREF_MODE_DISPLAY.keys()),
-        index=list(BLACKREF_MODE_DISPLAY.keys()).index(current_mode),
-        key="blackref_mode",
+        default="offset",
         format_func=lambda x: BLACKREF_MODE_DISPLAY.get(x, x),
         horizontal=True,
         help="Offset: subtract fixed value. Image: subtract reference image.",
     )
-    if mode_val != get_param(params, "blackref_mode", "offset"):
-        set_param("blackref_mode", mode_val)
 
     # Channel selection for black reference correction
     channel_count = int(get_param(params, "channel_count", 0))
@@ -791,29 +1153,25 @@ def render_black_reference_tab(params: dict):
     else:
         st.info("Load data first to see channel names for selection")
 
-    if mode_val == "offset":
-        offset_value = st.number_input(
+    if sm.get("blackref_mode") == "offset":
+        sm.number_input(
             "Pixel Offset Value",
+            "blackref_pixel_offset",
+            default=100,
             min_value=0,
             max_value=10000,
-            value=int(get_param(params, "blackref_pixel_offset", 100)),
-            key="blackref_pixel_offset",
             help="Fixed value to subtract from all pixels",
         )
-        if offset_value != get_param(params, "blackref_pixel_offset", 100):
-            set_param("blackref_pixel_offset", offset_value)
     else:
         # BR path is now set per-file in Load Data page (br_path column in dataset_df)
         st.info("Set Black Reference path in Load Data page")
 
-        save_proj = st.checkbox(
+        sm.checkbox(
             "Save BR Projections (QC)",
-            value=get_param(params, "blackref_save_projections", False),
-            key="blackref_save_projections",
+            "blackref_save_projections",
+            default=False,
             help="Save median-projected BR images for quality control",
         )
-        if save_proj != get_param(params, "blackref_save_projections", False):
-            set_param("blackref_save_projections", str(save_proj).lower())
 
 
 def render_z_attenuation_tab(params: dict):
@@ -822,33 +1180,29 @@ def render_z_attenuation_tab(params: dict):
 
     col1, col2 = st.columns([2, 1])
     with col1:
-        zatt_enabled = st.checkbox(
+        sm.checkbox(
             "Enable Z-Attenuation Correction",
-            value=get_param(params, "zatt_enabled", False),
-            key="zatt_enabled",
+            "zatt_enabled",
+            default=False,
             help="Correct for intensity decay with depth and over time",
         )
-        if zatt_enabled != get_param(params, "zatt_enabled", False):
-            set_param("zatt_enabled", str(zatt_enabled).lower())
 
     with col2:
-        skip_zatt = st.checkbox(
-            "Skip if exists", value=get_param(params, "zatt_skip_if_exists", True), key="zatt_skip_if_exists"
+        sm.checkbox(
+            "Skip if exists",
+            "zatt_skip_if_exists",
+            default=True,
         )
-        if skip_zatt != get_param(params, "zatt_skip_if_exists", True):
-            set_param("zatt_skip_if_exists", str(skip_zatt).lower())
 
-        regen_plots = st.checkbox(
+        sm.checkbox(
             "Regenerate plots only",
-            value=get_param(params, "zatt_regenerate_plots_only", False),
-            key="zatt_regenerate_plots_only",
+            "zatt_regenerate_plots_only",
+            default=False,
             help="Skip all processing and regenerate PDF from saved diagnostic data. "
             "Requires a prior run with plots enabled. Nearly instant.",
         )
-        if regen_plots != get_param(params, "zatt_regenerate_plots_only", False):
-            set_param("zatt_regenerate_plots_only", str(regen_plots).lower())
 
-    if not zatt_enabled:
+    if not sm.get("zatt_enabled"):
         return
 
     # Display input/output paths
@@ -863,16 +1217,14 @@ def render_z_attenuation_tab(params: dict):
     if current_zatt_input not in zatt_input_options:
         current_zatt_input = "auto"
 
-    zatt_input_source = st.selectbox(
+    sm.selectbox(
         "Input Source",
+        "zatt_input_source",
         options=zatt_input_options,
+        default="auto",
         format_func=get_input_source_display_name,
-        index=zatt_input_options.index(current_zatt_input) if current_zatt_input in zatt_input_options else 0,
-        key="zatt_input_source",
         help="Auto: uses output from previous stage. Select a specific folder to override.",
     )
-    if zatt_input_source != get_param(params, "zatt_input_source", "auto"):
-        set_param("zatt_input_source", zatt_input_source)
 
     # Channel selection - allow user to exclude brightfield from z-attenuation
     channel_count = int(get_param(params, "channel_count", 0))
@@ -921,25 +1273,21 @@ def render_z_attenuation_tab(params: dict):
     zcol1, zcol2 = st.columns(2)
 
     with zcol1:
-        z_model = st.selectbox(
+        sm.selectbox(
             "Z Model",
+            "zatt_z_model",
             options=["exp", "ma", "none"],
-            index=["exp", "ma", "none"].index(get_param(params, "zatt_z_model", "exp")),
-            key="zatt_z_model",
+            default="exp",
             help="exp: exponential decay, ma: moving average, none: skip",
         )
-        if z_model != get_param(params, "zatt_z_model", "exp"):
-            set_param("zatt_z_model", z_model)
 
-        z_fit_auto = st.selectbox(
+        sm.selectbox(
             "Z Fit Auto",
+            "zatt_z_fit_auto",
             options=["max_hi", "max_stat", "none"],
-            index=["max_hi", "max_stat", "none"].index(get_param(params, "zatt_z_fit_auto", "max_hi")),
-            key="zatt_z_fit_auto",
+            default="max_hi",
             help="Automatic Z fit detection method",
         )
-        if z_fit_auto != get_param(params, "zatt_z_fit_auto", "max_hi"):
-            set_param("zatt_z_fit_auto", z_fit_auto)
 
     with zcol2:
         # Handle legacy "True"/"False" values from old configs
@@ -948,161 +1296,143 @@ def render_z_attenuation_tab(params: dict):
         # Convert legacy boolean strings to new format
         if str(current_z_boost).lower() in ("true", "1", "yes"):
             current_z_boost = "fit_start"
+            set_param("zatt_z_boost_min_auto", current_z_boost)
         elif str(current_z_boost).lower() in ("false", "0", "no"):
             current_z_boost = "none"
-        if current_z_boost not in z_boost_options:
-            current_z_boost = "fit_start"
+            set_param("zatt_z_boost_min_auto", current_z_boost)
 
-        z_boost_min = st.selectbox(
+        sm.selectbox(
             "Z Boost Min Auto",
+            "zatt_z_boost_min_auto",
             options=z_boost_options,
-            index=z_boost_options.index(current_z_boost),
-            key="zatt_z_boost_min_auto",
+            default="fit_start",
             help="Auto-detect boost start: fit_start (recommended), max_hi, max_stat, none",
         )
-        if z_boost_min != get_param(params, "zatt_z_boost_min_auto", "fit_start"):
-            set_param("zatt_z_boost_min_auto", z_boost_min)
 
-        target_pct = st.number_input(
+        sm.number_input(
             "Target Percentile",
+            "zatt_target_percentile",
+            default=60.0,
             min_value=1.0,
             max_value=99.0,
-            value=float(get_param(params, "zatt_target_percentile", 60.0)),
             step=1.0,
-            key="zatt_target_percentile",
             help="Target percentile for normalization",
         )
-        if target_pct != get_param(params, "zatt_target_percentile", 60.0):
-            set_param("zatt_target_percentile", target_pct)
 
     # Time Model settings
     with st.expander("Time-Axis Correction (Photobleaching)"):
         tcol1, tcol2 = st.columns(2)
         with tcol1:
-            time_model = st.selectbox(
+            sm.selectbox(
                 "Time Model",
+                "zatt_time_model",
                 options=["auto", "exp", "ma", "none"],
-                index=["auto", "exp", "ma", "none"].index(get_param(params, "zatt_time_model", "auto")),
-                key="zatt_time_model",
+                default="auto",
                 help="auto: detect best, exp: exponential, ma: moving average",
             )
-            if time_model != get_param(params, "zatt_time_model", "auto"):
-                set_param("zatt_time_model", time_model)
 
-            time_window = st.number_input(
+            sm.number_input(
                 "Time Window",
+                "zatt_time_window",
+                default=5,
                 min_value=3,
                 max_value=21,
-                value=int(get_param(params, "zatt_time_window", 5)),
-                key="zatt_time_window",
             )
-            if time_window != get_param(params, "zatt_time_window", 5):
-                set_param("zatt_time_window", time_window)
 
         with tcol2:
-            max_gain = st.number_input(
+            sm.number_input(
                 "Max Gain",
+                "zatt_max_gain",
+                default=10.0,
                 min_value=1.0,
-                max_value=30.0,
-                value=float(get_param(params, "zatt_max_gain", 10.0)),
+                max_value=50.0,
                 step=0.5,
-                key="zatt_max_gain",
             )
-            if max_gain != get_param(params, "zatt_max_gain", 10.0):
-                set_param("zatt_max_gain", max_gain)
 
-            boost_only = st.checkbox(
-                "Boost Only (no attenuation)", value=get_param(params, "zatt_boost_only", False), key="zatt_boost_only"
+            sm.checkbox(
+                "Boost Only (no attenuation)",
+                "zatt_boost_only",
+                default=False,
             )
-            if boost_only != get_param(params, "zatt_boost_only", False):
-                set_param("zatt_boost_only", str(boost_only).lower())
 
     # Advanced Z-Attenuation Settings
     with st.expander("Advanced Settings"):
         adv_col1, adv_col2 = st.columns(2)
         with adv_col1:
-            apply_gain = st.checkbox(
-                "Apply Gain Correction", value=get_param(params, "zatt_apply_gain", True), key="zatt_apply_gain"
+            sm.checkbox(
+                "Apply Gain Correction",
+                "zatt_apply_gain",
+                default=True,
             )
-            if apply_gain != get_param(params, "zatt_apply_gain", True):
-                set_param("zatt_apply_gain", str(apply_gain).lower())
 
-            boost_only_z = st.checkbox(
+            sm.checkbox(
                 "Boost Only Z",
-                value=get_param(params, "zatt_boost_only_z", True),
-                key="zatt_boost_only_z",
+                "zatt_boost_only_z",
+                default=True,
                 help="Only boost (never attenuate) along Z",
             )
-            if boost_only_z != get_param(params, "zatt_boost_only_z", True):
-                set_param("zatt_boost_only_z", str(boost_only_z).lower())
 
-            boost_only_t = st.checkbox(
+            sm.checkbox(
                 "Boost Only Time",
-                value=get_param(params, "zatt_boost_only_t", True),
-                key="zatt_boost_only_t",
+                "zatt_boost_only_t",
+                default=True,
                 help="Only boost (never attenuate) over time",
             )
-            if boost_only_t != get_param(params, "zatt_boost_only_t", True):
-                set_param("zatt_boost_only_t", str(boost_only_t).lower())
 
         with adv_col2:
-            z_chunk = st.number_input(
+            sm.number_input(
                 "Z Chunk Size",
+                "zatt_z_chunk",
+                default=32,
                 min_value=8,
                 max_value=128,
-                value=int(get_param(params, "zatt_z_chunk", 32)),
-                key="zatt_z_chunk",
                 help="Z chunking for memory efficiency",
             )
-            if z_chunk != get_param(params, "zatt_z_chunk", 32):
-                set_param("zatt_z_chunk", z_chunk)
 
-            xy_stride = st.number_input(
+            sm.number_input(
                 "XY Stride",
+                "zatt_xy_stride",
+                default=16,
                 min_value=1,
                 max_value=32,
-                value=int(get_param(params, "zatt_xy_stride", 16)),
-                key="zatt_xy_stride",
                 help="XY subsampling for prepass",
             )
-            if xy_stride != get_param(params, "zatt_xy_stride", 16):
-                set_param("zatt_xy_stride", xy_stride)
 
-            prepass_fast = st.checkbox(
+            sm.checkbox(
                 "Fast Prepass",
-                value=get_param(params, "zatt_prepass_fast", True),
-                key="zatt_prepass_fast",
+                "zatt_prepass_fast",
+                default=True,
                 help="Use spatial subsampling in prepass",
             )
-            if prepass_fast != get_param(params, "zatt_prepass_fast", True):
-                set_param("zatt_prepass_fast", str(prepass_fast).lower())
 
     # Diagnostics
     with st.expander("Diagnostics & Output"):
         dcol1, dcol2 = st.columns(2)
         with dcol1:
-            save_plots = st.checkbox(
-                "Save Diagnostic Plots", value=get_param(params, "zatt_save_plots", True), key="zatt_save_plots"
+            sm.checkbox(
+                "Save Diagnostic Plots",
+                "zatt_save_plots",
+                default=True,
             )
-            if save_plots != get_param(params, "zatt_save_plots", True):
-                set_param("zatt_save_plots", str(save_plots).lower())
 
-            save_z_fits = st.checkbox(
-                "Save Z Fit Data", value=get_param(params, "zatt_save_z_fits", True), key="zatt_save_z_fits"
+            sm.checkbox(
+                "Save Z Fit Data",
+                "zatt_save_z_fits",
+                default=True,
             )
-            if save_z_fits != get_param(params, "zatt_save_z_fits", True):
-                set_param("zatt_save_z_fits", str(save_z_fits).lower())
 
         with dcol2:
-            save_fits = st.checkbox(
-                "Save Time Fit Data", value=get_param(params, "zatt_save_fits", True), key="zatt_save_fits"
+            sm.checkbox(
+                "Save Time Fit Data",
+                "zatt_save_fits",
+                default=True,
             )
-            if save_fits != get_param(params, "zatt_save_fits", True):
-                set_param("zatt_save_fits", str(save_fits).lower())
 
-            use_gpu = st.checkbox("Use GPU", value=get_param(params, "zatt_use_gpu", True), key="zatt_use_gpu")
-            if use_gpu != get_param(params, "zatt_use_gpu", True):
-                set_param("zatt_use_gpu", str(use_gpu).lower())
+            sm.checkbox(
+                "Use GPU",
+                "zatt_use_gpu",
+                default=True,
+            )
 
 
 def render_denoise_tab(params: dict):
@@ -1111,23 +1441,21 @@ def render_denoise_tab(params: dict):
 
     col1, col2 = st.columns([2, 1])
     with col1:
-        denoise_enabled = st.checkbox(
+        sm.checkbox(
             "Enable Denoising",
-            value=get_param(params, "denoise_enabled", False),
-            key="denoise_enabled",
+            "denoise_enabled",
+            default=False,
             help="Use Cellpose 3 neural network denoising",
         )
-        if denoise_enabled != get_param(params, "denoise_enabled", False):
-            set_param("denoise_enabled", str(denoise_enabled).lower())
 
     with col2:
-        skip_dn = st.checkbox(
-            "Skip if exists", value=get_param(params, "denoise_skip_if_exists", True), key="denoise_skip_if_exists"
+        sm.checkbox(
+            "Skip if exists",
+            "denoise_skip_if_exists",
+            default=True,
         )
-        if skip_dn != get_param(params, "denoise_skip_if_exists", True):
-            set_param("denoise_skip_if_exists", str(skip_dn).lower())
 
-    if not denoise_enabled:
+    if not sm.get("denoise_enabled"):
         return
 
     # Display input/output paths
@@ -1139,30 +1467,23 @@ def render_denoise_tab(params: dict):
 
     with mcol1:
         model_options = ["denoise_cyto3", "denoise_cyto2", "denoise_nuclei", "deblur_cyto3"]
-        current_model = get_param(params, "denoise_model", "denoise_cyto3")
-        if current_model not in model_options:
-            current_model = "denoise_cyto3"
-        denoise_model = st.selectbox(
-            "Denoise Model", options=model_options, index=model_options.index(current_model), key="denoise_model"
+        sm.selectbox(
+            "Denoise Model",
+            "denoise_model",
+            options=model_options,
+            default="denoise_cyto3",
         )
-        if denoise_model != get_param(params, "denoise_model", "denoise_cyto3"):
-            set_param("denoise_model", denoise_model)
 
     with mcol2:
-        current_method = get_param(params, "denoise_method", "dynamic")
-        if current_method not in DENOISE_METHOD_DISPLAY:
-            current_method = "dynamic"
-        denoise_method = st.radio(
+        sm.radio(
             "Rescaling Method",
+            "denoise_method",
             options=list(DENOISE_METHOD_DISPLAY.keys()),
-            index=list(DENOISE_METHOD_DISPLAY.keys()).index(current_method),
-            key="denoise_method",
+            default="dynamic",
             format_func=lambda x: DENOISE_METHOD_DISPLAY.get(x, x),
             horizontal=True,
             help="Dynamic: auto-adjust per image. Constant: fixed scaling.",
         )
-        if denoise_method != get_param(params, "denoise_method", "dynamic"):
-            set_param("denoise_method", denoise_method)
 
     # Input source selection - use centralized options from folder_naming
     st.markdown("**Input Source:**")
@@ -1173,27 +1494,23 @@ def render_denoise_tab(params: dict):
 
     input_col1, input_col2 = st.columns([1, 2])
     with input_col1:
-        input_source = st.selectbox(
+        sm.selectbox(
             "Input Source",
+            "denoise_input_source",
             options=input_source_options,
+            default="auto",
             format_func=get_input_source_display_name,
-            index=input_source_options.index(current_input_source),
-            key="denoise_input_source",
             help="Select the specific folder to use as input for denoising",
         )
-        if input_source != get_param(params, "denoise_input_source", "auto"):
-            set_param("denoise_input_source", input_source)
 
     with input_col2:
-        if input_source == "custom":
-            custom_path = st.text_input(
+        if sm.get("denoise_input_source") == "custom":
+            sm.text_input(
                 "Custom Input Path",
-                value=get_param(params, "denoise_input_path", ""),
-                key="denoise_input_path",
+                "denoise_input_path",
+                default="",
                 help="Path to input directory for denoising",
             )
-            if custom_path != get_param(params, "denoise_input_path", ""):
-                set_param("denoise_input_path", custom_path)
 
     # Channel selection
     channel_count = int(get_param(params, "channel_count", 0))
@@ -1212,12 +1529,20 @@ def render_denoise_tab(params: dict):
 
         # Use dynamic key based on project root to force re-render when project changes
         proj_hash = hash(str(project_root)) % 100000
+        sync_key = f"denoise_channels_synced_{proj_hash}"
+
+        # Initialize or re-sync checkbox state when the saved channel selection changes
+        desired_checkbox_state = {i: (dn_select_all or i in current_dn_indices) for i in range(channel_count)}
+        if st.session_state.get(sync_key) != current_dn_channels:
+            for i in range(channel_count):
+                st.session_state[f"denoise_ch_{proj_hash}_{i}"] = desired_checkbox_state[i]
+            st.session_state[sync_key] = current_dn_channels
 
         # Initialize checkbox state from CSV only on first render
         for i in range(channel_count):
             checkbox_key = f"denoise_ch_{proj_hash}_{i}"
             if checkbox_key not in st.session_state:
-                st.session_state[checkbox_key] = dn_select_all or i in current_dn_indices
+                st.session_state[checkbox_key] = desired_checkbox_state[i]
 
         cols = st.columns(min(channel_count, 4))
         for i in range(channel_count):
@@ -1233,64 +1558,63 @@ def render_denoise_tab(params: dict):
             new_channels = ",".join(selected_channels) if selected_channels else "0"
         if new_channels != current_dn_channels:
             set_param("denoise_channels", new_channels)
+        st.session_state[sync_key] = new_channels
     else:
+        selected_channels = []
         st.info("Load data first to see channel names")
 
     # Show Constant Rescaling parameters when constant method is selected
-    if denoise_method == "constant":
-        render_constant_rescaling_ui(params, paths)
+    if sm.get("denoise_method") == "constant":
+        render_constant_rescaling_ui(params, paths, channels_to_denoise=[int(ch) for ch in selected_channels])
 
     # Advanced settings - show different options based on rescaling method
     # Dynamic mode: Normalization, P Low/High, Eval Mode, GPU
     # Constant mode: Eval Mode, GPU only (rescaling is handled in Constant Rescaling section)
-    if denoise_method == "dynamic":
+    if sm.get("denoise_method") == "dynamic":
         with st.expander("Advanced Denoise Settings (Dynamic Mode)"):
             st.caption("These settings control how each timepoint is normalized before denoising.")
             acol1, acol2 = st.columns(2)
 
             with acol1:
                 norm_options = ["none", "minmax", "percentile"]
-                current_norm = get_param(params, "denoise_norm", "percentile")
-                if current_norm not in norm_options:
-                    current_norm = "percentile"
-                denoise_norm = st.selectbox(
-                    "Normalization", options=norm_options, index=norm_options.index(current_norm), key="denoise_norm"
+                sm.selectbox(
+                    "Normalization",
+                    "denoise_norm",
+                    options=norm_options,
+                    default="percentile",
                 )
-                if denoise_norm != get_param(params, "denoise_norm", "percentile"):
-                    set_param("denoise_norm", denoise_norm)
 
-                if denoise_norm == "percentile":
-                    p_low = st.number_input(
-                        "P Low", 0.0, 50.0, float(get_param(params, "denoise_p_low", 1.0)), key="denoise_p_low"
+                if sm.get("denoise_norm") == "percentile":
+                    sm.number_input(
+                        "P Low",
+                        "denoise_p_low",
+                        default=1.0,
+                        min_value=0.0,
+                        max_value=50.0,
                     )
-                    p_high = st.number_input(
-                        "P High", 50.0, 100.0, float(get_param(params, "denoise_p_high", 99.0)), key="denoise_p_high"
+                    sm.number_input(
+                        "P High",
+                        "denoise_p_high",
+                        default=99.0,
+                        min_value=50.0,
+                        max_value=100.0,
                     )
-                    if p_low != get_param(params, "denoise_p_low", 1.0):
-                        set_param("denoise_p_low", p_low)
-                    if p_high != get_param(params, "denoise_p_high", 99.0):
-                        set_param("denoise_p_high", p_high)
 
             with acol2:
                 eval_options = ["3d", "slice"]
-                current_eval = get_param(params, "denoise_eval_mode", "3d")
-                if current_eval not in eval_options:
-                    current_eval = "3d"
-                eval_mode = st.selectbox(
+                sm.selectbox(
                     "Evaluation Mode",
+                    "denoise_eval_mode",
                     options=eval_options,
-                    index=eval_options.index(current_eval),
-                    key="denoise_eval_mode",
+                    default="3d",
                     help="3d: full volume (recommended), slice: 2D slice-by-slice",
                 )
-                if eval_mode != get_param(params, "denoise_eval_mode", "3d"):
-                    set_param("denoise_eval_mode", eval_mode)
 
-                use_gpu = st.checkbox(
-                    "Use GPU", value=get_param(params, "denoise_use_gpu", True), key="denoise_use_gpu"
+                sm.checkbox(
+                    "Use GPU",
+                    "denoise_use_gpu",
+                    default=True,
                 )
-                if use_gpu != get_param(params, "denoise_use_gpu", True):
-                    set_param("denoise_use_gpu", str(use_gpu).lower())
     else:
         # Constant mode - only show eval mode and GPU options
         with st.expander("Denoise Execution Settings"):
@@ -1298,25 +1622,20 @@ def render_denoise_tab(params: dict):
 
             with acol1:
                 eval_options = ["3d", "slice"]
-                current_eval = get_param(params, "denoise_eval_mode", "3d")
-                if current_eval not in eval_options:
-                    current_eval = "3d"
-                eval_mode = st.selectbox(
+                sm.selectbox(
                     "Evaluation Mode",
+                    "denoise_eval_mode",
                     options=eval_options,
-                    index=eval_options.index(current_eval),
-                    key="denoise_eval_mode",
+                    default="3d",
                     help="3d: full volume (recommended), slice: 2D slice-by-slice",
                 )
-                if eval_mode != get_param(params, "denoise_eval_mode", "3d"):
-                    set_param("denoise_eval_mode", eval_mode)
 
             with acol2:
-                use_gpu = st.checkbox(
-                    "Use GPU", value=get_param(params, "denoise_use_gpu", True), key="denoise_use_gpu"
+                sm.checkbox(
+                    "Use GPU",
+                    "denoise_use_gpu",
+                    default=True,
                 )
-                if use_gpu != get_param(params, "denoise_use_gpu", True):
-                    set_param("denoise_use_gpu", str(use_gpu).lower())
 
     # CP3 Environment Settings
     with st.expander("Cellpose 3 Environment"):
@@ -1324,48 +1643,456 @@ def render_denoise_tab(params: dict):
 
         # Environment type selection
         env_type_options = ["conda", "uv", "venv", "direct"]
-        current_env_type = get_param(params, "cp3_env_type", "conda")
-        if current_env_type not in env_type_options:
-            current_env_type = "conda"
-        env_type = st.selectbox(
+        sm.selectbox(
             "Environment Type",
+            "cp3_env_type",
             options=env_type_options,
-            index=env_type_options.index(current_env_type),
-            key="cp3_env_type",
+            default="venv",
             help="conda: use conda environment, uv: use uv-managed venv, venv: standard venv, direct: explicit Python path",
         )
-        if env_type != get_param(params, "cp3_env_type", "conda"):
-            set_param("cp3_env_type", env_type)
 
+        env_type = sm.get("cp3_env_type")
         if env_type == "conda":
-            env_name = st.text_input(
+            sm.text_input(
                 "Conda Environment Name",
-                value=get_param(params, "cp3_env_name", "bfs2-cp3"),
-                key="cp3_env_name",
+                "cp3_env_name",
+                default="bfs2-cp3",
                 help="Name of conda environment with Cellpose 3",
             )
-            if env_name != get_param(params, "cp3_env_name", "bfs2-cp3"):
-                set_param("cp3_env_name", env_name)
 
         elif env_type in ["uv", "venv"]:
-            env_path = st.text_input(
+            # Auto-detect .venv-cp3 while the field is empty
+            _current = st.session_state.get("cp3_env_path", "")
+            if not _current:
+                import logging as _logging
+
+                _log = _logging.getLogger(__name__)
+                _pkg_root = Path(__file__).resolve().parents[4]
+                _candidates = [
+                    _pkg_root / ".venv-cp3",  # pages/->streamlit_app/->ui/->bfs2/->BFS/
+                    _pkg_root.parent / ".venv-cp3",  # one level above package root
+                    Path.cwd() / ".venv-cp3",  # current working directory
+                ]
+                _log.info("[CP3 auto-detect] Package root: %s", _pkg_root)
+                _log.info("[CP3 auto-detect] CWD: %s", Path.cwd())
+                _found = False
+                for _candidate in _candidates:
+                    _exists = _candidate.is_dir()
+                    _log.info("[CP3 auto-detect] Checking %s -> %s", _candidate, "FOUND" if _exists else "not found")
+                    if _exists and not _found:
+                        st.session_state["cp3_env_path"] = str(_candidate)
+                        set_param("cp3_env_path", str(_candidate))
+                        _log.info("[CP3 auto-detect] Set cp3_env_path = %s", _candidate)
+                        _found = True
+                if not _found:
+                    _log.warning("[CP3 auto-detect] .venv-cp3 not found in any candidate location")
+            sm.text_input(
                 f"{'uv' if env_type == 'uv' else 'Venv'} Environment Path",
-                value=get_param(params, "cp3_env_path", ""),
-                key="cp3_env_path",
+                "cp3_env_path",
+                default="",
                 help=f"Path to {env_type} virtual environment directory",
             )
-            if env_path != get_param(params, "cp3_env_path", ""):
-                set_param("cp3_env_path", env_path)
 
         else:  # direct
-            python_path = st.text_input(
+            sm.text_input(
                 "Python Executable Path",
-                value=get_param(params, "cp3_python", ""),
-                key="cp3_python",
+                "cp3_python",
+                default="",
                 help="Full path to Python executable with Cellpose 3",
             )
-            if python_path != get_param(params, "cp3_python", ""):
-                set_param("cp3_python", python_path)
+
+
+def render_label_free_tab(params: dict):
+    """Render Label-Free Prediction settings."""
+    st.markdown("### Label-Free Prediction")
+    st.caption("Generate synthetic fluorescence channels from brightfield using CytoDL-trained models.")
+
+    def _on_label_free_enabled_change():
+        """Auto-populate virtual channel indices when enabling label-free."""
+        new_val = st.session_state["label_free_enabled"]
+        set_param("label_free_enabled", str(new_val).lower(), save=True)
+        if new_val:
+            _n_real = int(get_param(get_params(), "channel_count", 1))
+            if _n_real > 0:
+                set_param("lf_nuclei_channel_index", str(_n_real), save=True)
+                set_param("lf_cell_channel_index", str(_n_real + 1), save=True)
+
+    sm.checkbox(
+        "Enable Label-Free Prediction",
+        "label_free_enabled",
+        default=False,
+        help="Generate synthetic fluorescence channels (nuclei + cell membrane) from raw brightfield images.",
+        on_change=_on_label_free_enabled_change,
+    )
+
+    if not sm.get("label_free_enabled"):
+        return
+
+    model_dir_raw = get_param(params, "label_free_model_dir", "models/labelfree")
+    # Fix stale session state that may reference old "label_free" path (renamed to "labelfree")
+    if "label_free" in str(model_dir_raw) and "labelfree" not in str(model_dir_raw):
+        model_dir_raw = str(model_dir_raw).replace("label_free", "labelfree")
+        set_param("label_free_model_dir", model_dir_raw, save=True)
+    model_dir = Path(model_dir_raw)
+    # Resolve relative paths — Streamlit CWD may differ from the BFS repo root
+    if not model_dir.is_absolute() and not model_dir.exists():
+        # Try relative to BFS package directory (where the code lives)
+        _bfs_root = Path(__file__).resolve().parents[4]  # pages/ → streamlit_app/ → ui/ → bfs2/ → BFS/
+        candidate = _bfs_root / model_dir
+        if candidate.exists():
+            model_dir = candidate
+        else:
+            # Try relative to project root
+            project_root = Path(get_state("project_root", "project"))
+            candidate = project_root / model_dir
+            if candidate.exists():
+                model_dir = candidate
+            else:
+                # Try repo root (parent of project dir)
+                candidate = project_root.parent / model_dir
+                if candidate.exists():
+                    model_dir = candidate
+
+    # Check for model variants (e.g., ZSD_20x_air, Nikon_40x_WI)
+    _fp = _lf_model_dir_fingerprint(str(model_dir.resolve()))
+    variants = _cached_discover_lf_variants(str(model_dir.resolve()), _fp)
+    selected_variant = get_param(params, "lf_model_variant", "")
+
+    if variants:
+
+        def _on_lf_variant_change():
+            """Store resolved paths when variant changes."""
+            new_variant = st.session_state["lf_model_variant"]
+            set_param("lf_model_variant", new_variant, save=True)
+            _variant_path = model_dir / new_variant
+            set_param("lf_model_variant_path", str(_variant_path.resolve()), save=True)
+            for _model_name in ("nuclei", "cell"):
+                _model_dir = _variant_path / _model_name
+                _ckpt_path = ""
+                if _model_dir.exists():
+                    _ckpts = sorted(_model_dir.glob("*.ckpt"))
+                    if _ckpts:
+                        _ckpt_path = str(_ckpts[-1].resolve())
+                set_param(f"lf_{_model_name}_ckpt_path", _ckpt_path, save=True)
+
+        sm.selectbox(
+            "Model Variant",
+            "lf_model_variant",
+            options=variants,
+            default=selected_variant if selected_variant in variants else variants[0],
+            help="Select the microscope/objective variant for label-free models.",
+            on_change=_on_lf_variant_change,
+        )
+        selected_variant = sm.get("lf_model_variant")
+    else:
+        st.caption(
+            f"No model variants found in `{model_dir.resolve()}` "
+            f"(exists={model_dir.exists()}, looked for subdirs with nuclei/cell model folders)"
+        )
+
+    available = _cached_discover_lf_models(str(model_dir.resolve()), selected_variant, _fp)
+
+    if not available:
+        st.warning(
+            f"No models found in `{model_dir}`. "
+            f"Place `config.yaml` + `model.ckpt` in "
+            f"`{model_dir}/nuclei/` and `{model_dir}/cell/`."
+        )
+        return
+
+    st.success(f"Found models: {', '.join(available.keys())}")
+
+    # Populate checkpoint paths for provenance tracking
+    for _model_name, _lf_config in available.items():
+        if _model_name in ("nuclei", "cell") and hasattr(_lf_config, "ckpt_path"):
+            _ckpt_str = str(_lf_config.ckpt_path.resolve()) if _lf_config.ckpt_path else ""
+            set_param(f"lf_{_model_name}_ckpt_path", _ckpt_str, save=False)
+
+    # Show TRT cache status per model
+    for name in available:
+        model_subdir = model_dir / name
+        trt_metas = list(model_subdir.glob("trt_engines_*/*_meta.json"))
+        if trt_metas:
+            st.info(f"  {name}: TRT engine cached (fast inference)")
+        else:
+            st.info(f"  {name}: Will compile TRT on first run (~2-5 min)")
+
+    sm.radio(
+        "Inference backend",
+        "label_free_backend",
+        options=["pytorch", "tensorrt"],
+        default="pytorch",
+        format_func=lambda x: "PyTorch" if x == "pytorch" else "TensorRT",
+        horizontal=True,
+        help="TensorRT compiles an optimized engine on first run (cached for reuse). "
+        "PyTorch with AMP is a good default.",
+    )
+
+    # ---- Performance Tuning ----
+    with st.expander("Performance Tuning", expanded=False):
+        st.caption(
+            "Patch size and batch size control GPU memory usage and throughput. "
+            "Larger patches = fewer inference calls but more VRAM. "
+            "Changing patch size requires deleting cached TRT engines (trt_engines_* folders)."
+        )
+
+        perf_col1, perf_col2, perf_col3 = st.columns(3)
+        with perf_col1:
+            sm.text_input(
+                "Patch size (Z,Y,X)",
+                "lf_roi_size",
+                default="",
+                help="e.g., 32,256,256 or 16,512,512. Empty = use model config default. "
+                "Larger patches reduce overhead but use more VRAM.",
+            )
+
+        with perf_col2:
+            sm.number_input(
+                "Sliding window batch size",
+                "lf_sw_batch_size",
+                default=4,
+                min_value=1,
+                max_value=32,
+                help="Number of patches per GPU inference call. Higher = faster (especially TRT) but more VRAM.",
+            )
+
+        with perf_col3:
+            sm.number_input(
+                "Overlap ratio",
+                "lf_overlap",
+                default=0.25,
+                min_value=0.0,
+                max_value=0.5,
+                step=0.025,
+                format="%.3f",
+                help="Sliding window overlap (0.0-0.5). Higher = better stitching at patch boundaries, slower.",
+            )
+
+    # ---- Rescaling Mode ----
+    st.markdown("---")
+    LF_RESCALE_DISPLAY = {"dynamic": "Dynamic (percentile)", "constant": "Constant (user-set thresholds)"}
+    sm.radio(
+        "Rescaling mode",
+        "lf_rescale_mode",
+        options=list(LF_RESCALE_DISPLAY.keys()),
+        default="dynamic",
+        format_func=lambda x: LF_RESCALE_DISPLAY[x],
+        horizontal=True,
+        help="Dynamic: auto percentile clipping (0.1%-99.9%). Constant: you set out_min/out_max per model.",
+    )
+
+    if sm.get("lf_rescale_mode") != "constant":
+        return
+
+    # ---- Constant Rescaling UI ----
+    st.markdown("#### Label-Free Constant Rescaling")
+    st.caption("Analyze float model output to set out_min/out_max thresholds for each model (nuclei, cell).")
+
+    project_root = Path(get_state("project_root", "project"))
+
+    LF_MODELS = {0: "nuclei", 1: "cell"}
+
+    # Determine raw file path and available scenes from dataset_paths (same as crop step)
+    raw_path = get_param(params, "raw", "")
+    dataset_df = get_state("dataset_paths")
+    scene_options: list[int] = []
+    if dataset_df is not None and len(dataset_df) > 0:
+        if "selected" in dataset_df.columns and "scene_index" in dataset_df.columns:
+            selected_rows = dataset_df[dataset_df["selected"].fillna(False).astype(bool)]
+            if len(selected_rows) > 0:
+                scene_options = sorted(selected_rows["scene_index"].unique().tolist())
+                # In CSV mode, raw_path points to the CSV file — resolve to the actual image path
+                if raw_path.endswith(".csv") and "path" in selected_rows.columns:
+                    raw_path = str(selected_rows.iloc[0]["path"])
+    if not scene_options:
+        scene_options = [0]
+
+    # First timepoint from tp_range (same logic as orchestrator)
+    tp_range_str = str(get_param(params, "tp_range", "")).strip()
+    first_tp = 0
+    if tp_range_str:
+        try:
+            first_tp = int(tp_range_str.split("-")[0])
+        except (ValueError, IndexError):
+            pass
+
+    # Look for existing stats in LabelFree output (for Load button)
+    from bfs2.preprocessing.intensity_analysis import get_scene_directories
+
+    lf_output_base = project_root / "preprocessed" / "LabelFree"
+    lf_scene_dirs = get_scene_directories(lf_output_base) if lf_output_base.exists() else []
+
+    ctrl1, ctrl2 = st.columns(2)
+    with ctrl1:
+        selected_scene = st.selectbox(
+            "Scene",
+            options=scene_options,
+            format_func=lambda s: f"Scene S{s}",
+            key="lf_intensity_scene_select",
+        )
+    with ctrl2:
+        has_lf_output = bool(lf_scene_dirs)
+        load_btn = st.button(
+            "Load Existing Stats",
+            key="lf_load_stats_btn",
+            disabled=not has_lf_output,
+            help="Load lf_float_stats.json from LabelFree output folder",
+        )
+        generate_btn = st.button(
+            "Generate Float Stats",
+            key="lf_generate_stats_btn",
+            disabled=not raw_path,
+            help="Load BF from raw file, run LF prediction (1 timepoint) to compute float stats",
+        )
+
+    # Handle load existing stats
+    if load_btn and lf_scene_dirs:
+        import json
+
+        # Find scene dir matching selected scene
+        import re
+
+        target = None
+        for sd in lf_scene_dirs:
+            m = re.search(r"_S(\d+)$", sd.name)
+            if m and int(m.group(1)) == selected_scene:
+                target = sd
+                break
+        if target is None:
+            target = lf_scene_dirs[0]
+
+        stats_file = target / "lf_float_stats.json"
+        if stats_file.exists():
+            try:
+                with open(stats_file) as f:
+                    lf_stats = json.load(f)
+                set_state("lf_float_stats", {int(k): v for k, v in lf_stats.items()})
+                set_state("lf_float_stats_scene", f"S{selected_scene}")
+                st.success(f"Loaded stats from {stats_file.name}")
+            except (OSError, json.JSONDecodeError) as e:
+                st.error(f"Could not read {stats_file}: {e}")
+        else:
+            st.warning(f"No lf_float_stats.json found in {target}. Generate stats first.")
+
+    # Handle generate stats — load BF from raw file (reuses crop's cached reader)
+    if generate_btn and raw_path:
+        import json
+
+        from bfs2.preprocessing.intensity_analysis import compute_float_stats
+        from bfs2.preprocessing.label_free_prediction import LabelFreePredictor
+        from bfs2.ui.streamlit_app.pages.load_data import get_cached_zstack_for_crop
+
+        bf_ch = int(get_param(params, "bf_channel_index", 0))
+
+        model_dir = Path(get_param(params, "label_free_model_dir", "models/labelfree"))
+        if not model_dir.is_absolute() and not model_dir.exists():
+            _bfs_root = Path(__file__).resolve().parents[4]
+            candidate = _bfs_root / model_dir
+            if candidate.exists():
+                model_dir = candidate
+            else:
+                candidate = project_root / model_dir
+                if candidate.exists():
+                    model_dir = candidate
+
+        variant = get_param(params, "lf_model_variant", "")
+        _fp2 = _lf_model_dir_fingerprint(str(model_dir.resolve()))
+        lf_available = _cached_discover_lf_models(str(model_dir.resolve()), variant, _fp2)
+
+        if not lf_available:
+            st.error("No label-free models found")
+        else:
+            with st.spinner(f"Loading BF (C{bf_ch}, T{first_tp}, S{selected_scene}) and running prediction..."):
+                bf_vol = get_cached_zstack_for_crop(raw_path, first_tp, bf_ch, selected_scene)
+                if bf_vol is None:
+                    st.error(f"Failed to load brightfield (C{bf_ch}, T{first_tp}, S{selected_scene}) from {raw_path}")
+                else:
+                    lf_backend = get_param(params, "label_free_backend", "pytorch")
+                    all_stats: dict[int, dict] = {}
+
+                    # Reuse predictor cache (same pattern as _run_lf_prediction_cached in load_data)
+                    _pred_cache_key = f"_lf_predictors_{model_dir}_{variant}_{lf_backend}"
+                    predictors = get_state(_pred_cache_key)
+                    if predictors is None:
+                        import torch
+
+                        n_gpus = torch.cuda.device_count() if torch.cuda.is_available() else 0
+                        gpu_devices = list(range(n_gpus)) if n_gpus > 0 else []
+                        predictors = {}
+                        for i, (name, cfg) in enumerate(lf_available.items()):
+                            device = f"cuda:{gpu_devices[i % len(gpu_devices)]}" if gpu_devices else "cpu"
+                            predictors[name] = LabelFreePredictor(
+                                config_path=cfg.config_path,
+                                ckpt_path=cfg.ckpt_path,
+                                device=device,
+                                backend=lf_backend,
+                            )
+                        set_state(_pred_cache_key, predictors)
+
+                    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+                    def _predict_and_stats(model_name: str, model_idx: int):
+                        predictor = predictors[model_name]
+                        float_vol = predictor.predict(bf_vol, return_float=True)
+                        stats = compute_float_stats(float_vol)
+                        stats["channel"] = model_idx
+                        return model_idx, stats
+
+                    models_to_run = [(n, i) for n, i in [("nuclei", 0), ("cell", 1)] if n in predictors]
+                    with ThreadPoolExecutor(max_workers=len(models_to_run)) as executor:
+                        futures = {executor.submit(_predict_and_stats, n, i): n for n, i in models_to_run}
+                        for future in as_completed(futures):
+                            model_name = futures[future]
+                            try:
+                                model_idx, stats = future.result()
+                                all_stats[model_idx] = stats
+                            except Exception as e:
+                                st.warning(f"Failed to generate stats for {model_name}: {e}")
+
+                    if all_stats:
+                        set_state("lf_float_stats", all_stats)
+                        set_state("lf_float_stats_scene", f"S{selected_scene}")
+
+                        # Save to LabelFree output dir if it exists
+                        lf_save_dir = lf_output_base
+                        for sd in lf_scene_dirs:
+                            import re
+
+                            m = re.search(r"_S(\d+)$", sd.name)
+                            if m and int(m.group(1)) == selected_scene:
+                                lf_save_dir = sd
+                                break
+
+                        if lf_save_dir.exists():
+                            stats_path = lf_save_dir / "lf_float_stats.json"
+                            try:
+                                with open(stats_path, "w") as f:
+                                    json.dump({str(k): v for k, v in all_stats.items()}, f, indent=2)
+                                st.success(f"Saved: {stats_path}")
+                            except OSError as e:
+                                st.warning(f"Stats generated but could not save to disk: {e}")
+                        else:
+                            st.success(
+                                "Float stats generated (LabelFree output folder not yet created, stats in memory only)"
+                            )
+
+    # Display per-model rescaling UI
+    lf_stats = get_state("lf_float_stats")
+    lf_stats_scene = get_state("lf_float_stats_scene", "")
+
+    for model_idx, model_name in LF_MODELS.items():
+        st.markdown(f"##### {model_name.title()} Model (ch{model_idx})")
+        model_stats = lf_stats.get(model_idx) if lf_stats else None
+        render_float_output_rescaling(
+            ch=model_idx,
+            ch_name=f"LF {model_name.title()}",
+            param_prefix="lf_ch",
+            state_prefix="lf",
+            output_stats=model_stats,
+            output_scene_name=lf_stats_scene,
+            params=params,
+            project_root=project_root,
+        )
 
 
 def render_performance_tab(params: dict):
@@ -1377,39 +2104,36 @@ def render_performance_tab(params: dict):
 
     # I/O Workers - for downloads, file reading/writing
     # Optimal for ND2: 4 workers. For fast NVMe (7GB/s), can go higher.
-    io_workers = st.slider(
+    sm.slider(
         "I/O Workers",
+        "io_workers",
+        default=4,
         min_value=1,
         max_value=64,
-        value=int(get_param(params, "io_workers", 4)),
-        key="io_workers",
         help="Parallel workers for file I/O. Controls concurrent extraction jobs AND threads per ND2 read. "
         "Memory scales with this value (each job holds a Z-stack in RAM). Start low: 4-8.",
     )
-    set_param("io_workers", io_workers)
 
     # CPU Workers - for CPU-bound operations (black ref, z-attenuation)
     # For high-core CPUs (13900K=32 threads, Threadripper=64+), allow up to 64 workers
-    cpu_workers = st.slider(
+    sm.slider(
         "CPU Workers",
+        "cpu_workers",
+        default=8,
         min_value=1,
         max_value=64,
-        value=int(get_param(params, "cpu_workers", 8)),
-        key="cpu_workers",
         help="Parallel threads for CPU-bound operations (black reference, z-attenuation). Recommended: 1.5x your thread count.",
     )
-    set_param("cpu_workers", cpu_workers)
 
     # GPU Workers - for GPU-bound operations (denoising)
-    gpu_workers = st.slider(
+    sm.slider(
         "GPU Workers",
+        "gpu_workers",
+        default=2,
         min_value=1,
         max_value=32,
-        value=int(get_param(params, "gpu_workers", 2)),
-        key="gpu_workers",
         help="Thread pool size for denoise subprocess. More threads = better GPU utilization via I/O pipelining.",
     )
-    set_param("gpu_workers", gpu_workers)
 
     st.markdown("**Multi-GPU Scheduler**")
     st.caption("Used by GPU preprocessing stages (z-attenuation and denoise).")
@@ -1445,40 +2169,35 @@ def render_performance_tab(params: dict):
     else:
         st.info("No GPU detected. GPU preprocessing stages will use CPU.")
 
-    gpu_slots = st.number_input(
+    sm.number_input(
         "GPU Slots Per Device",
+        "gpu_slots_per_device",
+        default=1,
         min_value=1,
         max_value=16,
-        value=int(get_param(params, "gpu_slots_per_device", 1)),
-        key="gpu_slots_per_device",
         help="Maximum in-flight GPU tasks per selected device.",
     )
-    if gpu_slots != int(get_param(params, "gpu_slots_per_device", 1)):
-        set_param("gpu_slots_per_device", gpu_slots)
 
-    gpu_auto_tune = st.checkbox(
+    sm.checkbox(
         "Auto-Tune GPU Slots",
-        value=get_param(params, "gpu_auto_tune", True),
-        key="gpu_auto_tune",
+        "gpu_auto_tune",
+        default=True,
         help="Automatically cap slots per device using available VRAM.",
     )
-    if gpu_auto_tune != get_param(params, "gpu_auto_tune", True):
-        set_param("gpu_auto_tune", str(gpu_auto_tune).lower())
 
     st.markdown("---")
     st.markdown("**Stage Parallelism**")
     st.caption("Control how many files/scenes are processed concurrently at each pipeline stage.")
 
     # Parallel Scenes - how many scenes processed concurrently per stage
-    parallel_scenes = st.slider(
+    sm.slider(
         "Parallel Scenes",
+        "parallel_scenes",
+        default=4,
         min_value=1,
         max_value=16,
-        value=int(get_param(params, "parallel_scenes", 4)),
-        key="parallel_scenes",
         help="Number of scenes to process in parallel at each stage. Higher = more memory usage. Network sources: keep at 2-4. Local NVMe: can go higher (8-16).",
     )
-    set_param("parallel_scenes", parallel_scenes)
 
 
 def render_run_section(params: dict):
@@ -1490,6 +2209,8 @@ def render_run_section(params: dict):
         enabled_stages.append("Z-Attenuation")
     if get_param(params, "denoise_enabled", False):
         enabled_stages.append("Denoise")
+    if get_param(params, "label_free_enabled", False):
+        enabled_stages.append("Label-Free Prediction")
 
     if enabled_stages:
         # Show the processing chain
@@ -1529,9 +2250,11 @@ def render_run_section(params: dict):
     col1, col2, col3 = st.columns(3)
     with col1:
         if st.button("Save Parameters", key="save_params_preproc"):
-            from ..params import save_params_csv_simple
+            from ..params import batch_update_params
+            from ..widget_collectors import collect_preprocess_widgets
 
-            save_params_csv_simple()
+            widget_values = collect_preprocess_widgets()
+            batch_update_params(widget_values, save=True, backup=True)
             st.success("Parameters saved to CSV")
 
     with col2:
@@ -1539,9 +2262,11 @@ def render_run_section(params: dict):
             if st.button("Save & Run Preprocessing", type="primary", key="run_preproc_btn"):
                 from bfs2.utils.stop_flag import clear_stop
 
-                from ..params import save_params_csv_simple
+                from ..params import batch_update_params
+                from ..widget_collectors import collect_preprocess_widgets
 
-                save_params_csv_simple()
+                widget_values = collect_preprocess_widgets()
+                batch_update_params(widget_values, save=True, backup=True)
                 clear_stop(project_root)  # Clear any stale stop flag
                 run_preprocessing_action(params)
         else:
@@ -1565,7 +2290,7 @@ def run_preprocessing_action(params: dict):
 
     # Step 1: Collect all widget values from session_state and save to CSV atomically
     widget_values = collect_preprocess_widgets()
-    batch_update_params(widget_values, save=True)
+    batch_update_params(widget_values, save=True, backup=True)
 
     # Step 2: Reload params from CSV to get the freshly saved values
     params = reload_params_from_csv()
@@ -1612,7 +2337,7 @@ def run_preprocessing_action(params: dict):
             try:
                 df = pd.read_csv(csv_path)
                 # Use CSV as input if it has multiple rows (per-scene entries) or scene column
-                if len(df) > 1 or "scene" in df.columns:
+                if len(df) > 1 or "scene_index" in df.columns:
                     use_csv_input = True
                     st.info(f"Processing {len(df)} scene(s) from file_list: {Path(csv_path).name}")
             except Exception as e:
@@ -1623,10 +2348,10 @@ def run_preprocessing_action(params: dict):
         dataset_df = get_state("dataset_paths")
         if dataset_df is not None and len(dataset_df) > 0:
             # Get selected scenes from the dataframe
-            if "selected" in dataset_df.columns and "scene" in dataset_df.columns:
-                selected_rows = dataset_df[dataset_df["selected"]]
+            if "selected" in dataset_df.columns and "scene_index" in dataset_df.columns:
+                selected_rows = dataset_df[dataset_df["selected"].fillna(False).astype(bool)]
                 if len(selected_rows) > 0:
-                    single_path_scenes = sorted(selected_rows["scene"].unique().tolist())
+                    single_path_scenes = sorted(selected_rows["scene_index"].unique().tolist())
                     st.info(f"Processing {len(single_path_scenes)} scene(s) from data table")
             # For crop coordinates, use the csv_filepath if available
             csv_path = get_state("csv_filepath")
@@ -1698,6 +2423,9 @@ def run_preprocessing_action(params: dict):
                 gpu_devices=_parse_gpu_ids(get_param(params, "gpu_devices", get_param(params, "gpu_device", "0"))),
                 gpu_slots_per_device=int(get_param(params, "gpu_slots_per_device", 1)),
                 gpu_auto_tune=get_param(params, "gpu_auto_tune", True),
+                label_free_enabled=get_param(params, "label_free_enabled", False),
+                label_free_backend=get_param(params, "label_free_backend", "pytorch"),
+                label_free_model_variant=get_param(params, "lf_model_variant", ""),
                 # Pass full params dict for channel metadata (channel_count, ch*_name)
                 extra_params=params,
             )
@@ -1710,6 +2438,20 @@ def run_preprocessing_action(params: dict):
                 # Store the preprocessing folder name for downstream steps
                 set_param("preproc_output_folder", output_folder)
                 set_state("preproc_output_folder", output_folder)
+
+                # Store label-free virtual channel indices if LabelFree output exists
+                if get_param(params, "label_free_enabled", False):
+                    lf_dir = output_dir / "LabelFree"
+                    if lf_dir.exists() and any(lf_dir.rglob("*.tif")):
+                        n_real = int(get_param(params, "channel_count", 1))
+                        # Check which models produced output by looking for _C{idx}_ files
+                        lf_files = list(lf_dir.rglob("*.tif"))
+                        lf_file_names = {f.name for f in lf_files}
+                        if any(f"_C{n_real}_" in n for n in lf_file_names):
+                            set_param("lf_nuclei_channel_index", str(n_real), save=True)
+                        if any(f"_C{n_real + 1}_" in n for n in lf_file_names):
+                            set_param("lf_cell_channel_index", str(n_real + 1), save=True)
+
                 add_completed_stage("preprocessing")
             else:
                 st.error(f"Preprocessing failed: {result.error_message}")

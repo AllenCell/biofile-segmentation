@@ -37,6 +37,16 @@ def test_parse_timepoint_range_range():
 
 
 @pytest.mark.unit
+def test_parse_timepoint_range_list_inputs():
+    """Test parsing contiguous list-style timepoint selections."""
+    from bfs2.preprocessing.denoise import parse_timepoint_range
+
+    assert parse_timepoint_range([1, 2]) == (1, 2)
+    assert parse_timepoint_range((3, 4, 5)) == (3, 5)
+    assert parse_timepoint_range("[6, 7]") == (6, 7)
+
+
+@pytest.mark.unit
 def test_parse_timepoint_range_empty():
     """Test parsing empty timepoint string."""
     from bfs2.preprocessing.denoise import parse_timepoint_range
@@ -63,6 +73,9 @@ def test_parse_timepoint_range_invalid():
 
     with pytest.raises(ValueError):
         parse_timepoint_range("a-b")
+
+    with pytest.raises(ValueError):
+        parse_timepoint_range([1, 3])
 
 
 @pytest.mark.unit

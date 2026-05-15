@@ -74,14 +74,15 @@ except ImportError:
             pass
 
 
-def parse_timepoint_range(tp_str: str) -> tuple[int, int] | None:
+def parse_timepoint_range(tp_str: str | list[int] | tuple[int, ...] | None) -> tuple[int, int] | None:
     """
     Parse timepoint range string.
 
     Parameters
     ----------
-    tp_str : str
-        Timepoint range string: "1-10" or single "5" or empty string
+    tp_str : str | list[int] | tuple[int, ...] | None
+        Timepoint range string: "1-10" or single "5", or a contiguous
+        1-based list/tuple like [1, 2, 3]
 
     Returns
     -------
@@ -97,10 +98,41 @@ def parse_timepoint_range(tp_str: str) -> tuple[int, int] | None:
     >>> parse_timepoint_range("")
     None
     """
-    if not tp_str or not str(tp_str).strip():
+    if tp_str is None:
         return None
 
-    tp_str = str(tp_str).strip()
+    list_values: list[int] | None = None
+    if isinstance(tp_str, (list, tuple)):
+        list_values = [int(v) for v in tp_str]
+    else:
+        tp_str = str(tp_str).strip()
+        if not tp_str:
+            return None
+        if tp_str.startswith("[") and tp_str.endswith("]"):
+            inner = tp_str[1:-1].strip()
+            if not inner:
+                return None
+            try:
+                list_values = [int(part.strip()) for part in inner.split(",") if part.strip()]
+            except ValueError:
+                list_values = None
+
+    if list_values is not None:
+        if not list_values:
+            return None
+        ordered = sorted(list_values)
+        if ordered[0] < 1:
+            raise ValueError(f"Timepoint range must be 1-based (start from 1, not 0). Got: {ordered[0]}")
+        expected = list(range(ordered[0], ordered[-1] + 1))
+        if ordered != expected:
+            raise ValueError(
+                f"Non-contiguous timepoint selections are not supported here. "
+                f"Got: {list_values!r}"
+            )
+        return (ordered[0], ordered[-1])
+
+    if not isinstance(tp_str, str):
+        return None
 
     if "-" in tp_str:
         parts = tp_str.split("-")
@@ -261,7 +293,7 @@ def check_denoise_output_exists(
     return False
 
 
-def parse_channel_selection(channels_str: str) -> list[int]:
+def parse_channel_selection(channels_str: str) -> list[int | str]:
     """
     Parse channel selection string.
 
@@ -641,15 +673,25 @@ def build_denoise_command(
         base_args.append("--no-gpu")
 
     # Build full command based on environment type
-    # Priority: 1) cp3_python (explicit path), 2) cp3_env_type + cp3_env_name/cp3_env_path
+    # Priority: 1) cp3_python (explicit path), 2) cp3_env_type + cp3_env_name/cp3_env_path,
+    #           3) auto-detect .venv-cp3 next to BFS package
     if cp3_python and Path(cp3_python).exists():
         # Explicit Python executable path takes priority
         cmd = [cp3_python, str(runner_script)] + base_args
         logger.info(f"Using explicit CP3 Python: {cp3_python}")
     else:
         # Check environment type from params
-        cp3_env_type = str(params.get("cp3_env_type", "conda")).lower()
+        cp3_env_type = str(params.get("cp3_env_type", "venv")).lower()
         cp3_env_path = params.get("cp3_env_path", "")
+
+        # Auto-detect .venv-cp3 if cp3_env_path is not set and type is venv/uv
+        if not cp3_env_path and cp3_env_type in ("venv", "uv"):
+            # Look for .venv-cp3 relative to the BFS package directory
+            _bfs_root = Path(__file__).resolve().parents[2]  # bfs2/ -> BFS/
+            _auto_cp3 = _bfs_root / ".venv-cp3"
+            if _auto_cp3.is_dir():
+                cp3_env_path = str(_auto_cp3)
+                logger.info(f"Auto-detected CP3 venv: {cp3_env_path}")
 
         if cp3_env_type == "uv" and cp3_env_path:
             # uv managed environment - use the python from the venv
@@ -857,21 +899,31 @@ def denoise_cp3(
 
         from .denoise_parallel import denoise_cp3_parallel
 
-        # Resolve GPU devices for multi-model inference within single subprocess
+        # Resolve GPU devices for multi-model inference within single subprocess.
+        # When gpu_device is explicitly assigned (multi-scene scheduling), restrict
+        # to that single device so each scene uses one GPU without contention.
+        # When gpu_device is None (timelapse / single scene), use all available
+        # GPUs for multi-timepoint parallelism.
         denoise_gpu_devices = None
         use_gpu = params.get("denoise_use_gpu", True)
         if isinstance(use_gpu, str):
             use_gpu = use_gpu.lower() in ("true", "1", "yes")
         if use_gpu:
-            from bfs2.utils.gpu_scheduler import resolve_gpu_devices
+            if gpu_device is not None:
+                # Orchestrator assigned a specific GPU — use only that device
+                denoise_gpu_devices = [int(gpu_device)]
+                logger.info(f"[Denoise] Using assigned GPU device: {denoise_gpu_devices}")
+            else:
+                # No assignment — use all GPUs (timelapse multi-timepoint mode)
+                from bfs2.utils.gpu_scheduler import resolve_gpu_devices
 
-            denoise_gpu_devices = resolve_gpu_devices(
-                params.get("gpu_devices", params.get("gpu_device", "0")),
-                fallback=int(gpu_device) if gpu_device is not None else 0,
-                use_gpu=True,
-            )
-            if denoise_gpu_devices:
-                logger.info(f"[Denoise] GPU devices for multi-model inference: {denoise_gpu_devices}")
+                denoise_gpu_devices = resolve_gpu_devices(
+                    params.get("gpu_devices", params.get("gpu_device", "0")),
+                    fallback=0,
+                    use_gpu=True,
+                )
+                if denoise_gpu_devices:
+                    logger.info(f"[Denoise] GPU devices for multi-model inference: {denoise_gpu_devices}")
 
         return denoise_cp3_parallel(
             raw_path=raw_file_str,
@@ -1201,3 +1253,111 @@ def denoise_batch_from_csv(
         output_callback(f"\n{logger_obj.get_summary()}")
 
     return logger_obj
+
+
+def denoise_cp3_batched(
+    scene_entries: list[dict],
+    params: dict[str, Any],
+    cp3_python: str | None = None,
+    cp3_env_name: str = "bfs2-cp3",
+    gpu_device: int | str | None = None,
+) -> list[tuple[int, Path]]:
+    """Denoise multiple scenes in a single subprocess (one model load).
+
+    Parameters
+    ----------
+    scene_entries : list[dict]
+        Each dict has keys: ``raw_path``, ``output_dir``, ``scene_idx``.
+    params : dict
+        Denoising parameters (same as ``denoise_cp3``).
+    gpu_device : int or str or None
+        Assigned GPU device.  If None, uses all GPUs.
+
+    Returns
+    -------
+    list[tuple[int, Path]]
+        Per-scene ``(exit_code, output_dir)`` results.
+    """
+    from .denoise_parallel import denoise_cp3_parallel
+
+    if not scene_entries:
+        return []
+
+    # Filter out scenes that already exist (skip_if_exists)
+    skip = str(params.get("denoise_skip_if_exists", "False")).lower() in ("true", "1", "yes")
+    remaining = []
+    results: list[tuple[int, Path]] = []
+    for entry in scene_entries:
+        out_dir = Path(entry["output_dir"])
+        if skip and out_dir.exists() and any(out_dir.glob("*.tif")):
+            logger.info(f"[Denoise batch] Skipping {out_dir.name} (output exists)")
+            results.append((0, out_dir))
+        else:
+            remaining.append(entry)
+
+    if not remaining:
+        logger.info("[Denoise batch] All scenes already denoised — nothing to do")
+        return results
+
+    # Single scene: delegate to existing denoise_cp3 (no batching overhead)
+    if len(remaining) == 1:
+        entry = remaining[0]
+        exit_code, out = denoise_cp3(
+            raw_path=entry["raw_path"],
+            output_dir=Path(entry["output_dir"]),
+            params=params,
+            scene_idx=entry.get("scene_idx"),
+            cp3_python=cp3_python,
+            cp3_env_name=cp3_env_name,
+            gpu_device=int(gpu_device) if gpu_device is not None else None,
+        )
+        results.append((exit_code, Path(out)))
+        return results
+
+    # Multiple scenes: batch into single subprocess via manifest
+    logger.info(f"[Denoise batch] Processing {len(remaining)} scenes in one subprocess (gpu_device={gpu_device})")
+
+    # Resolve GPU devices
+    denoise_gpu_devices = None
+    use_gpu = params.get("denoise_use_gpu", True)
+    if isinstance(use_gpu, str):
+        use_gpu = use_gpu.lower() in ("true", "1", "yes")
+    if use_gpu:
+        if gpu_device is not None:
+            denoise_gpu_devices = [int(gpu_device)]
+        else:
+            from bfs2.utils.gpu_scheduler import resolve_gpu_devices
+
+            denoise_gpu_devices = resolve_gpu_devices(
+                params.get("gpu_devices", params.get("gpu_device", "0")),
+                fallback=0,
+                use_gpu=True,
+            )
+
+    # Build manifest for the subprocess
+    manifest = [
+        {
+            "raw": str(e["raw_path"]),
+            "out": str(e["output_dir"]),
+            "scene_idx": e.get("scene_idx"),
+        }
+        for e in remaining
+    ]
+
+    exit_code, out_path = denoise_cp3_parallel(
+        raw_path=str(remaining[0]["raw_path"]),
+        output_dir=str(remaining[0]["output_dir"]),
+        params=params,
+        scene_idx=remaining[0].get("scene_idx"),
+        cp3_python=cp3_python,
+        cp3_env_name=cp3_env_name,
+        gpu_devices=denoise_gpu_devices,
+        scene_manifest=manifest,
+    )
+
+    # Return per-scene results
+    for entry in remaining:
+        out_dir = Path(entry["output_dir"])
+        results.append((exit_code, out_dir))
+
+    return results

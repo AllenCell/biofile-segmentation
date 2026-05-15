@@ -64,6 +64,7 @@ class RunManifest:
 
     # Configuration
     config_path: str | None = None
+    config_csv_path: str | None = None
     config_hash: str | None = None
     request_type: str = ""
     request_params: dict[str, Any] = field(default_factory=dict)
@@ -290,6 +291,31 @@ def hash_file(file_path: Path) -> str:
     return sha256.hexdigest()
 
 
+def _resolve_config_csv_path(request: Any, output_dir: Path) -> str | None:
+    """Find the processing_parameters.csv path used for this run."""
+    # Check if config_csv_path is explicitly set on the request
+    csv_path = getattr(request, "config_csv_path", None)
+    if csv_path and Path(str(csv_path)).exists():
+        return str(csv_path)
+
+    # Check extra_params for a stored path
+    extra = getattr(request, "extra_params", None)
+    if extra and isinstance(extra, dict):
+        csv_path = extra.get("_config_csv_path")
+        if csv_path and Path(str(csv_path)).exists():
+            return str(csv_path)
+
+    # Try standard location relative to output_dir
+    for candidate in [
+        output_dir / "configs" / "processing_parameters.csv",
+        output_dir.parent / "configs" / "processing_parameters.csv",
+    ]:
+        if candidate.exists():
+            return str(candidate)
+
+    return None
+
+
 def write_run_manifest(
     request: Any,
     result: Any,
@@ -344,6 +370,7 @@ def write_run_manifest(
         error_message=getattr(result, "error_message", None),
         stage=request.__class__.__name__.replace("Request", "").lower(),
         config_path=str(request.config_path) if hasattr(request, "config_path") and request.config_path else None,
+        config_csv_path=_resolve_config_csv_path(request, output_dir),
         config_hash=hash_dict(request_params),
         request_type=request.__class__.__name__,
         request_params=request_params,
@@ -373,11 +400,15 @@ def write_run_manifest(
             if path.exists() and path.is_file():
                 manifest.artifact_checksums[name] = hash_file(path)
 
-    # Write manifest to manifest_logs subfolder
+    # Write manifest to manifest_logs subfolder, organized by input
     manifest_logs_dir = output_dir / "manifest_logs"
+    input_path = getattr(request, "input_path", None)
+    if input_path:
+        input_stem = Path(str(input_path)).stem
+        manifest_logs_dir = manifest_logs_dir / input_stem
     manifest_logs_dir.mkdir(parents=True, exist_ok=True)
     run_id = manifest.run_id or datetime.now().strftime("%Y%m%d_%H%M%S")
-    manifest_path = manifest_logs_dir / f"manifest_{run_id}.json"
+    manifest_path = manifest_logs_dir / f"provenance_{run_id}.json"
 
     with open(manifest_path, "w", encoding="utf-8") as f:
         f.write(manifest.to_json())
@@ -401,17 +432,22 @@ def load_run_manifest(manifest_path: Path) -> RunManifest:
 
 def find_manifests(
     directory: Path,
-    pattern: str = "manifest_*.json",
+    pattern: str | None = None,
 ) -> list[Path]:
     """
     Find all manifest files in a directory.
 
     Args:
         directory: Directory to search
-        pattern: Glob pattern for manifest files
+        pattern: Glob pattern for manifest files. If None, searches for both
+                 "provenance_*.json" (new format) and "manifest_*.json" (legacy).
 
     Returns:
         List of manifest file paths, sorted by modification time
     """
-    manifests = list(directory.glob(pattern))
+    # Search recursively to find manifests in per-input subfolders
+    patterns = [pattern] if pattern is not None else ["provenance_*.json", "manifest_*.json"]
+    manifests: set[Path] = set()
+    for glob_pattern in patterns:
+        manifests.update(directory.rglob(glob_pattern))
     return sorted(manifests, key=lambda p: p.stat().st_mtime, reverse=True)

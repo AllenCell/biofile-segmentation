@@ -32,6 +32,67 @@ from bfs2.utils.gpu_scheduler import (
 logger = logging.getLogger(__name__)
 
 
+def _release_label_free_resources(lf_model_pool: Any | None, lf_scheduler: GPUDeviceScheduler | None) -> None:
+    """Close label-free predictors and flush CUDA state before downstream stages."""
+    import gc
+
+    used_devices: set[int] = set()
+    if lf_scheduler is not None:
+        try:
+            used_devices.update(int(dev) for dev in getattr(lf_scheduler, "devices", []) if dev is not None)
+        except Exception:
+            pass
+
+    if lf_model_pool is not None:
+        try:
+            from .label_free_prediction import close_lf_model_pool
+
+            used_devices.update(close_lf_model_pool(lf_model_pool))
+        except Exception as e:
+            logger.warning(f"Failed to close label-free model pool cleanly: {e}")
+
+    gc.collect()
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            if used_devices:
+                for dev in sorted(used_devices):
+                    with bind_gpu_device(dev):
+                        torch.cuda.synchronize(dev)
+                        torch.cuda.empty_cache()
+            else:
+                torch.cuda.synchronize()
+                torch.cuda.empty_cache()
+            if hasattr(torch.cuda, "ipc_collect"):
+                torch.cuda.ipc_collect()
+    except Exception as e:
+        logger.warning(f"Failed to fully flush CUDA state after label-free prediction: {e}")
+
+    gc.collect()
+    logger.info("Label-free model pool released, CUDA state flushed")
+
+
+def _parse_lf_tuning_params(params: dict) -> dict:
+    """Extract label-free performance tuning params for LabelFreeSettings."""
+    kwargs: dict = {}
+    roi_str = str(params.get("lf_roi_size", "") or "").strip()
+    if roi_str:
+        try:
+            kwargs["roi_size_override"] = [int(x.strip()) for x in roi_str.split(",")]
+        except ValueError:
+            pass
+    try:
+        kwargs["sw_batch_size"] = int(float(params.get("lf_sw_batch_size", 4)))
+    except (ValueError, TypeError):
+        pass
+    try:
+        kwargs["overlap"] = float(params.get("lf_overlap", 0.25))
+    except (ValueError, TypeError):
+        pass
+    return kwargs
+
+
 def is_raw_format(path: Path | str) -> bool:
     """Check if path is a raw image format that needs BioIO extraction."""
     path_str = str(path).lower()
@@ -52,6 +113,165 @@ def is_raw_format(path: Path | str) -> bool:
 def is_csv_file(path: Path | str) -> bool:
     """Check if path is a CSV file."""
     return str(path).lower().endswith(".csv")
+
+
+def _run_checked_denoise(
+    *,
+    raw_path: Path | str,
+    output_dir: Path,
+    params: dict[str, Any],
+    cp3_python: str | None,
+    cp3_env_name: str,
+    denoise_cp3_fn,
+    debug_mode: bool = False,
+    gpu_device: int | str | None = None,
+) -> Path:
+    """Run CP3 denoising and fail if the subprocess did not produce outputs."""
+    exit_code, denoised_dir = denoise_cp3_fn(
+        raw_path=str(raw_path),
+        output_dir=output_dir,
+        params=params,
+        scene_idx=None,
+        cp3_python=cp3_python if cp3_python else None,
+        cp3_env_name=cp3_env_name,
+        debug_mode=debug_mode,
+        gpu_device=gpu_device,
+    )
+    denoised_dir = Path(denoised_dir)
+    if exit_code != 0:
+        raise RuntimeError(
+            f"Denoising failed for {Path(raw_path).name} (exit_code={exit_code}, output_dir={denoised_dir})"
+        )
+    if not any(denoised_dir.rglob("*.tif")):
+        raise RuntimeError(
+            f"Denoising reported success for {Path(raw_path).name} but produced no TIFF outputs in {denoised_dir}"
+        )
+    return denoised_dir
+
+
+def _get_scene_crop_region(
+    scene_idx: int,
+    params: dict[str, Any],
+    file_path: str | Path,
+    log: logging.Logger,
+) -> dict[str, int] | None:
+    """Return the crop_region dict for *one* scene, suitable for BR cropping.
+
+    Tries per-scene crop coordinates from the file list CSV first (each scene
+    occupies a different sensor region, so BR must be cropped to match).
+    Falls back to the per-file coords in *params*.
+    """
+    crop_keys = ["crop_y_min", "crop_y_max", "crop_x_min", "crop_x_max"]
+
+    # --- Try per-scene coords from the file list CSV ---
+    file_list_csv = params.get("file_list_csv", "")
+    if file_list_csv and Path(file_list_csv).exists():
+        try:
+            csv_path = Path(file_list_csv)
+            log.info(f"Reading crop coords from file list: {csv_path.name} ({csv_path})")
+            df = pd.read_csv(file_list_csv)
+            file_path_str = str(file_path)
+            file_rows = df[df["path"].astype(str) == file_path_str]
+
+            if len(file_rows) > 0 and "crop_y_min" in file_rows.columns:
+                for _, row in file_rows.iterrows():
+                    _sv = row.get("scene_index", row.get("scene", 0))
+                    row_scene = int(_sv) if pd.notna(_sv) else 0
+                    if row_scene != scene_idx:
+                        continue
+                    y_min = row.get("crop_y_min")
+                    y_max = row.get("crop_y_max")
+                    x_min = row.get("crop_x_min")
+                    x_max = row.get("crop_x_max")
+                    if all(
+                        v is not None and not (isinstance(v, float) and pd.isna(v))
+                        for v in [y_min, y_max, x_min, x_max]
+                    ):
+                        region = {
+                            "crop_y_min": int(y_min),
+                            "crop_y_max": int(y_max),
+                            "crop_x_min": int(x_min),
+                            "crop_x_max": int(x_max),
+                        }
+                        log.info(
+                            f"Scene S{scene_idx} BR crop region from {csv_path.name}: "
+                            f"Y[{region['crop_y_min']}:{region['crop_y_max']}], "
+                            f"X[{region['crop_x_min']}:{region['crop_x_max']}]"
+                        )
+                        return region
+                log.warning(
+                    f"Scene S{scene_idx}: no matching crop coords in {csv_path.name} "
+                    f"(file_path={file_path_str}, {len(file_rows)} rows matched file, "
+                    f"scene_index column values: {file_rows.get('scene_index', file_rows.get('scene', 'missing')).tolist()})"
+                )
+            elif len(file_rows) == 0:
+                log.warning(f"Scene S{scene_idx}: no rows in {csv_path.name} matched path={file_path_str}")
+            else:
+                log.warning(f"Scene S{scene_idx}: {csv_path.name} has no crop_y_min column")
+        except Exception as exc:
+            log.warning(f"Failed to read per-scene crop coords from {file_list_csv}: {exc}")
+
+    # --- Fallback: per-scene coords already in params (set from CSV row) ---
+    # Use 'is not None' instead of truthiness — 0 is a valid coordinate.
+    if any(params.get(k) is not None for k in crop_keys):
+        region = {}
+        for k in crop_keys:
+            v = params.get(k)
+            if v is not None:
+                region[k] = int(v)
+        if region:
+            log.info(
+                f"Scene S{scene_idx} BR crop region from params: "
+                f"Y[{region.get('crop_y_min', '?')}:{region.get('crop_y_max', '?')}], "
+                f"X[{region.get('crop_x_min', '?')}:{region.get('crop_x_max', '?')}]"
+            )
+            return region
+
+    return None
+
+
+def _cleanup_stale_channels(
+    raw_dir: Path,
+    file_stem: str,
+    params: dict[str, Any],
+    scenes: str | None,
+    log: logging.Logger,
+) -> None:
+    """Remove TIFF files for channels excluded by channels_to_process.
+
+    When the user re-runs extraction with a reduced channel set, old files for
+    the excluded channels remain on disk and confuse downstream steps (BR,
+    z-attenuation, features) that glob ``*.tif`` in the scene directory.
+    """
+    ch_str = str(params.get("channels_to_process", "all")).strip().strip("[]")
+    if not ch_str or ch_str.lower() == "all":
+        return
+    try:
+        allowed = {int(c.strip()) for c in ch_str.split(",") if c.strip()}
+    except ValueError:
+        return
+
+    if not raw_dir.exists():
+        return
+
+    # Resolve scene directories
+    if scenes and scenes.lower() != "all":
+        try:
+            scene_indices = [int(s.strip()) for s in str(scenes).split(",") if s.strip()]
+            scene_dirs = [raw_dir / f"{file_stem}_S{s}" for s in scene_indices]
+        except (ValueError, AttributeError):
+            return
+    else:
+        scene_dirs = [d for d in raw_dir.iterdir() if d.is_dir() and d.name.startswith(f"{file_stem}_S")]
+
+    for scene_dir in scene_dirs:
+        if not scene_dir.exists():
+            continue
+        for tif in scene_dir.glob("*.tif"):
+            m = re.search(r"_C(\d+)_", tif.name)
+            if m and int(m.group(1)) not in allowed:
+                log.info(f"[CLEANUP] Removing stale channel file: {tif.name}")
+                tif.unlink()
 
 
 def run_preprocessing_pipeline(
@@ -76,6 +296,11 @@ def run_preprocessing_pipeline(
     # Cropping
     crop_enabled: bool = False,
     crop_percentage: int = 20,
+    # Label-free prediction
+    label_free_enabled: bool = False,
+    label_free_backend: str = "pytorch",
+    label_free_model_dir: str = "models/labelfree",
+    label_free_model_variant: str = "",
     # Callbacks
     progress_callback=None,
     # Full params dict from processing_parameters.csv (for channel metadata, etc.)
@@ -120,7 +345,7 @@ def run_preprocessing_pipeline(
     denoise_model : str
         Denoise model name
     crop_enabled : bool
-        Enable test cropping
+        Enable 3D bounding box cropping
     crop_percentage : int
         Crop percentage
     progress_callback : callable, optional
@@ -163,6 +388,10 @@ def run_preprocessing_pipeline(
             "denoise_model": denoise_model,
             "crop_enabled": str(crop_enabled),
             "crop_percentage": str(crop_percentage),
+            "label_free_enabled": str(label_free_enabled),
+            "label_free_backend": label_free_backend,
+            "label_free_model_dir": label_free_model_dir,
+            "label_free_model_variant": label_free_model_variant,
         }
     )
 
@@ -190,6 +419,10 @@ def run_preprocessing_pipeline(
                 z_attenuation_model=z_attenuation_model,
                 denoise=denoise,
                 denoise_model=denoise_model,
+                label_free_enabled=label_free_enabled,
+                label_free_backend=label_free_backend,
+                label_free_model_dir=label_free_model_dir,
+                label_free_model_variant=label_free_model_variant,
                 progress_callback=progress_callback,
             )
         elif is_raw_format(input_path) or str(input_path).startswith(("http://", "https://")):
@@ -207,6 +440,10 @@ def run_preprocessing_pipeline(
                 z_attenuation_model=z_attenuation_model,
                 denoise=denoise,
                 denoise_model=denoise_model,
+                label_free_enabled=label_free_enabled,
+                label_free_backend=label_free_backend,
+                label_free_model_dir=label_free_model_dir,
+                label_free_model_variant=label_free_model_variant,
                 progress_callback=progress_callback,
             )
         elif isinstance(input_path, Path) and input_path.is_dir():
@@ -224,6 +461,10 @@ def run_preprocessing_pipeline(
                 z_attenuation_model=z_attenuation_model,
                 denoise=denoise,
                 denoise_model=denoise_model,
+                label_free_enabled=label_free_enabled,
+                label_free_backend=label_free_backend,
+                label_free_model_dir=label_free_model_dir,
+                label_free_model_variant=label_free_model_variant,
                 progress_callback=progress_callback,
             )
         else:
@@ -256,6 +497,10 @@ def _process_csv_row(
     z_attenuation_model: str,
     denoise: bool,
     denoise_model: str,
+    label_free_enabled: bool = False,
+    label_free_backend: str = "pytorch",
+    label_free_model_dir: str = "models/labelfree",
+    label_free_model_variant: str = "",
 ) -> dict[str, Any]:
     """Process a single CSV row (one file/scene combination) through ALL stages."""
 
@@ -264,9 +509,9 @@ def _process_csv_row(
     # Get per-file settings from CSV columns
     # Support both 'scene' (singular) and 'scenes' (plural) column names
     file_scene = None
-    if "scene" in row.index and pd.notna(row.get("scene")):
-        file_scene = str(int(row["scene"]))  # Single scene index as string
-    elif "scenes" in row.index and pd.notna(row.get("scenes")):
+    if "scene_index" in row.index and bool(pd.notna(row.get("scene_index"))):
+        file_scene = str(int(row["scene_index"]))  # Single scene index as string
+    elif "scenes" in row.index and bool(pd.notna(row.get("scenes"))):
         file_scene = str(row["scenes"])  # Could be "all" or "0,1,2"
 
     # Build tp_range from tp_start/tp_end columns if present
@@ -275,8 +520,8 @@ def _process_csv_row(
         tp_start = row.get("tp_start")
         tp_end = row.get("tp_end")
         # Check for non-empty, non-NaN values
-        tp_start_valid = pd.notna(tp_start) and str(tp_start).strip() != ""
-        tp_end_valid = pd.notna(tp_end) and str(tp_end).strip() != ""
+        tp_start_valid = bool(pd.notna(tp_start)) and str(tp_start).strip() != ""
+        tp_end_valid = bool(pd.notna(tp_end)) and str(tp_end).strip() != ""
         if tp_start_valid and tp_end_valid:
             tp_start_int = int(tp_start)
             tp_end_int = int(tp_end)
@@ -293,8 +538,11 @@ def _process_csv_row(
 
     # Get per-file channel selection if present
     file_channels = None
-    if "channels" in row.index and pd.notna(row.get("channels")):
-        file_channels = str(row["channels"])
+    if "channels" in row.index and bool(pd.notna(row.get("channels"))):
+        file_channels = str(row["channels"]).strip("[] ")
+        # Normalize list repr "[1, 2]" -> "1,2"
+        if file_channels:
+            file_channels = ",".join(c.strip() for c in file_channels.split(",") if c.strip())
 
     # Create per-file params with overrides
     file_params = dict(params)
@@ -326,7 +574,7 @@ def _process_csv_row(
 
     # Get per-file br_path from CSV row (overrides global black_reference_path)
     file_br_path = black_reference_path
-    if "br_path" in row.index and pd.notna(row.get("br_path")):
+    if "br_path" in row.index and bool(pd.notna(row.get("br_path"))):
         row_br_path = str(row["br_path"]).strip()
         if row_br_path:
             file_br_path = Path(row_br_path)
@@ -346,6 +594,10 @@ def _process_csv_row(
             z_attenuation_model=z_attenuation_model,
             denoise=denoise,
             denoise_model=denoise_model,
+            label_free_enabled=label_free_enabled,
+            label_free_backend=label_free_backend,
+            label_free_model_dir=label_free_model_dir,
+            label_free_model_variant=label_free_model_variant,
             scene_override=file_scene,
             progress_callback=None,
         )
@@ -366,6 +618,10 @@ def _process_csv_row(
             z_attenuation_model=z_attenuation_model,
             denoise=denoise,
             denoise_model=denoise_model,
+            label_free_enabled=label_free_enabled,
+            label_free_backend=label_free_backend,
+            label_free_model_dir=label_free_model_dir,
+            label_free_model_variant=label_free_model_variant,
             progress_callback=None,
         )
 
@@ -409,12 +665,14 @@ def _process_single_stage(
 
     file_path = row[path_col]
 
-    # Get per-file settings from CSV columns
+    # Get per-file settings from CSV columns (support both new and legacy column names)
     file_scene = None
-    if "scene" in row.index and pd.notna(row.get("scene")):
-        file_scene = str(int(row["scene"]))
-    elif "scenes" in row.index and pd.notna(row.get("scenes")):
+    if "scene_index" in row.index and bool(pd.notna(row.get("scene_index"))):
+        file_scene = str(int(row["scene_index"]))
+    elif "scenes" in row.index and bool(pd.notna(row.get("scenes"))):
         file_scene = str(row["scenes"])
+    elif "scene" in row.index and bool(pd.notna(row.get("scene"))):
+        file_scene = str(row["scene"])
 
     # Build tp_range from tp_start/tp_end columns if present
     file_tp_range = None
@@ -422,8 +680,8 @@ def _process_single_stage(
         tp_start = row.get("tp_start")
         tp_end = row.get("tp_end")
         # Check for non-empty, non-NaN values
-        tp_start_valid = pd.notna(tp_start) and str(tp_start).strip() != ""
-        tp_end_valid = pd.notna(tp_end) and str(tp_end).strip() != ""
+        tp_start_valid = bool(pd.notna(tp_start)) and str(tp_start).strip() != ""
+        tp_end_valid = bool(pd.notna(tp_end)) and str(tp_end).strip() != ""
         if tp_start_valid and tp_end_valid:
             tp_start_int = int(tp_start)
             tp_end_int = int(tp_end)
@@ -437,10 +695,19 @@ def _process_single_stage(
                 tp_end_int = tp_end_int + 1
             file_tp_range = f"{tp_start_int}-{tp_end_int}"
 
+    # Get per-file channel selection if present
+    file_channels = None
+    if "channels" in row.index and bool(pd.notna(row.get("channels"))):
+        file_channels = str(row["channels"]).strip("[] ")
+        if file_channels:
+            file_channels = ",".join(c.strip() for c in file_channels.split(",") if c.strip())
+
     # Create per-file params with overrides
     file_params = dict(params)
     if file_tp_range:
         file_params["tp_range"] = file_tp_range
+    if file_channels:
+        file_params["channels_to_process"] = file_channels
 
     # Get per-file crop coordinates from CSV columns
     crop_cols = ["crop_z_min", "crop_z_max", "crop_y_min", "crop_y_max", "crop_x_min", "crop_x_max"]
@@ -450,7 +717,7 @@ def _process_single_stage(
 
     # Get per-file br_path from CSV row (overrides global black_reference_path)
     file_br_path = black_reference_path
-    if "br_path" in row.index and pd.notna(row.get("br_path")):
+    if "br_path" in row.index and bool(pd.notna(row.get("br_path"))):
         row_br_path = str(row["br_path"]).strip()
         if row_br_path:
             file_br_path = Path(row_br_path)
@@ -470,6 +737,9 @@ def _process_single_stage(
             raw_dir = output_dir / f"Raw{suffix}"
             raw_dir.mkdir(parents=True, exist_ok=True)
 
+            # Clean up stale channel files if channels_to_process changed
+            _cleanup_stale_channels(raw_dir, file_stem, file_params, scenes, logger)
+
             # Orchestrator-level skip check (avoids calling extract_scenes_to_tiff entirely)
             skip_raw = str(file_params.get("raw_skip_if_exists", "True")).lower() in ("true", "1", "yes")
             if skip_raw:
@@ -486,7 +756,11 @@ def _process_single_stage(
                         pass
                 else:
                     # scenes == "all": check for any scene folders with TIFFs
-                    scene_dirs = [d for d in raw_dir.iterdir() if d.is_dir() and d.name.startswith(f"{file_stem}_S")] if raw_dir.exists() else []
+                    scene_dirs = (
+                        [d for d in raw_dir.iterdir() if d.is_dir() and d.name.startswith(f"{file_stem}_S")]
+                        if raw_dir.exists()
+                        else []
+                    )
                     raw_skip_triggered = bool(scene_dirs) and all(any(d.glob("*.tif")) for d in scene_dirs)
 
                 if raw_skip_triggered:
@@ -509,6 +783,9 @@ def _process_single_stage(
             extract_dir = output_dir / f"Raw{suffix}"
             extract_dir.mkdir(parents=True, exist_ok=True)
 
+            # Clean up stale channel files if channels_to_process changed
+            _cleanup_stale_channels(extract_dir, file_stem, file_params, scenes, logger)
+
             # Orchestrator-level skip check
             skip_extract = str(file_params.get("raw_skip_if_exists", "True")).lower() in (
                 "true",
@@ -529,13 +806,15 @@ def _process_single_stage(
                         pass
                 else:
                     # scenes == "all": check for any scene folders with TIFFs
-                    scene_dirs = [d for d in extract_dir.iterdir() if d.is_dir() and d.name.startswith(f"{file_stem}_S")] if extract_dir.exists() else []
+                    scene_dirs = (
+                        [d for d in extract_dir.iterdir() if d.is_dir() and d.name.startswith(f"{file_stem}_S")]
+                        if extract_dir.exists()
+                        else []
+                    )
                     ext_skip_triggered = bool(scene_dirs) and all(any(d.glob("*.tif")) for d in scene_dirs)
 
                 if ext_skip_triggered:
-                    logger.info(
-                        f"[SKIP] Extraction output already exists for {file_stem} scene(s) {scenes} - skipping"
-                    )
+                    logger.info(f"[SKIP] Extraction output already exists for {file_stem} scene(s) {scenes} - skipping")
                     return {"success": True, "stage": stage}
 
             logger.info(f"[{stage}] Extracting: {file_stem} scene={file_scene}")
@@ -557,6 +836,11 @@ def _process_single_stage(
                 extract_dir = output_dir / f"BROffsetCorrected{suffix}"
             extract_dir.mkdir(parents=True, exist_ok=True)
 
+            # Clean up stale channels in both the Raw input and BR output dirs
+            raw_dir_br = output_dir / f"Raw{suffix}"
+            _cleanup_stale_channels(raw_dir_br, file_stem, file_params, scenes, logger)
+            _cleanup_stale_channels(extract_dir, file_stem, file_params, scenes, logger)
+
             # Skip if BR output already exists for this scene
             skip_br = str(file_params.get("blackref_skip_if_exists", "True")).lower() in ("true", "1", "yes")
             if skip_br:
@@ -574,7 +858,11 @@ def _process_single_stage(
                         pass
                 else:
                     # scenes == "all": check for any scene folders with TIFFs
-                    br_scene_dirs = [d for d in extract_dir.iterdir() if d.is_dir() and d.name.startswith(f"{file_stem}_S")] if extract_dir.exists() else []
+                    br_scene_dirs = (
+                        [d for d in extract_dir.iterdir() if d.is_dir() and d.name.startswith(f"{file_stem}_S")]
+                        if extract_dir.exists()
+                        else []
+                    )
                     br_skip_triggered = bool(br_scene_dirs) and all(any(d.glob("*.tif")) for d in br_scene_dirs)
 
                 if br_skip_triggered:
@@ -694,11 +982,12 @@ def _process_single_stage(
                     scene_match = re.search(r"_S(\d+)$", scene_dir.name)
                     scene_idx = int(scene_match.group(1)) if scene_match else 0
 
-                    # Build crop_region from file_params if present
-                    crop_region = None
-                    crop_keys = ["crop_y_min", "crop_y_max", "crop_x_min", "crop_x_max"]
-                    if any(file_params.get(k) for k in crop_keys):
-                        crop_region = {k: int(file_params.get(k, 0)) for k in crop_keys if file_params.get(k)}
+                    # Build per-scene crop_region.
+                    # The BR image must be cropped to the SAME sensor region as the
+                    # raw data because camera noise is position-dependent.
+                    crop_region = _get_scene_crop_region(
+                        scene_idx, file_params, file_path, logger
+                    )
 
                     # Parse channel_name_map for BR channel matching
                     channel_name_map = None
@@ -726,6 +1015,7 @@ def _process_single_stage(
                         br_auto_detect=br_auto,
                         br_manual_paths=br_manual,
                         skip_if_exists=True,
+                        save_br_projections=str(file_params.get("blackref_save_projections", "False")).lower() in ("true", "1", "yes") if file_params else False,
                         workers=int(file_params.get("cpu_workers", 8)) if file_params else 8,
                         scene_index=scene_idx,
                         crop_region=crop_region,
@@ -778,17 +1068,18 @@ def _process_single_stage(
                         input_dir=str(scene_dir),
                         output_dir=str(scene_out),
                         z_model=z_attenuation_model,
-                        use_gpu=file_params.get("zatt_use_gpu", True),
+                        use_gpu=str(file_params.get("zatt_use_gpu", "True")).lower() in ("true", "1", "yes"),
+                        max_gain=float(file_params.get("zatt_max_gain", 10.0)),
                         skip_if_exists=True,
                         params_dict=file_params,
-                        regenerate_plots_only=file_params.get("zatt_regenerate_plots_only", False),
+                        regenerate_plots_only=str(file_params.get("zatt_regenerate_plots_only", "False")).lower() in ("true", "1", "yes"),
                     )
 
             return {"success": True, "stage": stage}
 
         # === STAGE: denoise ===
         elif stage == "denoise":
-            from .denoise import denoise_cp3
+            from .denoise import denoise_cp3_batched
 
             # Find input directory from previous stage
             if z_attenuation:
@@ -833,24 +1124,32 @@ def _process_single_stage(
             else:
                 scene_subdirs = all_scene_dirs
 
+            # Batch all scenes into a single subprocess (one model load)
+            scene_entries = []
             for scene_dir in scene_subdirs:
-                scene_out = dn_output / scene_dir.name
-                scene_out.mkdir(parents=True, exist_ok=True)
+                scene_match = re.search(r"_S(\d+)$", scene_dir.name)
+                s_idx = int(scene_match.group(1)) if scene_match else None
+                scene_entries.append({
+                    "raw_path": str(scene_dir),
+                    "output_dir": str(dn_output / scene_dir.name),
+                    "scene_idx": s_idx,
+                })
 
-                logger.info(f"[{stage}] Denoising: {scene_dir.name}")
-                # Denoise manages its own multi-GPU parallelism via subprocess.
-                # Do NOT restrict CUDA_VISIBLE_DEVICES — the subprocess needs
-                # to see ALL GPUs so it can load one model per device and
-                # round-robin timepoints across them for parallel inference.
-                denoise_cp3(
-                    raw_path=str(scene_dir),
-                    output_dir=scene_out,
-                    params=denoise_params,
-                    scene_idx=None,
-                    cp3_python=cp3_python if cp3_python else None,
-                    cp3_env_name=cp3_env_name,
-                    gpu_device=None,
-                )
+            logger.info(
+                f"[{stage}] Batched denoise: {len(scene_entries)} scene(s), gpu_device={gpu_device}"
+            )
+            results = denoise_cp3_batched(
+                scene_entries=scene_entries,
+                params=denoise_params,
+                cp3_python=cp3_python if cp3_python else None,
+                cp3_env_name=cp3_env_name,
+                gpu_device=gpu_device,
+            )
+            for (exit_code, denoised_dir), scene_dir in zip(results, scene_subdirs):
+                if exit_code != 0:
+                    logger.error(f"Denoising failed for {scene_dir.name}")
+                elif not any(denoised_dir.rglob("*.tif")):
+                    logger.error(f"No denoised outputs for {scene_dir.name}")
 
             return {"success": True, "stage": stage}
 
@@ -860,6 +1159,111 @@ def _process_single_stage(
     except Exception as e:
         logger.error(f"[{stage}] Failed for {file_stem}: {e}")
         return {"success": False, "error": str(e), "stage": stage}
+
+
+def _precalculate_crop_coords(
+    df: pd.DataFrame,
+    path_col: str,
+    params: dict,
+    csv_path: Path,
+) -> pd.DataFrame:
+    """Pre-calculate crop coordinates for CSV rows that don't have them.
+
+    Iterates through each row, loads one timepoint of the ROI channel,
+    runs ``calculate_test_crop_coords``, and writes the results back to
+    the DataFrame and CSV.  This mirrors the UI's "Apply to All Files"
+    button so headless batch runs get reproducible per-scene crop coords.
+
+    Returns the (potentially updated) DataFrame.
+    """
+    from .crop import calculate_test_crop_coords
+    from .raw_extraction import RemoteND2Reader, get_bioimage_kwargs
+
+    crop_cols = ["crop_z_min", "crop_z_max", "crop_y_min", "crop_y_max", "crop_x_min", "crop_x_max"]
+
+    # Ensure columns exist
+    for col in crop_cols:
+        if col not in df.columns:
+            df[col] = None
+
+    # Identify rows that still need crop calculation
+    needs_calc = df[crop_cols[0]].isna() | (df[crop_cols[0]].astype(str).str.strip() == "")
+    if not needs_calc.any():
+        logger.info("All rows already have crop coordinates — skipping pre-calculation")
+        return df
+
+    crop_percentage = int(params.get("crop_percentage", 20))
+    crop_xy_only = str(params.get("crop_xy_only", "True")).lower() in ("true", "1", "yes")
+    roi_channel = int(params.get("crop_roi_channel", 0))
+    use_specific_tp = str(params.get("crop_use_specific_timepoint", "false")).lower() in ("true", "1", "yes")
+    crop_tp = int(params.get("crop_timepoint", 0)) if use_specific_tp else 0
+
+    rows_to_calc = df[needs_calc]
+    logger.info(
+        f"Pre-calculating crop coordinates for {len(rows_to_calc)}/{len(df)} rows "
+        f"(percentage={crop_percentage}%, xy_only={crop_xy_only}, ch={roi_channel}, tp={crop_tp})"
+    )
+
+    success = 0
+    for idx, row in rows_to_calc.iterrows():
+        file_path = str(row[path_col])
+        scene_idx = int(row.get("scene_index", 0)) if "scene_index" in row.index else 0
+        file_stem = Path(file_path).stem
+
+        try:
+            # Determine reader type
+            is_nd2 = file_path.lower().endswith(".nd2")
+            is_czi = file_path.lower().endswith(".czi")
+
+            if is_nd2:
+                with RemoteND2Reader(file_path) as reader:
+                    ref_volume = reader.read_zstack(t=crop_tp, c=roi_channel, s=scene_idx)
+            elif is_czi:
+                from .raw_extraction import CZIReader
+
+                with CZIReader(file_path) as reader:
+                    ref_volume = reader.read_zstack(t=crop_tp, c=roi_channel, s=scene_idx)
+            else:
+                from bioio import BioImage
+
+                kwargs = get_bioimage_kwargs(file_path)
+                with BioImage(file_path, **kwargs) as img:
+                    if scene_idx > 0:
+                        img.set_scene(scene_idx)
+                    ref_volume = img.get_image_dask_data("ZYX", C=roi_channel, T=crop_tp).compute()
+
+            crop_coords, orig_dims, crop_dims = calculate_test_crop_coords(
+                ref_volume,
+                crop_percentage=crop_percentage,
+                crop_xy_only=crop_xy_only,
+                params=params,
+            )
+
+            z_min, z_max, y_min, y_max, x_min, x_max = crop_coords
+            df.loc[idx, "crop_z_min"] = z_min
+            df.loc[idx, "crop_z_max"] = z_max
+            df.loc[idx, "crop_y_min"] = y_min
+            df.loc[idx, "crop_y_max"] = y_max
+            df.loc[idx, "crop_x_min"] = x_min
+            df.loc[idx, "crop_x_max"] = x_max
+            success += 1
+            logger.info(
+                f"  [{file_stem} S{scene_idx}] crop Z[{z_min}:{z_max}] Y[{y_min}:{y_max}] X[{x_min}:{x_max}] "
+                f"({orig_dims} -> {crop_dims})"
+            )
+
+        except Exception as e:
+            logger.error(f"  [{file_stem} S{scene_idx}] crop calculation failed: {e}")
+
+    # Save updated DataFrame back to CSV
+    if success > 0:
+        try:
+            df.to_csv(csv_path, index=False)
+            logger.info(f"Saved crop coordinates for {success}/{len(rows_to_calc)} rows to {csv_path.name}")
+        except Exception as e:
+            logger.warning(f"Failed to save updated CSV with crop coords: {e}")
+
+    return df
 
 
 def _process_csv_batch(
@@ -874,6 +1278,10 @@ def _process_csv_batch(
     z_attenuation_model: str,
     denoise: bool,
     denoise_model: str,
+    label_free_enabled: bool = False,
+    label_free_backend: str = "pytorch",
+    label_free_model_dir: str = "models/labelfree",
+    label_free_model_variant: str = "",
     progress_callback=None,
 ) -> dict[str, Any]:
     """Process batch of files from CSV.
@@ -905,6 +1313,11 @@ def _process_csv_batch(
 
     logger.info(f"Processing {len(df)} files from CSV")
 
+    # Pre-calculate crop coordinates for rows that don't have them yet
+    crop_enabled = str(params.get("crop_enabled", "false")).lower() in ("true", "1", "yes")
+    if crop_enabled:
+        df = _precalculate_crop_coords(df, path_col, params, csv_path)
+
     stages_run = []
     all_outputs = []
 
@@ -912,9 +1325,11 @@ def _process_csv_batch(
     parallel_scenes = int(params.get("parallel_scenes", 4))
     requested_gpu_slots = int(params.get("gpu_slots_per_device", 1) or 1)
     gpu_auto_tune = str(params.get("gpu_auto_tune", "True")).lower() in ("true", "1", "yes")
+    _gpu_dev_raw = str(params.get("gpu_device", "0")).strip("[] ")
+    _gpu_dev_fallback = int(_gpu_dev_raw.split(",")[0].strip()) if _gpu_dev_raw else 0
     gpu_devices = resolve_gpu_devices(
         params.get("gpu_devices", params.get("gpu_device", "0")),
-        fallback=int(params.get("gpu_device", 0)),
+        fallback=_gpu_dev_fallback,
         use_gpu=True,
     )
     if gpu_auto_tune and gpu_devices:
@@ -981,17 +1396,19 @@ def _process_csv_batch(
             stage_use_gpu = False
             if stage_name == "z_attenuation":
                 stage_use_gpu = str(params.get("zatt_use_gpu", "True")).lower() in ("true", "1", "yes")
-            # Denoise manages its own multi-GPU parallelism internally via
-            # subprocess with per-device model loading.  Do NOT acquire a
-            # single GPU slot from the scheduler — that would restrict
-            # CUDA_VISIBLE_DEVICES to one device and defeat multi-GPU.
+            elif stage_name == "denoise" and len(df) > 1:
+                # Multi-scene: assign each scene to a specific GPU via the
+                # scheduler so scenes run on different devices in parallel.
+                # Single-scene (timelapse): let the subprocess use ALL GPUs
+                # for multi-timepoint parallelism internally.
+                stage_use_gpu = True
 
             if progress_callback:
                 progress_callback("preprocessing", 0, len(df), f"Stage: {stage_name}")
 
             def process_stage_for_row(row_data, current_stage, assigned_device: int | None):
                 idx, row = row_data
-                # Build per-row params with crop coordinates from CSV row
+                # Build per-row params with crop coordinates and channels from CSV row
                 row_params = dict(params) if params else {}
                 crop_cols = [
                     "crop_z_min",
@@ -1004,6 +1421,14 @@ def _process_csv_batch(
                 for col in crop_cols:
                     if col in row.index and pd.notna(row[col]):
                         row_params[col] = int(row[col])
+
+                # Per-row channel selection from CSV
+                if "channels" in row.index and bool(pd.notna(row.get("channels"))):
+                    ch_val = str(row["channels"]).strip("[] ")
+                    if ch_val:
+                        row_params["channels_to_process"] = ",".join(
+                            c.strip() for c in ch_val.split(",") if c.strip()
+                        )
 
                 return _process_single_stage(
                     row=row,
@@ -1022,39 +1447,426 @@ def _process_csv_batch(
                     gpu_device=assigned_device,
                 )
 
-            completed_stage = 0
-            with ThreadPoolExecutor(max_workers=parallel_scenes) as executor:
-                futures = {
-                    executor.submit(
-                        _run_stage_row,
-                        process_stage_for_row,
-                        row_data,
-                        stage_name,
-                        stage_use_gpu,
-                        gpu_scheduler,
-                    ): row_data[0]
-                    for row_data in all_rows
-                }
+            # Denoise batching: group all scenes per GPU into single subprocess calls
+            if stage_name == "denoise" and len(df) > 1:
+                from .crop import get_crop_suffix, get_output_folder_name_with_crop
+                from .denoise import denoise_cp3_batched
 
-                for future in as_completed(futures):
-                    completed_stage += 1
-                    if progress_callback:
-                        progress_callback(
-                            "preprocessing",
-                            completed_stage,
-                            len(df),
-                            f"Stage {stage_name}: {completed_stage}/{len(df)} scenes",
-                        )
+                # Collect all scene entries from all rows
+                all_scene_entries: list[dict] = []
+                for _, row in df.iterrows():
+                    row_params_dn = dict(params) if params else {}
+                    if "channels" in row.index and bool(pd.notna(row.get("channels"))):
+                        ch_val = str(row["channels"]).strip("[] ")
+                        if ch_val:
+                            row_params_dn["channels_to_process"] = ",".join(
+                                c.strip() for c in ch_val.split(",") if c.strip()
+                            )
 
-                    try:
-                        result = future.result()
-                        if not result.get("success"):
-                            logger.error(f"Stage {stage_name} failed for scene: {result.get('error', 'unknown')}")
-                    except Exception as e:
-                        logger.error(f"Stage {stage_name} exception: {e}")
+                    file_path_dn = row[path_col]
+                    from .raw_extraction import get_path_stem, is_url_path
+
+                    if is_url_path(str(file_path_dn)):
+                        file_stem_dn = get_path_stem(str(file_path_dn)).replace(".ome", "")
+                    else:
+                        file_stem_dn = Path(str(file_path_dn)).stem
+
+                    file_scene_dn = None
+                    for col_name in ["scene_index", "scenes", "scene"]:
+                        if col_name in row.index and bool(pd.notna(row.get(col_name))):
+                            file_scene_dn = str(int(row[col_name]) if col_name == "scene_index" else row[col_name])
+                            break
+
+                    # Determine input/output dirs (same logic as _process_single_stage denoise)
+                    _suffix_dn = get_crop_suffix(row_params_dn)  # noqa: F841
+                    if z_attenuation:
+                        if black_reference and black_reference_mode == "offset":
+                            dn_input_base = "FixedOffsetCorrected_AttenuationCorrected"
+                        elif black_reference and black_reference_mode == "image":
+                            dn_input_base = "BROffsetCorrected_AttenuationCorrected"
+                        else:
+                            dn_input_base = "Raw_AttenuationCorrected"
+                    else:
+                        if black_reference and black_reference_mode == "offset":
+                            dn_input_base = "FixedOffsetCorrected"
+                        elif black_reference and black_reference_mode == "image":
+                            dn_input_base = "BROffsetCorrected"
+                        else:
+                            dn_input_base = "Raw"
+                    dn_output_base = f"{dn_input_base}_Denoised"
+
+                    input_folder_dn = get_output_folder_name_with_crop(dn_input_base, row_params_dn)
+                    output_folder_dn = get_output_folder_name_with_crop(dn_output_base, row_params_dn)
+                    input_dir_dn = output_dir / input_folder_dn
+                    output_dir_dn = output_dir / output_folder_dn
+
+                    # Find scene subdir
+                    scene_idx_dn = int(file_scene_dn) if file_scene_dn else None
+                    expected_suffix = f"_S{scene_idx_dn}" if scene_idx_dn is not None else ""
+                    scene_dir_candidates = [
+                        d for d in input_dir_dn.iterdir()
+                        if d.is_dir() and d.name.startswith(file_stem_dn) and d.name.endswith(expected_suffix)
+                    ] if input_dir_dn.exists() else []
+
+                    for scene_dir_dn in scene_dir_candidates:
+                        all_scene_entries.append({
+                            "raw_path": str(scene_dir_dn),
+                            "output_dir": str(output_dir_dn / scene_dir_dn.name),
+                            "scene_idx": scene_idx_dn,
+                        })
+
+                # Group scenes by GPU assignment (round-robin)
+                denoise_params_batch = dict(params) if params else {}
+                denoise_params_batch["denoise_model"] = denoise_model
+                cp3_python_batch = params.get("cp3_python", "")
+                cp3_env_batch = params.get("cp3_env_name", "bfs2-cp3")
+
+                if len(gpu_devices) >= 2:
+                    # Split scenes across GPUs
+                    per_gpu: dict[int, list[dict]] = {d: [] for d in gpu_devices}
+                    for i, entry in enumerate(all_scene_entries):
+                        dev = gpu_devices[i % len(gpu_devices)]
+                        per_gpu[dev].append(entry)
+
+                    logger.info(
+                        f"[denoise batch] {len(all_scene_entries)} scenes across {len(gpu_devices)} GPUs: "
+                        + ", ".join(f"GPU{d}={len(entries)}" for d, entries in per_gpu.items())
+                    )
+
+                    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+                    with ThreadPoolExecutor(max_workers=len(gpu_devices)) as ex:
+                        batch_futures = {}
+                        for dev, entries in per_gpu.items():
+                            if entries:
+                                batch_futures[ex.submit(
+                                    denoise_cp3_batched,
+                                    scene_entries=entries,
+                                    params=denoise_params_batch,
+                                    cp3_python=cp3_python_batch if cp3_python_batch else None,
+                                    cp3_env_name=cp3_env_batch,
+                                    gpu_device=dev,
+                                )] = dev
+                        for fut in as_completed(batch_futures):
+                            dev = batch_futures[fut]
+                            try:
+                                batch_results = fut.result()
+                                for exit_code, out_dir in batch_results:
+                                    if exit_code != 0:
+                                        logger.error(f"Denoise failed on GPU {dev}: {out_dir}")
+                            except Exception as e:
+                                logger.error(f"Denoise batch exception on GPU {dev}: {e}")
+                else:
+                    # Single GPU: batch all scenes
+                    denoise_cp3_batched(
+                        scene_entries=all_scene_entries,
+                        params=denoise_params_batch,
+                        cp3_python=cp3_python_batch if cp3_python_batch else None,
+                        cp3_env_name=cp3_env_batch,
+                        gpu_device=gpu_devices[0] if gpu_devices else None,
+                    )
+
+                completed_stage = len(df)
+                if progress_callback:
+                    progress_callback("preprocessing", completed_stage, len(df), f"Stage {stage_name}: complete")
+            else:
+                # Non-denoise stages or single-scene denoise: use per-row dispatch
+                completed_stage = 0
+                with ThreadPoolExecutor(max_workers=parallel_scenes) as executor:
+                    futures = {
+                        executor.submit(
+                            _run_stage_row,
+                            process_stage_for_row,
+                            row_data,
+                            stage_name,
+                            stage_use_gpu,
+                            gpu_scheduler,
+                        ): row_data[0]
+                        for row_data in all_rows
+                    }
+
+                    for future in as_completed(futures):
+                        completed_stage += 1
+                        if progress_callback:
+                            progress_callback(
+                                "preprocessing",
+                                completed_stage,
+                                len(df),
+                                f"Stage {stage_name}: {completed_stage}/{len(df)} scenes",
+                            )
+
+                        try:
+                            result = future.result()
+                            if not result.get("success"):
+                                logger.error(f"Stage {stage_name} failed for scene: {result.get('error', 'unknown')}")
+                        except Exception as e:
+                            logger.error(f"Stage {stage_name} exception: {e}")
 
             logger.info(f"=== STAGE {stage_name.upper()} COMPLETE: All {len(df)} scenes finished ===")
             stages_run.append(stage_name)
+
+        # Stage 1.5: Label-Free Prediction (runs on Raw extraction output)
+        if label_free_enabled:
+            import re as _lf_re
+            from concurrent.futures import ThreadPoolExecutor, as_completed
+
+            import tifffile
+
+            from .crop import get_crop_suffix as _lf_crop_suffix
+            from .label_free_prediction import (
+                LabelFreeSettings,
+                borrow_lf_model,
+                preload_lf_models,
+                return_lf_model,
+            )
+            from .label_free_prediction import discover_models as lf_discover_models
+
+            _lf_suffix = _lf_crop_suffix(params)
+
+            lf_output = output_dir / f"LabelFree{_lf_suffix}"
+            lf_output.mkdir(parents=True, exist_ok=True)
+
+            lf_settings = LabelFreeSettings(
+                enabled=True,
+                backend=label_free_backend,  # type: ignore[arg-type]
+                model_dir=Path(label_free_model_dir),
+                model_variant=label_free_model_variant,
+                **_parse_lf_tuning_params(params),
+            )
+
+            lf_models = lf_discover_models(Path(label_free_model_dir), variant=label_free_model_variant)
+            if lf_models:
+                # Use the Raw extraction folder as input for label-free
+                raw_input_dir = output_dir / f"Raw{_lf_suffix}"
+                if not raw_input_dir.exists():
+                    # Fallback: try Raw_Crop or just Raw
+                    for candidate in [output_dir / "Raw_Crop", output_dir / "Raw"]:
+                        if candidate.exists():
+                            raw_input_dir = candidate
+                            break
+
+                # GPU scheduling setup
+                from bfs2.utils.gpu_scheduler import (
+                    GPUDeviceScheduler as _LF_GPUScheduler,
+                )
+                from bfs2.utils.gpu_scheduler import (
+                    autotune_gpu_slots_per_device as _lf_autotune,
+                )
+                from bfs2.utils.gpu_scheduler import (
+                    resolve_gpu_devices as _lf_resolve,
+                )
+
+                lf_use_gpu = str(params.get("use_gpu", params.get("gpu", "true"))).lower() in ("true", "1", "yes")
+                lf_gpu_devices = _lf_resolve(
+                    params.get(
+                        "gpu_devices",
+                        params.get("gpu_device", params.get("seg_gpu_devices", params.get("seg_gpu_device", "0"))),
+                    ),
+                    fallback=0,
+                    use_gpu=lf_use_gpu,
+                )
+                lf_requested_slots = int(params.get("gpu_slots_per_device", params.get("seg_gpu_slots_per_device", 1)))
+                lf_auto_tune = str(params.get("gpu_auto_tune", params.get("seg_gpu_auto_tune", "True"))).lower() in (
+                    "true",
+                    "1",
+                    "yes",
+                )
+
+                lf_slots = lf_requested_slots
+                if lf_auto_tune and lf_gpu_devices:
+                    tuned = [
+                        _lf_autotune(requested_slots=lf_requested_slots, n_workers=1, device=dev, vram_per_slot_gb=3.0)
+                        for dev in lf_gpu_devices
+                    ]
+                    if tuned:
+                        lf_slots = max(1, min(tuned))
+
+                lf_scheduler = _LF_GPUScheduler(
+                    devices=lf_gpu_devices,
+                    slots_per_device=lf_slots,
+                    use_gpu=lf_use_gpu,
+                    label="label_free_prediction",
+                )
+
+                lf_model_pool = preload_lf_models(
+                    settings=lf_settings,
+                    devices=lf_gpu_devices,
+                    slots_per_device=lf_slots,
+                )
+
+                n_real_channels = int(params.get("channel_count", 1))
+                LF_MODEL_INDEX = {"nuclei": 0, "cell": 1}
+                lf_rescale_mode = str(params.get("lf_rescale_mode", "dynamic")).strip().lower()
+                lf_const_thresholds: dict[int, tuple[float, float]] = {}
+                if lf_rescale_mode == "constant":
+                    for _mname, model_idx in LF_MODEL_INDEX.items():
+                        out_min = float(params.get(f"lf_ch{model_idx}_out_min", 0.0))
+                        out_max = float(params.get(f"lf_ch{model_idx}_out_max", 1.0))
+                        lf_const_thresholds[model_idx] = (out_min, out_max)
+                    logger.info(f"Label-free constant rescaling: {lf_const_thresholds}")
+
+                bf_channel_raw = params.get("bf_channel_index")
+                if bf_channel_raw is None or str(bf_channel_raw).strip() == "":
+                    raise ValueError(
+                        "Brightfield channel index (bf_channel_index) is not set. "
+                        "Please set it in Load Data → Channel Specification → Brightfield Channel "
+                        "before running label-free prediction."
+                    )
+                bf_channel_idx = int(bf_channel_raw)
+
+                # Discover scene dirs in raw input
+                scene_subdirs = sorted(d for d in raw_input_dir.iterdir() if d.is_dir())
+
+                # Parse timepoint range for filtering
+                lf_tp_range = params.get("tp_range", "")
+                lf_tp_min, lf_tp_max = None, None
+                if lf_tp_range and str(lf_tp_range).strip():
+                    try:
+                        parts = str(lf_tp_range).split("-")
+                        lf_tp_min = int(parts[0])
+                        lf_tp_max = int(parts[1]) if len(parts) > 1 else lf_tp_min
+                    except (ValueError, IndexError):
+                        pass
+
+                def _lf_tp_in_range(tiff_path: Path) -> bool:
+                    """Check if a TIFF's timepoint is within the requested range."""
+                    if lf_tp_min is None:
+                        return True
+                    m = _lf_re.search(r"_T(\d+)", tiff_path.name)
+                    if not m:
+                        return True
+                    tp = int(m.group(1))
+                    return lf_tp_min <= tp <= (lf_tp_max if lf_tp_max is not None else tp)
+
+                lf_work_items: list[tuple[Path, Path, Path]] = []
+                for scene_dir in scene_subdirs:
+                    scene_out = lf_output / scene_dir.name
+                    scene_out.mkdir(parents=True, exist_ok=True)
+
+                    bf_pattern = f"_C{bf_channel_idx}_"
+                    bf_tiffs = sorted(f for f in scene_dir.glob("*.tif") if bf_pattern in f.name)
+                    if not bf_tiffs:
+                        bf_tiffs = sorted(scene_dir.glob(f"*C{bf_channel_idx}*.tif"))
+
+                    # Filter by timepoint range
+                    if lf_tp_min is not None:
+                        bf_tiffs = [f for f in bf_tiffs if _lf_tp_in_range(f)]
+
+                    if bf_tiffs:
+                        for bf_tiff in bf_tiffs:
+                            lf_work_items.append((scene_dir, scene_out, bf_tiff))
+                    else:
+                        logger.warning(
+                            f"No brightfield TIFFs matching C{bf_channel_idx} in {scene_dir}. "
+                            f"Verify bf_channel_index={bf_channel_idx} is correct."
+                        )
+
+                def _process_lf_file_batch(scene_dir: Path, scene_out: Path, bf_tiff: Path) -> tuple[str, bool, str]:
+                    try:
+                        # Skip if all expected outputs already exist
+                        tp_match_pre = _lf_re.search(r"_T(\d+)", bf_tiff.name)
+                        tp_str_pre = tp_match_pre.group(0) if tp_match_pre else "_T0001"
+                        if all(
+                            (
+                                scene_out
+                                / f"{scene_dir.name}_C{n_real_channels + LF_MODEL_INDEX.get(mn, 0)}{tp_str_pre}.tif"
+                            ).exists()
+                            for mn in lf_models
+                        ):
+                            logger.info(f"Label-free outputs already exist for {bf_tiff.name}, skipping.")
+                            return (bf_tiff.name, True, "")
+
+                        bf_stack = tifffile.imread(str(bf_tiff))
+                        logger.info(f"Label-free prediction on {bf_tiff.name}, shape={bf_stack.shape}")
+
+                        tp_match = _lf_re.search(r"_T(\d+)", bf_tiff.name)
+                        tp_str = tp_match.group(0) if tp_match else "_T0001"
+
+                        use_float = lf_rescale_mode == "constant"
+                        dev = lf_scheduler.next_device()
+                        with lf_scheduler.acquire(dev):
+                            for model_name in lf_models:
+                                predictor = borrow_lf_model(lf_model_pool, model_name, dev)
+                                if predictor is None:
+                                    logger.error(f"Could not borrow '{model_name}' for device {dev}")
+                                    continue
+                                try:
+                                    volume = predictor.predict(bf_stack, return_float=use_float)
+                                finally:
+                                    return_lf_model(lf_model_pool, model_name, dev, predictor)
+
+                                lf_offset = LF_MODEL_INDEX.get(model_name, 0)
+
+                                # Apply constant rescaling if enabled
+                                if use_float and lf_offset in lf_const_thresholds:
+                                    from bfs2.preprocessing.label_free_prediction import LabelFreePredictor
+
+                                    out_min, out_max = lf_const_thresholds[lf_offset]
+                                    volume = LabelFreePredictor.rescale_float_to_uint16(volume, out_min, out_max)
+
+                                virtual_ch = n_real_channels + lf_offset
+                                out_name = f"{scene_dir.name}_C{virtual_ch}{tp_str}.tif"
+                                out_path = scene_out / out_name
+                                tifffile.imwrite(
+                                    str(out_path),
+                                    volume,
+                                    bigtiff=True,
+                                    compression="zstd",
+                                    compressionargs={"level": 3},
+                                    metadata={"axes": "ZYX"},
+                                )
+                                logger.info(f"Saved synthetic {model_name} (C{virtual_ch}): {out_path}")
+
+                        return (bf_tiff.name, True, "")
+                    except Exception as e:
+                        logger.error(f"Label-free prediction failed for {bf_tiff.name}: {e}")
+                        return (bf_tiff.name, False, str(e))
+
+                n_gpus = len(lf_gpu_devices) if lf_use_gpu else 1
+                n_workers = max(1, lf_slots * n_gpus) if len(lf_work_items) > 1 else 1
+                lf_failed = []
+
+                logger.info(
+                    f"Label-free prediction: {len(lf_work_items)} file(s) with "
+                    f"{n_workers} workers ({lf_slots} slots/GPU) on {n_gpus} GPU(s), input={raw_input_dir}"
+                )
+
+                if n_workers > 1 and len(lf_work_items) > 1:
+                    with ThreadPoolExecutor(max_workers=n_workers) as executor:
+                        futures = {
+                            executor.submit(_process_lf_file_batch, sd, so, bf): bf.name for sd, so, bf in lf_work_items
+                        }
+                        for future in as_completed(futures):
+                            fname, success, err = future.result()
+                            if not success:
+                                lf_failed.append((fname, err))
+                else:
+                    for sd, so, bf in lf_work_items:
+                        fname, success, err = _process_lf_file_batch(sd, so, bf)
+                        if not success:
+                            lf_failed.append((fname, err))
+
+                if lf_failed:
+                    logger.warning(f"Label-free prediction: {len(lf_failed)} file(s) failed")
+                    for fname, err in lf_failed:
+                        logger.warning(f"  {fname}: {err}")
+
+                if "nuclei" in lf_models:
+                    params["lf_nuclei_channel_index"] = str(n_real_channels)
+                if "cell" in lf_models:
+                    params["lf_cell_channel_index"] = str(n_real_channels + 1)
+                _release_label_free_resources(lf_model_pool, lf_scheduler)
+                del lf_model_pool
+                del lf_scheduler
+
+                stages_run.append("label_free_prediction")
+            else:
+                raise FileNotFoundError(
+                    f"Label-free prediction enabled but no models found in {label_free_model_dir}. "
+                    f"Place config.yaml + model.ckpt in {label_free_model_dir}/nuclei/ "
+                    f"and/or {label_free_model_dir}/cell/. "
+                    f"If files exist but are symlinks, replace them with actual checkpoint files."
+                )
 
         # Collect final outputs
         from .crop import get_crop_suffix, get_output_folder_name_with_crop
@@ -1108,7 +1920,7 @@ def _process_csv_batch(
         file_path = row[path_col]
 
         if progress_callback:
-            progress_callback("preprocessing", idx, len(df), f"Processing {Path(file_path).name}")
+            progress_callback("preprocessing", idx, len(df), f"Processing {Path(str(file_path)).name}")
 
         result = _process_csv_row(
             row=row,
@@ -1123,6 +1935,10 @@ def _process_csv_batch(
             z_attenuation_model=z_attenuation_model,
             denoise=denoise,
             denoise_model=denoise_model,
+            label_free_enabled=label_free_enabled,
+            label_free_backend=label_free_backend,
+            label_free_model_dir=label_free_model_dir,
+            label_free_model_variant=label_free_model_variant,
         )
 
         if result.get("success"):
@@ -1165,6 +1981,10 @@ def _process_single_raw_file(
     z_attenuation_model: str,
     denoise: bool,
     denoise_model: str,
+    label_free_enabled: bool = False,
+    label_free_backend: str = "pytorch",
+    label_free_model_dir: str = "models/labelfree",
+    label_free_model_variant: str = "",
     scene_override: str | None = None,
     progress_callback=None,
 ) -> dict[str, Any]:
@@ -1214,6 +2034,9 @@ def _process_single_raw_file(
         raw_dir = output_dir / f"Raw{suffix}"
         raw_dir.mkdir(parents=True, exist_ok=True)
 
+        # Clean up stale channel files if channels_to_process changed
+        _cleanup_stale_channels(raw_dir, file_stem, params, scenes, logger)
+
         # Check if this file's scene folder already has outputs
         expected_scene_dir = raw_dir / f"{file_stem}{expected_scene_suffix}"
         skip_raw = str(params.get("raw_skip_if_exists", "True")).lower() in ("true", "1", "yes")
@@ -1225,7 +2048,11 @@ def _process_single_raw_file(
                 skip_triggered = True
             elif scenes and str(scenes).lower() == "all":
                 # Fallback: check for ANY scene folder with TIFFs (don't rely only on S0)
-                scene_dirs = [d for d in raw_dir.iterdir() if d.is_dir() and d.name.startswith(f"{file_stem}_S")] if raw_dir.exists() else []
+                scene_dirs = (
+                    [d for d in raw_dir.iterdir() if d.is_dir() and d.name.startswith(f"{file_stem}_S")]
+                    if raw_dir.exists()
+                    else []
+                )
                 if scene_dirs and all(any(d.glob("*.tif")) for d in scene_dirs):
                     skip_triggered = True
                     logger.debug(
@@ -1273,7 +2100,11 @@ def _process_single_raw_file(
             if expected_scene_dir.exists() and any(expected_scene_dir.glob("*.tif")):
                 ext_skip_triggered = True
             elif scenes and str(scenes).lower() == "all":
-                ext_scene_dirs = [d for d in extract_dir.iterdir() if d.is_dir() and d.name.startswith(f"{file_stem}_S")] if extract_dir.exists() else []
+                ext_scene_dirs = (
+                    [d for d in extract_dir.iterdir() if d.is_dir() and d.name.startswith(f"{file_stem}_S")]
+                    if extract_dir.exists()
+                    else []
+                )
                 ext_skip_triggered = bool(ext_scene_dirs) and all(any(d.glob("*.tif")) for d in ext_scene_dirs)
 
         if ext_skip_triggered:
@@ -1352,12 +2183,14 @@ def _process_single_raw_file(
                 br_skip_triggered = True
             elif scenes and str(scenes).lower() == "all":
                 # Fallback: check for ANY scene folder with TIFFs
-                br_scene_dirs = [d for d in br_output.iterdir() if d.is_dir() and d.name.startswith(f"{file_stem}_S")] if br_output.exists() else []
+                br_scene_dirs = (
+                    [d for d in br_output.iterdir() if d.is_dir() and d.name.startswith(f"{file_stem}_S")]
+                    if br_output.exists()
+                    else []
+                )
                 if br_scene_dirs and all(any(d.glob("*.tif")) for d in br_scene_dirs):
                     br_skip_triggered = True
-                    logger.debug(
-                        f"[SKIP_CHECK] BR fallback glob found {len(br_scene_dirs)} existing scene dir(s)"
-                    )
+                    logger.debug(f"[SKIP_CHECK] BR fallback glob found {len(br_scene_dirs)} existing scene dir(s)")
 
         if br_skip_triggered:
             logger.info(f"Skipping BR extraction for {file_stem}{expected_scene_suffix} (output exists)")
@@ -1430,11 +2263,10 @@ def _process_single_raw_file(
                 scene_match = re.search(r"_S(\d+)$", scene_dir.name)
                 scene_idx = int(scene_match.group(1)) if scene_match else 0
 
-                # Build crop_region from params if present
-                crop_region = None
-                crop_keys = ["crop_y_min", "crop_y_max", "crop_x_min", "crop_x_max"]
-                if params and any(params.get(k) for k in crop_keys):
-                    crop_region = {k: int(params.get(k, 0)) for k in crop_keys if params.get(k)}
+                # Build per-scene crop_region from CSV or params
+                crop_region = _get_scene_crop_region(
+                    scene_idx, params or {}, raw_path, logger
+                )
 
                 # Parse channel_name_map for BR channel matching
                 channel_name_map = None
@@ -1486,7 +2318,11 @@ def _process_single_raw_file(
             if expected_scene_dir.exists() and any(expected_scene_dir.glob("*.tif")):
                 raw_ext_skip = True
             elif scenes and str(scenes).lower() == "all":
-                raw_ext_dirs = [d for d in extract_dir.iterdir() if d.is_dir() and d.name.startswith(f"{file_stem}_S")] if extract_dir.exists() else []
+                raw_ext_dirs = (
+                    [d for d in extract_dir.iterdir() if d.is_dir() and d.name.startswith(f"{file_stem}_S")]
+                    if extract_dir.exists()
+                    else []
+                )
                 raw_ext_skip = bool(raw_ext_dirs) and all(any(d.glob("*.tif")) for d in raw_ext_dirs)
 
         if raw_ext_skip:
@@ -1505,6 +2341,301 @@ def _process_single_raw_file(
             )
         current_input = extract_dir
         stages_run.append("extraction")
+
+    # Stage 1.5: Label-Free Prediction (multi-GPU parallel)
+    logger.info(
+        f"Label-free check: enabled={label_free_enabled}, "
+        f"type={type(label_free_enabled)}, model_dir={label_free_model_dir}"
+    )
+    if label_free_enabled:
+        import re as _re
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+
+        import tifffile
+
+        from .crop import get_crop_suffix as _lf_get_crop_suffix2
+        from .label_free_prediction import LabelFreeSettings, borrow_lf_model, preload_lf_models, return_lf_model
+        from .label_free_prediction import discover_models as lf_discover_models
+
+        _lf_suffix2 = _lf_get_crop_suffix2(params)
+        lf_output = output_dir / f"LabelFree{_lf_suffix2}"
+        lf_output.mkdir(parents=True, exist_ok=True)
+
+        lf_settings = LabelFreeSettings(
+            enabled=True,
+            backend=label_free_backend,  # type: ignore[arg-type]
+            model_dir=Path(label_free_model_dir),
+            model_variant=label_free_model_variant,
+            **_parse_lf_tuning_params(params),
+        )
+
+        lf_models = lf_discover_models(Path(label_free_model_dir), variant=label_free_model_variant)
+        if lf_models:
+            # --- GPU scheduling setup (matches segmentation pattern) ---
+            from bfs2.utils.gpu_scheduler import (
+                GPUDeviceScheduler,
+                autotune_gpu_slots_per_device,
+                resolve_gpu_devices,
+            )
+
+            lf_use_gpu = bool(params.get("use_gpu", params.get("seg_use_gpu", True))) if params else True
+            lf_gpu_devices = resolve_gpu_devices(
+                params.get(
+                    "gpu_devices",
+                    params.get("gpu_device", params.get("seg_gpu_devices", params.get("seg_gpu_device", "0"))),
+                )
+                if params
+                else "0",
+                fallback=0,
+                use_gpu=lf_use_gpu,
+            )
+            lf_requested_slots = (
+                int(params.get("gpu_slots_per_device", params.get("seg_gpu_slots_per_device", 1))) if params else 1
+            )
+            lf_auto_tune = bool(params.get("gpu_auto_tune", params.get("seg_gpu_auto_tune", True))) if params else True
+
+            lf_slots = lf_requested_slots
+            if lf_use_gpu and lf_auto_tune and lf_gpu_devices:
+                tuned = [
+                    autotune_gpu_slots_per_device(
+                        requested_slots=lf_requested_slots,
+                        n_workers=1,
+                        device=dev,
+                        vram_per_slot_gb=3.0,
+                    )
+                    for dev in lf_gpu_devices
+                ]
+                if tuned:
+                    lf_slots = max(1, min(tuned))
+
+            lf_scheduler = GPUDeviceScheduler(
+                devices=lf_gpu_devices,
+                slots_per_device=lf_slots,
+                use_gpu=lf_use_gpu,
+                label="label_free_prediction",
+            )
+
+            # --- Pre-load model pool (slots_per_device copies per GPU) ---
+            lf_model_pool = preload_lf_models(
+                settings=lf_settings,
+                devices=lf_gpu_devices,
+                slots_per_device=lf_slots,
+            )
+
+            # --- Build work items (always use Raw extraction folder as input) ---
+            from .crop import get_crop_suffix as _lf_get_crop_suffix
+
+            _lf_suffix = _lf_get_crop_suffix(params)
+            raw_input_for_lf = output_dir / f"Raw{_lf_suffix}"
+            if not raw_input_for_lf.exists():
+                # Fallback: try Raw_Crop or just Raw
+                for candidate in [output_dir / "Raw_Crop", output_dir / "Raw"]:
+                    if candidate.exists():
+                        raw_input_for_lf = candidate
+                        break
+
+            logger.info(f"Label-free prediction using raw input: {raw_input_for_lf}")
+            all_scene_dirs = [d for d in raw_input_for_lf.iterdir() if d.is_dir() and d.name.startswith(file_stem)]
+            if scenes and scenes.lower() != "all":
+                try:
+                    requested_indices = {int(s.strip()) for s in str(scenes).split(",") if s.strip()}
+                    scene_subdirs = [
+                        d for d in all_scene_dirs if any(d.name.endswith(f"_S{idx}") for idx in requested_indices)
+                    ]
+                except ValueError:
+                    scene_subdirs = all_scene_dirs
+            else:
+                scene_subdirs = all_scene_dirs
+
+            n_real_channels = int(params.get("channel_count", 1)) if params else 1
+            LF_MODEL_INDEX = {"nuclei": 0, "cell": 1}
+            lf_rescale_mode = str(params.get("lf_rescale_mode", "dynamic")).strip().lower() if params else "dynamic"
+            lf_const_thresholds: dict[int, tuple[float, float]] = {}
+            if lf_rescale_mode == "constant" and params:
+                for _mn, _mi in LF_MODEL_INDEX.items():
+                    _omin = float(params.get(f"lf_ch{_mi}_out_min", 0.0))
+                    _omax = float(params.get(f"lf_ch{_mi}_out_max", 1.0))
+                    lf_const_thresholds[_mi] = (_omin, _omax)
+                logger.info(f"Label-free constant rescaling: {lf_const_thresholds}")
+
+            bf_channel_raw = params.get("bf_channel_index") if params else None
+            if bf_channel_raw is None or str(bf_channel_raw).strip() == "":
+                raise ValueError(
+                    "Brightfield channel index (bf_channel_index) is not set. "
+                    "Please set it in Load Data → Channel Specification → Brightfield Channel "
+                    "before running label-free prediction."
+                )
+            bf_channel_idx = int(bf_channel_raw)
+
+            # Parse timepoint range for filtering
+            lf_tp_range = params.get("tp_range", "") if params else ""
+            lf_tp_min, lf_tp_max = None, None
+            if lf_tp_range and str(lf_tp_range).strip():
+                try:
+                    parts = str(lf_tp_range).split("-")
+                    lf_tp_min = int(parts[0])
+                    lf_tp_max = int(parts[1]) if len(parts) > 1 else lf_tp_min
+                except (ValueError, IndexError):
+                    pass
+
+            def _lf_tp_in_range(tiff_path: Path) -> bool:
+                if lf_tp_min is None:
+                    return True
+                m = _re.search(r"_T(\d+)", tiff_path.name)
+                if not m:
+                    return True
+                tp = int(m.group(1))
+                return lf_tp_min <= tp <= (lf_tp_max if lf_tp_max is not None else tp)
+
+            # Flatten all (scene_dir, bf_tiff) pairs into work items
+            lf_work_items: list[tuple[Path, Path, Path]] = []  # (scene_dir, scene_out, bf_tiff)
+            for scene_dir in scene_subdirs:
+                scene_out = lf_output / scene_dir.name
+                scene_out.mkdir(parents=True, exist_ok=True)
+
+                bf_pattern = f"_C{bf_channel_idx}_"
+                bf_tiffs = sorted(f for f in scene_dir.glob("*.tif") if bf_pattern in f.name)
+                if not bf_tiffs:
+                    bf_tiffs = sorted(scene_dir.glob(f"*C{bf_channel_idx}*.tif"))
+
+                # Filter by timepoint range
+                if lf_tp_min is not None:
+                    bf_tiffs = [f for f in bf_tiffs if _lf_tp_in_range(f)]
+
+                if bf_tiffs:
+                    for bf_tiff in bf_tiffs:
+                        lf_work_items.append((scene_dir, scene_out, bf_tiff))
+                else:
+                    logger.warning(
+                        f"No brightfield TIFFs matching C{bf_channel_idx} found in {scene_dir}. "
+                        f"Verify bf_channel_index={bf_channel_idx} is correct in "
+                        f"Load Data → Brightfield Channel."
+                    )
+
+            # --- Worker function ---
+            def _process_lf_file(scene_dir: Path, scene_out: Path, bf_tiff: Path) -> tuple[str, bool, str]:
+                """Process one brightfield timepoint. Returns (filename, success, error)."""
+                try:
+                    tp_match = _re.search(r"_T(\d+)", bf_tiff.name)
+                    tp_str = tp_match.group(0) if tp_match else "_T0001"
+
+                    # Skip if all model outputs already exist
+                    all_exist = True
+                    for model_name in lf_models:
+                        lf_offset = LF_MODEL_INDEX.get(model_name, 0)
+                        virtual_ch = n_real_channels + lf_offset
+                        out_name = f"{scene_dir.name}_C{virtual_ch}{tp_str}.tif"
+                        if not (scene_out / out_name).exists():
+                            all_exist = False
+                            break
+                    if all_exist:
+                        return (bf_tiff.name, True, "skipped")
+
+                    bf_stack = tifffile.imread(str(bf_tiff))
+                    logger.info(f"Label-free prediction on {bf_tiff.name}, shape={bf_stack.shape}")
+
+                    use_float = lf_rescale_mode == "constant"
+                    # Run each model on a different GPU in parallel when possible.
+                    # Each model acquires its own GPU slot independently.
+                    def _run_single_model(model_name: str) -> None:
+                        dev = lf_scheduler.next_device()
+                        with lf_scheduler.acquire(dev):
+                            predictor = borrow_lf_model(lf_model_pool, model_name, dev)
+                            if predictor is None:
+                                logger.error(f"Could not borrow '{model_name}' for device {dev}")
+                                return
+                            try:
+                                vol = predictor.predict(bf_stack, return_float=use_float)
+                            finally:
+                                return_lf_model(lf_model_pool, model_name, dev, predictor)
+
+                            lf_offset = LF_MODEL_INDEX.get(model_name, 0)
+
+                            if use_float and lf_offset in lf_const_thresholds:
+                                from bfs2.preprocessing.label_free_prediction import LabelFreePredictor
+
+                                out_min, out_max = lf_const_thresholds[lf_offset]
+                                vol = LabelFreePredictor.rescale_float_to_uint16(vol, out_min, out_max)
+                            virtual_ch = n_real_channels + lf_offset
+                            out_name = f"{scene_dir.name}_C{virtual_ch}{tp_str}.tif"
+                            out_path = scene_out / out_name
+                            tifffile.imwrite(
+                                str(out_path),
+                                vol,
+                                bigtiff=True,
+                                compression="zstd",
+                                compressionargs={"level": 3},
+                                metadata={"axes": "ZYX"},
+                            )
+                            logger.info(f"Saved synthetic {model_name} (C{virtual_ch}): {out_path}")
+
+                    if len(lf_models) > 1 and n_gpus > 1:
+                        # Multiple models + multiple GPUs: run in parallel
+                        from concurrent.futures import ThreadPoolExecutor as _LFExecutor
+                        from concurrent.futures import as_completed as _lf_as_completed
+
+                        with _LFExecutor(max_workers=len(lf_models)) as model_executor:
+                            model_futures = {
+                                model_executor.submit(_run_single_model, mn): mn for mn in lf_models
+                            }
+                            for fut in _lf_as_completed(model_futures):
+                                exc = fut.exception()
+                                if exc:
+                                    logger.error(f"LF model '{model_futures[fut]}' failed: {exc}")
+                    else:
+                        for model_name in lf_models:
+                            _run_single_model(model_name)
+
+                    return (bf_tiff.name, True, "")
+                except Exception as e:
+                    logger.error(f"Label-free prediction failed for {bf_tiff.name}: {e}")
+                    return (bf_tiff.name, False, str(e))
+
+            # --- Execute with ThreadPoolExecutor ---
+            n_gpus = len(lf_gpu_devices) if lf_use_gpu else 1
+            n_workers = max(1, lf_slots * n_gpus) if len(lf_work_items) > 1 else 1
+            lf_failed = []
+
+            if n_workers > 1 and len(lf_work_items) > 1:
+                logger.info(
+                    f"Label-free prediction: {len(lf_work_items)} file(s) with {n_workers} workers on {n_gpus} GPU(s)"
+                )
+                with ThreadPoolExecutor(max_workers=n_workers) as executor:
+                    futures = {executor.submit(_process_lf_file, sd, so, bf): bf.name for sd, so, bf in lf_work_items}
+                    for future in as_completed(futures):
+                        fname, success, err = future.result()
+                        if not success:
+                            lf_failed.append((fname, err))
+            else:
+                for sd, so, bf in lf_work_items:
+                    fname, success, err = _process_lf_file(sd, so, bf)
+                    if not success:
+                        lf_failed.append((fname, err))
+
+            if lf_failed:
+                logger.warning(f"Label-free prediction: {len(lf_failed)} file(s) failed")
+                for fname, err in lf_failed:
+                    logger.warning(f"  {fname}: {err}")
+
+            # Store virtual channel indices in params for downstream use
+            if params is not None:
+                if "nuclei" in lf_models:
+                    params["lf_nuclei_channel_index"] = str(n_real_channels)
+                if "cell" in lf_models:
+                    params["lf_cell_channel_index"] = str(n_real_channels + 1)
+
+            _release_label_free_resources(lf_model_pool, lf_scheduler)
+            del lf_model_pool
+            del lf_scheduler
+
+            stages_run.append("label_free_prediction")
+        else:
+            raise FileNotFoundError(
+                f"Label-free prediction enabled but no models found in {label_free_model_dir}. "
+                f"Place config.yaml + model.ckpt in {label_free_model_dir}/nuclei/ "
+                f"and/or {label_free_model_dir}/cell/. "
+                f"If files exist but are symlinks, replace them with actual checkpoint files."
+            )
 
     # Stage 2: Z-Attenuation
     if z_attenuation:
@@ -1595,7 +2726,7 @@ def _process_single_raw_file(
             scene_out = za_output / scene_dir.name
 
             # Skip if output already exists and skip_if_exists is True
-            skip_if_exists = params.get("zatt_skip_if_exists", True) if params else True
+            skip_if_exists = str(params.get("zatt_skip_if_exists", "True")).lower() in ("true", "1", "yes") if params else True
             if skip_if_exists and scene_out.exists() and any(scene_out.glob("*.tif")):
                 logger.info(f"Skipping z-attenuation for {scene_dir.name} (output exists)")
                 continue
@@ -1606,14 +2737,15 @@ def _process_single_raw_file(
                 input_dir=str(scene_dir),
                 output_dir=str(scene_out),
                 z_model=z_attenuation_model,
-                use_gpu=params.get("zatt_use_gpu", True) if params else True,
+                use_gpu=str(params.get("zatt_use_gpu", "True")).lower() in ("true", "1", "yes") if params else True,
+                max_gain=float(params.get("zatt_max_gain", 10.0)) if params else 10.0,
                 skip_if_exists=skip_if_exists,
-                save_plots=params.get("zatt_save_plots", False) if params else False,
-                save_fits=params.get("zatt_save_fits", False) if params else False,
-                debug_mode=params.get("debug_mode_preproc", False) if params else False,
+                save_plots=str(params.get("zatt_save_plots", "False")).lower() in ("true", "1", "yes") if params else False,
+                save_fits=str(params.get("zatt_save_fits", "False")).lower() in ("true", "1", "yes") if params else False,
+                debug_mode=str(params.get("debug_mode_preproc", "False")).lower() in ("true", "1", "yes") if params else False,
                 channels_to_process=zatt_channels_to_process,
                 params_dict=params,
-                regenerate_plots_only=params.get("zatt_regenerate_plots_only", False) if params else False,
+                regenerate_plots_only=str(params.get("zatt_regenerate_plots_only", "False")).lower() in ("true", "1", "yes") if params else False,
             )
 
         current_input = za_output
@@ -1714,25 +2846,25 @@ def _process_single_raw_file(
 
                 scene_out.mkdir(parents=True, exist_ok=True)
 
-                denoise_cp3(
-                    raw_path=str(scene_dir),
+                _run_checked_denoise(
+                    raw_path=scene_dir,
                     output_dir=scene_out,
                     params=denoise_params,
-                    scene_idx=None,
                     cp3_python=cp3_python if cp3_python else None,
                     cp3_env_name=cp3_env_name,
+                    denoise_cp3_fn=denoise_cp3,
                     debug_mode=params.get("debug_mode_preproc", False) if params else False,
                 )
         else:
             # No scene subdirs - process current_input directly
             if not (denoise_skip and dn_output.exists() and any(dn_output.glob("*.tif"))):
-                denoise_cp3(
-                    raw_path=str(current_input),
+                _run_checked_denoise(
+                    raw_path=current_input,
                     output_dir=dn_output,
                     params=denoise_params,
-                    scene_idx=None,
                     cp3_python=cp3_python if cp3_python else None,
                     cp3_env_name=cp3_env_name,
+                    denoise_cp3_fn=denoise_cp3,
                     debug_mode=params.get("debug_mode_preproc", False) if params else False,
                 )
             else:
@@ -1763,6 +2895,10 @@ def _process_tiff_directory(
     z_attenuation_model: str,
     denoise: bool,
     denoise_model: str,
+    label_free_enabled: bool = False,
+    label_free_backend: str = "pytorch",
+    label_free_model_dir: str = "models/labelfree",
+    label_free_model_variant: str = "",
     progress_callback=None,
 ) -> dict[str, Any]:
     """Process a directory of TIFF files."""
@@ -1868,6 +3004,201 @@ def _process_tiff_directory(
             stages_run.append("black_reference")
             logger.info(f"Black reference correction complete: {br_output}")
 
+        # Stage 1.5: Label-Free Prediction (multi-GPU parallel)
+        if label_free_enabled:
+            import re as _re
+            from concurrent.futures import ThreadPoolExecutor, as_completed
+
+            import tifffile
+
+            from .crop import get_crop_suffix as _lf_get_crop_suffix3
+            from .label_free_prediction import LabelFreeSettings, borrow_lf_model, preload_lf_models, return_lf_model
+            from .label_free_prediction import discover_models as lf_discover_models
+
+            _lf_suffix3 = _lf_get_crop_suffix3(params)
+            lf_output = output_dir / f"LabelFree{_lf_suffix3}"
+            lf_output.mkdir(parents=True, exist_ok=True)
+
+            lf_settings = LabelFreeSettings(
+                enabled=True,
+                backend=label_free_backend,  # type: ignore[arg-type]
+                model_dir=Path(label_free_model_dir),
+                model_variant=label_free_model_variant,
+                **_parse_lf_tuning_params(params),
+            )
+            lf_models = lf_discover_models(Path(label_free_model_dir), variant=label_free_model_variant)
+            if lf_models:
+                from bfs2.utils.gpu_scheduler import (
+                    GPUDeviceScheduler,
+                    autotune_gpu_slots_per_device,
+                    resolve_gpu_devices,
+                )
+
+                lf_use_gpu = bool(params.get("use_gpu", params.get("seg_use_gpu", True))) if params else True
+                lf_gpu_devices = resolve_gpu_devices(
+                    params.get(
+                        "gpu_devices",
+                        params.get("gpu_device", params.get("seg_gpu_devices", params.get("seg_gpu_device", "0"))),
+                    )
+                    if params
+                    else "0",
+                    fallback=0,
+                    use_gpu=lf_use_gpu,
+                )
+                lf_requested_slots = (
+                    int(params.get("gpu_slots_per_device", params.get("seg_gpu_slots_per_device", 1))) if params else 1
+                )
+                lf_slots = lf_requested_slots
+                if lf_use_gpu and lf_gpu_devices:
+                    tuned = [
+                        autotune_gpu_slots_per_device(
+                            requested_slots=lf_requested_slots,
+                            n_workers=1,
+                            device=dev,
+                            vram_per_slot_gb=3.0,
+                        )
+                        for dev in lf_gpu_devices
+                    ]
+                    if tuned:
+                        lf_slots = max(1, min(tuned))
+
+                lf_scheduler = GPUDeviceScheduler(
+                    devices=lf_gpu_devices,
+                    slots_per_device=lf_slots,
+                    use_gpu=lf_use_gpu,
+                    label="label_free_prediction",
+                )
+                lf_model_pool = preload_lf_models(
+                    settings=lf_settings,
+                    devices=lf_gpu_devices,
+                    slots_per_device=lf_slots,
+                )
+
+                n_real_channels = int(params.get("channel_count", 1)) if params else 1
+                LF_MODEL_INDEX = {"nuclei": 0, "cell": 1}
+                lf_rescale_mode = str(params.get("lf_rescale_mode", "dynamic")).strip().lower() if params else "dynamic"
+                lf_const_thresholds: dict[int, tuple[float, float]] = {}
+                if lf_rescale_mode == "constant" and params:
+                    for _mn3, _mi3 in LF_MODEL_INDEX.items():
+                        _omin = float(params.get(f"lf_ch{_mi3}_out_min", 0.0))
+                        _omax = float(params.get(f"lf_ch{_mi3}_out_max", 1.0))
+                        lf_const_thresholds[_mi3] = (_omin, _omax)
+                    logger.info(f"Label-free constant rescaling: {lf_const_thresholds}")
+
+                bf_channel_raw = params.get("bf_channel_index") if params else None
+                if bf_channel_raw is None or str(bf_channel_raw).strip() == "":
+                    raise ValueError(
+                        "Brightfield channel index (bf_channel_index) is not set. "
+                        "Please set it in Load Data → Channel Specification → Brightfield Channel "
+                        "before running label-free prediction."
+                    )
+                bf_channel_idx = int(bf_channel_raw)
+
+                # Always use original tiff_dir (raw input) for label-free prediction
+                lf_raw_input = tiff_dir
+                logger.info(f"Label-free prediction using raw input: {lf_raw_input}")
+
+                # Parse timepoint range for filtering
+                lf_tp_range = params.get("tp_range", "") if params else ""
+                lf_tp_min, lf_tp_max = None, None
+                if lf_tp_range and str(lf_tp_range).strip():
+                    try:
+                        parts = str(lf_tp_range).split("-")
+                        lf_tp_min = int(parts[0])
+                        lf_tp_max = int(parts[1]) if len(parts) > 1 else lf_tp_min
+                    except (ValueError, IndexError):
+                        pass
+
+                bf_pattern = f"_C{bf_channel_idx}_"
+                bf_tiffs = sorted(f for f in lf_raw_input.glob("*.tif") if bf_pattern in f.name)
+                if not bf_tiffs:
+                    bf_tiffs = sorted(lf_raw_input.glob(f"*C{bf_channel_idx}*.tif"))
+
+                # Filter by timepoint range
+                if lf_tp_min is not None:
+                    bf_tiffs = [
+                        f
+                        for f in bf_tiffs
+                        if (m := _re.search(r"_T(\d+)", f.name)) is None or lf_tp_min <= int(m.group(1)) <= (lf_tp_max if lf_tp_max is not None else int(m.group(1)))  # type: ignore[operator]
+                    ]
+
+                if bf_tiffs:
+
+                    def _process_lf_tiff(bf_tiff: Path) -> tuple[str, bool, str]:
+                        try:
+                            bf_stack = tifffile.imread(str(bf_tiff))
+                            logger.info(f"Label-free prediction on {bf_tiff.name}, shape={bf_stack.shape}")
+                            tp_match = _re.search(r"_T(\d+)", bf_tiff.name)
+                            tp_str = tp_match.group(0) if tp_match else "_T0001"
+                            # Strip existing _C\d+ and _T\d+ tokens from stem to avoid duplication
+                            base_stem = _re.sub(r"(_C\d+)|(_T\d+)", "", bf_tiff.stem)
+                            use_float = lf_rescale_mode == "constant"
+                            dev = lf_scheduler.next_device()
+                            with lf_scheduler.acquire(dev):
+                                for model_name in lf_models:
+                                    predictor = borrow_lf_model(lf_model_pool, model_name, dev)
+                                    if predictor is None:
+                                        continue
+                                    try:
+                                        volume = predictor.predict(bf_stack, return_float=use_float)
+                                    finally:
+                                        return_lf_model(lf_model_pool, model_name, dev, predictor)
+                                    lf_offset = LF_MODEL_INDEX.get(model_name, 0)
+
+                                    if use_float and lf_offset in lf_const_thresholds:
+                                        from bfs2.preprocessing.label_free_prediction import LabelFreePredictor
+
+                                        out_min, out_max = lf_const_thresholds[lf_offset]
+                                        volume = LabelFreePredictor.rescale_float_to_uint16(volume, out_min, out_max)
+                                    virtual_ch = n_real_channels + lf_offset
+                                    out_name = f"{base_stem}_C{virtual_ch}{tp_str}.tif"
+                                    out_path = lf_output / out_name
+                                    tifffile.imwrite(
+                                        str(out_path),
+                                        volume,
+                                        bigtiff=True,
+                                        compression="zstd",
+                                        compressionargs={"level": 3},
+                                        metadata={"axes": "ZYX"},
+                                    )
+                                    logger.info(f"Saved synthetic {model_name} (C{virtual_ch}): {out_path}")
+                            return (bf_tiff.name, True, "")
+                        except Exception as e:
+                            return (bf_tiff.name, False, str(e))
+
+                    n_gpus = len(lf_gpu_devices) if lf_use_gpu else 1
+                    n_workers = max(1, lf_slots * n_gpus) if len(bf_tiffs) > 1 else 1
+                    if n_workers > 1 and len(bf_tiffs) > 1:
+                        with ThreadPoolExecutor(max_workers=n_workers) as executor:
+                            futures = {executor.submit(_process_lf_tiff, bf): bf.name for bf in bf_tiffs}
+                            for future in as_completed(futures):
+                                fname, success, err = future.result()
+                                if not success:
+                                    logger.warning(f"Label-free failed: {fname}: {err}")
+                    else:
+                        for bf in bf_tiffs:
+                            _process_lf_tiff(bf)
+
+                    # Store virtual channel indices
+                    if params is not None:
+                        if "nuclei" in lf_models:
+                            params["lf_nuclei_channel_index"] = str(n_real_channels)
+                        if "cell" in lf_models:
+                            params["lf_cell_channel_index"] = str(n_real_channels + 1)
+
+                _release_label_free_resources(lf_model_pool, lf_scheduler)
+                del lf_model_pool
+                del lf_scheduler
+
+                stages_run.append("label_free_prediction")
+            else:
+                raise FileNotFoundError(
+                    f"Label-free prediction enabled but no models found in {label_free_model_dir}. "
+                    f"Place config.yaml + model.ckpt in {label_free_model_dir}/nuclei/ "
+                    f"and/or {label_free_model_dir}/cell/. "
+                    f"If files exist but are symlinks, replace them with actual checkpoint files."
+                )
+
         # Stage 2: Z-Attenuation Correction
         if z_attenuation:
             if progress_callback:
@@ -1920,14 +3251,15 @@ def _process_tiff_directory(
                         input_dir=str(scene_dir),
                         output_dir=str(scene_out),
                         z_model=z_attenuation_model,
-                        use_gpu=params.get("zatt_use_gpu", True) if params else True,
+                        use_gpu=str(params.get("zatt_use_gpu", "True")).lower() in ("true", "1", "yes") if params else True,
+                        max_gain=float(params.get("zatt_max_gain", 10.0)) if params else 10.0,
                         skip_if_exists=zatt_skip,
-                        save_plots=params.get("zatt_save_plots", False) if params else False,
-                        save_fits=params.get("zatt_save_fits", False) if params else False,
-                        debug_mode=params.get("debug_mode_preproc", False) if params else False,
+                        save_plots=str(params.get("zatt_save_plots", "False")).lower() in ("true", "1", "yes") if params else False,
+                        save_fits=str(params.get("zatt_save_fits", "False")).lower() in ("true", "1", "yes") if params else False,
+                        debug_mode=str(params.get("debug_mode_preproc", "False")).lower() in ("true", "1", "yes") if params else False,
                         channels_to_process=zatt_channels_to_process,
                         params_dict=params,
-                        regenerate_plots_only=params.get("zatt_regenerate_plots_only", False) if params else False,
+                        regenerate_plots_only=str(params.get("zatt_regenerate_plots_only", "False")).lower() in ("true", "1", "yes") if params else False,
                     )
             else:
                 # No scene subdirs - files are directly in current_input
@@ -1935,14 +3267,15 @@ def _process_tiff_directory(
                     input_dir=str(current_input),
                     output_dir=str(za_output),
                     z_model=z_attenuation_model,
-                    use_gpu=params.get("zatt_use_gpu", True) if params else True,
-                    skip_if_exists=params.get("zatt_skip_if_exists", True) if params else True,
-                    save_plots=params.get("zatt_save_plots", False) if params else False,
-                    save_fits=params.get("zatt_save_fits", False) if params else False,
-                    debug_mode=params.get("debug_mode_preproc", False) if params else False,
+                    use_gpu=str(params.get("zatt_use_gpu", "True")).lower() in ("true", "1", "yes") if params else True,
+                    max_gain=float(params.get("zatt_max_gain", 10.0)) if params else 10.0,
+                    skip_if_exists=str(params.get("zatt_skip_if_exists", "True")).lower() in ("true", "1", "yes") if params else True,
+                    save_plots=str(params.get("zatt_save_plots", "False")).lower() in ("true", "1", "yes") if params else False,
+                    save_fits=str(params.get("zatt_save_fits", "False")).lower() in ("true", "1", "yes") if params else False,
+                    debug_mode=str(params.get("debug_mode_preproc", "False")).lower() in ("true", "1", "yes") if params else False,
                     channels_to_process=zatt_channels_to_process,
                     params_dict=params,
-                    regenerate_plots_only=params.get("zatt_regenerate_plots_only", False) if params else False,
+                    regenerate_plots_only=str(params.get("zatt_regenerate_plots_only", "False")).lower() in ("true", "1", "yes") if params else False,
                 )
             current_input = za_output
             stages_run.append("z_attenuation")
@@ -2037,25 +3370,25 @@ def _process_tiff_directory(
 
                     scene_out.mkdir(parents=True, exist_ok=True)
 
-                    denoise_cp3(
-                        raw_path=str(scene_dir),
+                    _run_checked_denoise(
+                        raw_path=scene_dir,
                         output_dir=scene_out,
                         params=denoise_params,
-                        scene_idx=None,
                         cp3_python=cp3_python if cp3_python else None,
                         cp3_env_name=cp3_env_name,
+                        denoise_cp3_fn=denoise_cp3,
                         debug_mode=params.get("debug_mode_preproc", False) if params else False,
                     )
             else:
                 # No scene subdirs - process denoise_input directly
                 if not (denoise_skip and dn_output.exists() and any(dn_output.glob("*.tif"))):
-                    denoise_cp3(
-                        raw_path=str(denoise_input),
+                    _run_checked_denoise(
+                        raw_path=denoise_input,
                         output_dir=dn_output,
                         params=denoise_params,
-                        scene_idx=None,
                         cp3_python=cp3_python if cp3_python else None,
                         cp3_env_name=cp3_env_name,
+                        denoise_cp3_fn=denoise_cp3,
                         debug_mode=params.get("debug_mode_preproc", False) if params else False,
                     )
                 else:

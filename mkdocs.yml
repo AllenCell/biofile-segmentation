@@ -34,6 +34,7 @@ nav:
       - Troubleshooting: troubleshooting.md
   - User Guide:
       - Parameter Guide: BFS2_Parameter_Guide.md
+      - Nellie Structure Tuning: nellie_structure_tuning.md
       - CLI Usage: cli.md
   - Developer Guide:
       - Testing:

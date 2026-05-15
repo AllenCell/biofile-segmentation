@@ -256,6 +256,8 @@ def calculate_test_crop_coords(
     threshold_mode = roi_params.get("crop_threshold_mode", "Auto (robust)")
     if threshold_mode == "Percentile":
         roi_method = "percentile"
+    elif threshold_mode == "Otsu":
+        roi_method = "otsu"
     elif threshold_mode == "Manual Intensity":
         roi_method = "manual"
     else:
@@ -268,6 +270,36 @@ def calculate_test_crop_coords(
         "roi_min_component_size": int(roi_params.get("roi_min_component_size", 5000)),
         "min_component_pct": float(roi_params.get("crop_min_component_pct", 0.5)),
     }
+
+    # Pass BR-subtracted flag so GPU ROI skips dim-slice extension and uses adaptive threshold
+    br_subtracted = str(roi_params.get("crop_apply_br", "false")).lower() in ("true", "1", "yes")
+
+    # Rescale BR-subtracted values to full dynamic range for better XY ROI detection.
+    # After BR subtraction, signal range is very narrow (e.g., 0-73 in uint16),
+    # causing poor threshold discrimination and scattered XY bounding boxes.
+    # Z-extent detection uses a separate higher threshold inside detect_roi_gpu
+    # to avoid noise amplification on empty Z-slices.
+    if br_subtracted:
+        xp = get_array_module_from_array(roi_volume)
+        positive = roi_volume[roi_volume > 0]
+        if positive.size == 0:
+            logger.warning("BR-subtracted ROI volume has no positive voxels; skipping rescale")
+        else:
+            p999 = float(xp_percentile(positive, 99.9))
+            if p999 > 0:
+                scale = 65535.0 / p999
+                roi_volume = xp_clip(roi_volume.astype(np.float32) * scale, 0, 65535).astype(np.uint16)
+                logger.info(f"BR-subtracted volume rescaled for ROI: p99.9={p999:.1f} -> 65535")
+        if z_extra_volumes:
+            rescaled = []
+            for zv in z_extra_volumes:
+                z_positive = zv[zv > 0]
+                if z_positive.size > 0:
+                    zp = float(xp_percentile(z_positive, 99.9))
+                    if zp > 0:
+                        zv = xp_clip(zv.astype(np.float32) * (65535.0 / zp), 0, 65535).astype(np.uint16)
+                rescaled.append(zv)
+            z_extra_volumes = rescaled
 
     # Handle threshold based on mode
     if roi_method == "percentile":
@@ -300,29 +332,6 @@ def calculate_test_crop_coords(
         roi_kwargs["threshold"] = threshold
         logger.info(f"Using manual threshold = {threshold:.1f} for ROI detection")
     # 'robust' and 'otsu' auto-calculate thresholds
-
-    # Pass BR-subtracted flag so GPU ROI skips dim-slice extension and uses adaptive threshold
-    br_subtracted = str(roi_params.get("crop_apply_br", "false")).lower() in ("true", "1", "yes")
-
-    # Rescale BR-subtracted values to full dynamic range for better ROI detection.
-    # After BR subtraction, signal range is very narrow (e.g., 0-37 in uint16),
-    # causing poor threshold discrimination and offset bounding boxes.
-    if br_subtracted:
-        xp = get_array_module_from_array(roi_volume)
-        p999 = float(xp_percentile(roi_volume, 99.9))
-        if p999 > 0:
-            scale = 65535.0 / p999
-            roi_volume = xp_clip(roi_volume.astype(np.float32) * scale, 0, 65535).astype(np.uint16)
-            logger.info(f"BR-subtracted volume rescaled for ROI: p99.9={p999:.1f} -> 65535")
-        # Also rescale extra Z-detection channels
-        if z_extra_volumes:
-            rescaled = []
-            for zv in z_extra_volumes:
-                zp = float(xp_percentile(zv, 99.9))
-                if zp > 0:
-                    zv = xp_clip(zv.astype(np.float32) * (65535.0 / zp), 0, 65535).astype(np.uint16)
-                rescaled.append(zv)
-            z_extra_volumes = rescaled
 
     try:
         if use_gpu:

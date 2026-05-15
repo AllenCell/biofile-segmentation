@@ -30,8 +30,11 @@ from .state import (
     is_stage_completed,
     reset_project_state,
     restore_completed_stages_from_disk,
+    save_last_project_root,
     set_state,
+    sync_widget_state_from_params,
 )
+from .state_manager import sm
 
 
 def configure_page():
@@ -65,29 +68,38 @@ def render_sidebar():
             current_project = pending_root
             set_state("project_root", pending_root)
             set_state("_pending_project_root", None)  # Clear the pending value
+            st.session_state["sidebar_project_root"] = pending_root
 
-        project_root = st.text_input(
-            "Project Root",
-            value=current_project,
-            key="sidebar_project_root",
-            help="Directory for all output files"
-        )
+        # Initialize widget key from current project (no value= to avoid double-bind)
+        if "sidebar_project_root" not in st.session_state:
+            st.session_state["sidebar_project_root"] = current_project
+
+        st.text_input("Project Root", key="sidebar_project_root", help="Directory for all output files")
+        project_root = st.session_state.get("sidebar_project_root", current_project)
         if project_root != current_project:
             set_state("project_root", project_root)
+            save_last_project_root(project_root)
             # Clear all project-specific state from previous project
             reset_project_state()
             # Reinitialize params from the new project location
             # This updates params dict, params_csv_path, and params_project_root
             from .params import init_params, set_param
+
             init_params()
             # Save project_root to params
             set_param("project_root", project_root, save=True)
             # Auto-detect completed stages from the new project directory
             restore_completed_stages_from_disk(project_root)
+            # sync_widget_state_from_params runs later in main() (line ~627)
+            # so widget state will be updated before pages render.
+            # Do NOT call st.rerun() here — it causes a rerun loop that
+            # prevents navigation buttons from working.
 
         # Browse directory functionality
         with st.expander("Browse Directory", expanded=False):
-            browse_path = get_state("browse_dir_path", str(Path(current_project).parent if current_project else Path.cwd()))
+            browse_path = get_state(
+                "browse_dir_path", str(Path(current_project).parent if current_project else Path.cwd())
+            )
             browse_dir = Path(browse_path)
 
             # Ensure browse_dir exists, fallback to cwd
@@ -110,25 +122,30 @@ def render_sidebar():
                     # Use pending value pattern to avoid widget-key error
                     # The pending value will be applied before the text_input widget on next rerun
                     set_state("_pending_project_root", str(browse_dir))
+                    save_last_project_root(str(browse_dir))
                     # Clear all project-specific state from previous project
                     reset_project_state()
                     # Reinitialize params from the new project location
                     from .params import init_params, set_param
+
                     init_params()
                     set_param("project_root", str(browse_dir), save=True)
                     # Auto-detect completed stages from the new project directory
                     restore_completed_stages_from_disk(str(browse_dir))
+                    # Force sync so widget state matches the new project's CSV values
+                    fresh_params = get_params()
+                    sync_widget_state_from_params(fresh_params)
                     st.rerun()
 
             # List subdirectories
             try:
-                subdirs = sorted([d for d in browse_dir.iterdir() if d.is_dir() and not d.name.startswith('.')])[:20]
+                subdirs = sorted([d for d in browse_dir.iterdir() if d.is_dir() and not d.name.startswith(".")])[:20]
                 if subdirs:
                     selected_subdir = st.selectbox(
                         "Subdirectories",
                         options=["(Select to navigate)"] + [d.name for d in subdirs],
                         key="browse_subdir_select",
-                        label_visibility="collapsed"
+                        label_visibility="collapsed",
                     )
                     if selected_subdir != "(Select to navigate)":
                         new_path = browse_dir / selected_subdir
@@ -148,6 +165,7 @@ def render_sidebar():
             configs_path = project_path / "configs"
             configs_path.mkdir(parents=True, exist_ok=True)
             from .params import ensure_default_params, update_params_in_csv
+
             csv_path = configs_path / "processing_parameters.csv"
             ensure_default_params(csv_path)  # Create with defaults if doesn't exist
             update_params_in_csv(csv_path, {"project_root": project_root}, stage_hint="io")
@@ -166,7 +184,7 @@ def render_sidebar():
             "Import Parameters CSV",
             type=["csv"],
             key="sidebar_csv_uploader",
-            help="Upload a processing_parameters.csv file (must have Parameter, Value columns)"
+            help="Upload a processing_parameters.csv file (must have Parameter, Value columns)",
         )
         if uploaded_csv is not None:
             # Only process if not already processed
@@ -174,6 +192,7 @@ def render_sidebar():
             if not get_state(upload_key):
                 try:
                     import pandas as pd
+
                     df = pd.read_csv(uploaded_csv)
 
                     # Validate this is a processing_parameters CSV (must have Parameter and Value columns)
@@ -187,6 +206,7 @@ def render_sidebar():
                         # Ensure configs directory exists
                         configs_path.mkdir(parents=True, exist_ok=True)
                         from .params import save_params_csv as save_csv_func
+
                         save_csv_func(params_path, df.to_dict(orient="records"))
                         load_params_csv(str(params_path))
                         set_state("params_csv_path", str(params_path))
@@ -199,20 +219,19 @@ def render_sidebar():
         with col1:
             if st.button("Load", key="load_csv_btn", help="Load from project folder"):
                 # Try configs subfolder first, then project root for backwards compatibility
+                loaded_path = None
                 if params_path.exists():
-                    load_params_csv(str(params_path))
-                    set_state("params_csv_path", str(params_path))
-                    # Restore completed stages from CSV and auto-detect from disk
-                    restore_completed_stages_from_disk(project_root)
-                    st.success("Loaded from configs/")
+                    loaded_path = params_path
                 elif (project_path / "processing_parameters.csv").exists():
-                    # Backwards compatibility: load from project root
-                    legacy_path = project_path / "processing_parameters.csv"
-                    load_params_csv(str(legacy_path))
-                    set_state("params_csv_path", str(legacy_path))
-                    # Restore completed stages from CSV and auto-detect from disk
+                    loaded_path = project_path / "processing_parameters.csv"
+
+                if loaded_path:
+                    load_params_csv(str(loaded_path))
+                    set_state("params_csv_path", str(loaded_path))
                     restore_completed_stages_from_disk(project_root)
-                    st.success("Loaded from project root (legacy)")
+                    fresh_params = get_params()
+                    sync_widget_state_from_params(fresh_params)
+                    st.rerun()
                 else:
                     st.warning("No CSV found")
 
@@ -222,6 +241,7 @@ def render_sidebar():
                 configs_path.mkdir(parents=True, exist_ok=True)
                 # Ensure project_root is saved to the CSV
                 from .params import update_params_in_csv
+
                 update_params_in_csv(params_path, {"project_root": project_root}, stage_hint="io")
                 save_params_csv(str(params_path))
                 st.success("Saved to configs/")
@@ -240,7 +260,7 @@ def render_sidebar():
                     data=export_path.read_text(),
                     file_name="processing_parameters.csv",
                     mime="text/csv",
-                    key="export_csv_btn"
+                    key="export_csv_btn",
                 )
             except Exception:
                 pass
@@ -294,20 +314,53 @@ def render_sidebar():
 
         # GPU status
         st.divider()
+        torch_status = "PyTorch: not installed"
+        cupy_status = "CuPy: not installed"
+        gpu_available = False
+
         try:
             import torch
+
             if torch.cuda.is_available():
                 gpu_name = torch.cuda.get_device_name(0)
-                st.success(f"GPU: {gpu_name[:20]}...")
+                torch_status = f"PyTorch: {gpu_name[:20]}..."
+                gpu_available = True
             else:
-                st.warning("GPU: Not available")
+                torch_status = "PyTorch: CPU-only"
         except ImportError:
-            st.info("GPU: PyTorch not installed")
+            pass
+
+        try:
+            import cupy as cp
+
+            if cp.cuda.runtime.getDeviceCount() > 0:
+                props = cp.cuda.runtime.getDeviceProperties(0)
+                raw_name = props.get("name", b"CUDA GPU")
+                if isinstance(raw_name, bytes):
+                    gpu_name = raw_name.decode("utf-8", errors="ignore")
+                else:
+                    gpu_name = str(raw_name)
+                cupy_status = f"CuPy: {gpu_name[:20]}..."
+                gpu_available = True
+            else:
+                cupy_status = "CuPy: no CUDA device"
+        except ImportError:
+            pass
+        except Exception as e:
+            cupy_status = f"CuPy: unavailable ({type(e).__name__})"
+
+        if gpu_available:
+            st.success("GPU: Available")
+        else:
+            st.warning("GPU: Not available")
+        st.caption(torch_status)
+        st.caption(cupy_status)
 
         # Version info
         st.divider()
         try:
             from bfs2 import __version__
+
             st.caption(f"BFS2 v{__version__}")
         except ImportError:
             st.caption("BFS2")
@@ -325,49 +378,51 @@ def render_home_page():
         with st.expander("Debug: Auto-Reload Settings", expanded=True):
             st.caption("Quickly reload previous parameter and filelist CSVs during debugging")
 
-            auto_reload = st.checkbox(
+            sm.checkbox(
                 "Enable auto-reload on startup",
-                value=get_param(params, "debug_auto_reload", False),
-                key="debug_auto_reload_cb",
-                help="When enabled, automatically loads the specified CSV files when Streamlit restarts"
+                "debug_auto_reload_cb",
+                default=False,
+                param_name="debug_auto_reload",
+                help="When enabled, automatically loads the specified CSV files when Streamlit restarts",
             )
-            if auto_reload != get_param(params, "debug_auto_reload", False):
-                set_param("debug_auto_reload", str(auto_reload).lower())
 
             col1, col2 = st.columns(2)
 
             with col1:
-                params_csv_path = st.text_input(
+                sm.text_input(
                     "Parameters CSV Path",
-                    value=get_param(params, "debug_params_csv_path", ""),
-                    key="debug_params_csv_input",
-                    help="Full path to processing_parameters.csv to auto-load"
+                    "debug_params_csv_input",
+                    default="",
+                    param_name="debug_params_csv_path",
+                    help="Full path to processing_parameters.csv to auto-load",
                 )
-                if params_csv_path != get_param(params, "debug_params_csv_path", ""):
-                    set_param("debug_params_csv_path", params_csv_path)
+                params_csv_path = sm.get("debug_params_csv_input")
 
                 if st.button("Load Params CSV Now", key="load_debug_params"):
                     if params_csv_path and Path(params_csv_path).exists():
                         load_params_csv(params_csv_path)
+                        fresh_params = get_params()
+                        sync_widget_state_from_params(fresh_params)
                         st.success(f"Loaded: {Path(params_csv_path).name}")
                         st.rerun()
                     else:
                         st.error("File not found")
 
             with col2:
-                filelist_csv_path = st.text_input(
+                sm.text_input(
                     "Filelist CSV Path",
-                    value=get_param(params, "debug_filelist_csv_path", ""),
-                    key="debug_filelist_csv_input",
-                    help="Full path to filelist CSV to auto-load"
+                    "debug_filelist_csv_input",
+                    default="",
+                    param_name="debug_filelist_csv_path",
+                    help="Full path to filelist CSV to auto-load",
                 )
-                if filelist_csv_path != get_param(params, "debug_filelist_csv_path", ""):
-                    set_param("debug_filelist_csv_path", filelist_csv_path)
+                filelist_csv_path = sm.get("debug_filelist_csv_input")
 
                 if st.button("Load Filelist CSV Now", key="load_debug_filelist"):
                     if filelist_csv_path and Path(filelist_csv_path).exists():
                         # Load filelist and store in session state
                         import pandas as pd
+
                         try:
                             filelist_df = pd.read_csv(filelist_csv_path)
                             set_state("filelist_df", filelist_df)
@@ -536,6 +591,9 @@ def auto_reload_debug_settings():
     if params_csv_path and Path(params_csv_path).exists():
         try:
             load_params_csv(params_csv_path)
+            # Force immediate sync so all widget state matches the CSV
+            fresh_params = get_params()
+            sync_widget_state_from_params(fresh_params)
             st.toast(f"Auto-loaded params: {Path(params_csv_path).name}")
         except Exception as e:
             st.warning(f"Failed to auto-load params CSV: {e}")
@@ -545,6 +603,7 @@ def auto_reload_debug_settings():
     if filelist_csv_path and Path(filelist_csv_path).exists():
         try:
             import pandas as pd
+
             filelist_df = pd.read_csv(filelist_csv_path)
             set_state("filelist_df", filelist_df)
             set_state("filelist_csv_path", filelist_csv_path)
@@ -565,6 +624,7 @@ def main():
     # Configure logging
     try:
         from bfs2.utils.logging_setup import configure_logging
+
         project_root = Path(get_state("project_root", "project"))
         configure_logging(log_dir=project_root / "logs", console_output=False)
     except Exception:
@@ -581,7 +641,13 @@ def main():
     # Auto-reload debug settings if enabled
     auto_reload_debug_settings()
 
-    # Render sidebar
+    # Hydrate widget state from processing_parameters.csv BEFORE any widgets
+    # render. This must happen before render_sidebar() and render_current_page()
+    # so that Streamlit widgets are "born" with the correct CSV values.
+    params = get_params()
+    sync_widget_state_from_params(params)
+
+    # Render sidebar (widgets created AFTER sync populated session_state)
     render_sidebar()
 
     # Render current page

@@ -71,7 +71,7 @@ class SegmentationRequestModel(BaseModel):
     input_path: str
     output_dir: str | None = None
     channel: str = ""
-    model_type: str = "cyto3"
+    model_type: str = "cpsam"
     diameter: float | None = None
     flow_threshold: float = 0.4
     cellprob_threshold: float = 0.0

@@ -207,14 +207,14 @@ class BleachParameters:
 
 
 # ============================================================================
-# PREPROCESSING STAGE 5: TEST CROP (ROI DETECTION)
+# PREPROCESSING STAGE 5: 3D BOUNDING BOX CROP (ROI DETECTION)
 # ============================================================================
 
 
 @dataclass
 class CropParameters:
     """
-    Test crop / ROI detection parameters for preprocessing.
+    3D bounding box crop / ROI detection parameters for preprocessing.
     Used to crop volumes to region of interest before processing.
     """
 
@@ -259,6 +259,29 @@ class SegmentationParameters:
     From: run_cellpose_custom_model...v18Final.py
     """
 
+    # ===== Structure Segmentation (Nellie) =====
+    seg_structure_enable: bool = False
+    nellie_label_level: Literal["organelle", "branch"] = "organelle"
+    nellie_device: Literal["auto", "cpu", "gpu"] = "auto"
+    nellie_low_memory: bool = False
+    nellie_max_chunk_voxels: int = int(1e6)
+    nellie_filter_remove_edges: bool = False
+    nellie_filter_min_radius_um: float = 0.25
+    nellie_filter_max_radius_um: float = 1.0
+    nellie_filter_alpha_sq: float = 0.5
+    nellie_filter_beta_sq: float = 0.5
+    nellie_filter_frob_thresh: float | None = None
+    nellie_filter_frob_thresh_division: float = 2.0
+    nellie_filter_max_threshold_samples: int = int(1e6)
+    nellie_label_threshold: float | None = None
+    nellie_label_otsu_thresh_intensity: bool = False
+    nellie_label_chunk_z: int | None = None
+    nellie_label_flush_interval: int = 1
+    nellie_label_min_radius_um: float = 0.25
+    nellie_label_threshold_sampling_pixels: int = 1_000_000
+    nellie_label_histogram_nbins: int = 256
+    nellie_network_min_radius_um: float = 0.20
+    nellie_network_max_radius_um: float = 1.0
     # ===== Models =====
     nuclei_seg_model: str = ""  # Path to Cellpose model (REQUIRED)
     cyto_seg_model: str | None = None  # Optional cytoplasm model
@@ -280,7 +303,7 @@ class SegmentationParameters:
     seg_gpu: bool = True  # Use GPU for Cellpose
 
     # ===== Normalization (before Cellpose) =====
-    seg_normalize: bool = True
+    seg_normalize: bool = False
     seg_norm_percentile_low: float = 1.0
     seg_norm_percentile_high: float = 95.0
     seg_smooth_radius: float = 2.0  # Gaussian smoothing
@@ -724,6 +747,13 @@ class BFS2Configuration:
 
         if not self.segmentation.nuclei_seg_model:
             messages.append("ERROR: segmentation.nuclei_seg_model is required")
+
+        valid_nellie_levels = {"organelle", "branch"}
+        if self.segmentation.nellie_label_level not in valid_nellie_levels:
+            messages.append(
+                f"ERROR: segmentation.nellie_label_level='{self.segmentation.nellie_label_level}' is invalid. "
+                "Set segmentation.nellie_label_level to one of: organelle, branch."
+            )
 
         # Check path existence
         if self.input.input_path and not Path(self.input.input_path).exists():

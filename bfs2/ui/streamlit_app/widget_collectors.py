@@ -15,29 +15,119 @@ Usage:
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import streamlit as st
 
 
+def _resolve_channel_checkboxes(
+    values: dict[str, str], param_key: str, prefix: str
+) -> dict[str, str]:
+    """Resolve a channel selection param from live checkbox widgets.
+
+    The session_state mirror (e.g. "denoise_channels") can become stale when
+    a full widget resync overwrites checkbox state.  This function reads the
+    actual checkbox widgets (keyed as "{prefix}_ch_{proj_hash}_{i}") and
+    rebuilds the comma-separated channel list from them.
+    """
+    project_root = Path(st.session_state.get("project_root", "project"))
+    proj_hash = hash(str(project_root)) % 100000
+    params = st.session_state.get("params", {})
+    channel_count = 0
+    try:
+        channel_count = int(params.get("channel_count", 0))
+    except (ValueError, TypeError):
+        pass
+    if channel_count <= 0:
+        return values
+
+    # Check if checkbox widgets exist in session state
+    first_key = f"{prefix}_ch_{proj_hash}_0"
+    if first_key not in st.session_state:
+        return values
+
+    selected = []
+    for i in range(channel_count):
+        if st.session_state.get(f"{prefix}_ch_{proj_hash}_{i}", False):
+            selected.append(str(i))
+
+    if len(selected) == channel_count:
+        values[param_key] = "all"
+    elif selected:
+        values[param_key] = ",".join(selected)
+    # If none selected, leave whatever value was already collected
+
+    return values
+
+
 def _collect_from_session(keys: list[str]) -> dict[str, str]:
-    """Helper to collect values from session_state.
+    """Collect parameter values, preferring widget state on current page.
 
-    Args:
-        keys: List of parameter keys to collect.
+    For each key, the widget's session_state value is used when available
+    (it reflects the current UI).  For non-widget keys or when no widget
+    has rendered for a key, the params dict value is used as fallback
+    (maintained by set_param on every widget change).
 
-    Returns:
-        Dictionary of parameter names to string values.
+    This prevents stale session_state mirrors from overwriting correct
+    params dict values during batch_update_params.
     """
     values = {}
+    pipe_delimited_keys = {
+        "post_selected_tiff_targets",
+        "post_selected_zarr_dirs",
+        "post_selected_artifact_items",
+        "post_layer_name_components",
+    }
+    params = st.session_state.get("params", {})
+
     for key in keys:
-        if key in st.session_state:
-            value = st.session_state[key]
-            if isinstance(value, bool):
-                values[key] = str(value).lower()
-            elif value is None:
-                values[key] = ""
+        # Start with session_state value (widget source of truth on current page)
+        value = st.session_state.get(key)
+
+        # Check if the params dict has a more recent value.
+        # set_param() always updates params, but can only update session_state
+        # for string-typed keys (params.py line 2982).  Non-string values
+        # (bools, ints, floats from sync_widget_state_from_params) can become
+        # stale when an aliased widget's on_change fires set_param().
+        if value is not None and key in params:
+            params_val = params.get(key)
+            if params_val is not None:
+                # Normalize session_state value for comparison
+                if isinstance(value, bool):
+                    ss_str = str(value).lower()
+                else:
+                    ss_str = str(value)
+                if params_val != ss_str:
+                    value = params_val
+
+        if value is None:
+            # Key not in session_state — fall back to params dict
+            if key in params and params.get(key) is not None:
+                value = params[key]
             else:
-                values[key] = str(value)
+                continue
+
+        if isinstance(value, bool):
+            values[key] = str(value).lower()
+        elif isinstance(value, list):
+            sep = "|" if key in pipe_delimited_keys else ","
+            values[key] = sep.join(str(item) for item in value)
+        elif value is None:
+            values[key] = ""
+        else:
+            values[key] = str(value)
     return values
+
+
+def _serialize_session_value(value) -> str:
+    """Serialize a session_state value to the canonical CSV representation."""
+    if isinstance(value, bool):
+        return str(value).lower()
+    if isinstance(value, list):
+        return ",".join(str(item) for item in value)
+    if value is None:
+        return ""
+    return str(value)
 
 
 def collect_segment_widgets() -> dict[str, str]:
@@ -47,6 +137,31 @@ def collect_segment_widgets() -> dict[str, str]:
         Dictionary of segmentation parameter names to string values.
     """
     keys = [
+        # Structure segmentation (Nellie)
+        "seg_structure_enable",
+        "seg_structure_input_source",
+        "seg_structure_channel_index",
+        "seg_nellie_label_level",
+        "seg_nellie_device",
+        "seg_nellie_low_memory",
+        "seg_nellie_max_chunk_voxels",
+        "seg_nellie_filter_remove_edges",
+        "seg_nellie_filter_min_radius_um",
+        "seg_nellie_filter_max_radius_um",
+        "seg_nellie_filter_alpha_sq",
+        "seg_nellie_filter_beta_sq",
+        "seg_nellie_filter_frob_thresh",
+        "seg_nellie_filter_frob_thresh_division",
+        "seg_nellie_filter_max_threshold_samples",
+        "seg_nellie_label_threshold",
+        "seg_nellie_label_otsu_thresh_intensity",
+        "seg_nellie_label_chunk_z",
+        "seg_nellie_label_flush_interval",
+        "seg_nellie_label_min_radius_um",
+        "seg_nellie_label_threshold_sampling_pixels",
+        "seg_nellie_label_histogram_nbins",
+        "seg_nellie_network_min_radius_um",
+        "seg_nellie_network_max_radius_um",
         # Debug and skip settings
         "seg_debug_mode",
         "seg_skip_if_exists",
@@ -58,6 +173,7 @@ def collect_segment_widgets() -> dict[str, str]:
         # Input sources
         "seg_nuclei_input_source",
         "seg_cell_input_source",
+        # (seg_lf_nuclei/seg_lf_cell removed — replaced by unified input source approach)
         # Anisotropy override
         "seg_anisotropy_override",
         "seg_anisotropy_override_value",
@@ -165,6 +281,19 @@ def collect_segment_widgets() -> dict[str, str]:
         "seg_enable_crop_preprocessing",
         "seg_crop_percentile_low",
         "seg_crop_percentile_high",
+        "seg_crop_normalize",
+        "seg_crop_norm3d",
+        "seg_crop_invert",
+        "seg_crop_sharpen_radius",
+        "seg_crop_smooth_radius",
+        "seg_crop_tile_norm_blocksize",
+        # Merged output saves
+        "seg_save_merged_analysis",
+        "seg_save_merged_crops",
+        # Use cropped input
+        "seg_use_cropped",
+        # GPU device selection
+        "seg_gpu_devices_select",
         # I/O and performance
         "seg_workers",
         "seg_io_max_workers",
@@ -225,8 +354,11 @@ def collect_preprocess_widgets() -> dict[str, str]:
     keys = [
         # General
         "debug_mode",
+        "debug_mode_preproc",
         # Crop settings
         "crop_enabled",
+        "crop_use_label_free",
+        "crop_save_outputs",
         "crop_percentage",
         "crop_xy_only",
         "crop_remove_zero_padding",
@@ -262,6 +394,7 @@ def collect_preprocess_widgets() -> dict[str, str]:
         "zatt_save_plots",
         "zatt_save_fits",
         "zatt_skip_if_exists",
+        "zatt_regenerate_plots_only",
         # Z-attenuation advanced
         "zatt_channels",
         "zatt_apply_gain",
@@ -331,8 +464,33 @@ def collect_preprocess_widgets() -> dict[str, str]:
         "parallel_scenes",
         # Intensity analysis
         "intensity_sample_count",
+        # Label-free prediction
+        "label_free_enabled",
+        "label_free_backend",
+        "lf_model_variant",
+        "lf_model_variant_path",
+        # Label-free performance tuning
+        "lf_roi_size",
+        "lf_sw_batch_size",
+        "lf_overlap",
+        # Label-free rescaling
+        "lf_rescale_mode",
+        "lf_ch0_out_min",
+        "lf_ch0_out_max",
+        "lf_ch1_out_min",
+        "lf_ch1_out_max",
     ]
-    return _collect_from_session(keys)
+    values = _collect_from_session(keys)
+
+    # Resolve channel selection params from live checkbox widgets.
+    # The session_state mirror "denoise_channels" can be stale if a full
+    # widget resync ran on this rerun.  The actual checkboxes (keyed as
+    # "{prefix}_ch_{proj_hash}_{i}") are the source of truth.
+    values = _resolve_channel_checkboxes(values, "denoise_channels", "denoise")
+    values = _resolve_channel_checkboxes(values, "blackref_channels", "blackref")
+    values = _resolve_channel_checkboxes(values, "zatt_channels", "zatt")
+
+    return values
 
 
 def collect_track_widgets() -> dict[str, str]:
@@ -350,6 +508,7 @@ def collect_track_widgets() -> dict[str, str]:
         "track_max_gap_dist_um",
         "track_physical_units",
         "track_masks_folder",
+        "track_mask_channel_index",
         "track_max_tracking_distance",
         "track_cost_weights",
         "track_mitosis_detection",
@@ -377,7 +536,6 @@ def collect_track_widgets() -> dict[str, str]:
         "track_min_overlap_fraction",
         "track_split_on_outlier_step",
         "track_outlier_k_sigma",
-        "track_use_features",
         "track_relabel_cyto",
         "track_nuc_cell_enforcement",
         # Post-filtering
@@ -415,11 +573,7 @@ def collect_track_widgets() -> dict[str, str]:
         "track_gpu_slots_per_device",
         "track_gpu_auto_tune",
         "track_workers",
-        "track_chunk_frames",
-        "track_prefetch",
         "track_output_format",
-        "track_save_lineage",
-        "track_save_costs",
         "track_skip_existing",
         "track_debug",
         # I/O and output
@@ -509,6 +663,7 @@ def collect_features_widgets() -> dict[str, str]:
         "feat_compartment_encoding",
         "feature_output_format",
         "feat_split_tp",
+        "feat_split_scene",
         "feat_include_meta",
         "feat_physical_units",
         # Performance
@@ -519,9 +674,7 @@ def collect_features_widgets() -> dict[str, str]:
         "feat_clear_cache",
         "feat_io_workers",
         "feat_compute_workers",
-        "feat_chunk_size",
         "feat_prefetch",
-        "feat_memory_limit",
     ]
     return _collect_from_session(keys)
 
@@ -541,6 +694,7 @@ def collect_io_widgets() -> dict[str, str]:
         "tp_range",
         "nuclei_channel_index",
         "cyto_channel_index",
+        "bf_channel_index",
         "debug_mode",
         "debug_auto_reload",
         "debug_params_csv_path",
@@ -559,6 +713,117 @@ def collect_io_widgets() -> dict[str, str]:
         "anisotropy_ratio",
     ]
     return _collect_from_session(keys)
+
+
+def collect_load_data_widgets() -> dict[str, str]:
+    """Collect all load-data widget values from session_state.
+
+    Returns:
+        Dictionary of load-data parameter names to string values.
+    """
+    keys = [
+        # IO/General
+        "raw",
+        "input_mode",
+        "project_root",
+        "file_list_csv",
+        "tp_range",
+        "br_path",
+        # Channel indices
+        "nuclei_channel_index",
+        "cyto_channel_index",
+        "bf_channel_index",
+        "channel_count",
+        # Channel names
+        "ch0_name",
+        "ch1_name",
+        "ch2_name",
+        "ch3_name",
+        "channels_to_process",
+        # Label-free channel indices
+        "lf_nuclei_channel_index",
+        "lf_cell_channel_index",
+        # Voxel/metadata
+        "voxel_xy_um",
+        "voxel_z_um",
+        "anisotropy_ratio",
+        # Crop settings
+        "crop_enabled",
+        "crop_use_label_free",
+        "crop_percentage",
+        "crop_xy_only",
+        "crop_use_gpu",
+        "crop_min_component_pct",
+        "crop_remove_zero_padding",
+        "crop_apply_br",
+        "crop_use_specific_timepoint",
+        "crop_timepoint",
+        "crop_roi_channel",
+        "crop_z_detect_channels",
+        "crop_threshold_mode",
+        "crop_threshold_percentile",
+        "crop_threshold_manual",
+        "crop_save_outputs",
+        # Crop bounds (per-file, set by calculation)
+        "crop_mode",
+        "crop_z_min",
+        "crop_z_max",
+        "crop_y_min",
+        "crop_y_max",
+        "crop_x_min",
+        "crop_x_max",
+        # Debug
+        "debug_mode",
+    ]
+    values = _collect_from_session(keys)
+
+    # Crop widgets use alias keys that differ from the canonical param names.
+    # Those aliases are the source of truth for what the user actually selected,
+    # so they must override any stale canonical values in session_state.
+    if "csv_crop_roi_channel_sel" in st.session_state:
+        values["crop_roi_channel"] = _serialize_session_value(st.session_state["csv_crop_roi_channel_sel"])
+    elif "crop_roi_channel" in st.session_state:
+        values["crop_roi_channel"] = _serialize_session_value(st.session_state["crop_roi_channel"])
+
+    if "csv_crop_z_channels" in st.session_state:
+        values["crop_z_detect_channels"] = _serialize_session_value(st.session_state["csv_crop_z_channels"])
+    elif "crop_z_channels" in st.session_state:
+        values["crop_z_detect_channels"] = _serialize_session_value(st.session_state["crop_z_channels"])
+    elif "crop_z_detect_channels" in st.session_state:
+        values["crop_z_detect_channels"] = _serialize_session_value(st.session_state["crop_z_detect_channels"])
+
+    if "csv_crop_min_component_pct" in st.session_state:
+        values["crop_min_component_pct"] = _serialize_session_value(st.session_state["csv_crop_min_component_pct"])
+    if "load_data_crop_min_component_pct_slider" in st.session_state:
+        values["crop_min_component_pct"] = _serialize_session_value(
+            st.session_state["load_data_crop_min_component_pct_slider"]
+        )
+    if "load_data_csv_crop_min_component_pct_slider" in st.session_state:
+        values["crop_min_component_pct"] = _serialize_session_value(
+            st.session_state["load_data_csv_crop_min_component_pct_slider"]
+        )
+    if "csv_crop_pct" in st.session_state:
+        values["crop_percentage"] = _serialize_session_value(st.session_state["csv_crop_pct"])
+    if "csv_crop_xy_only_cb" in st.session_state:
+        values["crop_xy_only"] = _serialize_session_value(st.session_state["csv_crop_xy_only_cb"])
+    if "csv_crop_use_gpu_cb" in st.session_state:
+        values["crop_use_gpu"] = _serialize_session_value(st.session_state["csv_crop_use_gpu_cb"])
+    if "csv_crop_remove_zero_padding_cb" in st.session_state:
+        values["crop_remove_zero_padding"] = _serialize_session_value(
+            st.session_state["csv_crop_remove_zero_padding_cb"]
+        )
+    if "csv_crop_apply_br_cb" in st.session_state:
+        values["crop_apply_br"] = _serialize_session_value(st.session_state["csv_crop_apply_br_cb"])
+    if "csv_crop_enabled_cb" in st.session_state:
+        values["crop_enabled"] = _serialize_session_value(st.session_state["csv_crop_enabled_cb"])
+    if "csv_crop_use_specific_tp_cb" in st.session_state:
+        values["crop_use_specific_timepoint"] = _serialize_session_value(
+            st.session_state["csv_crop_use_specific_tp_cb"]
+        )
+    if "csv_crop_tp" in st.session_state:
+        values["crop_timepoint"] = _serialize_session_value(int(st.session_state["csv_crop_tp"]) - 1)
+
+    return values
 
 
 def collect_postprocessing_widgets() -> dict[str, str]:
@@ -639,6 +904,7 @@ def collect_all_widgets() -> dict[str, str]:
     """
     all_widgets = {}
     all_widgets.update(collect_io_widgets())
+    all_widgets.update(collect_load_data_widgets())
     all_widgets.update(collect_preprocess_widgets())
     all_widgets.update(collect_segment_widgets())
     all_widgets.update(collect_track_widgets())

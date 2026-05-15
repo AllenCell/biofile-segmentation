@@ -18,6 +18,7 @@ import pandas as pd
 import tifffile
 from bioio import BioImage
 
+from bfs2.io.czi_reader import CZIReader
 from bfs2.io.remote_file_utils import RemoteND2Reader, get_bioimage_kwargs, get_file_extension
 
 # Import cross-platform path utilities
@@ -150,7 +151,9 @@ def _read_and_correct_zstack(
         return (output_file, None, True)
 
     # Determine file type and optimal reader
-    is_nd2 = get_file_extension(raw_path_str) == "nd2"
+    file_ext = get_file_extension(raw_path_str)
+    is_nd2 = file_ext == "nd2"
+    is_czi = file_ext == "czi"
     is_remote = is_url_path(raw_path_str)
     use_nd2_reader = is_nd2 and (is_remote or use_nd2_reader_local)
 
@@ -158,32 +161,36 @@ def _read_and_correct_zstack(
     t_start = time.time()
     log_step(f"Loading Z-stack data for S{scene_idx}_C{ch}_T{tp + 1:04d}", debug_mode)
 
+    # Build crop tuple if enabled (shared by ND2 and CZI readers)
+    read_crop = None
+    if crop_enabled and crop_params:
+        z_start = crop_params.get("z_start", 0)
+        z_end = crop_params.get("z_end")
+        y_start = crop_params.get("y_start", 0)
+        y_end = crop_params.get("y_end")
+        x_start = crop_params.get("x_start", 0)
+        x_end = crop_params.get("x_end")
+        if z_end is not None and y_end is not None and x_end is not None:
+            read_crop = (z_start, z_end, y_start, y_end, x_start, x_end)
+            logger.info(
+                f"[CROP_OPT] Using 3D crop for read_zstack: Z[{z_start}:{z_end}], Y[{y_start}:{y_end}], X[{x_start}:{x_end}]"
+            )
+        else:
+            logger.warning(
+                f"[CROP_OPT] Crop params incomplete - z_end={z_end}, y_end={y_end}, x_end={x_end}. Reading full volume."
+            )
+
     img = None
     try:
         if use_nd2_reader:
             reader_type = "remote" if is_remote else "local"
             log_step(f"Using RemoteND2Reader ({reader_type}, {nd2_reader_threads} threads): {raw_path_str}", debug_mode)
-
-            nd2_crop = None
-            if crop_enabled and crop_params:
-                z_start = crop_params.get("z_start", 0)
-                z_end = crop_params.get("z_end")
-                y_start = crop_params.get("y_start", 0)
-                y_end = crop_params.get("y_end")
-                x_start = crop_params.get("x_start", 0)
-                x_end = crop_params.get("x_end")
-                if z_end is not None and y_end is not None and x_end is not None:
-                    nd2_crop = (z_start, z_end, y_start, y_end, x_start, x_end)
-                    logger.info(
-                        f"[CROP_OPT] Using 3D crop for read_zstack: Z[{z_start}:{z_end}], Y[{y_start}:{y_end}], X[{x_start}:{x_end}]"
-                    )
-                else:
-                    logger.warning(
-                        f"[CROP_OPT] Crop params incomplete - z_end={z_end}, y_end={y_end}, x_end={x_end}. Reading full volume."
-                    )
-
             with RemoteND2Reader(raw_path_str) as reader:
-                z_stack = reader.read_zstack(t=tp, c=ch, s=scene_idx, max_workers=nd2_reader_threads, crop=nd2_crop)
+                z_stack = reader.read_zstack(t=tp, c=ch, s=scene_idx, max_workers=nd2_reader_threads, crop=read_crop)
+        elif is_czi:
+            log_step(f"Using CZIReader ({nd2_reader_threads} threads): {raw_path_str}", debug_mode)
+            with CZIReader(raw_path_str) as reader:
+                z_stack = reader.read_zstack(t=tp, c=ch, s=scene_idx, max_workers=nd2_reader_threads, crop=read_crop)
         else:
             log_step(f"Opening BioImage for thread: {raw_path_str}", debug_mode)
             remote_kwargs = get_bioimage_kwargs(raw_path_str)
@@ -281,6 +288,9 @@ def _write_tiff(output_file: Path, z_stack: np.ndarray, debug_mode: bool = False
     """Write a Z-stack to TIFF file with zstd compression."""
     t_start = time.time()
     log_step(f"Writing TIFF for {output_file.stem}", debug_mode)
+    # Ensure C-contiguous layout (tifffile/zstd compression requires it)
+    if not z_stack.flags["C_CONTIGUOUS"]:
+        z_stack = np.ascontiguousarray(z_stack)
     tifffile.imwrite(
         str(output_file),
         z_stack,
@@ -427,11 +437,14 @@ def _extract_multi_channel_timepoint(
         return results
 
     # Read all needed channels in a single pass
-    is_nd2 = get_file_extension(raw_path_str) == "nd2"
+    file_ext = get_file_extension(raw_path_str)
+    is_nd2 = file_ext == "nd2"
+    is_czi = file_ext == "czi"
     use_nd2_reader = is_nd2 and use_nd2_reader_local
+    use_czi_reader = is_czi
 
-    if not use_nd2_reader:
-        # Fall back to individual reads for non-ND2 files
+    if not use_nd2_reader and not use_czi_reader:
+        # Fall back to individual reads for non-ND2/CZI files
         for ch in channels_to_read:
             result = _extract_single_channel_timepoint(
                 raw_path_str=raw_path_str,
@@ -454,10 +467,10 @@ def _extract_multi_channel_timepoint(
             results.append(result)
         return results
 
-    # ND2 multi-channel read path
+    # Multi-channel read path (ND2 or CZI)
     t_start = time.time()
 
-    nd2_crop = None
+    read_crop = None
     if crop_enabled and crop_params:
         z_start = crop_params.get("z_start", 0)
         z_end = crop_params.get("z_end")
@@ -466,16 +479,26 @@ def _extract_multi_channel_timepoint(
         x_start = crop_params.get("x_start", 0)
         x_end = crop_params.get("x_end")
         if z_end is not None and y_end is not None and x_end is not None:
-            nd2_crop = (z_start, z_end, y_start, y_end, x_start, x_end)
+            read_crop = (z_start, z_end, y_start, y_end, x_start, x_end)
 
-    with RemoteND2Reader(raw_path_str) as reader:
-        z_stacks = reader.read_zstack_multichannel(
-            t=tp,
-            channels=channels_to_read,
-            s=scene_idx,
-            max_workers=nd2_reader_threads,
-            crop=nd2_crop,
-        )
+    if use_nd2_reader:
+        with RemoteND2Reader(raw_path_str) as reader:
+            z_stacks = reader.read_zstack_multichannel(
+                t=tp,
+                channels=channels_to_read,
+                s=scene_idx,
+                max_workers=nd2_reader_threads,
+                crop=read_crop,
+            )
+    else:
+        with CZIReader(raw_path_str) as reader:
+            z_stacks = reader.read_zstack_multichannel(
+                t=tp,
+                channels=channels_to_read,
+                s=scene_idx,
+                max_workers=nd2_reader_threads,
+                crop=read_crop,
+            )
 
     log_array_operation(
         f"Multi-channel read S{scene_idx}_C{channels_to_read}_T{tp + 1:04d}",
@@ -579,11 +602,13 @@ def extract_scenes_to_tiff(
     output_dir.mkdir(parents=True, exist_ok=True)
 
     # Get worker and skip-if-exists settings (need early for debug_mode)
-    is_nd2 = get_file_extension(raw_path_str) == "nd2"
+    file_ext = get_file_extension(raw_path_str)
+    is_nd2 = file_ext == "nd2"
+    is_czi = file_ext == "czi"
     use_nd2_reader_local = str(params.get("use_nd2_reader_local", "True")).lower() in ("true", "1", "yes")
     nd2_reader_threads = int(params.get("io_workers", 4))
 
-    # Separate read parallelism from inner ND2 thread count to avoid thread oversubscription.
+    # Separate read parallelism from inner thread count to avoid thread oversubscription.
     # With io_workers=12 and no separation: 12 outer × 12 inner = 144 threads all seeking
     # on the same file, causing massive SMB/NFS contention and bursty throughput.
     # extraction_read_workers controls OUTER parallelism (concurrent Z-stack reads).
@@ -606,11 +631,14 @@ def extract_scenes_to_tiff(
     # Each Z-stack ≈ 1.1 GB for 153×1952×1952 uint16. Buffer of 12 ≈ 13 GB.
     extraction_write_buffer = int(params.get("extraction_write_buffer", 12))
 
-    if is_nd2 and use_nd2_reader_local:
+    # Both ND2 and CZI use the parallel reader pipeline with outer/inner thread split
+    use_parallel_reader = (is_nd2 and use_nd2_reader_local) or is_czi
+    if use_parallel_reader:
         max_workers = extraction_read_workers
         total_threads = max_workers * nd2_reader_threads
+        fmt = "ND2" if is_nd2 else "CZI"
         logger.info(
-            f"ND2 extraction pipeline: {max_workers} read workers x {nd2_reader_threads} threads/read = "
+            f"{fmt} extraction pipeline: {max_workers} read workers x {nd2_reader_threads} threads/read = "
             f"{total_threads} total read threads, {extraction_write_workers} write workers, "
             f"buffer={extraction_write_buffer}"
         )
@@ -639,8 +667,7 @@ def extract_scenes_to_tiff(
         # Use simple pattern: {stem}_S{idx}/*.tif
         scenes_to_check = scenes or "all"
         logger.debug(
-            f"[SKIP_CHECK] Early exit check: output_dir={output_dir}, "
-            f"stem={raw_path_stem}, scenes={scenes_to_check}"
+            f"[SKIP_CHECK] Early exit check: output_dir={output_dir}, stem={raw_path_stem}, scenes={scenes_to_check}"
         )
         if scenes_to_check.lower() == "all":
             # Check for ANY scene folder with TIFFs (we don't know count yet)
@@ -649,9 +676,7 @@ def extract_scenes_to_tiff(
             dir_count = sum(1 for d in existing_scene_dirs if d.is_dir())
             has_tifs = all(any(d.glob("*.tif")) for d in existing_scene_dirs if d.is_dir()) if dir_count > 0 else False
             if existing_scene_dirs and has_tifs:
-                logger.info(
-                    f"[SKIP] All {dir_count} scene folder(s) already have TIFFs - skipping extraction"
-                )
+                logger.info(f"[SKIP] All {dir_count} scene folder(s) already have TIFFs - skipping extraction")
                 return
             else:
                 logger.debug(
@@ -675,8 +700,7 @@ def extract_scenes_to_tiff(
                     scene_dir = output_dir / f"{raw_path_stem}_S{s_idx}"
                     if not scene_dir.exists() or not any(scene_dir.glob("*.tif")):
                         logger.debug(
-                            f"[SKIP_CHECK] Scene dir missing or empty: {scene_dir} "
-                            f"(exists={scene_dir.exists()})"
+                            f"[SKIP_CHECK] Scene dir missing or empty: {scene_dir} (exists={scene_dir.exists()})"
                         )
                         all_exist = False
                         break
@@ -690,7 +714,16 @@ def extract_scenes_to_tiff(
     logger.info(f"Output directory: {output_dir}")
 
     # Check if this is a remote ND2 file
-    is_remote_nd2 = is_url_path(raw_path_str) and get_file_extension(raw_path_str) == "nd2"
+    is_remote_nd2 = is_url_path(raw_path_str) and is_nd2
+
+    # Create a simple dims-like object for compatibility with crop code
+    class SimpleDims:
+        def __init__(self, c, t, z, y, x):
+            self.C = c
+            self.T = t
+            self.Z = z
+            self.Y = y
+            self.X = x
 
     # Check metadata cache first to avoid expensive reload
     cached_meta = get_cached_metadata(raw_path_str)
@@ -703,9 +736,10 @@ def extract_scenes_to_tiff(
         num_z = cached_meta["num_z"]
         img = None  # Don't need img when using cache
     else:
-        # Load image metadata
-        # For remote ND2: use RemoteND2Reader (streams metadata via HTTP byte-range)
-        # For local files and remote CZI: use BioImage
+        # Load image metadata using the optimal reader for each format:
+        # - Remote ND2: RemoteND2Reader (streams metadata via HTTP byte-range)
+        # - CZI: CZIReader (fast pylibczirw metadata, no BioImage overhead)
+        # - Other: BioImage (generic fallback)
         if is_remote_nd2:
             with PerformanceTimer("Loading remote ND2 metadata via byte-range", debug_mode):
                 logger.info("Using RemoteND2Reader for S3/HTTP streaming (no file download)")
@@ -714,19 +748,20 @@ def extract_scenes_to_tiff(
                 num_channels = nd2_reader.num_channels
                 num_timepoints = nd2_reader.num_timepoints
                 num_z = nd2_reader.num_z
-
-                # Create a simple dims-like object for compatibility with crop code
-                class SimpleDims:
-                    def __init__(self, c, t, z, y, x):
-                        self.C = c
-                        self.T = t
-                        self.Z = z
-                        self.Y = y
-                        self.X = x
-
                 dims = SimpleDims(num_channels, num_timepoints, num_z, nd2_reader.height, nd2_reader.width)
                 nd2_reader.close()
-                img = None  # Not used for remote ND2
+                img = None
+        elif is_czi:
+            with PerformanceTimer("Loading CZI metadata via pylibczirw", debug_mode):
+                logger.info("Using CZIReader for fast CZI metadata (no BioImage)")
+                czi_reader = CZIReader(raw_path_str)
+                num_scenes = czi_reader.num_scenes
+                num_channels = czi_reader.num_channels
+                num_timepoints = czi_reader.num_timepoints
+                num_z = czi_reader.num_z
+                dims = SimpleDims(num_channels, num_timepoints, num_z, czi_reader.height, czi_reader.width)
+                czi_reader.close()
+                img = None
         else:
             with PerformanceTimer("Loading BioImage metadata", debug_mode):
                 remote_kwargs = get_bioimage_kwargs(raw_path_str)
@@ -777,7 +812,8 @@ def extract_scenes_to_tiff(
 
                 if len(file_rows) > 0 and "crop_z_min" in file_rows.columns:
                     for _, row in file_rows.iterrows():
-                        scene_idx = int(row.get("scene", 0))
+                        _scene_val = row.get("scene_index", row.get("scene", 0))
+                        scene_idx = int(_scene_val) if pd.notna(_scene_val) else 0
                         # Check if crop coords are valid for this scene
                         z_min = row.get("crop_z_min")
                         z_max = row.get("crop_z_max")
@@ -853,6 +889,17 @@ def extract_scenes_to_tiff(
                 crop_xy_only = str(params.get("crop_xy_only", "True")).lower() in ("true", "1", "yes")
                 crop_roi_channel = int(params.get("crop_roi_channel", 0))
                 crop_timepoint = int(params.get("crop_timepoint", 0))
+                n_real_channels = int(params.get("channel_count", dims.C or 1))
+
+                # If crop_roi_channel is a virtual label-free channel (beyond real channels),
+                # fall back to the brightfield channel (channel 0) for crop calculation
+                if crop_roi_channel >= n_real_channels:
+                    bf_ch = int(params.get("bf_channel_index", 0))
+                    logger.info(
+                        f"crop_roi_channel={crop_roi_channel} is a virtual channel "
+                        f"(file has {n_real_channels} channels). Using brightfield C={bf_ch} for crop."
+                    )
+                    crop_roi_channel = bf_ch
 
                 try:
                     from .crop import calculate_test_crop_coords
@@ -862,13 +909,27 @@ def extract_scenes_to_tiff(
                         f"Loading reference volume for crop calculation (scene={ref_scene}, ch={crop_roi_channel}, tp={crop_timepoint})..."
                     )
 
-                    if is_remote_nd2:
+                    if is_remote_nd2 or (is_nd2 and use_nd2_reader_local):
                         with RemoteND2Reader(raw_path_str) as reader:
-                            ref_volume = reader.read_zstack(t=crop_timepoint, c=crop_roi_channel)
+                            ref_volume = reader.read_zstack(t=crop_timepoint, c=crop_roi_channel, s=ref_scene)
+                    elif is_czi:
+                        with CZIReader(raw_path_str) as reader:
+                            ref_volume = reader.read_zstack(
+                                t=crop_timepoint, c=crop_roi_channel, s=ref_scene, max_workers=nd2_reader_threads
+                            )
                     else:
-                        if num_scenes > 1:
+                        if img is not None and num_scenes > 1:
                             img.set_scene(ref_scene)
-                        ref_volume = img.get_image_dask_data("ZYX", C=crop_roi_channel, T=crop_timepoint).compute()
+                        if img is not None:
+                            ref_volume = img.get_image_dask_data("ZYX", C=crop_roi_channel, T=crop_timepoint).compute()
+                        else:
+                            remote_kwargs = get_bioimage_kwargs(raw_path_str)
+                            with BioImage(raw_path_str, **remote_kwargs) as fallback_img:
+                                if num_scenes > 1:
+                                    fallback_img.set_scene(ref_scene)
+                                ref_volume = fallback_img.get_image_dask_data(
+                                    "ZYX", C=crop_roi_channel, T=crop_timepoint
+                                ).compute()
 
                     crop_coords, orig_dims, cropped_dims = calculate_test_crop_coords(
                         ref_volume, crop_percentage=crop_percentage, crop_xy_only=crop_xy_only, params=params
@@ -921,7 +982,7 @@ def extract_scenes_to_tiff(
         logger.info(f"[!] No tp_range specified -> Processing ALL {num_timepoints} timepoint(s): {timepoints}")
 
     # Parse channel selection parameter (CRITICAL FIX)
-    channels_str = params.get("channels_to_process", "all").strip()
+    channels_str = params.get("channels_to_process", "all").strip().strip("[]")
 
     if channels_str.lower() == "all":
         # Process all channels
@@ -951,6 +1012,23 @@ def extract_scenes_to_tiff(
     if debug_mode:
         logger.info(f"[DEBUG] File has {num_timepoints} total timepoints, filtering to: {timepoints}")
         logger.info(f"[DEBUG] File has {num_channels} total channels, filtering to: {channels}")
+
+    # Clean up stale channel files from previous runs with different channel selection.
+    # Without this, re-running with channels=[0,1,3] leaves C2 files from an old
+    # all-channels run, causing downstream steps to process the wrong channels.
+    channel_set = set(channels)
+    if channel_set != set(range(num_channels)):
+        import re as _re
+
+        for scene_idx in scene_indices:
+            scene_folder = output_dir / f"{raw_path_stem}_S{scene_idx}"
+            if not scene_folder.exists():
+                continue
+            for tif in scene_folder.glob("*.tif"):
+                m = _re.search(r"_C(\d+)_", tif.name)
+                if m and int(m.group(1)) not in channel_set:
+                    logger.info(f"[CLEANUP] Removing stale channel file: {tif.name}")
+                    tif.unlink()
 
     # Build list of all (scene, channel, timepoint) tasks using FILTERED lists
     # Pre-filter to skip existing outputs BEFORE downloading (much more efficient)
@@ -1006,10 +1084,10 @@ def extract_scenes_to_tiff(
         return
 
     # Determine if multi-channel batching should be used.
-    # For interleaved ND2, each frame contains ALL channels. Reading channels
-    # separately re-reads identical bytes. Batching reads each frame ONCE and
-    # extracts all channels, providing Nx I/O savings.
-    use_multichannel_batch = is_nd2 and use_nd2_reader_local and len(channels) > 1
+    # For ND2: interleaved frames contain ALL channels; batching reads each frame ONCE.
+    # For CZI: channels are separate but we parallelize all (channel, z) reads together.
+    # Both benefit from reduced reader open/close overhead per timepoint.
+    use_multichannel_batch = ((is_nd2 and use_nd2_reader_local) or is_czi) and len(channels) > 1
 
     # Group tasks by (scene, timepoint) for multi-channel batching
     if use_multichannel_batch:

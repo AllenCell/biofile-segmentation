@@ -16,11 +16,13 @@ Requires: pip install pyinstaller
 from __future__ import annotations
 
 import argparse
+import glob
 import platform
 import re
 import shutil
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -64,11 +66,24 @@ def read_repo_url() -> str:
 
 def patch_installer_constants(version: str, repo_url: str) -> str:
     """Read installer source and patch in current version/repo info."""
+    pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text())
+    base_deps = pyproject["project"].get("dependencies", [])
+    optional_deps = pyproject["project"].get("optional-dependencies", {})
     source = (INSTALLER_DIR / "bfs2_installer.py").read_text()
     source = source.replace('BFS2_VERSION = "__VERSION__"', f'BFS2_VERSION = "{version}"')
     source = re.sub(
         r'BFS2_REPO_URL = "[^"]*"',
         f'BFS2_REPO_URL = "{repo_url}"',
+        source,
+    )
+    source = re.sub(
+        r"BFS2_BASE_DEPS = \[.*\]  # __BASE_DEPS__",
+        f"BFS2_BASE_DEPS = {repr(base_deps)}",
+        source,
+    )
+    source = re.sub(
+        r"BFS2_OPTIONAL_DEPS = \{.*\}  # __OPTIONAL_DEPS__",
+        f"BFS2_OPTIONAL_DEPS = {repr(optional_deps)}",
         source,
     )
     return source
@@ -90,9 +105,14 @@ def build_spec(
     # Collect data files
     datas = []
     if bundle_source:
+        wheel_path = build_bundled_wheel()
+        datas.append((str(wheel_path), "bundled_wheels"))
+
         # Bundle key source files for offline install
         bundle_items = [
             "pyproject.toml",
+            "README.md",
+            "LICENSE",
             "bfs2/",
             "BFS.py",
             "requirements.txt",
@@ -101,7 +121,7 @@ def build_spec(
         for item in bundle_items:
             src = REPO_ROOT / item
             if src.exists():
-                datas.append((str(src), f"bfs2_source/{item}"))
+                datas.append((str(src), "bfs2_source"))
 
     datas_str = repr(datas)
 
@@ -161,6 +181,37 @@ exe = EXE(
     spec_path = build_dir / "bfs2_installer.spec"
     spec_path.write_text(spec_content)
     return spec_path
+
+
+def build_bundled_wheel() -> Path:
+    """Build a wheel that the installer can install without reading pyproject.toml."""
+    wheel_dir = REPO_ROOT / "build" / "installer_build" / "bundled_wheels"
+    if wheel_dir.exists():
+        shutil.rmtree(wheel_dir)
+    wheel_dir.mkdir(parents=True, exist_ok=True)
+
+    cmd = [
+        sys.executable,
+        "-m",
+        "pip",
+        "wheel",
+        "--no-deps",
+        "--no-build-isolation",
+        "--wheel-dir",
+        str(wheel_dir),
+        str(REPO_ROOT),
+    ]
+    result = subprocess.run(cmd, cwd=REPO_ROOT, timeout=1800, capture_output=True, text=True)
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"Wheel build failed (exit {result.returncode}):\n"
+            f"stdout: {result.stdout}\nstderr: {result.stderr}"
+        )
+
+    wheels = sorted(glob.glob(str(wheel_dir / "bfs2-*.whl")))
+    if not wheels:
+        raise RuntimeError(f"No BFS2 wheel found in {wheel_dir}")
+    return Path(wheels[-1])
 
 
 def main():

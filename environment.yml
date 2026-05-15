@@ -17,12 +17,12 @@ channels:
 
 dependencies:
   # Python version
-  - python=3.12
+  - python=3.13
 
   # PyTorch with CUDA (from pytorch channel)
   - pytorch>=2.10
   - torchvision>=0.25
-  - pytorch-cuda=12.4
+  - pytorch-cuda=13.1
 
   # Core scientific packages
   - numpy>=2.4
@@ -66,7 +66,13 @@ dependencies:
   - pip
   - pip:
       # Segmentation
-      - cellpose>=4.0.8
+      - cellpose>=4.0.9
+
+      # Organelle segmentation
+      - nellie>=1.0.3
+
+      # Image processing
+      - opencv-python-headless>=4.13
 
       # CuPy for GPU (CUDA 13.x)
       - cupy-cuda13x>=14.0
@@ -82,7 +88,7 @@ dependencies:
       - ome-types>=0.6
 
       # Visualization
-      - napari>=0.6.6
+      - napari>=0.7.0
       - napari-ome-zarr>=0.6
       - magicgui>=0.10
       - vispy>=0.16

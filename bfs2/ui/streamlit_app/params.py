@@ -46,6 +46,12 @@ DEFAULT_PARAMS = [
         "Stage": "io",
         "Description": "Cytoplasm channel index (set in Load Data)",
     },
+    {
+        "Parameter": "bf_channel_index",
+        "Value": "",
+        "Stage": "io",
+        "Description": "Brightfield channel index for label-free prediction (set in Load Data)",
+    },
     {"Parameter": "debug_mode", "Value": "False", "Stage": "general", "Description": "Enable verbose debug logging"},
     {
         "Parameter": "debug_auto_reload",
@@ -66,10 +72,34 @@ DEFAULT_PARAMS = [
         "Description": "Path to filelist CSV to auto-load",
     },
     {"Parameter": "channel_count", "Value": "0", "Stage": "io", "Description": "Number of channels in raw data"},
+    {"Parameter": "br_path", "Value": "", "Stage": "io", "Description": "Path to black reference file"},
+    {
+        "Parameter": "file_list_csv",
+        "Value": "",
+        "Stage": "io",
+        "Description": "Path to file list CSV for multi-file mode",
+    },
     # Crop - Settings
-    {"Parameter": "crop_enabled", "Value": "False", "Stage": "load_data", "Description": "Enable test cropping"},
+    {
+        "Parameter": "crop_enabled",
+        "Value": "False",
+        "Stage": "load_data",
+        "Description": "Enable 3D bounding box cropping",
+    },
+    {
+        "Parameter": "crop_use_label_free",
+        "Value": "False",
+        "Stage": "load_data",
+        "Description": "Use label-free prediction for crop ROI detection",
+    },
+    {
+        "Parameter": "crop_save_outputs",
+        "Value": "False",
+        "Stage": "load_data",
+        "Description": "Save ROI visualization and histogram stats to LoadData folder",
+    },
     {"Parameter": "crop_percentage", "Value": "20", "Stage": "load_data", "Description": "Crop percentage (10-50%)"},
-    {"Parameter": "crop_xy_only", "Value": "True", "Stage": "load_data", "Description": "Crop XY only"},
+    {"Parameter": "crop_xy_only", "Value": "False", "Stage": "load_data", "Description": "Crop XY only"},
     {
         "Parameter": "crop_remove_zero_padding",
         "Value": "False",
@@ -99,9 +129,33 @@ DEFAULT_PARAMS = [
     {"Parameter": "crop_mode", "Value": "auto", "Stage": "load_data", "Description": "Crop mode: auto, manual, none"},
     {
         "Parameter": "crop_apply_br",
-        "Value": "False",
+        "Value": "True",
         "Stage": "load_data",
         "Description": "Apply BR subtraction before ROI detection",
+    },
+    {
+        "Parameter": "crop_min_component_pct",
+        "Value": "30.0",
+        "Stage": "load_data",
+        "Description": "Minimum component percentage for crop ROI",
+    },
+    {
+        "Parameter": "crop_threshold_mode",
+        "Value": "percentile",
+        "Stage": "load_data",
+        "Description": "Crop threshold mode: percentile, manual",
+    },
+    {
+        "Parameter": "crop_threshold_percentile",
+        "Value": "95.0",
+        "Stage": "load_data",
+        "Description": "Percentile threshold for crop ROI detection",
+    },
+    {
+        "Parameter": "crop_threshold_manual",
+        "Value": "100",
+        "Stage": "load_data",
+        "Description": "Manual threshold for crop ROI detection",
     },
     # Crop - Bounds (per-file, used when calculated)
     {"Parameter": "crop_z_min", "Value": "", "Stage": "load_data", "Description": "Crop Z minimum"},
@@ -120,6 +174,12 @@ DEFAULT_PARAMS = [
         "Value": "all",
         "Stage": "io",
         "Description": "Channels to process (comma-separated or 'all')",
+    },
+    {
+        "Parameter": "debug_mode_preproc",
+        "Value": "False",
+        "Stage": "preprocessing",
+        "Description": "Enable debug mode for preprocessing",
     },
     # Black Reference
     {
@@ -206,6 +266,12 @@ DEFAULT_PARAMS = [
         "Value": "True",
         "Stage": "preprocessing",
         "Description": "Skip if output exists",
+    },
+    {
+        "Parameter": "zatt_regenerate_plots_only",
+        "Value": "False",
+        "Stage": "preprocessing",
+        "Description": "Only regenerate diagnostic plots without reprocessing",
     },
     # Z-Attenuation - Advanced Settings
     {
@@ -294,6 +360,110 @@ DEFAULT_PARAMS = [
         "Stage": "preprocessing",
         "Description": "Compress output TIFFs",
     },
+    # Label-Free Prediction
+    {
+        "Parameter": "label_free_enabled",
+        "Value": "False",
+        "Stage": "preprocessing",
+        "Description": "Enable label-free prediction from brightfield",
+    },
+    {
+        "Parameter": "label_free_backend",
+        "Value": "pytorch",
+        "Stage": "preprocessing",
+        "Description": "Label-free inference backend (pytorch or tensorrt)",
+    },
+    {
+        "Parameter": "label_free_model_dir",
+        "Value": "models/labelfree",
+        "Stage": "preprocessing",
+        "Description": "Directory containing label-free model subdirectories",
+    },
+    {
+        "Parameter": "lf_roi_size",
+        "Value": "",
+        "Stage": "preprocessing",
+        "Description": "Label-free inference patch size (e.g., 32,256,256). Empty = use model config default.",
+    },
+    {
+        "Parameter": "lf_sw_batch_size",
+        "Value": "4",
+        "Stage": "preprocessing",
+        "Description": "Sliding window batch size for label-free inference (higher = faster TRT, more VRAM)",
+    },
+    {
+        "Parameter": "lf_overlap",
+        "Value": "0.25",
+        "Stage": "preprocessing",
+        "Description": "Sliding window overlap ratio (0.0-0.5, higher = better stitching, slower)",
+    },
+    {
+        "Parameter": "lf_model_variant",
+        "Value": "",
+        "Stage": "preprocessing",
+        "Description": "Label-free model variant name (e.g., Nikon_40x_WI_case0)",
+    },
+    {
+        "Parameter": "lf_model_variant_path",
+        "Value": "",
+        "Stage": "preprocessing",
+        "Description": "Full resolved path to label-free model variant directory (for provenance)",
+    },
+    {
+        "Parameter": "lf_nuclei_ckpt_path",
+        "Value": "",
+        "Stage": "preprocessing",
+        "Description": "Full path to nuclei label-free model checkpoint (for provenance)",
+    },
+    {
+        "Parameter": "lf_cell_ckpt_path",
+        "Value": "",
+        "Stage": "preprocessing",
+        "Description": "Full path to cell label-free model checkpoint (for provenance)",
+    },
+    {
+        "Parameter": "lf_nuclei_channel_index",
+        "Value": "",
+        "Stage": "preprocessing",
+        "Description": "Virtual channel index for label-free nuclei (auto-set)",
+    },
+    {
+        "Parameter": "lf_cell_channel_index",
+        "Value": "",
+        "Stage": "preprocessing",
+        "Description": "Virtual channel index for label-free cell (auto-set)",
+    },
+    # Label-free rescaling
+    {
+        "Parameter": "lf_rescale_mode",
+        "Value": "dynamic",
+        "Stage": "preprocessing",
+        "Description": "Label-free rescaling method: dynamic (percentile) or constant (user-set thresholds)",
+    },
+    {
+        "Parameter": "lf_ch0_out_min",
+        "Value": "0.0",
+        "Stage": "preprocessing",
+        "Description": "Label-free nuclei (ch0) output float min threshold",
+    },
+    {
+        "Parameter": "lf_ch0_out_max",
+        "Value": "1.0",
+        "Stage": "preprocessing",
+        "Description": "Label-free nuclei (ch0) output float max threshold",
+    },
+    {
+        "Parameter": "lf_ch1_out_min",
+        "Value": "0.0",
+        "Stage": "preprocessing",
+        "Description": "Label-free cell (ch1) output float min threshold",
+    },
+    {
+        "Parameter": "lf_ch1_out_max",
+        "Value": "1.0",
+        "Stage": "preprocessing",
+        "Description": "Label-free cell (ch1) output float max threshold",
+    },
     # Denoise - Core Settings
     {"Parameter": "denoise_enabled", "Value": "False", "Stage": "denoise", "Description": "Run CP3 denoising"},
     {"Parameter": "denoise_model", "Value": "denoise_cyto3", "Stage": "denoise", "Description": "Denoise model name"},
@@ -354,7 +524,7 @@ DEFAULT_PARAMS = [
     {"Parameter": "cp3_env_name", "Value": "bfs2-cp3", "Stage": "denoise", "Description": "Environment name for CP3"},
     {
         "Parameter": "cp3_env_type",
-        "Value": "conda",
+        "Value": "venv",
         "Stage": "denoise",
         "Description": "Environment type: conda, uv, or venv",
     },
@@ -513,12 +683,6 @@ DEFAULT_PARAMS = [
     {"Parameter": "anisotropy_ratio", "Value": "", "Stage": "metadata", "Description": "Z/XY anisotropy ratio"},
     # Segmentation - General
     {
-        "Parameter": "seg_input_source",
-        "Value": "Raw Denoised",
-        "Stage": "segment",
-        "Description": "Input source for segmentation (legacy, use seg_nuclei_input_source)",
-    },
-    {
         "Parameter": "seg_nuclei_input_source",
         "Value": "Raw Denoised",
         "Stage": "segment",
@@ -530,8 +694,164 @@ DEFAULT_PARAMS = [
         "Stage": "segment",
         "Description": "Input source for cell segmentation (non-denoised for brightfield)",
     },
+    {
+        "Parameter": "seg_structure_enable",
+        "Value": "False",
+        "Stage": "segment",
+        "Description": "Enable structure segmentation (Nellie)",
+    },
+    {
+        "Parameter": "seg_structure_input_source",
+        "Value": "Raw (no preprocessing)",
+        "Stage": "segment",
+        "Description": "Input source for structure segmentation",
+    },
+    {
+        "Parameter": "seg_structure_channel_index",
+        "Value": "0",
+        "Stage": "segment",
+        "Description": "Channel index for structure segmentation input",
+    },
+    {
+        "Parameter": "seg_nellie_label_level",
+        "Value": "organelle",
+        "Stage": "segment",
+        "Description": "Nellie label level: organelle, branch",
+    },
+    {
+        "Parameter": "seg_nellie_device",
+        "Value": "auto",
+        "Stage": "segment",
+        "Description": "Nellie execution backend: auto, cpu, gpu",
+    },
+    {
+        "Parameter": "seg_nellie_low_memory",
+        "Value": "False",
+        "Stage": "segment",
+        "Description": "Use Nellie low-memory execution paths",
+    },
+    {
+        "Parameter": "seg_nellie_max_chunk_voxels",
+        "Value": "1000000",
+        "Stage": "segment",
+        "Description": "Maximum voxels per Nellie low-memory chunk",
+    },
+    {
+        "Parameter": "seg_nellie_filter_remove_edges",
+        "Value": "False",
+        "Stage": "segment",
+        "Description": "Aggressively zero edge responses in Nellie filter",
+    },
+    {
+        "Parameter": "seg_nellie_filter_min_radius_um",
+        "Value": "0.25",
+        "Stage": "segment",
+        "Description": "Minimum Frangi structure radius in micrometers",
+    },
+    {
+        "Parameter": "seg_nellie_filter_max_radius_um",
+        "Value": "1.0",
+        "Stage": "segment",
+        "Description": "Maximum Frangi structure radius in micrometers",
+    },
+    {
+        "Parameter": "seg_nellie_filter_alpha_sq",
+        "Value": "0.5",
+        "Stage": "segment",
+        "Description": "Nellie Frangi alpha_sq parameter",
+    },
+    {
+        "Parameter": "seg_nellie_filter_beta_sq",
+        "Value": "0.5",
+        "Stage": "segment",
+        "Description": "Nellie Frangi beta_sq parameter",
+    },
+    {
+        "Parameter": "seg_nellie_filter_frob_thresh",
+        "Value": "",
+        "Stage": "segment",
+        "Description": "Optional fixed Nellie Frangi Frobenius threshold",
+    },
+    {
+        "Parameter": "seg_nellie_filter_frob_thresh_division",
+        "Value": "2.0",
+        "Stage": "segment",
+        "Description": "Division factor for Nellie auto Frobenius threshold",
+    },
+    {
+        "Parameter": "seg_nellie_filter_max_threshold_samples",
+        "Value": "1000000",
+        "Stage": "segment",
+        "Description": "Maximum samples for Nellie filter threshold estimation",
+    },
+    {
+        "Parameter": "seg_nellie_label_threshold",
+        "Value": "",
+        "Stage": "segment",
+        "Description": "Optional fixed threshold for Nellie labelling",
+    },
+    {
+        "Parameter": "seg_nellie_label_otsu_thresh_intensity",
+        "Value": "False",
+        "Stage": "segment",
+        "Description": "Use Otsu intensity thresholding in Nellie labelling",
+    },
+    {
+        "Parameter": "seg_nellie_label_chunk_z",
+        "Value": "",
+        "Stage": "segment",
+        "Description": "Optional Z chunk size for Nellie labelling",
+    },
+    {
+        "Parameter": "seg_nellie_label_flush_interval",
+        "Value": "1",
+        "Stage": "segment",
+        "Description": "How often Nellie flushes label memmaps to disk",
+    },
+    {
+        "Parameter": "seg_nellie_label_min_radius_um",
+        "Value": "0.25",
+        "Stage": "segment",
+        "Description": "Minimum object radius kept after Nellie labelling",
+    },
+    {
+        "Parameter": "seg_nellie_label_threshold_sampling_pixels",
+        "Value": "1000000",
+        "Stage": "segment",
+        "Description": "Maximum sampled pixels for Nellie label threshold estimation",
+    },
+    {
+        "Parameter": "seg_nellie_label_histogram_nbins",
+        "Value": "256",
+        "Stage": "segment",
+        "Description": "Histogram bins for Nellie label threshold estimation",
+    },
+    {
+        "Parameter": "seg_nellie_network_min_radius_um",
+        "Value": "0.20",
+        "Stage": "segment",
+        "Description": "Minimum radius for Nellie network analysis",
+    },
+    {
+        "Parameter": "seg_nellie_network_max_radius_um",
+        "Value": "1.0",
+        "Stage": "segment",
+        "Description": "Maximum radius for Nellie network analysis",
+    },
     {"Parameter": "seg_run_nuclei", "Value": "True", "Stage": "segment", "Description": "Run nuclei segmentation"},
     {"Parameter": "seg_run_cyto", "Value": "False", "Stage": "segment", "Description": "Run cell segmentation"},
+    {
+        "Parameter": "seg_lf_nuclei",
+        "Value": "False",
+        "Stage": "segment",
+        "Description": "Segment label-free nuclei channel",
+    },
+    {
+        "Parameter": "seg_lf_cell",
+        "Value": "False",
+        "Stage": "segment",
+        "Description": "Segment label-free cell channel",
+    },
     {"Parameter": "seg_downsample", "Value": "2", "Stage": "segment", "Description": "Downsample factor"},
     {"Parameter": "seg_batch_size", "Value": "32", "Stage": "segment", "Description": "Batch size for inference"},
     {
@@ -547,12 +867,12 @@ DEFAULT_PARAMS = [
         "Stage": "segment",
         "Description": "Use GPU for Cellpose segmentation",
     },
-    {"Parameter": "seg_gpu_device", "Value": "0", "Stage": "segment", "Description": "Primary GPU device ID"},
+    {"Parameter": "seg_gpu_device", "Value": "auto", "Stage": "segment", "Description": "Primary GPU device ID"},
     {
         "Parameter": "seg_gpu_devices",
-        "Value": "0",
+        "Value": "auto",
         "Stage": "segment",
-        "Description": "GPU device IDs (comma-separated)",
+        "Description": "GPU device IDs (comma-separated, or 'auto' for all)",
     },
     {
         "Parameter": "seg_gpu_slots_per_device",
@@ -1191,6 +1511,60 @@ DEFAULT_PARAMS = [
         "Stage": "segment",
         "Description": "Crop percentile high for contrast stretch",
     },
+    {
+        "Parameter": "seg_crop_normalize",
+        "Value": "True",
+        "Stage": "segment",
+        "Description": "Normalize crop for re-segmentation",
+    },
+    {
+        "Parameter": "seg_crop_norm3d",
+        "Value": "True",
+        "Stage": "segment",
+        "Description": "Normalize crop across 3D volume",
+    },
+    {
+        "Parameter": "seg_crop_invert",
+        "Value": "False",
+        "Stage": "segment",
+        "Description": "Invert crop intensity for re-segmentation",
+    },
+    {
+        "Parameter": "seg_crop_sharpen_radius",
+        "Value": "0",
+        "Stage": "segment",
+        "Description": "Sharpen radius for crop preprocessing",
+    },
+    {
+        "Parameter": "seg_crop_smooth_radius",
+        "Value": "0",
+        "Stage": "segment",
+        "Description": "Smooth radius for crop preprocessing",
+    },
+    {
+        "Parameter": "seg_crop_tile_norm_blocksize",
+        "Value": "0",
+        "Stage": "segment",
+        "Description": "Tile normalization block size for crop preprocessing",
+    },
+    {
+        "Parameter": "seg_save_merged_analysis",
+        "Value": "True",
+        "Stage": "segment",
+        "Description": "Save merged cell analysis data",
+    },
+    {
+        "Parameter": "seg_save_merged_crops",
+        "Value": "True",
+        "Stage": "segment",
+        "Description": "Save merged cell crop images",
+    },
+    {
+        "Parameter": "seg_use_cropped",
+        "Value": "False",
+        "Stage": "segment",
+        "Description": "Use cropped data for segmentation",
+    },
     # Segmentation - I/O and Performance
     {"Parameter": "seg_workers", "Value": "4", "Stage": "segment", "Description": "Parallel workers for segmentation"},
     {"Parameter": "seg_io_max_workers", "Value": "4", "Stage": "segment", "Description": "I/O worker threads"},
@@ -1214,7 +1588,7 @@ DEFAULT_PARAMS = [
         "Stage": "segment",
         "Description": "Mask resize method: nearest, linear",
     },
-    {"Parameter": "seg_skip_existing", "Value": "False", "Stage": "segment", "Description": "Skip if output exists"},
+    {"Parameter": "seg_skip_if_exists", "Value": "False", "Stage": "segment", "Description": "Skip if output exists"},
     {"Parameter": "seg_verbose_logging", "Value": "False", "Stage": "segment", "Description": "Verbose logging"},
     {"Parameter": "seg_debug_mode", "Value": "False", "Stage": "segment", "Description": "Debug mode"},
     {
@@ -1522,6 +1896,7 @@ DEFAULT_PARAMS = [
         "Description": "Add timestamp to output filename",
     },
     {"Parameter": "feat_split_tp", "Value": "False", "Stage": "features", "Description": "Split output by timepoint"},
+    {"Parameter": "feat_split_scene", "Value": "False", "Stage": "features", "Description": "Split output by scene"},
     {"Parameter": "feat_include_meta", "Value": "True", "Stage": "features", "Description": "Include metadata columns"},
     {
         "Parameter": "feat_physical_units",
@@ -1533,9 +1908,9 @@ DEFAULT_PARAMS = [
     {"Parameter": "feature_use_gpu", "Value": "True", "Stage": "features", "Description": "Use GPU acceleration"},
     {
         "Parameter": "feat_gpu_device",
-        "Value": "0",
+        "Value": "auto",
         "Stage": "features",
-        "Description": "GPU device IDs (comma-separated)",
+        "Description": "GPU device IDs (comma-separated, or 'auto' for all)",
     },
     {"Parameter": "feat_gpu_batch", "Value": "10000", "Stage": "features", "Description": "Objects per GPU batch"},
     {
@@ -1546,14 +1921,7 @@ DEFAULT_PARAMS = [
     },
     {"Parameter": "feat_io_workers", "Value": "4", "Stage": "features", "Description": "I/O workers"},
     {"Parameter": "feat_compute_workers", "Value": "8", "Stage": "features", "Description": "Compute workers"},
-    {
-        "Parameter": "feat_chunk_size",
-        "Value": "1000",
-        "Stage": "features",
-        "Description": "Objects per processing chunk",
-    },
     {"Parameter": "feat_prefetch", "Value": "16", "Stage": "features", "Description": "Prefetch queue size"},
-    {"Parameter": "feat_memory_limit", "Value": "16", "Stage": "features", "Description": "Memory limit (GB)"},
     # Tracking - Core Settings
     {
         "Parameter": "track_method",
@@ -1592,6 +1960,12 @@ DEFAULT_PARAMS = [
         "Description": "Use physical units (µm) instead of pixels",
     },
     {"Parameter": "track_masks_folder", "Value": "", "Stage": "track", "Description": "Input mask folder for tracking"},
+    {
+        "Parameter": "track_mask_channel_index",
+        "Value": "",
+        "Stage": "track",
+        "Description": "Channel index filter for selected tracking mask source",
+    },
     {
         "Parameter": "track_max_tracking_distance",
         "Value": "50.0",
@@ -1718,12 +2092,12 @@ DEFAULT_PARAMS = [
     },
     # Tracking - Performance
     {"Parameter": "track_use_gpu", "Value": "True", "Stage": "track", "Description": "GPU acceleration for tracking"},
-    {"Parameter": "track_gpu_device", "Value": "0", "Stage": "track", "Description": "GPU device ID"},
+    {"Parameter": "track_gpu_device", "Value": "auto", "Stage": "track", "Description": "GPU device ID"},
     {
         "Parameter": "track_gpu_devices",
-        "Value": "0",
+        "Value": "auto",
         "Stage": "track",
-        "Description": "GPU device IDs (comma-separated)",
+        "Description": "GPU device IDs (comma-separated, or 'auto' for all)",
     },
     {
         "Parameter": "track_gpu_slots_per_device",
@@ -1738,25 +2112,11 @@ DEFAULT_PARAMS = [
         "Description": "Auto-tune tracking GPU slots",
     },
     {"Parameter": "track_workers", "Value": "8", "Stage": "track", "Description": "Worker threads for tracking"},
-    {"Parameter": "track_chunk_frames", "Value": "100", "Stage": "track", "Description": "Frames per processing chunk"},
-    {"Parameter": "track_prefetch", "Value": "2", "Stage": "track", "Description": "Prefetch factor for I/O"},
     {
         "Parameter": "track_output_format",
-        "Value": "parquet",
+        "Value": "csv",
         "Stage": "track",
         "Description": "Output format: parquet, csv, hdf5",
-    },
-    {
-        "Parameter": "track_save_lineage",
-        "Value": "True",
-        "Stage": "track",
-        "Description": "Save parent-daughter relationships",
-    },
-    {
-        "Parameter": "track_save_costs",
-        "Value": "False",
-        "Stage": "track",
-        "Description": "Save LAP cost matrices (debug)",
     },
     {
         "Parameter": "track_skip_existing",
@@ -1850,13 +2210,6 @@ DEFAULT_PARAMS = [
         "Value": "False",
         "Stage": "visualization",
         "Description": "Show label outlines only",
-    },
-    {"Parameter": "viz_timepoint", "Value": "0", "Stage": "visualization", "Description": "Starting timepoint"},
-    {
-        "Parameter": "viz_preview_z",
-        "Value": "50",
-        "Stage": "visualization",
-        "Description": "Default Z slice for preview",
     },
     # Visualization - Quick Preview
     {"Parameter": "preview_source", "Value": "", "Stage": "visualization", "Description": "Preview data source"},
@@ -2478,6 +2831,7 @@ def update_params_in_csv(
     updates: dict[str, str],
     remove_prefix: str = None,
     stage_hint: str = None,
+    backup: bool = False,
 ) -> dict[str, str]:
     """Update specific parameters in CSV file."""
     if not csv_path.exists():
@@ -2515,7 +2869,7 @@ def update_params_in_csv(
     df["_sort_order"] = df["Parameter"].apply(lambda x: default_order.get(x, max_order + hash(x) % 1000))
     df = df.sort_values("_sort_order").drop(columns=["_sort_order"])
 
-    save_params_csv(csv_path, df.to_dict(orient="records"), backup=False)
+    save_params_csv(csv_path, df.to_dict(orient="records"), backup=backup)
     return load_params_csv(csv_path)
 
 
@@ -2559,19 +2913,38 @@ def project_root_changed() -> bool:
 
 
 def init_params() -> dict[str, str]:
-    """Initialize parameters from CSV or defaults."""
+    """Initialize parameters from CSV or defaults.
+
+    If the loaded CSV contains a ``project_root`` value that differs from the
+    current session project root, automatically switch to that project root and
+    reload from its CSV.  This ensures the app honours the project_root saved in
+    the CSV rather than always defaulting to ``Path.cwd() / "project"``.
+    """
     csv_path = get_params_csv_path()
     project_root = Path(st.session_state.get("project_root", "project"))
     params = ensure_default_params(csv_path)
+
+    # If the CSV specifies a different project_root, follow it and reload
+    csv_project_root = params.get("project_root", "").strip()
+    if csv_project_root and Path(csv_project_root) != project_root:
+        candidate = Path(csv_project_root)
+        candidate_csv = candidate / "configs" / "processing_parameters.csv"
+        if candidate_csv.exists():
+            st.session_state["project_root"] = str(candidate)
+            project_root = candidate
+            csv_path = candidate_csv
+            params = ensure_default_params(csv_path)
+
     st.session_state["params"] = params
     st.session_state["params_csv_path"] = csv_path
     st.session_state["params_project_root"] = str(project_root)
+    st.session_state["_params_widget_reload_required"] = True
     return params
 
 
 def get_params() -> dict[str, str]:
     """Get current parameters from session state."""
-    if "params" not in st.session_state:
+    if "params" not in st.session_state or project_root_changed():
         return init_params()
     return st.session_state["params"]
 
@@ -2584,21 +2957,40 @@ def reload_params_from_csv() -> dict[str, str]:
     st.session_state["params"] = params
     st.session_state["params_csv_path"] = csv_path
     st.session_state["params_project_root"] = str(project_root)
+    st.session_state["_params_widget_reload_required"] = True
     return params
 
 
 def set_param(name: str, value: Any, save: bool = True) -> None:
     """Set a parameter value and optionally save to CSV."""
     params = get_params()
-    params[name] = str(value)
+    str_value = str(value)
+    params[name] = str_value
     st.session_state["params"] = params
+
+    # Keep the top-level session_state mirror in sync for non-widget keys.
+    # Widget collectors (collect_preprocess_widgets, etc.) read from
+    # st.session_state[name] which is only hydrated once by the global sync.
+    # Without this update, collectors read stale values and overwrite the
+    # correct params dict value during batch_update_params.
+    # Only update string-valued mirrors (set by sync_widget_state_from_params).
+    # Skip bool/int/float keys which are widget-owned.
+    # try/except catches string-keyed widgets (selectbox, text_input) that
+    # Streamlit also stores as strings but still owns after rendering.
+    if name in st.session_state and name != "params":
+        existing = st.session_state[name]
+        if isinstance(existing, str):
+            try:
+                st.session_state[name] = str_value
+            except Exception:
+                pass  # Widget owns this key in the current run
 
     if save:
         csv_path = get_cached_params_csv_path()
-        update_params_in_csv(csv_path, {name: str(value)})
+        update_params_in_csv(csv_path, {name: str_value})
 
 
-def batch_update_params(updates: dict[str, Any], save: bool = True) -> dict[str, str]:
+def batch_update_params(updates: dict[str, Any], save: bool = True, backup: bool = False) -> dict[str, str]:
     """Update multiple parameters atomically.
 
     This function collects all widget values and saves them in a single CSV write,
@@ -2608,6 +3000,7 @@ def batch_update_params(updates: dict[str, Any], save: bool = True) -> dict[str,
     Args:
         updates: Dictionary mapping parameter names to values.
         save: If True, write to CSV file. If False, only update session_state.
+        backup: If True, create a timestamped backup of the params CSV.
 
     Returns:
         Updated params dictionary.
@@ -2626,6 +3019,10 @@ def batch_update_params(updates: dict[str, Any], save: bool = True) -> dict[str,
             params[key] = str(value)
 
     st.session_state["params"] = params
+    # Do not force a global CSV -> widget resync for ordinary batch writes.
+    # Callers that intentionally loaded a different params file should use
+    # init_params()/reload_params_from_csv()/load_params_csv_simple(), which do
+    # request a full widget reload.
 
     if save:
         csv_path = get_cached_params_csv_path()
@@ -2640,7 +3037,7 @@ def batch_update_params(updates: dict[str, Any], save: bool = True) -> dict[str,
                 string_updates[k] = ""
             else:
                 string_updates[k] = str(v)
-        update_params_in_csv(csv_path, string_updates)
+        update_params_in_csv(csv_path, string_updates, backup=backup)
 
     return params
 
@@ -2658,18 +3055,17 @@ def load_params_csv_simple(csv_path: str | Path) -> dict[str, str]:
     params = load_params_csv(path)
     st.session_state["params"] = params
     st.session_state["params_csv_path"] = path
+    st.session_state["_params_widget_reload_required"] = True
     return params
 
 
 def save_params_csv_simple(csv_path: str | Path | None = None) -> None:
-    """Save current session parameters to CSV.
+    """Save current params dict to CSV.
 
-    Reads widget values directly from session_state using param names as keys.
-    Only saves params defined in DEFAULT_PARAMS to maintain consistent ordering.
-
-    Important: For params like 'input_mode' that are initialized by both
-    init_state() and widgets, we only use session_state values if they differ
-    from AppState defaults (indicating a widget actually set them).
+    The params dict is maintained by set_param() — every widget change calls
+    set_param which updates the dict.  This function simply writes it to disk
+    in DEFAULT_PARAMS order.  No session_state merge is needed because
+    set_param already keeps the dict current.
     """
     if csv_path is None:
         csv_path = get_params_csv_path()
@@ -2677,70 +3073,6 @@ def save_params_csv_simple(csv_path: str | Path | None = None) -> None:
         csv_path = Path(csv_path)
 
     params = get_params()
-
-    # Get AppState defaults to detect which session_state values came from init_state
-    # vs being set by actual widgets
-    try:
-        from .state import _DEFAULT_STATE
-
-        appstate_defaults = {
-            field: getattr(_DEFAULT_STATE, field, None) for field in dir(_DEFAULT_STATE) if not field.startswith("_")
-        }
-    except (ImportError, AttributeError):
-        appstate_defaults = {}
-
-    # Params whose canonical value is set by set_param() and should not be
-    # overwritten by the raw widget value in session_state (which may store
-    # display labels, lists, or other non-canonical formats).
-    _SET_PARAM_CANONICAL = {
-        "post_chunk_mode",
-        "post_zarr_format",
-        "post_selected_tiff_targets",
-        "post_selected_zarr_dirs",
-        "post_selected_artifact_items",
-        "post_compression_backend",
-        "post_manifest_format",
-        "post_layer_name_components",
-    }
-
-    # Update params from session_state - but only for widget-set values
-    for param_def in DEFAULT_PARAMS:
-        name = param_def["Parameter"]
-
-        # For params with canonical values already in params dict via
-        # set_param(), skip the widget value which may be a display label
-        # or list instead of the canonical string.
-        if name in _SET_PARAM_CANONICAL and name in params and params[name]:
-            continue
-
-        if name in st.session_state:
-            value = st.session_state[name]
-
-            # Skip if value matches AppState default AND params already has a different value
-            # This prevents init_state defaults from overwriting saved CSV values
-            appstate_default = appstate_defaults.get(name)
-            if appstate_default is not None and value == appstate_default:
-                # Check if params has a non-default value we should preserve
-                existing_value = params.get(name, "")
-                if existing_value and existing_value != str(appstate_default):
-                    continue  # Preserve the existing params value
-
-            # Convert to string appropriately
-            if isinstance(value, bool):
-                params[name] = str(value).lower()
-            elif isinstance(value, list):
-                # Multiselect widgets for folder/artifact selections use pipe
-                # delimiter because folder names may contain commas
-                _PIPE_DELIMITED_PARAMS = {
-                    "post_selected_tiff_targets",
-                    "post_selected_zarr_dirs",
-                    "post_selected_artifact_items",
-                    "post_layer_name_components",
-                }
-                sep = "|" if name in _PIPE_DELIMITED_PARAMS else ","
-                params[name] = sep.join(str(v) for v in value)
-            elif value is not None:
-                params[name] = str(value)
 
     # Save in DEFAULT_PARAMS order ONLY - no custom params appended
     params_rows = []
@@ -2754,6 +3086,20 @@ def save_params_csv_simple(csv_path: str | Path | None = None) -> None:
                 "Description": param_def.get("Description", ""),
             }
         )
+
+    # Preserve plugin_* parameter rows (written by plugin UI via set_param).
+    # These must survive re-saves so CLI headless mode can read them.
+    default_keys = {p["Parameter"] for p in DEFAULT_PARAMS}
+    for key, value in sorted(params.items()):
+        if key.startswith("plugin_") and key not in default_keys:
+            params_rows.append(
+                {
+                    "Parameter": key,
+                    "Value": value,
+                    "Stage": "plugins",
+                    "Description": "",
+                }
+            )
 
     st.session_state["params"] = params
     save_params_csv(csv_path, params_rows)

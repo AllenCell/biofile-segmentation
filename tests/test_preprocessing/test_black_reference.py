@@ -177,7 +177,7 @@ def test_median_project_stack_invalid_file(temp_output_dir):
 
     nonexistent = temp_output_dir / "nonexistent.tif"
 
-    with pytest.raises(ValueError, match="Failed to median-project"):
+    with pytest.raises((ValueError, FileNotFoundError)):
         median_project_stack(nonexistent, scene_index=0)
 
 

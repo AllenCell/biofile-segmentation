@@ -41,6 +41,46 @@ def get_last_roi_mask() -> np.ndarray | None:
     return _last_roi_mask_2d
 
 
+def _threshold_method_priority(name: str) -> int:
+    """Return preference order for equally good threshold candidates."""
+    base = str(name).replace("_fallback", "")
+    priorities = {
+        "gap_detection": 0,
+        "otsu": 1,
+        "background_stats": 2,
+        "percentile": 3,
+        "low_contrast_percentile": 4,
+    }
+    return priorities.get(base, 99)
+
+
+def _select_robust_threshold_candidate(
+    candidates: list[tuple[str, float, float]],
+    min_foreground_fraction: float,
+    max_foreground_fraction: float,
+    target_foreground_fraction: float,
+) -> tuple[float, str, float]:
+    """Choose the most balanced threshold candidate for colony-scale ROI detection."""
+
+    def _score(candidate: tuple[str, float, float]) -> tuple[float, int, float]:
+        name, thr, frac = candidate
+        return (abs(float(frac) - target_foreground_fraction), _threshold_method_priority(name), float(thr))
+
+    valid_candidates = [
+        candidate
+        for candidate in candidates
+        if min_foreground_fraction <= float(candidate[2]) <= max_foreground_fraction
+    ]
+    if valid_candidates:
+        best_name, best_threshold, best_fraction = min(valid_candidates, key=_score)
+        return float(best_threshold), str(best_name), float(best_fraction)
+
+    viable_candidates = [candidate for candidate in candidates if float(candidate[2]) >= 0.00001]
+    pool = viable_candidates or candidates
+    best_name, best_threshold, best_fraction = min(pool, key=_score)
+    return float(best_threshold), f"{best_name}_fallback", float(best_fraction)
+
+
 # =============================================================================
 # Modal Contrast Stretch Helpers (CPU)
 # =============================================================================
@@ -205,7 +245,8 @@ def calculate_optimal_threshold(
 def calculate_robust_threshold(
     volume: np.ndarray,
     min_foreground_fraction: float = 0.0001,
-    max_foreground_fraction: float = 0.08,
+    max_foreground_fraction: float = 0.20,
+    target_foreground_fraction: float = 0.12,
     mad_multiplier: float = 5.0,
     verbose: bool = True,
     modal_stretch_enable: bool = True,
@@ -231,7 +272,9 @@ def calculate_robust_threshold(
     min_foreground_fraction : float, optional
         Minimum acceptable foreground fraction (default: 0.0001 = 0.01%)
     max_foreground_fraction : float, optional
-        Maximum acceptable foreground fraction (default: 0.08 = 8%)
+        Maximum acceptable foreground fraction (default: 0.20 = 20%)
+    target_foreground_fraction : float, optional
+        Preferred foreground fraction for candidate selection (default: 0.12 = 12%)
     mad_multiplier : float, optional
         Multiplier for MAD in background statistics method (default: 5.0)
     verbose : bool, optional
@@ -286,7 +329,7 @@ def calculate_robust_threshold(
         # =====================================================================
         if br_subtracted:
             modal_stretch_enable = False
-            max_foreground_fraction = 0.15  # Colonies can be 10-15% of image
+            max_foreground_fraction = max(max_foreground_fraction, 0.20)
 
         # =====================================================================
         # Optional Modal Contrast Stretching (removes camera offset)
@@ -362,10 +405,13 @@ def calculate_robust_threshold(
         percentile_threshold = None
 
         if mad_too_small:
-            # Standard percentile range for both cases. BR-subtracted volumes are
-            # rescaled to full dynamic range before ROI detection (in crop.py),
-            # so they no longer need special high-percentile treatment.
-            pct_range = [97.0, 98.0, 99.0, 99.5]
+            # BR-subtracted data has background near zero, so a lower starting
+            # percentile captures more real signal (important for Z-extent at
+            # high laser powers where dim tissue tails are still meaningful).
+            if br_subtracted:
+                pct_range = [95.0, 97.0, 98.0, 99.0, 99.5]
+            else:
+                pct_range = [97.0, 98.0, 99.0, 99.5]
             for pct in pct_range:
                 pct_thr = float(xp_percentile(samp, pct))
                 pct_fg_frac = float((samp > pct_thr).mean())
@@ -452,8 +498,9 @@ def calculate_robust_threshold(
                         logger.info(f"Low-contrast: using {pct}th percentile = {pct_thr:.1f} (fg={pct_fg * 100:.2f}%)")
                     break
 
-        # Add gap threshold if valid
-        if gap_threshold is not None and gap_threshold > bg_stats_threshold:
+        # Add gap threshold if valid (skip for BR-subtracted: contrast stretch
+        # creates artificial bimodal noise structure, gap finds noise valley not signal)
+        if gap_threshold is not None and gap_threshold > bg_stats_threshold and not br_subtracted:
             fg_frac = float((samp > gap_threshold).mean())
             candidates.append(("gap_detection", gap_threshold, fg_frac))
 
@@ -475,31 +522,12 @@ def calculate_robust_threshold(
 
         # Select: prefer threshold with foreground fraction in valid range
         # Prioritize gap > percentile > otsu > background_stats
-        selected_threshold = None
-        selected_method = "failed"
-        selected_frac = 0.0
-
-        for name, thr, frac in candidates:
-            if min_foreground_fraction <= frac <= max_foreground_fraction:
-                selected_threshold = thr
-                selected_method = name
-                selected_frac = frac
-                break
-
-        # If no candidate in range, pick the one closest to target (1-3%)
-        # BUT first filter out candidates with negligible foreground (<0.001%)
-        if selected_threshold is None:
-            target_frac = 0.02  # 2% as ideal target for sparse nuclei
-            # Filter out candidates with essentially zero foreground
-            viable_candidates = [c for c in candidates if c[2] >= 0.00001]  # >= 0.001%
-            if viable_candidates:
-                best_candidate = min(viable_candidates, key=lambda x: abs(x[2] - target_frac))
-            else:
-                # All candidates have near-zero foreground - pick the one with lowest threshold
-                best_candidate = min(candidates, key=lambda x: x[1])
-            selected_threshold = best_candidate[1]
-            selected_method = best_candidate[0] + "_fallback"
-            selected_frac = best_candidate[2]
+        selected_threshold, selected_method, selected_frac = _select_robust_threshold_candidate(
+            candidates=candidates,
+            min_foreground_fraction=min_foreground_fraction,
+            max_foreground_fraction=max_foreground_fraction,
+            target_foreground_fraction=target_foreground_fraction,
+        )
 
         debug_info["selected_threshold"] = selected_threshold
         debug_info["selected_method"] = selected_method
@@ -701,7 +729,8 @@ def _apply_modal_stretch_cp(
 def _compute_robust_threshold_cp(
     vol_gpu,
     min_foreground_fraction: float = 0.0001,
-    max_foreground_fraction: float = 0.08,
+    max_foreground_fraction: float = 0.20,
+    target_foreground_fraction: float = 0.12,
     mad_multiplier: float = 5.0,
     verbose: bool = True,
     modal_stretch_enable: bool = True,
@@ -724,7 +753,9 @@ def _compute_robust_threshold_cp(
     min_foreground_fraction : float, optional
         Minimum acceptable foreground fraction (default: 0.0001 = 0.01%)
     max_foreground_fraction : float, optional
-        Maximum acceptable foreground fraction (default: 0.08 = 8%)
+        Maximum acceptable foreground fraction (default: 0.20 = 20%)
+    target_foreground_fraction : float, optional
+        Preferred foreground fraction for candidate selection (default: 0.12 = 12%)
     mad_multiplier : float, optional
         Multiplier for MAD in background statistics method (default: 5.0)
     verbose : bool, optional
@@ -760,7 +791,7 @@ def _compute_robust_threshold_cp(
         # =====================================================================
         if br_subtracted:
             modal_stretch_enable = False
-            max_foreground_fraction = 0.15  # Colonies can be 10-15% of image
+            max_foreground_fraction = max(max_foreground_fraction, 0.20)
 
         # =====================================================================
         # Optional Modal Contrast Stretching (removes camera offset)
@@ -816,10 +847,13 @@ def _compute_robust_threshold_cp(
         percentile_threshold = None
 
         if mad_too_small:
-            # Standard percentile range for both cases. BR-subtracted volumes are
-            # rescaled to full dynamic range before ROI detection (in crop.py),
-            # so they no longer need special high-percentile treatment.
-            pct_range = [97.0, 98.0, 99.0, 99.5]
+            # BR-subtracted data has background near zero, so a lower starting
+            # percentile captures more real signal (important for Z-extent at
+            # high laser powers where dim tissue tails are still meaningful).
+            if br_subtracted:
+                pct_range = [95.0, 97.0, 98.0, 99.0, 99.5]
+            else:
+                pct_range = [97.0, 98.0, 99.0, 99.5]
             for pct in pct_range:
                 pct_thr = float(xp_percentile(samp, pct))
                 pct_fg_frac = float((samp > pct_thr).mean())
@@ -883,7 +917,9 @@ def _compute_robust_threshold_cp(
         # =====================================================================
         candidates = []
 
-        if gap_threshold is not None and gap_threshold > bg_stats_threshold:
+        # Skip gap detection for BR-subtracted data: contrast stretch creates
+        # artificial bimodal noise structure, gap finds noise valley not signal
+        if gap_threshold is not None and gap_threshold > bg_stats_threshold and not br_subtracted:
             fg_frac = float((samp > gap_threshold).mean())
             candidates.append(("gap_detection", gap_threshold, fg_frac))
 
@@ -902,31 +938,12 @@ def _compute_robust_threshold_cp(
 
         debug_info["candidates"] = candidates
 
-        selected_threshold = None
-        selected_method = "failed"
-        selected_frac = 0.0
-
-        for name, thr, frac in candidates:
-            if min_foreground_fraction <= frac <= max_foreground_fraction:
-                selected_threshold = thr
-                selected_method = name
-                selected_frac = frac
-                break
-
-        # If no candidate in range, pick the one closest to target (1-3%)
-        # BUT first filter out candidates with negligible foreground (<0.001%)
-        if selected_threshold is None:
-            target_frac = 0.02  # 2% as ideal target for sparse nuclei
-            # Filter out candidates with essentially zero foreground
-            viable_candidates = [c for c in candidates if c[2] >= 0.00001]  # >= 0.001%
-            if viable_candidates:
-                best_candidate = min(viable_candidates, key=lambda x: abs(x[2] - target_frac))
-            else:
-                # All candidates have near-zero foreground - pick the one with lowest threshold
-                best_candidate = min(candidates, key=lambda x: x[1])
-            selected_threshold = best_candidate[1]
-            selected_method = best_candidate[0] + "_fallback"
-            selected_frac = best_candidate[2]
+        selected_threshold, selected_method, selected_frac = _select_robust_threshold_candidate(
+            candidates=candidates,
+            min_foreground_fraction=min_foreground_fraction,
+            max_foreground_fraction=max_foreground_fraction,
+            target_foreground_fraction=target_foreground_fraction,
+        )
 
         debug_info["selected_threshold"] = selected_threshold
         debug_info["selected_method"] = selected_method
@@ -1060,7 +1077,7 @@ def _compute_adaptive_z_threshold(nz_fracs: np.ndarray) -> float:
     return max(0.005, min(0.05, adaptive))
 
 
-def _find_z_bounds_from_signal_profile(nz_fracs: np.ndarray, dropoff_fraction: float = 0.15) -> tuple[int, int]:
+def _find_z_bounds_from_signal_profile(nz_fracs: np.ndarray, dropoff_fraction: float = 0.05) -> tuple[int, int]:
     """Find Z bounds from per-slice signal profile using relative dropoff detection.
 
     Two-phase algorithm:
@@ -1073,7 +1090,8 @@ def _find_z_bounds_from_signal_profile(nz_fracs: np.ndarray, dropoff_fraction: f
     nz_fracs : np.ndarray
         Per-slice signal fractions (shape: (nz,)), in Z-order.
     dropoff_fraction : float
-        Fraction of peak signal to use as cutoff (default: 0.15 = 15%).
+        Fraction of peak signal to use as cutoff (default: 0.05 = 5%).
+        Lower values capture more of gradual signal tails (e.g. spheroid tops).
 
     Returns
     -------
@@ -1510,9 +1528,22 @@ def detect_roi_gpu(
         x0, x1 = int(x2.min()), int(x2.max()) + 1
 
         # Find Z extent: count foreground per slice within this component's XY footprint
-        fg_small = fg[:, y0:y1, x0:x1]
-        nz_per_slice = cp.sum(fg_small, axis=(1, 2))
-        xy_pixels = fg_small[0].size
+        # Use the same threshold as XY detection so dim Z-boundary slices that
+        # contain real signal are not missed by an overly aggressive Otsu.
+        if br_subtracted:
+            vol_small = vol[:, y0:y1, x0:x1]
+            z_fg_profile = vol_small > thr
+            nz_per_slice = cp.sum(z_fg_profile, axis=(1, 2))
+            xy_pixels = z_fg_profile[0].size
+            logger.info(
+                f"GPU ROI: Z-profile using XY threshold: {thr:.1f} "
+                f"(consistent with XY detection for BR-subtracted data)"
+            )
+            del vol_small, z_fg_profile
+        else:
+            fg_small = fg[:, y0:y1, x0:x1]
+            nz_per_slice = cp.sum(fg_small, axis=(1, 2))
+            xy_pixels = fg_small[0].size
 
         # Combine additional channels for Z-extent detection (e.g., 640/H2B)
         if z_extra_volumes:
@@ -1545,7 +1576,7 @@ def detect_roi_gpu(
         if br_subtracted:
             # After BR subtraction, background≈0 so even dim autofluorescence passes
             # any flat threshold. Use signal profile dropoff to find real tissue boundary.
-            z0, z1 = _find_z_bounds_from_signal_profile(nz_fracs, dropoff_fraction=0.15)
+            z0, z1 = _find_z_bounds_from_signal_profile(nz_fracs, dropoff_fraction=0.05)
         else:
             # Standard method: adaptive flat threshold
             adaptive_z_frac = _compute_adaptive_z_threshold(nz_fracs)
@@ -1642,7 +1673,7 @@ def detect_roi_gpu(
         return (z0, z1, y0, y1, x0, x1)
 
     except Exception as e:
-        logger.debug(f"GPU ROI failed -> {e}")
+        logger.warning(f"GPU ROI failed: {e}; falling back to CPU ROI detection")
         return detect_roi_connected_components(
             volume,
             None,
@@ -2007,7 +2038,6 @@ def detect_roi_connected_components(
         raw_x_min, raw_x_max = min(x_coords), max(x_coords)
         logger.info(
             f"CPU ROI raw detected bounds: Z[{raw_z_min}:{raw_z_max}], Y[{raw_y_min}:{raw_y_max}], X[{raw_x_min}:{raw_x_max}]"
-
         )
 
         # Refine Z bounds with extra channels (mirrors GPU approach lines 1477-1530)
@@ -2030,7 +2060,7 @@ def detect_roi_connected_components(
             # Recompute Z bounds from combined signal profile
             nz_fracs = nz_per_slice / xy_pixels
             if br_subtracted:
-                raw_z_min, raw_z_max = _find_z_bounds_from_signal_profile(nz_fracs, dropoff_fraction=0.15)
+                raw_z_min, raw_z_max = _find_z_bounds_from_signal_profile(nz_fracs, dropoff_fraction=0.05)
             else:
                 adaptive_z_frac = _compute_adaptive_z_threshold(nz_fracs)
                 passing = nz_fracs > adaptive_z_frac

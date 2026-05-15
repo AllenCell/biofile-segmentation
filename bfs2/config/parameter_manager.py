@@ -2,6 +2,7 @@
 CSV serialization/deserialization for BFS2Configuration.
 Handles conversion to/from the processing_parameters.csv format.
 """
+
 import ast
 import csv
 import json
@@ -64,17 +65,25 @@ def _convert_value(field_type, value_str: str) -> Any:
     # Check for Optional types first
     is_optional, inner_type = _is_optional_type(field_type)
     if is_optional:
-        if value_str.lower() in ['none', '']:
+        if value_str.lower() in ["none", ""]:
             return None
         # Use inner type for conversion
         field_type = inner_type
 
     # Handle basic types
-    if field_type is bool or field_type == 'bool':
-        return value_str.lower() in ['true', '1', 'yes']
-    elif field_type is int or field_type == 'int':
+    if field_type is bool or field_type == "bool":
+        normalized = value_str.strip().lower()
+        if normalized in {"true", "1", "yes"}:
+            return True
+        if normalized in {"false", "0", "no"}:
+            return False
+        raise ValueError(
+            f"Invalid boolean value '{value_str}'. "
+            "Use one of: true/false, 1/0, yes/no."
+        )
+    elif field_type is int or field_type == "int":
         return int(value_str)
-    elif field_type is float or field_type == 'float':
+    elif field_type is float or field_type == "float":
         return float(value_str)
     elif _is_list_or_tuple_type(field_type):
         try:
@@ -152,22 +161,26 @@ class ParameterManager:
                 desc = ""
                 if include_descriptions and descriptions and field_name in descriptions:
                     desc = descriptions[field_name]
-                elif field.metadata and 'description' in field.metadata:
-                    desc = field.metadata['description']
-                elif hasattr(field.type, '__doc__') and field.type.__doc__:
+                elif field.metadata and "description" in field.metadata:
+                    desc = field.metadata["description"]
+                elif hasattr(field.type, "__doc__") and field.type.__doc__:
                     # Try to extract from type hint
-                    desc = str(field.type.__doc__).split('\n')[0][:100]
+                    desc = str(field.type.__doc__).split("\n")[0][:100]
 
                 rows.append([field_name, value_str, stage_name, desc])
 
         # Add metadata
-        add_stage("metadata", self.config, {
-            "timestamp": "Processing timestamp",
-            "bfs2_version": "BFS 2.0 version",
-            "pipeline_stages_run": "List of completed pipeline stages",
-            "user": "User who ran the pipeline",
-            "notes": "Additional notes"
-        })
+        add_stage(
+            "metadata",
+            self.config,
+            {
+                "timestamp": "Processing timestamp",
+                "bfs2_version": "BFS 2.0 version",
+                "pipeline_stages_run": "List of completed pipeline stages",
+                "user": "User who ran the pipeline",
+                "notes": "Additional notes",
+            },
+        )
 
         # Add all stages
         stage_descriptions = self._get_stage_descriptions()
@@ -188,7 +201,7 @@ class ParameterManager:
             add_stage(stage_name, stage_obj, stage_descriptions.get(stage_name, {}))
 
         # Write CSV
-        with open(path, 'w', newline='', encoding='utf-8') as f:
+        with open(path, "w", newline="", encoding="utf-8") as f:
             writer = csv.writer(f)
             writer.writerows(rows)
 
@@ -217,12 +230,12 @@ class ParameterManager:
         # Read CSV into dict by stage
         params_by_stage: dict[str, dict[str, str]] = {}
 
-        with open(path, encoding='utf-8') as f:
+        with open(path, encoding="utf-8") as f:
             reader = csv.DictReader(f)
             for row in reader:
-                stage = row['Stage']
-                param = row['Parameter']
-                value = row['Value']
+                stage = row["Stage"]
+                param = row["Parameter"]
+                value = row["Value"]
 
                 if stage not in params_by_stage:
                     params_by_stage[stage] = {}
@@ -297,7 +310,7 @@ class ParameterManager:
                 "voxel_size_z_um": "Z step size in micrometers",
             },
             "crop": {
-                "crop_enabled": "Enable test crop (ROI detection)",
+                "crop_enabled": "Enable 3D bounding box crop (ROI detection)",
                 "crop_percentage": "Percentage of detected ROI to keep",
                 "crop_xy_only": "Only crop XY dimensions, keep full Z",
                 "crop_use_gpu": "Use GPU for ROI detection",
@@ -326,10 +339,9 @@ class ParameterManager:
         }
 
     @classmethod
-    def from_file_with_metadata(cls,
-                                input_path: str,
-                                preset: str = "standard",
-                                scene: int | None = None) -> "ParameterManager":
+    def from_file_with_metadata(
+        cls, input_path: str, preset: str = "standard", scene: int | None = None
+    ) -> "ParameterManager":
         """
         Create parameter manager with auto-detected metadata.
 

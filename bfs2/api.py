@@ -80,6 +80,34 @@ def _get_logger():
         return logging.getLogger(__name__)
 
 
+def _get_config_csv_path(request: BaseRequest) -> str | None:
+    """Extract processing_parameters.csv path from a request."""
+    # Check config_path directly
+    if hasattr(request, "config_path") and request.config_path:
+        p = Path(str(request.config_path))
+        if p.exists() and p.suffix == ".csv":
+            return str(p)
+
+    # Check extra_params for stored path
+    extra = getattr(request, "extra_params", None)
+    if extra and isinstance(extra, dict):
+        csv_path = extra.get("_config_csv_path")
+        if csv_path and Path(str(csv_path)).exists():
+            return str(csv_path)
+
+    # Try standard location relative to output_dir
+    output_dir = getattr(request, "output_dir", None)
+    if output_dir:
+        for candidate in [
+            Path(str(output_dir)) / "configs" / "processing_parameters.csv",
+            Path(str(output_dir)).parent / "configs" / "processing_parameters.csv",
+        ]:
+            if candidate.exists():
+                return str(candidate)
+
+    return None
+
+
 def _write_manifest(request: BaseRequest, result: Any) -> Path | None:
     """Write run manifest and return path."""
     try:
@@ -90,6 +118,39 @@ def _write_manifest(request: BaseRequest, result: Any) -> Path | None:
         log = _get_logger()
         log.warning(f"Failed to write manifest: {e}")
         return None
+
+
+def _write_processing_log(request: BaseRequest, stage: str) -> Path | None:
+    """Write a processing log capturing all request parameters."""
+    try:
+        from .utils.processing_log import write_processing_log
+
+        return write_processing_log(request, stage, request.output_dir)
+    except Exception as e:
+        _get_logger().warning(
+            "Failed to write processing log: stage=%s output_dir=%s error=%s",
+            stage,
+            request.output_dir,
+            e,
+            exc_info=True,
+        )
+        return None
+
+
+def _complete_processing_log(log_path: Path | None, duration_seconds: float, result: Any = None) -> None:
+    """Append runtime summary to a processing log."""
+    try:
+        from .utils.processing_log import complete_processing_log
+
+        complete_processing_log(log_path, duration_seconds, result)
+    except Exception as e:
+        _get_logger().debug(
+            "Failed to complete processing log: path=%s duration_seconds=%.3f error=%s",
+            log_path,
+            duration_seconds,
+            e,
+            exc_info=True,
+        )
 
 
 def run_preprocessing(
@@ -132,6 +193,7 @@ def run_preprocessing(
             analysis_id=request.analysis_id,
             output_dir=request.output_dir,
             input_file=str(request.input_path),
+            config_csv_path=_get_config_csv_path(request),
         )
 
     with context_scope(
@@ -143,6 +205,7 @@ def run_preprocessing(
             f"Starting preprocessing: input={request.input_path}, "
             f"channels={request.channels}, denoise={request.denoise}"
         )
+        _processing_log_path = _write_processing_log(request, "preprocessing")
 
         # Start tracking the preprocessing step
         run_logger.start_step("preprocessing")
@@ -198,15 +261,19 @@ def run_preprocessing(
                     denoise_model=request.denoise_model,
                     crop_enabled=request.crop_enabled,
                     crop_percentage=request.crop_percentage,
+                    label_free_enabled=request.label_free_enabled,
+                    label_free_backend=request.label_free_backend,
+                    label_free_model_dir=request.label_free_model_dir,
+                    label_free_model_variant=request.label_free_model_variant,
                     progress_callback=adapted_progress,
                     extra_params={
                         **(request.extra_params or {}),
-                        "gpu_device": getattr(request, "gpu_device", 0),
+                        "gpu_device": getattr(request, "gpu_device", 0) or 0,
                         "gpu_devices": ",".join(
                             str(d)
-                            for d in (getattr(request, "gpu_devices", None) or [getattr(request, "gpu_device", 0)])
+                            for d in (getattr(request, "gpu_devices", None) or [getattr(request, "gpu_device", 0) or 0])
                         ),
-                        "gpu_slots_per_device": getattr(request, "gpu_slots_per_device", 1),
+                        "gpu_slots_per_device": getattr(request, "gpu_slots_per_device", None) or 1,
                         "gpu_auto_tune": str(getattr(request, "gpu_auto_tune", True)).lower(),
                     },
                 )
@@ -262,6 +329,9 @@ def run_preprocessing(
                 duration_seconds=time.perf_counter() - start_time,
             )
 
+    # Complete processing log with runtime data
+    _complete_processing_log(_processing_log_path, result.duration_seconds, result)
+
     # Write manifest
     result.manifest_path = _write_manifest(request, result)
 
@@ -307,6 +377,7 @@ def run_segmentation(
             analysis_id=request.analysis_id,
             output_dir=request.output_dir,
             input_file=str(request.input_path),
+            config_csv_path=_get_config_csv_path(request),
         )
 
     with context_scope(
@@ -319,6 +390,7 @@ def run_segmentation(
             f"channel={request.channel}, model_nuc={request.model_nuc}, "
             f"model_cyto={request.model_cyto}, gpu={request.use_gpu}"
         )
+        _processing_log_path = _write_processing_log(request, "segmentation")
 
         # Start tracking the segmentation step
         run_logger.start_step("segmentation")
@@ -375,13 +447,55 @@ def run_segmentation(
                 # Note: The existing orchestrator may have a different interface
                 # This is a bridge to the new API
                 try:
+                    req_model_type = getattr(request, "model_type", "cpsam")
+                    req_model_nuc = getattr(request, "model_nuc", "cpsam")
+                    req_model_cyto = getattr(request, "model_cyto", "cpsam")
+                    if req_model_nuc == "cpsam" and req_model_type and req_model_type != "cpsam":
+                        req_model_nuc = req_model_type
+
                     # Build params dict for the orchestrator
                     seg_params = {
+                        # Structure segmentation (Nellie)
+                        "seg_structure_enable": str(getattr(request, "seg_structure_enable", False)).lower(),
+                        "seg_nellie_label_level": str(getattr(request, "nellie_label_level", "organelle"))
+                        .strip()
+                        .lower(),
+                        "seg_nellie_device": getattr(request, "nellie_device", "auto"),
+                        "seg_nellie_low_memory": str(getattr(request, "nellie_low_memory", False)).lower(),
+                        "seg_nellie_max_chunk_voxels": getattr(request, "nellie_max_chunk_voxels", int(1e6)),
+                        "seg_nellie_filter_remove_edges": str(
+                            getattr(request, "nellie_filter_remove_edges", False)
+                        ).lower(),
+                        "seg_nellie_filter_min_radius_um": getattr(request, "nellie_filter_min_radius_um", 0.25),
+                        "seg_nellie_filter_max_radius_um": getattr(request, "nellie_filter_max_radius_um", 1.0),
+                        "seg_nellie_filter_alpha_sq": getattr(request, "nellie_filter_alpha_sq", 0.5),
+                        "seg_nellie_filter_beta_sq": getattr(request, "nellie_filter_beta_sq", 0.5),
+                        "seg_nellie_filter_frob_thresh": getattr(request, "nellie_filter_frob_thresh", None),
+                        "seg_nellie_filter_frob_thresh_division": getattr(
+                            request, "nellie_filter_frob_thresh_division", 2.0
+                        ),
+                        "seg_nellie_filter_max_threshold_samples": getattr(
+                            request, "nellie_filter_max_threshold_samples", int(1e6)
+                        ),
+                        "seg_nellie_label_threshold": getattr(request, "nellie_label_threshold", None),
+                        "seg_nellie_label_otsu_thresh_intensity": str(
+                            getattr(request, "nellie_label_otsu_thresh_intensity", False)
+                        ).lower(),
+                        "seg_nellie_label_chunk_z": getattr(request, "nellie_label_chunk_z", None),
+                        "seg_nellie_label_flush_interval": getattr(request, "nellie_label_flush_interval", 1),
+                        "seg_nellie_label_min_radius_um": getattr(request, "nellie_label_min_radius_um", 0.25),
+                        "seg_nellie_label_threshold_sampling_pixels": getattr(
+                            request, "nellie_label_threshold_sampling_pixels", 1_000_000
+                        ),
+                        "seg_nellie_label_histogram_nbins": getattr(request, "nellie_label_histogram_nbins", 256),
+                        "seg_nellie_network_min_radius_um": getattr(request, "nellie_network_min_radius_um", 0.20),
+                        "seg_nellie_network_max_radius_um": getattr(request, "nellie_network_max_radius_um", 1.0),
+                        "structure_input_override": getattr(request, "structure_input_override", None),
                         # Segmentation targets
                         "seg_run_nuclei": str(getattr(request, "run_nuclei", True)).lower(),
                         "seg_run_cyto": str(getattr(request, "run_cyto", False)).lower(),
-                        "seg_model_nuc": getattr(request, "model_nuc", request.model_type),
-                        "seg_model_cyto": getattr(request, "model_cyto", "cyto3"),
+                        "seg_model_nuc": req_model_nuc,
+                        "seg_model_cyto": req_model_cyto,
                         # Nuclei Cellpose parameters
                         "seg_nuclei_method": getattr(request, "nuclei_method", "2d_stitched"),
                         "seg_nuclei_flow_threshold": getattr(request, "nuclei_flow_threshold", 0.4),
@@ -418,15 +532,18 @@ def run_segmentation(
                         "seg_batch_size": getattr(request, "batch_size", 32),
                         "seg_downsample": getattr(request, "downsample", 2),
                         "seg_workers": getattr(request, "num_workers", 4),
-                        "seg_gpu_device": getattr(request, "gpu_device", 0),
+                        "seg_gpu_device": getattr(request, "gpu_device", 0) or 0,
                         "seg_gpu_devices": ",".join(
                             str(d)
-                            for d in (getattr(request, "gpu_devices", None) or [getattr(request, "gpu_device", 0)])
+                            for d in (getattr(request, "gpu_devices", None) or [getattr(request, "gpu_device", 0) or 0])
                         ),
-                        "seg_gpu_slots_per_device": getattr(request, "gpu_slots_per_device", 1),
+                        "seg_gpu_slots_per_device": getattr(request, "gpu_slots_per_device", None) or 1,
                         "seg_gpu_auto_tune": str(getattr(request, "gpu_auto_tune", True)).lower(),
+                        "seg_skip_if_exists": str(getattr(request, "skip_existing", False)).lower(),
                         # ROI Detection
                         "seg_roi_enable": str(getattr(request, "roi_enable", True)).lower(),
+                        "seg_roi_threshold_method": getattr(request, "roi_threshold_method", "robust"),
+                        "seg_roi_timeout": getattr(request, "roi_timeout", 15),
                         "seg_roi_tile_size": getattr(request, "roi_tile_size", 512),
                         "seg_roi_threshold": getattr(request, "roi_threshold", 0.1),
                         "seg_roi_min_size": getattr(request, "roi_min_area", 10000),
@@ -515,6 +632,12 @@ def run_segmentation(
                         ).lower(),
                     }
 
+                    # Merge extra_params (full CSV) under seg_params (request overrides)
+                    if getattr(request, "extra_params", None):
+                        merged_params = dict(request.extra_params)
+                        merged_params.update(seg_params)
+                        seg_params = merged_params
+
                     # The existing run_segmentation_pipeline function
                     seg_result = _run_segmentation(
                         input_path=request.input_path,
@@ -601,6 +724,9 @@ def run_segmentation(
                 duration_seconds=time.perf_counter() - start_time,
             )
 
+    # Complete processing log with runtime data
+    _complete_processing_log(_processing_log_path, result.duration_seconds, result)
+
     # Write manifest
     result.manifest_path = _write_manifest(request, result)
 
@@ -644,6 +770,7 @@ def run_tracking(
             analysis_id=request.analysis_id,
             output_dir=request.output_dir,
             input_file=str(request.masks_dir),
+            config_csv_path=_get_config_csv_path(request),
         )
 
     with context_scope(
@@ -655,6 +782,7 @@ def run_tracking(
             f"Starting tracking: masks_dir={request.masks_dir}, "
             f"search_radius={request.search_radius}, gpu={request.use_gpu}"
         )
+        _processing_log_path = _write_processing_log(request, "tracking")
 
         # Start tracking the tracking step
         run_logger.start_step("tracking")
@@ -807,6 +935,7 @@ def run_tracking(
                     "output_format": getattr(request, "output_format", "parquet"),
                     "save_lineage": getattr(request, "save_lineage", True),
                     "save_cost_matrix": getattr(request, "save_cost_matrix", False),
+                    "track_skip_existing": getattr(request, "skip_existing", False),
                     # Physical calibration (for statistics)
                     "voxel_xy_um": getattr(request, "voxel_xy_um", None),
                     "voxel_z_um": getattr(request, "voxel_z_um", None),
@@ -830,6 +959,7 @@ def run_tracking(
                         )
 
                 completed_groups = 0
+                failed_groups: list[str] = []
                 if worker_count > 1 and total_groups > 1:
                     with ThreadPoolExecutor(max_workers=worker_count) as executor:
                         futures = {}
@@ -846,6 +976,7 @@ def run_tracking(
                                 log.error(
                                     f"Tracking group failed for {position_key[0]}/{position_key[1]}: {group_error}"
                                 )
+                                failed_groups.append(f"{position_key[0]}/{position_key[1]}: {group_error}")
                                 completed_groups += 1
                                 if progress_callback:
                                     progress_callback(
@@ -873,6 +1004,7 @@ def run_tracking(
                             group_result = _run_group(position_key, file_list, assigned_device)
                         except Exception as group_error:
                             log.error(f"Tracking group failed for {position_key[0]}/{position_key[1]}: {group_error}")
+                            failed_groups.append(f"{position_key[0]}/{position_key[1]}: {group_error}")
                             completed_groups += 1
                             if progress_callback:
                                 progress_callback(
@@ -896,6 +1028,15 @@ def run_tracking(
 
                 if progress_callback:
                     progress_callback("tracking", total_groups, total_groups, "Tracking complete")
+
+                if failed_groups:
+                    if len(failed_groups) == total_groups:
+                        raise RuntimeError(
+                            "All tracking groups failed:\n" + "\n".join(failed_groups)
+                        )
+                    raise RuntimeError(
+                        f"{len(failed_groups)}/{total_groups} tracking groups failed:\n" + "\n".join(failed_groups)
+                    )
 
                 # Find output files
                 tracks_path = tracks_dir / "tracks.json"
@@ -952,6 +1093,9 @@ def run_tracking(
                 duration_seconds=time.perf_counter() - start_time,
             )
 
+    # Complete processing log with runtime data
+    _complete_processing_log(_processing_log_path, result.duration_seconds, result)
+
     # Write manifest
     result.manifest_path = _write_manifest(request, result)
 
@@ -995,6 +1139,7 @@ def run_features(
             analysis_id=request.analysis_id,
             output_dir=request.output_dir,
             input_file=str(request.masks_dir),
+            config_csv_path=_get_config_csv_path(request),
         )
 
     with context_scope(
@@ -1006,6 +1151,7 @@ def run_features(
             f"Starting feature extraction: masks_dir={request.masks_dir}, "
             f"raw_dir={request.raw_dir}, channels={request.channels}, gpu={request.use_gpu}"
         )
+        _processing_log_path = _write_processing_log(request, "features")
 
         # Start tracking the features step
         run_logger.start_step("features")
@@ -1130,19 +1276,21 @@ def run_features(
                     # Processing options
                     "use_gpu": request.use_gpu,
                     "gpu_device": getattr(request, "gpu_device", 0),
+                    "gpu_auto_tune": getattr(request, "gpu_auto_tune", True),
+                    "gpu_slots_per_device": getattr(request, "gpu_slots_per_device", 2),
                     "gpu_batch_size": getattr(request, "gpu_batch_size", 10000),
                     "clear_cache": getattr(request, "clear_cache", True),
                     "batch_size": getattr(request, "batch_size", 1000),
                     "io_workers": getattr(request, "io_workers", 4),
                     "compute_workers": getattr(request, "compute_workers", 8),
-                    "chunk_size": getattr(request, "chunk_size", 1000),
                     "prefetch": getattr(request, "prefetch", 16),
-                    "memory_limit_gb": getattr(request, "memory_limit_gb", 16),
                     # Output options
                     "output_format": getattr(request, "output_format", "parquet"),
                     "csv_compression": getattr(request, "csv_compression", "none"),
                     "split_by_timepoint": getattr(request, "split_by_timepoint", False),
+                    "split_by_scene": getattr(request, "split_by_scene", False),
                     "include_metadata": getattr(request, "include_metadata", True),
+                    "feat_skip_if_exists": getattr(request, "skip_existing", False),
                     # Filename options
                     "input_source": getattr(request, "input_source", ""),
                     "add_timestamp": getattr(request, "add_timestamp", False),
@@ -1197,6 +1345,17 @@ def run_features(
                 else:
                     features_path = features_dir / "features.csv"
 
+                # Record per-scene split files as artifacts
+                if isinstance(feat_result, dict) and "per_scene_files" in feat_result:
+                    for scene_file in feat_result["per_scene_files"]:
+                        sf = Path(scene_file)
+                        if sf.exists():
+                            artifacts.add_artifact(
+                                f"features_scene_{sf.stem}",
+                                sf,
+                                size_bytes=sf.stat().st_size,
+                            )
+
                 # Mark features step as completed
                 run_logger.complete_step(
                     "features",
@@ -1247,6 +1406,9 @@ def run_features(
                 duration_seconds=time.perf_counter() - start_time,
             )
 
+    # Complete processing log with runtime data
+    _complete_processing_log(_processing_log_path, result.duration_seconds, result)
+
     # Write manifest
     result.manifest_path = _write_manifest(request, result)
 
@@ -1287,6 +1449,7 @@ def run_classification(
             f"Starting classification: features_path={request.features_path}, "
             f"classifier={request.classifier_type}, gpu={request.use_gpu}"
         )
+        _processing_log_path = _write_processing_log(request, "classification")
 
         try:
             with performance_timer("classification_total"):
@@ -1376,6 +1539,9 @@ def run_classification(
                 duration_seconds=time.perf_counter() - start_time,
             )
 
+    # Complete processing log with runtime data
+    _complete_processing_log(_processing_log_path, result.duration_seconds, result)
+
     # Write manifest
     result.manifest_path = _write_manifest(request, result)
 
@@ -1453,6 +1619,7 @@ def run_pipeline(
         stage="pipeline",
     ):
         log.info(f"Starting pipeline: input={request.input_path}, stages={request.stages}")
+        _processing_log_path = _write_processing_log(request, "pipeline")
 
         result = PipelineResult(
             analysis_id=request.analysis_id,
@@ -1541,6 +1708,9 @@ def run_pipeline(
 
         result.completed_at = datetime.now().isoformat()
         result.duration_seconds = time.perf_counter() - start_time
+
+    # Complete processing log with runtime data
+    _complete_processing_log(_processing_log_path, result.duration_seconds, result)
 
     # Write manifest
     result.manifest_path = _write_manifest(request, result)

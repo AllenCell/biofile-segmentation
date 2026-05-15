@@ -100,7 +100,8 @@ def params_to_preprocess_request(
     else:
         scenes = None
 
-    gpu_device = int(_get_param(params, "gpu_device", 0))
+    _gpu_dev_str = str(_get_param(params, "gpu_device", 0)).strip("[] ")
+    gpu_device = int(_gpu_dev_str.split(",")[0].strip()) if _gpu_dev_str else 0
     gpu_devices = _parse_int_list(_get_param(params, "gpu_devices", ""))
     if not gpu_devices:
         gpu_devices = [gpu_device]
@@ -173,7 +174,7 @@ def params_to_segmentation_request(
         input_path=input_path,
         channel=channel,
         output_dir=output_dir,
-        model_type=_get_param(params, "cellpose_model", "cyto3"),
+        model_type=_get_param(params, "cellpose_model", "cpsam"),
         diameter=diameter if diameter > 0 else None,
         flow_threshold=_get_param(params, "cellpose_flow_threshold", 0.4),
         cellprob_threshold=_get_param(params, "cellpose_cellprob_threshold", 0.0),

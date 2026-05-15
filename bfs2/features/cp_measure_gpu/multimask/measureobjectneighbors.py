@@ -133,7 +133,8 @@ def _compute_neighbors_shift(
         label_to_idx[unique_labels1.astype(cp.int64)] = cp.arange(nobjects, dtype=cp.int64)
 
         pair_idx = label_to_idx[pair_l1]
-        valid = pair_idx >= 0
+        # Filter: valid primary label index AND non-background neighbor
+        valid = (pair_idx >= 0) & (pair_l2 > 0)
         if cp.any(valid):
             neighbor_count = cp.bincount(pair_idx[valid], minlength=nobjects).astype(cp.int32)
 
@@ -225,7 +226,8 @@ def _compute_neighbor_labels_cpu(
         label_to_idx[unique_labels1.astype(np.int64)] = np.arange(nobjects, dtype=np.int64)
 
         pair_idx = label_to_idx[pair_l1]
-        valid = pair_idx >= 0
+        # Filter: valid primary label index AND non-background neighbor
+        valid = (pair_idx >= 0) & (pair_l2 > 0)
         for obj_idx, neighbor_label in zip(pair_idx[valid], pair_l2[valid]):
             if neighbor_labels[obj_idx]:
                 neighbor_labels[obj_idx] += f",{int(neighbor_label)}"

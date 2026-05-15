@@ -12,6 +12,12 @@ The application is organized into:
 
 from __future__ import annotations
 
-from .app import main
+
+def main():
+    """Launch the BFS2 Streamlit application."""
+    from .app import main as _main
+
+    _main()
+
 
 __all__ = ["main"]

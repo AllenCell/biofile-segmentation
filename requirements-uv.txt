@@ -8,8 +8,8 @@
 
 # PyTorch with CUDA 13.0
 --extra-index-url https://download.pytorch.org/whl/cu130
-torch>=2.10
-torchvision>=0.25
+torch>=2.11
+torchvision>=0.26
 
 # GPU Acceleration (CUDA 13.x)
 cupy-cuda13x>=14.0
@@ -42,10 +42,15 @@ ome-zarr>=0.13
 ome-types>=0.6
 
 # Segmentation
-cellpose>=4.0.8
+cellpose>=4.1.0
+nellie>=1.0.3
+
+# Image processing
+opencv-python-headless>=4.13
+imagecodecs>=2026.1
 
 # Visualization
-napari>=0.6.6
+napari>=0.7.0
 napari-ome-zarr>=0.6
 magicgui>=0.10
 vispy>=0.16

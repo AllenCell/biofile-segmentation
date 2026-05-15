@@ -309,11 +309,30 @@ def _get_channel_names_from_files(files: list[Path], params: dict[str, Any] | No
     channel_count = params.get("channel_count", 0)
     logging.info(f"DEBUG: channel_count = '{channel_count}', type = {type(channel_count)}")
 
-    if not channel_count:
-        raise ValueError(
-            "CRITICAL ERROR: channel_count not found in processing_parameters.csv. "
-            "Run 'Load Data' and 'Save Data Settings' to populate channel metadata first."
-        )
+    if not channel_count or int(channel_count) == 0:
+        # Auto-detect channel count from TIFF filenames (_C0_, _C1_, etc.)
+        import re
+
+        chan_re = re.compile(r"_C(\d+)[_.]")
+        detected = set()
+        for f in files:
+            m = chan_re.search(f.name)
+            if m:
+                detected.add(int(m.group(1)))
+        if detected:
+            channel_count = len(detected)
+            params["channel_count"] = str(channel_count)
+            logging.info(f"Auto-detected channel_count={channel_count} from filenames (channels: {sorted(detected)})")
+            # Auto-set channel names as C0, C1, etc. if not already set
+            for idx in sorted(detected):
+                if not params.get(f"ch{idx}_name"):
+                    params[f"ch{idx}_name"] = f"C{idx}"
+        else:
+            raise ValueError(
+                "CRITICAL ERROR: channel_count not found in processing_parameters.csv "
+                "and could not be auto-detected from filenames. "
+                "Run 'Load Data' and 'Save Data Settings' to populate channel metadata first."
+            )
 
     try:
         channel_count = int(channel_count)
@@ -690,14 +709,9 @@ def apply_and_write_streaming(
                 else:
                     buf = np.maximum(tmp, 0).astype(dtype, copy=False)
 
-            # Batch write entire chunk at once (faster than page-by-page)
-            # Don't pass shaped metadata here: TiffWriter.write() stores the
-            # chunk shape in ImageDescription, but the full file has Z pages.
-            # This mismatch causes "invalid shaped series metadata" on read.
             page_num += buf.shape[0]
 
             if compress:
-                # Use zstd for faster compression (releases GIL better than zlib)
                 try:
                     tw.write(buf, photometric=photometric, compression="zstd", compressionargs={"level": 3})
                 except TypeError:
@@ -878,7 +892,7 @@ def _run_z_normalization(
     time_window: int = 7,
     time_edge_trim: int = 3,
     time_auto_exp_margin: float = 0.98,
-    max_gain: float = 6.0,
+    max_gain: float = 10.0,
     overwrite: bool = True,
     csv_name: str = "z_time_gains.csv",
     # GPU/memory knobs
@@ -911,7 +925,7 @@ def _run_z_normalization(
     snr_lo_q: float = 16.0,
     snr_hi_q: float = 84.0,
     # I/O & memory
-    stream_write: bool = True,
+    stream_write: bool = False,
     read_memmap: bool = True,
     async_write: bool = True,  # Enable pipelined async writes for better throughput
     # Parallelism, plots, compression
@@ -1249,10 +1263,12 @@ def _run_z_normalization(
                 baseline = float(ssub["baseline"].iloc[0]) if "baseline" in ssub else float(stats_model[0])
 
             gains_t_raw = baseline / np.clip(stats_model, 1e-6, None)
+            # Time gains are not independently clamped to max_gain; the total
+            # product (z × t) is clamped in the per-file processing step.
             gains_t = (
-                np.clip(gains_t_raw, 1.0, max_gain).astype(np.float32)
+                np.clip(gains_t_raw, 1.0, None).astype(np.float32)
                 if boost_only_t
-                else np.clip(gains_t_raw, 1.0 / max_gain, max_gain).astype(np.float32)
+                else gains_t_raw.astype(np.float32)
             )
             for pth, g_raw, g in zip(lst, gains_t_raw, gains_t):
                 time_gain_raw_by_file[pth] = float(g_raw)
@@ -1358,10 +1374,12 @@ def _run_z_normalization(
                 baseline = float(stats_model[0]) if len(stats_model) else 1.0
 
             gains_t_raw = baseline / np.clip(stats_model, 1e-6, None)
+            # Time gains are not independently clamped to max_gain; the total
+            # product (z × t) is clamped in the per-file processing step.
             gains_t = (
-                np.clip(gains_t_raw, 1.0, max_gain).astype(np.float32)
+                np.clip(gains_t_raw, 1.0, None).astype(np.float32)
                 if boost_only_t
-                else np.clip(gains_t_raw, 1.0 / max_gain, max_gain).astype(np.float32)
+                else gains_t_raw.astype(np.float32)
             )
             for pth, g_raw, g in zip(lst, gains_t_raw, gains_t):
                 time_gain_raw_by_file[pth] = float(g_raw)
@@ -1485,6 +1503,13 @@ def _run_z_normalization(
                 snr_lo_q=snr_lo_q,
                 snr_hi_q=snr_hi_q,
             )
+
+            # Clamp total gain (z × t) to max_gain so the widget controls the
+            # actual maximum multiplicative correction applied to any pixel.
+            total_gain = info["gain_z"] * float(t_gain)
+            if float(t_gain) > 1.0:
+                clamped_total = np.clip(total_gain, None, max_gain)
+                info["gain_z"] = (clamped_total / float(t_gain)).astype(np.float32)
 
             # Uniform anti-clip scale factor from modeled Δ
             dtype = vol3d.dtype
@@ -1984,7 +2009,7 @@ def run_z_attenuation_correction(
     ...     input_dir="data/",
     ...     output_dir="corrected/",
     ...     time_model="exp",
-    ...     max_gain=6.0
+    ...     max_gain=10.0
     ... )
     """
     log_step("Starting z-attenuation correction", debug_mode)

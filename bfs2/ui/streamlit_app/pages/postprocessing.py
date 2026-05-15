@@ -1,8 +1,8 @@
 """
 Postprocessing Page for BFS2 Streamlit UI.
 
-Handles OME-Zarr conversion, network copy, and manifest generation.
-Wires UI controls to the real backend in bfs2.postprocessing.
+Handles OME-Zarr conversion, network copy, manifest generation,
+and user plugins. Wires UI controls to the real backend in bfs2.postprocessing.
 """
 
 from __future__ import annotations
@@ -18,7 +18,8 @@ from bfs2.postprocessing.manifest_generator import scan_zarr_outputs
 from bfs2.utils.path_utils import join_paths, to_posix_path
 
 from ..params import get_param, get_params, save_params_csv_simple, set_param
-from ..state import add_completed_stage, get_state
+from ..state import add_completed_stage, get_state, set_state
+from ..state_manager import sm
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +28,7 @@ _FULL_EXTENT_SENTINEL = 2_147_483_647
 
 # Folder name keywords that indicate mask/label data
 _MASK_KEYWORDS = {"mask", "track", "segment", "label", "tracked", "segmented"}
+_STRONG_MASK_KEYWORDS = {"mask", "track", "segment", "tracked", "segmented"}
 # Folder name keywords that indicate image data
 _IMAGE_KEYWORDS = {"raw", "denoise", "corrected", "offset", "stitched"}
 _ARTIFACT_GROUP_LABELS = {
@@ -48,6 +50,22 @@ _SCENE_PATTERNS = (
     re.compile(r"(?<![A-Za-z0-9])(S\d+)(?=[_.-]|$)", re.IGNORECASE),
     re.compile(r"(?<![A-Za-z0-9])(P\d+)(?=[_.-]|$)", re.IGNORECASE),
 )
+
+
+def _is_label_free_folder(name: str) -> bool:
+    """Treat label-free prediction outputs as image folders, not label masks."""
+    name_lower = name.lower()
+    return "labelfree" in name_lower or "label_free" in name_lower or "label-free" in name_lower
+
+
+def _is_mask_folder_name(name: str) -> bool:
+    """Classify tracked/segmented mask outputs without mislabeling label-free images."""
+    name_lower = name.lower()
+    if any(kw in name_lower for kw in _STRONG_MASK_KEYWORDS):
+        return True
+    if _is_label_free_folder(name):
+        return False
+    return "label" in name_lower
 
 
 def _param_as_bool(params: list[dict[str, Any]], key: str, default: bool = False) -> bool:
@@ -92,8 +110,10 @@ def _discover_tiff_folders(project_root: Path) -> list[dict[str, Any]]:
 
         # Classify as image or mask
         name_lower = child.name.lower()
-        if any(kw in name_lower for kw in _MASK_KEYWORDS):
+        if _is_mask_folder_name(child.name):
             folder_type = "mask"
+        elif _is_label_free_folder(child.name):
+            folder_type = "image"
         elif any(kw in name_lower for kw in _IMAGE_KEYWORDS):
             folder_type = "image"
         else:
@@ -218,15 +238,34 @@ def _discover_channel_indices(
         channel_count = int(get_param(params, "channel_count", 0) or 0)
         found = set(range(max(channel_count, 0)))
 
+    # Build label-free channel index lookup for friendly names
+    lf_nuclei_idx = get_param(params, "lf_nuclei_channel_index", None)
+    lf_cell_idx = get_param(params, "lf_cell_channel_index", None)
+    lf_names: dict[int, str] = {}
+    if lf_nuclei_idx is not None and str(lf_nuclei_idx).strip():
+        try:
+            lf_names[int(lf_nuclei_idx)] = "Labelfree Nuclei"
+        except (ValueError, TypeError):
+            pass
+    if lf_cell_idx is not None and str(lf_cell_idx).strip():
+        try:
+            lf_names[int(lf_cell_idx)] = "Labelfree Cell"
+        except (ValueError, TypeError):
+            pass
+
     options: list[dict[str, Any]] = []
     used_labels: set[str] = set()
     for idx in sorted(found):
-        name = str(get_param(params, f"ch{idx}_name", f"Channel {idx}") or f"Channel {idx}").strip()
-        display = name or f"Channel {idx}"
+        name = str(get_param(params, f"ch{idx}_name", "") or "").strip()
+        if not name and idx in lf_names:
+            name = lf_names[idx]
+        if not name:
+            name = f"Channel {idx}"
+        display = name
         if not display or display in used_labels or display == f"Channel {idx}":
-            display = f"{name or f'Channel {idx}'} (C{idx})"
+            display = f"{name} (C{idx})"
         used_labels.add(display)
-        options.append({"index": idx, "name": name or f"Channel {idx}", "display": display})
+        options.append({"index": idx, "name": name, "display": display})
 
     return options
 
@@ -402,9 +441,10 @@ def _discover_zarr_folders(project_root: Path) -> list[dict[str, Any]]:
             rel_parent = parent.name
 
         # Classify based on directory name
-        name_lower = rel_parent.lower()
-        if any(kw in name_lower for kw in _MASK_KEYWORDS):
+        if _is_mask_folder_name(rel_parent):
             folder_type = "mask"
+        elif _is_label_free_folder(rel_parent):
+            folder_type = "image"
         else:
             folder_type = "image"
 
@@ -488,55 +528,54 @@ def render_postprocessing_page():
 
     tiff_folders = _discover_tiff_folders(project_root)
 
+    # Always show filter checkboxes so pipeline can be configured before results exist
+    col_img, col_mask = st.columns(2)
+    with col_img:
+        sm.checkbox("Include image folders", "post_include_image_folders", default=True)
+    with col_mask:
+        sm.checkbox("Include mask folders", "post_include_mask_folders", default=True)
+
     if not tiff_folders:
-        st.info("No TIFF folders found in project root.")
+        st.caption("No TIFF folders found yet. Checked folder types will be converted when they are produced.")
     else:
         # Show available folders
         st.markdown("**Available TIFF Folders:**")
         for f in tiff_folders:
             st.markdown(f"- {f['name']} ({f['file_count']} files) - {f['folder_type']}")
 
-        # Filter checkboxes
-        col_img, col_mask = st.columns(2)
-        with col_img:
-            include_images = st.checkbox(
-                "Include image folders",
-                value=_param_as_bool(params, "post_include_image_folders", True),
-                key="post_include_image_folders",
-            )
-            set_param("post_include_image_folders", str(include_images).lower(), save=False)
-        with col_mask:
-            include_masks = st.checkbox(
-                "Include mask folders",
-                value=_param_as_bool(params, "post_include_mask_folders", True),
-                key="post_include_mask_folders",
-            )
-            set_param("post_include_mask_folders", str(include_masks).lower(), save=False)
-
         # Filter folder list and expand into selectable subfolder targets
         filtered_folders = [
             f
             for f in tiff_folders
-            if (f["folder_type"] == "image" and include_images) or (f["folder_type"] == "mask" and include_masks)
+            if (f["folder_type"] == "image" and sm.get("post_include_image_folders"))
+            or (f["folder_type"] == "mask" and sm.get("post_include_mask_folders"))
         ]
         tiff_targets = _discover_tiff_targets(filtered_folders)
         available_target_labels = [target["label"] for target in tiff_targets]
 
         # Persist selection across page switches via session state
+        # Uses pipe-delimited storage because folder names may contain commas
+        def _on_change_pipe_delimited(param_name: str, widget_key: str) -> callable:
+            def _cb() -> None:
+                set_param(param_name, "|".join(st.session_state[widget_key]), save=True)
+
+            return _cb
+
         saved_selection = get_param(params, "post_selected_tiff_targets", "")
         if saved_selection:
             saved_labels = [s.strip() for s in str(saved_selection).split("|") if s.strip()]
             default_labels = [label for label in saved_labels if label in available_target_labels]
         else:
             default_labels = available_target_labels
-        selected_targets = st.multiselect(
+        if "post_selected_tiff_targets" not in st.session_state:
+            st.session_state["post_selected_tiff_targets"] = default_labels
+        st.multiselect(
             "Select folders or subfolders to convert",
             options=available_target_labels,
-            default=default_labels,
             key="post_selected_tiff_targets",
+            on_change=_on_change_pipe_delimited("post_selected_tiff_targets", "post_selected_tiff_targets"),
             help="Select an entire top-level folder (`*`) to include all first-level TIFF subfolders, or select any recursive subfolder branch/leaf containing TIFFs",
         )
-        set_param("post_selected_tiff_targets", "|".join(selected_targets), save=False)
 
         if tiff_targets:
             st.caption("Selecting `folder/*` expands to all first-level TIFF-bearing subfolders under that folder.")
@@ -547,123 +586,114 @@ def render_postprocessing_page():
         row1_c1, row1_c2, row1_c3 = st.columns(3)
         with row1_c1:
             _chunk_mode_options = ["Auto", "Fixed", "NVMe"]
-            _saved_chunk_mode = str(get_param(params, "post_chunk_mode", "auto")).lower()
-            _chunk_mode_index = {"auto": 0, "fixed": 1, "nvme": 2}.get(_saved_chunk_mode, 0)
-            chunk_mode_label = st.selectbox(
+            sm.selectbox(
                 "Chunking Mode",
+                "post_chunk_mode",
                 options=_chunk_mode_options,
-                index=_chunk_mode_index,
-                key="post_chunk_mode",
+                default="Auto",
                 help=(
                     "Auto picks chunk sizes from stack shape and dtype. "
                     "Fixed uses the XY/Z values below. "
                     "NVMe uses large chunks (2048 XY, full Z) optimized for NVMe SSD throughput."
                 ),
             )
-            chunk_mode = {"Auto": "auto", "Fixed": "fixed", "NVMe": "nvme"}[chunk_mode_label]
-            set_param("post_chunk_mode", chunk_mode, save=False)
+            chunk_mode = {"Auto": "auto", "Fixed": "fixed", "NVMe": "nvme"}.get(
+                sm.get("post_chunk_mode", "Auto"), "auto"
+            )
 
         with row1_c2:
-            xy_chunk = st.number_input(
+            sm.number_input(
                 "XY Chunk Size",
+                "post_xy_chunk",
+                default=1024,
                 min_value=64,
                 max_value=4096,
-                value=int(get_param(params, "post_xy_chunk", 1024)),
                 step=64,
-                key="post_xy_chunk",
                 disabled=chunk_mode in ("auto", "nvme"),
             )
-            set_param("post_xy_chunk", str(xy_chunk), save=False)
 
         with row1_c3:
-            clevel = st.slider(
+            sm.slider(
                 "Compression Level",
+                "post_clevel",
+                default=1,
                 min_value=0,
                 max_value=5,
-                value=int(get_param(params, "post_clevel", 1)),
-                key="post_clevel",
                 help="Codec effort only. This does not create lower-resolution pyramid levels.",
             )
-            set_param("post_clevel", str(clevel), save=False)
 
         row2_c1, row2_c2, row2_c3 = st.columns(3)
         with row2_c1:
-            threads = st.number_input(
+            sm.number_input(
                 "Threads per Worker",
+                "post_threads",
+                default=16,
                 min_value=1,
                 max_value=256,
-                value=int(get_param(params, "post_threads", 16)),
-                key="post_threads",
                 help="Threads for parallel read+write I/O. 32-64 for NVMe with compression, 64-128 for uncompressed mmap.",
             )
-            set_param("post_threads", str(threads), save=False)
 
         with row2_c2:
-            z_chunk = st.number_input(
+            sm.number_input(
                 "Z Chunk Size",
+                "post_z_chunk",
+                default=64,
                 min_value=1,
                 max_value=512,
-                value=int(get_param(params, "post_z_chunk", 64)),
                 step=1,
-                key="post_z_chunk",
                 disabled=chunk_mode in ("auto", "nvme"),
             )
-            set_param("post_z_chunk", str(z_chunk), save=False)
 
         with row2_c3:
-            workers = st.number_input(
+            sm.number_input(
                 "Parallel Workers",
+                "post_workers",
+                default=4,
                 min_value=1,
                 max_value=16,
-                value=int(get_param(params, "post_workers", 4)),
-                key="post_workers",
             )
-            set_param("post_workers", str(workers), save=False)
 
         row3_c1, row3_c2, row3_c3, row3_c4 = st.columns(4)
         with row3_c1:
-            zarr_format_label = st.selectbox(
+            _zarr_format_options = ["v2 (napari compatible)", "v3"]
+            sm.selectbox(
                 "Zarr Format",
-                options=["v2 (napari compatible)", "v3"],
-                index=0,
-                key="post_zarr_format",
+                "post_zarr_format",
+                options=_zarr_format_options,
+                default="v2 (napari compatible)",
                 help="v2 is recommended for maximum compatibility with napari and other viewers",
             )
-            zarr_format_val = 2 if "v2" in zarr_format_label else 3
-            set_param("post_zarr_format", str(zarr_format_val), save=False)
+            zarr_format_val = 2 if "v2" in str(sm.get("post_zarr_format", "v2 (napari compatible)")) else 3
 
         with row3_c2:
-            use_full_xy_chunk = st.checkbox(
+            sm.checkbox(
                 "Use full XY extent per stack",
-                value=_param_as_bool(params, "post_full_xy_chunk", False),
-                key="post_full_xy_chunk",
+                "post_full_xy_chunk",
+                default=False,
                 help="Uses the full Y/X dimensions of each stack as one chunk. Useful for small cropped stacks; often slower for large volumes.",
                 disabled=chunk_mode in ("auto", "nvme"),
             )
-            set_param("post_full_xy_chunk", str(use_full_xy_chunk), save=False)
         with row3_c3:
-            use_full_z_chunk = st.checkbox(
+            sm.checkbox(
                 "Use full Z extent per stack",
-                value=_param_as_bool(params, "post_full_z_chunk", False),
-                key="post_full_z_chunk",
+                "post_full_z_chunk",
+                default=False,
                 help="Uses the full Z depth of each stack as one chunk. Better for small crops; worse for large stacks because it reduces chunk parallelism.",
                 disabled=chunk_mode in ("auto", "nvme"),
             )
-            set_param("post_full_z_chunk", str(use_full_z_chunk), save=False)
         with row3_c4:
-            prefetch_readers = st.number_input(
+            sm.number_input(
                 "Prefetch I/O Readers",
+                "post_prefetch_readers",
+                default=4,
                 min_value=1,
                 max_value=64,
-                value=int(get_param(params, "post_prefetch_readers", 4)),
-                key="post_prefetch_readers",
                 help="Background threads that pre-load TIF files into RAM so the GPU doesn't stall waiting for disk I/O. NVMe: 16-32, SATA SSD: 3-4, HDD: 2. Higher values (32-64) help saturate NVMe bandwidth.",
             )
-            set_param("post_prefetch_readers", str(prefetch_readers), save=False)
 
         available_channels = _discover_channel_indices(
             params,
-            [t for t in tiff_targets if t["label"] in selected_targets],
+            [t for t in tiff_targets if t["label"] in sm.get("post_selected_tiff_targets", [])],
         )
         selected_channel_indices: list[int] = []
         selected_channel_names: list[str] = []
@@ -677,11 +707,12 @@ def render_postprocessing_page():
             channel_cols = st.columns(min(len(available_channels), 4))
             for idx, option in enumerate(available_channels):
                 with channel_cols[idx % len(channel_cols)]:
-                    if st.checkbox(
+                    sm.checkbox(
                         option["display"],
-                        value=option["index"] in saved_channel_indices,
-                        key=f"post_channel_select_{option['index']}",
-                    ):
+                        f"post_channel_select_{option['index']}",
+                        default=option["index"] in saved_channel_indices,
+                    )
+                    if sm.get(f"post_channel_select_{option['index']}"):
                         selected_channel_indices.append(int(option["index"]))
                         selected_channel_names.append(str(option["name"]))
 
@@ -700,15 +731,15 @@ def render_postprocessing_page():
         else:
             st.info("Channel names were not detected from the selected TIFF folders. All channels will be included.")
 
-        compression_backend_label = st.selectbox(
+        _compression_options = ["Blosc Zstd (default)", "nvCOMP Zstd (experimental)"]
+        sm.selectbox(
             "Compression Backend",
-            options=["Blosc Zstd (default)", "nvCOMP Zstd (experimental)"],
-            index=0 if str(get_param(params, "post_compression_backend", "blosc")).lower() != "nvcomp" else 1,
-            key="post_compression_backend",
+            "post_compression_backend",
+            options=_compression_options,
+            default="Blosc Zstd (default)",
             help="nvCOMP is only used for Zarr v2 and requires the optional nvidia-nvcomp Python package. Keep this off unless you control the reader environment.",
         )
-        compression_backend = "nvcomp" if "nvCOMP" in compression_backend_label else "blosc"
-        set_param("post_compression_backend", compression_backend, save=False)
+        compression_backend = "nvcomp" if "nvCOMP" in str(sm.get("post_compression_backend", "")) else "blosc"
 
         from bfs2.utils.gpu_scheduler import detect_gpus
 
@@ -721,28 +752,37 @@ def render_postprocessing_page():
             if not default_gpu_labels and detected_gpus:
                 default_gpu_labels = [gpu_labels[0]]
 
-            selected_gpu_labels = st.multiselect(
+            def _on_change_gpu_devices() -> None:
+                labels = st.session_state["post_nvcomp_device_select"]
+                ids = sorted(gpu_id_by_label[lbl] for lbl in labels if lbl in gpu_id_by_label)
+                set_param("post_nvcomp_devices", ",".join(str(gid) for gid in ids), save=True)
+
+            if "post_nvcomp_device_select" not in st.session_state:
+                st.session_state["post_nvcomp_device_select"] = default_gpu_labels
+            st.multiselect(
                 "nvCOMP GPU Devices",
                 options=gpu_labels,
-                default=default_gpu_labels,
                 key="post_nvcomp_device_select",
+                on_change=_on_change_gpu_devices,
                 help="Select one or more GPUs for nvCOMP compression.",
                 disabled=compression_backend != "nvcomp",
             )
+            _selected_gpu_labels = sm.get("post_nvcomp_device_select", [])
             selected_gpu_ids = (
-                sorted(gpu_id_by_label[label] for label in selected_gpu_labels)
-                if selected_gpu_labels
+                sorted(gpu_id_by_label[label] for label in _selected_gpu_labels if label in gpu_id_by_label)
+                if _selected_gpu_labels
                 else [detected_gpus[0][0]]
             )
             nvcomp_devices = ",".join(str(gid) for gid in selected_gpu_ids)
         else:
-            nvcomp_devices = st.text_input(
+            sm.text_input(
                 "nvCOMP GPU Devices",
-                value=get_param(params, "post_nvcomp_devices", "0"),
-                key="post_nvcomp_devices",
+                "post_nvcomp_devices",
+                default="0",
                 help="Fallback device-id list used when GPU names cannot be detected.",
                 disabled=compression_backend != "nvcomp",
             )
+            nvcomp_devices = sm.get("post_nvcomp_devices", "0")
         set_param("post_nvcomp_devices", nvcomp_devices, save=False)
 
         st.caption(
@@ -773,27 +813,36 @@ def render_postprocessing_page():
             )
 
         # Output directory name
-        output_dir_name = st.text_input(
+        sm.text_input(
             "Output Directory Name",
-            value=get_param(params, "post_output_dir_name", "ZarrOut"),
-            key="post_output_dir_name",
+            "post_output_dir_name",
+            default="ZarrOut",
             help="Subdirectory under project root for zarr outputs",
         )
-        set_param("post_output_dir_name", output_dir_name, save=False)
 
         # Layer name components for unique napari layer names
         _layer_component_options = ["Folder", "Subfolder", "Position"]
+
+        def _on_change_layer_components() -> None:
+            set_param(
+                "post_layer_name_components",
+                "|".join(st.session_state["post_layer_name_components"]),
+                save=True,
+            )
+
         _saved_layer_components = str(get_param(params, "post_layer_name_components", "Subfolder|Position"))
         _default_components = [
             c.strip() for c in _saved_layer_components.split("|") if c.strip() in _layer_component_options
         ]
         if not _default_components:
             _default_components = ["Subfolder", "Position"]
-        layer_name_components = st.multiselect(
+        if "post_layer_name_components" not in st.session_state:
+            st.session_state["post_layer_name_components"] = _default_components
+        st.multiselect(
             "Napari Layer Name Components",
             options=_layer_component_options,
-            default=_default_components,
             key="post_layer_name_components",
+            on_change=_on_change_layer_components,
             help=(
                 "Select which parts to include in napari layer names. "
                 "**Folder**: top-level folder (e.g. Preprocessed, Segmented). "
@@ -803,7 +852,6 @@ def render_postprocessing_page():
                 "Example: Folder+Subfolder+Position → Preprocessed_BROffsetCorrected_Crop_S0_488nm"
             ),
         )
-        set_param("post_layer_name_components", "|".join(layer_name_components), save=False)
 
         # --- Convert Button ---
         if st.button("Convert to OME-Zarr", type="primary", key="btn_convert_zarr"):
@@ -814,29 +862,32 @@ def render_postprocessing_page():
             _run_zarr_conversion(
                 project_root=project_root,
                 all_targets=tiff_targets,
-                selected_targets=[t for t in tiff_targets if t["label"] in selected_targets],
-                output_dir_name=output_dir_name,
+                selected_targets=[t for t in tiff_targets if t["label"] in sm.get("post_selected_tiff_targets", [])],
+                output_dir_name=sm.get("post_output_dir_name", "ZarrOut"),
                 chunk_mode=chunk_mode,
-                xy_chunk=int(xy_chunk),
-                z_chunk=int(z_chunk),
-                use_full_xy_chunk=bool(use_full_xy_chunk),
-                use_full_z_chunk=bool(use_full_z_chunk),
+                xy_chunk=int(sm.get("post_xy_chunk", 1024)),
+                z_chunk=int(sm.get("post_z_chunk", 64)),
+                use_full_xy_chunk=bool(sm.get("post_full_xy_chunk", False)),
+                use_full_z_chunk=bool(sm.get("post_full_z_chunk", False)),
                 channels=(
                     "all"
                     if not available_channels or len(selected_channel_indices) == len(available_channels)
                     else ",".join(str(idx) for idx in selected_channel_indices)
                 ),
                 channel_name_map={int(opt["index"]): str(opt["name"]) for opt in available_channels},
-                clevel=int(clevel),
+                clevel=int(sm.get("post_clevel", 1)),
                 compression_backend=compression_backend,
                 nvcomp_devices=nvcomp_devices,
-                threads=int(threads),
-                workers=int(workers),
-                prefetch_readers=int(prefetch_readers),
+                threads=int(sm.get("post_threads", 16)),
+                workers=int(sm.get("post_workers", 4)),
+                prefetch_readers=int(sm.get("post_prefetch_readers", 4)),
                 zarr_format=zarr_format_val,
                 voxel_xy=float(voxel_xy) if voxel_xy else None,
                 voxel_z=float(voxel_z) if voxel_z else None,
-                layer_name_components=layer_name_components,
+                layer_name_components=sm.get("post_layer_name_components", ["Subfolder", "Position"]),
+                selected_zarr_dirs=[
+                    s.strip() for s in str(get_param(params, "post_selected_zarr_dirs", "")).split("|") if s.strip()
+                ],
             )
 
     st.divider()
@@ -858,26 +909,19 @@ def render_postprocessing_page():
 
     col_img2, col_mask2 = st.columns(2)
     with col_img2:
-        include_image_zarrs = st.checkbox(
-            "Include image zarrs",
-            value=_param_as_bool(params, "post_include_image_zarrs", True),
-            key="post_include_image_zarrs",
-        )
-        set_param("post_include_image_zarrs", str(include_image_zarrs).lower(), save=False)
+        sm.checkbox("Include image zarrs", "post_include_image_zarrs", default=True)
     with col_mask2:
-        include_mask_zarrs = st.checkbox(
-            "Include mask zarrs",
-            value=_param_as_bool(params, "post_include_mask_zarrs", True),
-            key="post_include_mask_zarrs",
-        )
-        set_param("post_include_mask_zarrs", str(include_mask_zarrs).lower(), save=False)
+        sm.checkbox("Include mask zarrs", "post_include_mask_zarrs", default=True)
 
     available_zarrs = [
         zf["name"]
         for zf in zarr_folders
-        if (zf["folder_type"] == "image" and include_image_zarrs)
-        or (zf["folder_type"] == "mask" and include_mask_zarrs)
+        if (zf["folder_type"] == "image" and sm.get("post_include_image_zarrs"))
+        or (zf["folder_type"] == "mask" and sm.get("post_include_mask_zarrs"))
     ]
+
+    def _on_change_zarr_dirs() -> None:
+        set_param("post_selected_zarr_dirs", "|".join(st.session_state["post_selected_zarr_dirs"]), save=True)
 
     saved_zarr_sel = get_param(params, "post_selected_zarr_dirs", "")
     if saved_zarr_sel:
@@ -886,52 +930,49 @@ def render_postprocessing_page():
         ]
     else:
         default_zarrs = available_zarrs
-    selected_zarrs = st.multiselect(
+    if "post_selected_zarr_dirs" not in st.session_state:
+        st.session_state["post_selected_zarr_dirs"] = default_zarrs
+    st.multiselect(
         "Select zarr directories to copy/manifest",
         options=available_zarrs,
-        default=default_zarrs,
         key="post_selected_zarr_dirs",
+        on_change=_on_change_zarr_dirs,
     )
-    set_param("post_selected_zarr_dirs", "|".join(selected_zarrs), save=False)
 
     st.markdown("**Artifact Packaging**")
     artifact_items = _discover_packaging_artifacts(project_root)
-    if artifact_items:
-        artifact_c1, artifact_c2, artifact_c3 = st.columns(3)
-        with artifact_c1:
-            include_features = st.checkbox(
-                "Include FEATURES",
-                value=_param_as_bool(params, "post_include_feature_artifacts", True),
-                key="post_include_feature_artifacts",
-            )
-            set_param("post_include_feature_artifacts", str(include_features).lower(), save=False)
-        with artifact_c2:
-            include_classification = st.checkbox(
-                "Include CLASSIFICATION",
-                value=_param_as_bool(params, "post_include_classification_artifacts", True),
-                key="post_include_classification_artifacts",
-            )
-            set_param("post_include_classification_artifacts", str(include_classification).lower(), save=False)
-        with artifact_c3:
-            include_tracking = st.checkbox(
-                "Include tracking CSVs",
-                value=_param_as_bool(params, "post_include_tracking_artifacts", True),
-                key="post_include_tracking_artifacts",
-            )
-            set_param("post_include_tracking_artifacts", str(include_tracking).lower(), save=False)
 
-        enabled_groups = {
-            group
-            for group, enabled in (
-                ("features", include_features),
-                ("classification", include_classification),
-                ("tracking", include_tracking),
-            )
-            if enabled
-        }
+    # Always show artifact type checkboxes so pipeline can be configured before results exist
+    artifact_c1, artifact_c2, artifact_c3 = st.columns(3)
+    with artifact_c1:
+        sm.checkbox("Include FEATURES", "post_include_feature_artifacts", default=True)
+    with artifact_c2:
+        sm.checkbox("Include CLASSIFICATION", "post_include_classification_artifacts", default=True)
+    with artifact_c3:
+        sm.checkbox("Include tracking CSVs", "post_include_tracking_artifacts", default=True)
+
+    enabled_groups = {
+        group
+        for group, enabled in (
+            ("features", sm.get("post_include_feature_artifacts")),
+            ("classification", sm.get("post_include_classification_artifacts")),
+            ("tracking", sm.get("post_include_tracking_artifacts")),
+        )
+        if enabled
+    }
+
+    if artifact_items:
         available_artifact_labels = [
             item["label"] for item in artifact_items if item["artifact_group"] in enabled_groups
         ]
+
+        def _on_change_artifact_items() -> None:
+            set_param(
+                "post_selected_artifact_items",
+                "|".join(st.session_state["post_selected_artifact_items"]),
+                save=True,
+            )
+
         saved_art_sel = get_param(params, "post_selected_artifact_items", "")
         if saved_art_sel:
             default_arts = [
@@ -939,80 +980,73 @@ def render_postprocessing_page():
             ]
         else:
             default_arts = available_artifact_labels
-        selected_artifact_labels = st.multiselect(
+        if "post_selected_artifact_items" not in st.session_state:
+            st.session_state["post_selected_artifact_items"] = default_arts
+        st.multiselect(
             "Select artifact files to copy/manifest",
             options=available_artifact_labels,
-            default=default_arts,
             key="post_selected_artifact_items",
+            on_change=_on_change_artifact_items,
         )
-        set_param("post_selected_artifact_items", "|".join(selected_artifact_labels), save=False)
+        selected_artifact_labels = sm.get("post_selected_artifact_items", [])
         selected_artifact_items = [item for item in artifact_items if item["label"] in selected_artifact_labels]
     else:
-        st.caption("No FEATURES, CLASSIFICATION, or tracking CSV artifacts were found in the project.")
+        st.caption("No artifacts found yet. Checked artifact types will be included when they are produced.")
         selected_artifact_items = []
 
     # --- Network Destination ---
     st.markdown("**Network Destination**")
 
-    network_base = st.text_input(
+    sm.text_input(
         "Network Base Path",
-        value=get_param(params, "post_network_base", ""),
-        key="post_network_base",
+        "post_network_base",
+        default="",
         help="Network path where packaged outputs will be copied",
     )
-    set_param("post_network_base", network_base, save=False)
 
-    manifest_output = st.text_input(
+    sm.text_input(
         "Manifest Output Path",
-        value=get_param(
-            params,
-            "post_manifest_output",
-            str(project_root / "manifest_logs" / "manifests"),
-        ),
-        key="post_manifest_output",
+        "post_manifest_output",
+        default=str(project_root / "manifest_logs" / "manifests"),
         help="Directory where manifest files will be saved",
     )
-    set_param("post_manifest_output", manifest_output, save=False)
 
-    overwrite = st.checkbox(
+    sm.checkbox(
         "Overwrite existing files",
-        value=_param_as_bool(params, "post_overwrite", False),
-        key="post_overwrite",
+        "post_overwrite",
+        default=False,
     )
-    set_param("post_overwrite", str(overwrite).lower(), save=False)
 
     row_net3, row_net4 = st.columns(2)
     with row_net3:
-        copy_workers = st.number_input(
+        sm.number_input(
             "Copy Workers (threads)",
+            "post_copy_workers",
+            default=8,
             min_value=1,
             max_value=64,
-            value=int(get_param(params, "post_copy_workers", 8)),
-            key="post_copy_workers",
             help="Number of parallel threads for network copy",
         )
-        set_param("post_copy_workers", str(copy_workers), save=False)
 
     with row_net4:
-        manifest_format = st.selectbox(
+        sm.selectbox(
             "Manifest Format",
+            "post_manifest_format",
             options=["yaml", "csv"],
-            index=0,
-            key="post_manifest_format",
+            default="yaml",
         )
-        set_param("post_manifest_format", manifest_format, save=False)
 
-    manifest_name = st.text_input(
+    sm.text_input(
         "Manifest Name (short descriptor)",
-        value=get_param(params, "post_manifest_name", project_root.name),
-        key="post_manifest_name",
+        "post_manifest_name",
+        default=project_root.name,
         help="Short name for the manifest (e.g., experiment name)",
     )
-    set_param("post_manifest_name", manifest_name, save=False)
 
     selected_zarr_items: list[dict[str, Any]] = []
+    _selected_zarrs = sm.get("post_selected_zarr_dirs", [])
     for zf in zarr_folders:
-        if zf["name"] in selected_zarrs:
+        if zf["name"] in _selected_zarrs:
             items = scan_zarr_outputs(zf["path"], recursive=True)
             for item in items:
                 item["folder_type"] = zf["folder_type"]
@@ -1021,9 +1055,10 @@ def render_postprocessing_page():
                 item["source_label"] = Path(zf["name"]).name
             selected_zarr_items.extend(items)
 
+    _manifest_name = sm.get("post_manifest_name", project_root.name)
     selected_package_items = _apply_dataset_layout(
         selected_zarr_items + selected_artifact_items,
-        manifest_name,
+        _manifest_name,
     )
 
     btn_c1, btn_c2 = st.columns(2)
@@ -1038,10 +1073,10 @@ def render_postprocessing_page():
             _run_network_copy(
                 project_root=project_root,
                 package_items=selected_package_items,
-                dataset_name=manifest_name,
-                network_base=network_base,
-                overwrite=overwrite,
-                n_workers=int(copy_workers),
+                dataset_name=_manifest_name,
+                network_base=sm.get("post_network_base", ""),
+                overwrite=bool(sm.get("post_overwrite", False)),
+                n_workers=int(sm.get("post_copy_workers", 8)),
             )
 
     with btn_c2:
@@ -1054,10 +1089,10 @@ def render_postprocessing_page():
             _run_manifest_generation(
                 project_root=project_root,
                 package_items=selected_package_items,
-                manifest_output=manifest_output,
-                manifest_format=manifest_format,
-                manifest_name=manifest_name,
-                network_base=network_base,
+                manifest_output=sm.get("post_manifest_output", str(project_root / "manifest_logs" / "manifests")),
+                manifest_format=sm.get("post_manifest_format", "yaml"),
+                manifest_name=_manifest_name,
+                network_base=sm.get("post_network_base", ""),
                 params=params,
             )
 
@@ -1077,26 +1112,69 @@ def render_postprocessing_page():
             use_container_width=True,
         ):
             save_params_csv_simple()
-            if network_base:
+            # Step 1: OME-Zarr conversion — abort early if channel selection invalid
+            if available_channels and not selected_channel_indices:
+                st.error("Select at least one channel before starting conversion.")
+                st.stop()
+            _run_zarr_conversion(
+                project_root=project_root,
+                all_targets=tiff_targets,
+                selected_targets=[t for t in tiff_targets if t["label"] in sm.get("post_selected_tiff_targets", [])],
+                output_dir_name=sm.get("post_output_dir_name", "ZarrOut"),
+                chunk_mode=chunk_mode,
+                xy_chunk=int(sm.get("post_xy_chunk", 1024)),
+                z_chunk=int(sm.get("post_z_chunk", 64)),
+                use_full_xy_chunk=bool(sm.get("post_full_xy_chunk", False)),
+                use_full_z_chunk=bool(sm.get("post_full_z_chunk", False)),
+                channels=(
+                    "all"
+                    if not available_channels or len(selected_channel_indices) == len(available_channels)
+                    else ",".join(str(idx) for idx in selected_channel_indices)
+                ),
+                channel_name_map={int(opt["index"]): str(opt["name"]) for opt in available_channels},
+                clevel=int(sm.get("post_clevel", 1)),
+                compression_backend=compression_backend,
+                nvcomp_devices=nvcomp_devices,
+                threads=int(sm.get("post_threads", 16)),
+                workers=int(sm.get("post_workers", 4)),
+                prefetch_readers=int(sm.get("post_prefetch_readers", 4)),
+                zarr_format=zarr_format_val,
+                voxel_xy=float(voxel_xy) if voxel_xy else None,
+                voxel_z=float(voxel_z) if voxel_z else None,
+                layer_name_components=sm.get("post_layer_name_components", ["Subfolder", "Position"]),
+                selected_zarr_dirs=[
+                    s.strip() for s in str(get_param(params, "post_selected_zarr_dirs", "")).split("|") if s.strip()
+                ],
+            )
+            # Step 2: Network copy
+            _network_base = sm.get("post_network_base", "")
+            if _network_base:
                 _run_network_copy(
                     project_root=project_root,
                     package_items=selected_package_items,
-                    dataset_name=manifest_name,
-                    network_base=network_base,
-                    overwrite=overwrite,
-                    n_workers=int(copy_workers),
+                    dataset_name=_manifest_name,
+                    network_base=_network_base,
+                    overwrite=bool(sm.get("post_overwrite", False)),
+                    n_workers=int(sm.get("post_copy_workers", 8)),
                 )
+            # Step 3: Manifest generation
             _run_manifest_generation(
                 project_root=project_root,
                 package_items=selected_package_items,
-                manifest_output=manifest_output,
-                manifest_format=manifest_format,
-                manifest_name=manifest_name,
-                network_base=network_base,
+                manifest_output=sm.get("post_manifest_output", str(project_root / "manifest_logs" / "manifests")),
+                manifest_format=sm.get("post_manifest_format", "yaml"),
+                manifest_name=_manifest_name,
+                network_base=sm.get("post_network_base", ""),
                 params=params,
             )
             add_completed_stage("postprocessing")
             st.success("All postprocessing complete!")
+
+    # -------------------------------------------------------------------------
+    # Plugins
+    # -------------------------------------------------------------------------
+    st.header("Plugins")
+    _render_plugins_tab()
 
 
 # =============================================================================
@@ -1127,12 +1205,24 @@ def _run_zarr_conversion(
     voxel_xy: float | None,
     voxel_z: float | None,
     layer_name_components: list[str] | None = None,
+    selected_zarr_dirs: list[str] | None = None,
 ) -> None:
     """Run OME-Zarr conversion for selected TIFF folders."""
     from bfs2.postprocessing.omezarr_converter import convert_folder
 
     if layer_name_components is None:
         layer_name_components = ["Subfolder", "Position"]
+
+    def _normalize_selected_zarr_dir(label: str) -> str:
+        normalized = str(label).strip().replace("\\", "/").strip("/")
+        if not normalized:
+            return ""
+        output_prefix = f"{output_dir_name}/"
+        if normalized == output_dir_name:
+            return ""
+        if normalized.startswith(output_prefix):
+            normalized = normalized[len(output_prefix) :]
+        return normalized.strip("/")
 
     if not selected_targets:
         st.warning("No folders or subfolders selected for conversion.")
@@ -1178,6 +1268,19 @@ def _run_zarr_conversion(
                 break
         if not skip:
             filtered_targets.append(target)
+
+    normalized_selected_zarr_dirs = {
+        normalized
+        for normalized in (_normalize_selected_zarr_dir(label) for label in (selected_zarr_dirs or []))
+        if normalized
+    }
+    if normalized_selected_zarr_dirs:
+        filtered_targets = [
+            target for target in filtered_targets if str(target["output_rel_dir"]) in normalized_selected_zarr_dirs
+        ]
+        if not filtered_targets:
+            st.warning("Selected zarr directories do not match any TIFF folders available for conversion.")
+            return
 
     total = len(filtered_targets)
     overall_progress = st.progress(0, text="Starting conversion...")
@@ -1436,6 +1539,21 @@ def _run_manifest_generation(
                     st.code(content, language=lang)
 
             if generated:
+                # Copy manifests to network base path if provided
+                if network_base:
+                    import shutil
+
+                    net_manifest_dir = Path(network_base) / "manifests"
+                    try:
+                        net_manifest_dir.mkdir(parents=True, exist_ok=True)
+                        for manifest_file in generated:
+                            dest = net_manifest_dir / manifest_file.name
+                            shutil.copy2(str(manifest_file), str(dest))
+                            st.info(f"Copied manifest to network: {dest}")
+                    except Exception as copy_err:
+                        logger.warning("Failed to copy manifests to network: %s", copy_err)
+                        st.warning(f"Could not copy manifests to network: {copy_err}")
+
                 status.update(
                     label=f"Generated {len(generated)} manifest(s)",
                     state="complete",
@@ -1448,3 +1566,234 @@ def _run_manifest_generation(
             logger.exception("Manifest generation failed")
             status.update(label="Manifest generation: FAILED", state="error")
             st.error(f"Manifest generation error: {e}")
+
+
+# =============================================================================
+# PLUGINS
+# =============================================================================
+
+
+def _render_plugin_widget(widget: Any, plugin: Any, params: dict) -> Any:
+    """Render a single PluginWidget as a Streamlit widget and return its value.
+
+    Loads saved values from the processing_parameters.csv so that plugin
+    configurations persist across sessions and can be read by CLI/headless mode.
+    """
+    from bfs2.plugins.base import PluginWidget
+
+    if not isinstance(widget, PluginWidget):
+        return None
+
+    # Use the plugin's CSV key for the streamlit widget key and param lookup
+    csv_key = plugin.csv_key(widget.key)
+
+    if widget.widget_type == "number_input":
+        sm.number_input(
+            widget.label,
+            csv_key,
+            default=widget.default,
+            min_value=widget.min_value,
+            max_value=widget.max_value,
+            step=widget.step,
+            help=widget.help,
+        )
+    elif widget.widget_type == "slider":
+        sm.slider(
+            widget.label,
+            csv_key,
+            default=widget.default,
+            min_value=widget.min_value or 0.0,
+            max_value=widget.max_value or 100.0,
+            step=widget.step,
+            help=widget.help,
+        )
+    elif widget.widget_type == "checkbox":
+        sm.checkbox(
+            widget.label,
+            csv_key,
+            default=bool(widget.default),
+            help=widget.help,
+        )
+    elif widget.widget_type == "selectbox":
+        options = widget.options or []
+        sm.selectbox(
+            widget.label,
+            csv_key,
+            options=options,
+            default=widget.default,
+            help=widget.help,
+        )
+    elif widget.widget_type in ("text_input", "file_path"):
+        sm.text_input(
+            widget.label,
+            csv_key,
+            default=str(widget.default) if widget.default else "",
+            help=widget.help,
+        )
+
+    return sm.get(csv_key, widget.default)
+
+
+def _collect_input_images(project_root: Path) -> dict[str, Path]:
+    """Collect available pipeline output paths for plugins."""
+    images: dict[str, Path] = {}
+
+    known_dirs = {
+        "raw": project_root / "raw",
+        "preprocessed": project_root / "preprocessed",
+        "segmented": project_root / "segmented",
+        "tracked": project_root / "tracked",
+        "features": project_root / "FEATURES",
+    }
+    for name, path in known_dirs.items():
+        if path.exists():
+            images[name] = path
+
+    skip_dirs = {
+        "configs",
+        "plugins",
+        "manifest_logs",
+        "ZarrOut",
+        "logs",
+        "plugin_output",
+        ".git",
+        "__pycache__",
+    }
+    if project_root.is_dir():
+        for subdir in project_root.iterdir():
+            if subdir.is_dir() and subdir.name not in skip_dirs and subdir.name not in images:
+                images[subdir.name] = subdir
+
+    return images
+
+
+def _render_plugins_tab() -> None:
+    """Render the Plugins section content.
+
+    Plugin widget values are persisted to processing_parameters.csv so they
+    can be read by headless/CLI mode. Each widget is stored as:
+    ``plugin_<plugin_id>_<widget_key>`` in the CSV.
+    """
+    from bfs2.plugins import discover_plugins
+
+    st.markdown("### Plugins")
+
+    project_root = Path(get_state("project_root", "project"))
+    plugins_dir = project_root / "plugins"
+    params = get_params()
+
+    st.caption(f"Plugin directory: `{plugins_dir}`")
+    st.info(
+        "Place Python plugin scripts in the plugins/ folder of your project. "
+        "Plugins are auto-discovered and must subclass `BFS2Plugin`. "
+        "See example plugins in `bfs2/plugins/` (files starting with `plugin_`)."
+    )
+
+    plugins = discover_plugins(plugins_dir)
+
+    if not plugins:
+        st.warning(
+            "No plugins found. To add a plugin:\n"
+            f"1. Create the folder: `{plugins_dir}`\n"
+            "2. Copy a `plugin_*.py` file into it\n"
+            "3. The plugin must subclass `BFS2Plugin` from `bfs2.plugins`"
+        )
+        return
+
+    # Plugin selection - saved to CSV so CLI knows which plugin was configured
+    plugin_names = list(plugins.keys())
+    sm.selectbox(
+        "Select Plugin",
+        "plugin_selector",
+        options=plugin_names,
+        default=plugin_names[0] if plugin_names else None,
+        param_name="plugin_selected",
+    )
+
+    selected_name = sm.get("plugin_selector")
+    if selected_name is None:
+        return
+
+    plugin = plugins[selected_name]
+
+    col1, col2 = st.columns(2)
+    with col1:
+        st.caption(f"**Version:** {plugin.version}")
+    with col2:
+        if plugin.author:
+            st.caption(f"**Author:** {plugin.author}")
+
+    if plugin.description:
+        st.markdown(plugin.description)
+
+    st.divider()
+
+    # Render plugin widgets and collect parameter values
+    # Each widget value is saved to processing_parameters.csv automatically
+    st.markdown("**Parameters:**")
+    widgets = plugin.get_widgets()
+    widget_params: dict[str, Any] = {}
+
+    for widget in widgets:
+        value = _render_plugin_widget(widget, plugin, params)
+        widget_params[widget.key] = value
+
+    st.divider()
+
+    input_images = _collect_input_images(project_root)
+
+    if input_images:
+        with st.expander("Available pipeline data", expanded=False):
+            for name, path in sorted(input_images.items()):
+                st.markdown(f"- **{name}**: `{path}`")
+    else:
+        st.warning("No pipeline output data found in the project directory.")
+
+    validation_error = plugin.validate_inputs(widget_params, input_images)
+    if validation_error:
+        st.error(f"Validation: {validation_error}")
+
+    if st.button(
+        f"Run {selected_name}",
+        type="primary",
+        use_container_width=True,
+        disabled=bool(validation_error),
+        key="run_plugin_btn",
+    ):
+        with st.spinner(f"Running {selected_name}..."):
+            try:
+                result = plugin.run(widget_params, project_root, input_images)
+                result_dict = {
+                    "plugin_name": selected_name,
+                    "success": result.success,
+                    "error_message": result.error_message,
+                    "output_paths": {k: str(v) for k, v in result.output_paths.items()},
+                    "summary": result.summary,
+                }
+                set_state("plugin_result", result_dict)
+            except Exception as exc:
+                logger.exception("Plugin %s failed", selected_name)
+                set_state(
+                    "plugin_result",
+                    {
+                        "plugin_name": selected_name,
+                        "success": False,
+                        "error_message": str(exc),
+                    },
+                )
+
+    last_result = get_state("plugin_result", None)
+    if last_result and last_result.get("plugin_name") == selected_name:
+        st.divider()
+        if last_result.get("success"):
+            st.success(f"{selected_name} completed successfully")
+            if last_result.get("summary"):
+                st.markdown("**Results:**")
+                for key, value in last_result["summary"].items():
+                    st.markdown(f"- **{key}:** {value}")
+            if last_result.get("output_paths"):
+                st.markdown("**Output files:**")
+                for name, path in last_result["output_paths"].items():
+                    st.markdown(f"- {name}: `{path}`")
+        else:
+            st.error(f"Plugin failed: {last_result.get('error_message', 'Unknown error')}")

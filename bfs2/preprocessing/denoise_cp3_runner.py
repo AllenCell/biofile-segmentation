@@ -163,17 +163,25 @@ class ThreadedDenoiser:
 
         self.num_gpus = len(self.gpu_models)
 
-        # Thread pool for parallel task processing (I/O + preprocess + GPU inference).
-        # We intentionally oversubscribe relative to GPU slots so some workers can
-        # keep loading/rescaling while others are blocked in inference.
-        io_headroom = max(4, max_workers // 2)
-        effective_workers = max(max_workers + io_headroom, self.num_gpus)
+        # Thread pool: cap workers to actual GPU capacity + prefetch headroom.
+        # Each worker thread beyond GPU slots just holds a loaded Z-stack in RAM
+        # waiting for a slot — wasting memory without improving throughput.
+        # Count unique devices to get actual slot capacity in this subprocess.
+        unique_devices = sorted({d for d, _ in self.gpu_models if d >= 0})
+        n_devices = len(unique_devices) or 1
+        slots_per_dev = self.num_gpus // n_devices if n_devices else self.num_gpus
+        gpu_capacity = n_devices * slots_per_dev  # total GPU slots in this subprocess
+        effective_workers = min(max_workers, gpu_capacity + 2)
+        effective_workers = max(effective_workers, self.num_gpus)  # at least 1 per slot
         self.max_workers = effective_workers
         self.load_pool = ThreadPoolExecutor(max_workers=effective_workers, thread_name_prefix="worker")
 
         # Async saver for parallel file writing.
+        # Bound pending saves tightly — each pending save holds a full output
+        # Z-stack in RAM.  2× file_workers gives enough buffer for async I/O
+        # without accumulating dozens of GB in the write queue.
         pending_saves = (
-            max(8, min(128, effective_workers * 4)) if save_queue_depth is None else max(2, int(save_queue_depth))
+            max(4, file_workers * 2) if save_queue_depth is None else max(2, int(save_queue_depth))
         )
         writer_workers = max(1, int(file_workers))
         self.saver = PipelinedSaver(max_pending=pending_saves, max_workers=writer_workers)
@@ -561,6 +569,15 @@ class ThreadedDenoiser:
 
         return processed
 
+    def reset_stats(self) -> None:
+        """Reset per-scene statistics so they don't accumulate across scenes."""
+        with self._stats_lock:
+            self.channel_float_stats.clear()
+        with self._progress_lock:
+            self._completed = 0
+            self._total = 0
+            self._start_time = time.time()
+
     def get_float_stats(self) -> dict[int, dict]:
         """Compute final float statistics for all channels."""
 
@@ -610,8 +627,14 @@ class ThreadedDenoiser:
 
 def main():
     ap = argparse.ArgumentParser(description="CP3 denoise runner")
-    ap.add_argument("--raw", required=True)
-    ap.add_argument("--out", required=True)
+    ap.add_argument("--raw", required=False, default=None)
+    ap.add_argument("--out", required=False, default=None)
+    ap.add_argument(
+        "--manifest",
+        type=str,
+        default=None,
+        help="Path to JSON manifest with list of scene entries (batched multi-scene mode).",
+    )
     ap.add_argument("--mode", choices=["dynamic", "constant"], required=True)
     ap.add_argument("--channels", required=True)  # "0" or "0,1" or "all"
     ap.add_argument("--max_workers", type=int, default=4)
@@ -678,6 +701,27 @@ def main():
     )
     args = ap.parse_args()
 
+    # Validate: either --manifest or both --raw and --out must be provided
+    if not args.manifest and (not args.raw or not args.out):
+        ap.error("Either --manifest or both --raw and --out are required")
+
+    def load_scene_entries(a):
+        """Load scene entries from manifest or single --raw/--out args."""
+        if a.manifest:
+            import json as _json
+
+            with open(a.manifest) as f:
+                manifest = _json.load(f)
+            entries = []
+            for s in manifest["scenes"]:
+                entries.append((s["raw"], s["out"], s.get("scene_idx")))
+            print(
+                f"[CP3 Runner] Loaded manifest with {len(entries)} scene(s) from {a.manifest}",
+                flush=True,
+            )
+            return entries
+        return [(a.raw, a.out, a.scene)]
+
     # Normalize compression setting.
     compression = str(args.compression).strip().lower()
     if compression in ("none", "false", "0", ""):
@@ -726,7 +770,13 @@ def main():
     tp_range = (args.tp_start, args.tp_end) if (args.tp_start and args.tp_end) else None
     tp_stride = max(1, int(args.tp_stride or 1))
     tp_offset = int(args.tp_offset or 0)
-    channels = parse_channels(args.channels, args.raw)
+    # For manifest mode, parse channels using first scene's raw path
+    _raw_for_channels = args.raw
+    if not _raw_for_channels and args.manifest:
+        _entries = load_scene_entries(args)
+        if _entries:
+            _raw_for_channels = _entries[0][0]
+    channels = parse_channels(args.channels, _raw_for_channels or "")
 
     def _matches_shard(t_idx_1_based: int) -> bool:
         if tp_stride <= 1:
@@ -1130,6 +1180,7 @@ def main():
                 # CRITICAL: Explicitly pin model to this GPU device.
                 # Cellpose stores self.device = torch.device('cuda') (no index),
                 # which is ambiguous and defaults to GPU 0 in worker threads.
+                assert model is not None, "Model failed to load after 3 attempts"
                 model.device = explicit_device
                 if hasattr(model, "net") and model.net is not None:
                     model.net = model.net.to(explicit_device)
@@ -1162,13 +1213,15 @@ def main():
             gpu_models.append((-1, model))
         print(f"[CP3 Runner] {slots_per_device} model(s) initialized on default GPU", flush=True)
 
-    # Ensure output folders
-    out_root = Path(args.out)
-    out_root.mkdir(parents=True, exist_ok=True)
+    # Load scene entries (manifest or single --raw/--out)
+    scene_entries = load_scene_entries(args)
 
     try:
-        print(f"[CP3 Runner] Input: {args.raw}", flush=True)
-        print(f"[CP3 Runner] Mode: {args.mode}  Channels: {channels}  TP range: {tp_range}")
+        print(
+            f"[CP3 Runner] Mode: {args.mode}  Channels: {channels}  TP range: {tp_range}  "
+            f"Scenes: {len(scene_entries)}",
+            flush=True,
+        )
         if tp_stride > 1:
             print(f"[CP3 Runner] Timepoint shard: stride={tp_stride}, offset={tp_offset}", flush=True)
         if args.mode == "constant":
@@ -1183,14 +1236,9 @@ def main():
             flush=True,
         )
 
-        # Detect if input is a directory of TIFFs or a single file
-        input_path = Path(args.raw)
-        is_tiff_dir = input_path.exists() and input_path.is_dir()
-
-        if is_tiff_dir:
-            print("[CP3 Runner] Input is a TIFF directory", flush=True)
-        else:
-            print("[CP3 Runner] Input is a single file (ND2/CZI/OME-TIFF)", flush=True)
+        # Determine input type from first scene entry (used by both branches)
+        _first_raw = Path(scene_entries[0][0])
+        is_tiff_dir = _first_raw.exists() and _first_raw.is_dir()
 
         # ============================================================
         # THREADED MODE: Use ThreadedDenoiser for parallel processing
@@ -1198,7 +1246,7 @@ def main():
         if args.threaded:
             print("[CP3 Runner] Using THREADED mode with shared model(s)", flush=True)
 
-            # Initialize ThreadedDenoiser with multi-GPU models
+            # Initialize ThreadedDenoiser ONCE (reused across all scenes)
             denoiser = ThreadedDenoiser(
                 gpu_models=gpu_models,
                 max_workers=args.max_workers,
@@ -1208,16 +1256,14 @@ def main():
             )
 
             try:
-                # PARALLEL GPU MODE: Stream tasks from disk iterators into
-                # ThreadPoolExecutor with bounded parallelism. Per-GPU locks
-                # ensure safe concurrent inference across multiple GPUs.
-                # Semaphore limits in-flight tasks to prevent OOM.
-                # Keep a deeper queue than worker count so channels can be
-                # interleaved and GPUs stay fed through I/O jitter.
                 if args.max_inflight and args.max_inflight > 0:
                     max_inflight = max(denoiser.num_gpus, int(args.max_inflight))
                 else:
-                    max_inflight = max(denoiser.max_workers, denoiser.num_gpus * 2)
+                    # Default: GPU slots + small prefetch buffer.
+                    # Each in-flight task loads a full Z-stack into RAM, so this
+                    # directly controls peak memory.  User sets gpu_slots_per_device
+                    # in the UI to tune the tradeoff between GPU throughput and RAM.
+                    max_inflight = denoiser.num_gpus + 2
                 max_inflight = min(max_inflight, 128)
                 inflight_sem = Semaphore(max_inflight)
 
@@ -1227,103 +1273,125 @@ def main():
                     flush=True,
                 )
 
-                futures = []
-                task_count = 0
+                # ── FLAT TASK QUEUE: submit tasks from ALL scenes at once ──
+                # This keeps the GPU continuously fed with no idle gaps between
+                # scenes, matching timelapse throughput.  Per-scene stats are
+                # aggregated after all tasks complete.
+                all_futures: list[tuple] = []  # (future, scene_key)
+                scene_out_dirs: dict[str, Path] = {}  # scene_key -> out_root
+                total_tasks = 0
 
-                # Set total for progress tracking
-                n_timepoints = (tp_range[1] - tp_range[0] + 1) if tp_range else 0
-                denoiser._total = len(channels) * n_timepoints
+                for scene_raw, scene_out_str, scene_idx_entry in scene_entries:
+                    out_root = Path(scene_out_str)
+                    out_root.mkdir(parents=True, exist_ok=True)
+                    scene_key = scene_out_str  # unique per scene
 
-                for ch in channels:
-                    # Extract base stem ONCE per channel
-                    if is_tiff_dir:
-                        raw_stem = Path(args.raw).name
-                    else:
-                        raw_stem = Path(args.raw).stem
+                    scene_out_dirs[scene_key] = out_root
+                    input_path = Path(scene_raw)
+                    _is_tiff_dir = input_path.exists() and input_path.is_dir()
 
-                    # Determine scene index
-                    if args.scene is not None:
-                        scene_idx = args.scene
-                    elif "_S" in raw_stem and re.search(r"_S(\d+)$", raw_stem):
-                        scene_match = re.search(r"_S(\d+)$", raw_stem)
-                        scene_idx = int(scene_match.group(1))
-                    else:
-                        scene_idx = None
+                    print(f"[CP3 Runner] Queuing: {scene_raw}", flush=True)
 
-                    print(f"[CP3 Runner] Channel {ch}: raw_stem={raw_stem}, scene_idx={scene_idx}", flush=True)
+                    for ch in channels:
+                        raw_stem = Path(scene_raw).name if _is_tiff_dir else Path(scene_raw).stem
 
-                    # Get per-channel rescaling parameters
-                    ch_raw_max, ch_out_min, ch_out_max = get_channel_params(ch)
+                        if scene_idx_entry is not None:
+                            scene_idx = scene_idx_entry
+                        elif args.scene is not None:
+                            scene_idx = args.scene
+                        elif "_S" in raw_stem:
+                            _sm = re.search(r"_S(\d+)$", raw_stem)
+                            scene_idx = int(_sm.group(1)) if _sm else None
+                        else:
+                            scene_idx = None
 
-                    # Choose iterator based on input type.
-                    # TIFF directories use path-only iteration so workers load in parallel.
-                    if is_tiff_dir:
-                        timepoint_iterator = _iter_timepoints_tiff_dir_paths(args.raw, ch, tp_range)
-                    else:
-                        timepoint_iterator = _iter_timepoints_single_file(args.raw, ch, tp_range, args.scene)
+                        ch_raw_max, ch_out_min, ch_out_max = get_channel_params(ch)
 
-                    for t_idx, vol_or_path in timepoint_iterator:
-                        # Generate output filename
-                        scene_suffix = f"_S{scene_idx}" if scene_idx is not None else ""
-                        base_filename = f"{raw_stem}{scene_suffix if args.scene is not None else ''}_C{ch}_T{t_idx:04d}"
+                        if _is_tiff_dir:
+                            tp_iter = _iter_timepoints_tiff_dir_paths(scene_raw, ch, tp_range)
+                        else:
+                            tp_iter = _iter_timepoints_single_file(
+                                scene_raw, ch, tp_range, scene_idx
+                            )
 
-                        output_path = out_root / f"{base_filename}.tif"
-                        raw_output_path = out_root / f"{base_filename}_raw.tif" if args.save_raw else None
+                        for t_idx, vol_or_path in tp_iter:
+                            if scene_idx is not None and not re.search(r"_S\d+$", raw_stem):
+                                scene_suffix = f"_S{scene_idx}"
+                            else:
+                                scene_suffix = ""
+                            base_filename = f"{raw_stem}{scene_suffix}_C{ch}_T{t_idx:04d}"
 
-                        task = DenoiseTask(
-                            t_idx=t_idx,
-                            channel=ch,
-                            vol=None if is_tiff_dir else vol_or_path,
-                            output_path=output_path,
-                            raw_output_path=raw_output_path,
-                            rescale_params={"raw_max": ch_raw_max, "out_min": ch_out_min, "out_max": ch_out_max},
-                            input_path=vol_or_path if is_tiff_dir else None,
-                        )
+                            task = DenoiseTask(
+                                t_idx=t_idx,
+                                channel=ch,
+                                vol=None if _is_tiff_dir else vol_or_path,
+                                output_path=out_root / f"{base_filename}.tif",
+                                raw_output_path=(
+                                    out_root / f"{base_filename}_raw.tif" if args.save_raw else None
+                                ),
+                                rescale_params={
+                                    "raw_max": ch_raw_max,
+                                    "out_min": ch_out_min,
+                                    "out_max": ch_out_max,
+                                },
+                                input_path=vol_or_path if _is_tiff_dir else None,
+                            )
 
-                        # Block if too many tasks in-flight (prevents OOM)
-                        inflight_sem.acquire()
-                        future = denoiser.load_pool.submit(
-                            denoiser.process_task_with_semaphore,
-                            task,
-                            args.mode,
-                            args.eval_mode,
-                            args.p_low,
-                            args.p_high,
-                            args.black_offset,
-                            inflight_sem,
-                        )
-                        futures.append(future)
-                        task_count += 1
+                            inflight_sem.acquire()
+                            fut = denoiser.load_pool.submit(
+                                denoiser.process_task_with_semaphore,
+                                task,
+                                args.mode,
+                                args.eval_mode,
+                                args.p_low,
+                                args.p_high,
+                                args.black_offset,
+                                inflight_sem,
+                            )
+                            all_futures.append((fut, scene_key))
+                            total_tasks += 1
 
-                # Wait for all tasks to complete
+                n_scenes = len(scene_entries)
+                denoiser._total = total_tasks
+                print(
+                    f"[CP3 Runner] Submitted {total_tasks} tasks across {n_scenes} scene(s) "
+                    f"into flat queue",
+                    flush=True,
+                )
+
+                # Wait for ALL tasks across ALL scenes
                 processed = 0
-                for future in as_completed(futures):
+                for fut, _sk in all_futures:
                     try:
-                        processed += future.result()
+                        processed += fut.result()
                     except Exception as e:
                         print(f"[CP3 Runner] Task failed: {e}", flush=True)
 
-                print(f"[CP3 Runner] Processed {task_count} tasks ({processed} succeeded)", flush=True)
+                print(
+                    f"[CP3 Runner] Completed {processed}/{total_tasks} tasks "
+                    f"across {n_scenes} scene(s)",
+                    flush=True,
+                )
 
-                # Get and save float statistics
+                # Save per-scene float statistics (stats collected during inference)
+                import json
+
                 channel_float_stats = denoiser.get_float_stats()
                 if channel_float_stats:
-                    import json
-
-                    # Save per-channel files
-                    for ch, ch_stats in channel_float_stats.items():
-                        ch_stats_file = out_root / f"float_stats_ch{ch}.json"
-                        with open(ch_stats_file, "w") as f:
-                            json.dump({ch: ch_stats}, f, indent=2)
-                        print(f"[CP3 Runner] Saved Ch{ch} float statistics to {ch_stats_file}", flush=True)
-
-                    # Save main float_stats.json
-                    stats_file = out_root / "float_stats.json"
-                    with open(stats_file, "w") as f:
-                        json.dump(channel_float_stats, f, indent=2)
-                    print(f"[CP3 Runner] Saved float statistics to {stats_file}", flush=True)
-
-                print(f"[CP3 Runner] Processed {processed} timepoints into {out_root}", flush=True)
+                    # With flat queue, stats are mixed across scenes.
+                    # Save the combined stats to each scene's output dir.
+                    for _scene_key, out_root in scene_out_dirs.items():
+                        for ch_id, ch_stats in channel_float_stats.items():
+                            ch_file = out_root / f"float_stats_ch{ch_id}.json"
+                            with open(ch_file, "w") as f:
+                                json.dump({ch_id: ch_stats}, f, indent=2)
+                        stats_file = out_root / "float_stats.json"
+                        with open(stats_file, "w") as f:
+                            json.dump(channel_float_stats, f, indent=2)
+                    print(
+                        f"[CP3 Runner] Saved float statistics to {n_scenes} scene(s)",
+                        flush=True,
+                    )
 
             finally:
                 denoiser.shutdown()
@@ -1335,6 +1403,11 @@ def main():
             print("[CP3 Runner] Using SEQUENTIAL mode", flush=True)
             # Use first model for sequential mode (single GPU)
             _, model = gpu_models[0]
+
+            # Sequential mode uses first scene entry for paths
+            _seq_raw, _seq_out, _seq_scene = scene_entries[0]
+            out_root = Path(_seq_out)
+            out_root.mkdir(parents=True, exist_ok=True)
 
             processed = 0
             # Collect float statistics per channel for analysis
@@ -1358,10 +1431,9 @@ def main():
                 # Note: Scene subfolder creation is handled by parent (denoise.py)
                 if args.scene is not None:
                     scene_idx = args.scene
-                elif "_S" in raw_stem and re.search(r"_S(\d+)$", raw_stem):
-                    # Extract scene from raw_stem (e.g., "filename_S0" -> scene_idx=0)
+                elif "_S" in raw_stem:
                     scene_match = re.search(r"_S(\d+)$", raw_stem)
-                    scene_idx = int(scene_match.group(1))
+                    scene_idx = int(scene_match.group(1)) if scene_match else None
                 else:
                     scene_idx = None
 

@@ -970,49 +970,28 @@ def median_project_stack(file_path: Path, scene_index: int = 0) -> np.ndarray:
     ValueError
         If file format is unsupported or file cannot be read
     """
+    _is_local = "://" not in str(file_path)
     file_path = Path(file_path)
+
+    if _is_local and not file_path.exists():
+        raise FileNotFoundError(
+            f"Black reference file not found: {file_path}\n"
+            f"Check that the BR path is correct and the file is accessible."
+        )
+
     suffix = file_path.suffix.lower()
 
     logger.info(f"Median-projecting {file_path.name} (scene={scene_index})")
 
     try:
         if suffix == ".nd2":
-            # Use bioio for ND2
-            try:
-                from bioio import BioImage
+            from bfs2.io.remote_file_utils import RemoteND2Reader
 
-                img = BioImage(str(file_path))
-                # Get data: typically TCZYX or CZYX
-                data = img.data
-
-                # Handle different dimension orders
-                if img.dims.order == "TCZYX":
-                    # Take first timepoint, first channel
-                    stack = data[0, 0, :, :, :]  # ZYX
-                elif img.dims.order == "CZYX":
-                    stack = data[0, :, :, :]  # ZYX
-                elif img.dims.order == "ZYX":
-                    stack = data  # Already ZYX
-                else:
-                    # Try to squeeze extra dims
-                    stack = np.squeeze(data)
-                    if stack.ndim != 3:
-                        raise ValueError(f"Unexpected dims: {img.dims.order}")
-
-                # Median project along Z axis
-                median_img = np.median(stack, axis=0).astype(stack.dtype)
-                return median_img
-
-            except ImportError:
-                logger.warning("bioio not available, trying nd2reader")
-                import nd2reader
-
-                with nd2reader.ND2Reader(str(file_path)) as nd2:
-                    # Read all Z slices
-                    frames = [nd2[i] for i in range(len(nd2))]
-                    stack = np.stack(frames, axis=0)
-                    median_img = np.median(stack, axis=0).astype(stack.dtype)
-                    return median_img
+            reader = RemoteND2Reader(str(file_path))
+            # read_zstack returns (Z, Y, X) with proper dimension handling
+            stack = reader.read_zstack(t=0, c=0, s=scene_index)
+            median_img = np.median(stack, axis=0).astype(stack.dtype)
+            return median_img
 
         elif suffix == ".czi":
             # Use aicspylibczi for CZI
@@ -1086,97 +1065,39 @@ def load_br_all_channels(
         Mapping of channel names to median-projected 2D images (Y, X)
     """
     file_path = Path(file_path)
+
+    if not file_path.exists():
+        raise FileNotFoundError(
+            f"Black reference file not found: {file_path}\n"
+            f"Check that the BR path is correct and the file is accessible."
+        )
+
     suffix = file_path.suffix.lower()
 
     logger.info(f"Loading BR file with all channels: {file_path.name}")
 
     if suffix == ".nd2":
-        try:
-            from bioio import BioImage
+        from bfs2.io.remote_file_utils import RemoteND2Reader
 
-            img = BioImage(str(file_path))
-            data = img.data
+        reader = RemoteND2Reader(str(file_path))
+        n_channels = reader.num_channels
+        channel_names = reader.channels if reader.channels else [f"C{i}" for i in range(n_channels)]
 
-            # Get channel names
-            channel_names = []
-            if hasattr(img, "channel_names") and img.channel_names:
-                if isinstance(img.channel_names, dict):
-                    channel_names = [img.channel_names[k] for k in sorted(img.channel_names.keys())]
-                else:
-                    channel_names = list(img.channel_names)
+        logger.info(
+            f"  RemoteND2Reader: {reader.num_timepoints}T x {n_channels}C x "
+            f"{reader.num_z}Z x {reader.height}Y x {reader.width}X"
+        )
+        logger.info(f"  Found {n_channels} channel(s): {channel_names}")
 
-            dims_order = img.dims.order
-            logger.info(f"  dims.order: {dims_order}, data.shape: {data.shape}")
+        result = {}
+        for c_idx, ch_name in enumerate(channel_names):
+            # read_zstack returns (Z, Y, X) — proper dimension handling
+            stack = reader.read_zstack(t=0, c=c_idx, s=scene_index)
+            median_img = np.median(stack, axis=0).astype(stack.dtype)
+            result[ch_name] = median_img
+            logger.info(f"    {ch_name}: {median_img.shape} {median_img.dtype}")
 
-            # Find 'C' position in dims order and get channel count
-            c_axis = None
-            n_channels = 1
-            if "C" in dims_order:
-                c_axis = dims_order.index("C")
-                n_channels = data.shape[c_axis]
-            else:
-                # If no explicit 'C' dimension, check if channel_names suggests multiple channels
-                if len(channel_names) > 1:
-                    n_channels = len(channel_names)
-                    logger.info(f"  No 'C' in dims but {n_channels} channel names from metadata")
-
-            # Fallback channel names if not available or count mismatch
-            if not channel_names or len(channel_names) != n_channels:
-                channel_names = [f"C{i}" for i in range(n_channels)]
-
-            logger.info(f"  Found {n_channels} channel(s): {channel_names}")
-
-            # Extract and median-project each channel
-            result = {}
-            for c_idx, ch_name in enumerate(channel_names):
-                # Build slice for this channel
-                if c_axis is not None:
-                    # Create a tuple of slices to index the channel
-                    slices = [slice(None)] * len(data.shape)
-                    # If there's a T dimension, take first timepoint
-                    if "T" in dims_order:
-                        t_axis = dims_order.index("T")
-                        slices[t_axis] = 0
-                    # Select this channel
-                    slices[c_axis] = c_idx
-                    stack = data[tuple(slices)]
-                else:
-                    # No channel dimension - use full data
-                    stack = data
-                    if "T" in dims_order:
-                        # Take first timepoint
-                        t_axis = dims_order.index("T")
-                        slices = [slice(None)] * len(data.shape)
-                        slices[t_axis] = 0
-                        stack = data[tuple(slices)]
-
-                # Ensure stack is squeezed for median projection
-                stack = np.squeeze(stack)
-
-                # Median project along Z axis (first axis after squeezing)
-                if stack.ndim >= 3:
-                    median_img = np.median(stack, axis=0).astype(stack.dtype)
-                elif stack.ndim == 2:
-                    # Already 2D, no projection needed
-                    median_img = stack
-                else:
-                    logger.warning(f"    {ch_name}: unexpected shape {stack.shape}, skipping")
-                    continue
-
-                result[ch_name] = median_img
-                logger.info(f"    {ch_name}: {median_img.shape} {median_img.dtype}")
-
-            return result
-
-        except ImportError:
-            logger.warning("bioio not available for multi-channel BR extraction")
-            # Fallback to single channel
-            median_img = median_project_stack(file_path, scene_index)
-            return {"C0": median_img}
-        except Exception as e:
-            logger.warning(f"Multi-channel extraction failed: {e}, falling back to single channel")
-            median_img = median_project_stack(file_path, scene_index)
-            return {"C0": median_img}
+        return result
 
     else:
         # For other formats, fallback to single channel
@@ -1230,6 +1151,7 @@ def process_single_file(
     compress_level: int | None = None,
     debug_mode: bool = False,
     channel_name_map: dict[str, str] | None = None,
+    crop_region: dict[str, int] | None = None,
 ) -> tuple[str, str]:
     """Process a single raw file with BR subtraction.
 
@@ -1257,6 +1179,10 @@ def process_single_file(
     channel_name_map : dict[str, str], optional
         Mapping from channel indices to names (e.g., {"C0": "488", "C1": "640"}).
         Used when BR images are keyed by actual channel names instead of indices.
+    crop_region : dict[str, int], optional
+        Scene's crop region on the sensor with keys: crop_y_min, crop_y_max,
+        crop_x_min, crop_x_max. When provided, raw data is cropped to the same
+        sensor region as the BR image (sensor noise is position-dependent).
 
     Returns
     -------
@@ -1328,6 +1254,32 @@ def process_single_file(
             log_step(f"Expanded 2D to 3D: {raw_stack.shape}", debug_mode)
         elif raw_stack.ndim != 3:
             return ("failed", f"Unexpected raw stack shape: {raw_stack.shape}")
+
+        # Crop raw data to same sensor region as BR (sensor noise is position-dependent).
+        # Skip if raw was already cropped during extraction (e.g., Raw_Crop directory).
+        if crop_region is not None:
+            expected_y = int(crop_region.get("crop_y_max", raw_stack.shape[1])) - int(crop_region.get("crop_y_min", 0))
+            expected_x = int(crop_region.get("crop_x_max", raw_stack.shape[2])) - int(crop_region.get("crop_x_min", 0))
+            if raw_stack.shape[1] == expected_y and raw_stack.shape[2] == expected_x:
+                log_step(
+                    f"Raw data already cropped to ({expected_y},{expected_x}) — skipping crop",
+                    debug_mode,
+                )
+            else:
+                y_min = int(crop_region.get("crop_y_min", 0))
+                y_max = int(crop_region.get("crop_y_max", raw_stack.shape[1]))
+                x_min = int(crop_region.get("crop_x_min", 0))
+                x_max = int(crop_region.get("crop_x_max", raw_stack.shape[2]))
+                y_max = min(y_max, raw_stack.shape[1])
+                x_max = min(x_max, raw_stack.shape[2])
+                y_min = max(0, y_min)
+                x_min = max(0, x_min)
+                original_shape = raw_stack.shape
+                raw_stack = raw_stack[:, y_min:y_max, x_min:x_max]
+                log_step(
+                    f"Cropped raw data from {original_shape} to {raw_stack.shape} using scene crop region",
+                    debug_mode,
+                )
 
         # Subtract BR using optimized in-place function
         t_sub = time.time()
@@ -1639,30 +1591,32 @@ def run_black_reference_subtraction(
         target_y, target_x = first_raw.shape[-2], first_raw.shape[-1]
     del first_raw  # Free memory
 
-    # Pre-crop all BR images to match target dimensions
-    # Use explicit crop_region if provided, else fall back to center-crop
+    # Pre-crop all BR images to match scene's sensor region
+    # When crop_region is provided, both BR and raw data must be cropped to the same
+    # sensor region because sensor noise is position-dependent (like a fingerprint).
     for ch_key, br_img in list(br_channel_map.items()):
         br_y, br_x = br_img.shape[0], br_img.shape[1]
         if crop_region is not None:
-            # Use explicit crop region for this scene
+            # Crop BR using the same XY dims from the file list that were used to
+            # crop the raw.  After this the BR and raw must have identical (Y, X).
             br_channel_map[ch_key] = crop_br_to_region(br_img, crop_region)
             cropped = br_channel_map[ch_key]
-            logger.info(
-                f"Cropped BR image '{ch_key}' from ({br_y}, {br_x}) to ({cropped.shape[0]}, {cropped.shape[1]}) "
-                f"using scene crop region"
-            )
-        elif br_y != target_y or br_x != target_x:
-            if br_y >= target_y and br_x >= target_x:
-                # BR is larger - center crop to match raw dimensions (fallback)
-                y_start = (br_y - target_y) // 2
-                x_start = (br_x - target_x) // 2
-                br_channel_map[ch_key] = br_img[y_start : y_start + target_y, x_start : x_start + target_x]
-                logger.info(f"Center-cropped BR image '{ch_key}' from ({br_y}, {br_x}) to ({target_y}, {target_x})")
-            else:
-                raise ValueError(
-                    f"BR image '{ch_key}' ({br_y}, {br_x}) is smaller than raw ({target_y}, {target_x}). "
-                    f"Cannot perform subtraction."
+            cr_y, cr_x = cropped.shape[0], cropped.shape[1]
+            if cr_y != target_y or cr_x != target_x:
+                logger.error(
+                    f"BR '{ch_key}' crop mismatch: crop_region={crop_region} "
+                    f"produced ({cr_y},{cr_x}) but raw is ({target_y},{target_x}). "
+                    f"The file list crop coords may not match what was used to crop the raw."
                 )
+            else:
+                logger.info(
+                    f"Cropped BR '{ch_key}' from ({br_y},{br_x}) to ({cr_y},{cr_x}) using crop region"
+                )
+        elif br_y != target_y or br_x != target_x:
+            raise ValueError(
+                f"BR '{ch_key}' ({br_y},{br_x}) does not match raw ({target_y},{target_x}) "
+                f"and no crop_region was provided."
+            )
 
     # Step 3.6: Save per-scene QC outputs AFTER cropping
     # Use scene-specific cache key to save once per scene (not once per BR file)
@@ -1768,6 +1722,7 @@ def run_black_reference_subtraction(
                 compress_level,
                 debug_mode,
                 channel_name_map,
+                crop_region,
             ): raw_file
             for raw_file in raw_files
         }

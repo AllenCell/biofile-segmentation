@@ -15,7 +15,7 @@ class TestParamsAdapter:
         from bfs2.adapters import params_to_segmentation_request
 
         params = {
-            "cellpose_model": "cyto3",
+            "cellpose_model": "cpsam",
             "cellpose_diameter": "30.0",
             "cellpose_flow_threshold": "0.4",
             "cellpose_cellprob_threshold": "0.0",
@@ -34,7 +34,7 @@ class TestParamsAdapter:
             channel="DAPI",
         )
 
-        assert request.model_type == "cyto3"
+        assert request.model_type == "cpsam"
         assert request.diameter == 30.0
         assert request.flow_threshold == 0.4
         assert request.use_gpu is True

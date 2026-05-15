@@ -13,8 +13,10 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import math
 import os
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -54,6 +56,8 @@ def parse_gpu_devices(value: Any) -> list[int]:
         return [int(value)]
 
     if isinstance(value, str):
+        # Strip brackets from Python list repr e.g. "[1, 2]" -> "1, 2"
+        value = value.strip("[] ")
         items = [x.strip() for x in value.split(",")]
         out: list[int] = []
         for item in items:
@@ -183,13 +187,20 @@ def resolve_gpu_devices(
     """
     Resolve requested devices against local availability.
 
+    Pass ``"auto"`` to auto-detect and use **all** available GPUs.
     Invalid IDs (> max available index) are dropped.
     If all requested IDs are invalid, falls back to [fallback] when possible.
     """
-    parsed = parse_gpu_devices(requested)
-    devices = normalize_gpu_devices(parsed, fallback=fallback, use_gpu=use_gpu)
     if not use_gpu:
         return []
+
+    # "auto" means use all available GPUs
+    if isinstance(requested, str) and requested.strip().lower() == "auto":
+        n_available = detect_available_gpu_count()
+        return list(range(n_available)) if n_available > 0 else [0]
+
+    parsed = parse_gpu_devices(requested)
+    devices = normalize_gpu_devices(parsed, fallback=fallback, use_gpu=use_gpu)
 
     n_available = detect_available_gpu_count()
     if n_available <= 0:
@@ -223,6 +234,7 @@ def autotune_gpu_slots_per_device(
     requested_slots: int | None,
     n_workers: int | None = None,
     device: int | None = None,
+    vram_per_slot_gb: float = 8.0,
 ) -> int:
     """
     Tune slots per device using a conservative free-memory heuristic.
@@ -230,8 +242,26 @@ def autotune_gpu_slots_per_device(
     This keeps behavior simple and predictable:
     - base default when unspecified: 1 slot/device
     - bounded by worker count (if provided)
-    - bounded by current free VRAM / 8GB
+    - bounded by current free VRAM / vram_per_slot_gb
+
+    Parameters
+    ----------
+    vram_per_slot_gb : float
+        Estimated VRAM per concurrent slot. Default 8 GB (Cellpose segmentation).
+        Use ~3 GB for lightweight models like label-free DynUNet.
     """
+    try:
+        vram_per_slot = float(vram_per_slot_gb)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            f"Invalid vram_per_slot_gb={vram_per_slot_gb!r}. "
+            "Provide a numeric value > 0 (e.g., 8.0 for Cellpose, 3.0 for label-free)."
+        ) from exc
+    if not math.isfinite(vram_per_slot) or vram_per_slot <= 0:
+        raise ValueError(
+            f"Invalid vram_per_slot_gb={vram_per_slot}. Value must be a finite number > 0 (GB per concurrent slot)."
+        )
+
     slots = 1 if requested_slots is None else max(1, int(requested_slots))
     if n_workers is not None:
         slots = min(slots, max(1, int(n_workers)))
@@ -243,7 +273,7 @@ def autotune_gpu_slots_per_device(
         dev_id = 0 if device is None else int(device)
         with cp.cuda.Device(dev_id):
             free_bytes, _total_bytes = cp.cuda.runtime.memGetInfo()
-        mem_limited = max(1, int(free_bytes / float(8 * 1024**3)))
+        mem_limited = max(1, int(free_bytes / (vram_per_slot * 1024**3)))
         return max(1, min(slots, mem_limited))
     except Exception:
         return slots
@@ -269,14 +299,22 @@ def bind_gpu_device(device: int | None):
                 prev_cp = int(cp.cuda.runtime.getDevice())
             except Exception:
                 prev_cp = None
-            cp.cuda.Device(int(device)).use()
+            try:
+                cp.cuda.Device(int(device)).use()
+            except Exception:
+                # Device not available — fall back to CPU silently.
+                pass
 
         if _HAVE_TORCH and torch.cuda.is_available():
             try:
                 prev_torch = int(torch.cuda.current_device())
             except Exception:
                 prev_torch = None
-            torch.cuda.set_device(int(device))
+            try:
+                torch.cuda.set_device(int(device))
+            except Exception:
+                # Device not available — fall back to CPU silently.
+                pass
         yield
     finally:
         if _HAVE_CUPY and prev_cp is not None:
@@ -301,11 +339,13 @@ class GPUDeviceScheduler:
     slots_per_device: int = 1
     use_gpu: bool = True
     label: str = ""
-    stop_check: callable | None = None
+    stop_check: Callable[[], bool] | None = None
 
     _index: int = 0
     _lock: threading.Lock = field(default_factory=threading.Lock)
     _semaphores: dict[int, threading.BoundedSemaphore] = field(default_factory=dict)
+    _available_slots: dict[int, int] = field(default_factory=dict)
+    _condition: threading.Condition = field(default_factory=threading.Condition)
 
     def __post_init__(self) -> None:
         if not self.use_gpu:
@@ -316,10 +356,18 @@ class GPUDeviceScheduler:
         self.devices = normalize_gpu_devices(self.devices, fallback=0, use_gpu=True)
         self.slots_per_device = max(1, int(self.slots_per_device))
         self._semaphores = {int(dev): threading.BoundedSemaphore(self.slots_per_device) for dev in self.devices}
+        self._available_slots = {int(dev): self.slots_per_device for dev in self.devices}
 
     @property
     def enabled(self) -> bool:
         return self.use_gpu and bool(self.devices)
+
+    @property
+    def total_slots(self) -> int:
+        """Total concurrent GPU work slots across all configured devices."""
+        if not self.enabled:
+            return 0
+        return self.slots_per_device * len(self.devices)
 
     def next_device(self) -> int | None:
         """Return next device in round-robin order."""
@@ -330,8 +378,87 @@ class GPUDeviceScheduler:
             self._index += 1
             return int(dev)
 
+    def _reserve_specific_device(self, dev: int | None, checker: Callable[[], bool] | None = None) -> int | None:
+        """Wait for a slot on a specific device and reserve it."""
+        if dev is None or not self.enabled:
+            return dev
+
+        dev = int(dev)
+        sem = self._semaphores.get(dev)
+        if sem is None:
+            return dev
+
+        while True:
+            with self._condition:
+                while self._available_slots.get(dev, 0) <= 0:
+                    if checker is not None and checker():
+                        raise RuntimeError("GPU slot acquisition cancelled by stop request")
+                    self._condition.wait(timeout=0.5)
+                if checker is not None and checker():
+                    raise RuntimeError(f"GPU slot acquisition cancelled before reserving device {dev}")
+                self._available_slots[dev] -= 1
+
+            if sem.acquire(blocking=False):
+                return dev
+
+            with self._condition:
+                self._available_slots[dev] += 1
+                self._condition.notify_all()
+
+    def _reserve_any_device(self, checker: Callable[[], bool] | None = None) -> int | None:
+        """Reserve a slot on the least-loaded currently available device."""
+        if not self.enabled:
+            return None
+
+        while True:
+            with self._condition:
+                with self._lock:
+                    start = self._index % len(self.devices)
+                    ordered_devices = self.devices[start:] + self.devices[:start]
+                    self._index += 1
+
+                chosen_dev = None
+                chosen_free_slots = -1
+                for dev in ordered_devices:
+                    free_slots = self._available_slots.get(int(dev), 0)
+                    if free_slots > chosen_free_slots and free_slots > 0:
+                        chosen_dev = int(dev)
+                        chosen_free_slots = free_slots
+
+                if chosen_dev is None:
+                    if checker is not None and checker():
+                        raise RuntimeError("GPU slot acquisition cancelled by stop request")
+                    self._condition.wait(timeout=0.5)
+                    continue
+
+                if checker is not None and checker():
+                    raise RuntimeError("GPU slot acquisition cancelled before reserving any device")
+                self._available_slots[chosen_dev] -= 1
+
+            sem = self._semaphores.get(chosen_dev)
+            if sem is None or sem.acquire(blocking=False):
+                return chosen_dev
+
+            with self._condition:
+                self._available_slots[chosen_dev] += 1
+                self._condition.notify_all()
+
+    def _release_device(self, dev: int | None) -> None:
+        """Release a previously reserved slot."""
+        if dev is None or not self.enabled:
+            return
+
+        dev = int(dev)
+        sem = self._semaphores.get(dev)
+        if sem is not None:
+            sem.release()
+        with self._condition:
+            if dev in self._available_slots:
+                self._available_slots[dev] = min(self.slots_per_device, self._available_slots[dev] + 1)
+            self._condition.notify_all()
+
     @contextlib.contextmanager
-    def acquire(self, device: int | None = None, stop_check: callable | None = None):
+    def acquire(self, device: int | None = None, stop_check: Callable[[], bool] | None = None):
         """
         Acquire per-device slot and bind device context.
 
@@ -343,22 +470,33 @@ class GPUDeviceScheduler:
         """
         checker = stop_check or self.stop_check
         dev = device if device is not None else self.next_device()
-        sem = self._semaphores.get(int(dev)) if dev is not None else None
-        if sem is None:
+        reserved_dev = self._reserve_specific_device(dev, checker=checker)
+        if reserved_dev is None:
             with bind_gpu_device(dev):
                 yield dev
             return
 
-        # Poll with timeout so threads can be interrupted by stop flags
-        while not sem.acquire(timeout=0.5):
-            if checker is not None and checker():
-                raise RuntimeError("GPU slot acquisition cancelled by stop request")
+        try:
+            with bind_gpu_device(reserved_dev):
+                yield reserved_dev
+        finally:
+            self._release_device(reserved_dev)
 
+    @contextlib.contextmanager
+    def acquire_any(self, stop_check: Callable[[], bool] | None = None):
+        """
+        Acquire any currently available GPU slot, preferring the least-loaded device.
+
+        This avoids pinning work to a preassigned device while another configured GPU
+        is idle, which is especially important for bursty mixed IO/GPU workloads.
+        """
+        checker = stop_check or self.stop_check
+        dev = self._reserve_any_device(checker=checker)
         try:
             with bind_gpu_device(dev):
                 yield dev
         finally:
-            sem.release()
+            self._release_device(dev)
 
     def summary(self) -> str:
         """Human-readable scheduler summary for logs."""
@@ -367,7 +505,7 @@ class GPUDeviceScheduler:
         label = f"{self.label}: " if self.label else ""
         return (
             f"{label}devices={self.devices}, slots_per_device={self.slots_per_device}, "
-            f"total_slots={self.slots_per_device * len(self.devices)}"
+            f"total_slots={self.total_slots}"
         )
 
 

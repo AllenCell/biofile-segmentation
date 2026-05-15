@@ -7,18 +7,29 @@ mitosis detection, and comprehensive track filtering options.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import streamlit as st
 
 from ..params import get_param, get_params, set_param
 from ..state import add_completed_stage, get_state, is_stage_completed, set_state
+from ..state_manager import sm
 
 
 def _parse_gpu_ids(value: str | int | None) -> list[int]:
     """Parse comma-separated GPU IDs into unique non-negative integers."""
     if value is None:
         return []
+    if isinstance(value, str) and value.strip().lower() == "auto":
+        try:
+            import torch
+
+            if torch.cuda.is_available():
+                return list(range(torch.cuda.device_count()))
+        except Exception:
+            pass
+        return [0]
     if isinstance(value, int):
         return [int(value)]
     out: list[int] = []
@@ -42,6 +53,147 @@ def _primary_gpu(value: str | int | None) -> int:
     """Return first GPU ID from list/int config."""
     ids = _parse_gpu_ids(value)
     return ids[0] if ids else 0
+
+
+def _gpu_multiselect_defaults(
+    gpus: list[tuple[int, str, int]],
+    saved_value: str | int | None,
+) -> tuple[list[str], dict[str, int]]:
+    """Build multiselect defaults for GPU selector widgets from saved CSV values."""
+    gpu_labels = [f"GPU {gid}: {name} ({mem // (1024**3)} GB)" for gid, name, mem in gpus]
+    gpu_id_by_label = {label: gid for label, (gid, _, _) in zip(gpu_labels, gpus)}
+    saved_ids = set(_parse_gpu_ids(saved_value))
+    default_labels = [label for label, gid in gpu_id_by_label.items() if gid in saved_ids]
+    if not default_labels and gpu_labels:
+        default_labels = list(gpu_labels)  # Select all GPUs by default
+    return default_labels, gpu_id_by_label
+
+
+def _parse_optional_int(value) -> int | None:
+    """Parse optional integer parameter values stored as strings in params."""
+    if value in (None, ""):
+        return None
+    try:
+        return int(value)
+    except (ValueError, TypeError):
+        return None
+
+
+def _is_placeholder_tracking_masks_folder(value: str | None) -> bool:
+    """Return True for non-concrete pending tracking mask folder placeholders.
+
+    These are generic short-hand names that don't map to a real on-disk folder
+    and should be resolved to the actual segmentation output folder instead.
+    Concrete selections like ``segmented/LabelFree`` or ``segmented/nuclei``
+    that the user explicitly chose in the UI are NOT placeholders — they must
+    be preserved exactly as saved in the CSV.
+    """
+    # All explicit user selections are valid — never treat them as placeholders.
+    # The function originally rejected short names, but this caused the CSV
+    # value to be silently overwritten on reload.  Returning False means
+    # _resolve_tracking_mask_selection will honour whatever is in the CSV.
+    return False
+
+
+def _get_tracking_mask_channel_index(params: dict, masks_folder: str | None = None) -> int | None:
+    """Resolve the channel filter for the selected tracking mask source."""
+    explicit = _parse_optional_int(get_param(params, "track_mask_channel_index", None))
+    if explicit is not None:
+        return explicit
+
+    folder = (masks_folder or get_param(params, "track_masks_folder", "") or "").lower()
+    if "labelfree" in folder:
+        lf_nuclei_idx = _parse_optional_int(get_param(params, "lf_nuclei_channel_index", None))
+        if lf_nuclei_idx is not None:
+            return lf_nuclei_idx
+
+    return _parse_optional_int(get_param(params, "nuclei_channel_index", None))
+
+
+def _resolve_tracking_mask_selection(
+    params: dict,
+    session_seg_output_folder: str | None = None,
+) -> tuple[str | None, int | None]:
+    """Resolve saved tracking mask source, falling back to the saved segmentation output."""
+    current_selection = get_param(params, "track_masks_folder", None)
+    current_channel_index = _parse_optional_int(get_param(params, "track_mask_channel_index", None))
+    if current_selection and not _is_placeholder_tracking_masks_folder(current_selection):
+        return current_selection, current_channel_index
+
+    seg_output_folder = get_param(params, "seg_output_folder", None) or session_seg_output_folder
+    if not seg_output_folder:
+        return None, current_channel_index
+
+    resolved_selection = (
+        seg_output_folder if str(seg_output_folder).startswith("segmented/") else f"segmented/{seg_output_folder}"
+    )
+    if current_channel_index is None:
+        current_channel_index = _get_tracking_mask_channel_index(params, resolved_selection)
+    return resolved_selection, current_channel_index
+
+
+def _scan_tracking_mask_options(project_root: Path, params: dict) -> list[tuple[str, str, int | None]]:
+    """Discover trackable segmentation mask sources, including label-free channels."""
+    from bfs2.utils.folder_naming import get_display_name
+
+    segmented_root = project_root / "segmented"
+    if not segmented_root.exists():
+        return []
+
+    nuclei_channel = _parse_optional_int(get_param(params, "nuclei_channel_index", None))
+    cyto_channel = _parse_optional_int(get_param(params, "cyto_channel_index", None))
+    lf_nuclei_channel = _parse_optional_int(get_param(params, "lf_nuclei_channel_index", None))
+    lf_cell_channel = _parse_optional_int(get_param(params, "lf_cell_channel_index", None))
+
+    mask_options: list[tuple[str, str, int | None]] = []
+
+    for subdir in segmented_root.iterdir():
+        if not subdir.is_dir() or subdir.name.endswith("_tracked"):
+            continue
+
+        mask_files = list(subdir.rglob("*_cp_masks*.tif")) + list(subdir.rglob("*_cp_masks*.tiff"))
+        if not mask_files:
+            continue
+
+        channel_masks: dict[int, list[Path]] = {}
+        for mask_file in mask_files:
+            match = re.search(r"_C(\d+)_", mask_file.name)
+            if not match:
+                continue
+            ch_idx = int(match.group(1))
+            channel_masks.setdefault(ch_idx, []).append(mask_file)
+
+        if not channel_masks:
+            continue
+
+        dir_name = subdir.name
+        display_root = get_display_name(dir_name)
+        relative_path = f"segmented/{dir_name}"
+        is_label_free = "labelfree" in dir_name.lower()
+
+        preferred_options: list[tuple[str, str, int | None]] = []
+        if is_label_free:
+            if lf_nuclei_channel is not None and lf_nuclei_channel in channel_masks:
+                preferred_options.append((f"Label-Free Nuclei - {display_root}", relative_path, lf_nuclei_channel))
+            if lf_cell_channel is not None and lf_cell_channel in channel_masks:
+                preferred_options.append((f"Label-Free Cell - {display_root}", relative_path, lf_cell_channel))
+        else:
+            if nuclei_channel is not None and nuclei_channel in channel_masks:
+                preferred_options.append((f"Nuclei - {display_root}", relative_path, nuclei_channel))
+            if cyto_channel is not None and cyto_channel in channel_masks:
+                preferred_options.append((f"Cell - {display_root}", relative_path, cyto_channel))
+
+        if preferred_options:
+            mask_options.extend(preferred_options)
+            continue
+
+        for ch_idx in sorted(channel_masks):
+            ch_name = get_param(params, f"ch{ch_idx}_name", f"Channel {ch_idx}")
+            prefix = "Label-Free" if is_label_free else "Segmentation"
+            mask_options.append((f"{prefix} {ch_name} - {display_root}", relative_path, ch_idx))
+
+    mask_options.sort(key=lambda item: item[0])
+    return mask_options
 
 
 def render_parameter_guide():
@@ -399,13 +551,11 @@ def render_track_page():
 
     params = get_params()
 
-    # Check prerequisites
+    # Show prerequisite status (but don't block configuration)
     if not is_stage_completed("segmentation"):
-        st.warning("Please run segmentation first (Segment tab)")
-        st.info("Tracking requires segmentation masks.")
-        return
-
-    st.success("Segmentation complete - ready for tracking")
+        st.info("Segmentation not yet complete. You can configure tracking parameters now and run after segmentation.")
+    else:
+        st.success("Segmentation complete - ready for tracking")
 
     # ==================== PARAMETER TUNING GUIDE ====================
     with st.expander("Parameter Tuning Guide", expanded=False):
@@ -490,100 +640,123 @@ def render_track_page():
             st.warning("Stop requested - processing will stop after current task completes")
 
     with col4:
-        skip_existing = st.checkbox(
+        sm.checkbox(
             "Skip if exists",
-            value=get_param(params, "track_skip_existing", False),
-            key="track_skip_existing",
+            "track_skip_existing",
+            default=False,
             help="Skip if tracking output already exists",
         )
-        if skip_existing != get_param(params, "track_skip_existing", False):
-            set_param("track_skip_existing", str(skip_existing).lower(), save=True)
 
     with col5:
-        debug_mode = st.checkbox(
+        sm.checkbox(
             "Debug Mode",
-            value=get_param(params, "track_debug", False),
-            key="track_debug",
+            "track_debug",
+            default=False,
             help="Save intermediate outputs for debugging",
         )
-        if debug_mode != get_param(params, "track_debug", False):
-            set_param("track_debug", str(debug_mode).lower(), save=True)
 
 
 def render_mask_folder_selection(params: dict, project_root: Path):
     """Render the input mask folder selection UI."""
-    from bfs2.utils.folder_naming import scan_mask_directories
-
     st.markdown("### Input Mask Selection")
     st.caption("Select which segmentation output to use for tracking")
 
     # Scan for available mask directories
-    available_masks = scan_mask_directories(project_root)
+    available_masks = _scan_tracking_mask_options(project_root, params)
 
+    # Add expected mask types from config so tracking can be configured before segmentation runs
     if not available_masks:
-        st.warning("No segmentation masks found in `segmented/` folder. Please run segmentation first.")
-        return
+        # Build expected options from segmentation config
+        run_nuclei = str(get_param(params, "seg_run_nuclei", "true")).lower() == "true"
+        run_cyto = str(get_param(params, "seg_run_cyto", "false")).lower() == "true"
+        lf_nuclei_idx = _parse_optional_int(get_param(params, "lf_nuclei_channel_index", None))
+        lf_cell_idx = _parse_optional_int(get_param(params, "lf_cell_channel_index", None))
+        nuclei_idx = _parse_optional_int(get_param(params, "nuclei_channel_index", None))
+        cyto_idx = _parse_optional_int(get_param(params, "cyto_channel_index", None))
+
+        if run_nuclei:
+            available_masks.append(("Nuclei masks (pending)", "segmented/nuclei", nuclei_idx))
+            if lf_nuclei_idx is not None:
+                available_masks.append(("Label-Free Nuclei masks (pending)", "segmented/LabelFree", lf_nuclei_idx))
+        if run_cyto:
+            available_masks.append(("Cell masks (pending)", "segmented/cell", cyto_idx))
+            if lf_cell_idx is not None:
+                available_masks.append(("Label-Free Cell masks (pending)", "segmented/LabelFree", lf_cell_idx))
+        if not available_masks:
+            available_masks.append(("Nuclei masks (pending)", "segmented/nuclei", nuclei_idx))
 
     # Get current selection
-    current_selection = get_param(params, "track_masks_folder", None)
+    current_selection, current_channel_index = _resolve_tracking_mask_selection(
+        params,
+        session_seg_output_folder=get_state("seg_output_folder", None),
+    )
 
     # Build options list
-    display_names = [name for name, _ in available_masks]
-    folder_paths = [path for _, path in available_masks]
+    display_names = [name for name, _, _ in available_masks]
+    folder_paths = [path for _, path, _ in available_masks]
+    channel_indices = [channel_idx for _, _, channel_idx in available_masks]
 
-    # Try to find current selection in available options
-    try:
-        if current_selection and current_selection in folder_paths:
-            current_index = folder_paths.index(current_selection)
-        else:
-            # Default to first available option
-            current_index = 0
-    except ValueError:
-        current_index = 0
+    # Resolve index from CSV value — never default to 0 when the CSV has a
+    # value that simply isn't in the available list yet (pending outputs).
+    csv_selection = current_selection  # from _resolve_tracking_mask_selection
+    csv_channel = current_channel_index
+    current_index = 0
+    if csv_selection:
+        for idx, (folder_path, channel_idx) in enumerate(zip(folder_paths, channel_indices)):
+            if folder_path == csv_selection and channel_idx == csv_channel:
+                current_index = idx
+                break
 
-    # Dropdown for mask folder selection
+    # No widget key — Streamlit cannot cache the value, so `index`
+    # (computed from the CSV) always controls the initial display.
+    # User changes are detected by comparing the return value to the
+    # CSV-derived selection and persisted immediately.
     selected_display = st.selectbox(
         "Segmentation Output",
         options=display_names,
         index=current_index,
-        key="track_masks_folder_select",
         help="Select the segmentation output folder containing masks to track",
     )
 
     # Map display name back to folder path
     selected_index = display_names.index(selected_display)
     selected_path = folder_paths[selected_index]
+    selected_channel_index = channel_indices[selected_index]
 
-    # Save if changed
-    if selected_path != current_selection:
+    # Persist user changes to the CSV
+    if selected_path != csv_selection:
         set_param("track_masks_folder", selected_path, save=True)
+        set_state("track_masks_folder", selected_path)
+    if selected_channel_index != csv_channel:
+        set_param(
+            "track_mask_channel_index",
+            "" if selected_channel_index is None else str(selected_channel_index),
+            save=True,
+        )
+        set_state("track_mask_channel_index", selected_channel_index)
 
     # Show the selected path
     st.caption(f"Masks path: `{selected_path}`")
-
-    # Get nuclei channel index for filtering
-    nuclei_ch_idx = get_param(params, "nuclei_channel_index", None)
-    if nuclei_ch_idx is not None:
-        try:
-            nuclei_ch_idx = int(nuclei_ch_idx)
-        except (ValueError, TypeError):
-            nuclei_ch_idx = None
+    if selected_channel_index is not None:
+        st.caption(f"Channel filter: `C{selected_channel_index}`")
 
     # Count mask files in the selected folder (filtered by nuclei channel)
     masks_dir = project_root / selected_path
     if masks_dir.exists():
         from bfs2.tracking.file_utils import find_mask_files
 
-        mask_files = find_mask_files(masks_dir, channel_filter=nuclei_ch_idx)
+        mask_files = find_mask_files(masks_dir, channel_filter=selected_channel_index)
         mask_count = len(mask_files)
 
         if mask_count > 0:
-            channel_info = f" (channel C{nuclei_ch_idx})" if nuclei_ch_idx is not None else " (all channels)"
+            channel_info = (
+                f" (channel C{selected_channel_index})" if selected_channel_index is not None else " (all channels)"
+            )
             st.info(f"Found {mask_count} nuclei mask files{channel_info}")
         else:
-            if nuclei_ch_idx is not None:
+            if selected_channel_index is not None:
                 st.warning(
-                    f"No mask files found for channel C{nuclei_ch_idx}. Check nuclei_channel_index in Load Data."
+                    f"No mask files found for channel C{selected_channel_index}. Check the selected segmentation output."
                 )
             else:
                 st.warning("No mask files found in selected folder")
@@ -634,12 +807,7 @@ def render_auto_tune_section(params: dict, project_root: Path):
 
         # Get mask folder and channel info
         track_masks_folder = get_param(params, "track_masks_folder", None)
-        nuclei_ch_idx = get_param(params, "nuclei_channel_index", None)
-        if nuclei_ch_idx is not None:
-            try:
-                nuclei_ch_idx = int(nuclei_ch_idx)
-            except (ValueError, TypeError):
-                nuclei_ch_idx = None
+        nuclei_ch_idx = _get_tracking_mask_channel_index(params, track_masks_folder)
 
         anisotropy_ratio = get_param(params, "anisotropy_ratio", None)
         if anisotropy_ratio:
@@ -1238,12 +1406,7 @@ def render_linking_tab(params: dict):
     # Auto-estimate button
     project_root = Path(get_state("project_root", "project"))
     track_masks_folder = get_param(params, "track_masks_folder", None)
-    nuclei_ch_idx = get_param(params, "nuclei_channel_index", None)
-    if nuclei_ch_idx is not None:
-        try:
-            nuclei_ch_idx = int(nuclei_ch_idx)
-        except (ValueError, TypeError):
-            nuclei_ch_idx = None
+    nuclei_ch_idx = _get_tracking_mask_channel_index(params, track_masks_folder)
 
     # Get anisotropy ratio for 3D-aware estimation
     anisotropy_ratio = get_param(params, "anisotropy_ratio", None)
@@ -1350,111 +1513,97 @@ def render_linking_tab(params: dict):
             voxel_xy_um = None
 
     # Physical units checkbox first
-    use_physical = st.checkbox(
+    sm.checkbox(
         "Use Physical Units (µm)",
-        value=get_param(params, "track_physical_units", False),
-        key="track_physical_units",
+        "track_physical_units",
+        default=False,
         help="Use micrometers instead of pixels - scales with objective magnification",
     )
-    if use_physical != get_param(params, "track_physical_units", False):
-        set_param("track_physical_units", str(use_physical).lower(), save=True)
 
-    if use_physical and not voxel_xy_um:
+    if sm.get("track_physical_units") and not voxel_xy_um:
         st.warning("Pixel size not set. Load an image with metadata to auto-populate voxel_xy_um for physical units.")
 
     col1, col2 = st.columns(2)
 
     with col1:
-        if use_physical:
+        if sm.get("track_physical_units"):
             # Physical units mode - µm inputs are primary
-            search_radius_um = st.number_input(
+            sm.number_input(
                 "Search Radius (µm)",
+                "track_search_radius_um",
+                default=25.0,
                 min_value=0.1,
                 max_value=500.0,
-                value=get_param(params, "track_search_radius_um", 25.0),
                 step=1.0,
-                key="track_search_radius_um",
                 help="Maximum distance to search for matching objects. Recommended: 1.5-2.5× nucleus diameter",
             )
-            if search_radius_um != get_param(params, "track_search_radius_um", 25.0):
-                set_param("track_search_radius_um", search_radius_um, save=True)
 
             # Show calculated pixel value (read-only)
             if voxel_xy_um and voxel_xy_um > 0:
-                search_radius_px = search_radius_um / voxel_xy_um
+                search_radius_px = sm.get("track_search_radius_um") / voxel_xy_um
                 st.caption(f"= {search_radius_px:.1f} pixels (at {voxel_xy_um} µm/px)")
         else:
             # Pixel mode
-            search_radius = st.number_input(
+            sm.number_input(
                 "Search Radius (pixels)",
+                "track_search_radius",
+                default=50.0,
                 min_value=1.0,
                 max_value=2000.0,
-                value=get_param(params, "track_search_radius", 50.0),
                 step=5.0,
-                key="track_search_radius",
                 help="Maximum distance to search for matching objects. Recommended: 1.5-2.5× nucleus diameter",
             )
-            if search_radius != get_param(params, "track_search_radius", 50.0):
-                set_param("track_search_radius", search_radius, save=True)
 
         # Gap frames (always in frames, not distance)
-        gap_frames = st.number_input(
+        sm.number_input(
             "Gap Frames",
+            "track_gap_frames",
+            default=2,
             min_value=0,
             max_value=20,
-            value=get_param(params, "track_gap_frames", 2),
-            key="track_gap_frames",
             help="Maximum frames to skip when linking",
         )
-        if gap_frames != get_param(params, "track_gap_frames", 2):
-            set_param("track_gap_frames", gap_frames, save=True)
 
     with col2:
-        if use_physical:
+        if sm.get("track_physical_units"):
             # Physical units mode - µm inputs are primary
-            max_gap_dist_um = st.number_input(
+            sm.number_input(
                 "Max Gap Distance (µm)",
+                "track_max_gap_dist_um",
+                default=50.0,
                 min_value=0.1,
                 max_value=1000.0,
-                value=get_param(params, "track_max_gap_dist_um", 50.0),
                 step=5.0,
-                key="track_max_gap_dist_um",
                 help="Maximum distance for gap closing. Recommended: 2-4× search radius",
             )
-            if max_gap_dist_um != get_param(params, "track_max_gap_dist_um", 50.0):
-                set_param("track_max_gap_dist_um", max_gap_dist_um, save=True)
 
             # Show calculated pixel value (read-only)
             if voxel_xy_um and voxel_xy_um > 0:
-                max_gap_dist_px = max_gap_dist_um / voxel_xy_um
+                max_gap_dist_px = sm.get("track_max_gap_dist_um") / voxel_xy_um
                 st.caption(f"= {max_gap_dist_px:.1f} pixels (at {voxel_xy_um} µm/px)")
         else:
             # Pixel mode
-            max_gap_distance = st.number_input(
+            sm.number_input(
                 "Max Gap Distance (pixels)",
+                "track_max_gap_dist",
+                default=100.0,
                 min_value=1.0,
                 max_value=5000.0,
-                value=get_param(params, "track_max_gap_dist", 100.0),
                 step=10.0,
-                key="track_max_gap_dist",
                 help="Maximum distance for gap closing. Recommended: 2-4× search radius",
             )
-            if max_gap_distance != get_param(params, "track_max_gap_dist", 100.0):
-                set_param("track_max_gap_dist", max_gap_distance, save=True)
 
     st.divider()
     st.markdown("### Anisotropy Correction")
 
-    anisotropy_enabled = st.checkbox(
+    sm.checkbox(
         "Enable Anisotropy Correction",
-        value=get_param(params, "track_anisotropy", True),
-        key="track_anisotropy",
+        "track_anisotropy",
+        default=True,
         help="Account for different XY vs Z resolution",
     )
-    if anisotropy_enabled != get_param(params, "track_anisotropy", True):
-        set_param("track_anisotropy", str(anisotropy_enabled).lower(), save=True)
 
-    if anisotropy_enabled:
+    if sm.get("track_anisotropy"):
         # Use anisotropy from load data metadata
         aniso_val = get_param(params, "anisotropy_ratio", None)
         if aniso_val is not None:
@@ -1493,81 +1642,67 @@ def render_cost_weights_tab(params: dict):
     col1, col2 = st.columns(2)
 
     with col1:
-        dist_weight = st.slider(
+        sm.slider(
             "Distance Weight in Cost",
+            "track_dist_weight_in_cost",
+            default=0.03,
             min_value=0.0,
             max_value=1.0,
-            value=float(get_param(params, "track_dist_weight_in_cost", 0.03)),
             step=0.01,
-            key="track_dist_weight_in_cost",
             help="Weight for distance term: cost = (1-IoU) + w*(d/R). Lower values favor IoU matching.",
         )
-        if dist_weight != float(get_param(params, "track_dist_weight_in_cost", 0.03)):
-            set_param("track_dist_weight_in_cost", dist_weight, save=True)
 
-        size_weight = st.slider(
+        sm.slider(
             "Size Weight",
+            "track_size_weight",
+            default=0.0,
             min_value=0.0,
             max_value=1.0,
-            value=float(get_param(params, "track_size_weight", 0.0)),
             step=0.01,
-            key="track_size_weight",
             help="Penalizes linking nuclei of different sizes. 0 = ignore size.",
         )
-        if size_weight != float(get_param(params, "track_size_weight", 0.0)):
-            set_param("track_size_weight", size_weight, save=True)
 
-        motion_weight = st.slider(
+        sm.slider(
             "Motion Prediction Weight",
+            "track_motion_weight",
+            default=0.0,
             min_value=0.0,
             max_value=1.0,
-            value=float(get_param(params, "track_motion_weight", 0.0)),
             step=0.01,
-            key="track_motion_weight",
             help="Weight for motion prediction term. Predicts next position from velocity of last 2 frames.",
         )
-        if motion_weight != float(get_param(params, "track_motion_weight", 0.0)):
-            set_param("track_motion_weight", motion_weight, save=True)
-        if motion_weight > 0:
+        if sm.get("track_motion_weight") and sm.get("track_motion_weight") > 0:
             st.caption("Useful for fast-moving cells with consistent direction.")
 
     with col2:
-        min_overlap = st.slider(
+        sm.slider(
             "Min Overlap Fraction",
+            "track_min_overlap_fraction",
+            default=0.05,
             min_value=0.01,
             max_value=0.5,
-            value=float(get_param(params, "track_min_overlap_fraction", 0.05)),
             step=0.01,
-            key="track_min_overlap_fraction",
             help="Minimum overlap (fraction of either mask) to consider a link. Lower catches small shifts.",
         )
-        if min_overlap != float(get_param(params, "track_min_overlap_fraction", 0.05)):
-            set_param("track_min_overlap_fraction", min_overlap, save=True)
 
-        max_jump_factor = st.slider(
+        sm.slider(
             "Max Jump Factor",
+            "track_max_jump_factor",
+            default=1.8,
             min_value=1.0,
             max_value=5.0,
-            value=float(get_param(params, "track_max_jump_factor", 1.8)),
             step=0.1,
-            key="track_max_jump_factor",
             help="Maximum displacement as multiple of avg diameter. Rejects implausible jumps.",
         )
-        if max_jump_factor != float(get_param(params, "track_max_jump_factor", 1.8)):
-            set_param("track_max_jump_factor", max_jump_factor, save=True)
 
-        max_z_step_val = get_param(params, "track_max_z_step", None)
-        max_z_step_int = int(max_z_step_val) if max_z_step_val is not None else 5
-        max_z_step = st.number_input(
+        sm.number_input(
             "Max Z Step",
+            "track_max_z_step",
+            default=5,
             min_value=1,
             max_value=50,
-            value=max_z_step_int,
-            key="track_max_z_step",
             help="Maximum Z-slice change per frame. Prevents matching across large Z jumps.",
         )
-        if max_z_step != max_z_step_int:
-            set_param("track_max_z_step", int(max_z_step), save=True)
 
         # Z-Scale is derived from anisotropy ratio (metadata), not user-configurable
         aniso_val = get_param(params, "anisotropy_ratio", None)
@@ -1581,16 +1716,14 @@ def render_division_merge_tab(params: dict):
     """Render division (mitosis) handling tab."""
     st.markdown("### Cell Division (Mitosis)")
 
-    allow_division = st.checkbox(
+    sm.checkbox(
         "Allow Cell Division",
-        value=get_param(params, "track_allow_division", True),
-        key="track_allow_division",
+        "track_allow_division",
+        default=True,
         help="Enable detection of mother-daughter cell divisions",
     )
-    if allow_division != get_param(params, "track_allow_division", True):
-        set_param("track_allow_division", str(allow_division).lower(), save=True)
 
-    if allow_division:
+    if sm.get("track_allow_division"):
         st.caption(
             "Mitosis is detected automatically during tracking: when an unmatched "
             "current nucleus overlaps a previously-matched parent with cost < 0.7, "
@@ -1607,52 +1740,44 @@ def render_postfilter_tab(params: dict):
     col1, col2 = st.columns(2)
 
     with col1:
-        min_length = st.number_input(
+        sm.number_input(
             "Minimum Track Length (frames)",
+            "track_min_length",
+            default=3,
             min_value=1,
             max_value=100,
-            value=get_param(params, "track_min_length", 3),
-            key="track_min_length",
             help="Remove tracks shorter than this",
         )
-        if min_length != get_param(params, "track_min_length", 3):
-            set_param("track_min_length", min_length, save=True)
 
-        max_length = st.number_input(
+        sm.number_input(
             "Maximum Track Length (0=unlimited)",
+            "track_max_length",
+            default=0,
             min_value=0,
             max_value=10000,
-            value=get_param(params, "track_max_length", 0),
-            key="track_max_length",
             help="Remove tracks longer than this (0 = no limit)",
         )
-        if max_length != get_param(params, "track_max_length", 0):
-            set_param("track_max_length", max_length, save=True)
 
     with col2:
-        min_displacement = st.number_input(
+        sm.number_input(
             "Min Total Displacement (pixels)",
+            "track_min_displacement",
+            default=0.0,
             min_value=0.0,
             max_value=1000.0,
-            value=get_param(params, "track_min_displacement", 0.0),
             step=5.0,
-            key="track_min_displacement",
             help="Remove stationary tracks",
         )
-        if min_displacement != get_param(params, "track_min_displacement", 0.0):
-            set_param("track_min_displacement", min_displacement, save=True)
 
-        max_displacement = st.number_input(
+        sm.number_input(
             "Max Total Displacement (0=unlimited)",
+            "track_max_displacement",
+            default=0.0,
             min_value=0.0,
             max_value=10000.0,
-            value=get_param(params, "track_max_displacement", 0.0),
             step=50.0,
-            key="track_max_displacement",
             help="Remove fast-moving tracks (0 = no limit)",
         )
-        if max_displacement != get_param(params, "track_max_displacement", 0.0):
-            set_param("track_max_displacement", max_displacement, save=True)
 
     st.divider()
     st.markdown("### Temporal Filtering")
@@ -1660,40 +1785,34 @@ def render_postfilter_tab(params: dict):
     col3, col4 = st.columns(2)
 
     with col3:
-        must_start_before = st.number_input(
+        sm.number_input(
             "Must Start Before Frame",
+            "track_start_before",
+            default=0,
             min_value=0,
             max_value=1000,
-            value=get_param(params, "track_start_before", 0),
-            key="track_start_before",
             help="Only keep tracks starting before this frame (0 = disabled)",
         )
-        if must_start_before != get_param(params, "track_start_before", 0):
-            set_param("track_start_before", must_start_before, save=True)
 
-        must_end_after = st.number_input(
+        sm.number_input(
             "Must End After Frame",
+            "track_end_after",
+            default=0,
             min_value=0,
             max_value=1000,
-            value=get_param(params, "track_end_after", 0),
-            key="track_end_after",
             help="Only keep tracks ending after this frame (0 = disabled)",
         )
-        if must_end_after != get_param(params, "track_end_after", 0):
-            set_param("track_end_after", must_end_after, save=True)
 
     with col4:
-        max_gap_fraction = st.slider(
+        sm.slider(
             "Max Gap Fraction",
+            "track_max_gap_frac",
+            default=0.2,
             min_value=0.0,
             max_value=0.5,
-            value=get_param(params, "track_max_gap_frac", 0.2),
             step=0.05,
-            key="track_max_gap_frac",
             help="Max fraction of track that can be gaps",
         )
-        if max_gap_fraction != get_param(params, "track_max_gap_frac", 0.2):
-            set_param("track_max_gap_frac", max_gap_fraction, save=True)
 
     st.divider()
     st.markdown("### Quality Filtering")
@@ -1701,33 +1820,27 @@ def render_postfilter_tab(params: dict):
     col5, col6 = st.columns(2)
 
     with col5:
-        remove_edge_tracks = st.checkbox(
+        sm.checkbox(
             "Remove Edge Tracks",
-            value=get_param(params, "track_remove_edge", True),
-            key="track_remove_edge",
+            "track_remove_edge",
+            default=True,
             help="Remove tracks touching image edges",
         )
-        if remove_edge_tracks != get_param(params, "track_remove_edge", True):
-            set_param("track_remove_edge", str(remove_edge_tracks).lower(), save=True)
 
-        remove_incomplete = st.checkbox(
+        sm.checkbox(
             "Remove Incomplete Tracks",
-            value=get_param(params, "track_remove_incomplete", False),
-            key="track_remove_incomplete",
+            "track_remove_incomplete",
+            default=False,
             help="Remove tracks not spanning full time series",
         )
-        if remove_incomplete != get_param(params, "track_remove_incomplete", False):
-            set_param("track_remove_incomplete", str(remove_incomplete).lower(), save=True)
 
     with col6:
-        remove_division_artifacts = st.checkbox(
+        sm.checkbox(
             "Remove Division Artifacts",
-            value=get_param(params, "track_remove_div_artifacts", True),
-            key="track_remove_div_artifacts",
+            "track_remove_div_artifacts",
+            default=True,
             help="Remove very short daughter tracks",
         )
-        if remove_division_artifacts != get_param(params, "track_remove_div_artifacts", True):
-            set_param("track_remove_div_artifacts", str(remove_division_artifacts).lower(), save=True)
 
 
 def render_performance_tab(params: dict):
@@ -1737,149 +1850,81 @@ def render_performance_tab(params: dict):
     col1, col2 = st.columns(2)
 
     with col1:
-        use_gpu = st.checkbox(
+        sm.checkbox(
             "Use GPU",
-            value=get_param(params, "track_use_gpu", True),
-            key="track_use_gpu",
+            "track_use_gpu",
+            default=True,
             help="GPU acceleration for tracking",
         )
-        if use_gpu != get_param(params, "track_use_gpu", True):
-            set_param("track_use_gpu", str(use_gpu).lower(), save=True)
 
-        if use_gpu:
-            gpu_devices_default = str(
-                get_param(params, "track_gpu_devices", get_param(params, "track_gpu_device", "0"))
-            )
-            gpu_devices_str = st.text_input(
-                "GPU Devices (comma-separated)",
-                value=gpu_devices_default,
-                key="track_gpu_devices",
-                help="Example: 0 or 0,1 for multi-GPU tracking group scheduling.",
-            )
-            if gpu_devices_str != gpu_devices_default:
-                set_param("track_gpu_devices", gpu_devices_str, save=True)
+        if sm.get("track_use_gpu"):
+            from bfs2.utils.gpu_scheduler import detect_gpus
 
-            parsed_ids = _parse_gpu_ids(gpu_devices_str)
-            parsed_primary = parsed_ids[0] if parsed_ids else 0
+            gpus = detect_gpus()
+            if gpus:
+                all_gpu_ids_str = ",".join(str(gid) for gid, _, _ in gpus)
+                saved_ids_value = get_param(
+                    params, "track_gpu_devices", get_param(params, "track_gpu_device", all_gpu_ids_str)
+                )
+                default_labels, gpu_id_by_label = _gpu_multiselect_defaults(gpus, saved_ids_value)
+                # Initialize multiselect state from CSV if not already set
+                if "track_gpu_devices_select" not in st.session_state:
+                    st.session_state["track_gpu_devices_select"] = default_labels
 
-            gpu_device = st.number_input(
-                "Primary GPU Device ID",
-                min_value=0,
-                max_value=7,
-                value=int(get_param(params, "track_gpu_device", parsed_primary)),
-                key="track_gpu_device",
-            )
-            if gpu_device != int(get_param(params, "track_gpu_device", parsed_primary)):
-                set_param("track_gpu_device", gpu_device, save=True)
-                ids = _parse_gpu_ids(gpu_devices_str)
-                if ids:
-                    ids[0] = int(gpu_device)
-                else:
-                    ids = [int(gpu_device)]
-                set_param("track_gpu_devices", ",".join(str(i) for i in ids), save=True)
+                def _on_track_gpu_change():
+                    sel = st.session_state["track_gpu_devices_select"]
+                    sel_ids = sorted(gpu_id_by_label[lbl] for lbl in sel) if sel else [gpus[0][0]]
+                    devices_str = ",".join(str(i) for i in sel_ids)
+                    set_param("track_gpu_devices", devices_str, save=True)
+                    set_param("track_gpu_device", sel_ids[0], save=True)
 
-            gpu_slots = st.number_input(
+                st.multiselect(
+                    "GPU Devices",
+                    options=list(gpu_id_by_label.keys()),
+                    key="track_gpu_devices_select",
+                    on_change=_on_track_gpu_change,
+                    help="Select one or more GPUs for tracking. The first selected GPU is stored as the primary device for compatibility.",
+                )
+            else:
+                st.info("No GPU detected. Tracking will use CPU.")
+
+            sm.number_input(
                 "GPU Slots Per Device",
+                "track_gpu_slots_per_device",
+                default=1,
                 min_value=1,
                 max_value=16,
-                value=int(get_param(params, "track_gpu_slots_per_device", 1)),
-                key="track_gpu_slots_per_device",
                 help="Maximum tracking groups in-flight per GPU.",
             )
-            if gpu_slots != int(get_param(params, "track_gpu_slots_per_device", 1)):
-                set_param("track_gpu_slots_per_device", gpu_slots, save=True)
 
-            gpu_auto_tune = st.checkbox(
+            sm.checkbox(
                 "Auto-Tune GPU Slots",
-                value=get_param(params, "track_gpu_auto_tune", True),
-                key="track_gpu_auto_tune",
+                "track_gpu_auto_tune",
+                default=True,
                 help="Automatically cap slots per GPU using available VRAM.",
             )
-            if gpu_auto_tune != get_param(params, "track_gpu_auto_tune", True):
-                set_param("track_gpu_auto_tune", str(gpu_auto_tune).lower(), save=True)
-
-    with col2:
-        use_features = st.checkbox(
-            "Use Pre-computed Features",
-            value=get_param(params, "track_use_features", False),
-            key="track_use_features",
-            help="Use features from feature extraction stage",
-        )
-        if use_features != get_param(params, "track_use_features", False):
-            set_param("track_use_features", str(use_features).lower(), save=True)
 
     st.divider()
     st.markdown("### CPU Parallelism")
 
-    col3, col4 = st.columns(2)
-
-    with col3:
-        num_workers = st.number_input(
-            "Worker Threads",
-            min_value=1,
-            max_value=32,
-            value=get_param(params, "track_workers", 8),
-            key="track_workers",
-        )
-        if num_workers != get_param(params, "track_workers", 8):
-            set_param("track_workers", num_workers, save=True)
-
-        chunk_frames = st.number_input(
-            "Frames Per Chunk",
-            min_value=10,
-            max_value=1000,
-            value=get_param(params, "track_chunk_frames", 100),
-            step=10,
-            key="track_chunk_frames",
-            help="Frames to process together for efficiency",
-        )
-        if chunk_frames != get_param(params, "track_chunk_frames", 100):
-            set_param("track_chunk_frames", chunk_frames, save=True)
-
-    with col4:
-        prefetch = st.number_input(
-            "Prefetch Factor",
-            min_value=1,
-            max_value=10,
-            value=get_param(params, "track_prefetch", 2),
-            key="track_prefetch",
-        )
-        if prefetch != get_param(params, "track_prefetch", 2):
-            set_param("track_prefetch", prefetch, save=True)
+    sm.number_input(
+        "Worker Threads",
+        "track_workers",
+        default=8,
+        min_value=1,
+        max_value=32,
+    )
 
     st.divider()
     st.markdown("### Output Options")
 
-    col5, col6 = st.columns(2)
-
-    with col5:
-        output_format = st.selectbox(
-            "Output Format",
-            options=["parquet", "csv", "hdf5"],
-            index=["parquet", "csv", "hdf5"].index(get_param(params, "track_output_format", "parquet")),
-            key="track_output_format",
-        )
-        if output_format != get_param(params, "track_output_format", "parquet"):
-            set_param("track_output_format", output_format, save=True)
-
-        save_lineage = st.checkbox(
-            "Save Lineage Tree",
-            value=get_param(params, "track_save_lineage", True),
-            key="track_save_lineage",
-            help="Save parent-daughter relationships",
-        )
-        if save_lineage != get_param(params, "track_save_lineage", True):
-            set_param("track_save_lineage", str(save_lineage).lower(), save=True)
-
-    with col6:
-        save_cost_matrix = st.checkbox(
-            "Save Cost Matrices (Debug)",
-            value=get_param(params, "track_save_costs", False),
-            key="track_save_costs",
-            help="Save LAP cost matrices for debugging",
-        )
-        if save_cost_matrix != get_param(params, "track_save_costs", False):
-            set_param("track_save_costs", str(save_cost_matrix).lower(), save=True)
+    _fmt_options = ["parquet", "csv", "hdf5"]
+    sm.selectbox(
+        "Output Format",
+        "track_output_format",
+        options=_fmt_options,
+        default="csv",
+    )
 
 
 def render_phenotype_splitting_tab(params: dict):
@@ -2097,7 +2142,7 @@ def run_tracking_action(params: dict):
 
     # Step 1: Collect all widget values from session_state and save to CSV atomically
     widget_values = collect_track_widgets()
-    batch_update_params(widget_values, save=True)
+    batch_update_params(widget_values, save=True, backup=True)
 
     # Step 2: Reload params from CSV to get the freshly saved values
     params = reload_params_from_csv()
@@ -2106,7 +2151,10 @@ def run_tracking_action(params: dict):
 
     # Get the mask folder from user selection (new parameter)
     # Falls back to seg_output_folder for backwards compatibility
-    track_masks_folder = get_param(params, "track_masks_folder", None)
+    track_masks_folder, _resolved_channel_index = _resolve_tracking_mask_selection(
+        params,
+        session_seg_output_folder=get_state("seg_output_folder", "masks"),
+    )
     if track_masks_folder:
         # Use the selected masks folder
         masks_folder = track_masks_folder
@@ -2140,12 +2188,7 @@ def run_tracking_action(params: dict):
     with st.spinner("Running tracking..."):
         try:
             # Get nuclei channel index for filtering (only use nuclei masks, not cyto)
-            nuclei_ch_idx = get_param(params, "nuclei_channel_index", None)
-            if nuclei_ch_idx is not None:
-                try:
-                    nuclei_ch_idx = int(nuclei_ch_idx)
-                except (ValueError, TypeError):
-                    nuclei_ch_idx = None
+            nuclei_ch_idx = _get_tracking_mask_channel_index(params, masks_folder)
 
             # Handle physical units mode - convert µm to pixels
             use_physical_units = get_param(params, "track_physical_units", False)
@@ -2173,7 +2216,7 @@ def run_tracking_action(params: dict):
             request = TrackingRequest(
                 masks_dir=project_root / masks_folder,  # Use selected masks folder
                 output_dir=track_output_dir,  # Use named tracking output folder
-                nuclei_channel_index=nuclei_ch_idx,  # Filter to only nuclei channel masks
+                nuclei_channel_index=nuclei_ch_idx if nuclei_ch_idx is not None else _resolved_channel_index,
                 # Linking parameters (converted to pixels if physical units mode)
                 search_radius=float(search_radius_px),
                 max_displacement=float(max_gap_dist_px),
@@ -2214,18 +2257,13 @@ def run_tracking_action(params: dict):
                 use_gpu=get_param(params, "track_use_gpu", True),
                 gpu_device=get_param(params, "track_gpu_device", 0),
                 gpu_devices=_parse_gpu_ids(
-                    get_param(params, "track_gpu_devices", get_param(params, "track_gpu_device", "0"))
+                    get_param(params, "track_gpu_devices", get_param(params, "track_gpu_device", "auto"))
                 ),
                 gpu_slots_per_device=int(get_param(params, "track_gpu_slots_per_device", 1)),
                 gpu_auto_tune=get_param(params, "track_gpu_auto_tune", True),
-                use_features=get_param(params, "track_use_features", False),
                 num_workers=get_param(params, "track_workers", 8),
-                chunk_frames=get_param(params, "track_chunk_frames", 100),
-                prefetch=get_param(params, "track_prefetch", 2),
                 # Output options
-                output_format=get_param(params, "track_output_format", "parquet"),
-                save_lineage=get_param(params, "track_save_lineage", True),
-                save_cost_matrix=get_param(params, "track_save_costs", False),
+                output_format=get_param(params, "track_output_format", "csv"),
             )
 
             result = run_tracking(request)
