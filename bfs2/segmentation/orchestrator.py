@@ -30,6 +30,7 @@ from bfs2.utils.gpu_scheduler import (
     make_torch_device,
     resolve_gpu_devices,
     set_gpu_device,
+    warmup_torch_device,
 )
 
 if TYPE_CHECKING:
@@ -4772,6 +4773,7 @@ def preload_segmentation_models(
         for dev in model_devices:
             key = _key(dev)
             cp_device = make_torch_device(dev, use_gpu=use_gpu)
+            warmup_torch_device(dev, use_bfloat16=use_bfloat16)
             q: Queue = Queue()
             for _ in range(slots_per_device):
                 with bind_gpu_device(dev):
@@ -4801,6 +4803,7 @@ def preload_segmentation_models(
         for dev in model_devices:
             key = _key(dev)
             cp_device = make_torch_device(dev, use_gpu=use_gpu)
+            warmup_torch_device(dev, use_bfloat16=use_bfloat16)
             q = Queue()
             for _ in range(slots_per_device):
                 with bind_gpu_device(dev):

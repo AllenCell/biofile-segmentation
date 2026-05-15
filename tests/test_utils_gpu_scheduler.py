@@ -10,6 +10,7 @@ from bfs2.utils.gpu_scheduler import (
     format_gpu_runtime_summary,
     normalize_gpu_devices,
     parse_gpu_devices,
+    warmup_torch_device,
 )
 
 
@@ -104,3 +105,160 @@ def test_autotune_returns_at_least_one():
     """Result should always be >= 1."""
     result = autotune_gpu_slots_per_device(1, vram_per_slot_gb=8.0)
     assert result >= 1
+
+
+# ---------------------------------------------------------------------------
+# Tests for warmup_torch_device (cuBLAS Lt initialization)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def reset_warmed_devices():
+    """Reset the module-level warmed-device cache before/after each test."""
+    import bfs2.utils.gpu_scheduler as gs
+
+    prev = set(gs._warmed_devices)
+    gs._warmed_devices.clear()
+    try:
+        yield gs._warmed_devices
+    finally:
+        gs._warmed_devices.clear()
+        gs._warmed_devices.update(prev)
+
+
+@pytest.mark.unit
+def test_warmup_torch_device_none_is_noop(reset_warmed_devices):
+    """device=None must return immediately without touching torch."""
+    from unittest.mock import patch
+
+    with patch("bfs2.utils.gpu_scheduler.torch") as mock_torch:
+        warmup_torch_device(None)
+        mock_torch.cuda.is_available.assert_not_called()
+
+
+@pytest.mark.unit
+def test_warmup_torch_device_no_torch_is_noop(reset_warmed_devices):
+    """Without torch installed, must no-op silently."""
+    from unittest.mock import patch
+
+    with patch("bfs2.utils.gpu_scheduler._HAVE_TORCH", False):
+        warmup_torch_device(0)
+    assert 0 not in reset_warmed_devices
+
+
+@pytest.mark.unit
+def test_warmup_torch_device_cuda_unavailable_is_noop(reset_warmed_devices):
+    """When torch reports no CUDA, must no-op and not cache the device."""
+    from unittest.mock import MagicMock, patch
+
+    mock_torch = MagicMock()
+    mock_torch.cuda.is_available.return_value = False
+    with (
+        patch("bfs2.utils.gpu_scheduler._HAVE_TORCH", True),
+        patch("bfs2.utils.gpu_scheduler.torch", mock_torch),
+    ):
+        warmup_torch_device(0)
+    assert 0 not in reset_warmed_devices
+    mock_torch.matmul.assert_not_called()
+
+
+@pytest.mark.unit
+def test_warmup_torch_device_runs_matmul_once_per_device(reset_warmed_devices):
+    """First call performs matmul; subsequent calls for the same device are cached."""
+    from unittest.mock import MagicMock, patch
+
+    mock_torch = MagicMock()
+    mock_torch.cuda.is_available.return_value = True
+    mock_torch.cuda.is_bf16_supported.return_value = False
+
+    with (
+        patch("bfs2.utils.gpu_scheduler._HAVE_TORCH", True),
+        patch("bfs2.utils.gpu_scheduler.torch", mock_torch),
+    ):
+        warmup_torch_device(0)
+        warmup_torch_device(0)
+        warmup_torch_device(0)
+
+    assert mock_torch.matmul.call_count == 1
+    assert 0 in reset_warmed_devices
+
+
+@pytest.mark.unit
+def test_warmup_torch_device_bf16_matmul_when_supported(reset_warmed_devices):
+    """bf16=True runs an additional matmul when hardware supports it."""
+    from unittest.mock import MagicMock, patch
+
+    mock_torch = MagicMock()
+    mock_torch.cuda.is_available.return_value = True
+    mock_torch.cuda.is_bf16_supported.return_value = True
+
+    with (
+        patch("bfs2.utils.gpu_scheduler._HAVE_TORCH", True),
+        patch("bfs2.utils.gpu_scheduler.torch", mock_torch),
+    ):
+        warmup_torch_device(0, use_bfloat16=True)
+
+    assert mock_torch.matmul.call_count == 2
+
+
+@pytest.mark.unit
+def test_warmup_torch_device_bf16_skipped_when_unsupported(reset_warmed_devices):
+    """bf16=True but hardware unsupported: only the fp32 matmul runs."""
+    from unittest.mock import MagicMock, patch
+
+    mock_torch = MagicMock()
+    mock_torch.cuda.is_available.return_value = True
+    mock_torch.cuda.is_bf16_supported.return_value = False
+
+    with (
+        patch("bfs2.utils.gpu_scheduler._HAVE_TORCH", True),
+        patch("bfs2.utils.gpu_scheduler.torch", mock_torch),
+    ):
+        warmup_torch_device(0, use_bfloat16=True)
+
+    assert mock_torch.matmul.call_count == 1
+
+
+@pytest.mark.unit
+def test_warmup_torch_device_swallows_errors_and_allows_retry(reset_warmed_devices):
+    """A failing matmul must not raise and must NOT mark the device warmed
+    (so a later attempt can retry)."""
+    from unittest.mock import MagicMock, patch
+
+    mock_torch = MagicMock()
+    mock_torch.cuda.is_available.return_value = True
+    mock_torch.cuda.is_bf16_supported.return_value = False
+    mock_torch.matmul.side_effect = RuntimeError("CUBLAS_STATUS_NOT_INITIALIZED")
+
+    with (
+        patch("bfs2.utils.gpu_scheduler._HAVE_TORCH", True),
+        patch("bfs2.utils.gpu_scheduler.torch", mock_torch),
+    ):
+        warmup_torch_device(0)
+        warmup_torch_device(0)
+
+    # Exception swallowed; device NOT added to cache; second call retries.
+    assert 0 not in reset_warmed_devices
+    assert mock_torch.matmul.call_count == 2
+
+
+@pytest.mark.unit
+def test_warmup_torch_device_per_device_cache(reset_warmed_devices):
+    """Different devices are warmed independently."""
+    from unittest.mock import MagicMock, patch
+
+    mock_torch = MagicMock()
+    mock_torch.cuda.is_available.return_value = True
+    mock_torch.cuda.is_bf16_supported.return_value = False
+
+    with (
+        patch("bfs2.utils.gpu_scheduler._HAVE_TORCH", True),
+        patch("bfs2.utils.gpu_scheduler.torch", mock_torch),
+    ):
+        warmup_torch_device(0)
+        warmup_torch_device(1)
+        warmup_torch_device(0)  # cached
+        warmup_torch_device(1)  # cached
+
+    assert mock_torch.matmul.call_count == 2
+    assert {0, 1} <= reset_warmed_devices

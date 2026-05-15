@@ -301,6 +301,44 @@ def set_gpu_device(device: int | None) -> None:
             pass
 
 
+_warmed_devices: set[int] = set()
+_warmup_lock = threading.Lock()
+
+
+def warmup_torch_device(device: int | None, use_bfloat16: bool = False) -> None:
+    """Force eager cuBLAS / cuBLAS-Lt initialization on ``device``.
+
+    ``torch.cuda.set_device()`` is lazy and does not create the cuBLAS-Lt
+    handle. In headless CLI runs (no prior Streamlit ``_detect_gpu_status``
+    probe) the first Cellpose ``model.eval()`` then calls
+    ``cublasLtMatmulAlgoGetHeuristic`` with no handle and fails with
+    ``CUBLAS_STATUS_NOT_INITIALIZED``. Running one small matmul up front
+    forces the handle to be created.
+
+    Idempotent per (process, device), thread-safe, and silent on failure
+    so the caller can still surface the real error from Cellpose if the
+    GPU is genuinely unusable.
+    """
+    if device is None or not _HAVE_TORCH or not torch.cuda.is_available():
+        return
+    dev = int(device)
+    with _warmup_lock:
+        if dev in _warmed_devices:
+            return
+        try:
+            with torch.cuda.device(dev):
+                a = torch.empty((8, 8), device=f"cuda:{dev}", dtype=torch.float32)
+                b = torch.empty((8, 8), device=f"cuda:{dev}", dtype=torch.float32)
+                torch.matmul(a, b)
+                if use_bfloat16 and torch.cuda.is_bf16_supported():
+                    torch.matmul(a.to(torch.bfloat16), b.to(torch.bfloat16))
+                torch.cuda.synchronize(dev)
+            _warmed_devices.add(dev)
+            logger.info("cuBLAS warmup complete on cuda:%d (bf16=%s)", dev, use_bfloat16)
+        except Exception as exc:
+            logger.warning("cuBLAS warmup on cuda:%d failed: %s", dev, exc)
+
+
 @contextlib.contextmanager
 def bind_gpu_device(device: int | None):
     """
@@ -337,6 +375,7 @@ def bind_gpu_device(device: int | None):
             except Exception:
                 # Device not available — fall back to CPU silently.
                 pass
+            warmup_torch_device(device)
         yield
     finally:
         if _HAVE_CUPY and prev_cp is not None:
