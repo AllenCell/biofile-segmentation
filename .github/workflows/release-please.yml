@@ -3,6 +3,13 @@ name: Release Please
 on:
   push:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Rebuild versioned docs for an existing tag (e.g., v2.12.0). Skips release-please-action.'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: write
@@ -10,6 +17,9 @@ permissions:
 
 jobs:
   release-please:
+    # Skip the release-please-action call when this is a manual dispatch for
+    # an existing tag — we only want to rebuild versioned docs in that mode.
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.tag_name == '' }}
     runs-on: ubuntu-latest
     outputs:
       releases_created: ${{ steps.release.outputs.releases_created }}
@@ -41,8 +51,16 @@ jobs:
       packages: write
 
   build-versioned-docs:
+    # Two ways to run: (a) automatic, when release-please-action cuts a new
+    # release on push to main; (b) manual, via workflow_dispatch with a
+    # specific tag_name to rebuild docs for an existing release (useful
+    # after force-creating a tag via API, e.g., the AllenCell mirror).
     needs: release-please
-    if: ${{ needs.release-please.outputs.releases_created == 'true' }}
+    if: |
+      always() && (
+        (needs.release-please.result == 'success' && needs.release-please.outputs.releases_created == 'true')
+        || (github.event_name == 'workflow_dispatch' && inputs.tag_name != '')
+      )
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -51,6 +69,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           fetch-depth: 0
+          ref: ${{ inputs.tag_name || github.sha }}
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -72,5 +91,5 @@ jobs:
           mike deploy --push --update-aliases --alias-type=redirect "$VERSION" latest
           mike set-default --push latest
         env:
-          TAG_NAME: ${{ needs.release-please.outputs.tag_name }}
+          TAG_NAME: ${{ inputs.tag_name || needs.release-please.outputs.tag_name }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
