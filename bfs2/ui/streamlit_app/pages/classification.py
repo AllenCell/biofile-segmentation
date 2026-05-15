@@ -140,7 +140,7 @@ def load_classes_from_annotation_file(file_path):
         if "template" in data and "classes" in data["template"]:
             return [c["name"] for c in data["template"]["classes"]]
         return None
-    except (OSError, json.JSONDecodeError, KeyError, TypeError):
+    except Exception:
         return None
 
 

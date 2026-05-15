@@ -51,7 +51,6 @@ STAGES = [
     "features",
     "classification",
     "tracking",
-    "plugins",
     "postprocessing",
 ]
 

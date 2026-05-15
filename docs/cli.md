@@ -1,711 +1,622 @@
-# BFS2 CLI - Batch, CSV-Backed, and Argument-Driven Modes
+# BFS 2.0 CLI - Headless Pipeline Execution
 
-BFS2 has one supported command-line entry point: `bfs`.
+## Overview
 
-The CLI supports three execution styles:
+BFS 2.0 supports headless command-line execution for automated pipeline processing. This allows you to run pipeline stages (preprocessing, segmentation, feature extraction, classification, tracking, and postprocessing) without the Streamlit GUI.
 
-1. **Headless batch mode** — `bfs batch params.csv file_list.csv`; CSV-first production processing for many files.
-2. **CSV-backed single-run mode** — `bfs pipeline --params-csv params.csv --input-path input.nd2`; reuse GUI-saved settings for one file or one stage.
-3. **Argument-driven direct CLI mode** — `bfs pipeline --input-path input.nd2 --seg-model-nuc /models/.../weights.pth ...`; build the same internal parameter dictionary from CLI flags without requiring a CSV.
-
-All three paths converge on the same shared pipeline execution engine. `processing_parameters.csv` is a supported serialization format, not the only way to define a run.
-
----
-
-## Parameter rule: every CSV key is callable from direct CLI
-
-Direct CLI accepts canonical keys from `processing_parameters.csv` as command-line flags. Replace underscores with dashes for shell readability:
+## Quick Start
 
 ```bash
---seg_model_nuc /models/nuclei/best_model.pth
---seg-model-nuc /models/nuclei/best_model.pth
+# Batch processing (recommended) - default stages: preprocess,segment,features,classify,track
+bfs batch configs/processing_parameters.csv data/dataset_paths.csv
+
+# With specific stages
+bfs batch params.csv dataset.csv --stages preprocess,segment,features,track
+
+# Include postprocessing
+bfs batch params.csv dataset.csv --stages preprocess,segment,features,classify,track,postprocess
+
+# Individual commands
+bfs preprocess input.nd2 --output-dir output/
+bfs segment --input-path data/image.nd2 --channel DAPI
+bfs features --masks-dir project/masks --raw-dir project/raw --channels DAPI,GFP
+bfs classify --features-path project/FEATURES/features.parquet
+bfs track --masks-dir project/masks/DAPI
+bfs postprocess --project-dir project/
+
+# Full pipeline (single file)
+bfs pipeline --input-path data/image.nd2 --stages preprocess,segment,features,classify,track
+
+# Beaker (AI2 cluster) distributed processing
+bfs beaker spec params.csv dataset.csv --gpu-count 8 --num-nodes 4
+bfs beaker submit beaker-spec.yaml
+bfs beaker status 01HXYZ123
+
+# System info
+bfs info
+bfs version
+bfs --help
 ```
 
-These are equivalent. Canonical keys are preferred for scripts and reproducibility because they match the GUI CSV exactly.
+> **Note**: The `bfs` command is the only supported CLI entry point. It is installed automatically when BFS2 is installed via `pip install -e .` or the standalone installer.
 
-To list every callable parameter from the installed package:
+## Commands
 
-```bash
-# All parameters, grouped by stage
-bfs params
+### `bfs batch` - Batch Processing from CSV
 
-# Parameters for one stage
-bfs params --stage segment
-bfs params --stage preprocessing
-bfs params --stage track
-bfs params --stage postprocessing
-
-# Search across all stages
-bfs params --search cellpose
-bfs params --search model
-bfs params --search roi
-bfs params --search radius
-
-# Machine-readable export
-bfs params --stage segment --format csv > segment_cli_parameters.csv
-```
-
-`bfs parameters` is an alias for `bfs params`.
-
-Common aliases are also supported for readability:
-
-| Alias | Canonical parameter |
-|---|---|
-| `--model` | `seg_model_nuc` |
-| `--cyto-model` | `seg_model_cyto` |
-| `--black-reference` | `blackref_enabled` |
-| `--z-attenuation` | `zatt_enabled` |
-| `--denoise` | `denoise_enabled` |
-| `--search-radius` | `track_search_radius` |
-| `--masks-dir` | `track_masks_folder` |
-| `--xy-chunk` | `pp_xy_chunk` |
-| `--z-chunk` | `pp_z_chunk` |
-
----
-
-## Custom Cellpose models from CLI
-
-BFS2 supports fine-tuned Cellpose model files. The GUI auto-discovers them with the same model-discovery convention used for label-free models.
-
-### Supported model folder layouts
-
-Recommended variant layout for multiple training runs:
-
-```text
-models/segmentation_models/
-  Nikon_40x_WI/
-    nuclei/
-      H2B_3D_best/
-        H2B_3D_best.pth
-    cell/
-      CAAX_3D_best/
-        CAAX_3D_best.pth
-  CSUW1_40x_WI/
-    nuclei/
-      H2B_round2/
-        H2B_round2.pth
-    cell/
-      CAAX_round2/
-        CAAX_round2.pth
-```
-
-Flat layout for a single training run:
-
-```text
-models/segmentation_models/
-  nuclei/
-    H2B_3D_best/
-      H2B_3D_best.pth
-  cell/
-    CAAX_3D_best/
-      CAAX_3D_best.pth
-```
-
-The GUI discovers these folders and stores the resolved weights-file path in `seg_model_nuc` or `seg_model_cyto`. Direct CLI can call the same model file explicitly.
-
-### Safest direct CLI pattern: pass the resolved weights file
-
-```bash
-bfs segment \
-  --input-path /analysis/experiment_001/preprocessed/Raw_Crop/experiment_001_S0 \
-  --output-dir /analysis/experiment_001 \
-  --channel 1 \
-  --seg-model-nuc /models/segmentation_models/Nikon_40x_WI/nuclei/H2B_3D_best/H2B_3D_best.pth \
-  --seg-nuclei-method 3d_flows \
-  --seg-nuclei-flow-threshold 0.0 \
-  --seg-nuclei-cellprob-threshold 0.0 \
-  --seg-nuclei-flow3d-smooth-z 3.0 \
-  --seg-nuclei-flow3d-smooth-xy 0.0 \
-  --seg-roi-enable true \
-  --seg-enable-merged true \
-  --gpu
-```
-
-For dual nuclei/cell segmentation with separate fine-tuned models:
-
-```bash
-bfs segment \
-  --input-path /analysis/experiment_001/preprocessed/Raw_Crop/experiment_001_S0 \
-  --output-dir /analysis/experiment_001 \
-  --channel 1 \
-  --seg-run-nuclei true \
-  --seg-run-cyto true \
-  --seg-nuclei-channel-index 1 \
-  --seg-cyto-channel-index 0 \
-  --seg-model-nuc /models/segmentation_models/Nikon_40x_WI/nuclei/H2B_3D_best/H2B_3D_best.pth \
-  --seg-model-cyto /models/segmentation_models/Nikon_40x_WI/cell/CAAX_3D_best/CAAX_3D_best.pth \
-  --seg-nuclei-method 3d_flows \
-  --seg-cell-method 3d_flows \
-  --seg-filter-cyto-by-nuclei true \
-  --gpu
-```
-
-### Record the discovery context too
-
-When you are using bundled/auto-discovered model folders, include the model root and variant in the CLI run for provenance. The actual model used should still be `seg_model_nuc` / `seg_model_cyto`.
-
-```bash
-bfs pipeline \
-  --input-path /data/experiment_001.nd2 \
-  --output-dir /analysis/experiment_001 \
-  --stages preprocess,segment,features,track \
-  --channel 1 \
-  --channels 0,1 \
-  --cellpose-model-dir /models/segmentation_models \
-  --cellpose-variant Nikon_40x_WI \
-  --seg-model-nuc /models/segmentation_models/Nikon_40x_WI/nuclei/H2B_3D_best/H2B_3D_best.pth \
-  --seg-model-cyto /models/segmentation_models/Nikon_40x_WI/cell/CAAX_3D_best/CAAX_3D_best.pth \
-  --seg-run-nuclei true \
-  --seg-run-cyto true \
-  --save-params-csv /analysis/experiment_001/configs/processing_parameters.csv
-```
-
-In Docker/Beaker, if `BFS2_MODELS_DIR` is set and a model directory starts with `models/`, the model-discovery helpers rebase relative `models/...` paths onto that mounted model root. For fully reproducible CLI scripts, absolute model-weight paths remain the least ambiguous option.
-
----
-
-## Full single-file pipeline from CLI args
-
-```bash
-bfs pipeline \
-  --input-path /data/experiment_001.nd2 \
-  --output-dir /analysis/experiment_001 \
-  --stages preprocess,segment,features,track \
-  --scene 0 \
-  --tp-range 1-50 \
-  --channel 1 \
-  --channels 0,1 \
-  --ch0-name CAAX \
-  --ch1-name H2B \
-  --blackref-enabled true \
-  --blackref-mode image \
-  --br-path /data/experiment_001_BR.nd2 \
-  --zatt-enabled true \
-  --zatt-z-model exp \
-  --zatt-time-model auto \
-  --denoise-enabled true \
-  --denoise-model denoise_cyto3 \
-  --seg-run-nuclei true \
-  --seg-model-nuc /models/segmentation_models/Nikon_40x_WI/nuclei/H2B_3D_best/H2B_3D_best.pth \
-  --seg-nuclei-method 3d_flows \
-  --seg-roi-enable true \
-  --seg-enable-merged true \
-  --feat-channels 0,1 \
-  --feature-output-format parquet \
-  --track-method hybrid \
-  --track-search-radius auto \
-  --track-physical-units true \
-  --track-search-radius-um 25.0 \
-  --voxel-xy-um 0.16 \
-  --voxel-z-um 0.5 \
-  --gpu \
-  --save-params-csv /analysis/experiment_001/configs/processing_parameters.csv
-```
-
----
-
-## Stage-specific direct command examples
-
-Each stage accepts canonical keys for that stage, plus shared IO/runtime keys such as `raw`, `project_root`, `scene`, `tp_range`, `channel_count`, channel names, voxel sizes, GPU controls, and skip/debug options.
-
-### 1. IO / load-data / project setup keys
-
-These are typically used with `bfs pipeline` or exported to CSV. They define the input and metadata context for downstream stages.
-
-```bash
-bfs pipeline \
-  --input-path /data/experiment_001.nd2 \
-  --output-dir /analysis/experiment_001 \
-  --stages preprocess \
-  --input-mode "Single Path" \
-  --scene 0 \
-  --tp-range 1-50 \
-  --channel-count 2 \
-  --ch0-name CAAX \
-  --ch1-name H2B \
-  --nuclei-channel-index 1 \
-  --cyto-channel-index 0 \
-  --voxel-xy-um 0.16 \
-  --voxel-z-um 0.5
-```
-
-List all IO/load-data keys:
-
-```bash
-bfs params --stage io
-bfs params --stage load_data
-bfs params --stage metadata
-```
-
-### 2. Preprocessing
-
-```bash
-bfs preprocess \
-  --input-path /data/experiment_001.nd2 \
-  --output-dir /analysis/experiment_001 \
-  --channels 0,1 \
-  --scene 0 \
-  --tp-range 1-50 \
-  --black-reference true \
-  --blackref-mode image \
-  --br-path /data/experiment_001_BR.nd2 \
-  --blackref-channels all \
-  --z-attenuation true \
-  --zatt-z-model exp \
-  --zatt-time-model auto \
-  --zatt-max-gain 10.0 \
-  --denoise true \
-  --denoise-model denoise_cyto3 \
-  --denoise-eval-mode 3d \
-  --denoise-norm percentile \
-  --denoise-p-low 1.0 \
-  --denoise-p-high 99.0 \
-  --save-raw true \
-  --gpu
-```
-
-List preprocessing and denoising keys:
-
-```bash
-bfs params --stage preprocessing
-bfs params --stage denoise
-bfs params --search zatt
-bfs params --search blackref
-bfs params --search label_free
-```
-
-### 3. Segmentation: nuclei-only
-
-```bash
-bfs segment \
-  --input-path /analysis/experiment_001/preprocessed/Raw_Crop/experiment_001_S0 \
-  --output-dir /analysis/experiment_001 \
-  --channel 1 \
-  --seg-run-nuclei true \
-  --seg-run-cyto false \
-  --seg-nuclei-input-source "Raw Denoised" \
-  --seg-model-nuc /models/segmentation_models/Nikon_40x_WI/nuclei/H2B_3D_best/H2B_3D_best.pth \
-  --seg-nuclei-method 3d_flows \
-  --seg-nuclei-flow-threshold 0.0 \
-  --seg-nuclei-cellprob-threshold 0.0 \
-  --seg-nuclei-min-size 1000 \
-  --seg-nuclei-flow3d-smooth-z 3.0 \
-  --seg-nuclei-flow3d-smooth-xy 0.0 \
-  --seg-flow-enable-percentile-stretch true \
-  --seg-flow-percentile-low 1.0 \
-  --seg-flow-percentile-high 90.0 \
-  --seg-roi-enable true \
-  --seg-roi-threshold-method percentile \
-  --seg-roi-percentile-value 95.0 \
-  --seg-roi-padding 1,10,10 \
-  --seg-enable-merged true \
-  --seg-merged-volume-threshold 2.0 \
-  --seg-merged-score-threshold 0.4 \
-  --seg-skip-if-exists false \
-  --gpu
-```
-
-### 4. Segmentation: nuclei + cell
-
-```bash
-bfs segment \
-  --input-path /analysis/experiment_001/preprocessed/Raw_Crop/experiment_001_S0 \
-  --output-dir /analysis/experiment_001 \
-  --seg-run-nuclei true \
-  --seg-run-cyto true \
-  --seg-nuclei-channel-index 1 \
-  --seg-cyto-channel-index 0 \
-  --seg-nuclei-input-source "Raw Denoised" \
-  --seg-cell-input-source "Fixed Offset Corrected" \
-  --seg-model-nuc /models/segmentation_models/Nikon_40x_WI/nuclei/H2B_3D_best/H2B_3D_best.pth \
-  --seg-model-cyto /models/segmentation_models/Nikon_40x_WI/cell/CAAX_3D_best/CAAX_3D_best.pth \
-  --seg-nuclei-method 3d_flows \
-  --seg-cell-method 3d_flows \
-  --seg-cell-flow-threshold 0.0 \
-  --seg-cell-cellprob-threshold 0.0 \
-  --seg-cell-min-size 2000 \
-  --seg-filter-cyto-by-nuclei true \
-  --seg-multichannel-input false \
-  --gpu
-```
-
-### 5. Segmentation: Nellie structure segmentation
-
-```bash
-bfs segment \
-  --input-path /analysis/experiment_001/preprocessed/Raw_Crop/experiment_001_S0 \
-  --output-dir /analysis/experiment_001 \
-  --channel 1 \
-  --seg-run-nuclei false \
-  --seg-structure-enable true \
-  --seg-structure-input-source "Raw (no preprocessing)" \
-  --seg-structure-channel-index 0 \
-  --seg-nellie-label-level organelle \
-  --seg-nellie-device auto \
-  --seg-nellie-low-memory false \
-  --seg-nellie-filter-min-radius-um 0.25 \
-  --seg-nellie-filter-max-radius-um 1.0 \
-  --voxel-xy-um 0.16 \
-  --voxel-z-um 0.5
-```
-
-List all segmentation keys:
-
-```bash
-bfs params --stage segment
-bfs params --search cellpose
-bfs params --search nuclei
-bfs params --search cyto
-bfs params --search nellie
-bfs params --search merged
-bfs params --search roi
-```
-
-### 6. Feature extraction
-
-```bash
-bfs features \
-  --masks-dir /analysis/experiment_001/segmented/Raw_Crop_3d_flows \
-  --raw-dir /analysis/experiment_001/preprocessed/Raw_Crop \
-  --channels 0,1 \
-  --output-dir /analysis/experiment_001 \
-  --feat-channels 0,1 \
-  --feature-output-format parquet \
-  --measurements intensity,shape,texture \
-  --voxel-xy-um 0.16 \
-  --voxel-z-um 0.5 \
-  --gpu
-```
-
-List feature keys:
-
-```bash
-bfs params --stage features
-bfs params --search feature
-bfs params --search cp_
-```
-
-### 7. Classification
-
-```bash
-bfs classify \
-  --features-path /analysis/experiment_001/features/experiment_001_features.parquet \
-  --output-dir /analysis/experiment_001 \
-  --classification-model-dir /models/classification \
-  --classification-model /models/classification/EMT_classifier/classifier.pkl \
-  --classifier-type random_forest \
-  --gpu
-```
-
-Classification model discovery supports top-level `.pkl` files and one-level nested `name/classifier.pkl` layouts under `classification_model_dir`.
-
-List classification keys:
-
-```bash
-bfs params --stage classify
-bfs params --search classification
-bfs params --search classifier
-```
-
-### 8. Tracking
-
-```bash
-bfs track \
-  --masks-dir /analysis/experiment_001/segmented/Raw_Crop_3d_flows \
-  --output-dir /analysis/experiment_001 \
-  --channel 1 \
-  --track-method hybrid \
-  --track-search-radius auto \
-  --track-search-radius-um 25.0 \
-  --track-max-gap-dist-um 50.0 \
-  --track-physical-units true \
-  --track-gap-closing true \
-  --track-gap-frames 2 \
-  --track-max-gap 3 \
-  --track-min-length 3 \
-  --track-mitosis-detection true \
-  --track-allow-division true \
-  --track-output-format csv \
-  --track-save-visualization true \
-  --voxel-xy-um 0.16 \
-  --voxel-z-um 0.5 \
-  --gpu
-```
-
-List tracking keys:
-
-```bash
-bfs params --stage track
-bfs params --search radius
-bfs params --search gap
-bfs params --search mitosis
-```
-
-### 9. Postprocessing / OME-Zarr / manifests
-
-```bash
-bfs postprocess \
-  --project-dir /analysis/experiment_001 \
-  --pp-enabled true \
-  --pp-output-dir ZarrOut \
-  --xy-chunk 1024 \
-  --z-chunk 64 \
-  --clevel 1 \
-  --threads 8 \
-  --workers 8 \
-  --zarr-format 2 \
-  --pp-channel-pattern '_C(\\d+)_' \
-  --pp-time-pattern '_T(\\d+)' \
-  --pp-include-images true \
-  --pp-include-masks true \
-  --manifest-format yaml \
-  --manifest-name experiment_001 \
-  --network-base '\\server\\share\\zarr_outputs' \
-  --copy-workers 8 \
-  --overwrite false
-```
-
-List postprocessing keys:
-
-```bash
-bfs params --stage postprocessing
-bfs params --search pp_
-bfs params --search zarr
-bfs params --search manifest
-```
-
-### 10. Plugins
-
-Plugin parameters are also round-tripped through the same parameter dictionary. Plugin keys follow the convention written by each plugin widget, usually:
-
-```text
-plugin_<plugin_id>_<parameter_key>
-```
-
-Example pattern:
-
-```bash
-bfs pipeline \
-  --input-path /data/experiment_001.nd2 \
-  --output-dir /analysis/experiment_001 \
-  --stages plugins \
-  --plugin-myplugin-enabled true \
-  --plugin-myplugin-threshold 0.5
-```
-
-List plugin-related keys present in the installed parameter schema:
-
-```bash
-bfs params --search plugin
-```
-
----
-
-## CSV-backed single-file/stage mode
-
-For a single input file using a GUI-saved CSV, use `bfs pipeline --params-csv`. This keeps the CSV as the source of truth but overrides the input file for that run.
-
-```bash
-bfs pipeline \
-  --params-csv /path/to/project/configs/processing_parameters.csv \
-  --input-path /path/to/input.nd2 \
-  --output-dir /path/to/project \
-  --stages preprocess,segment,features,track \
-  --gpu
-```
-
-Stage-specific commands also accept `--params-csv`:
-
-```bash
-bfs preprocess --params-csv /path/to/project/configs/processing_parameters.csv --input-path /path/to/input.nd2
-bfs segment --params-csv /path/to/project/configs/processing_parameters.csv --input-path /path/to/input.nd2
-bfs features --params-csv /path/to/project/configs/processing_parameters.csv
-bfs classify --params-csv /path/to/project/configs/processing_parameters.csv
-bfs track --params-csv /path/to/project/configs/processing_parameters.csv
-bfs postprocess --params-csv /path/to/project/configs/processing_parameters.csv
-```
-
-When `--params-csv` is supplied, the saved CSV is the parameter source. Direct CLI flags are ignored except for runtime routing arguments such as `--input-path`, `--dataset-csv`, `--output-dir`, `--stages`, `--gpu`, and `--verbose`.
-
-### Precedence rules in CSV-backed mode
-
-- Explicit `--dataset-csv` forces true batch mode.
-- Explicit `--input-path` overrides a saved `file_list_csv` for one-off single-file runs.
-- If no `--input-path` is supplied and the saved config contains `file_list_csv`, the command delegates to `bfs batch`.
-- If `--output-dir` is left as `project`, BFS2 uses `project_root` from the saved CSV when available.
-
----
-
-## `processing_parameters.csv`
-
-The GUI writes parameters to:
-
-```text
-{project}/configs/processing_parameters.csv
-```
-
-The file format is:
-
-```csv
-Parameter,Value,Stage,Description
-```
-
-Examples of current parameter key families:
-
-| Stage | Current key prefixes / examples |
-|---|---|
-| IO / project | `raw`, `input_mode`, `project_root`, `scene`, `tp_range`, `file_list_csv` |
-| Channels / metadata | `channel_count`, `ch0_name`, `nuclei_channel_index`, `voxel_xy_um`, `voxel_z_um`, `anisotropy_ratio` |
-| Preprocessing | `blackref_enabled`, `blackref_mode`, `br_path`, `zatt_enabled`, `zatt_z_model`, `denoise_enabled`, `label_free_enabled` |
-| Segmentation | `seg_run_nuclei`, `seg_run_cyto`, `seg_model_nuc`, `seg_model_cyto`, `cellpose_model_dir`, `cellpose_variant`, `seg_nuclei_method`, `seg_cell_method`, `seg_roi_enable`, `seg_structure_enable`, `seg_enable_merged` |
-| Features | `feat_channels`, `feature_output_format`, `cp_enable_intensity`, `cp_enable_texture`, `gpu_basic_enabled` |
-| Classification | `classification_model_dir`, `classification_model`, classifier-specific `cls_*` keys where enabled |
-| Tracking | `track_method`, `track_search_radius`, `track_physical_units`, `track_masks_folder`, `track_gap_frames`, `track_output_format`, `track_skip_existing` |
-| Postprocessing | `pp_enabled`, `pp_output_dir`, `pp_xy_chunk`, `pp_z_chunk`, `pp_network_path`, `pp_manifest_format` |
-
-Direct CLI can export the effective parameter set:
-
-```bash
-bfs pipeline ... --save-params-csv /analysis/experiment_001/configs/processing_parameters.csv
-```
-
----
-
-## Dataset/file-list CSV
-
-`bfs batch` accepts a dataset CSV with one row per input file or scene.
-
-Required path column: one of `scene_path`, `path`, `file_path`, or `input_path`.
-
-Common optional per-row override columns:
-
-```csv
-path,scene,tp_start,tp_end,channels,br_path,crop_z_min,crop_z_max,crop_y_min,crop_y_max,crop_x_min,crop_x_max
-/data/exp1/sample1.nd2,0,1,50,0,/data/br/sample1_BR.nd2,10,80,300,1500,400,1600
-/data/exp1/sample2.nd2,0,1,50,0,/data/br/sample2_BR.nd2,,,,,,
-```
-
-Per-row values override the matching global parameter for that file.
-
----
-
-## Batch options
+The main entry point for headless batch processing. Reads parameters from a `processing_parameters.csv` and processes multiple files listed in a dataset CSV.
 
 ```bash
 bfs batch <params_csv> <dataset_csv> [options]
 ```
 
-Common options:
+**Arguments**:
+- `params_csv`: Path to processing parameters CSV (exported from GUI)
+- `dataset_csv`: Path to CSV with file paths (`scene_path` or `path` column)
 
-| Option | Meaning |
-|---|---|
-| `--output-dir` | Project output root. Prefer an absolute path. |
-| `--stages` | Comma-separated stages. |
-| `--gpu` / `--no-gpu` | Enable or disable GPU execution where supported. |
-| `--verbose` | Print more detailed console output. |
-| `--shard-index` | Process one shard of the dataset, 0-based. |
-| `--num-shards` | Total number of dataset shards. |
+**Options**:
+- `--stages`: Comma-separated stages (default: `preprocess,segment,features,classify,track`)
+- `--output-dir`: Base output directory (default: `project`)
+- `--gpu`: Use GPU acceleration (default: True)
+- `--verbose`: Show detailed output
+- `--shard-index`: Process only shard N of the dataset (0-based). Auto-detected from `BEAKER_REPLICA_RANK` env var if not set
+- `--num-shards`: Total number of shards to split dataset into. Auto-detected from `BEAKER_REPLICA_COUNT` env var if not set
 
-Manual sharding example:
+**Supported stages**: `preprocess`, `segment`, `features`, `classify`, `track`, `postprocess`, `plugins`
 
+**Stage order**: preprocess → segment → features → classify → track → postprocess. Classification runs before tracking so that phenotype predictions are available for phenotype-based track splitting.
+
+**Examples**:
 ```bash
-bfs batch params.csv dataset.csv --shard-index 0 --num-shards 4 --output-dir /project
-bfs batch params.csv dataset.csv --shard-index 1 --num-shards 4 --output-dir /project
-bfs batch params.csv dataset.csv --shard-index 2 --num-shards 4 --output-dir /project
-bfs batch params.csv dataset.csv --shard-index 3 --num-shards 4 --output-dir /project
+# Full pipeline
+bfs batch params.csv dataset.csv --stages preprocess,segment,features,classify,track,postprocess --verbose
+
+# Segmentation only
+bfs batch params.csv dataset.csv --stages segment
+
+# Distributed processing across 4 nodes
+bfs batch params.csv dataset.csv --shard-index 0 --num-shards 4
+
+# Windows paths
+bfs batch F:\Project\configs\processing_parameters.csv F:\Project\paths_csv\file_list.csv --stages preprocess,segment,features,classify,track,postprocess --output-dir F:\Project --gpu
 ```
 
----
+### `bfs preprocess` - Preprocessing
 
-## Docker and Beaker usage
-
-The Docker and Beaker workflows use the same `bfs batch` command internally:
+Run preprocessing (denoising, black reference subtraction, z-attenuation correction) on input files.
 
 ```bash
+bfs preprocess <input_path> [options]
+```
+
+**Arguments**:
+- `input_path`: Path to input file (ND2, CZI, TIFF)
+
+**Options**:
+- `--output-dir`: Output directory (default: `project`)
+- `--channels`: Comma-separated list of channels to process
+- `--denoise`: Enable Cellpose 3 denoising (default: True)
+- `--black-reference`: Enable black reference subtraction (default: True)
+- `--z-attenuation`: Enable z-attenuation correction (default: True)
+- `--gpu-device`: GPU device index (default: 0)
+- `--gpu-devices`: Comma-separated GPU device IDs for multi-GPU
+- `--gpu-slots-per-device`: Concurrent tasks per GPU (default: 1)
+- `--gpu-auto-tune`: Auto-tune GPU scheduling (default: True)
+- `--verbose`: Show detailed output
+
+### `bfs segment` - Segmentation
+
+Run 3D cell segmentation using Cellpose.
+
+```bash
+bfs segment --input-path <path> --channel <channel> [options]
+```
+
+**Arguments**:
+- `--input-path`: Path to input file or preprocessed directory (required)
+- `--channel`: Channel name for segmentation (required)
+
+**Options**:
+- `--output-dir`: Output directory (default: `project`)
+- `--model`: Cellpose model type, e.g. `cpsam`, `cyto3`, or path to custom model (default: `cpsam`)
+- `--diameter`: Expected nucleus diameter in pixels (default: auto-detect)
+- `--flow-threshold`: Flow error threshold, 0-1 (default: 0.4)
+- `--cellprob-threshold`: Cell probability threshold, -6 to 6 (default: 0.0)
+- `--min-size`: Minimum object size in voxels (default: 100)
+- `--gpu`: Use GPU acceleration (default: True)
+- `--gpu-device`: GPU device index (default: 0)
+- `--gpu-devices`: Comma-separated GPU device IDs for multi-GPU
+- `--gpu-slots-per-device`: Concurrent tasks per GPU (default: 1)
+- `--gpu-auto-tune`: Auto-tune GPU scheduling (default: True)
+- `--use-3d`: Use 3D segmentation vs 2D stitched (default: True)
+- `--verbose`: Show detailed output
+
+**Example**:
+```bash
+bfs segment --input-path data/sample.nd2 --channel DAPI --model cyto3 --diameter 30
+```
+
+### `bfs features` - Feature Extraction
+
+Extract morphology, intensity, and texture features from segmentation masks and raw images.
+
+```bash
+bfs features --masks-dir <path> --raw-dir <path> --channels <channels> [options]
+```
+
+**Arguments**:
+- `--masks-dir`: Directory containing segmentation masks (required)
+- `--raw-dir`: Directory containing raw images (required)
+- `--channels`: Comma-separated list of channel names (required)
+
+**Options**:
+- `--output-dir`: Output directory (default: `project`)
+- `--measurements`: Comma-separated list of measurements (default: `intensity,shape,texture`)
+- `--gpu`: Use GPU acceleration (default: True)
+- `--output-format`: Output format: `parquet`, `csv`, or `hdf5` (default: `parquet`)
+- `--verbose`: Show detailed output
+
+**Example**:
+```bash
+bfs features --masks-dir project/segmented/DAPI --raw-dir project/raw --channels DAPI,GFP --output-format parquet
+```
+
+### `bfs classify` - Classification
+
+Classify cells based on extracted features using supervised machine learning.
+
+```bash
+bfs classify --features-path <path> [options]
+```
+
+**Arguments**:
+- `--features-path`: Path to features file, Parquet or CSV (required)
+
+**Options**:
+- `--output-dir`: Output directory (default: `project`)
+- `--model-path`: Path to trained model file (default: train new model)
+- `--annotations-path`: Path to annotations JSON for training
+- `--classifier-type`: Classifier type: `random_forest`, `gradient_boost`, `svm`, `ridge`, or `logistic` (default: `random_forest`)
+- `--gpu`: Use GPU acceleration (default: True)
+- `--verbose`: Show detailed output
+
+**Example**:
+```bash
+# Classify with existing model
+bfs classify --features-path project/FEATURES/features.parquet --model-path models/classifier.pkl
+
+# Train and classify
+bfs classify --features-path project/FEATURES/features.parquet --annotations-path annotations.json
+```
+
+### `bfs track` - Tracking
+
+Run cell tracking on segmentation masks to link objects across timepoints.
+
+```bash
+bfs track --masks-dir <path> [options]
+```
+
+**Arguments**:
+- `--masks-dir`: Directory containing segmentation masks (required)
+
+**Options**:
+- `--output-dir`: Output directory (default: `project`)
+- `--channel`: Channel name for filtering
+- `--search-radius`: Maximum search radius for linking in pixels (default: 50.0)
+- `--gap-frames`: Maximum gap for gap closing (default: 2)
+- `--min-track-length`: Minimum track length to keep (default: 3)
+- `--gpu`: Use GPU acceleration (default: True)
+- `--gpu-device`: GPU device index (default: 0)
+- `--gpu-devices`: Comma-separated GPU device IDs for multi-GPU
+- `--gpu-slots-per-device`: Concurrent tasks per GPU (default: 1)
+- `--gpu-auto-tune`: Auto-tune GPU scheduling (default: True)
+- `--verbose`: Show detailed output
+
+**Example**:
+```bash
+bfs track --masks-dir project/segmented/DAPI --search-radius 50 --gap-frames 3
+```
+
+### `bfs postprocess` - OME-Zarr Conversion & Manifest
+
+Convert TIFF folders to OME-Zarr, optionally copy to network and generate manifests.
+
+```bash
+bfs postprocess --project-dir <path> [options]
+```
+
+**Arguments**:
+- `--project-dir`: Project directory containing TIFF folders (required)
+
+**Options**:
+- `--output-dir-name`: Zarr output subdirectory (default: `ZarrOut`)
+- `--xy-chunk`: XY chunk size (default: 1024)
+- `--z-chunk`: Z chunk size (default: 64)
+- `--clevel`: Compression level 0-5 (default: 1)
+- `--threads`: Threads per worker (default: 8)
+- `--workers`: Parallel workers (default: 4)
+- `--zarr-format`: Zarr format version 2 or 3 (default: 2)
+- `--network-base`: Network path for copy (empty = skip)
+- `--copy-workers`: Threads for network copy (default: 8)
+- `--manifest-format`: `yaml` or `csv` (default: yaml)
+- `--manifest-name`: Short manifest name
+
+**Example**:
+```bash
+bfs postprocess --project-dir /path/to/project --xy-chunk 1024 --z-chunk 64 --zarr-format 2
+```
+
+### `bfs pipeline` - Pipeline Execution
+
+Run pipeline stages on a single input file (for quick single-file processing without CSV setup).
+
+```bash
+bfs pipeline --input-path <path> [options]
+```
+
+**Arguments**:
+- `--input-path`: Path to input file (required)
+
+**Options**:
+- `--output-dir`: Output directory (default: `project`)
+- `--stages`: Comma-separated list of stages (default: `preprocess,segment,features,track`)
+- `--channel`: Channel for segmentation
+- `--channels`: Channels for feature extraction (comma-separated)
+- `--model`: Cellpose model type (default: `cpsam`)
+- `--gpu`: Use GPU acceleration (default: True)
+- `--verbose`: Show detailed output
+
+**Example**:
+```bash
+bfs pipeline --input-path data/image.nd2 --stages preprocess,segment,features,classify,track --channel DAPI --model cpsam
+```
+
+### `bfs query` - Query Feature Data
+
+Query feature data using SQL via DuckDB.
+
+```bash
+bfs query <project_dir> [options]
+```
+
+**Arguments**:
+- `project_dir`: Project directory containing feature catalog
+
+**Options**:
+- `--sql`: SQL query to run (optional, defaults to catalog summary)
+- `--run-id`: Filter by specific run ID
+- `--output`: Output format: `table`, `csv`, or `json` (default: `table`)
+- `--limit`: Max rows to return (default: 100)
+
+**Examples**:
+```bash
+# Show catalog summary
+bfs query project/
+
+# SQL query
+bfs query project/ --sql "SELECT * FROM run_001 WHERE area > 100"
+
+# Export as CSV
+bfs query project/ --run-id run_001 --output csv --limit 50
+```
+
+> **Note**: Requires optional `duckdb` dependency (`pip install duckdb`).
+
+### `bfs service` - REST API Server
+
+Start a FastAPI REST API server for programmatic access.
+
+```bash
+bfs service [options]
+```
+
+**Options**:
+- `--host`: Bind address (default: `0.0.0.0`)
+- `--port`: Port number (default: 8000)
+- `--reload`: Enable auto-reload for development (default: False)
+- `--workers`: Number of worker processes (default: 1)
+
+**Example**:
+```bash
+bfs service --host 0.0.0.0 --port 8000 --workers 4
+```
+
+> **Note**: Requires optional `fastapi` dependency (`pip install bfs2[fastapi]`).
+
+### `bfs beaker` - AI2 Beaker Cluster Commands
+
+Run BFS2 pipelines on AI2 Beaker clusters with automatic multi-node dataset sharding.
+
+#### `bfs beaker spec` - Generate Experiment Spec
+
+Generate a Beaker experiment YAML spec file.
+
+```bash
+bfs beaker spec [options]
+```
+
+**Options**:
+- `--params-csv`: Beaker dataset ID or host path containing params CSV
+- `--dataset-csv`: Beaker dataset ID or host path containing dataset CSV
+- `--docker-image`: Docker image tag (default: `ghcr.io/allencell/bfs2-gpu:latest`)
+- `--cluster`: Beaker cluster name (e.g. `ai2/jupiter-cirrascale-2`)
+- `--budget`: Beaker budget account
+- `--gpu-count`: GPUs per node (default: 8)
+- `--gpu-type`: GPU type: `h100`, `a100`, etc. (default: `h100`)
+- `--memory`: Memory per node (default: `64GiB`)
+- `--shared-memory`: Shared memory per node (default: `16GiB`)
+- `--cpu-count`: CPUs per node (default: 32.0)
+- `--num-nodes`: Number of parallel nodes, dataset auto-sharded (default: 1)
+- `--stages`: Pipeline stages to run (default: `preprocess,segment,features,track`)
+- `--output`: Output YAML file path (default: `beaker-spec.yaml`)
+- `--input-data`: Beaker dataset ID, Weka bucket (`weka://...`), or host path for raw data
+- `--input-mount`: Mount point for input data (default: `/input`)
+- `--priority`: Task priority: `normal`, `high`, `urgent`, `low`, `preemptible` (default: `normal`)
+- `--preemptible`: Whether the job can be preempted (default: False)
+- `--description`: Experiment description
+- `--timeout-hours`: Max runtime per node in hours, 0 = no limit (default: 0)
+- `--max-retries`: Auto-retries on preemption/failure, 0-10 (default: 3)
+
+**Example**:
+```bash
 bfs beaker spec params.csv dataset.csv \
-  --gpu-count 8 \
+  --cluster ai2/jupiter-cirrascale-2 \
+  --gpu-count 8 --gpu-type h100 \
   --num-nodes 4 \
   --stages preprocess,segment,features,track
+```
 
-bfs beaker submit beaker-spec.yaml
+#### `bfs beaker submit` - Submit Experiment
+
+Submit a Beaker experiment from a YAML spec.
+
+```bash
+bfs beaker submit <spec_yaml> [options]
+```
+
+**Arguments**:
+- `spec_yaml`: Path to the Beaker experiment YAML spec
+
+**Options**:
+- `--workspace`: Beaker workspace (overrides default)
+- `--dry-run`: Print the command without executing (default: False)
+
+**Example**:
+```bash
+bfs beaker submit beaker-spec.yaml --workspace ai2/bfs2
+```
+
+#### `bfs beaker status` - Check Experiment Status
+
+Check the status of a running or completed Beaker experiment.
+
+```bash
 bfs beaker status <experiment_id>
 ```
 
-For local Docker:
+**Arguments**:
+- `experiment_id`: Beaker experiment ID
 
+**Example**:
 ```bash
-docker run --gpus all \
-  -v /path/to/project:/project \
-  -v /path/to/data:/data:ro \
-  -v /path/to/models:/models:ro \
-  -e BFS2_MODELS_DIR=/models \
-  ghcr.io/allencell/bfs2-gpu:latest \
-  batch /project/configs/processing_parameters.csv /project/paths_csv/file_list.csv \
-  --output-dir /project \
-  --stages preprocess,segment,features,track
+bfs beaker status 01HXYZ123
 ```
 
----
+### `bfs info` / `bfs version`
 
-## Output expectations
+```bash
+bfs info      # System info: Python version, platform, GPU status, CUDA version
+bfs version   # Version number only
+```
 
-All CLI modes are designed to use the same effective parameter model and standard output layout. Do not expect byte-for-byte identical files across runs because timestamps, run IDs, logging, GPU nondeterminism, and skip-existing behavior can differ.
+## GPU Options
 
-Expected reproducibility target:
+Most commands that support GPU acceleration share a common set of GPU options for multi-GPU scheduling:
 
-- same effective parameters
-- same stage selection
-- same input files/scenes/timepoints
-- same output folder layout
-- comparable masks, features, tracks, zarrs, and manifests
+| Option | Default | Description |
+|--------|---------|-------------|
+| `--gpu` | True | Enable GPU acceleration |
+| `--gpu-device` | 0 | Primary GPU device index |
+| `--gpu-devices` | "" | Comma-separated GPU device IDs (e.g. `0,1,2`) for multi-GPU |
+| `--gpu-slots-per-device` | 1 | Concurrent tasks per GPU |
+| `--gpu-auto-tune` | True | Auto-tune GPU scheduling based on available memory |
 
----
+These options are available on: `preprocess`, `segment`, `track`.
+The `features`, `classify`, and `pipeline` commands accept `--gpu` as a boolean flag.
+
+## File Formats
+
+### Processing Parameters CSV
+
+This file contains all pipeline settings and is automatically created/managed by the GUI. Each GUI page has its own "Save Parameters" button -- click it on each page to export that page's settings to the shared CSV file.
+
+**Format**: `Parameter,Value,Stage,Description`
+
+> **Note**: The CSV `Stage` column uses descriptive names (e.g., `"preprocessing"`, `"classification"`) while `--stages` uses short codes (e.g., `preprocess`, `classify`). Mapping: `preprocessing` -> `preprocess`, `segmentation` -> `segment`, `tracking` -> `track`, `classification` -> `classify`, `postprocessing` -> `postprocess`.
+
+**Key Parameters by Stage**:
+
+| Stage | Key Parameters |
+|-------|---------------|
+| **Preprocessing** | `enable_black_ref`, `enable_z_correction`, `enable_time_correction`, `enable_denoise`, `denoise_mode`, `max_gain` |
+| **Segmentation** | `nuclei_seg_model`, `seg_method`, `flow_threshold`, `cellprob_threshold`, `diameter`, `seg_channel`, `seg_gpu` |
+| **Features** | `gpu_metrics`, `measure_channels`, `norm`, `cp_enable_intensity`, `cp_enable_texture`, `features_output_file` |
+| **Classification** | `cls_model_type`, `cls_model_file`, `cls_annotations_file`, `cls_min_confidence`, `cls_normalize` |
+| **Tracking** | `tracking_method`, `search_radius`, `max_gap_length`, `enable_mitosis`, `enable_gap_closing`, `post_filter_min_track_len` |
+| **Postprocessing** | `post_xy_chunk`, `post_z_chunk`, `post_clevel`, `post_workers`, `post_zarr_format`, `post_output_dir_name`, `post_network_base`, `post_manifest_format` |
+
+**Example**:
+```csv
+Parameter,Value,Stage,Description
+enable_black_ref,True,preprocessing,Enable black reference correction
+enable_denoise,True,denoise,Run CP3 denoising
+nuclei_seg_model,cpsam,segment,Cellpose nuclei model
+seg_method,3d,segment,Segmentation method
+search_radius,50.0,tracking,Max search distance
+post_xy_chunk,1024,postprocessing,XY chunk size for zarr
+classify_type,random_forest,classification,Classifier type
+output_base_dir,/projects/my_experiment,io,Root folder for outputs
+```
+
+### Dataset Paths CSV
+
+Lists all files to process with optional per-file configurations.
+
+**Required Columns**:
+- `path` (or `scene_path`, `file_path`, `input_path`): Path to input file
+- `selected`: Boolean indicating if file should be processed
+
+**Optional Columns**:
+- `scenes`: Scene selection (e.g., "0", "0,1,2", "all")
+- `tp_start`: Start timepoint (1-based)
+- `tp_end`: End timepoint
+- `channels`: Channels to process
+
+**Example**:
+```csv
+path,selected,scenes,tp_start,tp_end,channels,status
+C:/data/exp1/sample1.nd2,True,0,1,50,0,pending
+C:/data/exp1/sample2.nd2,True,0,1,50,0,pending
+C:/data/exp1/control.nd2,False,0,1,50,0,skip
+```
+
+## Integration with GUI
+
+The CLI and GUI share the same parameter CSV format, ensuring results from GUI mode can be replicated headlessly:
+
+1. **Configure in GUI**: Use the Streamlit interface to set all parameters
+2. **Save Parameters**: Click "Save Parameters" on each page (parameters are saved to `configs/processing_parameters.csv`)
+3. **Save Dataset**: Save file list CSV from the Load Data page
+4. **Run Headlessly**:
+   ```bash
+   bfs batch configs/processing_parameters.csv configs/dataset_paths.csv \
+     --stages preprocess,segment,features,classify,track,postprocess
+   ```
+
+## Workflow Examples
+
+### Example 1: Full Pipeline
+
+```bash
+bfs batch configs/processing_parameters.csv data/my_dataset.csv \
+  --stages preprocess,segment,features,classify,track,postprocess --verbose
+```
+
+### Example 2: Segmentation + Features + Tracking
+
+```bash
+bfs batch configs/processing_parameters.csv data/my_dataset.csv \
+  --stages segment,features,track
+```
+
+### Example 3: Postprocessing Only
+
+```bash
+# Using batch mode
+bfs batch configs/processing_parameters.csv data/my_dataset.csv \
+  --stages postprocess
+
+# Or standalone command (no dataset CSV needed)
+bfs postprocess --project-dir /path/to/project \
+  --xy-chunk 1024 --z-chunk 64 --zarr-format 2
+```
+
+### Example 4: Classification After Features
+
+```bash
+bfs batch configs/processing_parameters.csv data/my_dataset.csv \
+  --stages classify
+```
+
+### Example 5: Standalone Commands
+
+```bash
+# Preprocess a file
+bfs preprocess data/sample.nd2 --output-dir output/
+
+# Segment a single file
+bfs segment --input-path data/sample.nd2 --channel DAPI --model cyto3
+
+# Extract features
+bfs features --masks-dir project/segmented/DAPI --raw-dir project/raw --channels DAPI,GFP
+
+# Classify cells
+bfs classify --features-path project/FEATURES/features.parquet
+
+# Track from masks
+bfs track --masks-dir project/segmented/DAPI --search-radius 50
+
+# Convert to OME-Zarr
+bfs postprocess --project-dir project/ --zarr-format 2
+```
+
+### Example 6: Distributed Processing with Beaker
+
+```bash
+# Generate spec for 4-node run
+bfs beaker spec params.csv dataset.csv \
+  --cluster ai2/jupiter-cirrascale-2 \
+  --gpu-count 8 --num-nodes 4 \
+  --stages preprocess,segment,features,track
+
+# Submit
+bfs beaker submit beaker-spec.yaml --workspace ai2/bfs2
+
+# Monitor
+bfs beaker status 01HXYZ123
+```
+
+### Example 7: Manual Sharding (without Beaker)
+
+```bash
+# Split a dataset across 4 machines manually
+bfs batch params.csv dataset.csv --shard-index 0 --num-shards 4  # machine 1
+bfs batch params.csv dataset.csv --shard-index 1 --num-shards 4  # machine 2
+bfs batch params.csv dataset.csv --shard-index 2 --num-shards 4  # machine 3
+bfs batch params.csv dataset.csv --shard-index 3 --num-shards 4  # machine 4
+```
+
+## Exit Codes
+
+- **0**: Pipeline completed successfully
+- **1**: General error (invalid inputs, pipeline failure, etc.)
+- **130**: Interrupted by user (Ctrl+C)
+
+Graceful shutdown: first Ctrl+C finishes the current task then exits. Second Ctrl+C forces immediate exit.
 
 ## Troubleshooting
 
-### I do not know the parameter name
-
-Use the parameter lister:
+### CLI Not Found
 
 ```bash
-bfs params --stage segment
-bfs params --search model
-bfs params --search cellpose
+# Ensure bfs2 is installed
+pip install -e ".[dev]"
+
+# Verify CLI is available
+bfs --help
 ```
 
-### Direct CLI is not applying a parameter
+### Parameters Not Loading
 
-Use the canonical CSV parameter key as the flag name, for example `--seg-roi-enable true` or `--track-search-radius auto`. Then use `--save-params-csv` to inspect the final effective parameter set.
-
-### My custom Cellpose model is not being used
-
-Pass the resolved weights-file path to `--seg-model-nuc` or `--seg-model-cyto`. Avoid passing a model folder if it contains multiple files, because ambiguous custom model directories should fail instead of silently choosing the wrong sidecar file.
-
-### I want to reproduce exactly what I tuned in the GUI
-
-Use `bfs batch` or `--params-csv`.
-
-### Relative output paths fail or resolve somewhere unexpected
-
-Prefer absolute `--output-dir` paths. CSV-backed mode defaults to `project_root` from the saved CSV when `--output-dir` is left as `project`.
-
-### My file list is ignored
-
-Check that either:
-
-```text
-file_list_csv=/path/to/file_list.csv
-input_mode=CSV File of Paths
+```bash
+# Regenerate parameters using GUI
+streamlit run BFS.py
+# Configure settings on each page
+# Click "Save Parameters" on each page
 ```
 
-is saved in `processing_parameters.csv`, or pass the file list positionally to `bfs batch`.
+### Files Not Processing
 
-### Which command should I use?
+```bash
+# Check path column exists in dataset CSV
+head -1 data/my_dataset.csv
 
-| Goal | Command |
-|---|---|
-| Full production batch from GUI config | `bfs batch params.csv file_list.csv ...` |
-| One file using GUI config | `bfs pipeline --params-csv params.csv --input-path input.nd2 ...` |
-| One stage using GUI config | `bfs segment --params-csv params.csv ...` etc. |
-| CSV-free scripted run | `bfs pipeline --input-path input.nd2 --seg-model-nuc /models/.../weights.pth ...` |
-| Debug one stage from explicit args | `bfs segment --input-path ... --channel ... --seg-roi-enable true` |
+# Ensure selected=True for files you want to process
+```
+
+## Support
+
+For issues, questions, or feature requests:
+- Main documentation: [README.md](https://github.com/AllenCell/biofile-segmentation/blob/main/README.md)
+- GitHub issues: [https://github.com/AllenCell/biofile-segmentation/issues](https://github.com/AllenCell/biofile-segmentation/issues)

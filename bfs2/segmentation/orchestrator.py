@@ -334,7 +334,7 @@ def shutdown_postprocess_executor():
 
 # Import debug utilities
 try:
-    from ..utils.debug_utils import PerformanceTimer, log_array_operation, log_file_io, log_step
+    from ..utils.debug_utils import BatchProgressLogger, PerformanceTimer, log_array_operation, log_file_io, log_step
 except ImportError:
     # Fallback if debug_utils not available
     def log_step(msg, debug_mode=True):
@@ -355,6 +355,16 @@ except ImportError:
 
         def __exit__(self, *args):
             return False
+
+    class BatchProgressLogger:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def update(self, *args):
+            pass
+
+        def finish(self):
+            pass
 
 
 def _win_safe_path(p: Path) -> str:
@@ -4184,7 +4194,7 @@ def run_segmentation_batch(
     requested_slots_raw = params.get("seg_gpu_slots_per_device", "1")
     try:
         requested_slots = max(1, int(requested_slots_raw))
-    except (TypeError, ValueError):
+    except Exception:
         requested_slots = 1
 
     # Each slot gets its own CellposeModel instance (no shared-object concern).

@@ -1,12 +1,11 @@
 # Quick Start Guide
 
-This guide shows the recommended BFS2 workflow: configure interactively in the GUI, save `processing_parameters.csv`, then run the same configuration headlessly with `bfs batch` or `bfs pipeline --params-csv`.
+Get started with BFS2 in minutes! This guide walks you through your first analysis.
 
 ## Prerequisites
 
 - BFS2 installed ([installation.md](installation.md))
-- Sample microscopy data: ND2, CZI, OME-TIFF, or TIFF
-- NVIDIA GPU recommended for production 3D datasets
+- Sample microscopy data (ND2, CZI, or OME-TIFF format)
 
 ---
 
@@ -15,163 +14,233 @@ This guide shows the recommended BFS2 workflow: configure interactively in the G
 ### 1. Launch the GUI
 
 ```bash
-# Installed launcher
-bfs2-ui
+# If installed via the standalone installer:
+./bfs2-ui.sh          # Linux
+# bfs2-ui.bat          # Windows
 
-# Or from a manual checkout
+# Or manually with a virtual environment:
+source .venv/bin/activate   # Linux/WSL
+# .venv\Scripts\activate    # Windows
 streamlit run BFS.py
 ```
 
-The GUI opens in your browser at `http://localhost:8501`.
+The GUI will open in your browser at `http://localhost:8501`
 
-### 2. Configure and save parameters
+### 2. Configure Parameters
 
 In the GUI:
 
-1. **Load Data** — choose the raw file, scene(s), timepoint range, channels, and optional crop.
-2. **Preprocess** — configure black reference subtraction, z-attenuation / photobleaching correction, denoising, and label-free prediction as needed.
-3. **Segment** — choose Cellpose/Nellie options, ROI detection, nuclei/cell targets, merged-object handling, and mask output options.
-4. **Features / Classify / Track** — choose feature channels, measurement sets, classifier inputs, and tracking constraints.
-5. **Postprocess** — configure OME-Zarr conversion, manifests, network copy, and plugins.
-6. **Save Parameters** — write the configuration to:
+1. **Load Data:**
+   - Select your microscopy file (ND2, CZI, TIFF)
+   - Set timepoint range and scene selection
+   - Configure 3D bounding box crop (optional, speeds up testing)
 
-```text
-{project}/configs/processing_parameters.csv
-```
+2. **Preprocess:**
+   - Enable black reference subtraction, Z-attenuation correction, denoising as needed
 
-This CSV is the easiest way to archive and replay a GUI-tuned workflow.
+3. **Segment:**
+   - Choose Cellpose model (default: `cpsam` generalist)
+   - Adjust flow/cellprob thresholds
+   - Configure ROI detection channel
 
-### 3. Create or save a file-list CSV
+4. **Features & Track:**
+   - Select feature channels and metrics
+   - Configure tracking method and search radius
 
-For production batch runs, create a file list such as:
+5. **Save Parameters:**
+   - Click "Save" in the sidebar
+   - Settings are written to `{project}/configs/processing_parameters.csv`
 
-```csv
-path,scene,tp_start,tp_end,br_path
-/data/experiment_001.nd2,0,1,120,/data/experiment_001_BR.nd2
-/data/experiment_002.nd2,0,1,120,/data/experiment_002_BR.nd2
-```
-
-Accepted path columns include `path`, `scene_path`, `file_path`, or `input_path`. Optional columns such as `scene`, `tp_start`, `tp_end`, `channels`, `br_path`, and crop bounds override the global CSV settings for that row.
-
-### 4. Run the saved configuration headlessly
+### 3. Run Pipeline (Headless)
 
 ```bash
-bfs batch \
-  /path/to/project/configs/processing_parameters.csv \
-  /path/to/project/paths_csv/file_list.csv \
-  --output-dir /path/to/project \
-  --stages preprocess,segment,features,classify,track,postprocess \
-  --gpu
-```
+source .venv/bin/activate   # Linux/WSL
 
-For a single input file using the same saved GUI settings:
-
-```bash
-bfs pipeline \
-  --params-csv /path/to/project/configs/processing_parameters.csv \
-  --input-path /path/to/experiment_001.nd2 \
-  --output-dir /path/to/project \
+# Run the batch pipeline with the saved parameters
+bfs batch configs/processing_parameters.csv data/file_list.csv \
   --stages preprocess,segment,features,track \
-  --gpu
+  --output-dir project/ --gpu
 ```
 
-### 5. View results
+### 4. View Results
 
 ```bash
-ls /path/to/project
-# preprocessed/        image outputs from preprocessing
-# segmented/           masks and segmentation QC outputs
-# features/            feature tables
-# classification/      predictions and model outputs
-# tracked/             tracking outputs
-# ZarrOut/             OME-Zarr outputs, if postprocessing was enabled
-# performance_reports/ processing logs and timing summaries
+# Results are in your project directory
+ls project/
+# preprocessed/    - Preprocessed images
+# segmented/       - Segmentation masks
+# tracked/         - Tracking results
+# features/        - Extracted features
 ```
 
 ---
 
-## CLI Modes: Use the Right One
+## Detailed Walkthrough
 
-| Goal | Recommended command |
-|---|---|
-| Full production batch | `bfs batch params.csv file_list.csv ...` |
-| Single file using GUI settings | `bfs pipeline --params-csv params.csv --input-path input.nd2 ...` |
-| One stage using GUI settings | `bfs segment --params-csv params.csv ...` etc. |
-| CSV-free scripted run | `bfs pipeline --input-path input.nd2 --seg-model-nuc ...` |
-| Quick manual debug | direct stage flags, for example `bfs segment --input-path ... --channel ...` |
+### Example: Complete 3D Cell Segmentation
 
-CSV-backed mode is still the simplest reproducibility path because it archives the full GUI configuration in one file. Direct CLI mode is also first-class: it accepts canonical `processing_parameters.csv` keys as flags, and you can discover them with `bfs params` or export an argument-built run with `--save-params-csv`.
+Let's segment cells in a 3D time-lapse ND2 file.
 
----
-
-## Direct Standalone Examples
-
-Use these for quick tests, scripted runs, or CI. For the full parameter surface, see [CLI Usage](cli.md) or run `bfs params`.
+#### Step 1: Prepare Data
 
 ```bash
-# Preprocess one file with explicit flags
-bfs preprocess /data/sample.nd2 --output-dir /tmp/bfs-test --channels 0,1
-
-# Segment a prepared folder with explicit flags or a fine-tuned Cellpose model
-bfs segment \
-  --input-path /tmp/bfs-test/preprocessed/Raw_Crop/sample_S0 \
-  --channel H2B \
-  --model /models/segmentation_models/Nikon_40x_WI/nuclei/H2B_3D_best/H2B_3D_best.pth \
-  --gpu
-
-# Track from an existing mask folder
-bfs track --masks-dir /tmp/bfs-test/segmented/Raw_Crop_3d_flows
-
-# Convert outputs to OME-Zarr directly
-bfs postprocess --project-dir /tmp/bfs-test --zarr-format 2
+# Example data structure
+/data/
+  └── experiment_001.nd2  # 4D data: (T=10, Z=40, Y=512, X=512, C=2)
 ```
 
----
+#### Step 2: Configure via GUI (Recommended)
 
-## Python API Example
+```bash
+source .venv/bin/activate
+streamlit run BFS.py
+```
 
-The Python API remains useful for programmatic integration and tests. For full GUI parity, prefer CLI CSV-backed mode unless your code constructs complete request objects.
+In the GUI:
+- **Load Data**: Select your ND2 file, set timepoint range
+- **Preprocess**: Enable denoising and any corrections needed
+- **Segment**: Choose model, tune flow/cellprob thresholds on 1-2 timepoints
+- **Track**: Configure search radius and gap closing
+- **Features**: Select channels and metrics
+- **Save**: Click "Save" to export all settings to `processing_parameters.csv`
+
+#### Step 3: Run via Python API
 
 ```python
+from bfs2.api import run_segmentation, run_features, run_tracking
+from bfs2.types.requests import SegmentationRequest, FeatureRequest, TrackingRequest
 from pathlib import Path
 
-from bfs2.api import run_segmentation
-from bfs2.types.requests import SegmentationRequest
-
-request = SegmentationRequest(
-    input_path=Path("/project/preprocessed/Raw_Crop/sample_S0"),
-    channel="H2B",
-    output_dir=Path("/project/segmented/Raw_Crop_3d_flows"),
-    model_type="cpsam",
+# Segment nuclei
+seg_request = SegmentationRequest(
+    input_path=Path("data/experiment_001.nd2"),
+    channel="DAPI",
+    output_dir=Path("output/segmentation"),
     use_gpu=True,
 )
+seg_result = run_segmentation(seg_request)
 
-result = run_segmentation(request)
-if not result.success:
-    raise RuntimeError(result.error_message)
-print(f"Segmented {result.num_objects} objects")
+if seg_result.success:
+    print(f"Segmented {seg_result.num_objects} objects")
+
+# Extract features (before tracking)
+feat_request = FeatureRequest(
+    masks_dir=Path("output/segmentation"),
+    raw_dir=Path("data/experiment_001"),
+    channels=["DAPI"],
+    output_dir=Path("output/features"),
+)
+feat_result = run_features(feat_request)
+
+# Track nuclei over time
+track_request = TrackingRequest(
+    masks_dir=Path("output/segmentation"),
+    output_dir=Path("output/tracking"),
+)
+track_result = run_tracking(track_request)
 ```
 
----
-
-## Remote File Support
-
-BFS2 supports S3/HTTPS paths where the configured readers support remote byte-range reads.
+#### Step 4: Or Run via CLI
 
 ```bash
+# Full pipeline on a single file
 bfs pipeline \
-  --params-csv /project/configs/processing_parameters.csv \
-  --input-path s3://bucket/data/experiment.nd2 \
-  --output-dir /project \
-  --stages preprocess,segment \
-  --gpu
-```
+  --input-path data/experiment_001.nd2 \
+  --stages preprocess,segment,features,track \
+  --output-dir output/
 
-When crop bounds are available, remote ND2 reads can skip Z-slices outside the crop to reduce network I/O.
+# Or batch process multiple files
+bfs batch configs/processing_parameters.csv configs/file_list.csv \
+  --stages preprocess,segment,features,track \
+  --output-dir output/ --gpu
+```
 
 ---
 
-## GPU Check
+## Common Workflows
+
+### Workflow 1: GUI-to-Headless (Recommended)
+
+Optimize parameters interactively, then run headlessly on full dataset:
+
+1. **Tune in GUI** on a few timepoints
+2. **Save parameters** to CSV
+3. **Create file list** CSV with all files to process
+4. **Run headless**: `bfs batch params.csv files.csv --stages preprocess,segment,features,track`
+
+### Workflow 2: Single File Processing
+
+```bash
+# Individual stages
+bfs preprocess data/image.nd2 --output-dir project/
+bfs segment --input-path data/image.nd2 --channel DAPI --model cpsam --use-3d
+bfs track --masks-dir project/masks/DAPI
+bfs features --masks-dir project/masks --raw-dir project/raw --channels DAPI,GFP
+```
+
+### Workflow 3: Multi-Channel Feature Extraction
+
+```python
+from bfs2.api import run_features
+from bfs2.types.requests import FeatureRequest
+from pathlib import Path
+
+feat_request = FeatureRequest(
+    masks_dir=Path("project/segmented/DAPI"),
+    raw_dir=Path("project/raw"),
+    channels=["DAPI", "GFP", "mCherry"],
+    output_dir=Path("project/features"),
+)
+result = run_features(feat_request)
+```
+
+---
+
+## Using the Command Line
+
+### BFS CLI Commands
+
+BFS2 provides a unified `bfs` CLI entry point:
+
+```bash
+# Full pipeline
+bfs pipeline input.nd2 --stages preprocess,segment,features,track --output-dir output/
+
+# Individual stages
+bfs preprocess input.nd2 --output-dir output/
+bfs segment --input-path output/ --channel DAPI
+bfs track --masks-dir output/masks/DAPI
+
+# Batch processing with CSV configuration
+bfs batch params.csv dataset.csv --stages preprocess,segment,features,track --output-dir output/
+
+# System info and querying
+bfs info
+bfs version
+bfs query project/ --sql "SELECT * FROM features LIMIT 10"
+```
+
+See [CLI Reference](cli.md) for the full CLI documentation.
+
+### Remote File Support (S3/HTTPS)
+
+BFS2 supports streaming ND2/CZI files directly from remote URLs:
+
+```bash
+# Process file from S3 (no download required)
+bfs pipeline "s3://bucket/data.nd2" --stages preprocess,segment --output-dir output/
+
+# Process file from HTTPS
+bfs pipeline "https://server.com/data.nd2" --stages segment --output-dir output/
+```
+
+**Bandwidth Optimization:** When using 3D bounding box cropping with remote files, BFS2 automatically minimizes network I/O by only fetching Z-slices within the crop region (see [Parameter Guide - Bandwidth Optimization](BFS2_Parameter_Guide.md#35-bandwidth-optimization-for-remote-files)).
+
+---
+
+## GPU Acceleration
+
+### Verify GPU Setup
 
 ```python
 import torch
@@ -181,50 +250,78 @@ print(f"PyTorch GPU: {torch.cuda.is_available()}")
 print(f"Cellpose GPU: {core.use_gpu()}")
 ```
 
----
+### GPU vs CPU Performance
 
-## Tips
-
-- Tune on a small timepoint range or cropped ROI first.
-- Save parameters before running headless when you want GUI replayability.
-- Use absolute `--output-dir` paths for production runs.
-- Use `bfs batch` or `--params-csv` whenever you need the same settings as the GUI.
-- Use `bfs params --stage <stage>` to discover callable direct-CLI flags.
-- Keep preprocessing and segmentation QC outputs enabled during method development.
+| Dataset Size | CPU Time | GPU Time | Speedup |
+|--------------|----------|----------|---------|
+| Small (512² × 10 slices) | 45s | 8s | 5.6x |
+| Medium (1024² × 40 slices) | 8m | 1.2m | 6.7x |
+| Large (2048² × 100 slices) | 45m | 6m | 7.5x |
 
 ---
 
-## Troubleshooting
+## Tips and Tricks
 
-### `bfs` not found
+### 1. Start Small
+
+Use 3D bounding box cropping or limit timepoints for fast testing:
+- Enable crop in the GUI Load Data page
+- Or set timepoint range to `"1-5"` for quick iteration
+
+### 2. Check Outputs Incrementally
+
+Visualize intermediate results in the GUI before running the full pipeline.
+
+### 3. Save Quality Control Outputs
+
+Enable diagnostic plots in preprocessing and segmentation settings to verify corrections and ROI detection.
+
+### 4. Optimize Parameters Iteratively
+
+1. Load data in the Streamlit GUI
+2. Adjust parameters
+3. Run on 1-2 timepoints
+4. Verify results
+5. Iterate until satisfied, then run headless on full dataset
+
+---
+
+## Common Issues
+
+### "Module not found: bfs2"
 
 ```bash
-uv pip install -e .
-bfs --help
+# Install in editable mode
+source .venv/bin/activate
+uv pip install --system -e .
 ```
 
-### Settings do not match the GUI
+### "Cellpose version conflict"
 
-Use `--params-csv` or `bfs batch` to replay a saved GUI configuration. For direct CLI runs, use canonical parameter names and optionally export the final params with `--save-params-csv`.
+BFS2 uses separate environments for Cellpose 3 (denoising) and Cellpose 4 (segmentation). The main environment handles CP4; CP3 denoising is called as a subprocess automatically.
 
-### File list not picked up
-
-Pass it positionally to `bfs batch`:
+### "Out of memory"
 
 ```bash
-bfs batch /project/configs/processing_parameters.csv /project/paths_csv/file_list.csv --output-dir /project
+# Reduce batch size or workers in parameters CSV
+# Or use 3D bounding box cropping for testing
 ```
 
-or ensure the saved config contains `input_mode=CSV File of Paths` and `file_list_csv=/path/to/file_list.csv`.
-
-### Out of memory
-
-Reduce crop size, timepoint range, workers, batch size, or concurrent GPU slots in the GUI and re-save `processing_parameters.csv`.
+For more troubleshooting, see [troubleshooting.md](troubleshooting.md).
 
 ---
 
 ## Next Steps
 
-1. Read [CLI Usage](cli.md) for all batch, CSV-backed, and direct argument-driven commands.
-2. Read [Parameter Guide](BFS2_Parameter_Guide.md) for parameter tuning.
-3. Read [Plugin System](PLUGINS.md) for custom postprocessing.
+1. **Learn Parameters:** Read the [Parameter Guide](BFS2_Parameter_Guide.md)
+2. **CLI Reference:** See [CLI Usage](cli.md) for headless workflows
+3. **Plugins:** Write custom postprocessing with the [Plugin System](PLUGINS.md)
+4. **Contribute:** See [Contributing](contributing.md)
+
+---
+
+## Support
+
+- Documentation: [https://allencell.github.io/biofile-segmentation/](https://allencell.github.io/biofile-segmentation/)
+- Issues: [GitHub Issues](https://github.com/AllenCell/biofile-segmentation/issues)
+- Discussions: [GitHub Discussions](https://github.com/AllenCell/biofile-segmentation/discussions)

@@ -29,7 +29,6 @@ __all__ = [
     "TrackingRequest",
     "FeatureRequest",
     "ClassificationRequest",
-    "PluginsRequest",
     "PipelineRequest",
 ]
 
@@ -330,6 +329,14 @@ class SegmentationRequest(BaseRequest):
     cell_norm3d: bool = True
     cell_invert: bool = False
     cell_noise_floor_enable: bool = False
+
+    # Legacy preprocessing (backwards compatibility)
+    stitch_percentile_low: float = 1.0
+    stitch_percentile_high: float = 90.0
+    stitch_noise_floor_enable: bool = False
+    flow_percentile_low: float = 1.0
+    flow_percentile_high: float = 90.0
+    flow_noise_floor_enable: bool = False
 
     # Performance
     tile_processing: bool = False
@@ -714,41 +721,6 @@ class ClassificationRequest(BaseRequest):
 
 
 @dataclass
-class PluginsRequest(BaseRequest):
-    """
-    Request for the plugins stage.
-
-    Runs a list of selected BFS2 plugins so their outputs land on disk
-    (under ``<output_dir>/plugin_output/<plugin_id>/``) before the
-    postprocess stage discovers and packages them into OME-Zarr + the
-    project manifest.
-
-    Attributes:
-        plugin_names: Plugin slugs to run, in order
-        plugin_params: Per-plugin widget kwargs, keyed by plugin_id
-        project_plugins_dir: Project-local plugin override dir; defaults to
-            ``<output_dir>/plugins`` if None
-        input_images: Pre-collected canonical input image paths keyed by
-            stage label ("raw", "preprocessed", "segmented", ...). Plugins
-            consume this dict via their ``run()`` method.
-        stop_on_error: If True, halt the loop on the first plugin failure.
-            Defaults to False (current behaviour: run all, then report).
-    """
-
-    plugin_names: list[str] = field(default_factory=list)
-    plugin_params: dict[str, dict[str, Any]] = field(default_factory=dict)
-    project_plugins_dir: Path | None = None
-    input_images: dict[str, Path] = field(default_factory=dict)
-    stop_on_error: bool = False
-
-    def __post_init__(self):
-        super().__post_init__()
-        if isinstance(self.project_plugins_dir, str):
-            self.project_plugins_dir = Path(self.project_plugins_dir)
-        self.input_images = {k: Path(v) if isinstance(v, str) else v for k, v in self.input_images.items()}
-
-
-@dataclass
 class PipelineRequest(BaseRequest):
     """
     Request for full analysis pipeline.
@@ -763,7 +735,6 @@ class PipelineRequest(BaseRequest):
         tracking: Tracking request (or None to skip)
         features: Feature extraction request (or None to skip)
         classification: Classification request (or None to skip)
-        plugins: Plugins request (or None to skip)
     """
 
     input_path: Path = field(default_factory=Path)
@@ -777,7 +748,6 @@ class PipelineRequest(BaseRequest):
     tracking: TrackingRequest | None = None
     features: FeatureRequest | None = None
     classification: ClassificationRequest | None = None
-    plugins: PluginsRequest | None = None
 
     # Pipeline options
     stop_on_error: bool = True
@@ -796,6 +766,5 @@ class PipelineRequest(BaseRequest):
             "track": self.tracking,
             "features": self.features,
             "classify": self.classification,
-            "plugins": self.plugins,
         }
         return stage_map.get(stage)
