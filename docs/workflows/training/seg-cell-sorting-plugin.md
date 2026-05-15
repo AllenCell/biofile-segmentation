@@ -15,7 +15,7 @@ outcome: |
 # 3D segmentation and cell sorting plugin
 
 <!-- bfs:md-only-banner-start -->
-> 🌐 **Prefer the styled version?** View it rendered: [interactive HTML page](https://allencell.github.io/biofile-segmentation/latest/workflows/training/seg-cell-sorting-plugin.html) · [training board](https://allencell.github.io/biofile-segmentation/latest/workflows/training/board.html). Live docs site at <https://allencell.github.io/biofile-segmentation/workflows/training/seg-cell-sorting-plugin/> after the next deploy.
+> 🌐 **Prefer the styled version?** View it rendered: [interactive HTML page](https://raw.githack.com/derekthirstrup/BFS/main/docs/workflows/training/seg-cell-sorting-plugin.html) · [training board](https://raw.githack.com/derekthirstrup/BFS/main/docs/workflows/training/board.html). Live docs site at <https://allencell.github.io/biofile-segmentation/workflows/training/seg-cell-sorting-plugin/> after the next deploy.
 <!-- bfs:md-only-banner-end -->
 
 A recipe that pairs the standard segmentation + features pipeline with the `cell_sorting` postprocess plugin to bin cells into named populations (e.g. high/low marker expression, cell-cycle phase, intensity-ratio gates) without leaving the BFS2 stack.

@@ -53,19 +53,15 @@
 
     <section class="feedback">
       <h2>Living document</h2>
-      <p>This page evolves with user feedback. The button below opens a structured GitHub Issue with the page URL and source-version hash pre-filled — readers don't edit the workflow Markdown directly; maintainers triage the issue and update the source.</p>
+      <p>This page evolves with user feedback. Suggest a change directly in GitHub or file an issue tied to this workflow.</p>
       <div class="actions">
-        {% set issue_title = "[workflow/" ~ slug ~ "] " %}
-        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title={{ issue_title | urlencode }}&page-url={{ page_url | urlencode }}&commit={{ last_commit_full | urlencode }}" target="_blank" rel="noopener">Suggest changes</a>
+        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/edit/main/docs/workflows/{{ md_filename }}" target="_blank" rel="noopener">Suggest an edit</a>
+        <a class="btn" href="https://github.com/AllenCell/biofile-segmentation/issues/new?title=%5Bdocs%2Fworkflows%2F{{ slug }}%5D+&labels=docs%3Aworkflows" target="_blank" rel="noopener">Report a problem</a>
         {% if discussions_enabled %}
-        <a class="btn" href="https://github.com/AllenCell/biofile-segmentation/discussions/new?category=workflow-feedback&title={{ issue_title | urlencode }}" target="_blank" rel="noopener">Open a discussion</a>
+        <a class="btn" href="https://github.com/AllenCell/biofile-segmentation/discussions/new?category=workflow-feedback&title=%5Bdocs%2Fworkflows%2F{{ slug }}%5D+" target="_blank" rel="noopener">Leave feedback</a>
         {% endif %}
       </div>
-      {% if last_commit_sha %}
-      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/{{ last_commit_full }}"><code>{{ last_commit_sha }}</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
-      {% else %}
-      <p class="hint">The Suggest-changes form opens a pre-filled GitHub Issue tagged <code>workflow-feedback</code>.</p>
-      {% endif %}
+      <p class="hint">Submitting opens a pre-filled GitHub form. The build script regenerates this page from <code>docs/workflows/{{ md_filename }}</code> whenever the Markdown source changes.</p>
     </section>
 
     {% if include_suggest_widget and discussions_enabled %}

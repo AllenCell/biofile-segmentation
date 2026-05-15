@@ -452,7 +452,7 @@ if HAS_GPU_RIDGE:
         },
         "description": "Ridge Classifier (GPU) - Linear model with L2 regularization, GPU-accelerated via CuPy (sklearn 1.8+)",
     }
-    logger.debug(f"GPU Ridge classifier available (sklearn {'.'.join(map(str, SKLEARN_VERSION))}, CuPy installed)")
+    logger.info(f"GPU Ridge classifier available (sklearn {'.'.join(map(str, SKLEARN_VERSION))}, CuPy installed)")
 elif HAS_SKLEARN and SKLEARN_VERSION >= (1, 8):
     # sklearn 1.8+ but no CuPy - add CPU-only Ridge
     AVAILABLE_CLASSIFIERS["ridge"] = {
