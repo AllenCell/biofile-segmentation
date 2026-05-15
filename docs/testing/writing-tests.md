@@ -25,10 +25,11 @@ Guidelines for contributing tests to BFS2.
 ```bash
 # Install development dependencies
 conda activate BFS
-pip install -r requirements-dev.txt
+pip install uv  # Fast package installer
+uv pip install --system -r requirements-dev.txt
 
 # Install BFS2 in editable mode
-pip install -e .
+uv pip install --system -e .
 
 # Verify setup
 pytest --version

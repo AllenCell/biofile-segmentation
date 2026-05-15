@@ -428,7 +428,7 @@ conda activate BFS
 
 # Install BFS2 in editable mode
 cd /path/to/BFS
-pip install -e .
+uv pip install --system -e .
 
 # Verify
 python -c "from BFS.preprocessing import crop; print('OK')"
@@ -453,8 +453,8 @@ conda activate BFS-gpu
 # Uninstall existing
 pip uninstall torch torchvision
 
-# Reinstall with CUDA 12.1
-conda install pytorch torchvision pytorch-cuda=12.1 -c pytorch -c nvidia
+# Reinstall with CUDA 13.x
+pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu130
 
 # Verify
 python -c "import torch; print(torch.cuda.is_available())"
@@ -466,8 +466,9 @@ python -c "import torch; print(torch.cuda.is_available())"
 nvidia-smi | grep "CUDA Version"
 
 # Install matching PyTorch
-# CUDA 12.x: pytorch-cuda=12.1
-# CUDA 11.x: pytorch-cuda=11.8
+# CUDA 13.x: pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu130
+# CUDA 12.x: pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu121
+# CUDA 11.x: pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu118
 ```
 
 ---
@@ -508,7 +509,7 @@ python -c "from BFS.preprocessing import crop; print('OK')"
 conda activate BFS
 
 # Install development dependencies
-pip install -r requirements-dev.txt
+uv pip install --system -r requirements-dev.txt
 
 # Verify
 pytest --version
@@ -570,12 +571,12 @@ channels:
 dependencies:
   - python=3.12
   - pytorch>=2.0.0
-  - pytorch-cuda=12.1  # GPU version
-  - cudatoolkit=12.1
+  # Install PyTorch with CUDA 13.x via pip:
+  # pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu130
   - numpy>=1.24.0
   - pip
   - pip:
-      - cupy-cuda12x>=12.0.0  # GPU acceleration
+      - cupy-cuda13x>=13.0.0  # GPU acceleration
       - cellpose>=4.0.7
       - streamlit>=1.28.0
 ```

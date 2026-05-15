@@ -11,8 +11,11 @@ Complete testing guide for the BFS2 (Bioimage Feature Suite 2) project.
 ##  Quick Start (30 seconds)
 
 ```bash
+# Install uv for fast package management
+pip install uv
+
 # Install test dependencies
-pip install -r requirements-dev.txt
+uv pip install --system -r requirements-dev.txt
 
 # Run all tests
 pytest
@@ -604,7 +607,7 @@ ImportError: cannot import name 'denoise_cp3' from 'bfs2.preprocessing'
 **Solutions:**
 ```bash
 # Install package in development mode
-pip install -e .
+uv pip install --system -e .
 
 # Verify installation
 pip show bfs2
@@ -661,7 +664,7 @@ Coverage.py warning: No data was collected.
 **Solutions:**
 ```bash
 # Ensure package is installed
-pip install -e .
+uv pip install --system -e .
 
 # Verify source path
 pytest --cov=bfs2 --cov-report=term
@@ -731,11 +734,14 @@ pytest -n 0
 ### Installation
 
 ```bash
+# Install uv for fast package management
+pip install uv
+
 # Install test dependencies
-pip install -r requirements-dev.txt
+uv pip install --system -r requirements-dev.txt
 
 # Install package in dev mode
-pip install -e .
+uv pip install --system -e .
 
 # Install pre-commit hooks (optional)
 pre-commit install

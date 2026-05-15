@@ -192,17 +192,20 @@ conda activate bfs2
 # Install PyTorch (CPU)
 conda install pytorch torchvision cpuonly -c pytorch
 
-# OR PyTorch (GPU)
-conda install pytorch torchvision pytorch-cuda=12.1 -c pytorch -c nvidia
+# OR PyTorch (GPU with CUDA 13.x)
+pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu130
+
+# Install uv for fast package management
+pip install uv
 
 # Install core dependencies
-pip install -r requirements.txt
+uv pip install --system -r requirements.txt
 
 # Install GPU dependencies (if GPU environment)
-pip install -r requirements-gpu.txt
+uv pip install --system -r requirements-gpu.txt
 
 # Install BFS2 in development mode
-pip install -e .
+uv pip install --system -e .
 ```
 
 #### 2.2 Cellpose 3 Environment (Manual)
@@ -215,11 +218,14 @@ conda activate bfs2-cp3
 # Install PyTorch
 conda install pytorch torchvision -c pytorch
 
+# Install uv for fast package management
+pip install uv
+
 # Install Cellpose 3 (exact version)
-pip install cellpose==3.0.11
+uv pip install --system cellpose==3.0.11
 
 # Install minimal dependencies
-pip install numpy scipy scikit-image tifffile bioio bioio-nd2 tqdm
+uv pip install --system numpy scipy scikit-image tifffile bioio bioio-nd2 tqdm
 ```
 
 ---
@@ -237,11 +243,14 @@ cd BFS
 conda env create -f environment-bfs2.yml
 conda activate bfs2
 
+# Install uv for fast package management
+pip install uv
+
 # Install development dependencies
-pip install -r requirements-dev.txt
+uv pip install --system -r requirements-dev.txt
 
 # Install BFS2 in editable mode
-pip install -e .
+uv pip install --system -e .
 
 # Verify development setup
 pytest -m "unit and not slow"
@@ -417,7 +426,7 @@ mamba env create -f environment-bfs2.yml
 conda activate bfs2
 
 # Install in editable mode
-pip install -e .
+uv pip install --system -e .
 ```
 
 ### GPU Not Detected
@@ -433,7 +442,7 @@ nvidia-smi
 nvcc --version
 
 # Reinstall PyTorch with correct CUDA version
-conda install pytorch torchvision pytorch-cuda=12.1 -c pytorch -c nvidia
+pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu130
 ```
 
 ### Cellpose Version Conflicts
@@ -495,7 +504,7 @@ git pull origin main
 conda env update -f environment-bfs2.yml --prune
 
 # Reinstall BFS2
-pip install -e .
+uv pip install --system -e .
 
 # Run tests to verify
 pytest -m "unit and not slow"

@@ -5,8 +5,11 @@ Welcome to the BFS2 testing documentation. This guide covers everything you need
 ## Quick Start
 
 ```bash
+# Install uv for fast package management
+pip install uv
+
 # Install dependencies
-pip install -r requirements-dev.txt
+uv pip install --system -r requirements-dev.txt
 
 # Run all tests
 pytest

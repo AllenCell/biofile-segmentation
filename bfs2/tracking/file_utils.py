@@ -15,6 +15,7 @@ import os
 import re
 from collections import defaultdict
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -28,7 +29,7 @@ except ImportError:
     logger.warning("tifffile not available, mask loading will fail")
 
 
-def parse_filename(filename: str) -> dict[str, any] | None:
+def parse_filename(filename: str) -> dict[str, Any] | None:
     """Parse filename to extract position, channel, and timepoint information.
 
     Supports multiple naming conventions:

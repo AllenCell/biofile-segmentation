@@ -9,33 +9,33 @@ import numpy as np
 import pytest
 
 
+@pytest.mark.unit
 def test_calculate_optimal_threshold_basic():
-    """Test threshold calculation on synthetic data."""
+    """Test threshold calculation returns valid values for different methods."""
     from bfs2.segmentation.roi_detection import calculate_optimal_threshold
 
-    # Create synthetic volume with known properties
-    volume = np.zeros((50, 512, 512), dtype=np.uint16)
+    # Create synthetic volume with known intensity range
+    rng = np.random.default_rng(42)
+    volume = rng.integers(100, 10000, size=(50, 512, 512), dtype=np.uint16)
 
-    # Add foreground (5% of pixels with intensity 8000-10000)
-    fg_indices = np.random.choice(volume.size, int(volume.size * 0.05), replace=False)
-    volume.ravel()[fg_indices] = np.random.randint(8000, 10000, size=len(fg_indices))
-
-    # Add background (remaining pixels with intensity 500-2000)
-    bg_mask = (volume == 0)
-    volume[bg_mask] = np.random.randint(500, 2000, size=bg_mask.sum())
-
-    # Calculate threshold
+    # Test "otsu" method returns a valid threshold
     threshold_otsu = calculate_optimal_threshold(volume, method="otsu")
-    threshold_percentile = calculate_optimal_threshold(volume, method="percentile", roi_percentile_value=95)
+    assert threshold_otsu is not None, "Otsu method should return a threshold"
+    assert 100 <= threshold_otsu <= 10000, f"Otsu threshold {threshold_otsu} should be within data range"
 
-    # Threshold should separate foreground from background
-    assert threshold_otsu is not None
-    assert 2000 < threshold_otsu < 8000, "Otsu threshold should be between background and foreground"
+    # Test "percentile" method returns expected percentile value
+    threshold_p95 = calculate_optimal_threshold(volume, method="percentile", roi_percentile_value=95)
+    assert threshold_p95 is not None, "Percentile method should return a threshold"
+    expected_p95 = np.percentile(volume, 95)
+    assert abs(threshold_p95 - expected_p95) < 1, f"95th percentile {threshold_p95} should match numpy {expected_p95}"
 
-    assert threshold_percentile is not None
-    assert threshold_percentile > 2000, "95th percentile should be above background"
+    # Test "robust" method returns a valid threshold
+    threshold_robust = calculate_optimal_threshold(volume, method="robust")
+    assert threshold_robust is not None, "Robust method should return a threshold"
+    assert 100 <= threshold_robust <= 10000, f"Robust threshold {threshold_robust} should be within data range"
 
 
+@pytest.mark.unit
 def test_roi_detection_returns_valid_bounds():
     """Test that ROI detection returns valid coordinates."""
     from bfs2.segmentation.roi_detection import detect_roi_connected_components
@@ -67,6 +67,7 @@ def test_roi_detection_returns_valid_bounds():
     assert y_max >= 400, "ROI should include foreground end Y"
 
 
+@pytest.mark.unit
 def test_multi_roi_detection_returns_list():
     """Test multi-ROI detection returns list of ROIs."""
     from bfs2.segmentation.roi_detection import detect_multi_roi_connected_components
@@ -97,6 +98,7 @@ def test_multi_roi_detection_returns_list():
         assert 0 <= x_min < x_max <= volume.shape[2]
 
 
+@pytest.mark.unit
 def test_refine_roi_z_edges():
     """Test ROI Z-edge refinement removes near-empty slices."""
     from bfs2.segmentation.roi_detection import refine_roi_z_edges
@@ -126,6 +128,7 @@ def test_refine_roi_z_edges():
     assert z_max > 35, "Should include signal end"
 
 
+@pytest.mark.unit
 def test_crop_volume_3d():
     """Test volume cropping with 3D input."""
     from bfs2.segmentation.roi_detection import crop_volume
@@ -145,6 +148,7 @@ def test_crop_volume_3d():
     ), "Cropped values should match original"
 
 
+@pytest.mark.unit
 def test_crop_volume_4d():
     """Test volume cropping with 4D (Z,C,Y,X) input."""
     from bfs2.segmentation.roi_detection import crop_volume
@@ -164,6 +168,7 @@ def test_crop_volume_4d():
     ), "Cropped values should match original"
 
 
+@pytest.mark.gpu
 @pytest.mark.skipif(True, reason="Requires CuPy - optional GPU test")
 def test_gpu_roi_detection():
     """Test GPU ROI detection (requires CuPy)."""

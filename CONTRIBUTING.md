@@ -53,7 +53,8 @@ conda activate BFS-cp3
 
 ```bash
 conda activate BFS
-pip install -r requirements-dev.txt
+pip install uv  # Fast package installer
+uv pip install --system -r requirements-dev.txt
 ```
 
 ### 4. Verify Installation

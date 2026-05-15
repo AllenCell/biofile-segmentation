@@ -49,10 +49,11 @@ jobs:
             pip-docs-deploy-
             pip-docs-
 
+      - name: Install uv for fast package management
+        run: pip install uv
+
       - name: Install dependencies
-        run: |
-          pip install --upgrade pip
-          pip install -r requirements-docs.txt
+        run: uv pip install --system -r requirements-docs.txt
 
       - name: Build documentation
         run: mkdocs build --clean --verbose

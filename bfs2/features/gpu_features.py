@@ -1,0 +1,425 @@
+"""
+GPU-accelerated feature extraction from 3D masks.
+
+This module provides fast GPU-based computation of basic metrics like
+volume, intensity statistics, centroids, and bounding boxes.
+"""
+
+from __future__ import annotations
+
+import csv
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+# Try to import CuPy for GPU acceleration
+try:
+    import cupy as cp
+    HAS_CUPY = True
+except ImportError:
+    cp = None
+    HAS_CUPY = False
+
+
+@dataclass
+class GPUMetricsConfig:
+    """Configuration for GPU-based feature extraction."""
+    metrics: list[str] = field(default_factory=lambda: ["voxels", "int_mean"])
+    channels: list[int] = field(default_factory=lambda: [0])
+    voxel_xy_um: float = 0.16
+    voxel_z_um: float = 0.5
+    norm: str = "none"
+    p_low: float = 1.0
+    p_high: float = 99.0
+    gpu_slots: int = 4
+    workers: int = 8
+    prefetch: int = 16
+    free_gpu_between_tp: bool = False
+    require_gpu: bool = False
+
+    @property
+    def voxel_volume_um3(self) -> float:
+        """Calculate voxel volume in cubic micrometers."""
+        return self.voxel_xy_um * self.voxel_xy_um * self.voxel_z_um
+
+
+def parse_channel_spec(spec: str) -> list[int]:
+    """
+    Parse a channel specification string like '0', '0,1', or '0-2,5'.
+
+    Parameters
+    ----------
+    spec : str
+        Channel specification string
+
+    Returns
+    -------
+    List[int]
+        List of channel indices
+    """
+    channels = []
+    for part in spec.split(','):
+        part = part.strip()
+        if '-' in part:
+            start, end = part.split('-')
+            channels.extend(range(int(start), int(end) + 1))
+        else:
+            channels.append(int(part))
+    return sorted(set(channels))
+
+
+def compute_gpu_metrics(
+    mask: np.ndarray,
+    image: np.ndarray,
+    metrics: list[str],
+    voxel_volume_um3: float = 1.0,
+) -> dict[int, dict[str, Any]]:
+    """
+    Compute GPU-accelerated metrics for labeled objects.
+
+    Parameters
+    ----------
+    mask : np.ndarray
+        3D labeled mask array (Z, Y, X)
+    image : np.ndarray
+        3D intensity image (Z, Y, X)
+    metrics : List[str]
+        List of metrics to compute
+    voxel_volume_um3 : float
+        Voxel volume in cubic micrometers
+
+    Returns
+    -------
+    Dict[int, Dict[str, Any]]
+        Dictionary mapping label -> metrics dict
+    """
+    results = {}
+
+    # Get unique labels (excluding background 0)
+    labels = np.unique(mask)
+    labels = labels[labels > 0]
+
+    if len(labels) == 0:
+        return results
+
+    # Use GPU if available and requested
+    use_gpu = HAS_CUPY and cp is not None
+
+    if use_gpu:
+        mask_gpu = cp.asarray(mask)
+        image_gpu = cp.asarray(image)
+
+        for label in labels:
+            label_mask = mask_gpu == label
+            label_int = int(label)
+
+            obj_metrics = {}
+
+            # Voxel count / volume
+            if "voxels" in metrics or "gpu_volume" in metrics:
+                voxel_count = int(cp.sum(label_mask).get())
+                obj_metrics["gpu_voxels"] = voxel_count
+                obj_metrics["gpu_volume_um3"] = voxel_count * voxel_volume_um3
+
+            # Intensity statistics
+            masked_intensities = image_gpu[label_mask]
+
+            if "int_mean" in metrics:
+                obj_metrics["gpu_int_mean"] = float(cp.mean(masked_intensities).get())
+
+            if "int_std" in metrics:
+                obj_metrics["gpu_int_std"] = float(cp.std(masked_intensities).get())
+
+            if "int_median" in metrics:
+                obj_metrics["gpu_int_median"] = float(cp.median(masked_intensities).get())
+
+            if "int_sum" in metrics:
+                obj_metrics["gpu_int_sum"] = float(cp.sum(masked_intensities).get())
+
+            if "int_min" in metrics or "min" in metrics:
+                obj_metrics["gpu_int_min"] = float(cp.min(masked_intensities).get())
+
+            if "int_max" in metrics or "max" in metrics:
+                obj_metrics["gpu_int_max"] = float(cp.max(masked_intensities).get())
+
+            # Centroid (intensity-weighted)
+            if "centroid" in metrics:
+                z_coords, y_coords, x_coords = cp.where(label_mask)
+                intensities = image_gpu[label_mask]
+                total_intensity = cp.sum(intensities)
+
+                if total_intensity > 0:
+                    obj_metrics["gpu_centroid_z"] = float((cp.sum(z_coords * intensities) / total_intensity).get())
+                    obj_metrics["gpu_centroid_y"] = float((cp.sum(y_coords * intensities) / total_intensity).get())
+                    obj_metrics["gpu_centroid_x"] = float((cp.sum(x_coords * intensities) / total_intensity).get())
+                else:
+                    obj_metrics["gpu_centroid_z"] = float(cp.mean(z_coords).get())
+                    obj_metrics["gpu_centroid_y"] = float(cp.mean(y_coords).get())
+                    obj_metrics["gpu_centroid_x"] = float(cp.mean(x_coords).get())
+
+            # Bounding box
+            if "bbox" in metrics:
+                z_coords, y_coords, x_coords = cp.where(label_mask)
+                obj_metrics["gpu_bbox_z_min"] = int(cp.min(z_coords).get())
+                obj_metrics["gpu_bbox_z_max"] = int(cp.max(z_coords).get())
+                obj_metrics["gpu_bbox_y_min"] = int(cp.min(y_coords).get())
+                obj_metrics["gpu_bbox_y_max"] = int(cp.max(y_coords).get())
+                obj_metrics["gpu_bbox_x_min"] = int(cp.min(x_coords).get())
+                obj_metrics["gpu_bbox_x_max"] = int(cp.max(x_coords).get())
+
+            results[label_int] = obj_metrics
+
+        # Free GPU memory
+        del mask_gpu, image_gpu
+        cp.get_default_memory_pool().free_all_blocks()
+
+    else:
+        # CPU fallback
+        for label in labels:
+            label_mask = mask == label
+            label_int = int(label)
+
+            obj_metrics = {}
+
+            if "voxels" in metrics or "gpu_volume" in metrics:
+                voxel_count = int(np.sum(label_mask))
+                obj_metrics["gpu_voxels"] = voxel_count
+                obj_metrics["gpu_volume_um3"] = voxel_count * voxel_volume_um3
+
+            masked_intensities = image[label_mask]
+
+            if "int_mean" in metrics:
+                obj_metrics["gpu_int_mean"] = float(np.mean(masked_intensities))
+
+            if "int_std" in metrics:
+                obj_metrics["gpu_int_std"] = float(np.std(masked_intensities))
+
+            if "int_median" in metrics:
+                obj_metrics["gpu_int_median"] = float(np.median(masked_intensities))
+
+            if "int_sum" in metrics:
+                obj_metrics["gpu_int_sum"] = float(np.sum(masked_intensities))
+
+            if "int_min" in metrics or "min" in metrics:
+                obj_metrics["gpu_int_min"] = float(np.min(masked_intensities))
+
+            if "int_max" in metrics or "max" in metrics:
+                obj_metrics["gpu_int_max"] = float(np.max(masked_intensities))
+
+            if "centroid" in metrics:
+                z_coords, y_coords, x_coords = np.where(label_mask)
+                intensities = image[label_mask]
+                total_intensity = np.sum(intensities)
+
+                if total_intensity > 0:
+                    obj_metrics["gpu_centroid_z"] = float(np.sum(z_coords * intensities) / total_intensity)
+                    obj_metrics["gpu_centroid_y"] = float(np.sum(y_coords * intensities) / total_intensity)
+                    obj_metrics["gpu_centroid_x"] = float(np.sum(x_coords * intensities) / total_intensity)
+                else:
+                    obj_metrics["gpu_centroid_z"] = float(np.mean(z_coords))
+                    obj_metrics["gpu_centroid_y"] = float(np.mean(y_coords))
+                    obj_metrics["gpu_centroid_x"] = float(np.mean(x_coords))
+
+            if "bbox" in metrics:
+                z_coords, y_coords, x_coords = np.where(label_mask)
+                obj_metrics["gpu_bbox_z_min"] = int(np.min(z_coords))
+                obj_metrics["gpu_bbox_z_max"] = int(np.max(z_coords))
+                obj_metrics["gpu_bbox_y_min"] = int(np.min(y_coords))
+                obj_metrics["gpu_bbox_y_max"] = int(np.max(y_coords))
+                obj_metrics["gpu_bbox_x_min"] = int(np.min(x_coords))
+                obj_metrics["gpu_bbox_x_max"] = int(np.max(x_coords))
+
+            results[label_int] = obj_metrics
+
+    return results
+
+
+def run_feature_extraction(args) -> str | None:
+    """
+    Main entry point for GPU feature extraction.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Command-line arguments from measure_features.py
+
+    Returns
+    -------
+    Optional[str]
+        Path to output CSV file, or None on failure
+    """
+    import tifffile
+    from tqdm import tqdm
+
+    # Parse arguments
+    raw_path = Path(args.raw)
+    masks_path = Path(args.masks)
+    mask_pattern = args.mask_pattern
+    output_path = Path(args.out)
+
+    channels = parse_channel_spec(args.channels)
+    metrics = [m.strip() for m in args.gpu_metrics.split(',')]
+
+    t_start = args.t_start
+    t_stop = args.t_stop
+
+    voxel_volume = args.voxel_xy_um * args.voxel_xy_um * args.voxel_z_um
+
+    # Detect timepoint range if not specified
+    if t_stop is None:
+        # Find all mask files and determine range
+        mask_files = list(masks_path.glob("*.tif"))
+        if mask_files:
+            # Try to extract timepoints from filenames
+            t_values = []
+            for f in mask_files:
+                match = re.search(r'T(\d+)', f.stem)
+                if match:
+                    t_values.append(int(match.group(1)))
+            if t_values:
+                t_stop = max(t_values)
+            else:
+                t_stop = len(mask_files)
+
+    # Open output CSV
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    fieldnames = ["track_id", "timepoint"]
+
+    # Add metric columns based on selected metrics
+    if "voxels" in metrics or "gpu_volume" in metrics:
+        fieldnames.extend(["gpu_voxels", "gpu_volume_um3"])
+    if "int_mean" in metrics:
+        fieldnames.append("gpu_int_mean")
+    if "int_std" in metrics:
+        fieldnames.append("gpu_int_std")
+    if "int_median" in metrics:
+        fieldnames.append("gpu_int_median")
+    if "int_sum" in metrics:
+        fieldnames.append("gpu_int_sum")
+    if "int_min" in metrics or "min" in metrics:
+        fieldnames.append("gpu_int_min")
+    if "int_max" in metrics or "max" in metrics:
+        fieldnames.append("gpu_int_max")
+    if "centroid" in metrics:
+        fieldnames.extend(["gpu_centroid_z", "gpu_centroid_y", "gpu_centroid_x"])
+    if "bbox" in metrics:
+        fieldnames.extend([
+            "gpu_bbox_z_min", "gpu_bbox_z_max",
+            "gpu_bbox_y_min", "gpu_bbox_y_max",
+            "gpu_bbox_x_min", "gpu_bbox_x_max"
+        ])
+
+    # Add channel suffix for multi-channel
+    if len(channels) > 1:
+        base_fields = fieldnames[2:]  # Skip track_id, timepoint
+        fieldnames = ["track_id", "timepoint"]
+        for ch in channels:
+            for f in base_fields:
+                fieldnames.append(f"{f}_ch{ch}")
+
+    mode = 'a' if args.append and output_path.exists() else 'w'
+
+    with open(output_path, mode, newline='') as csvfile:
+        writer = csv.DictWriter(csvfile, fieldnames=fieldnames)
+        if mode == 'w':
+            writer.writeheader()
+
+        # Process each timepoint
+        for t in tqdm(range(t_start, t_stop + 1), desc="Processing timepoints"):
+            # Find mask file for this timepoint
+            mask_file = None
+
+            # Try pattern substitution
+            if '{t' in mask_pattern:
+                # Handle format specifiers like {t:03d}
+                try:
+                    mask_filename = mask_pattern.format(t=t)
+                    mask_file = masks_path / mask_filename
+                except Exception:
+                    pass
+
+            # Fallback to glob
+            if mask_file is None or not mask_file.exists():
+                pattern = mask_pattern.replace('{t}', '*').replace('{t:03d}', '*')
+                matches = list(masks_path.glob(pattern))
+                for m in matches:
+                    if f'T{t:03d}' in m.stem or f'T{t}' in m.stem:
+                        mask_file = m
+                        break
+
+            if mask_file is None or not mask_file.exists():
+                continue
+
+            # Load mask
+            try:
+                mask = tifffile.imread(str(mask_file))
+                # Squeeze any leading singleton dimensions
+                while mask.ndim > 3 and mask.shape[0] == 1:
+                    mask = mask[0]
+            except Exception as e:
+                print(f"Error loading mask {mask_file}: {e}")
+                continue
+
+            # Process each channel
+            all_metrics = {}
+
+            for _ch_idx, ch in enumerate(channels):
+                # Load raw image for this channel
+                try:
+                    if raw_path.is_file():
+                        # Single file (ND2, CZI, etc.)
+                        from bioio import BioImage
+                        bio = BioImage(str(raw_path))
+                        # Get data for timepoint t, channel ch
+                        image = bio.get_image_data("ZYX", T=t, C=ch)
+                    else:
+                        # Directory of TIFFs
+                        if args.raw_pattern:
+                            raw_filename = args.raw_pattern.format(t=t, c=ch)
+                            raw_file = raw_path / raw_filename
+                        else:
+                            # Try to find matching file
+                            raw_files = list(raw_path.glob(f"*T{t:03d}*C{ch}*.tif"))
+                            if not raw_files:
+                                raw_files = list(raw_path.glob(f"*T{t:03d}*.tif"))
+                            raw_file = raw_files[0] if raw_files else None
+
+                        if raw_file and raw_file.exists():
+                            image = tifffile.imread(str(raw_file))
+                            while image.ndim > 3 and image.shape[0] == 1:
+                                image = image[0]
+                        else:
+                            continue
+                except Exception as e:
+                    print(f"Error loading raw image for t={t}, ch={ch}: {e}")
+                    continue
+
+                # Compute metrics
+                obj_metrics = compute_gpu_metrics(mask, image, metrics, voxel_volume)
+
+                # Store with channel suffix if multi-channel
+                for label, mets in obj_metrics.items():
+                    if label not in all_metrics:
+                        all_metrics[label] = {"track_id": label, "timepoint": t}
+
+                    for key, value in mets.items():
+                        if len(channels) > 1:
+                            all_metrics[label][f"{key}_ch{ch}"] = value
+                        else:
+                            all_metrics[label][key] = value
+
+            # Write rows for this timepoint
+            for label in sorted(all_metrics.keys()):
+                row = all_metrics[label]
+                # Fill missing fields with empty string
+                for f in fieldnames:
+                    if f not in row:
+                        row[f] = ""
+                writer.writerow(row)
+
+    print(f"Features saved to: {output_path}")
+    return str(output_path)

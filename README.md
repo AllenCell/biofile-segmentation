@@ -93,8 +93,9 @@ tracks = tracker.track(
 - **Storage**: 10GB+ for software and models
 
 ### GPU Requirements (Recommended)
-- **GPU**: NVIDIA GPU with 6GB+ VRAM
-- **CUDA**: 11.8 or 12.x
+- **GPU**: NVIDIA GPU with 6GB+ VRAM (compute capability >= 6.0)
+- **CUDA**: 13.x recommended (12.x also supported)
+- **CuPy**: `uv pip install cupy-cuda13x` (or `cupy-cuda12x` for CUDA 12.x)
 - **Drivers**: Latest NVIDIA drivers
 
 ### Conda/Miniforge
@@ -168,9 +169,17 @@ tracks = tracker.track(
 - Position: centroid (X, Y, Z)
 - Track properties: track ID, parent/children
 
+**CellProfiler Measurements (cp_measure)**
+- Full integration with cp_measure package
+- Type 1: Intensity, Size/Shape, Texture, Granularity, Radial Distribution, Zernike
+- Type 2: Colocalization (Pearson, Manders, Costes, RWC)
+- Type 3: Multi-mask (Neighbors, Overlap)
+
 **GPU Acceleration**
-- CuPy-optimized measurements
-- 10-50x speedup on large datasets
+- CuPy 13.x with CUDA 12.x optimized measurements
+- Custom CUDA kernels for GLCM texture computation
+- 5-50x speedup on texture, granularity, and colocalization
+- Enable via "GPU Acceleration" checkbox in GUI
 
 ---
 
@@ -334,8 +343,11 @@ cd BFS
 conda env create -f environment-bfs2-gpu.yml
 conda activate bfs2
 
+# Install uv for fast package management
+pip install uv
+
 # Install in editable mode
-pip install -e ".[dev]"
+uv pip install --system -e ".[dev]"
 
 # Install pre-commit hooks
 pre-commit install
