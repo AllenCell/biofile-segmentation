@@ -24,7 +24,7 @@ from __future__ import annotations
 import importlib
 from typing import TYPE_CHECKING
 
-__version__ = "2.8.0"  # x-release-please-version
+__version__ = "2.8.1"  # x-release-please-version
 
 # Lazy imports for efficiency
 _LAZY_IMPORTS = {
