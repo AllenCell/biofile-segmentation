@@ -2690,10 +2690,7 @@ class BFS2CLI:
                         search_radius = require_param_float("track_search_radius")
                     max_gap_distance = require_param_float("track_max_gap_dist")
 
-                # track_defaults is only used to read scalar field defaults; pass
-                # the real track_output_dir so BaseRequest's absolute-path validation
-                # doesn't reject the placeholder.
-                track_defaults = TrackingRequest(output_dir=track_output_dir)
+                track_defaults = TrackingRequest()
                 request = TrackingRequest(
                     masks_dir=masks_dir,
                     output_dir=track_output_dir,

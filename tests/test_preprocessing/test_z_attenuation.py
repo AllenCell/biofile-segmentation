@@ -33,7 +33,7 @@ def test_run_z_attenuation_correction_creates_qc_dir(temp_output_dir, tmp_path):
         # QC_Diagnostics should be created
         qc_dir = output_dir / "QC_Diagnostics"
         assert qc_dir.exists()
-        assert Path(result).samefile(output_dir)
+        assert result == str(output_dir)
 
 
 @pytest.mark.unit
@@ -493,100 +493,37 @@ def test_run_z_attenuation_correction_skip_if_exists_flag(temp_output_dir):
 
 
 # --------------------------------------------------------------------------- #
-# Regression: relative paths are rejected (prior silent resolve hid path bugs)
+# Regression: path doubling when output_dir is relative
 # --------------------------------------------------------------------------- #
 @pytest.mark.unit
-def test_run_z_attenuation_correction_relative_paths_raises_value_error(temp_output_dir, monkeypatch):
-    """Regression: the wrapper used to silently Path.resolve() relative inputs
-    against CWD, which masked the bug where upstream callers (UI/orchestrator)
-    forgot to anchor on project_root. Now the contract is absolute-only.
+def test_relative_output_dir_is_resolved_to_absolute(temp_output_dir, monkeypatch):
+    """Bug A regression: when the orchestrator passes a relative output_dir,
+    the wrapper must resolve it to absolute so downstream ``out_dir / csv_name``
+    joins don't duplicate the prefix (``<out>/<out>/QC_Diagnostics/...``).
     """
     from bfs2.preprocessing.z_attenuation import run_z_attenuation_correction
 
     monkeypatch.chdir(temp_output_dir)
     (temp_output_dir / "rel_in").mkdir()
-    with pytest.raises(ValueError, match="received relative paths"):
-        run_z_attenuation_correction(input_dir="rel_in", output_dir="rel_out", use_gpu=False)
-
-
-@pytest.mark.unit
-def test_run_z_attenuation_correction_absolute_paths_propagates_qc_without_duplication(temp_output_dir):
-    """When callers follow the contract (absolute paths), downstream joins don't
-    duplicate the prefix (<out>/<out>/QC_Diagnostics/...).
-    """
-    from bfs2.preprocessing.z_attenuation import run_z_attenuation_correction
-
-    (temp_output_dir / "abs_in").mkdir()
-    abs_in = (temp_output_dir / "abs_in").resolve()
-    abs_out = (temp_output_dir / "abs_out").resolve()
+    # Intentionally pass RELATIVE paths — the shape the orchestrator uses.
+    rel_in = "rel_in"
+    rel_out = "rel_out"
 
     with patch("bfs2.preprocessing.z_attenuation._run_z_normalization") as mock_run:
         mock_run.return_value = None
-        run_z_attenuation_correction(input_dir=str(abs_in), output_dir=str(abs_out), use_gpu=False)
+        run_z_attenuation_correction(input_dir=rel_in, output_dir=rel_out, use_gpu=False)
 
         call_args = mock_run.call_args[1]
-        expected_qc = abs_out / "QC_Diagnostics"
-        assert call_args["output_dir"] == str(abs_out)
+        expected_out = (temp_output_dir / rel_out).resolve()
+        expected_qc = expected_out / "QC_Diagnostics"
+
+        # output_dir must be absolute (no doubling risk downstream)
+        assert call_args["output_dir"] == str(expected_out)
+        # All pre-joined diag paths must start with the resolved qc_dir exactly once
         for key in ("plots_pdf_name", "time_params_csv", "time_series_csv", "z_fits_csv", "csv_name"):
             val = call_args[key]
             assert val.startswith(str(expected_qc)), f"{key} = {val}"
             assert val.count(str(expected_qc)) == 1, f"{key} duplicated: {val}"
-
-
-@pytest.mark.unit
-def test_run_z_attenuation_correction_skip_fires_when_outputs_exist(temp_output_dir):
-    """Skip-if-exists returns early without calling _run_z_normalization when all
-    output files already exist."""
-    from bfs2.preprocessing.z_attenuation import run_z_attenuation_correction
-
-    input_dir = (temp_output_dir / "input").resolve()
-    output_dir = (temp_output_dir / "output").resolve()
-    input_dir.mkdir(parents=True)
-    output_dir.mkdir(parents=True)
-
-    # Create input files
-    (input_dir / "sample_C0_T0001.tif").touch()
-    (input_dir / "sample_C0_T0002.tif").touch()
-
-    # Create matching output files (same names, no suffix override)
-    (output_dir / "sample_C0_T0001.tif").touch()
-    (output_dir / "sample_C0_T0002.tif").touch()
-
-    with patch("bfs2.preprocessing.z_attenuation._run_z_normalization") as mock_run:
-        result = run_z_attenuation_correction(
-            input_dir=str(input_dir),
-            output_dir=str(output_dir),
-            skip_if_exists=True,
-            save_plots=False,  # no plots required — skip can fire immediately
-        )
-
-    # Should skip without calling the normalization function
-    mock_run.assert_not_called()
-    assert result == str(output_dir)
-
-
-@pytest.mark.unit
-def test_run_z_attenuation_correction_skip_not_fired_when_outputs_missing(temp_output_dir):
-    """Skip-if-exists does NOT return early when output files are missing."""
-    from bfs2.preprocessing.z_attenuation import run_z_attenuation_correction
-
-    input_dir = (temp_output_dir / "input").resolve()
-    output_dir = (temp_output_dir / "output").resolve()
-    input_dir.mkdir(parents=True)
-    # output_dir intentionally not created — no outputs exist
-
-    (input_dir / "sample_C0_T0001.tif").touch()
-
-    with patch("bfs2.preprocessing.z_attenuation._run_z_normalization") as mock_run:
-        mock_run.return_value = None
-        run_z_attenuation_correction(
-            input_dir=str(input_dir),
-            output_dir=str(output_dir),
-            skip_if_exists=True,
-            save_plots=False,
-        )
-
-    mock_run.assert_called_once()
 
 
 # --------------------------------------------------------------------------- #
