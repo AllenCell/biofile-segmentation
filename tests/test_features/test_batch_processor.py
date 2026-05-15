@@ -660,6 +660,53 @@ class TestPostprocessGpuDf:
 
 
 @pytest.mark.unit
+class TestRunFeatureExtractionPipelineCpSpacing:
+    """Regression tests for CP physical calibration wiring."""
+
+    def test_cp_config_receives_voxel_spacing_from_params(self, monkeypatch, tmp_path):
+        """Batch CP config should receive voxel_z/xy calibration from params."""
+        from bfs2.features import batch_processor as bp
+
+        masks_dir = tmp_path / "masks"
+        raw_dir = tmp_path / "raw"
+        output_dir = tmp_path / "out"
+        masks_dir.mkdir()
+        raw_dir.mkdir()
+
+        captured: dict[str, object] = {}
+
+        class _StopConfigBuild(RuntimeError):
+            pass
+
+        class CapturingCPMeasureConfig:
+            def __init__(self, **kwargs):
+                captured.update(kwargs)
+                raise _StopConfigBuild
+
+        monkeypatch.setattr(bp, "_HAS_CP_WRAPPER", True)
+        monkeypatch.setattr(bp, "check_cp_measure_available", lambda: True)
+        monkeypatch.setattr(bp, "_detect_scenes", lambda *_args, **_kwargs: ["sceneA"])
+        monkeypatch.setattr(bp, "CPMeasureConfig", CapturingCPMeasureConfig)
+
+        params = {
+            "feat_shape_basic": "area",
+            "voxel_xy_um": 0.1625,
+            "voxel_z_um": 0.5,
+        }
+
+        with pytest.raises(_StopConfigBuild):
+            bp.run_feature_extraction_pipeline(
+                masks_dir=masks_dir,
+                raw_dir=raw_dir,
+                output_dir=output_dir,
+                channels=["C0"],
+                params=params,
+            )
+
+        assert captured["spacing"] == (0.5, 0.1625, 0.1625)
+
+
+@pytest.mark.unit
 class TestProcessTimepointCpUnifiedMaskOnlyColumnCopy:
     """Tests for the mask-only column batch-concat optimization (lines 1722-1728).
 

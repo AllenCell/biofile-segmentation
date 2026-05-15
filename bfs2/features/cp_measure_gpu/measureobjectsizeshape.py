@@ -1141,8 +1141,11 @@ def get_zernike_gpu(
         return results
 
     # 2D projection path (default for 3D, only path for 2D)
+    unique_labels_cpu: np.ndarray | None = None
     if is_3d and use_gpu:
         masks_gpu = to_gpu(masks)
+        unique_labels = cp.unique(masks_gpu)
+        unique_labels = unique_labels[unique_labels > 0]
         projections = [
             ("XY", to_cpu(cp.max(masks_gpu, axis=0))),
             ("YZ", to_cpu(cp.max(masks_gpu, axis=2))),
@@ -1150,6 +1153,8 @@ def get_zernike_gpu(
         ]
         del masks_gpu
     elif is_3d:
+        unique_labels_cpu = np.unique(masks)
+        unique_labels_cpu = unique_labels_cpu[unique_labels_cpu > 0]
         projections = [
             ("XY", np.max(masks, axis=0)),
             ("YZ", np.max(masks, axis=2)),
@@ -1166,21 +1171,33 @@ def get_zernike_gpu(
         if not is_3d:
             return get_zernike(projections[0][1], pixels, zernike_numbers)
         results = {}
+        if unique_labels_cpu is None:
+            unique_labels_cpu = np.unique(masks)
+            unique_labels_cpu = unique_labels_cpu[unique_labels_cpu > 0]
         for plane_name, proj in projections:
+            plane_labels = np.unique(proj)
+            plane_labels = plane_labels[plane_labels > 0]
+            label_to_idx = {int(label): idx for idx, label in enumerate(unique_labels_cpu.tolist())}
+            proj_relabeled = np.zeros_like(proj, dtype=np.int32)
+            for relabeled_idx, label in enumerate(plane_labels.tolist(), start=1):
+                proj_relabeled[proj == label] = relabeled_idx
             plane_results = get_zernike(
-                proj, np.max(pixels, axis={"XY": 0, "YZ": 2, "XZ": 1}[plane_name]), zernike_numbers
+                proj_relabeled,
+                np.max(pixels, axis={"XY": 0, "YZ": 2, "XZ": 1}[plane_name]),
+                zernike_numbers,
             )
             for k, v in plane_results.items():
-                results[f"{k}_{plane_name}"] = v
+                aligned = np.zeros(len(unique_labels_cpu), dtype=np.asarray(v).dtype)
+                for src_idx, label in enumerate(plane_labels.tolist()):
+                    dst_idx = label_to_idx.get(int(label))
+                    if dst_idx is not None and src_idx < len(v):
+                        aligned[dst_idx] = v[src_idx]
+                results[f"{k}_{plane_name}"] = aligned
         return results
 
     # GPU projection path
     if is_3d:
-        all_labels = set()
-        for _, proj in projections:
-            all_labels.update(np.unique(proj).tolist())
-        all_labels.discard(0)
-        unique_labels = cp.array(sorted(all_labels), dtype=cp.int32)
+        unique_labels = unique_labels.astype(cp.int32, copy=False)
     else:
         masks_gpu = to_gpu(masks)
         unique_labels = cp.unique(masks_gpu)

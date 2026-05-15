@@ -97,6 +97,36 @@ def _progress_callback(stage: str, current: int, total: int, message: str = ""):
             print()  # Newline when done
 
 
+def _parse_gpu_devices_param_raw(raw: str | None) -> list[int] | None:
+    """Parse a raw GPU devices CSV value. Returns None if unset.
+
+    Accepts comma-separated integers (``"0,1"``) or the literal ``"auto"``,
+    which expands to all currently-available GPUs (or ``[0]`` if none are
+    visible). Raises ``ValueError`` on any other non-numeric value.
+    """
+    if raw is None or not raw.strip():
+        return None
+    if raw.strip().lower() == "auto":
+        from bfs2.utils.gpu_scheduler import detect_available_gpu_count
+
+        n = detect_available_gpu_count()
+        return list(range(n)) if n > 0 else [0]
+    try:
+        parsed = [int(x.strip()) for x in raw.split(",") if x.strip()]
+    except ValueError as exc:
+        raise ValueError(f"Invalid GPU device value: {raw!r} (expected comma-separated integers or 'auto')") from exc
+    devices: list[int] = []
+    seen: set[int] = set()
+    for device in parsed:
+        if device < 0:
+            raise ValueError(f"Invalid GPU device value: {raw!r} (device ids must be >= 0)")
+        if device in seen:
+            continue
+        seen.add(device)
+        devices.append(device)
+    return devices or None
+
+
 def _parse_gpu_devices(gpu_devices: str, fallback: int = 0) -> list[int]:
     """Parse comma-separated GPU IDs with fallback."""
     out: list[int] = []
@@ -1570,14 +1600,37 @@ class BFS2CLI:
             print(f"  Shard: {shard_index}/{num_shards}")
         print()
 
-        # Build per-file info list
+        # Build per-file info list. Per-row columns override the global params for this
+        # file; keep this list in sync with
+        # bfs2.ui.streamlit_app.pages.pipeline._build_file_infos and the per-row branch
+        # in bfs2.preprocessing.orchestrator._process_file_row (which reads br_path and
+        # the crop_* fields off the file-list row).
+        per_row_columns = [
+            "tp_start",
+            "tp_end",
+            "scene",
+            "channels",
+            "br_path",
+            "crop_z_min",
+            "crop_z_max",
+            "crop_y_min",
+            "crop_y_max",
+            "crop_x_min",
+            "crop_x_max",
+            "crop_use_specific_timepoint",
+            "crop_timepoint",
+        ]
         file_infos: list[dict] = []
         for _idx, row in dataset_df.iterrows():
             file_path = str(row[path_column])
             file_params = params.copy()
-            for col in ["tp_start", "tp_end", "scene", "channels"]:
+            for col in per_row_columns:
                 if col in row.index and bool(pd.notna(row[col])):
-                    file_params[col] = str(row[col])
+                    value = row[col]
+                    if isinstance(value, float) and value.is_integer():
+                        file_params[col] = str(int(value))
+                    else:
+                        file_params[col] = str(value)
             file_stem = Path(file_path).stem
             file_infos.append(
                 {
@@ -1793,11 +1846,10 @@ class BFS2CLI:
                 raise ValueError(f"Invalid integer value for {', '.join(keys)}: {raw!r}") from exc
 
         def parse_gpu_devices_param(*keys: str) -> list[int] | None:
-            raw = _raw_param(*keys)
-            if raw is None:
-                return None
-            devices = [int(x.strip()) for x in raw.split(",") if x.strip()]
-            return devices or None
+            try:
+                return _parse_gpu_devices_param_raw(_raw_param(*keys))
+            except ValueError as exc:
+                raise ValueError(f"Invalid GPU device value for {', '.join(keys)}: {exc}") from exc
 
         # Track features path produced in this run for use in classify stage
         features_path_from_run: Path | None = features_path_hint
@@ -1808,6 +1860,7 @@ class BFS2CLI:
         if "preprocess" in stages:
             print("  Running preprocessing...")
             _lf_enabled = optional_param_bool("label_free_enabled", default=False)
+            _br_path_raw = optional_param("br_path", default="") or ""
             request = PreprocessRequest(
                 input_path=Path(input_path),
                 output_dir=output_path,
@@ -1819,6 +1872,7 @@ class BFS2CLI:
                     require_param("blackref_mode"),
                 ),
                 black_reference_offset=require_param_int("blackref_pixel_offset"),
+                black_reference_path=Path(_br_path_raw) if _br_path_raw else None,
                 z_attenuation=require_param_bool("zatt_enabled"),
                 z_attenuation_method=cast(
                     "Literal['exponential', 'linear', 'polynomial', 'exp', 'ma', 'none']",
