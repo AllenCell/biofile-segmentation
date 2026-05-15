@@ -9,18 +9,9 @@ on:
         required: true
         type: string
 
-  # PR builds (build-only, no push) for validation
-  pull_request:
-    branches: [main]
-    paths:
-      - "Dockerfile"
-      - ".dockerignore"
-      - "pyproject.toml"
-      - "bfs2/**"
-      - "install/**"
-      - ".github/workflows/docker.yml"
-
-  # Manual trigger for ad-hoc builds
+  # Manual trigger for ad-hoc builds (use to pre-validate Dockerfile changes
+  # on a feature branch before merge; PR-time validation is intentionally
+  # disabled to keep Actions credit usage off the metered budget).
   workflow_dispatch:
 
 env:
@@ -62,7 +53,7 @@ jobs:
         uses: docker/setup-buildx-action@v4
 
       - name: Log in to GHCR
-        if: github.event_name != 'pull_request'
+        if: github.event_name == 'workflow_call'
         uses: docker/login-action@v4
         with:
           registry: ${{ env.REGISTRY }}
@@ -86,7 +77,7 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: .
-          push: ${{ github.event_name != 'pull_request' }}
+          push: ${{ github.event_name == 'workflow_call' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
