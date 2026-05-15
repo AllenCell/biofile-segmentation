@@ -606,6 +606,7 @@ class ClassificationParameters:
     cls_custom_classes: str = ""
     cls_use_top_features: bool = False
     cls_n_top_features: int = 50
+    cls_use_balanced_weights: bool = False
     cls_min_confidence: float = 0.5
 
     # Annotation settings
@@ -614,6 +615,8 @@ class ClassificationParameters:
     cls_annotation_mask_source: str = ""
     cls_annotation_save_name: str = "annotations"
     cls_ann_add_timestamp: bool = True
+    cls_ann_file_mode: str = "New annotation file"
+    cls_ann_existing_file: str = ""
 
     # File paths
     cls_model_file: str = ""

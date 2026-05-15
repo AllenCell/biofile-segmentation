@@ -634,14 +634,14 @@ def render_track_page():
     col1, col2, col3, col4, col5 = st.columns(5)
 
     with col1:
-        if st.button("Save Parameters", key="save_params_track", use_container_width=True):
+        if st.button("Save Parameters", key="save_params_track", width="stretch"):
             from ..params import save_params_csv_simple
 
             save_params_csv_simple()
             st.success("Parameters saved")
 
     with col2:
-        if st.button("Save & Run Tracking", type="primary", use_container_width=True):
+        if st.button("Save & Run Tracking", type="primary", width="stretch"):
             from bfs2.utils.stop_flag import clear_stop
 
             from ..params import save_params_csv_simple
@@ -651,7 +651,7 @@ def render_track_page():
             run_tracking_action(params)
 
     with col3:
-        if st.button("Stop Processing", key="stop_track", use_container_width=True):
+        if st.button("Stop Processing", key="stop_track", width="stretch"):
             from bfs2.utils.stop_flag import request_stop
 
             request_stop(project_root)
@@ -858,7 +858,7 @@ def render_auto_tune_section(params: dict, project_root: Path):
             run_autotune = st.button(
                 "Auto-Tune",
                 type="primary",
-                use_container_width=True,
+                width="stretch",
                 key="autotune_run_btn",
             )
 
@@ -1041,19 +1041,19 @@ def _render_autotune_results(params: dict):
     col_apply1, col_apply2, col_apply3 = st.columns([1, 1, 2])
 
     with col_apply1:
-        if st.button("Apply All Parameters", type="primary", use_container_width=True):
+        if st.button("Apply All Parameters", type="primary", width="stretch"):
             count = _apply_autotune_params(result, params, high_confidence_only=False)
             st.success(f"Applied {count} parameters!")
             st.rerun()
 
     with col_apply2:
-        if st.button("Apply High-Confidence Only", use_container_width=True):
+        if st.button("Apply High-Confidence Only", width="stretch"):
             count = _apply_autotune_params(result, params, high_confidence_only=True)
             st.success(f"Applied {count} high-confidence parameters!")
             st.rerun()
 
     with col_apply3:
-        if st.button("Clear Results", use_container_width=True):
+        if st.button("Clear Results", width="stretch"):
             if "autotune_result" in st.session_state:
                 del st.session_state["autotune_result"]
             st.rerun()
@@ -1127,7 +1127,7 @@ def _render_refine_from_results_section(params: dict, project_root: Path):
         help="Choose which tracking output to analyze for refinement suggestions",
     )
 
-    if st.button("Analyze and Suggest Refinements", type="secondary", use_container_width=True):
+    if st.button("Analyze and Suggest Refinements", type="secondary", width="stretch"):
         if selected_json:
             json_path = project_root / selected_json
             _run_refinement_analysis(json_path, params)
@@ -1252,19 +1252,19 @@ def _render_refinement_results(result, params: dict):
         # Apply refinements button
         col1, col2 = st.columns([1, 1])
         with col1:
-            if st.button("Apply All Refinements", type="primary", use_container_width=True):
+            if st.button("Apply All Refinements", type="primary", width="stretch"):
                 _apply_refinement_suggestions(result.suggestions, params, voxel_xy_um)
                 st.success(f"Applied {len(result.suggestions)} refinements!")
                 st.rerun()
         with col2:
-            if st.button("Clear Analysis", use_container_width=True):
+            if st.button("Clear Analysis", width="stretch"):
                 if "refinement_result" in st.session_state:
                     del st.session_state["refinement_result"]
                 st.rerun()
     else:
         st.success("No refinements needed - current parameters appear optimal for this data!")
 
-        if st.button("Clear Analysis", use_container_width=True):
+        if st.button("Clear Analysis", width="stretch"):
             if "refinement_result" in st.session_state:
                 del st.session_state["refinement_result"]
             st.rerun()

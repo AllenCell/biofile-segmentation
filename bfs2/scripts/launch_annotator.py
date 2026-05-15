@@ -169,12 +169,15 @@ def main(  # pragma: no cover
         create_full_annotation_interface,
         create_position_selector_widget,
         create_track_filter_widget,
-        discover_positions,
+        discover_positions_auto,
     )
+    from bfs2.visualization.zarr_loaders import detect_source_type
 
-    # Check if existing annotations file has saved class names and colors
+    # Check if existing annotations file has saved class names, colors,
+    # and template (which includes keyboard shortcut assignments).
     existing_class_names = None
     existing_class_colors = None
+    existing_template: AnnotationTemplate | None = None
     annotations_path = Path(annotations_file)
     if annotations_path.exists():
         try:
@@ -189,6 +192,24 @@ def main(  # pragma: no cover
                 print(f"[INFO] Found existing class colors: {list(existing_class_colors.keys())}")
         except Exception as e:
             print(f"[WARN] Could not load existing annotations: {e}")
+
+        # Also parse the raw JSON for the ``template`` section so we can
+        # preserve the class -> shortcut mapping that was persisted at save
+        # time. annotation_manager.AnnotationManager.load drops shortcut
+        # info, so without this second pass we would regenerate shortcuts
+        # from scratch and they would drift whenever the class order in
+        # the file happens to differ from launch-time regeneration.
+        try:
+            import json as _json
+
+            with open(annotations_path) as _f:
+                _raw = _json.load(_f)
+            _template_block = _raw.get("template") if isinstance(_raw, dict) else None
+            if isinstance(_template_block, dict) and _template_block.get("classes"):
+                existing_template = AnnotationTemplate.from_dict(_template_block)
+                print(f"[INFO] Preserved keyboard shortcuts from saved template: {existing_template.shortcuts}")
+        except Exception as e:
+            print(f"[WARN] Could not read saved template block for shortcut preservation: {e}")
 
     # Merge color sources: --class_colors arg > existing annotation colors > defaults
     merged_colors = {}
@@ -212,8 +233,19 @@ def main(  # pragma: no cover
         class_list = [c.strip() for c in classes.split(",") if c.strip()]
         print(f"[INFO] Creating template with classes: {class_list}")
         template = create_template_from_classes(class_list, merged_colors or None)
+    elif existing_template is not None:
+        # Use the full template from the saved file so shortcut-to-class
+        # bindings match exactly what the user saw last session.
+        print(f"[INFO] Using template from existing annotations file (classes: {existing_template.class_names})")
+        # Apply any color overrides from merged_colors onto the template
+        if merged_colors:
+            for cls in existing_template.classes:
+                if cls.name in merged_colors:
+                    cls.color = merged_colors[cls.name]
+        template = existing_template
     elif existing_class_names:
-        # Use classes and colors from existing annotations file
+        # File was saved in a format that didn't persist the template
+        # block (legacy). Fall back to regenerating shortcuts from names.
         print(f"[INFO] Using classes from existing annotations: {existing_class_names}")
         template = create_template_from_classes(existing_class_names, merged_colors or None)
     else:
@@ -255,11 +287,28 @@ def main(  # pragma: no cover
             print(f"[WARN] Predictions file not found: {predictions_file}")
     state._predictions_df = predictions_df
 
-    # Discover available positions
-    all_positions = discover_positions(mask_dir)
+    # Discover available positions — auto-detects TIF vs OME-Zarr so the
+    # classify step works for both legacy TIF outputs and postprocessed
+    # ZarrOut/segmented/<container> paths.
+    detected_source_type = detect_source_type(mask_dir)
+    all_positions = discover_positions_auto(mask_dir, source_type="auto")
 
     if not all_positions:
-        raise RuntimeError(f"No valid positions found in {mask_dir}")
+        raise RuntimeError(
+            f"No positions found in {mask_dir} (detected source type: {detected_source_type!r}). "
+            "For TIF projects, expect per-position subdirectories containing *_tracked.tif or *_cp_masks.tif files. "
+            "For OME-Zarr projects, expect per-position <name>.zarr subdirectories. "
+            "Check that the path is correct and the expected files/directories exist."
+        )
+
+    # Propagate source type to state so downstream loaders (scene loading,
+    # load_additional_layers) take the correct code path. detect_source_type
+    # returns "zarr" if the directory directly contains .zarr subdirs.
+    state.source_type = detected_source_type
+    if detected_source_type == "zarr":
+        state.zarr_raw_dir = raw_dir
+        state.zarr_mask_dir = mask_dir
+        print(f"[INFO] Detected OME-Zarr source (raw={raw_dir}, mask={mask_dir})")
 
     # Filter to selected positions if specified
     if positions:
@@ -275,18 +324,36 @@ def main(  # pragma: no cover
     # Create viewer
     state.viewer = napari.Viewer(title="BFS Annotation Tool")
 
+    # Patch napari's built-in dock widgets (layer list, layer controls,
+    # console) so their "float this panel" buttons produce movable/resizable
+    # floating windows. Our custom widgets are patched individually when
+    # added via _add_floatable below.
+    from bfs2.visualization.resolution_scale_widget import apply_dock_features_to_all_viewer_docks
+
+    apply_dock_features_to_all_viewer_docks(state.viewer)
+
     # Create the position selector widget
     print(f"[INFO] Creating position selector widget with {len(state.available_positions)} positions")
     position_selector_widget = create_position_selector_widget(state, state.available_positions)
+    # Expose the selector so annotation/prediction row-click handlers can
+    # programmatically switch scenes (see create_full_annotation_interface).
+    state.position_selector_widget = position_selector_widget
 
     # Create the track filter widget
     print("[INFO] Creating track filter widget")
     track_filter_widget = create_track_filter_widget(state)
     state.track_filter_widget = track_filter_widget
 
-    # Add the widgets to viewer
-    state.viewer.window.add_dock_widget(position_selector_widget, area="left", name="Position Selector")
-    state.viewer.window.add_dock_widget(track_filter_widget, area="left", name="Track Filter")
+    # Add the widgets to viewer (re-enable floating so panels can be detached)
+    def _add_floatable(widget, **kwargs):
+        dw = state.viewer.window.add_dock_widget(widget, **kwargs)
+        from bfs2.visualization.resolution_scale_widget import _apply_dock_features
+
+        _apply_dock_features(dw)
+        return dw
+
+    _add_floatable(position_selector_widget, area="left", name="Position Selector")
+    _add_floatable(track_filter_widget, area="left", name="Track Filter")
 
     # Resolution scale widget — lets the user pick which pyramid level
     # gets rendered in 3D volume mode. napari defaults to the coarsest
@@ -492,12 +559,18 @@ Examples:
 
         print("\n" + error_text)
 
-        # Write error to log file next to annotations file (or temp dir)
+        # Write error to log file under <project_root>/performance_reports/
+        # napari_launch_log. annotations_file lives at <project_root>/
+        # annotations/<name>.json, so its grandparent is the project root.
+        # Falling back to the temp dir keeps the error text reachable even if
+        # the project layout isn't the expected one (e.g. ad-hoc invocations).
         log_path = None
         try:
             annotations_dir = Path(args.annotations_file).parent
-            annotations_dir.mkdir(parents=True, exist_ok=True)
-            log_path = annotations_dir / "napari_launch.log"
+            project_root = annotations_dir.parent
+            log_dir = project_root / "performance_reports" / "napari_launch_log"
+            log_dir.mkdir(parents=True, exist_ok=True)
+            log_path = log_dir / "napari_launch.log"
             log_path.write_text(error_text, encoding="utf-8")
             print(f"\nError log written to: {log_path}")
         except Exception:

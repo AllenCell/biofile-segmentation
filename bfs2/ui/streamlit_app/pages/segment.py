@@ -317,7 +317,7 @@ def render_segment_page():
     col1, col2, col3 = st.columns(3)
 
     with col1:
-        if st.button("Save Parameters", key="save_params_seg", use_container_width=True):
+        if st.button("Save Parameters", key="save_params_seg", width="stretch"):
             from ..params import batch_update_params
             from ..widget_collectors import collect_segment_widgets
 
@@ -326,7 +326,7 @@ def render_segment_page():
             st.success("Parameters saved")
 
     with col2:
-        if st.button("Save & Run Segmentation", type="primary", use_container_width=True):
+        if st.button("Save & Run Segmentation", type="primary", width="stretch"):
             from bfs2.utils.stop_flag import clear_stop
 
             from ..params import batch_update_params
@@ -338,7 +338,7 @@ def render_segment_page():
             run_segmentation_action(params)
 
     with col3:
-        if st.button("Stop Processing", key="stop_seg", use_container_width=True):
+        if st.button("Stop Processing", key="stop_seg", width="stretch"):
             from bfs2.utils.stop_flag import request_stop
 
             request_stop(project_root)

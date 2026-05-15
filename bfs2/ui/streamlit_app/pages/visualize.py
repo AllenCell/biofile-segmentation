@@ -325,6 +325,17 @@ def export_annotations_for_training(
     return None
 
 
+def _has_zarr_children(path: Path) -> bool:
+    """Check if *path* directly contains any ``.zarr`` subdirectories."""
+    try:
+        return any(p.suffix == ".zarr" for p in path.iterdir() if p.is_dir())
+    except OSError:
+        return False
+
+
+_MASK_KEYWORDS = {"mask", "track", "segment", "tracked", "segmented"}
+
+
 def scan_mask_directories(project_root: Path) -> list[tuple[str, str]]:
     """Scan project for available mask directories.
 
@@ -354,18 +365,42 @@ def scan_mask_directories(project_root: Path) -> list[tuple[str, str]]:
     if masks_path.exists():
         available.append(("Masks", "Masks"))
 
+    # Plugin output masks (one entry per plugin subfolder that contains
+    # at least one label/mask TIFF). Keeps plugin-generated colony and
+    # classification masks discoverable from the napari launcher.
+    plugin_output_root = project_root / "plugin_output"
+    if plugin_output_root.is_dir():
+        for sub in sorted(plugin_output_root.iterdir()):
+            if not sub.is_dir():
+                continue
+            if any(sub.rglob("*.tif")) or any(sub.rglob("*.tiff")):
+                available.append((f"Plugin - {sub.name}", f"plugin_output/{sub.name}"))
+
     # Check for OME-Zarr postprocessing output (ZarrOut/{tracked,segment,...})
     zarr_out = project_root / "ZarrOut"
     if zarr_out.exists():
         zarr_mask_subdirs = ["tracked", "segment", "segmented", "masks", "TRACK_zarr", "SEG_zarr"]
         for sub_name in zarr_mask_subdirs:
             sub_path = zarr_out / sub_name
-            if sub_path.exists() and any(p.suffix == ".zarr" for p in sub_path.iterdir() if p.is_dir()):
+            if not sub_path.exists() or not sub_path.is_dir():
+                continue
+            if _has_zarr_children(sub_path):
+                # Flat layout: ZarrOut/tracked/Position_S0.zarr
                 available.append((f"OME-Zarr {sub_name}", f"ZarrOut/{sub_name}"))
+            else:
+                # Container layout: ZarrOut/tracked/<child>/Position_S0.zarr
+                try:
+                    children = sorted(sub_path.iterdir())
+                except OSError:
+                    continue
+                for child in children:
+                    if child.is_dir() and _has_zarr_children(child):
+                        rel = f"ZarrOut/{sub_name}/{child.name}"
+                        available.append((f"OME-Zarr {sub_name}/{child.name}", rel))
         # Also check root-level zarr mask dirs (TRACK_zarr/, SEG_zarr/)
         for sub_name in ["TRACK_zarr", "SEG_zarr"]:
             sub_path = project_root / sub_name
-            if sub_path.exists() and any(p.suffix == ".zarr" for p in sub_path.iterdir() if p.is_dir()):
+            if sub_path.exists() and _has_zarr_children(sub_path):
                 available.append((f"OME-Zarr {sub_name}", sub_name))
 
     return available
@@ -401,16 +436,31 @@ def scan_image_directories(project_root: Path) -> list[tuple[str, str]]:
     # Check for OME-Zarr postprocessing output (ZarrOut/{Raw,FixedOffsetCorrected,...})
     zarr_out = project_root / "ZarrOut"
     if zarr_out.exists():
+        mask_skip = {"tracked", "segment", "segmented", "masks", "track_zarr", "seg_zarr"}
         for subdir in zarr_out.iterdir():
             if not subdir.is_dir():
                 continue
-            # Skip mask subdirs (handled by scan_mask_directories)
             name_lower = subdir.name.lower()
-            if name_lower in ("tracked", "segment", "segmented", "masks", "track_zarr", "seg_zarr"):
+            # Skip mask subdirs (handled by scan_mask_directories)
+            if name_lower in mask_skip:
                 continue
-            # Must contain .zarr folders
-            if any(p.suffix == ".zarr" for p in subdir.iterdir() if p.is_dir()):
+            if _has_zarr_children(subdir):
+                # Flat layout: ZarrOut/Raw/Position_S0.zarr
                 available.append((f"OME-Zarr {subdir.name}", f"ZarrOut/{subdir.name}"))
+            else:
+                # Container layout: ZarrOut/preprocessed/<child>/Position_S0.zarr
+                try:
+                    children = sorted(subdir.iterdir())
+                except OSError:
+                    continue
+                for child in children:
+                    if not child.is_dir() or not _has_zarr_children(child):
+                        continue
+                    # Skip children that look like mask folders
+                    if any(kw in child.name.lower() for kw in _MASK_KEYWORDS):
+                        continue
+                    rel = f"ZarrOut/{subdir.name}/{child.name}"
+                    available.append((f"OME-Zarr {subdir.name}/{child.name}", rel))
 
     return available
 
@@ -456,13 +506,26 @@ def render_napari_tab(params: dict, project_root: Path):
     has_zarr = False
     if zarr_out_root.exists():
         try:
-            has_zarr = any(
-                any(p.suffix == ".zarr" for p in sub.iterdir() if p.is_dir())
-                for sub in zarr_out_root.iterdir()
-                if sub.is_dir()
-            )
+            top_dirs = list(zarr_out_root.iterdir())
         except OSError:
-            has_zarr = False
+            top_dirs = []
+        for sub in top_dirs:
+            if not sub.is_dir():
+                continue
+            if _has_zarr_children(sub):
+                has_zarr = True
+                break
+            # Check one level deeper for container dirs
+            try:
+                children = list(sub.iterdir())
+            except OSError:
+                continue
+            for child in children:
+                if child.is_dir() and _has_zarr_children(child):
+                    has_zarr = True
+                    break
+            if has_zarr:
+                break
 
     source_options = ["Local TIFs", "OME-Zarr (Postprocessed)", "Network OME-Zarr Path"]
     default_source = "OME-Zarr (Postprocessed)" if has_zarr else "Local TIFs"
@@ -482,16 +545,16 @@ def render_napari_tab(params: dict, project_root: Path):
     is_zarr_mode = data_source_choice in ("OME-Zarr (Postprocessed)", "Network OME-Zarr Path")
 
     # Network path input
-    network_zarr_raw = ""
-    network_zarr_mask = ""
+    discovered_image_dirs: list[str] = []
+    discovered_mask_dirs: list[str] = []
     if data_source_choice == "Network OME-Zarr Path":
         st.caption("Enter the network path to a ZarrOut-style directory")
         sm.text_input(
-            "Network ZarrOut root (auto-discovers Raw/ and tracked/)",
+            "Network ZarrOut root (auto-discovers preprocessed, segmented, tracked)",
             "viz_network_zarr_root",
             default="",
             placeholder=r"\\server\share\project\ZarrOut",
-            help="Will auto-discover Raw/ and tracked/ subdirectories",
+            help="Will auto-discover image and mask subdirectories",
         )
         network_root = sm.get("viz_network_zarr_root") or ""
         if network_root:
@@ -499,13 +562,12 @@ def render_napari_tab(params: dict, project_root: Path):
 
             try:
                 discovered = discover_zarr_subdirs(network_root)
-                network_zarr_raw = discovered["raw_dir"]
-                network_zarr_mask = discovered["mask_dir"]
-                if network_zarr_raw or network_zarr_mask:
-                    st.success(
-                        f"Discovered: raw={Path(network_zarr_raw).name if network_zarr_raw else 'none'}, "
-                        f"mask={Path(network_zarr_mask).name if network_zarr_mask else 'none'}"
-                    )
+                discovered_image_dirs = discovered["image_dirs"]
+                discovered_mask_dirs = discovered["mask_dirs"]
+                n_img = len(discovered_image_dirs)
+                n_mask = len(discovered_mask_dirs)
+                if n_img or n_mask:
+                    st.success(f"Discovered {n_img} image dir(s), {n_mask} mask dir(s)")
                 else:
                     st.warning(f"No .zarr subdirectories found in {network_root}")
             except Exception as e:
@@ -520,10 +582,37 @@ def render_napari_tab(params: dict, project_root: Path):
 
     with col_src1:
         if data_source_choice == "Network OME-Zarr Path":
-            if network_zarr_raw:
-                st.info(f"Image source: {network_zarr_raw}")
-            image_dirs = [Path(network_zarr_raw)] if network_zarr_raw else []
-            selected_images = []
+            if discovered_image_dirs:
+                # Build display keys that are unique even when leaf names collide
+                # (e.g., segmented/CellposeNuclei and tracked/CellposeNuclei share leaf name)
+                leaf_counts: dict[str, int] = {}
+                for d in discovered_image_dirs:
+                    leaf_counts[Path(d).name] = leaf_counts.get(Path(d).name, 0) + 1
+                image_options = {}
+                for d in discovered_image_dirs:
+                    leaf = Path(d).name
+                    key = f"{Path(d).parent.name}/{leaf}" if leaf_counts[leaf] > 1 else leaf
+                    image_options[key] = d
+                image_option_keys = list(image_options.keys())
+                default_selections = [image_option_keys[0]] if image_option_keys else []
+                current_sel = sm.get("viz_network_image_sources") or []
+                valid_sel = [v for v in current_sel if v in image_options]
+                if valid_sel != current_sel:
+                    st.session_state["viz_network_image_sources"] = valid_sel
+                sm.multiselect(
+                    "Image Sources",
+                    "viz_network_image_sources",
+                    options=image_option_keys,
+                    default=valid_sel or default_selections,
+                    help="Select image directories to visualize",
+                )
+                selected_images = sm.get("viz_network_image_sources") or []
+                selected_images = [s for s in selected_images if s in image_options]
+                image_dirs = [Path(image_options[img]) for img in selected_images]
+            else:
+                selected_images = []
+                image_dirs = []
+                st.warning("No image directories discovered")
         else:
             # Image/Raw source selector
             all_image_dirs = scan_image_directories(project_root)
@@ -564,10 +653,38 @@ def render_napari_tab(params: dict, project_root: Path):
 
     with col_src2:
         if data_source_choice == "Network OME-Zarr Path":
-            if network_zarr_mask:
-                st.info(f"Mask source: {network_zarr_mask}")
-            mask_dirs = [Path(network_zarr_mask)] if network_zarr_mask else []
-            selected_masks = []
+            if discovered_mask_dirs:
+                # Build display keys that are unique even when leaf names collide
+                leaf_counts_m: dict[str, int] = {}
+                for d in discovered_mask_dirs:
+                    leaf_counts_m[Path(d).name] = leaf_counts_m.get(Path(d).name, 0) + 1
+                mask_options = {}
+                for d in discovered_mask_dirs:
+                    leaf = Path(d).name
+                    key = f"{Path(d).parent.name}/{leaf}" if leaf_counts_m[leaf] > 1 else leaf
+                    mask_options[key] = d
+                mask_option_keys = list(mask_options.keys())
+                default_selections = [mask_option_keys[0]] if mask_option_keys else []
+                current_sel = sm.get("viz_network_mask_sources") or []
+                valid_sel = [v for v in current_sel if v in mask_options]
+                if valid_sel != current_sel:
+                    st.session_state["viz_network_mask_sources"] = valid_sel
+                sm.multiselect(
+                    "Mask Sources",
+                    "viz_network_mask_sources",
+                    options=mask_option_keys,
+                    default=valid_sel or default_selections,
+                    help="Select mask directories (segmented/tracked)",
+                )
+                selected_masks = sm.get("viz_network_mask_sources") or []
+                selected_masks = [s for s in selected_masks if s in mask_options]
+                mask_dirs = [Path(mask_options[msk]) for msk in selected_masks]
+            else:
+                selected_masks = []
+                mask_dirs = []
+                st.warning(
+                    "No mask directories discovered. Check that segmented/ or tracked/ folders contain .zarr files."
+                )
         else:
             # Mask source selector
             all_mask_dirs = scan_mask_directories(project_root)
@@ -949,7 +1066,7 @@ def render_napari_tab(params: dict, project_root: Path):
 
     # ==================== LAUNCH BUTTON ====================
     st.divider()
-    if st.button("Launch Napari", type="primary", use_container_width=True):
+    if st.button("Launch Napari", type="primary", width="stretch"):
         # Get annotation filename settings
         ann_save_name = sm.get("viz_annotation_save_name") or "annotations"
         ann_add_timestamp = bool(sm.get("viz_ann_add_timestamp"))
@@ -1039,7 +1156,7 @@ def render_preview_tab(params: dict, project_root: Path):
             sm.checkbox("Log Scale", "preview_log", default=False)
             use_log_scale = sm.get("preview_log")
 
-        if st.button("Load Preview", use_container_width=True):
+        if st.button("Load Preview", width="stretch"):
             render_preview_image(source_path, source_type, z_slice, channel, timepoint, show_colorbar, use_log_scale)
 
 
@@ -1141,7 +1258,7 @@ def render_export_tab(params: dict, project_root: Path):
     )
     export_name = sm.get("export_name")
 
-    if st.button("Export", type="primary", use_container_width=True):
+    if st.button("Export", type="primary", width="stretch"):
         run_export(export_type, export_format, export_path, export_name, params, project_root)
 
 
@@ -1234,7 +1351,7 @@ def render_figures_tab(params: dict, project_root: Path):
     elif figure_type == "Spatial Distribution":
         render_spatial_figure_options(params)
 
-    if st.button("Generate Figure", type="primary", use_container_width=True):
+    if st.button("Generate Figure", type="primary", width="stretch"):
         generate_figure(figure_type, params, project_root)
 
 
@@ -1890,6 +2007,7 @@ from bfs2.visualization import (
     discover_positions,
     load_additional_layers,
 )
+from bfs2.visualization.resolution_scale_widget import apply_dock_features_to_all_viewer_docks
 from bfs2.visualization.zarr_loaders import discover_positions_zarr
 
 # Configuration - primary directories for VisualizationState
@@ -1978,6 +2096,10 @@ print(f"[INFO] Found {{len(all_positions)}} positions: {{all_positions}}")
 # Create viewer (line 242 of launch_annotator.py)
 state.viewer = napari.Viewer(title="BFS2 Visualization")
 
+# Patch napari's built-in dock widgets (Layer Controls, Layer List, Console)
+# so their "float this panel" buttons produce movable/resizable windows.
+apply_dock_features_to_all_viewer_docks(state.viewer)
+
 # Create the position selector widget (line 246 of launch_annotator.py)
 print(f"[INFO] Creating position selector widget with {{len(state.available_positions)}} positions")
 position_selector_widget = create_position_selector_widget(state, state.available_positions)
@@ -1987,9 +2109,16 @@ print("[INFO] Creating track filter widget")
 track_filter_widget = create_track_filter_widget(state)
 state.track_filter_widget = track_filter_widget
 
-# Add the widgets to viewer (line 256-261 of launch_annotator.py)
-state.viewer.window.add_dock_widget(position_selector_widget, area="left", name="Position Selector")
-state.viewer.window.add_dock_widget(track_filter_widget, area="left", name="Track Filter")
+# Add the widgets to viewer (re-enable floating so panels can be detached)
+def _add_floatable(widget, **kwargs):
+    dw = state.viewer.window.add_dock_widget(widget, **kwargs)
+    from bfs2.visualization.resolution_scale_widget import _apply_dock_features
+
+    _apply_dock_features(dw)
+    return dw
+
+_add_floatable(position_selector_widget, area="left", name="Position Selector")
+_add_floatable(track_filter_widget, area="left", name="Track Filter")
 
 # Resolution scale widget — lets the user pick which pyramid level gets
 # rendered in 3D volume mode so napari does not default to the coarsest
