@@ -1520,31 +1520,57 @@
               <ul class="current">
                   <li class="toctree-l1 current"><a class="reference internal current" href="#">Changelog</a>
     <ul class="current">
-    <li class="toctree-l2"><a class="reference internal" href="#unreleased">[Unreleased]</a>
+    <li class="toctree-l2"><a class="reference internal" href="#211-2026-04-07">2.1.1 (2026-04-07)</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="#breaking-changes">Breaking Changes</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="#added">Added</a>
-    </li>
     <li class="toctree-l3"><a class="reference internal" href="#fixed">Fixed</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="#changed">Changed</a>
+    <li class="toctree-l3"><a class="reference internal" href="#testing">Testing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#cicd">CI/CD</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#210-2026-04-07">2.1.0 (2026-04-07)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#added">Added</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#fixed_1">Fixed</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#performance">Performance</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#documentation">Documentation</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="#testing">Testing</a>
+    <li class="toctree-l3"><a class="reference internal" href="#testing_1">Testing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#cicd_1">CI/CD</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#unreleased">[Unreleased]</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#breaking-changes">Breaking Changes</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#added_1">Added</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#fixed_2">Fixed</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#changed">Changed</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#performance_1">Performance</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#documentation_1">Documentation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#testing_2">Testing</a>
     </li>
         </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#200-2025-12-02">[2.0.0] - 2025-12-02</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="#added_1">Added</a>
+    <li class="toctree-l3"><a class="reference internal" href="#added_2">Added</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#changed_1">Changed</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="#fixed_1">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="#fixed_3">Fixed</a>
     </li>
         </ul>
     </li>
@@ -1696,6 +1722,175 @@
 <p>All notable changes to the BFS2 project will be documented in this file.</p>
 <p>The format is based on <a href="https://keepachangelog.com/en/1.0.0/">Keep a Changelog</a>,
 and this project adheres to <a href="https://semver.org/spec/v2.0.0.html">Semantic Versioning</a>.</p>
+<h2 id="211-2026-04-07"><a href="https://github.com/AllenCell/biofile-segmentation/compare/v2.1.0...v2.1.1">2.1.1</a> (2026-04-07)<a class="headerlink" href="#211-2026-04-07" title="Permanent link">&para;</a></h2>
+<h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>io:</strong> filter phantom ND2 scenes not acquired during imaging (<a href="https://github.com/AllenCell/biofile-segmentation/commit/9a0e34a89f5e1c18fe064ef71db2d4e2e4d1c2c9">9a0e34a</a>)</li>
+<li><strong>io:</strong> filter phantom ND2 scenes not acquired during imaging (<a href="https://github.com/AllenCell/biofile-segmentation/commit/79341d9ecea41003b009f0305e4c534eae847c11">79341d9</a>)</li>
+<li><strong>io:</strong> use continue instead of break for non-contiguous scene filtering (<a href="https://github.com/AllenCell/biofile-segmentation/commit/9419f2605cffcbb2ed581d6c124a4e5a8a3615fc">9419f26</a>)</li>
+</ul>
+<h3 id="testing">Testing<a class="headerlink" href="#testing" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>io:</strong> add test for partial NaN scene chunk positions (<a href="https://github.com/AllenCell/biofile-segmentation/commit/647e3ff9656ca0cf1d75742c68fb1aee95b37565">647e3ff</a>)</li>
+</ul>
+<h3 id="cicd">CI/CD<a class="headerlink" href="#cicd" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>release:</strong> include version in installer filenames (<a href="https://github.com/AllenCell/biofile-segmentation/commit/0771578bfc4996e6f0b30c00c43da1b57df70c5a">0771578</a>)</li>
+<li><strong>release:</strong> include version in installer filenames (<a href="https://github.com/AllenCell/biofile-segmentation/commit/0c4d745a0b66c071ea5378915dc23c14eb9bc501">0c4d745</a>)</li>
+</ul>
+<h2 id="210-2026-04-07"><a href="https://github.com/AllenCell/biofile-segmentation/compare/v2.0.0...v2.1.0">2.1.0</a> (2026-04-07)<a class="headerlink" href="#210-2026-04-07" title="Permanent link">&para;</a></h2>
+<h3 id="added">Added<a class="headerlink" href="#added" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Add cell classification pipeline with predictions viewer and multi-scene support (<a href="https://github.com/AllenCell/biofile-segmentation/commit/faa55e72edf563121bda19024fe6e1f451b8d928">faa55e7</a>)</li>
+<li>Add Classification tab to Streamlit GUI and enhance Napari widgets (<a href="https://github.com/AllenCell/biofile-segmentation/commit/302425f150f5752af192c00b1be18c0c06d68f6d">302425f</a>)</li>
+<li>Add comprehensive GPU optimizations for real-time classification (<a href="https://github.com/AllenCell/biofile-segmentation/commit/1aafcf9ea5771c17a0d00d84fa31ca486d24c385">1aafcf9</a>)</li>
+<li>Add GPU-accelerated classification and napari annotation system (<a href="https://github.com/AllenCell/biofile-segmentation/commit/c44d53e3c3322a0c1497ce4bf5317b8a70fea429">c44d53e</a>)</li>
+<li>Add postprocess sub-options for network copy and manifest generation (<a href="https://github.com/AllenCell/biofile-segmentation/issues/20">#20</a>) (<a href="https://github.com/AllenCell/biofile-segmentation/commit/3f5e68d25698e5da032d83a8cd484f9d7981eb9b">3f5e68d</a>)</li>
+<li>Add Postprocessing module with OME-Zarr conversion and manifest generation (<a href="https://github.com/AllenCell/biofile-segmentation/issues/18">#18</a>) (<a href="https://github.com/AllenCell/biofile-segmentation/commit/a56b6ec6f7f4d88a85cf533a61fa635d2cca1987">a56b6ec</a>)</li>
+<li>Add Save Pipeline Settings button for CLI mode consistency (<a href="https://github.com/AllenCell/biofile-segmentation/commit/e225a67acc85a170aa90f19cd01bbe7f7e7656d0">e225a67</a>)</li>
+<li>Add support for segmentation masks in feature extraction compartments (<a href="https://github.com/AllenCell/biofile-segmentation/commit/3c45ef18e1a8179d25394b64e325b448c69e27bb">3c45ef1</a>)</li>
+<li>BFS2 pipeline overhaul - TensorRT optimization, multi-GPU scheduling, performance tracking (<a href="https://github.com/AllenCell/biofile-segmentation/issues/52">#52</a>) (<a href="https://github.com/AllenCell/biofile-segmentation/commit/2a77476795f4197bc1ba44c389b9e1a794fae102">2a77476</a>)</li>
+<li><strong>cli:</strong> complete CLI headless mode with postprocessing and classification support (<a href="https://github.com/AllenCell/biofile-segmentation/issues/76">#76</a>) (<a href="https://github.com/AllenCell/biofile-segmentation/commit/003292b52cf0c11f510d193d3f3d78e77054cd1e">003292b</a>)</li>
+<li>Flexible masks and classification-before-track pipeline (<a href="https://github.com/AllenCell/biofile-segmentation/commit/e198f86691235b35f4b18476c7a251d3544eef67">e198f86</a>)</li>
+<li><strong>installer:</strong> add standalone installer builder for Windows and Linux (<a href="https://github.com/AllenCell/biofile-segmentation/issues/80">#80</a>) (<a href="https://github.com/AllenCell/biofile-segmentation/commit/e5721eaadf7cd4ad880179bcb592ebec65236149">e5721ea</a>)</li>
+<li>Integrate CellProfiler measurements and fix Napari visualization (<a href="https://github.com/AllenCell/biofile-segmentation/issues/15">#15</a>) (<a href="https://github.com/AllenCell/biofile-segmentation/commit/83f28e827462e594c52f3cca73c42d6369c127e3">83f28e8</a>)</li>
+<li>Integrate GPU features, sklearn classification, and reorder pipeline (<a href="https://github.com/AllenCell/biofile-segmentation/commit/77ca329c9862cd303638ed88537faf4171fa692d">77ca329</a>)</li>
+<li><strong>nd2-fsspec-pr:</strong> add file_list optimization and full metadata extraction (<a href="https://github.com/AllenCell/biofile-segmentation/commit/aaebc62209281c27d978d2c96d96d369ef59a71f">aaebc62</a>)</li>
+<li><strong>omezarr:</strong> configurable GPU batch size widget with full passthrough (<a href="https://github.com/AllenCell/biofile-segmentation/commit/787e5f3ad36252fc10169910a04d3a00019fd83b">787e5f3</a>)</li>
+<li><strong>postprocessing:</strong> unique napari layer names, NGFF v0.5, troubleshooting docs (<a href="https://github.com/AllenCell/biofile-segmentation/commit/acf89b5881d47fe38174a9a4ebbe14b3258d092c">acf89b5</a>)</li>
+<li><strong>preprocessing:</strong> add early exit checks for skip_if_exists and increase max_gain limit (<a href="https://github.com/AllenCell/biofile-segmentation/commit/21a4bf3a1d811d48b6a29ece8d1ed38bbb24e2d8">21a4bf3</a>)</li>
+<li><strong>preprocessing:</strong> add SensorQC folder, column profiles, and worker settings (<a href="https://github.com/AllenCell/biofile-segmentation/commit/f5d739b55bd120d7fa77ef98924beabff9867f73">f5d739b</a>)</li>
+<li><strong>preprocessing:</strong> label-free prediction pipeline (<a href="https://github.com/AllenCell/biofile-segmentation/issues/85">#85</a>) (<a href="https://github.com/AllenCell/biofile-segmentation/commit/7b493f0a0e9965deeb2310637ef159811a9dc779">7b493f0</a>)</li>
+<li><strong>preprocessing:</strong> per-scene BR QC outputs and parallel_scenes slider (<a href="https://github.com/AllenCell/biofile-segmentation/commit/6d218cdac2fdba96340c2d1b840a58c78c0dea1c">6d218cd</a>)</li>
+<li>S3/CZI/ND2 metadata improvements, remote file support, and BR optimizations (<a href="https://github.com/AllenCell/biofile-segmentation/issues/41">#41</a>) (<a href="https://github.com/AllenCell/biofile-segmentation/commit/f615d706b68998a1397cb6d04ddf6911a5417002">f615d70</a>)</li>
+<li><strong>tracking,postprocessing:</strong> add centroid columns to tracking CSV and improve OME-Zarr/napari (<a href="https://github.com/AllenCell/biofile-segmentation/commit/304bea6c7e66fdab33ea0bdfc097ab0b422a984f">304bea6</a>)</li>
+<li><strong>tracking:</strong> add volume_um3 to Nucleus, min_volume_um3 pre-tracking filter (<a href="https://github.com/AllenCell/biofile-segmentation/commit/41fa755db284e086c11110ca23759e414cf9bbff">41fa755</a>)</li>
+<li><strong>tracking:</strong> merge detection threshold, debug masks, mitosis detection, performance_reports fix (<a href="https://github.com/AllenCell/biofile-segmentation/commit/5f1a9ccf23a76ac354f1f916a409ff0f95017277">5f1a9cc</a>)</li>
+<li><strong>tracking:</strong> mitosis linkage error fixes — volume gates, cleanup, tighter defaults (<a href="https://github.com/AllenCell/biofile-segmentation/commit/fa996cdd6b4e3131a708b24edb0ea82e844a8441">fa996cd</a>)</li>
+<li><strong>visualization:</strong> lineage tree widget, track filter improvements, arboretum fixes (<a href="https://github.com/AllenCell/biofile-segmentation/commit/6c4e5d616cb93d5cda3b2d3a6092a19294ff92f5">6c4e5d6</a>)</li>
+</ul>
+<h3 id="fixed_1">Fixed<a class="headerlink" href="#fixed_1" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Add debug logging and float32 conversion for CP measurements (<a href="https://github.com/AllenCell/biofile-segmentation/commit/039f129361f49838fd97c053a7c8b18d691a0e70">039f129</a>)</li>
+<li>Add scikit-learn as required dependency for classification module (<a href="https://github.com/AllenCell/biofile-segmentation/commit/f33875447688e4718835d59b5001d087a4e859e7">f338754</a>)</li>
+<li>Add scikit-learn to CI requirements for classification module (<a href="https://github.com/AllenCell/biofile-segmentation/commit/c57b62f69630fbdbf0c991dd083d795600bfd191">c57b62f</a>)</li>
+<li>Add stacklevel to warnings.warn calls (<a href="https://github.com/AllenCell/biofile-segmentation/commit/f9ee9726390df16a9cd81356e2aedc0816cd91fd">f9ee972</a>)</li>
+<li>Add support for segmentation masks (cp_masks) in napari viewer (<a href="https://github.com/AllenCell/biofile-segmentation/commit/52a9fba7078c57c1b59d8a193e04014fe3ced5ce">52a9fba</a>)</li>
+<li>Add voxel size metadata fallback to postprocessing defaults (<a href="https://github.com/AllenCell/biofile-segmentation/commit/01e6b3333b28a6b23bba839f86241b8453be3bd3">01e6b33</a>)</li>
+<li>Address all ruff linter errors from PR <a href="https://github.com/AllenCell/biofile-segmentation/issues/27">#27</a> (<a href="https://github.com/AllenCell/biofile-segmentation/commit/8222649f89ccab892f5913df6460b42ea6f76275">8222649</a>)</li>
+<li>address CodeRabbit review issues (<a href="https://github.com/AllenCell/biofile-segmentation/commit/5fa1be965fbd61a4f7cc5511e97f1bd1c4cfe718">5fa1be9</a>)</li>
+<li>Address CodeRabbit review issues (<a href="https://github.com/AllenCell/biofile-segmentation/commit/14f6b4fadeabd1247b0c87c5685e2081a689074d">14f6b4f</a>)</li>
+<li>Address CodeRabbit review issues from PR <a href="https://github.com/AllenCell/biofile-segmentation/issues/36">#36</a> (<a href="https://github.com/AllenCell/biofile-segmentation/commit/8a63d426e8a514a56b032c4686200ad86f90df0b">8a63d42</a>)</li>
+<li>Address CodeRabbit review issues in PR <a href="https://github.com/AllenCell/biofile-segmentation/issues/27">#27</a> (<a href="https://github.com/AllenCell/biofile-segmentation/commit/35f3b5bd843e0e66435d874af95ab790e0b5816e">35f3b5b</a>)</li>
+<li>Address critical mypy type checking errors (<a href="https://github.com/AllenCell/biofile-segmentation/commit/b5bd9d41cf446dc242eef4671478bacb25a041f3">b5bd9d4</a>)</li>
+<li>Address linting errors (ruff) across BFS.py and napari_widgets.py (<a href="https://github.com/AllenCell/biofile-segmentation/commit/f6eaec8a35c7b29f1ec3041bf3242b1924f62740">f6eaec8</a>)</li>
+<li>Address PR review issues and consolidate metadata parameters (<a href="https://github.com/AllenCell/biofile-segmentation/commit/cb3a1a2bdf3ffdb057bdf1789f2c02c510a40446">cb3a1a2</a>)</li>
+<li>address remaining CodeRabbit PR <a href="https://github.com/AllenCell/biofile-segmentation/issues/41">#41</a> review issues (<a href="https://github.com/AllenCell/biofile-segmentation/issues/42">#42</a>) (<a href="https://github.com/AllenCell/biofile-segmentation/commit/10ba424d327e047c56aa46a14fa68ac16fdc0bca">10ba424</a>)</li>
+<li>Address remaining CodeRabbit review issues (<a href="https://github.com/AllenCell/biofile-segmentation/commit/1290ae7d08adb71f3df20a6b021d21ad321bfa7d">1290ae7</a>)</li>
+<li>CI improvements and dependency updates (<a href="https://github.com/AllenCell/biofile-segmentation/issues/32">#32</a>) (<a href="https://github.com/AllenCell/biofile-segmentation/commit/07748122019f82eebc7c06aa6cbe04839c9bb775">0774812</a>)</li>
+<li><strong>ci:</strong> add checkout step to Claude Code Action workflow (<a href="https://github.com/AllenCell/biofile-segmentation/issues/48">#48</a>) (<a href="https://github.com/AllenCell/biofile-segmentation/commit/b4aa4daf6741fec16aa8cef10d332f22de2175eb">b4aa4da</a>)</li>
+<li><strong>ci:</strong> add opencv-python-headless to CI dependencies (<a href="https://github.com/AllenCell/biofile-segmentation/issues/44">#44</a>) (<a href="https://github.com/AllenCell/biofile-segmentation/commit/088ba51758bf7619142d0d231553966462d94edf">088ba51</a>)</li>
+<li><strong>ci:</strong> restore github_token to Claude Action workflow (<a href="https://github.com/AllenCell/biofile-segmentation/issues/49">#49</a>) (<a href="https://github.com/AllenCell/biofile-segmentation/commit/3a0c7ab4a224e9fd5f3386280d16d995259df280">3a0c7ab</a>)</li>
+<li><strong>ci:</strong> sync environment files with pyproject.toml (<a href="https://github.com/AllenCell/biofile-segmentation/commit/45115ce690f5089a8d379212824811f6e952c9de">45115ce</a>)</li>
+<li><strong>ci:</strong> update CSV default for track_max_z_step and fix unused imports (<a href="https://github.com/AllenCell/biofile-segmentation/commit/8a92040d5f7371f112f797bc0648b2661d9ee78f">8a92040</a>)</li>
+<li><strong>ci:</strong> use claude_code_oauth_token instead of missing anthropic_api_key (<a href="https://github.com/AllenCell/biofile-segmentation/issues/50">#50</a>) (<a href="https://github.com/AllenCell/biofile-segmentation/commit/65fa41d2a434f76f042ac151c07b9c04a67393e3">65fa41d</a>)</li>
+<li>Comprehensive test fixes for CI (<a href="https://github.com/AllenCell/biofile-segmentation/issues/13">#13</a>) (<a href="https://github.com/AllenCell/biofile-segmentation/commit/8b51a48a3cb9c62c8ff3f9d73bc0d663979627c3">8b51a48</a>)</li>
+<li><strong>docs:</strong> fix broken documentation links in README (<a href="https://github.com/AllenCell/biofile-segmentation/issues/83">#83</a>) (<a href="https://github.com/AllenCell/biofile-segmentation/commit/0af72bb1f56c3c9cfe3f4d29133aa65a1f50f365">0af72bb</a>)</li>
+<li><strong>features,tracking:</strong> convert centroid and bbox coordinates from voxel to µm units (<a href="https://github.com/AllenCell/biofile-segmentation/commit/1b1428011d75e574d28d6db114abb8d9be741af8">1b14280</a>)</li>
+<li><strong>features,tracking:</strong> convert centroid and bbox from voxel to µm units (<a href="https://github.com/AllenCell/biofile-segmentation/commit/6636726d09a89f41b984501e6c0cd86d4cdc1a5b">6636726</a>)</li>
+<li>Initialize is_tracked_masks before channel processing loop (<a href="https://github.com/AllenCell/biofile-segmentation/commit/3eff57342f6e66a9a08ce766f2c2b9f07047d49a">3eff573</a>)</li>
+<li><strong>installer:</strong> add group policy fallback for uv-managed Python (<a href="https://github.com/AllenCell/biofile-segmentation/issues/106">#106</a>) (<a href="https://github.com/AllenCell/biofile-segmentation/commit/a24a05879206cda292bbd52a84bb94a332a8fd7a">a24a058</a>)</li>
+<li><strong>io:</strong> correct ND2 eType codes for loop type detection (<a href="https://github.com/AllenCell/biofile-segmentation/commit/ff920ad72fa039a05718cfbd89e1638e858a7bea">ff920ad</a>)</li>
+<li><strong>io:</strong> correct ND2 eType codes for loop type detection (<a href="https://github.com/AllenCell/biofile-segmentation/commit/d0c5623ff83481b6e81f5b6b2d817916ea23cab1">d0c5623</a>)</li>
+<li><strong>io:</strong> parse ND2 timepoints/Z for single-scene files (<a href="https://github.com/AllenCell/biofile-segmentation/commit/51cf1ed2dfbcf9bbd12e9b4d6bcdcf688cd6011e">51cf1ed</a>)</li>
+<li><strong>io:</strong> parse ND2 timepoints/Z for single-scene files (<a href="https://github.com/AllenCell/biofile-segmentation/commit/c2a7d83aff3f86155c691e43249a2c081bc1dcf4">c2a7d83</a>)</li>
+<li><strong>io:</strong> trust XYPosLoop scene count over sequence_count validation (<a href="https://github.com/AllenCell/biofile-segmentation/commit/eeb8d9052ef461308b56f53d650bce9aaab20e0f">eeb8d90</a>)</li>
+<li><strong>lint:</strong> resolve 5 ruff errors breaking CI (<a href="https://github.com/AllenCell/biofile-segmentation/commit/80ef44db301f61879b8ace14769005d254d74a43">80ef44d</a>)</li>
+<li>Normalize image and relabel mask for cp_measure compatibility (<a href="https://github.com/AllenCell/biofile-segmentation/commit/a589c23cd075b6c60cd5ec3baa7e2e7f99c54c54">a589c23</a>)</li>
+<li>normalize line endings to LF (<a href="https://github.com/AllenCell/biofile-segmentation/commit/d5ee0ef7addbf189d8382350f1ede36be8863f1d">d5ee0ef</a>)</li>
+<li><strong>nvcomp:</strong> log actual error message on batch encode failure (<a href="https://github.com/AllenCell/biofile-segmentation/commit/2838dca3746f544effb818eb5d2271958ee61bc2">2838dca</a>)</li>
+<li><strong>omezarr:</strong> free GPU memory before compression, reduce batch size (<a href="https://github.com/AllenCell/biofile-segmentation/commit/0fe4d0bf56df29ff2a7bd96c577b366fb252f82a">0fe4d0b</a>)</li>
+<li><strong>omezarr:</strong> pass all GPU device IDs to multi-worker position converter (<a href="https://github.com/AllenCell/biofile-segmentation/commit/1afe289d68710c840421727ba6c40a7f41e18ba7">1afe289</a>)</li>
+<li><strong>omezarr:</strong> streaming read-compress-write pipeline to prevent OOM (<a href="https://github.com/AllenCell/biofile-segmentation/commit/e00ff5e647efc3b0c667617cf3c4d5ee564dc5ad">e00ff5e</a>)</li>
+<li><strong>omezarr:</strong> switch ProcessPoolExecutor to ThreadPoolExecutor (<a href="https://github.com/AllenCell/biofile-segmentation/commit/f56c8801cfc5fdce67bf75c8515ae6687b6573fb">f56c880</a>)</li>
+<li>Only load track layer for tracked masks, not segmentation masks (<a href="https://github.com/AllenCell/biofile-segmentation/commit/b98b3537145ebd36351df865d35fbdbcf4434417">b98b353</a>)</li>
+<li>Optimize CI to reduce disk space usage and fix caching (<a href="https://github.com/AllenCell/biofile-segmentation/issues/30">#30</a>) (<a href="https://github.com/AllenCell/biofile-segmentation/commit/e7639161c13b5050c9d4ccda7c3f5a1919f3f8f7">e763916</a>)</li>
+<li>pass black_reference_path through orchestrator pipeline (<a href="https://github.com/AllenCell/biofile-segmentation/commit/3d1fb6e3175e04c45eb3b38593bb79eeffbc23fb">3d1fb6e</a>)</li>
+<li><strong>postprocessing:</strong> add Zarr v3 chunk key paths and ZstdCodec for v3 compatibility (<a href="https://github.com/AllenCell/biofile-segmentation/commit/82dd1392859fb91e27229957d401ff95b0d923e9">82dd139</a>)</li>
+<li><strong>postprocessing:</strong> persist all widget state to CSV and fix nvme chunk reshape (<a href="https://github.com/AllenCell/biofile-segmentation/commit/fa7289e52f90ddaba08c493a605ca7243607cc48">fa7289e</a>)</li>
+<li><strong>postprocessing:</strong> revert NGFF version to 0.4 (v0.5 requires Zarr v3) (<a href="https://github.com/AllenCell/biofile-segmentation/commit/1ea5d2901f24b5833b2867d4d875076f04c7a997">1ea5d29</a>)</li>
+<li><strong>preprocessing:</strong> handle BR image size mismatch by center-cropping (<a href="https://github.com/AllenCell/biofile-segmentation/commit/5941db0c2e00af5c73cf07b4801d75c65e746247">5941db0</a>)</li>
+<li><strong>preprocessing:</strong> improve BR multi-channel extraction and add debug logging (<a href="https://github.com/AllenCell/biofile-segmentation/commit/11eb765ddf92b148bdda7250401ba832ad4c2247">11eb765</a>)</li>
+<li><strong>preprocessing:</strong> match BR channels by name instead of index (<a href="https://github.com/AllenCell/biofile-segmentation/commit/6eb2f0d6fb25062d288504cf9943113ffe821635">6eb2f0d</a>)</li>
+<li><strong>preprocessing:</strong> remove redundant get_state import causing UnboundLocalError (<a href="https://github.com/AllenCell/biofile-segmentation/commit/10027764897d28b70423f9a37f281ed4c192aa4c">1002776</a>)</li>
+<li><strong>preprocessing:</strong> use BR path from Load Data page for black reference subtraction (<a href="https://github.com/AllenCell/biofile-segmentation/commit/8ce4833e8ffd3ee5be52e30c2f39b9b08010137a">8ce4833</a>)</li>
+<li>read br_path from CSV row and restore on load (<a href="https://github.com/AllenCell/biofile-segmentation/commit/b96008ea9fab26edbad66873040359f6be464a4e">b96008e</a>)</li>
+<li>Resolve all ruff linter errors and update Python target to 3.12 (<a href="https://github.com/AllenCell/biofile-segmentation/issues/17">#17</a>) (<a href="https://github.com/AllenCell/biofile-segmentation/commit/da1245078845bed2cc965dbf00ad149af6e43f77">da12450</a>)</li>
+<li>Resolve linting errors and reorder GUI tabs to match pipeline execution (<a href="https://github.com/AllenCell/biofile-segmentation/commit/88b138a2697896ad76d08089fc1052a35e27c14e">88b138a</a>)</li>
+<li>Resolve ruff lint errors across codebase (<a href="https://github.com/AllenCell/biofile-segmentation/commit/7dd292166a44831573e0e8375915e4dd7287201d">7dd2921</a>)</li>
+<li>Resolve ruff linter errors in postprocessing and visualization modules (<a href="https://github.com/AllenCell/biofile-segmentation/issues/25">#25</a>) (<a href="https://github.com/AllenCell/biofile-segmentation/commit/00b41e1ebf64a712cbdc6710f8ca631233f4eb4a">00b41e1</a>)</li>
+<li><strong>segmentation,features:</strong> dual-GPU parallel processing, thread safety, log restructuring (<a href="https://github.com/AllenCell/biofile-segmentation/commit/f0ccb33b1ae5e831d0ad2fc5290b7e525c4237f9">f0ccb33</a>)</li>
+<li><strong>segmentation:</strong> assign nuclei to primary cell in nuclei_by_cell_expand mode (<a href="https://github.com/AllenCell/biofile-segmentation/commit/8af9ac8561f242c686b7acb94da2420ee5c4b8bf">8af9ac8</a>)</li>
+<li><strong>segmentation:</strong> disable filters by default, fix composite TIF corruption (<a href="https://github.com/AllenCell/biofile-segmentation/commit/2ac49a0047f283d7683fcf75e3a73a2e794ea4fd">2ac49a0</a>)</li>
+<li>Support mask files without channel suffix in napari viewer (<a href="https://github.com/AllenCell/biofile-segmentation/commit/719cdf229fbd372ae934580a3a1d810dba774309">719cdf2</a>)</li>
+<li><strong>test:</strong> add show_lineage to MockWidget, fix E741 ambiguous variable in napari_viewer (<a href="https://github.com/AllenCell/biofile-segmentation/commit/3f4ca1438520e7e58e646ce8969d81d932affd11">3f4ca14</a>)</li>
+<li><strong>test:</strong> correct zarr store mock to return None path instead of MagicMock repr (<a href="https://github.com/AllenCell/biofile-segmentation/commit/a7820dd302f74f7c112c09ec774850d28e6f8bcc">a7820dd</a>)</li>
+<li><strong>tests:</strong> update BR batch tests to include required br_path column (<a href="https://github.com/AllenCell/biofile-segmentation/commit/da7a0871612f117a347730b232dfa780db8180eb">da7a087</a>)</li>
+<li><strong>tracking:</strong> GPU solver fallback, max_z_step in µm, plausibility gate fix (<a href="https://github.com/AllenCell/biofile-segmentation/commit/786b0c7e3b08ffa8b94f2334f7b549a40c4333de">786b0c7</a>)</li>
+<li><strong>tracking:</strong> GPU solver fallback, mitosis linkage, volume gates, dual-GPU features (<a href="https://github.com/AllenCell/biofile-segmentation/commit/3802c4a5152e13bcb12ce61e9afd380a6f65d965">3802c4a</a>)</li>
+<li><strong>tracking:</strong> GPU solver fallback, mitosis linkage, volume gates, dual-GPU features (<a href="https://github.com/AllenCell/biofile-segmentation/issues/107">#107</a>) (<a href="https://github.com/AllenCell/biofile-segmentation/commit/3802c4a5152e13bcb12ce61e9afd380a6f65d965">3802c4a</a>)</li>
+<li><strong>tracking:</strong> improve debug mask generation, orchestrator logging (<a href="https://github.com/AllenCell/biofile-segmentation/commit/fca0ec662cf9634c4ff082e1966d599737b7217a">fca0ec6</a>)</li>
+<li><strong>tracking:</strong> print volume in µm³ units in console logs (<a href="https://github.com/AllenCell/biofile-segmentation/commit/8a7da78d9875a12a1ef0c36e5da7613d114a5e98">8a7da78</a>)</li>
+<li><strong>ui:</strong> correct CZI scene index resolution and scene naming (<a href="https://github.com/AllenCell/biofile-segmentation/commit/08fd378d6a8e1cff465ffbd097b44e9686fabf12">08fd378</a>)</li>
+<li><strong>ui:</strong> normalize and clamp preview_z to [0, max_z] defensively (<a href="https://github.com/AllenCell/biofile-segmentation/commit/1f504f2e430e1b536c09f3bca12eef8980b051cf">1f504f2</a>)</li>
+<li><strong>ui:</strong> prevent multiselect widgets from reverting user selections (<a href="https://github.com/AllenCell/biofile-segmentation/commit/730b025e2d2e28cfefd70a10fff57cfdd8343dbb">730b025</a>)</li>
+<li><strong>ui:</strong> prevent Save &amp; Mark Complete from clobbering input_mode in CSV mode (<a href="https://github.com/AllenCell/biofile-segmentation/commit/26038f075d93fc8acc0d74fc021a5d7ea25d7873">26038f0</a>)</li>
+<li><strong>ui:</strong> prevent Z-slice widget from resetting on Enter (<a href="https://github.com/AllenCell/biofile-segmentation/commit/22959fa9e8d367c72c1530be632e37265d623e7f">22959fa</a>)</li>
+<li><strong>ui:</strong> restore BR path system and state persistence (<a href="https://github.com/AllenCell/biofile-segmentation/commit/04c484a6ead75e7104774ff38488a91240db6777">04c484a</a>)</li>
+<li><strong>ui:</strong> save BR path to CSV when updated (<a href="https://github.com/AllenCell/biofile-segmentation/commit/c364a811b42afd8c436c50bb31170aaaf29df307">c364a81</a>)</li>
+<li>Update cupy-cuda13x version constraint to &gt;=13.0.0 (<a href="https://github.com/AllenCell/biofile-segmentation/commit/19c8051da57a420514cdf7435f249986cd3b990e">19c8051</a>)</li>
+<li>use BR file directly when path is a file, not a directory (<a href="https://github.com/AllenCell/biofile-segmentation/commit/5e4255b8d0c0e21c32a6dfc9e9347d9ff20a3209">5e4255b</a>)</li>
+<li>Use correct layer name suffix based on mask type (<a href="https://github.com/AllenCell/biofile-segmentation/commit/e7c34995ace607bec68901dbd601bffb0a26dc50">e7c3499</a>)</li>
+<li>Use current dropdown selection for feat_input_source and detect scenes in preprocessing dirs (<a href="https://github.com/AllenCell/biofile-segmentation/commit/219783f48e8850f010f96179f8abfcd5fc1cd505">219783f</a>)</li>
+<li>Use metadata voxel size parameter names as fallback (<a href="https://github.com/AllenCell/biofile-segmentation/commit/bd03a972786bda65a1c9f11542c5087d4f09e981">bd03a97</a>)</li>
+</ul>
+<h3 id="performance">Performance<a class="headerlink" href="#performance" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>omezarr:</strong> parallel writer threads to saturate NVMe write bandwidth (<a href="https://github.com/AllenCell/biofile-segmentation/commit/18e5642173a86933a654620bd7e7de3a2b116ea5">18e5642</a>)</li>
+<li><strong>preprocessing:</strong> add BR image caching and reduce compression overhead (<a href="https://github.com/AllenCell/biofile-segmentation/commit/bd2e62aea291e6ac4b06f06bbc02780a9495e65b">bd2e62a</a>)</li>
+<li><strong>preprocessing:</strong> merge BR cropping fix from fix/s3-czi-nd2-metadata (<a href="https://github.com/AllenCell/biofile-segmentation/commit/ab42ef7b7b0e73833b483eeb96030392cccbf84e">ab42ef7</a>)</li>
+<li><strong>preprocessing:</strong> use contiguous TIFF writes for faster I/O (<a href="https://github.com/AllenCell/biofile-segmentation/commit/6d4597f4f671fcade634ae883470e02479b5e94d">6d4597f</a>)</li>
+<li>skip metadata load when outputs already exist (<a href="https://github.com/AllenCell/biofile-segmentation/commit/1e9bf750e3143c7d5c5726ef8c4c52ee9a8488cb">1e9bf75</a>)</li>
+</ul>
+<h3 id="documentation">Documentation<a class="headerlink" href="#documentation" title="Permanent link">&para;</a></h3>
+<ul>
+<li>backfill changelog, update test counts, add release-please automation (<a href="https://github.com/AllenCell/biofile-segmentation/commit/eb25cbb851436f9f252bce9e39a0350c901d30c8">eb25cbb</a>)</li>
+<li>backfill changelog, update test counts, add release-please automation (<a href="https://github.com/AllenCell/biofile-segmentation/commit/da744d19c35b5e140c85131015135a20787a0dc0">da744d1</a>)</li>
+<li>fix broken API examples, add missing parameter sections, update outdated docs (<a href="https://github.com/AllenCell/biofile-segmentation/issues/103">#103</a>) (<a href="https://github.com/AllenCell/biofile-segmentation/commit/a71bca8655171194ea33abc4952d818d171bc1d0">a71bca8</a>)</li>
+<li><strong>nd2-fsspec-pr:</strong> add sample file_list.json example (<a href="https://github.com/AllenCell/biofile-segmentation/commit/afc97ed38c4b3b879ee090f097028310a0810f47">afc97ed</a>)</li>
+<li><strong>nd2-fsspec-pr:</strong> update README with new features (<a href="https://github.com/AllenCell/biofile-segmentation/commit/91df1060f7581a7839e4373788e25e9d0f3762a5">91df106</a>)</li>
+<li>reconcile test category tables with actual counts (<a href="https://github.com/AllenCell/biofile-segmentation/commit/9ccceb8d483dcb09d840332d40d0c2843c2ab044">9ccceb8</a>)</li>
+<li>simplify README install section, promote standalone installer (<a href="https://github.com/AllenCell/biofile-segmentation/issues/92">#92</a>) (<a href="https://github.com/AllenCell/biofile-segmentation/commit/922ad3b7bc2b0f60570a8fc6d460f6cd9784b618">922ad3b</a>)</li>
+</ul>
+<h3 id="testing_1">Testing<a class="headerlink" href="#testing_1" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>coverage:</strong> add gpu_centroid_um test + exclude remote_file_utils from codecov (<a href="https://github.com/AllenCell/biofile-segmentation/commit/e9d10cc0d005bd07d03368eeb311f85c1efc6d34">e9d10cc</a>)</li>
+<li><strong>coverage:</strong> add tests for hash helpers, compartment label, iou matching to push patch coverage above 50% (<a href="https://github.com/AllenCell/biofile-segmentation/commit/d366439989ec2cede043af4d900a52c86740f5ba">d366439</a>)</li>
+<li><strong>coverage:</strong> add tests to push patch coverage above 50% (<a href="https://github.com/AllenCell/biofile-segmentation/commit/9491a1da31b8a1d47a065ea5a106b32f4e573fca">9491a1d</a>)</li>
+<li><strong>coverage:</strong> add unit tests for run_logger, timer, cellpose_wrapper, measurement_pipeline (<a href="https://github.com/AllenCell/biofile-segmentation/commit/139a494755ba56cab9056b45e7371877c42b6789">139a494</a>)</li>
+<li><strong>coverage:</strong> add unit tests to push patch coverage above 50% (<a href="https://github.com/AllenCell/biofile-segmentation/commit/5d659afa636434795d575421f3fc8e8f0d6864b7">5d659af</a>)</li>
+<li><strong>io:</strong> add unit tests for _parse_loop_info_json, _parse_time_interval, _rebuild_scene_lists, _parse_multipoint_names (<a href="https://github.com/AllenCell/biofile-segmentation/commit/3f476bedd3610837ce1e0ab145ed8bb7bf4794e4">3f476be</a>)</li>
+<li><strong>io:</strong> add unit tests for get_nd2_metadata_remote to improve patch coverage (<a href="https://github.com/AllenCell/biofile-segmentation/commit/abf1de3518ef39c25a6ac9237764b7984f254646">abf1de3</a>)</li>
+<li><strong>io:</strong> add unit tests to improve patch coverage for ND2 metadata parsers (<a href="https://github.com/AllenCell/biofile-segmentation/commit/37cfec00855a820550f78bc51bfab57c896fe5be">37cfec0</a>)</li>
+<li><strong>io:</strong> call actual _parse_experiment_loops instead of duplicating logic (<a href="https://github.com/AllenCell/biofile-segmentation/commit/e217947a14c5a312225ac034de54c09f39cc8847">e217947</a>)</li>
+<li><strong>omezarr:</strong> fix zarr_format mock to be int not MagicMock (<a href="https://github.com/AllenCell/biofile-segmentation/commit/ebf29449093b0fa96076c52e2c60d6cfe04d243c">ebf2944</a>)</li>
+</ul>
+<h3 id="cicd_1">CI/CD<a class="headerlink" href="#cicd_1" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>installer:</strong> run sync_deps.py before building installers (<a href="https://github.com/AllenCell/biofile-segmentation/commit/285d5a9888ed800713d19183fe91d7033709a4d7">285d5a9</a>)</li>
+<li><strong>release:</strong> chain release-please into automated installer builds (<a href="https://github.com/AllenCell/biofile-segmentation/commit/6fa6eb1aea30f3601ded4264a033ab704743d371">6fa6eb1</a>)</li>
+<li><strong>release:</strong> chain release-please into installer builds via workflow_call (<a href="https://github.com/AllenCell/biofile-segmentation/commit/04b1f659c37f04087b3cd6aad45eabfce46c2f25">04b1f65</a>)</li>
+</ul>
 <h2 id="unreleased">[Unreleased]<a class="headerlink" href="#unreleased" title="Permanent link">&para;</a></h2>
 <h3 id="breaking-changes">Breaking Changes<a class="headerlink" href="#breaking-changes" title="Permanent link">&para;</a></h3>
 <h4 id="predictions-csv-column-rename-track_id-object_id">Predictions CSV Column Rename: <code>track_id</code> → <code>object_id</code><a class="headerlink" href="#predictions-csv-column-rename-track_id-object_id" title="Permanent link">&para;</a></h4>
@@ -1728,7 +1923,7 @@ and this project adheres to <a href="https://semver.org/spec/v2.0.0.html">Semant
 <a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="n">original_col</span> <span class="o">=</span> <span class="n">predictions_df</span><span class="o">.</span><span class="n">attrs</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">&quot;id_column_source&quot;</span><span class="p">,</span> <span class="s2">&quot;object_id&quot;</span><span class="p">)</span>
 <a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="c1"># Returns: &quot;track_id&quot;, &quot;object_id&quot;, or &quot;label_id&quot; depending on input data</span>
 </code></pre></div></p>
-<h3 id="added">Added<a class="headerlink" href="#added" title="Permanent link">&para;</a></h3>
+<h3 id="added_1">Added<a class="headerlink" href="#added_1" title="Permanent link">&para;</a></h3>
 <h4 id="pipeline-gpu">Pipeline &amp; GPU<a class="headerlink" href="#pipeline-gpu" title="Permanent link">&para;</a></h4>
 <ul>
 <li>TensorRT optimization, multi-GPU scheduling, and performance tracking (#52)</li>
@@ -1775,7 +1970,7 @@ and this project adheres to <a href="https://semver.org/spec/v2.0.0.html">Semant
 <ul>
 <li>Comprehensive validation in <code>load_predictions()</code> for phenotype splitter (empty DataFrame checks, data type validation, NaN warnings)</li>
 </ul>
-<h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
+<h3 id="fixed_2">Fixed<a class="headerlink" href="#fixed_2" title="Permanent link">&para;</a></h3>
 <h4 id="tracking_1">Tracking<a class="headerlink" href="#tracking_1" title="Permanent link">&para;</a></h4>
 <ul>
 <li>GPU solver fallback with <code>max_z_step</code> in physical µm units and plausibility gate fix</li>
@@ -1821,25 +2016,25 @@ and this project adheres to <a href="https://semver.org/spec/v2.0.0.html">Semant
 <li>Simplified I/O worker threading model for Z-stack extraction (#101)</li>
 <li>Removed ~5,500 lines of dead code across 10+ modules</li>
 </ul>
-<h3 id="performance">Performance<a class="headerlink" href="#performance" title="Permanent link">&para;</a></h3>
+<h3 id="performance_1">Performance<a class="headerlink" href="#performance_1" title="Permanent link">&para;</a></h3>
 <ul>
 <li>Parallel writer threads for OME-Zarr to saturate NVMe write bandwidth</li>
 <li>Skip metadata load when outputs already exist</li>
 <li>Streaming pipeline prevents OOM on large volumes</li>
 </ul>
-<h3 id="documentation">Documentation<a class="headerlink" href="#documentation" title="Permanent link">&para;</a></h3>
+<h3 id="documentation_1">Documentation<a class="headerlink" href="#documentation_1" title="Permanent link">&para;</a></h3>
 <ul>
 <li>Fixed broken API examples, added missing parameter sections (#103)</li>
 <li>Simplified README install section, promoted standalone installer (#92)</li>
 <li>Fixed broken documentation links throughout (#83, #96)</li>
 </ul>
-<h3 id="testing">Testing<a class="headerlink" href="#testing" title="Permanent link">&para;</a></h3>
+<h3 id="testing_2">Testing<a class="headerlink" href="#testing_2" title="Permanent link">&para;</a></h3>
 <ul>
 <li>Expanded test suite from 700 to 1,400+ tests</li>
 <li>Added coverage for hash helpers, compartment labels, IOU matching, run_logger, timer, cellpose_wrapper, measurement_pipeline</li>
 </ul>
 <h2 id="200-2025-12-02">[2.0.0] - 2025-12-02<a class="headerlink" href="#200-2025-12-02" title="Permanent link">&para;</a></h2>
-<h3 id="added_1">Added<a class="headerlink" href="#added_1" title="Permanent link">&para;</a></h3>
+<h3 id="added_2">Added<a class="headerlink" href="#added_2" title="Permanent link">&para;</a></h3>
 <ul>
 <li>Complete refactored codebase with modular architecture</li>
 <li>Comprehensive testing infrastructure with 151 tests achieving 92% coverage</li>
@@ -1877,7 +2072,7 @@ and this project adheres to <a href="https://semver.org/spec/v2.0.0.html">Semant
 <li>Enhanced error handling and validation throughout pipeline</li>
 <li>Updated dependencies to latest stable versions</li>
 </ul>
-<h3 id="fixed_1">Fixed<a class="headerlink" href="#fixed_1" title="Permanent link">&para;</a></h3>
+<h3 id="fixed_3">Fixed<a class="headerlink" href="#fixed_3" title="Permanent link">&para;</a></h3>
 <ul>
 <li>Memory leaks in black reference subtraction</li>
 <li>Channel metadata reading from various file formats</li>
@@ -1946,7 +2141,7 @@ and this project adheres to <a href="https://semver.org/spec/v2.0.0.html">Semant
 <li>Automated CI/CD with GitHub Actions</li>
 <li>Test fixtures for synthetic and real data</li>
 </ul>
-<h4 id="documentation_1">Documentation<a class="headerlink" href="#documentation_1" title="Permanent link">&para;</a></h4>
+<h4 id="documentation_2">Documentation<a class="headerlink" href="#documentation_2" title="Permanent link">&para;</a></h4>
 <ul>
 <li>Complete parameter guide (BFS2_Parameter_Guide.md)</li>
 <li>Comprehensive testing documentation (11 pages)</li>
