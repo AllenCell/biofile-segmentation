@@ -15,7 +15,7 @@ outcome: |
 # Cell mitotic classification
 
 <!-- bfs:md-only-banner-start -->
-> 🌐 **Prefer the styled version?** View it rendered: [interactive HTML page](https://htmlpreview.github.io/?https://github.com/AllenCell/biofile-segmentation/blob/main/docs/workflows/training/mitotic-classification.html) · [training board](https://htmlpreview.github.io/?https://github.com/AllenCell/biofile-segmentation/blob/main/docs/workflows/training/board.html). Live docs site at <https://allencell.github.io/biofile-segmentation/workflows/training/mitotic-classification/> after the next deploy.
+> 🌐 **Prefer the styled version?** View it rendered: [interactive HTML page](https://allencell.github.io/biofile-segmentation/latest/workflows/training/mitotic-classification.html) · [training board](https://allencell.github.io/biofile-segmentation/latest/workflows/training/board.html). Live docs site at <https://allencell.github.io/biofile-segmentation/workflows/training/mitotic-classification/> after the next deploy.
 <!-- bfs:md-only-banner-end -->
 
 A recipe layered on top of [40x spinning-disk segmentation and tracking](40x-spinning-disk-seg-track.md): once you have tracks, classify each nucleus per frame as `interphase` / `prophase` / `metaphase` / `anaphase` / `telophase` and stitch parent–daughter relationships.

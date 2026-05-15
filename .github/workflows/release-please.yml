@@ -69,7 +69,7 @@ jobs:
         run: |
           # tag_name is "vX.Y.Z" — mike versions are usually unprefixed.
           VERSION="${TAG_NAME#v}"
-          mike deploy --push --update-aliases "$VERSION" latest
+          mike deploy --push --update-aliases --alias-type=redirect "$VERSION" latest
           mike set-default --push latest
         env:
           TAG_NAME: ${{ needs.release-please.outputs.tag_name }}

@@ -15,7 +15,7 @@ outcome: |
 # Zeiss 20x label-free — segmentation, cell count, 3D epithelium thickness
 
 <!-- bfs:md-only-banner-start -->
-> 🌐 **Prefer the styled version?** View it rendered: [interactive HTML page](https://htmlpreview.github.io/?https://github.com/AllenCell/biofile-segmentation/blob/main/docs/workflows/training/zeiss-20x-labelfree-epithelium.html) · [training board](https://htmlpreview.github.io/?https://github.com/AllenCell/biofile-segmentation/blob/main/docs/workflows/training/board.html). Live docs site at <https://allencell.github.io/biofile-segmentation/workflows/training/zeiss-20x-labelfree-epithelium/> after the next deploy.
+> 🌐 **Prefer the styled version?** View it rendered: [interactive HTML page](https://allencell.github.io/biofile-segmentation/latest/workflows/training/zeiss-20x-labelfree-epithelium.html) · [training board](https://allencell.github.io/biofile-segmentation/latest/workflows/training/board.html). Live docs site at <https://allencell.github.io/biofile-segmentation/workflows/training/zeiss-20x-labelfree-epithelium/> after the next deploy.
 <!-- bfs:md-only-banner-end -->
 
 A workflow for label-free 3D acquisitions on a Zeiss 20x objective: predict fluorescent-equivalent nuclei from brightfield, segment the prediction, count, then run the [epithelium-thickness plugin](../../PLUGINS.md) for tissue-scale geometry.
