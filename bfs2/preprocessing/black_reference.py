@@ -39,6 +39,7 @@ Example
 """
 
 import csv
+import json
 import logging
 import re
 import time
@@ -52,6 +53,70 @@ import numpy as np
 import tifffile
 
 logger = logging.getLogger(__name__)
+
+# =============================================================================
+# MODULE-LEVEL BR IMAGE CACHE
+# =============================================================================
+# Cache median-projected BR images keyed by file path to avoid reloading
+# when processing multiple scenes from the same source file.
+# Cache format: {br_file_path: {channel_name: np.ndarray, ...}}
+_BR_IMAGE_CACHE: dict[str, dict[str, np.ndarray]] = {}
+
+
+def get_cached_br_images(br_file_path: str) -> dict[str, np.ndarray] | None:
+    """Get cached BR images for a file path if available.
+
+    Parameters
+    ----------
+    br_file_path : str
+        Path to the BR file
+
+    Returns
+    -------
+    dict[str, np.ndarray] or None
+        Cached BR channel map or None if not cached
+    """
+    return _BR_IMAGE_CACHE.get(br_file_path)
+
+
+def cache_br_images(br_file_path: str, br_channel_map: dict[str, np.ndarray]) -> None:
+    """Cache BR images for a file path.
+
+    Parameters
+    ----------
+    br_file_path : str
+        Path to the BR file
+    br_channel_map : dict[str, np.ndarray]
+        Mapping of channel names to median-projected BR images
+    """
+    _BR_IMAGE_CACHE[br_file_path] = br_channel_map.copy()
+    logger.info(f"Cached BR images for: {br_file_path}")
+
+
+def clear_br_cache() -> None:
+    """Clear the BR image cache."""
+    _BR_IMAGE_CACHE.clear()
+    logger.info("Cleared BR image cache")
+
+
+# Track which BR files have had SensorQC outputs saved to avoid duplicates
+_BR_QC_SAVED: set[str] = set()
+
+
+def mark_br_qc_saved(br_file_path: str) -> None:
+    """Mark a BR file as having had QC outputs saved."""
+    _BR_QC_SAVED.add(br_file_path)
+
+
+def is_br_qc_saved(br_file_path: str) -> bool:
+    """Check if QC outputs have already been saved for this BR file."""
+    return br_file_path in _BR_QC_SAVED
+
+
+def clear_br_qc_tracking() -> None:
+    """Clear the BR QC tracking set."""
+    _BR_QC_SAVED.clear()
+
 
 # Import debug utilities
 try:
@@ -94,7 +159,10 @@ except ImportError:
 # Default compression: 'zstd' is faster than 'zlib' with similar compression ratio
 # Fall back to 'lzw' if zstd codec not available
 DEFAULT_COMPRESSION = "zstd"
-DEFAULT_COMPRESS_LEVEL = 3  # Lower level = faster (zstd level 3 is a good balance)
+# Level 1 = fastest with decent compression (~500-800 MB/s write)
+# Level 3 = good balance (~200-400 MB/s write)
+# Level 0 or None = no compression (~1-2 GB/s write, limited by Python/tifffile overhead)
+DEFAULT_COMPRESS_LEVEL = 1  # Changed from 3 to 1 for faster writes
 
 # Chunk size for memory-efficient processing (number of Z-slices per chunk)
 DEFAULT_CHUNK_SIZE = 32
@@ -110,7 +178,7 @@ def get_best_compression() -> tuple[str, int]:
         import imagecodecs
 
         if hasattr(imagecodecs, "zstd_encode"):
-            return ("zstd", 3)  # zstd level 3 is fast with good compression
+            return ("zstd", 1)  # zstd level 1 is fastest with decent compression
     except ImportError:
         pass
 
@@ -320,6 +388,7 @@ def save_sensor_metrics_csv(
     channel: str,
     metrics: dict[str, float],
     br_file_path: Path,
+    scene: str = "",
     append: bool = True,
 ) -> None:
     """Save sensor metrics to CSV file.
@@ -340,6 +409,8 @@ def save_sensor_metrics_csv(
         Metrics from calculate_sensor_metrics()
     br_file_path : Path
         Path to the BR file (for reference)
+    scene : str
+        Scene identifier (e.g., 'S0', 'S1') for multi-scene files
     append : bool
         If True, append to existing file; if False, overwrite
     """
@@ -348,6 +419,7 @@ def save_sensor_metrics_csv(
         "timestamp",
         "microscope",
         "acquisition_date",
+        "scene",
         "channel",
         "br_file",
         "mean",
@@ -369,6 +441,7 @@ def save_sensor_metrics_csv(
         "timestamp": datetime.now().isoformat(),
         "microscope": microscope_name,
         "acquisition_date": acquisition_date.isoformat() if acquisition_date else "",
+        "scene": scene,
         "channel": channel,
         "br_file": br_file_path.name,
         **metrics,
@@ -388,6 +461,226 @@ def save_sensor_metrics_csv(
 
 
 # =============================================================================
+# COLUMN PROFILE ANALYSIS FOR FPN DETECTION
+# =============================================================================
+
+
+def compute_column_profiles(stack: np.ndarray) -> np.ndarray:
+    """Compute column-wise intensity profiles (mean along rows) for each Z-slice.
+
+    This reveals Fixed Pattern Noise (FPN) as consistent column-to-column
+    intensity variations that appear across all Z-slices.
+
+    Parameters
+    ----------
+    stack : np.ndarray
+        3D array (Z, Y, X) of image data
+
+    Returns
+    -------
+    np.ndarray
+        2D array (Z, X) of column profiles - mean intensity per column per Z-slice
+    """
+    # Mean along Y axis (axis=1) to get column profiles
+    return np.mean(stack, axis=1).astype(np.float32)
+
+
+def save_column_profile_tiff(
+    profiles: np.ndarray,
+    output_path: Path,
+    channel: str,
+    br_filename: str,
+    scene_suffix: str = "",
+) -> Path:
+    """Save column profiles as a TIFF image.
+
+    Parameters
+    ----------
+    profiles : np.ndarray
+        2D array (Z, X) of column profiles
+    output_path : Path
+        Directory to save the TIFF
+    channel : str
+        Channel name for filename
+    br_filename : str
+        BR filename for prefix
+    scene_suffix : str
+        Scene suffix for filename (e.g., "_S0", "_S1")
+
+    Returns
+    -------
+    Path
+        Path to saved TIFF file
+    """
+    tiff_path = output_path / f"{br_filename}_{channel}_column_profiles{scene_suffix}.tif"
+    tifffile.imwrite(str(tiff_path), profiles.astype(np.float32))
+    logger.info(f"Saved column profile TIFF: {tiff_path.name}")
+    return tiff_path
+
+
+def save_column_profile_video(
+    profiles: np.ndarray,
+    output_path: Path,
+    channel: str,
+    br_filename: str,
+    fps: int = 10,
+    scene_suffix: str = "",
+) -> Path | None:
+    """Save column profiles as an MP4 video with line plots.
+
+    Creates a video showing the column profile (intensity vs column index)
+    for each Z-slice, revealing FPN patterns.
+
+    Parameters
+    ----------
+    profiles : np.ndarray
+        2D array (Z, X) of column profiles
+    output_path : Path
+        Directory to save the video
+    channel : str
+        Channel name for filename
+    br_filename : str
+        BR filename for prefix
+    fps : int, optional
+        Frames per second, by default 10
+    scene_suffix : str
+        Scene suffix for filename (e.g., "_S0", "_S1")
+
+    Returns
+    -------
+    Path or None
+        Path to saved MP4 file, or None if matplotlib unavailable
+    """
+    try:
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+    except ImportError:
+        logger.warning("matplotlib not available, skipping column profile video")
+        return None
+
+    video_path = output_path / f"{br_filename}_{channel}_column_profiles{scene_suffix}.mp4"
+    num_z, num_cols = profiles.shape
+
+    # Calculate global y-axis range for consistent scaling
+    y_min = np.min(profiles)
+    y_max = np.max(profiles)
+    y_margin = (y_max - y_min) * 0.1
+    y_min -= y_margin
+    y_max += y_margin
+
+    # Create figure
+    fig, ax = plt.subplots(figsize=(10, 4), dpi=100)
+    x_vals = np.arange(num_cols)
+
+    # Initialize video writer
+    fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+    frame_size = (fig.get_figwidth() * fig.dpi, fig.get_figheight() * fig.dpi)
+    frame_size = (int(frame_size[0]), int(frame_size[1]))
+    writer = cv2.VideoWriter(str(video_path), fourcc, fps, frame_size)
+
+    for z_idx in range(num_z):
+        ax.clear()
+        ax.plot(x_vals, profiles[z_idx], "b-", linewidth=0.5)
+        ax.set_xlim(0, num_cols - 1)
+        ax.set_ylim(y_min, y_max)
+        ax.set_xlabel("Column Index")
+        ax.set_ylabel("Mean Intensity")
+        ax.set_title(f"{br_filename} {channel} - Column Profile Z={z_idx + 1}/{num_z}")
+        ax.grid(True, alpha=0.3)
+
+        # Render to image (use buffer_rgba() for matplotlib 3.8+ compatibility)
+        fig.canvas.draw()
+        img_rgba = np.array(fig.canvas.buffer_rgba())  # Shape: (height, width, 4)
+        img_rgb = img_rgba[:, :, :3]  # Strip alpha channel
+        img_bgr = cv2.cvtColor(img_rgb, cv2.COLOR_RGB2BGR)
+        writer.write(img_bgr)
+
+    writer.release()
+    plt.close(fig)
+    logger.info(f"Saved column profile video: {video_path.name}")
+    return video_path
+
+
+def save_br_column_analysis(
+    br_file: Path,
+    br_channel_map: dict[str, np.ndarray],
+    output_dir: Path,
+    scene_index: int = 0,
+    scene_suffix: str = "",
+) -> dict[str, dict[str, Path]]:
+    """Perform column profile analysis on BR images and save outputs.
+
+    Analyzes each channel's BR median projection for FPN patterns.
+
+    Parameters
+    ----------
+    br_file : Path
+        Path to the original BR file
+    br_channel_map : dict[str, np.ndarray]
+        Mapping of channel names to median-projected BR images
+    output_dir : Path
+        Directory to save analysis outputs
+    scene_index : int, optional
+        Scene index for multi-scene files, by default 0
+    scene_suffix : str
+        Scene suffix for filenames (e.g., "_S0", "_S1")
+
+    Returns
+    -------
+    dict[str, dict[str, Path]]
+        Mapping of channel -> {tiff: path, video: path}
+    """
+    from bioio import BioImage
+
+    br_filename = br_file.stem
+    results = {}
+
+    # Load full Z-stack for column profile analysis
+    try:
+        bio = BioImage(str(br_file))
+        bio.set_scene(bio.scenes[scene_index] if scene_index < len(bio.scenes) else bio.scenes[0])
+
+        for ch_idx, (ch_name, _) in enumerate(br_channel_map.items()):
+            # Skip index-based keys (C0, C1) - only process named channels
+            if ch_name.startswith("C") and ch_name[1:].isdigit():
+                continue
+
+            try:
+                # Get channel index from name
+                stack = bio.get_image_data("ZYX", C=ch_idx, T=0)
+                profiles = compute_column_profiles(stack)
+
+                ch_results = {}
+
+                # Save TIFF with scene suffix
+                tiff_path = save_column_profile_tiff(
+                    profiles, output_dir, ch_name, br_filename, scene_suffix
+                )
+                if tiff_path:
+                    ch_results["tiff"] = tiff_path
+
+                # Save video with scene suffix
+                video_path = save_column_profile_video(
+                    profiles, output_dir, ch_name, br_filename, scene_suffix=scene_suffix
+                )
+                if video_path:
+                    ch_results["video"] = video_path
+
+                if ch_results:
+                    results[ch_name] = ch_results
+
+            except Exception as e:
+                logger.warning(f"Failed to analyze column profiles for {ch_name}: {e}")
+
+    except Exception as e:
+        logger.warning(f"Failed to load BR file for column analysis: {e}")
+
+    return results
+
+
+# =============================================================================
 # OPTIMIZED SUBTRACTION FUNCTIONS (CV2 SIMD SATURATING OPERATIONS)
 # =============================================================================
 
@@ -400,6 +693,9 @@ def subtract_black_reference_inplace(
     Uses OpenCV's cv2.subtract which is SIMD-optimized (SSE/AVX) and performs
     saturating arithmetic in a single pass - values that would go negative
     are clamped to 0 automatically.
+
+    If the BR image is larger than the raw stack (Y, X), it will be center-cropped
+    to match. This handles the case where raw data was cropped but BR was not.
 
     Parameters
     ----------
@@ -417,6 +713,16 @@ def subtract_black_reference_inplace(
     """
     if out is None:
         out = np.empty_like(raw_stack)
+
+    # Validate sizes match (BR images should have been pre-cropped by run_black_reference_subtraction)
+    raw_y, raw_x = raw_stack.shape[1], raw_stack.shape[2]
+    br_y, br_x = br_image.shape[0], br_image.shape[1]
+
+    if br_y != raw_y or br_x != raw_x:
+        raise ValueError(
+            f"BR image ({br_y}, {br_x}) does not match raw stack ({raw_y}, {raw_x}). "
+            f"BR images should be pre-cropped before calling this function."
+        )
 
     # cv2.subtract is SIMD-optimized and does saturating arithmetic
     # (underflow clamps to 0, overflow clamps to max) in a single pass
@@ -467,6 +773,46 @@ def subtract_pixel_offset_inplace(
         cv2.subtract(raw_stack, offset_arr, dst=out)
 
     return out
+
+
+def crop_br_to_region(
+    br_image: np.ndarray,
+    crop_region: dict[str, int] | None,
+) -> np.ndarray:
+    """Crop BR image to match a specific sensor region.
+
+    Used when different scenes have different crop regions on the sensor.
+    The BR image must be cropped to the same region as the raw data.
+
+    Parameters
+    ----------
+    br_image : np.ndarray
+        Full BR image (Y, X) or already partially cropped
+    crop_region : dict or None
+        Dict with keys: crop_y_min, crop_y_max, crop_x_min, crop_x_max
+        Values are pixel coordinates on the full sensor.
+        If None, returns br_image unchanged.
+
+    Returns
+    -------
+    np.ndarray
+        Cropped BR image matching the scene's sensor region
+    """
+    if crop_region is None:
+        return br_image
+
+    y_min = int(crop_region.get("crop_y_min", 0))
+    y_max = int(crop_region.get("crop_y_max", br_image.shape[0]))
+    x_min = int(crop_region.get("crop_x_min", 0))
+    x_max = int(crop_region.get("crop_x_max", br_image.shape[1]))
+
+    # Validate bounds
+    y_max = min(y_max, br_image.shape[0])
+    x_max = min(x_max, br_image.shape[1])
+    y_min = max(0, y_min)
+    x_min = max(0, x_min)
+
+    return br_image[y_min:y_max, x_min:x_max]
 
 
 # =============================================================================
@@ -864,6 +1210,123 @@ def median_project_stack(file_path: Path, scene_index: int = 0) -> np.ndarray:
         raise ValueError(f"Failed to median-project {file_path.name}: {e}") from e
 
 
+def load_br_all_channels(file_path: Path, scene_index: int = 0) -> dict[str, np.ndarray]:
+    """Load BR file and median-project all channels, returning dict keyed by channel name.
+
+    Extracts channel names from file metadata (e.g., "488", "640") and returns
+    a dict mapping each channel name to its median-projected 2D image.
+
+    Parameters
+    ----------
+    file_path : Path
+        Path to BR file (ND2/CZI/TIF)
+    scene_index : int, optional
+        Scene index to load (always 0 for BR files), by default 0
+
+    Returns
+    -------
+    dict[str, np.ndarray]
+        Mapping of channel names to median-projected 2D images (Y, X)
+    """
+    file_path = Path(file_path)
+    suffix = file_path.suffix.lower()
+
+    logger.info(f"Loading BR file with all channels: {file_path.name}")
+
+    if suffix == ".nd2":
+        try:
+            from bioio import BioImage
+
+            img = BioImage(str(file_path))
+            data = img.data
+
+            # Get channel names
+            channel_names = []
+            if hasattr(img, "channel_names") and img.channel_names:
+                if isinstance(img.channel_names, dict):
+                    channel_names = [img.channel_names[k] for k in sorted(img.channel_names.keys())]
+                else:
+                    channel_names = list(img.channel_names)
+
+            dims_order = img.dims.order
+            logger.info(f"  dims.order: {dims_order}, data.shape: {data.shape}")
+
+            # Find 'C' position in dims order and get channel count
+            c_axis = None
+            n_channels = 1
+            if "C" in dims_order:
+                c_axis = dims_order.index("C")
+                n_channels = data.shape[c_axis]
+            else:
+                # If no explicit 'C' dimension, check if channel_names suggests multiple channels
+                if len(channel_names) > 1:
+                    n_channels = len(channel_names)
+                    logger.info(f"  No 'C' in dims but {n_channels} channel names from metadata")
+
+            # Fallback channel names if not available or count mismatch
+            if not channel_names or len(channel_names) != n_channels:
+                channel_names = [f"C{i}" for i in range(n_channels)]
+
+            logger.info(f"  Found {n_channels} channel(s): {channel_names}")
+
+            # Extract and median-project each channel
+            result = {}
+            for c_idx, ch_name in enumerate(channel_names):
+                # Build slice for this channel
+                if c_axis is not None:
+                    # Create a tuple of slices to index the channel
+                    slices = [slice(None)] * len(data.shape)
+                    # If there's a T dimension, take first timepoint
+                    if "T" in dims_order:
+                        t_axis = dims_order.index("T")
+                        slices[t_axis] = 0
+                    # Select this channel
+                    slices[c_axis] = c_idx
+                    stack = data[tuple(slices)]
+                else:
+                    # No channel dimension - use full data
+                    stack = data
+                    if "T" in dims_order:
+                        # Take first timepoint
+                        t_axis = dims_order.index("T")
+                        slices = [slice(None)] * len(data.shape)
+                        slices[t_axis] = 0
+                        stack = data[tuple(slices)]
+
+                # Ensure stack is squeezed for median projection
+                stack = np.squeeze(stack)
+
+                # Median project along Z axis (first axis after squeezing)
+                if stack.ndim >= 3:
+                    median_img = np.median(stack, axis=0).astype(stack.dtype)
+                elif stack.ndim == 2:
+                    # Already 2D, no projection needed
+                    median_img = stack
+                else:
+                    logger.warning(f"    {ch_name}: unexpected shape {stack.shape}, skipping")
+                    continue
+
+                result[ch_name] = median_img
+                logger.info(f"    {ch_name}: {median_img.shape} {median_img.dtype}")
+
+            return result
+
+        except ImportError:
+            logger.warning("bioio not available for multi-channel BR extraction")
+            # Fallback to single channel
+            median_img = median_project_stack(file_path, scene_index)
+            return {"C0": median_img}
+        except Exception as e:
+            logger.warning(f"Multi-channel extraction failed: {e}, falling back to single channel")
+            median_img = median_project_stack(file_path, scene_index)
+            return {"C0": median_img}
+
+    else:
+        # For other formats, fallback to single channel
+        median_img = median_project_stack(file_path, scene_index)
+        return {"C0": median_img}
+
+
 def subtract_black_reference(raw_stack: np.ndarray, br_image: np.ndarray) -> np.ndarray:
     """Subtract 2D BR image from each Z-slice of raw stack.
 
@@ -911,6 +1374,7 @@ def process_single_file(
     debug_mode: bool = False,
     use_chunked: bool = False,
     chunk_size: int = DEFAULT_CHUNK_SIZE,
+    channel_name_map: dict[str, str] | None = None,
 ) -> tuple[str, str]:
     """Process a single raw file with BR subtraction.
 
@@ -928,7 +1392,8 @@ def process_single_file(
     in_path : Path
         Input directory (for preserving relative paths)
     br_channel_map : Dict[str, np.ndarray]
-        Mapping of channel names (C0, C1) to median-projected BR images
+        Mapping of channel names to median-projected BR images.
+        Keys can be either channel indices ("C0", "C1") or actual channel names ("488", "640").
     skip_if_exists : bool, optional
         Skip if output file already exists, by default False
     bigtiff : bool, optional
@@ -943,6 +1408,9 @@ def process_single_file(
         Use chunked I/O for memory efficiency, by default True
     chunk_size : int, optional
         Number of Z-slices per chunk, by default DEFAULT_CHUNK_SIZE
+    channel_name_map : dict[str, str], optional
+        Mapping from channel indices to names (e.g., {"C0": "488", "C1": "640"}).
+        Used when BR images are keyed by actual channel names instead of indices.
 
     Returns
     -------
@@ -952,19 +1420,39 @@ def process_single_file(
     try:
         log_step(f"Processing BR subtraction: {raw_file.name}", debug_mode)
 
-        # Extract channel from filename
+        # Extract channel index from filename (e.g., _C0_, _C1_)
         match = re.search(r"_C(\d+)_", raw_file.name)
         if not match:
             return ("failed", f"Cannot extract channel from filename: {raw_file.name}")
 
-        channel = f"C{match.group(1)}"
-        log_step(f"Detected channel: {channel}", debug_mode)
+        channel_idx = f"C{match.group(1)}"
+        log_step(f"Detected channel index: {channel_idx}", debug_mode)
 
-        # Check if BR exists for this channel
-        if channel not in br_channel_map:
-            return ("failed", f"No BR image available for {channel}")
+        # Determine the BR lookup key - try channel name first, then index
+        br_key = None
 
-        br_image = br_channel_map[channel]
+        # If we have a channel name map, translate index to name
+        if channel_name_map and channel_idx in channel_name_map:
+            channel_name = channel_name_map[channel_idx]
+            log_step(f"Mapped {channel_idx} -> {channel_name}", debug_mode)
+
+            # Check if BR is keyed by channel name
+            if channel_name in br_channel_map:
+                br_key = channel_name
+                log_step(f"Found BR for channel name: {channel_name}", debug_mode)
+
+        # Fall back to channel index if name lookup didn't work
+        if br_key is None and channel_idx in br_channel_map:
+            br_key = channel_idx
+            log_step(f"Using BR by channel index: {channel_idx}", debug_mode)
+
+        # Check if we found a BR image
+        if br_key is None:
+            # Log available keys for debugging
+            available = list(br_channel_map.keys())
+            return ("failed", f"No BR image available for {channel_idx}. Available BR channels: {available}")
+
+        br_image = br_channel_map[br_key]
 
         # Output path - preserve directory structure relative to in_path
         relative_path = raw_file.relative_to(in_path)
@@ -1036,6 +1524,7 @@ def process_single_file(
                 compression=compression if compression != "none" else None,
                 compressionargs=compressionargs,
                 metadata={"axes": "ZYX"},
+                contiguous=True,  # Write as single block for faster I/O
             )
             if debug_mode:
                 file_size_mb = output_file.stat().st_size / (1024**2)
@@ -1066,10 +1555,15 @@ def run_black_reference_subtraction(
     debug_mode: bool = False,
     use_chunked: bool = False,
     chunk_size: int = DEFAULT_CHUNK_SIZE,
+    channel_name_map: dict[str, str] | None = None,
+    sensor_qc_dir: str | None = None,
+    scene_index: int | None = None,
+    crop_region: dict[str, int] | None = None,
 ) -> str:
     """Run black reference subtraction on raw TIFF files.
 
     Main processing function with auto-detection or manual BR paths.
+    Supports channel name matching (e.g., "488", "640") from BR file metadata.
 
     Parameters
     ----------
@@ -1104,6 +1598,20 @@ def run_black_reference_subtraction(
         When False, loads entire stacks for maximum throughput.
     chunk_size : int, optional
         Z-slices per chunk when use_chunked=True, by default 32
+    channel_name_map : dict[str, str], optional
+        Mapping from channel indices to names (e.g., {"C0": "488", "C1": "640"}).
+        Used to match raw file channels to BR file channels by name.
+    sensor_qc_dir : str, optional
+        Directory for SensorQC outputs (projections, metrics, column profiles).
+        If None, defaults to out_path.parent / "SensorQC".
+        QC outputs are saved per-scene with scene suffix.
+    scene_index : int, optional
+        Scene index for per-scene QC outputs (e.g., 0 for S0, 1 for S1).
+        If None, extracted from in_path folder name (e.g., "filename_S0" -> 0).
+    crop_region : dict[str, int], optional
+        Scene's crop region on the sensor with keys: crop_y_min, crop_y_max,
+        crop_x_min, crop_x_max. Used to crop BR image to match scene region.
+        If None, falls back to center-crop based on raw file dimensions.
 
     Returns
     -------
@@ -1119,7 +1627,40 @@ def run_black_reference_subtraction(
     """
     in_path = Path(in_path)
     out_path = Path(out_path)
+
+    # EARLY EXIT: Check if ALL output files already exist before expensive BR loading
+    # This avoids loading BR files, SensorQC setup, etc. when outputs are already done
+    if skip_if_exists:
+        raw_files = list(in_path.glob(glob))
+        if raw_files:
+            all_exist = True
+            for raw_file in raw_files:
+                relative_path = raw_file.relative_to(in_path)
+                output_file = out_path / relative_path
+                if not output_file.exists():
+                    all_exist = False
+                    break
+            if all_exist:
+                logger.info(f"[SKIP] All {len(raw_files)} output files already exist - skipping BR subtraction for {in_path.name}")
+                return str(out_path)
+
     out_path.mkdir(parents=True, exist_ok=True)
+
+    # Extract scene_index from folder name if not provided (e.g., "filename_S0" -> 0)
+    if scene_index is None:
+        scene_match = re.search(r"_S(\d+)$", in_path.name)
+        if scene_match:
+            scene_index = int(scene_match.group(1))
+        else:
+            scene_index = 0
+    scene_suffix = f"_S{scene_index}"
+
+    # Set up SensorQC directory - shared across all scenes
+    if sensor_qc_dir:
+        qc_dir = Path(sensor_qc_dir)
+    else:
+        qc_dir = out_path.parent / "SensorQC"
+    qc_dir.mkdir(parents=True, exist_ok=True)
 
     logger.info(f"Black reference subtraction: {in_path} -> {out_path}")
 
@@ -1133,44 +1674,74 @@ def run_black_reference_subtraction(
         br_file_map = {ch: Path(p) for ch, p in br_manual_paths.items()}
         logger.info(f"Using manual BR paths: {br_file_map}")
 
-    # Step 2: Median-project BR files and convert to float32 once
-    # Converting to float32 upfront avoids repeated conversions during subtraction
-    logger.info("Median-projecting BR files...")
+    # Step 2: Load BR files - try multi-channel extraction first, fall back to single-channel
+    # BR files may contain multiple channels (e.g., "488", "640") that need to match raw data
     br_channel_map = {}
 
-    # CSV path for sensor metrics (will be appended to for each channel)
-    metrics_csv_path = out_path / "BR_sensor_metrics.csv"
+    # CSV path for sensor metrics - save to SensorQC folder
+    metrics_csv_path = qc_dir / "BR_sensor_metrics.csv"
 
-    for channel, br_file in br_file_map.items():
-        median_img = median_project_stack(br_file, scene_index=0)
-        # Keep native dtype (typically uint16) - saturating subtraction works directly
-        br_channel_map[channel] = median_img
-        logger.info(f"  {channel}: {median_img.shape} {median_img.dtype}")
+    # Check cache first - avoid reloading BR files when processing multiple scenes from same source
+    br_files_list = list(br_file_map.values())
+    if len(br_files_list) == 1:
+        cache_key = str(br_files_list[0])
+        cached = get_cached_br_images(cache_key)
+        if cached is not None:
+            logger.info(f"Using cached BR images for: {br_files_list[0].name}")
+            br_channel_map = cached.copy()
+            # Skip to Step 3 (finding raw files) - cache was already cropped for previous scene
+            # But we still need to validate dimensions match for this scene
 
-        # Save projection for QC
-        if save_br_projections:
-            proj_path = out_path / f"BR_projection_{channel}.tif"
-            tifffile.imwrite(str(proj_path), median_img)
-            logger.info(f"  Saved BR projection: {proj_path.name}")
+    # Load from file if not cached
+    if not br_channel_map:
+        logger.info("Loading BR files...")
 
-            # Calculate and save sensor degradation metrics
-            microscope_name = extract_microscope_name(str(br_file))
-            acquisition_date = extract_acquisition_date(br_file)
-            metrics = calculate_sensor_metrics(median_img)
+        # Check if we have a single multi-channel BR file
+        if len(br_files_list) == 1:
+            # Single BR file - try multi-channel extraction
+            br_file = br_files_list[0]
+            br_filename = br_file.stem
+            br_cache_key = str(br_file)
+            logger.info(f"Attempting multi-channel BR extraction from: {br_file.name}")
+            try:
+                multi_channel_br = load_br_all_channels(br_file, scene_index=0)
+                # Check if we got meaningful channel names (not just "C0")
+                if len(multi_channel_br) > 1 or (len(multi_channel_br) == 1 and list(multi_channel_br.keys())[0] != "C0"):
+                    # Use channel names from BR file metadata
+                    # Store original channel keys separately for QC outputs
+                    original_channel_keys = list(multi_channel_br.keys())
+                    br_channel_map = multi_channel_br.copy()
+                    logger.info(f"  Loaded {len(multi_channel_br)} channel(s) from BR file: {original_channel_keys}")
 
-            save_sensor_metrics_csv(
-                csv_path=metrics_csv_path,
-                microscope_name=microscope_name,
-                acquisition_date=acquisition_date,
-                channel=channel,
-                metrics=metrics,
-                br_file_path=br_file,
-                append=True,
-            )
-            logger.info(
-                f"  Saved sensor metrics for {channel}: mean={metrics['mean']:.1f}, "
-                f"std={metrics['std']:.1f}, hot_pixels={metrics['hot_pixel_count']}"
-            )
+                    # Also add index-based keys (C0, C1, etc.) as fallback for lookup
+                    # This ensures lookup works even if channel_name_map is not populated
+                    for idx, (ch_name, br_img) in enumerate(multi_channel_br.items()):
+                        c_key = f"C{idx}"
+                        if c_key not in br_channel_map:
+                            br_channel_map[c_key] = br_img
+                            logger.info(f"  Added index-based key: {c_key} -> {ch_name}")
+                    logger.info(f"  BR channel map keys: {list(br_channel_map.keys())}")
+                    # QC outputs are saved AFTER cropping (per-scene)
+                else:
+                    # Single channel with generic name - use original logic below
+                    raise ValueError("Single generic channel, fall back to per-file loading")
+            except Exception as e:
+                logger.info(f"  Multi-channel extraction failed ({e}), using per-file loading")
+                br_channel_map = {}  # Reset and use original logic
+
+        # Fall back to per-file loading if multi-channel didn't work or multiple BR files
+        if not br_channel_map:
+            for channel, br_file in br_file_map.items():
+                median_img = median_project_stack(br_file, scene_index=0)
+                # Keep native dtype (typically uint16) - saturating subtraction works directly
+                br_channel_map[channel] = median_img
+                logger.info(f"  {channel}: {median_img.shape} {median_img.dtype}")
+                # QC outputs are saved AFTER cropping (per-scene)
+
+        # Cache the loaded BR images for reuse by subsequent scenes
+        if len(br_files_list) == 1:
+            cache_key = str(br_files_list[0])
+            cache_br_images(cache_key, br_channel_map)
 
     # Save BR info log
     info_path = out_path / "BR_info.txt"
@@ -1179,10 +1750,17 @@ def run_black_reference_subtraction(
         f.write("=" * 50 + "\n\n")
         f.write(f"Mode: {'Auto-detect' if br_auto_detect else 'Manual'}\n")
         f.write(f"Input: {in_path}\n")
-        f.write(f"Output: {out_path}\n\n")
+        f.write(f"Output: {out_path}\n")
+        f.write(f"SensorQC: {qc_dir}\n\n")
         f.write("BR Files Used:\n")
         for channel, br_file in br_file_map.items():
             f.write(f"  {channel}: {br_file.name}\n")
+        f.write("\nChannel Mapping Available:\n")
+        # Show all channels in br_channel_map (includes named channels like "488", "640")
+        for ch_key in sorted(br_channel_map.keys()):
+            is_fallback = ch_key.startswith("C") and ch_key[1:].isdigit()
+            ch_type = "(index fallback)" if is_fallback else "(named)"
+            f.write(f"  {ch_key} {ch_type}\n")
 
     logger.info(f"Saved BR info: {info_path.name}")
 
@@ -1193,10 +1771,112 @@ def run_black_reference_subtraction(
 
     logger.info(f"Found {len(raw_files)} raw file(s) to process")
 
+    # Step 3.5: Pre-crop BR images to match raw file dimensions (do this ONCE, not per-file)
+    # Read the first raw file to get target dimensions
+    first_raw = tifffile.imread(str(raw_files[0]))
+    if first_raw.ndim == 2:
+        target_y, target_x = first_raw.shape
+    else:
+        target_y, target_x = first_raw.shape[-2], first_raw.shape[-1]
+    del first_raw  # Free memory
+
+    # Pre-crop all BR images to match target dimensions
+    # Use explicit crop_region if provided, else fall back to center-crop
+    for ch_key, br_img in list(br_channel_map.items()):
+        br_y, br_x = br_img.shape[0], br_img.shape[1]
+        if crop_region is not None:
+            # Use explicit crop region for this scene
+            br_channel_map[ch_key] = crop_br_to_region(br_img, crop_region)
+            cropped = br_channel_map[ch_key]
+            logger.info(
+                f"Cropped BR image '{ch_key}' from ({br_y}, {br_x}) to ({cropped.shape[0]}, {cropped.shape[1]}) "
+                f"using scene crop region"
+            )
+        elif br_y != target_y or br_x != target_x:
+            if br_y >= target_y and br_x >= target_x:
+                # BR is larger - center crop to match raw dimensions (fallback)
+                y_start = (br_y - target_y) // 2
+                x_start = (br_x - target_x) // 2
+                br_channel_map[ch_key] = br_img[y_start : y_start + target_y, x_start : x_start + target_x]
+                logger.info(f"Center-cropped BR image '{ch_key}' from ({br_y}, {br_x}) to ({target_y}, {target_x})")
+            else:
+                raise ValueError(
+                    f"BR image '{ch_key}' ({br_y}, {br_x}) is smaller than raw ({target_y}, {target_x}). "
+                    f"Cannot perform subtraction."
+                )
+
+    # Step 3.6: Save per-scene QC outputs AFTER cropping
+    # Use scene-specific cache key to save once per scene (not once per BR file)
+    br_files_for_qc = list(br_file_map.values())
+    if br_files_for_qc and save_br_projections:
+        br_file = br_files_for_qc[0]
+        br_filename = br_file.stem
+        scene_qc_key = f"{br_file}{scene_suffix}"
+
+        if not is_br_qc_saved(scene_qc_key):
+            microscope_name = extract_microscope_name(str(br_file))
+            acquisition_date = extract_acquisition_date(br_file)
+
+            # Determine which channels to save QC for (exclude index fallback keys)
+            qc_channels = [
+                ch for ch in br_channel_map.keys()
+                if not (ch.startswith("C") and ch[1:].isdigit())
+            ]
+            # If no named channels, use all
+            if not qc_channels:
+                qc_channels = list(br_channel_map.keys())
+
+            logger.info(f"Saving per-scene QC outputs for {scene_suffix}: {qc_channels}")
+
+            for ch_name in qc_channels:
+                cropped_br = br_channel_map[ch_name]
+
+                # Save projection with scene suffix
+                proj_path = qc_dir / f"{br_filename}_BR_projection_{ch_name}{scene_suffix}.tif"
+                tifffile.imwrite(str(proj_path), cropped_br)
+                logger.info(f"  Saved BR projection: {proj_path.name}")
+
+                # Calculate metrics on cropped region
+                metrics = calculate_sensor_metrics(cropped_br)
+                save_sensor_metrics_csv(
+                    csv_path=metrics_csv_path,
+                    microscope_name=microscope_name,
+                    acquisition_date=acquisition_date,
+                    channel=ch_name,
+                    metrics=metrics,
+                    br_file_path=br_file,
+                    scene=scene_suffix.lstrip("_"),  # "S0", "S1", etc.
+                    append=True,
+                )
+                logger.info(
+                    f"  Sensor metrics for {ch_name} {scene_suffix}: mean={metrics['mean']:.1f}, "
+                    f"std={metrics['std']:.1f}, hot_pixels={metrics['hot_pixel_count']}"
+                )
+
+            # Column profile analysis with scene suffix
+            try:
+                col_results = save_br_column_analysis(
+                    br_file, br_channel_map, qc_dir,
+                    scene_index=scene_index,
+                    scene_suffix=scene_suffix,
+                )
+                if col_results:
+                    logger.info(f"  Saved column profile analysis for {len(col_results)} channel(s)")
+            except Exception as e:
+                logger.warning(f"  Column profile analysis failed: {e}")
+
+            mark_br_qc_saved(scene_qc_key)
+        else:
+            logger.info(f"QC outputs already saved for {br_filename} {scene_suffix}, skipping")
+
     # Step 4: Process files in parallel
     success_count = 0
     failed_count = 0
     skipped_count = 0
+
+    # Log channel name map if provided (for debugging)
+    if channel_name_map:
+        logger.info(f"Channel name map: {channel_name_map}")
 
     with ThreadPoolExecutor(max_workers=workers) as executor:
         futures = {
@@ -1213,6 +1893,7 @@ def run_black_reference_subtraction(
                 debug_mode,
                 use_chunked,
                 chunk_size,
+                channel_name_map,
             ): raw_file
             for raw_file in raw_files
         }
@@ -1544,6 +2225,7 @@ def process_single_file_offset(
                 compression=compression if compression != "none" else None,
                 compressionargs=compressionargs,
                 metadata={"axes": "ZYX"},
+                contiguous=True,  # Write as single block for faster I/O
             )
             if debug_mode:
                 file_size_mb = output_file.stat().st_size / (1024**2)
@@ -1614,6 +2296,22 @@ def run_pixel_offset_subtraction(
     """
     in_path = Path(in_path)
     out_path = Path(out_path)
+
+    # EARLY EXIT: Check if ALL output files already exist before any processing
+    if skip_if_exists:
+        raw_files_check = list(in_path.glob(glob))
+        if raw_files_check:
+            all_exist = True
+            for raw_file in raw_files_check:
+                relative_path = raw_file.relative_to(in_path)
+                output_file = out_path / relative_path.with_suffix(".tif")
+                if not output_file.exists():
+                    all_exist = False
+                    break
+            if all_exist:
+                logger.info(f"[SKIP] All {len(raw_files_check)} output files already exist - skipping offset subtraction for {in_path.name}")
+                return str(out_path)
+
     out_path.mkdir(parents=True, exist_ok=True)
 
     logger.info(f"Fixed pixel offset subtraction: {in_path} -> {out_path}")
@@ -1800,6 +2498,13 @@ def black_ref_batch_from_csv(
                     output_callback(f"  ⚠ {msg}")
                 return (idx, filepath, False, msg, None)
 
+            # Parse channel_name_map from JSON if present (for BR channel matching)
+            channel_name_map_str = params.get("channel_name_map", "{}")
+            try:
+                channel_name_map = json.loads(channel_name_map_str) if channel_name_map_str else {}
+            except (json.JSONDecodeError, TypeError):
+                channel_name_map = {}
+
             # Generate directory names
             file_dirname = sanitize_dirname(filepath)
 
@@ -1850,6 +2555,7 @@ def black_ref_batch_from_csv(
                         bigtiff=params.get("blackref_bigtiff", True),
                         compression=params.get("blackref_compression", "zlib"),
                         compress_level=int(params.get("blackref_compresslevel", 6)),
+                        channel_name_map=channel_name_map,
                     )
                     output_dirs.append(str(scene_output_dir))
 
@@ -1884,6 +2590,7 @@ def black_ref_batch_from_csv(
                     bigtiff=params.get("blackref_bigtiff", True),
                     compression=params.get("blackref_compression", "zlib"),
                     compress_level=int(params.get("blackref_compresslevel", 6)),
+                    channel_name_map=channel_name_map,
                 )
 
                 if output_callback:

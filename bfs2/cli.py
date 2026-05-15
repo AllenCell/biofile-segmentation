@@ -361,14 +361,6 @@ class BFS2CLI:
         stage_list = [s.strip() for s in stages.split(",")]
         channel_list = [c.strip() for c in channels.split(",")] if channels else []
 
-        # Validate required channel(s) for specific stages
-        if "segment" in stage_list and not channel:
-            print("Error: --channel is required when running 'segment' stage")
-            return 1
-        if "features" in stage_list and not (channel_list or channel):
-            print("Error: --channels or --channel is required when running 'features' stage")
-            return 1
-
         # Build stage requests
         preprocess_req = (
             PreprocessRequest(

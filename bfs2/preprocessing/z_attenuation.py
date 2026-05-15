@@ -858,8 +858,8 @@ def _run_z_normalization(input_dir: str,
         return
 
     # Early exit: Check if ALL output files already exist
-    # Only skip completely if we don't need to generate plots (for diagnostic z_overlay collection)
-    if skip_if_exists and not save_plots:
+    # Skip if: (a) all outputs exist AND (b) either plots not requested or plots already exist
+    if skip_if_exists:
         all_outputs_exist = True
         for p in files:
             out_path = out_dir / (p.stem + suffix + p.suffix)
@@ -867,8 +867,11 @@ def _run_z_normalization(input_dir: str,
                 all_outputs_exist = False
                 break
         if all_outputs_exist:
-            logging.info(f"All {len(files)} output files already exist. Skipping z-attenuation (including prepass).")
-            return
+            # Check if plots exist when save_plots is True
+            plots_exist = not save_plots or Path(plots_pdf_name).exists()
+            if plots_exist:
+                logging.info(f"All {len(files)} output files already exist. Skipping z-attenuation (including prepass).")
+                return
 
     # ---------- Regenerate plots only mode ----------
     # Load saved diagnostic data and skip all processing
@@ -1705,6 +1708,23 @@ def run_z_attenuation_correction(
     # Create QC_Diagnostics subfolder for diagnostic outputs
     qc_dir = output_dir / "QC_Diagnostics"
     qc_dir.mkdir(parents=True, exist_ok=True)
+
+    # Early skip check: if skip_if_exists and all outputs already exist, skip entirely
+    if skip_if_exists and not regenerate_plots_only:
+        input_files = sorted(list(input_dir.glob(pattern)))
+        if input_files:
+            all_outputs_exist = True
+            for p in input_files:
+                out_path = output_dir / p.name
+                if not out_path.exists():
+                    all_outputs_exist = False
+                    break
+            if all_outputs_exist:
+                # Also check if plots exist when save_plots is requested
+                plots_exist = not save_plots or (qc_dir / "Normalization_QC.pdf").exists()
+                if plots_exist:
+                    logger.info(f"[SKIP] All {len(input_files)} output files already exist (skip_if_exists=True)")
+                    return str(output_dir)
 
     logger.info(f"Z-attenuation correction: {input_dir} -> {output_dir}")
     logger.info(f"Diagnostics will be saved to: {qc_dir}")

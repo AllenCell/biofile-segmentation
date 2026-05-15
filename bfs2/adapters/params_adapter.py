@@ -327,34 +327,22 @@ def params_to_pipeline_request(
         channels.append(ch_name)
 
     # Build sub-requests
-    # Paths follow the standard folder structure:
-    # - output_dir/preprocessed: preprocessed images (raw_dir for features)
-    # - output_dir/masks: segmentation masks (masks_dir for tracking/features)
-    # - output_dir/features: extracted features
-    # - output_dir/tracks: tracking results
-    preprocessed_dir = output_dir / "preprocessed"
-    masks_dir = output_dir / "masks"
-
     preprocess_req = params_to_preprocess_request(params, input_path, output_dir)
+    segment_req = params_to_segmentation_request(params, input_path, output_dir, channel)
 
-    # Segmentation reads from preprocessed output, writes masks to masks_dir
-    segment_req = params_to_segmentation_request(
-        params, preprocessed_dir, masks_dir, channel
-    )
-
-    # Tracking reads masks from masks_dir
+    # Tracking expects masks in output_dir/masks/{channel}
     track_req = params_to_tracking_request(
         params,
-        masks_dir=masks_dir,
+        masks_dir=output_dir / "masks" / channel,
         output_dir=output_dir,
         channel=channel,
     )
 
-    # Features use masks from masks_dir and preprocessed images from preprocessed_dir
+    # Features use masks and raw directories
     feature_req = params_to_feature_request(
         params,
-        masks_dir=masks_dir,
-        raw_dir=preprocessed_dir,
+        masks_dir=output_dir / "masks",
+        raw_dir=output_dir / "raw",
         output_dir=output_dir,
         channels=channels or [channel],
     )

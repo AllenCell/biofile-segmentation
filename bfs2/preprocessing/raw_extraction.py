@@ -27,6 +27,26 @@ from bfs2.utils.path_utils import (
 
 logger = logging.getLogger(__name__)
 
+# Module-level metadata cache to avoid reloading for same file
+# Key: file path, Value: dict with dims, num_scenes, num_channels, num_timepoints, num_z
+_METADATA_CACHE: dict[str, dict[str, Any]] = {}
+
+
+def get_cached_metadata(file_path: str) -> dict[str, Any] | None:
+    """Get cached metadata for a file if available."""
+    return _METADATA_CACHE.get(file_path)
+
+
+def cache_metadata(file_path: str, metadata: dict[str, Any]) -> None:
+    """Cache metadata for a file."""
+    _METADATA_CACHE[file_path] = metadata
+
+
+def clear_metadata_cache() -> None:
+    """Clear the metadata cache."""
+    _METADATA_CACHE.clear()
+
+
 # Import debug utilities
 try:
     from ..utils.debug_utils import BatchProgressLogger, PerformanceTimer, log_array_operation, log_file_io, log_step
@@ -374,6 +394,36 @@ def extract_scenes_to_tiff(
     skip_if_exists = str(params.get("raw_skip_if_exists", "True")).lower() in ("true", "1", "yes")
     debug_mode = str(params.get("debug_mode", "False")).lower() in ("true", "1", "yes")
 
+    # EARLY EXIT: Check if output already exists before expensive metadata loading
+    # This avoids loading BioIO, crop calculation, etc. when outputs are already done
+    if skip_if_exists:
+        # Parse scene selection to determine expected output folders
+        # Use simple pattern: {stem}_S{idx}/*.tif
+        scenes_to_check = scenes or "all"
+        if scenes_to_check.lower() == "all":
+            # Check for ANY scene folder with TIFFs (we don't know count yet)
+            existing_scene_dirs = list(output_dir.glob(f"{raw_path_stem}_S*"))
+            if existing_scene_dirs and all(
+                any(d.glob("*.tif")) for d in existing_scene_dirs if d.is_dir()
+            ):
+                logger.info(f"[SKIP] All {len(existing_scene_dirs)} scene folder(s) already have TIFFs - skipping extraction")
+                return
+        else:
+            # Check specific scenes
+            try:
+                scene_indices_check = [int(s.strip()) for s in str(scenes_to_check).split(",") if s.strip()]
+                all_exist = True
+                for s_idx in scene_indices_check:
+                    scene_dir = output_dir / f"{raw_path_stem}_S{s_idx}"
+                    if not scene_dir.exists() or not any(scene_dir.glob("*.tif")):
+                        all_exist = False
+                        break
+                if all_exist:
+                    logger.info(f"[SKIP] All requested scene folders already have TIFFs - skipping extraction")
+                    return
+            except (ValueError, AttributeError):
+                pass  # Can't parse scenes, continue with normal flow
+
     logger.info(f"Extracting scenes from: {raw_path_str}")
     logger.info(f"Output directory: {output_dir}")
 
@@ -383,42 +433,63 @@ def extract_scenes_to_tiff(
         get_file_extension(raw_path_str) == 'nd2'
     )
 
-    # Load image metadata
-    # For remote ND2: use RemoteND2Reader (streams metadata via HTTP byte-range)
-    # For local files and remote CZI: use BioImage
-    if is_remote_nd2:
-        with PerformanceTimer("Loading remote ND2 metadata via byte-range", debug_mode):
-            logger.info("Using RemoteND2Reader for S3/HTTP streaming (no file download)")
-            nd2_reader = RemoteND2Reader(raw_path_str)
-            num_scenes = nd2_reader.num_scenes
-            num_channels = nd2_reader.num_channels
-            num_timepoints = nd2_reader.num_timepoints
-            num_z = nd2_reader.num_z
-
-            # Create a simple dims-like object for compatibility with crop code
-            class SimpleDims:
-                def __init__(self, c, t, z, y, x):
-                    self.C = c
-                    self.T = t
-                    self.Z = z
-                    self.Y = y
-                    self.X = x
-
-            dims = SimpleDims(num_channels, num_timepoints, num_z, nd2_reader.height, nd2_reader.width)
-            nd2_reader.close()
-            img = None  # Not used for remote ND2
+    # Check metadata cache first to avoid expensive reload
+    cached_meta = get_cached_metadata(raw_path_str)
+    if cached_meta:
+        logger.info(f"[CACHE HIT] Using cached metadata for {Path(raw_path_str).name}")
+        dims = cached_meta["dims"]
+        num_scenes = cached_meta["num_scenes"]
+        num_channels = cached_meta["num_channels"]
+        num_timepoints = cached_meta["num_timepoints"]
+        num_z = cached_meta["num_z"]
+        img = None  # Don't need img when using cache
     else:
-        with PerformanceTimer("Loading BioImage metadata", debug_mode):
-            remote_kwargs = get_bioimage_kwargs(raw_path_str)
-            img = BioImage(raw_path_str, **remote_kwargs)
+        # Load image metadata
+        # For remote ND2: use RemoteND2Reader (streams metadata via HTTP byte-range)
+        # For local files and remote CZI: use BioImage
+        if is_remote_nd2:
+            with PerformanceTimer("Loading remote ND2 metadata via byte-range", debug_mode):
+                logger.info("Using RemoteND2Reader for S3/HTTP streaming (no file download)")
+                nd2_reader = RemoteND2Reader(raw_path_str)
+                num_scenes = nd2_reader.num_scenes
+                num_channels = nd2_reader.num_channels
+                num_timepoints = nd2_reader.num_timepoints
+                num_z = nd2_reader.num_z
 
-        # Get dimensions
-        with PerformanceTimer("Reading image dimensions", debug_mode):
-            dims = img.dims
-            num_scenes = len(img.scenes) if hasattr(img, 'scenes') else 1
-            num_channels = dims.C if hasattr(dims, 'C') else 1
-            num_timepoints = dims.T if hasattr(dims, 'T') else 1
-            num_z = dims.Z if hasattr(dims, 'Z') else 1
+                # Create a simple dims-like object for compatibility with crop code
+                class SimpleDims:
+                    def __init__(self, c, t, z, y, x):
+                        self.C = c
+                        self.T = t
+                        self.Z = z
+                        self.Y = y
+                        self.X = x
+
+                dims = SimpleDims(num_channels, num_timepoints, num_z, nd2_reader.height, nd2_reader.width)
+                nd2_reader.close()
+                img = None  # Not used for remote ND2
+        else:
+            with PerformanceTimer("Loading BioImage metadata", debug_mode):
+                remote_kwargs = get_bioimage_kwargs(raw_path_str)
+                img = BioImage(raw_path_str, **remote_kwargs)
+
+            # Get dimensions
+            with PerformanceTimer("Reading image dimensions", debug_mode):
+                dims = img.dims
+                num_scenes = len(img.scenes) if hasattr(img, 'scenes') else 1
+                num_channels = dims.C if hasattr(dims, 'C') else 1
+                num_timepoints = dims.T if hasattr(dims, 'T') else 1
+                num_z = dims.Z if hasattr(dims, 'Z') else 1
+
+        # Cache the metadata for future calls
+        cache_metadata(raw_path_str, {
+            "dims": dims,
+            "num_scenes": num_scenes,
+            "num_channels": num_channels,
+            "num_timepoints": num_timepoints,
+            "num_z": num_z,
+        })
+        logger.info(f"[CACHE MISS] Cached metadata for {Path(raw_path_str).name}")
 
     logger.info(f"File info: {num_scenes} scene(s), {num_channels} channel(s), {num_timepoints} timepoint(s), {num_z} Z-slices")
 

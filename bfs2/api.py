@@ -191,6 +191,7 @@ def run_preprocessing(
                     black_reference=request.black_reference,
                     black_reference_mode=request.black_reference_mode,
                     black_reference_offset=request.black_reference_offset,
+                    black_reference_path=request.black_reference_path,
                     z_attenuation=request.z_attenuation,
                     z_attenuation_model=request.z_attenuation_method,
                     denoise=request.denoise,

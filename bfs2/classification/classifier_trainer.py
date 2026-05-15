@@ -1184,12 +1184,8 @@ class ClassifierTrainer:
         """
         importance_df = self.get_feature_importance_df()
         if importance_df is None:
-            # No feature importances available (model type may not support it)
-            logger.warning(
-                f"No feature importances available for get_top_features(n={n_features}). "
-                f"This model type may not support feature importances."
-            )
-            return []
+            # Fallback: return first n feature names (or empty list if none)
+            return list(self.feature_names[:n_features]) if self.feature_names else []
 
         return importance_df.head(n_features)["feature"].tolist()
 
@@ -1229,20 +1225,15 @@ class ClassifierTrainer:
             for i, _cls_id in enumerate(unique_labels):
                 if i < y_proba.shape[1] and i < len(result.class_names):
                     cls_name = result.class_names[i]
-                    try:
-                        fpr, tpr, _ = roc_curve(y_bin[:, i], y_proba[:, i])
-                        roc_auc = auc(fpr, tpr)
-                        roc_data[cls_name] = {
-                            "fpr": fpr.tolist(),
-                            "tpr": tpr.tolist(),
-                            "auc": float(roc_auc),
-                        }
-                    except ValueError as e:
-                        # Can happen if a class has only one label value
-                        logger.warning(f"Could not compute ROC for class '{cls_name}': {e}")
-                        continue
+                    fpr, tpr, _ = roc_curve(y_bin[:, i], y_proba[:, i])
+                    roc_auc = auc(fpr, tpr)
+                    roc_data[cls_name] = {
+                        "fpr": fpr.tolist(),
+                        "tpr": tpr.tolist(),
+                        "auc": float(roc_auc),
+                    }
 
-            return roc_data if roc_data else None
+            return roc_data
 
         except Exception as e:
             logger.warning(f"Failed to compute ROC curves: {e}")

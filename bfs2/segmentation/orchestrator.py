@@ -655,36 +655,49 @@ def harmonize_nuclei_cell_masks_fast(
     elif relabel_mode == "nuclei_by_cell_expand":
         # Merge nuclei fragments AND expand cells to fully contain nuclei
         # Unlike "nuclei_by_cell", this preserves ALL nucleus voxels and grows cells to match
+        # Each nucleus is assigned to its PRIMARY cell (max overlap), not every overlapping cell
         relabeled_nuclei = np.zeros_like(nuclei_masks)
         modified_cyto = cyto_masks.copy()
 
-        # Group overlaps by cell ID
-        cyto_to_nuc = {}
+        # Step 1: Determine PRIMARY cell for each nucleus (max overlap)
+        # If a nucleus overlaps multiple cells, only the cell with maximum overlap claims it
+        nuc_to_primary_cell: dict[int, tuple[int, int]] = {}  # nuc_id -> (cell_id, overlap)
         for (nuc_id, cyto_id), overlap in overlap_counts.items():
-            if cyto_id not in cyto_to_nuc:
-                cyto_to_nuc[cyto_id] = []
-            cyto_to_nuc[cyto_id].append((nuc_id, overlap))
+            if nuc_id not in nuc_to_primary_cell:
+                nuc_to_primary_cell[nuc_id] = (cyto_id, overlap)
+            else:
+                current_cell, current_overlap = nuc_to_primary_cell[nuc_id]
+                # Use lower cell ID as tiebreaker for deterministic results
+                if overlap > current_overlap or (
+                    overlap == current_overlap and cyto_id < current_cell
+                ):
+                    nuc_to_primary_cell[nuc_id] = (cyto_id, overlap)
 
+        # Step 2: Group nuclei by their PRIMARY cell
+        primary_cell_to_nuclei: dict[int, list[int]] = {}
+        for nuc_id, (cell_id, _) in nuc_to_primary_cell.items():
+            if cell_id not in primary_cell_to_nuclei:
+                primary_cell_to_nuclei[cell_id] = []
+            primary_cell_to_nuclei[cell_id].append(nuc_id)
+
+        # Step 3: Assign nuclei to their primary cell and expand cells
         merged_count = 0
         expanded_voxels = 0
-        for cell_id, nuc_overlaps in cyto_to_nuc.items():
-            nuclei_in_cell = [nuc_id for nuc_id, _ in nuc_overlaps]
+        for cell_id, nuclei_ids in primary_cell_to_nuclei.items():
+            cell_region = cyto_masks == cell_id
+            for nuc_id in nuclei_ids:
+                # Get ALL nucleus voxels (not clipped to cell)
+                nuc_voxels = nuclei_masks == nuc_id
+                relabeled_nuclei[nuc_voxels] = cell_id  # Assign to PRIMARY cell only
 
-            if len(nuclei_in_cell) > 0:
-                cell_region = cyto_masks == cell_id
-                for nuc_id in nuclei_in_cell:
-                    # Get ALL nucleus voxels (not clipped to cell)
-                    nuc_voxels = nuclei_masks == nuc_id
-                    relabeled_nuclei[nuc_voxels] = cell_id
+                # Expand cell to cover any nucleus voxels outside original cell
+                outside_cell = nuc_voxels & ~cell_region
+                if outside_cell.sum() > 0:
+                    modified_cyto[outside_cell] = cell_id
+                    expanded_voxels += int(outside_cell.sum())
 
-                    # Expand cell to cover any nucleus voxels outside original cell
-                    outside_cell = nuc_voxels & ~cell_region
-                    if outside_cell.sum() > 0:
-                        modified_cyto[outside_cell] = cell_id
-                        expanded_voxels += int(outside_cell.sum())
-
-                if len(nuclei_in_cell) > 1:
-                    merged_count += len(nuclei_in_cell) - 1
+            if len(nuclei_ids) > 1:
+                merged_count += len(nuclei_ids) - 1
 
         elapsed = time.time() - start_time
         logger.info(

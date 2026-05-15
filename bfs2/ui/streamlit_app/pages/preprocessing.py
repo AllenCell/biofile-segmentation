@@ -750,36 +750,17 @@ def render_black_reference_tab(params: dict):
         if offset_value != get_param(params, "blackref_pixel_offset", 100):
             set_param("blackref_pixel_offset", offset_value)
     else:
-        st.markdown("**Black Reference Images (per channel):**")
-        channel_count = int(get_param(params, "channel_count", 1))
-        for i in range(min(channel_count, 4)):
-            ch_name = get_param(params, f"ch{i}_name", f"Ch{i}")
-            br_path = st.text_input(
-                f"{ch_name} BR Path",
-                value=get_param(params, f"blackref_ch{i}_path", ""),
-                key=f"blackref_ch{i}_path",
-                help=f"Black reference image for channel {i}"
-            )
-            if br_path != get_param(params, f"blackref_ch{i}_path", ""):
-                set_param(f"blackref_ch{i}_path", br_path)
+        # BR path is now set per-file in Load Data page (br_path column in dataset_df)
+        st.info("Set Black Reference path in Load Data page")
 
-        with st.expander("Advanced BR Settings"):
-            br_pattern = st.text_input(
-                "BR File Pattern",
-                value=get_param(params, "blackref_nd2_pattern", "*_BR*"),
-                key="blackref_nd2_pattern",
-                help="Glob pattern to auto-detect BR files"
-            )
-            if br_pattern != get_param(params, "blackref_nd2_pattern", "*_BR*"):
-                set_param("blackref_nd2_pattern", br_pattern)
-
-            save_proj = st.checkbox(
-                "Save BR Projections (QC)",
-                value=get_param(params, "blackref_save_projections", False),
-                key="blackref_save_projections"
-            )
-            if save_proj != get_param(params, "blackref_save_projections", False):
-                set_param("blackref_save_projections", str(save_proj).lower())
+        save_proj = st.checkbox(
+            "Save BR Projections (QC)",
+            value=get_param(params, "blackref_save_projections", False),
+            key="blackref_save_projections",
+            help="Save median-projected BR images for quality control"
+        )
+        if save_proj != get_param(params, "blackref_save_projections", False):
+            set_param("blackref_save_projections", str(save_proj).lower())
 
 
 def render_z_attenuation_tab(params: dict):
@@ -961,11 +942,11 @@ def render_z_attenuation_tab(params: dict):
         with tcol2:
             max_gain = st.number_input(
                 "Max Gain",
-                min_value=1.0, max_value=10.0,
-                value=float(get_param(params, "zatt_max_gain", 3.0)),
-                step=0.1, key="zatt_max_gain"
+                min_value=1.0, max_value=30.0,
+                value=float(get_param(params, "zatt_max_gain", 10.0)),
+                step=0.5, key="zatt_max_gain"
             )
-            if max_gain != get_param(params, "zatt_max_gain", 3.0):
+            if max_gain != get_param(params, "zatt_max_gain", 10.0):
                 set_param("zatt_max_gain", max_gain)
 
             boost_only = st.checkbox(
@@ -1347,33 +1328,32 @@ def render_performance_tab(params: dict):
     st.caption("Configure parallel workers for different operation types.")
 
     # I/O Workers - for downloads, file reading/writing
-    # Optimal for ND2: 4 workers x 4 threads = 1.34 Gbit/s (benchmark tested)
+    # Optimal for ND2: 4 workers. For fast NVMe (7GB/s), can go higher.
     io_workers = st.slider(
         "I/O Workers",
-        min_value=1, max_value=32,
+        min_value=1, max_value=64,
         value=int(get_param(params, "io_workers", 4)),
         key="io_workers",
-        help="Parallel workers for file reading/writing. Optimal for ND2: 4 workers (1.34 Gbit/s benchmark)."
+        help="Parallel workers for file reading/writing. ND2 optimal: 4. Fast NVMe: 16-32+."
     )
-    if io_workers != int(get_param(params, "io_workers", 4)):
-        set_param("io_workers", io_workers)
-        # Map to individual I/O-bound params
-        set_param("raw_workers", io_workers)
-        set_param("denoise_file_workers", min(io_workers, 8))
+    # Always sync derived params to ensure consistency
+    set_param("io_workers", io_workers)
+    set_param("raw_workers", io_workers)
+    set_param("denoise_file_workers", min(io_workers, 8))
 
     # CPU Workers - for CPU-bound operations (black ref, z-attenuation)
+    # For high-core CPUs (13900K=32 threads, Threadripper=64+), allow up to 64 workers
     cpu_workers = st.slider(
         "CPU Workers",
-        min_value=1, max_value=16,
-        value=int(get_param(params, "cpu_workers", 4)),
+        min_value=1, max_value=64,
+        value=int(get_param(params, "cpu_workers", 8)),
         key="cpu_workers",
-        help="Parallel threads for CPU-bound operations (black reference, z-attenuation correction)."
+        help="Parallel threads for CPU-bound operations (black reference, z-attenuation). Recommended: 1.5x your thread count."
     )
-    if cpu_workers != int(get_param(params, "cpu_workers", 4)):
-        set_param("cpu_workers", cpu_workers)
-        # Map to individual CPU-bound params
-        set_param("blackref_workers", cpu_workers)
-        set_param("zatt_workers", cpu_workers)
+    # Always sync derived params to ensure consistency
+    set_param("cpu_workers", cpu_workers)
+    set_param("blackref_workers", cpu_workers)
+    set_param("zatt_workers", cpu_workers)
 
     # GPU Workers - for GPU-bound operations (denoising)
     gpu_workers = st.slider(
@@ -1383,11 +1363,25 @@ def render_performance_tab(params: dict):
         key="gpu_workers",
         help="Parallel threads for GPU-bound operations (denoising). Keep low to avoid GPU memory issues."
     )
-    if gpu_workers != int(get_param(params, "gpu_workers", 2)):
-        set_param("gpu_workers", gpu_workers)
-        # Map to individual GPU-bound params
-        set_param("denoise_batch_workers", gpu_workers)
-        set_param("denoise_max_workers", gpu_workers)
+    # Always sync derived params to ensure consistency
+    set_param("gpu_workers", gpu_workers)
+    set_param("denoise_batch_workers", gpu_workers)
+    set_param("denoise_max_workers", gpu_workers)
+
+    st.markdown("---")
+    st.markdown("**Stage Parallelism**")
+    st.caption("Control how many files/scenes are processed concurrently at each pipeline stage.")
+
+    # Parallel Scenes - how many scenes processed concurrently per stage
+    parallel_scenes = st.slider(
+        "Parallel Scenes",
+        min_value=1,
+        max_value=16,
+        value=int(get_param(params, "parallel_scenes", 4)),
+        key="parallel_scenes",
+        help="Number of scenes to process in parallel at each stage. Higher = more memory usage. Network sources: keep at 2-4. Local NVMe: can go higher (8-16).",
+    )
+    set_param("parallel_scenes", parallel_scenes)
 
 
 def render_run_section(params: dict):
@@ -1566,6 +1560,10 @@ def run_preprocessing_action(params: dict):
             else:
                 request_scenes = scenes_list  # From params (legacy fallback)
 
+            # Get BR path from state (set in Load Data page)
+            br_path_str = get_state("br_path_input", "")
+            br_path = Path(br_path_str) if br_path_str else None
+
             request = PreprocessRequest(
                 input_path=input_path,
                 output_dir=output_dir,  # Orchestrator creates preprocessed/ subdirs
@@ -1574,6 +1572,7 @@ def run_preprocessing_action(params: dict):
                 black_reference=blackref_enabled,
                 black_reference_mode=blackref_mode,
                 black_reference_offset=int(get_param(params, "blackref_pixel_offset", 100)),
+                black_reference_path=br_path,
                 z_attenuation=zatt_enabled,
                 z_attenuation_method=get_param(params, "zatt_z_model", "exp"),
                 denoise=denoise_enabled,
