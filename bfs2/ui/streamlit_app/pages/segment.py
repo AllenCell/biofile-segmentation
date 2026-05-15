@@ -7,7 +7,6 @@ ROI detection, object filtering, merged nuclei detection, and custom model suppo
 
 from __future__ import annotations
 
-import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
@@ -15,6 +14,7 @@ import pandas as pd
 import streamlit as st
 
 from bfs2.utils.folder_naming import get_seg_folder_name
+from bfs2.utils.scene_selection import get_selected_scene_keys
 
 from ..model_discovery import (
     ensure_option_for_value,
@@ -2609,43 +2609,23 @@ def run_segmentation_action(params: dict):
         )
         return
 
-    # Filter scene folders based on dataset_paths selection (if available)
+    # Filter scene folders based on dataset_paths selection (if available).
+    # Match by scene-folder name ({file_stem}_S{scene_index}) so single-scene
+    # files (varied path, same scene_index) and multi-scene files (same path,
+    # varied scene_index) both work.
     if scene_folders:
-        dataset_df = get_state("dataset_paths")
-        if dataset_df is not None and "scene" in dataset_df.columns and "selected" in dataset_df.columns:
-            # Get selected scene indices
-            selected_rows = dataset_df[dataset_df["selected"].fillna(False).astype(bool)]
-            if len(selected_rows) > 0 and "scene" in selected_rows.columns:
-                selected_scene_indices = set()
-                for _, row in selected_rows.iterrows():
-                    scene_val = row.get("scene")
-                    if scene_val is not None and not (isinstance(scene_val, float) and pd.isna(scene_val)):
-                        try:
-                            selected_scene_indices.add(int(scene_val))
-                        except (ValueError, TypeError):
-                            pass
-
-                if selected_scene_indices:
-                    # Filter scene_folders to only include selected scenes
-                    # Scene folders have format: filename_S0, filename_S1, etc.
-                    filtered_scenes = []
-                    for sf in scene_folders:
-                        match = re.search(r"_[Ss](\d+)$", sf.name)
-                        if match:
-                            scene_num = int(match.group(1))
-                            if scene_num in selected_scene_indices:
-                                filtered_scenes.append(sf)
-                        else:
-                            # If no scene pattern found, include it
-                            filtered_scenes.append(sf)
-
-                    if filtered_scenes and len(filtered_scenes) < len(scene_folders):
-                        st.info(
-                            f"Filtering to {len(filtered_scenes)} selected scene(s) out of {len(scene_folders)} total"
-                        )
-                        paths_to_process = filtered_scenes
-                    elif not filtered_scenes:
-                        st.warning("No scene folders match the selected scenes in the file list")
+        selected_keys = get_selected_scene_keys(get_state("dataset_paths"))
+        if selected_keys is not None:
+            filtered_scenes = [sf for sf in scene_folders if sf.name in selected_keys]
+            if not filtered_scenes:
+                st.error(
+                    f"None of the {len(scene_folders)} scene folder(s) match a selected row "
+                    f"in the file list. Mark at least one row as selected to proceed."
+                )
+                return
+            if len(filtered_scenes) < len(scene_folders):
+                st.info(f"Filtering to {len(filtered_scenes)} selected scene(s) out of {len(scene_folders)} total")
+            paths_to_process = filtered_scenes
 
     total_objects = 0
     failed_scenes = []

@@ -22,6 +22,7 @@ import streamlit as st
 
 from bfs2.io.metadata_extractor import get_zarr_parent_if_resolution_level, is_zarr_directory
 from bfs2.utils.path_utils import is_url_path, safe_is_dir, safe_path_exists
+from bfs2.utils.scene_selection import coerce_bool_series
 
 from ..params import (
     get_cached_params_csv_path,
@@ -243,7 +244,7 @@ def _load_file_list_csv_into_state(csv_path: Path, *, show_feedback: bool = Fals
             df[col] = default
     for bool_col in ("selected", "valid"):
         if bool_col in df.columns:
-            df[bool_col] = df[bool_col].fillna(False).astype(bool)
+            df[bool_col] = coerce_bool_series(df[bool_col])
     if "valid" not in df.columns:
         df["valid"] = df["path"].apply(lambda p: is_url_path(str(p)) or safe_path_exists(str(p)))
 
