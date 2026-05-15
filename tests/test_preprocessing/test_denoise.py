@@ -237,6 +237,7 @@ def test_build_denoise_command_dynamic_mode(temp_output_dir, tmp_path):
         "io_workers": 2,
         "denoise_black_offset": 100,
         "denoise_eval_mode": "slice",
+        "cp3_env_type": "conda",
         "save_raw": "False",
     }
 
@@ -281,6 +282,7 @@ def test_build_denoise_command_constant_mode(temp_output_dir, tmp_path):
         "const_ch0_p99": 8000,
         "const_ch0_out_min": 0,
         "const_ch0_out_max": 65535,
+        "cp3_env_type": "conda",
     }
 
     cmd = build_denoise_command(
@@ -317,6 +319,7 @@ def test_build_denoise_command_with_timepoint_range(temp_output_dir, tmp_path):
         "denoise_channels": "0",
         "gpu_workers": 4,
         "tp_range": "1-10",  # Timepoint range
+        "cp3_env_type": "conda",
     }
 
     cmd = build_denoise_command(
@@ -347,6 +350,7 @@ def test_build_denoise_command_with_scene(temp_output_dir, tmp_path):
         "denoise_method": "Dynamic Rescaling",
         "denoise_channels": "0",
         "gpu_workers": 4,
+        "cp3_env_type": "conda",
     }
 
     cmd = build_denoise_command(
@@ -429,6 +433,7 @@ def test_build_denoise_command_save_raw_flag(temp_output_dir, tmp_path):
         "denoise_method": "Dynamic Rescaling",
         "denoise_channels": "0",
         "save_raw": "True",  # This should NOT affect denoise command
+        "cp3_env_type": "conda",
     }
 
     cmd = build_denoise_command(
@@ -712,6 +717,7 @@ def test_denoise_command_worker_configuration(temp_output_dir, tmp_path):
         "denoise_channels": "0",
         "gpu_workers": 8,  # Custom worker count
         "io_workers": 4,  # Custom file workers
+        "cp3_env_type": "conda",
     }
 
     cmd = build_denoise_command(
@@ -743,6 +749,7 @@ def test_denoise_eval_mode_configuration(temp_output_dir, tmp_path):
         "denoise_method": "Dynamic Rescaling",
         "denoise_channels": "0",
         "denoise_eval_mode": "slice",
+        "cp3_env_type": "conda",
     }
 
     cmd = build_denoise_command(
@@ -757,6 +764,7 @@ def test_denoise_eval_mode_configuration(temp_output_dir, tmp_path):
         "denoise_method": "Dynamic Rescaling",
         "denoise_channels": "0",
         "denoise_eval_mode": "3d",
+        "cp3_env_type": "conda",
     }
 
     cmd = build_denoise_command(
@@ -902,3 +910,100 @@ def test_check_denoise_output_exists_empty_channels_spec_returns_false(tmp_path,
         # Lone comma parses to [].
         assert check_denoise_output_exists(tmp_path, ",", None) is False
     assert "no valid channels parsed" in caplog.text
+
+
+def _make_fake_venv(root: Path, name: str) -> Path:
+    """Create a directory that looks like a venv (Windows + POSIX)."""
+    venv = root / name
+    (venv / "Scripts").mkdir(parents=True, exist_ok=True)
+    (venv / "bin").mkdir(parents=True, exist_ok=True)
+    (venv / "Scripts" / "python.exe").write_text("")
+    (venv / "bin" / "python").write_text("")
+    return venv
+
+
+@pytest.mark.unit
+def test_resolve_cp3_python_explicit_path_wins(tmp_path):
+    """Explicit cp3_python arg takes priority over params."""
+    from bfs2.preprocessing.denoise import resolve_cp3_python_from_params
+
+    venv = _make_fake_venv(tmp_path, "explicit_env")
+    explicit = venv / "Scripts" / "python.exe"
+
+    python_exe, _env_name = resolve_cp3_python_from_params(
+        {"cp3_env_type": "venv", "cp3_env_name": "ignored"},
+        cp3_python=str(explicit),
+    )
+    assert python_exe == str(explicit)
+
+
+@pytest.mark.unit
+def test_resolve_cp3_python_from_env_path(tmp_path):
+    """cp3_env_path resolves to venv python."""
+    from bfs2.preprocessing.denoise import resolve_cp3_python_from_params
+
+    venv = _make_fake_venv(tmp_path, "my-cp3")
+    params = {
+        "cp3_env_type": "venv",
+        "cp3_env_path": str(venv),
+        "cp3_env_name": "my-cp3",
+    }
+    python_exe, env_name = resolve_cp3_python_from_params(params)
+    assert python_exe is not None
+    assert Path(python_exe).parent.parent == venv
+    assert env_name == "my-cp3"
+
+
+@pytest.mark.unit
+def test_resolve_cp3_python_auto_detect_by_env_name(tmp_path, monkeypatch):
+    """When cp3_env_path is empty, search BFS root candidates using cp3_env_name."""
+    from bfs2.preprocessing import denoise as denoise_mod
+
+    venv = _make_fake_venv(tmp_path, "cp3_3.13")
+    monkeypatch.setattr(denoise_mod, "_find_bfs_root_candidates", lambda: [tmp_path])
+
+    params = {"cp3_env_type": "venv", "cp3_env_name": "cp3_3.13"}
+    python_exe, env_name = denoise_mod.resolve_cp3_python_from_params(params)
+    assert python_exe is not None
+    assert Path(python_exe).parent.parent == venv
+    assert env_name == "cp3_3.13"
+
+
+@pytest.mark.unit
+def test_resolve_cp3_python_legacy_dot_venv_cp3(tmp_path, monkeypatch):
+    """Falls back to .venv-cp3 when cp3_env_name directory isn't found."""
+    from bfs2.preprocessing import denoise as denoise_mod
+
+    venv = _make_fake_venv(tmp_path, ".venv-cp3")
+    monkeypatch.setattr(denoise_mod, "_find_bfs_root_candidates", lambda: [tmp_path])
+
+    params = {"cp3_env_type": "venv", "cp3_env_name": "missing-env"}
+    python_exe, _ = denoise_mod.resolve_cp3_python_from_params(params)
+    assert python_exe is not None
+    assert Path(python_exe).parent.parent == venv
+
+
+@pytest.mark.unit
+def test_resolve_cp3_python_conda_returns_none_python(tmp_path, monkeypatch):
+    """Conda env type: no python path resolved locally; returns None to signal conda fallback."""
+    from bfs2.preprocessing import denoise as denoise_mod
+
+    monkeypatch.setattr(denoise_mod, "_find_bfs_root_candidates", lambda: [tmp_path])
+    params = {"cp3_env_type": "conda", "cp3_env_name": "bfs2-cp3"}
+
+    python_exe, env_name = denoise_mod.resolve_cp3_python_from_params(params)
+    assert python_exe is None
+    assert env_name == "bfs2-cp3"
+
+
+@pytest.mark.unit
+def test_resolve_cp3_python_venv_missing_returns_none(tmp_path, monkeypatch):
+    """venv type with no matching directory returns (None, env_name)."""
+    from bfs2.preprocessing import denoise as denoise_mod
+
+    monkeypatch.setattr(denoise_mod, "_find_bfs_root_candidates", lambda: [tmp_path])
+    params = {"cp3_env_type": "venv", "cp3_env_name": "does_not_exist"}
+
+    python_exe, env_name = denoise_mod.resolve_cp3_python_from_params(params)
+    assert python_exe is None
+    assert env_name == "does_not_exist"

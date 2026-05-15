@@ -2,6 +2,7 @@
 
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -37,6 +38,7 @@ def test_denoise_cp3_parallel_keeps_gpu_slots_for_3d(tmp_path, monkeypatch):
         "const_ch0_raw_max": 200,
         "const_ch0_out_min": 0.05,
         "const_ch0_out_max": 1.5,
+        "cp3_env_type": "conda",
     }
 
     exit_code, _ = denoise_parallel.denoise_cp3_parallel(
@@ -80,6 +82,7 @@ def test_denoise_cp3_parallel_keeps_gpu_slots_for_slice_mode(tmp_path, monkeypat
         "const_ch0_raw_max": 200,
         "const_ch0_out_min": 0.05,
         "const_ch0_out_max": 1.5,
+        "cp3_env_type": "conda",
     }
 
     exit_code, _ = denoise_parallel.denoise_cp3_parallel(
@@ -137,6 +140,65 @@ def test_denoise_cp3_parallel_resolves_conda_python_for_sharded_launch(tmp_path,
 
     assert exit_code == 0
     assert captured["cp3_python"] == fake_python
+
+
+@pytest.mark.unit
+def test_denoise_cp3_parallel_resolves_venv_by_env_name_for_windows_installer(tmp_path, monkeypatch):
+    """Regression: Windows installer has cp3_env_type=venv + env_name as a sibling
+    venv directory of the BFS root (e.g. 'cp3_3.13'). Must not fall back to conda.
+    """
+    input_dir = tmp_path / "input"
+    input_dir.mkdir(parents=True)
+    (input_dir / "sample_C1_T0001.tif").touch()
+    output_dir = tmp_path / "out"
+
+    # Simulate Windows installer layout: BFS root contains a venv named cp3_3.13
+    bfs_root = tmp_path / "bfs_root"
+    bfs_root.mkdir()
+    cp3_venv = bfs_root / "cp3_3.13"
+    (cp3_venv / "Scripts").mkdir(parents=True)
+    (cp3_venv / "Scripts" / "python.exe").write_text("")
+    (cp3_venv / "bin").mkdir()
+    (cp3_venv / "bin" / "python").write_text("")
+
+    from bfs2.preprocessing import denoise as denoise_mod
+
+    monkeypatch.setattr(denoise_mod, "_find_bfs_root_candidates", lambda: [bfs_root])
+
+    captured: dict = {}
+
+    def fake_all_channels_task(**kwargs):
+        captured.update(kwargs)
+        return 0, "ok", 1
+
+    monkeypatch.setattr(denoise_parallel, "denoise_all_channels_task", fake_all_channels_task)
+
+    params = {
+        "cp3_env_type": "venv",
+        "cp3_env_name": "cp3_3.13",
+        "denoise_method": "constant",
+        "denoise_channels": "1",
+        "tp_range": "1-1",
+        "denoise_eval_mode": "3d",
+        "gpu_workers": 4,
+        "gpu_slots_per_device": 1,
+        "const_ch1_raw_max": 200,
+        "const_ch1_out_min": 0.05,
+        "const_ch1_out_max": 1.5,
+    }
+
+    exit_code, _ = denoise_parallel.denoise_cp3_parallel(
+        raw_path=str(input_dir),
+        output_dir=str(output_dir),
+        params=params,
+        scene_idx=0,
+        gpu_devices=[0],
+    )
+
+    assert exit_code == 0
+    resolved_python = captured["cp3_python"]
+    assert resolved_python is not None
+    assert Path(resolved_python).parent.parent == cp3_venv
 
 
 @pytest.mark.unit
