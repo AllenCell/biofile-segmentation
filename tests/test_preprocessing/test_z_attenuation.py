@@ -63,8 +63,8 @@ def test_run_z_attenuation_correction_parameter_routing(temp_output_dir):
         mock_run.assert_called_once()
         call_args = mock_run.call_args[1]
 
-        assert call_args["input_dir"] == str(input_dir)
-        assert call_args["output_dir"] == str(output_dir)
+        assert call_args["input_dir"] == str(input_dir.resolve())
+        assert call_args["output_dir"] == str(output_dir.resolve())
         assert call_args["pattern"] == "*_T*.tif"
         assert call_args["use_gpu"] is True
         assert call_args["z_model"] == "exp"
@@ -90,7 +90,7 @@ def test_run_z_attenuation_correction_diagnostic_paths(temp_output_dir):
         )
 
         call_args = mock_run.call_args[1]
-        qc_dir = output_dir / "QC_Diagnostics"
+        qc_dir = output_dir.resolve() / "QC_Diagnostics"
 
         # Check diagnostic paths
         assert call_args["plots_pdf_name"] == str(qc_dir / "Normalization_QC.pdf")
@@ -490,3 +490,317 @@ def test_run_z_attenuation_correction_skip_if_exists_flag(temp_output_dir):
         run_z_attenuation_correction(input_dir=str(input_dir), output_dir=str(output_dir), skip_if_exists=True)
         assert mock_run.call_args[1]["overwrite"] is False
         assert mock_run.call_args[1]["skip_if_exists"] is True
+
+
+# --------------------------------------------------------------------------- #
+# Regression: path doubling when output_dir is relative
+# --------------------------------------------------------------------------- #
+@pytest.mark.unit
+def test_relative_output_dir_is_resolved_to_absolute(temp_output_dir, monkeypatch):
+    """Bug A regression: when the orchestrator passes a relative output_dir,
+    the wrapper must resolve it to absolute so downstream ``out_dir / csv_name``
+    joins don't duplicate the prefix (``<out>/<out>/QC_Diagnostics/...``).
+    """
+    from bfs2.preprocessing.z_attenuation import run_z_attenuation_correction
+
+    monkeypatch.chdir(temp_output_dir)
+    (temp_output_dir / "rel_in").mkdir()
+    # Intentionally pass RELATIVE paths — the shape the orchestrator uses.
+    rel_in = "rel_in"
+    rel_out = "rel_out"
+
+    with patch("bfs2.preprocessing.z_attenuation._run_z_normalization") as mock_run:
+        mock_run.return_value = None
+        run_z_attenuation_correction(input_dir=rel_in, output_dir=rel_out, use_gpu=False)
+
+        call_args = mock_run.call_args[1]
+        expected_out = (temp_output_dir / rel_out).resolve()
+        expected_qc = expected_out / "QC_Diagnostics"
+
+        # output_dir must be absolute (no doubling risk downstream)
+        assert call_args["output_dir"] == str(expected_out)
+        # All pre-joined diag paths must start with the resolved qc_dir exactly once
+        for key in ("plots_pdf_name", "time_params_csv", "time_series_csv", "z_fits_csv", "csv_name"):
+            val = call_args[key]
+            assert val.startswith(str(expected_qc)), f"{key} = {val}"
+            assert val.count(str(expected_qc)) == 1, f"{key} duplicated: {val}"
+
+
+# --------------------------------------------------------------------------- #
+# Bug B: multi-GPU scheduler wiring
+# --------------------------------------------------------------------------- #
+@pytest.mark.unit
+def test_new_gpu_scheduler_parameters_exposed():
+    """Wrapper exposes gpu_devices / slots_per_gpu / vram_per_slot_gb and
+    forwards them to the internal ``_run_z_normalization`` impl."""
+    import inspect
+
+    from bfs2.preprocessing.z_attenuation import _run_z_normalization, run_z_attenuation_correction
+
+    for fn in (run_z_attenuation_correction, _run_z_normalization):
+        params = inspect.signature(fn).parameters
+        for p in ("gpu_devices", "slots_per_gpu", "vram_per_slot_gb"):
+            assert p in params, f"{fn.__name__} missing {p}"
+
+
+@pytest.mark.unit
+def test_run_z_attenuation_forwards_gpu_scheduler_args(temp_output_dir):
+    """Explicit gpu_devices / slots_per_gpu values must land in the impl call."""
+    from bfs2.preprocessing.z_attenuation import run_z_attenuation_correction
+
+    input_dir = temp_output_dir / "input"
+    input_dir.mkdir(parents=True, exist_ok=True)
+    output_dir = temp_output_dir / "output"
+
+    with patch("bfs2.preprocessing.z_attenuation._run_z_normalization") as mock_run:
+        mock_run.return_value = None
+        run_z_attenuation_correction(
+            input_dir=str(input_dir),
+            output_dir=str(output_dir),
+            gpu_devices=[0, 1],
+            slots_per_gpu=2,
+            vram_per_slot_gb=4.5,
+        )
+        call_args = mock_run.call_args[1]
+        assert call_args["gpu_devices"] == [0, 1]
+        assert call_args["slots_per_gpu"] == 2
+        assert call_args["vram_per_slot_gb"] == 4.5
+
+
+@pytest.mark.unit
+def test_no_per_worker_free_all_blocks_calls():
+    """Bug B guardrail: the racy per-worker ``free_all_blocks()`` sites must
+    stay deleted so concurrent slots-per-device don't trample each other.
+
+    There must be exactly ONE ``cp.get_default_memory_pool().free_all_blocks()``
+    site left — the single post-loop cleanup under ``bind_gpu_device(dev)``.
+    """
+    from pathlib import Path
+
+    src = Path(__file__).resolve().parents[2] / "bfs2" / "preprocessing" / "z_attenuation.py"
+    text = src.read_text()
+    assert text.count("cp.get_default_memory_pool().free_all_blocks()") == 1, (
+        "Per-worker pool frees reintroduced — this is the exact race that produced "
+        "cudaErrorIllegalAddress; keep only the single post-loop cleanup."
+    )
+    assert text.count("cp.get_default_pinned_memory_pool().free_all_blocks()") == 1
+
+
+# --------------------------------------------------------------------------- #
+# Direct tests for the extracted dispatch + cleanup helpers
+# --------------------------------------------------------------------------- #
+@pytest.mark.unit
+def test_dispatch_apply_loop_serial_path():
+    """workers <= 1 → serial loop; consume called once per file in order."""
+    from bfs2.preprocessing.z_attenuation import _dispatch_apply_loop
+
+    files = ["a", "b", "c"]
+    seen = []
+
+    def process(p):
+        return ([{"f": p}], (p, 0, None, False, 1.0))
+
+    def consume(r, it):
+        seen.append((r[0]["f"], it[0]))
+
+    devices = _dispatch_apply_loop(
+        files=files,
+        process_file=process,
+        consume=consume,
+        workers=1,
+        use_gpu=True,
+        gpu_devices="auto",
+        slots_per_gpu=None,
+        vram_per_slot_gb=3.0,
+    )
+    assert devices == []
+    assert [s[0] for s in seen] == files
+
+
+@pytest.mark.unit
+def test_dispatch_apply_loop_cpu_fallback_uses_threadpool():
+    """When use_gpu=False the helper takes the CPU ThreadPoolExecutor branch
+    and never builds a GPUDeviceScheduler."""
+    from bfs2.preprocessing import z_attenuation as zatt
+
+    files = ["a", "b", "c", "d"]
+    consumed = []
+
+    def process(p):
+        return ([{"f": p}], (p, 0, None, False, 1.0))
+
+    def consume(r, it):
+        consumed.append(r[0]["f"])
+
+    with patch.object(zatt, "GPUDeviceScheduler") as mock_sched:
+        devices = zatt._dispatch_apply_loop(
+            files=files,
+            process_file=process,
+            consume=consume,
+            workers=2,
+            use_gpu=False,
+            gpu_devices="auto",
+            slots_per_gpu=None,
+            vram_per_slot_gb=3.0,
+        )
+
+    assert devices == []
+    mock_sched.assert_not_called()
+    assert sorted(consumed) == sorted(files)
+
+
+@pytest.mark.unit
+def test_dispatch_apply_loop_multi_gpu_round_robin():
+    """With use_gpu=True and N detected GPUs, files dispatch through
+    GPUDeviceScheduler.acquire_any() and every device sees work."""
+    from contextlib import contextmanager
+
+    from bfs2.preprocessing import z_attenuation as zatt
+
+    files = ["a", "b", "c", "d"]
+    seen_devices: list[int] = []
+    consumed = []
+
+    def process(p):
+        return ([{"f": p}], (p, 0, None, False, 1.0))
+
+    def consume(r, it):
+        consumed.append(r[0]["f"])
+
+    fake_scheduler = MagicMock()
+    fake_scheduler.total_slots = 4
+
+    @contextmanager
+    def _acquire_any():
+        # Round-robin device id derived from how many calls have been made.
+        seen_devices.append(len(seen_devices) % 2)
+        yield seen_devices[-1]
+
+    fake_scheduler.acquire_any.side_effect = _acquire_any
+
+    with (
+        patch.object(zatt, "_HAVE_CUPY", True),
+        patch.object(zatt, "resolve_gpu_devices", return_value=[0, 1]),
+        patch.object(zatt, "autotune_gpu_slots_per_device", return_value=2),
+        patch.object(zatt, "GPUDeviceScheduler", return_value=fake_scheduler),
+    ):
+        devices = zatt._dispatch_apply_loop(
+            files=files,
+            process_file=process,
+            consume=consume,
+            workers=2,
+            use_gpu=True,
+            gpu_devices="auto",
+            slots_per_gpu=None,
+            vram_per_slot_gb=3.0,
+        )
+
+    assert devices == [0, 1]
+    assert set(seen_devices) == {0, 1}, "both GPUs must receive at least one file"
+    assert sorted(consumed) == sorted(files)
+    # ThreadPoolExecutor should be sized to the scheduler's total slots
+    assert fake_scheduler.acquire_any.call_count == len(files)
+
+
+@pytest.mark.unit
+def test_dispatch_apply_loop_explicit_slots_per_gpu_skips_autotune():
+    """When slots_per_gpu is provided, autotune_gpu_slots_per_device is not called."""
+    from contextlib import contextmanager
+
+    from bfs2.preprocessing import z_attenuation as zatt
+
+    fake_scheduler = MagicMock()
+    fake_scheduler.total_slots = 6
+
+    @contextmanager
+    def _acq():
+        yield 0
+
+    fake_scheduler.acquire_any.side_effect = _acq
+
+    def process(p):
+        return ([], (p, 0, None, False, 1.0))
+
+    def consume(r, it):
+        pass
+
+    with (
+        patch.object(zatt, "_HAVE_CUPY", True),
+        patch.object(zatt, "resolve_gpu_devices", return_value=[0, 1, 2]),
+        patch.object(zatt, "autotune_gpu_slots_per_device") as auto,
+        patch.object(zatt, "GPUDeviceScheduler", return_value=fake_scheduler) as sched_ctor,
+    ):
+        zatt._dispatch_apply_loop(
+            files=["x"],
+            process_file=process,
+            consume=consume,
+            workers=2,
+            use_gpu=True,
+            gpu_devices=[0, 1, 2],
+            slots_per_gpu=2,
+            vram_per_slot_gb=3.0,
+        )
+
+    auto.assert_not_called()
+    sched_ctor.assert_called_once()
+    assert sched_ctor.call_args.kwargs["slots_per_device"] == 2
+
+
+@pytest.mark.unit
+def test_release_gpu_pools_no_devices_is_noop():
+    """Empty device list (CPU/serial mode) must skip cleanup entirely."""
+    from bfs2.preprocessing import z_attenuation as zatt
+
+    with patch.object(zatt, "bind_gpu_device") as mock_bind:
+        zatt._release_gpu_pools([])
+    mock_bind.assert_not_called()
+
+
+@pytest.mark.unit
+def test_release_gpu_pools_runs_once_per_device():
+    """Cleanup binds each device exactly once and frees both pools under that
+    bind context."""
+    from contextlib import contextmanager
+
+    from bfs2.preprocessing import z_attenuation as zatt
+
+    bound_devices: list[int] = []
+
+    @contextmanager
+    def fake_bind(dev):
+        bound_devices.append(dev)
+        yield dev
+
+    fake_cp = MagicMock()
+    with (
+        patch.object(zatt, "_HAVE_CUPY", True),
+        patch.object(zatt, "bind_gpu_device", side_effect=fake_bind),
+        patch.object(zatt, "cp", fake_cp),
+    ):
+        zatt._release_gpu_pools([0, 1])
+
+    assert bound_devices == [0, 1]
+    assert fake_cp.get_default_memory_pool.return_value.free_all_blocks.call_count == 2
+    assert fake_cp.get_default_pinned_memory_pool.return_value.free_all_blocks.call_count == 2
+
+
+@pytest.mark.unit
+def test_release_gpu_pools_swallows_cupy_errors():
+    """A CuPy error during cleanup must not propagate (best-effort drain)."""
+    from contextlib import contextmanager
+
+    from bfs2.preprocessing import z_attenuation as zatt
+
+    @contextmanager
+    def fake_bind(dev):
+        yield dev
+
+    fake_cp = MagicMock()
+    fake_cp.get_default_memory_pool.return_value.free_all_blocks.side_effect = RuntimeError("boom")
+
+    with (
+        patch.object(zatt, "_HAVE_CUPY", True),
+        patch.object(zatt, "bind_gpu_device", side_effect=fake_bind),
+        patch.object(zatt, "cp", fake_cp),
+    ):
+        zatt._release_gpu_pools([0])  # must not raise

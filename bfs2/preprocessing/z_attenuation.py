@@ -90,6 +90,12 @@ from tifffile import TiffWriter, imread, imwrite
 from tifffile import memmap as tiff_memmap
 from tqdm import tqdm
 
+from bfs2.utils.gpu_scheduler import (
+    GPUDeviceScheduler,
+    autotune_gpu_slots_per_device,
+    bind_gpu_device,
+    resolve_gpu_devices,
+)
 from bfs2.utils.xp import HAS_CUPY as _HAVE_CUPY
 from bfs2.utils.xp import xp_median, xp_percentile
 
@@ -632,11 +638,6 @@ def apply_and_write_full(
             out = cp.maximum(out, 0).astype(dtype, copy=False)
         out_np = cp.asnumpy(out)
         del g, bg, gz, out
-        try:
-            cp.get_default_memory_pool().free_all_blocks()
-            cp.get_default_pinned_memory_pool().free_all_blocks()
-        except Exception:
-            pass
     else:
         a = vol3d.astype(np.float32, copy=False)
         bg = info["bg"][:, None, None]
@@ -750,11 +751,6 @@ def apply_and_write_full_async(
             out = cp.maximum(out, 0).astype(dtype, copy=False)
         out_np = cp.asnumpy(out)
         del g, bg, gz, out
-        try:
-            cp.get_default_memory_pool().free_all_blocks()
-            cp.get_default_pinned_memory_pool().free_all_blocks()
-        except Exception:
-            pass
     else:
         a = vol3d.astype(np.float32, copy=False)
         bg = info["bg"][:, None, None]
@@ -875,6 +871,104 @@ def choose_time_model(
     return ("exp" if use_exp else "ma", model_exp, model_ma, rmse_exp, rmse_ma, float(a), float(b))
 
 
+def _release_gpu_pools(devices):
+    """Drain CuPy memory pools on each device after worker pool shutdown.
+
+    Safe to call from a single thread once all GPU workers have completed —
+    this is what replaces the racy per-worker ``free_all_blocks()`` calls.
+    """
+    if not devices or not _HAVE_CUPY:
+        return
+    for dev in devices:
+        with bind_gpu_device(dev):
+            try:
+                cp.get_default_memory_pool().free_all_blocks()
+                cp.get_default_pinned_memory_pool().free_all_blocks()
+            except Exception:
+                pass
+
+
+def _dispatch_apply_loop(
+    files,
+    process_file,
+    consume,
+    workers: int,
+    use_gpu: bool,
+    gpu_devices,
+    slots_per_gpu,
+    vram_per_slot_gb: float,
+):
+    """Run ``process_file`` over ``files`` and feed results to ``consume``.
+
+    Three modes:
+    - ``workers <= 1``: serial loop.
+    - GPU available: one ``ThreadPoolExecutor`` of size
+      ``n_gpus * slots_per_gpu`` with each task pinned via
+      ``GPUDeviceScheduler.acquire_any()`` for round-robin device binding
+      with per-device concurrency.
+    - CPU fallback: original ``ThreadPoolExecutor(workers)``.
+
+    Returns the list of devices the scheduler was constructed with (empty in
+    CPU/serial modes) so the caller can release the matching CuPy pools.
+    """
+    scheduler_devices: list[int] = []
+
+    if workers <= 1:
+        for p in tqdm(files, desc="[Process] Apply Z+Time gains"):
+            r, it = process_file(p)
+            consume(r, it)
+        return scheduler_devices
+
+    scheduler_devices = resolve_gpu_devices(gpu_devices, fallback=0, use_gpu=True) if (use_gpu and _HAVE_CUPY) else []
+
+    if scheduler_devices:
+        if slots_per_gpu is None:
+            tuned = [
+                autotune_gpu_slots_per_device(
+                    requested_slots=None,
+                    n_workers=int(workers),
+                    device=dev,
+                    vram_per_slot_gb=float(vram_per_slot_gb),
+                )
+                for dev in scheduler_devices
+            ]
+            spd = max(1, min(tuned)) if tuned else 1
+        else:
+            spd = max(1, int(slots_per_gpu))
+
+        scheduler = GPUDeviceScheduler(
+            devices=scheduler_devices,
+            slots_per_device=spd,
+            use_gpu=True,
+            label="z_attenuation",
+        )
+        logging.info(
+            f"Multi-GPU z-attenuation: devices={scheduler_devices} x {spd} "
+            f"slot(s)/device = {scheduler.total_slots} concurrent file(s) "
+            f"across {len(files)} file(s)"
+        )
+
+        def _submit(p):
+            with scheduler.acquire_any():
+                return process_file(p)
+
+        pool_size = scheduler.total_slots
+    else:
+
+        def _submit(p):
+            return process_file(p)
+
+        pool_size = int(workers)
+
+    with ThreadPoolExecutor(max_workers=pool_size) as ex:
+        futs = {ex.submit(_submit, p): p for p in files}
+        for fut in tqdm(as_completed(futs), total=len(futs), desc="[Process] Apply Z+Time gains"):
+            r, it = fut.result()
+            consume(r, it)
+
+    return scheduler_devices
+
+
 # ---------------- main internal run function ----------------
 def _run_z_normalization(
     input_dir: str,
@@ -948,6 +1042,9 @@ def _run_z_normalization(
     params_dict: dict[str, Any] | None = None,
     regenerate_plots_only: bool = False,
     diag_data_file: str = "z_attenuation_diag.pkl",
+    gpu_devices: list[int] | str | None = "auto",
+    slots_per_gpu: int | None = None,
+    vram_per_slot_gb: float = 3.0,
 ):
     """Internal function that performs z-attenuation and photobleaching correction.
 
@@ -1266,9 +1363,7 @@ def _run_z_normalization(
             # Time gains are not independently clamped to max_gain; the total
             # product (z × t) is clamped in the per-file processing step.
             gains_t = (
-                np.clip(gains_t_raw, 1.0, None).astype(np.float32)
-                if boost_only_t
-                else gains_t_raw.astype(np.float32)
+                np.clip(gains_t_raw, 1.0, None).astype(np.float32) if boost_only_t else gains_t_raw.astype(np.float32)
             )
             for pth, g_raw, g in zip(lst, gains_t_raw, gains_t):
                 time_gain_raw_by_file[pth] = float(g_raw)
@@ -1377,9 +1472,7 @@ def _run_z_normalization(
             # Time gains are not independently clamped to max_gain; the total
             # product (z × t) is clamped in the per-file processing step.
             gains_t = (
-                np.clip(gains_t_raw, 1.0, None).astype(np.float32)
-                if boost_only_t
-                else gains_t_raw.astype(np.float32)
+                np.clip(gains_t_raw, 1.0, None).astype(np.float32) if boost_only_t else gains_t_raw.astype(np.float32)
             )
             for pth, g_raw, g in zip(lst, gains_t_raw, gains_t):
                 time_gain_raw_by_file[pth] = float(g_raw)
@@ -1570,13 +1663,6 @@ def _run_z_normalization(
 
         if arr.ndim == 3:
             r, info, reused_z, target_val = _handle(arr, ch)
-            # cleanup
-            if _HAVE_CUPY:
-                try:
-                    cp.get_default_memory_pool().free_all_blocks()
-                    cp.get_default_pinned_memory_pool().free_all_blocks()
-                except Exception:
-                    pass
             del arr
             gc.collect()
             return r, (ch, t, info, reused_z, target_val)
@@ -1591,12 +1677,6 @@ def _run_z_normalization(
                 last_info = info
                 reused_z = reused_z or rz
                 target_val = tv
-            if _HAVE_CUPY:
-                try:
-                    cp.get_default_memory_pool().free_all_blocks()
-                    cp.get_default_pinned_memory_pool().free_all_blocks()
-                except Exception:
-                    pass
             del arr
             gc.collect()
             return all_rows, (ch, t, last_info, reused_z, target_val)
@@ -1604,86 +1684,56 @@ def _run_z_normalization(
             del arr
             raise ValueError(f"Unsupported shape {arr.shape} for {p}")
 
-    # run (optionally parallel)
-    if workers <= 1:
-        for p in tqdm(files, desc="[Process] Apply Z+Time gains"):
-            r, it = _process_file(p)
-            rows.extend(r)
-            ch, t, info, reused_z, target_val = it
-            if info is not None:
-                # Pre/post SNR along z for overlays
-                stat = info["stat_model"]
-                noise_sigma = info["noise_sigma"]
-                snr_pre_z = (stat / np.clip(noise_sigma, 1e-6, None)).astype(np.float32)
-                post_stat = stat * info["gain_z"]
-                post_noise = noise_sigma * info["gain_z"]
-                snr_post_z = (post_stat / np.clip(post_noise, 1e-6, None)).astype(np.float32)
-                z_overlays[(ch, t)] = {
-                    "stat": (info["stat"] if not reused_z else None),
-                    "stat_model": info["stat_model"],
-                    "post": info["stat_model"] * info["gain_z"],
-                    "z_fit_start": info["z_fit_start"],
-                    "reused": reused_z,
-                    "snr_pre_z": snr_pre_z,
-                    "snr_post_z": snr_post_z,
+    def _consume(r, it):
+        rows.extend(r)
+        ch, t, info, reused_z, target_val = it
+        if info is None:
+            return
+        stat = info["stat_model"]
+        noise_sigma = info["noise_sigma"]
+        snr_pre_z = (stat / np.clip(noise_sigma, 1e-6, None)).astype(np.float32)
+        post_stat = stat * info["gain_z"]
+        post_noise = noise_sigma * info["gain_z"]
+        snr_post_z = (post_stat / np.clip(post_noise, 1e-6, None)).astype(np.float32)
+        z_overlays[(ch, t)] = {
+            "stat": (info["stat"] if not reused_z else None),
+            "stat_model": info["stat_model"],
+            "post": info["stat_model"] * info["gain_z"],
+            "z_fit_start": info["z_fit_start"],
+            "reused": reused_z,
+            "snr_pre_z": snr_pre_z,
+            "snr_post_z": snr_post_z,
+        }
+        if (not reused_z) and save_z_fits and info.get("z_model_used", "exp") == "exp":
+            z_fit_rows.append(
+                {
+                    "channel": ch,
+                    "time_index": t,
+                    "z_len": len(info["stat_model"]),
+                    "z_fit_start": int(info["z_fit_start"]),
+                    "z_exp_a": float(info.get("z_exp_a", np.nan)),
+                    "z_exp_b": float(info.get("z_exp_b", np.nan)),
+                    "target_value": float(target_val),
+                    "target_percentile": float(target_percentile),
+                    "z_model_used": info.get("z_model_used", "exp"),
+                    "boost_only_z": int(bool(boost_only_z)),
+                    "z_boost_min_index": int(z_boost_min_index) if z_boost_min_index is not None else -1,
+                    "z_boost_min_frac": float(z_boost_min_frac) if z_boost_min_frac is not None else np.nan,
                 }
-                if (not reused_z) and save_z_fits and info.get("z_model_used", "exp") == "exp":
-                    z_fit_rows.append(
-                        {
-                            "channel": ch,
-                            "time_index": t,
-                            "z_len": len(info["stat_model"]),
-                            "z_fit_start": int(info["z_fit_start"]),
-                            "z_exp_a": float(info.get("z_exp_a", np.nan)),
-                            "z_exp_b": float(info.get("z_exp_b", np.nan)),
-                            "target_value": float(target_val),
-                            "target_percentile": float(target_percentile),
-                            "z_model_used": info.get("z_model_used", "exp"),
-                            "boost_only_z": int(bool(boost_only_z)),
-                            "z_boost_min_index": int(z_boost_min_index) if z_boost_min_index is not None else -1,
-                            "z_boost_min_frac": float(z_boost_min_frac) if z_boost_min_frac is not None else np.nan,
-                        }
-                    )
-    else:
-        with ThreadPoolExecutor(max_workers=int(workers)) as ex:
-            futs = {ex.submit(_process_file, p): p for p in files}
-            for fut in tqdm(as_completed(futs), total=len(futs), desc="[Process] Apply Z+Time gains"):
-                r, it = fut.result()
-                rows.extend(r)
-                ch, t, info, reused_z, target_val = it
-                if info is not None:
-                    stat = info["stat_model"]
-                    noise_sigma = info["noise_sigma"]
-                    snr_pre_z = (stat / np.clip(noise_sigma, 1e-6, None)).astype(np.float32)
-                    post_stat = stat * info["gain_z"]
-                    post_noise = noise_sigma * info["gain_z"]
-                    snr_post_z = (post_stat / np.clip(post_noise, 1e-6, None)).astype(np.float32)
-                    z_overlays[(ch, t)] = {
-                        "stat": (info["stat"] if not reused_z else None),
-                        "stat_model": info["stat_model"],
-                        "post": info["stat_model"] * info["gain_z"],
-                        "z_fit_start": info["z_fit_start"],
-                        "reused": reused_z,
-                        "snr_pre_z": snr_pre_z,
-                        "snr_post_z": snr_post_z,
-                    }
-                    if (not reused_z) and save_z_fits and info.get("z_model_used", "exp") == "exp":
-                        z_fit_rows.append(
-                            {
-                                "channel": ch,
-                                "time_index": t,
-                                "z_len": len(info["stat_model"]),
-                                "z_fit_start": int(info["z_fit_start"]),
-                                "z_exp_a": float(info.get("z_exp_a", np.nan)),
-                                "z_exp_b": float(info.get("z_exp_b", np.nan)),
-                                "target_value": float(target_val),
-                                "target_percentile": float(target_percentile),
-                                "z_model_used": info.get("z_model_used", "exp"),
-                                "boost_only_z": int(bool(boost_only_z)),
-                                "z_boost_min_index": int(z_boost_min_index) if z_boost_min_index is not None else -1,
-                                "z_boost_min_frac": float(z_boost_min_frac) if z_boost_min_frac is not None else np.nan,
-                            }
-                        )
+            )
+
+    # run (optionally parallel)
+    scheduler_devices = _dispatch_apply_loop(
+        files=files,
+        process_file=_process_file,
+        consume=_consume,
+        workers=int(workers),
+        use_gpu=bool(use_gpu),
+        gpu_devices=gpu_devices,
+        slots_per_gpu=slots_per_gpu,
+        vram_per_slot_gb=float(vram_per_slot_gb),
+    )
+    _release_gpu_pools(scheduler_devices)
 
     # Wait for all async writes to complete before writing CSVs
     if saver is not None:
@@ -1898,6 +1948,9 @@ def run_z_attenuation_correction(
     params_dict: dict[str, Any] | None = None,
     debug_mode: bool = False,
     regenerate_plots_only: bool = False,
+    gpu_devices: list[int] | str | None = "auto",
+    slots_per_gpu: int | None = None,
+    vram_per_slot_gb: float = 3.0,
     **kwargs,
 ) -> str:
     """Run z-attenuation and photobleaching correction.
@@ -2014,8 +2067,8 @@ def run_z_attenuation_correction(
     """
     log_step("Starting z-attenuation correction", debug_mode)
 
-    input_dir = Path(input_dir)
-    output_dir = Path(output_dir)
+    input_dir = Path(input_dir).resolve()
+    output_dir = Path(output_dir).resolve()
 
     # Create QC_Diagnostics subfolder for diagnostic outputs
     qc_dir = output_dir / "QC_Diagnostics"
@@ -2089,6 +2142,9 @@ def run_z_attenuation_correction(
         "csv_name": str(qc_dir / "z_time_gains.csv"),
         "regenerate_plots_only": regenerate_plots_only,
         "diag_data_file": str(qc_dir / "z_attenuation_diag.pkl"),
+        "gpu_devices": gpu_devices,
+        "slots_per_gpu": slots_per_gpu,
+        "vram_per_slot_gb": vram_per_slot_gb,
     }
 
     # Merge in any additional kwargs

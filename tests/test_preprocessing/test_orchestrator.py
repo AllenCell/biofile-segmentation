@@ -9,6 +9,7 @@ from bfs2.preprocessing.orchestrator import (
     _evaluate_scene_skip,
     _parse_channel_filter,
     _parse_tp_count,
+    _resolve_expected_scene_indices,
     _scene_preprocessing_complete,
     run_preprocessing_pipeline,
 )
@@ -360,3 +361,95 @@ def test_evaluate_scene_skip_uses_absolute_path_in_log(tmp_path, caplog):
         )
     # The diagnostic log should contain the absolute path so users can verify location.
     assert str(raw_dir.resolve()) in caplog.text or str(raw_dir) in caplog.text
+
+
+@pytest.mark.unit
+def test_evaluate_scene_skip_with_expected_indices_rejects_partial(tmp_path, caplog):
+    """Prior partial run left only S0; expected_scene_indices=[0,1,2] must NOT skip."""
+    raw_dir = tmp_path / "Raw_Crop"
+    raw_dir.mkdir()
+    sd = raw_dir / "sample_S0"
+    sd.mkdir()
+    (sd / "sample_S0_C0_T0001.tif").write_bytes(b"")
+
+    with caplog.at_level(logging.INFO, logger="bfs2.preprocessing.orchestrator"):
+        triggered = _evaluate_scene_skip(
+            "save_raw",
+            raw_dir,
+            "sample",
+            "all",
+            {},
+            logging.getLogger("bfs2.preprocessing.orchestrator"),
+            expected_scene_indices=[0, 1, 2],
+        )
+    assert triggered is False
+    assert "sample S1" in caplog.text or "sample_S1" in caplog.text
+
+
+@pytest.mark.unit
+def test_evaluate_scene_skip_with_expected_indices_accepts_complete(tmp_path):
+    raw_dir = tmp_path / "Raw_Crop"
+    raw_dir.mkdir()
+    for s in (0, 1, 2):
+        sd = raw_dir / f"sample_S{s}"
+        sd.mkdir()
+        (sd / f"sample_S{s}_C0_T0001.tif").write_bytes(b"")
+
+    triggered = _evaluate_scene_skip(
+        "save_raw",
+        raw_dir,
+        "sample",
+        "all",
+        {},
+        logging.getLogger("bfs2.preprocessing.orchestrator"),
+        expected_scene_indices=[0, 1, 2],
+    )
+    assert triggered is True
+
+
+@pytest.mark.unit
+def test_evaluate_scene_skip_with_empty_expected_indices_returns_false(tmp_path, caplog):
+    raw_dir = tmp_path / "Raw_Crop"
+    raw_dir.mkdir()
+    with caplog.at_level(logging.INFO, logger="bfs2.preprocessing.orchestrator"):
+        triggered = _evaluate_scene_skip(
+            "save_raw",
+            raw_dir,
+            "sample",
+            "all",
+            {},
+            logging.getLogger("bfs2.preprocessing.orchestrator"),
+            expected_scene_indices=[],
+        )
+    assert triggered is False
+
+
+@pytest.mark.unit
+def test_resolve_expected_scene_indices_parses_explicit_list(tmp_path):
+    result = _resolve_expected_scene_indices(
+        "0,2,4",
+        str(tmp_path / "fake.nd2"),
+        logging.getLogger("bfs2.preprocessing.orchestrator"),
+    )
+    assert result == [0, 2, 4]
+
+
+@pytest.mark.unit
+def test_resolve_expected_scene_indices_returns_none_on_unreadable_all(tmp_path):
+    # "all" needs to open source metadata; a nonexistent path returns None.
+    result = _resolve_expected_scene_indices(
+        "all",
+        str(tmp_path / "does-not-exist.nd2"),
+        logging.getLogger("bfs2.preprocessing.orchestrator"),
+    )
+    assert result is None
+
+
+@pytest.mark.unit
+def test_resolve_expected_scene_indices_returns_none_on_unparseable(tmp_path):
+    result = _resolve_expected_scene_indices(
+        "not,a,number",
+        str(tmp_path / "fake.nd2"),
+        logging.getLogger("bfs2.preprocessing.orchestrator"),
+    )
+    assert result is None
