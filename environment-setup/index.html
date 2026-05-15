@@ -91,7 +91,9 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../installation/#installation-overview">Installation Overview</a>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../installation/#quick-install-recommended-install-scripts">Quick Install (Recommended): Install Scripts</a>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#standalone-installer-recommended">Standalone Installer (Recommended)</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#install-scripts-alternative">Install Scripts (Alternative)</a>
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="../installation/#windows">Windows</a>
     </li>
@@ -369,6 +371,12 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#napari-crashes">Napari Crashes</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#multiple-reader-error-opening-zarr-files">Multiple Reader Error Opening Zarr Files</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#napari-zarr-version-mismatch-warning">Napari Zarr Version Mismatch Warning</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#indexerror-in-napari-volumetric-3d-mode">IndexError in Napari Volumetric (3D) Mode</a>
+    </li>
         </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/#testing-issues">Testing Issues</a>
@@ -419,8 +427,6 @@
     <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#23-channel-specification">2.3 Channel Specification</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#24-pixel-size-calibration">2.4 Pixel Size Calibration</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#25-worker-configuration">2.5 Worker Configuration</a>
     </li>
         </ul>
     </li>
@@ -494,17 +500,13 @@
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#71-input-selection">7.1 Input Selection</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#72-core-settings">7.2 Core Settings</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#72-structure-segmentation-nellie">7.2 Structure Segmentation (Nellie)</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#73-cellpose-parameters-nuclei">7.3 Cellpose Parameters (Nuclei)</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#73-core-settings">7.3 Core Settings</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#73b-cellpose-parameters-cellcytoplasm">7.3b Cellpose Parameters (Cell/Cytoplasm)</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#73c-anisotropy">7.3c Anisotropy</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#73-cellpose-parameters">7.3 Cellpose Parameters</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#74-segmentation-modes">7.4 Segmentation Modes</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#74b-gpu-model-configuration">7.4b GPU &amp; Model Configuration</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#75-roi-detection">7.5 ROI Detection</a>
     </li>
@@ -516,8 +518,6 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#79-preprocessing-3d-flows-mode">7.9 Preprocessing - 3D Flows Mode</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#79b-per-model-preprocessing">7.9b Per-Model Preprocessing</a>
-    </li>
     <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#710-merged-nuclei-detection">7.10 Merged Nuclei Detection</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#711-merged-nuclei-crop-preprocessing">7.11 Merged Nuclei Crop Preprocessing</a>
@@ -526,9 +526,7 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#713-io-settings">7.13 I/O Settings</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#714-multi-channel-input">7.14 Multi-Channel Input</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#715-debug-logging">7.15 Debug &amp; Logging</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#714-debug-logging">7.14 Debug &amp; Logging</a>
     </li>
         </ul>
     </li>
@@ -538,21 +536,11 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#82-core-parameters">8.2 Core Parameters</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#83-cost-function">8.3 Cost Function</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#83-gap-closing">8.3 Gap Closing</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#84-anisotropy">8.4 Anisotropy</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#84-division-detection">8.4 Division Detection</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#85-gap-closing">8.5 Gap Closing</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#86-cell-division-mitosis">8.6 Cell Division (Mitosis)</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#87-track-filtering">8.7 Track Filtering</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#88-gpu-configuration">8.8 GPU Configuration</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#89-parallel-processing">8.9 Parallel Processing</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#810-output">8.10 Output</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#85-post-filtering">8.5 Post-Filtering</a>
     </li>
         </ul>
     </li>
@@ -560,61 +548,21 @@
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#91-pixel-size-critical">9.1 Pixel Size (CRITICAL!)</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#92-input-mask-selection">9.2 Input &amp; Mask Selection</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#93-gpu-basic-measurements">9.3 GPU Basic Measurements</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#94-cellprofiler-measurements">9.4 CellProfiler Measurements</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#94a-core-cellprofiler-measurements">9.4a Core CellProfiler Measurements</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#94b-colocalization-measurements">9.4b Colocalization Measurements</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#94c-multi-mask-measurements">9.4c Multi-Mask Measurements</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#95-cellprofiler-channel-configuration">9.5 CellProfiler Channel Configuration</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#96-cellprofiler-advanced-parameters">9.6 CellProfiler Advanced Parameters</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#97-channel-configuration">9.7 Channel Configuration</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#98-timepoint-configuration">9.8 Timepoint Configuration</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#99-output-configuration">9.9 Output Configuration</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#910-gpu-configuration">9.10 GPU Configuration</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#911-parallel-processing-memory">9.11 Parallel Processing &amp; Memory</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#912-compartment-encoding">9.12 Compartment Encoding</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#913-control-flags">9.13 Control Flags</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#92-feature-categories">9.2 Feature Categories</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#10-postprocessing-parameters">10. Postprocessing Parameters</a>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#10-parameter-tuning-guide">10. Parameter Tuning Guide</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#101-overview">10.1 Overview</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#101-by-sample-type">10.1 By Sample Type</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#102-ome-zarr-conversion">10.2 OME-Zarr Conversion</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#102-by-imaging-quality">10.2 By Imaging Quality</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#103-folder-selection">10.3 Folder Selection</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#104-network-destination">10.4 Network Destination</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#103-by-performance-needs">10.3 By Performance Needs</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#11-parameter-tuning-guide">11. Parameter Tuning Guide</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#111-by-sample-type">11.1 By Sample Type</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#112-by-imaging-quality">11.2 By Imaging Quality</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#113-by-performance-needs">11.3 By Performance Needs</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#12-common-issues-solutions">12. Common Issues &amp; Solutions</a>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#11-common-issues-solutions">11. Common Issues &amp; Solutions</a>
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#over-segmentation-too-many-cells">Over-segmentation (too many cells)</a>
     </li>
@@ -632,19 +580,81 @@
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#13-appendices">13. Appendices</a>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#12-appendices">12. Appendices</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#13a-parameter-quick-reference">13.A Parameter Quick Reference</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#12a-parameter-quick-reference">12.A Parameter Quick Reference</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#13b-file-format-specifications">13.B File Format Specifications</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#12b-file-format-specifications">12.B File Format Specifications</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#13c-computational-requirements">13.C Computational Requirements</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#12c-computational-requirements">12.C Computational Requirements</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#13d-glossary">13.D Glossary</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#12d-glossary">12.D Glossary</a>
     </li>
         </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#document-information">Document Information</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../nellie_structure_tuning/">Nellie Structure Tuning</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../nellie_structure_tuning/#mental-model">Mental Model</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../nellie_structure_tuning/#before-tuning-parameters">Before Tuning Parameters</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../nellie_structure_tuning/#recommended-tuning-workflow">Recommended Tuning Workflow</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../nellie_structure_tuning/#quality-tuning">Quality Tuning</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#frangi-filter">Frangi Filter</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#labelling">Labelling</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#networking-branch-labels">Networking / Branch Labels</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../nellie_structure_tuning/#performance-tuning">Performance Tuning</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#seg_nellie_device">seg_nellie_device</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#seg_nellie_low_memory">seg_nellie_low_memory</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#seg_nellie_max_chunk_voxels">seg_nellie_max_chunk_voxels</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#seg_nellie_filter_max_threshold_samples">seg_nellie_filter_max_threshold_samples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#seg_nellie_label_flush_interval">seg_nellie_label_flush_interval</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../nellie_structure_tuning/#symptom-first-parameters-to-try">Symptom -&gt; First Parameters To Try</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#too-many-tiny-false-positives">Too many tiny false positives</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#missing-fine-real-structures">Missing fine real structures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#thick-structures-are-weak-or-broken">Thick structures are weak or broken</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#border-artifacts-at-crop-edges">Border artifacts at crop edges</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#branch-labels-are-messy-but-organelle-masks-look-good">Branch labels are messy but organelle masks look good</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#memory-or-runtime-problems">Memory or runtime problems</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../nellie_structure_tuning/#practical-starting-points">Practical Starting Points</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#small-puncta-like-structures">Small puncta-like structures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#tubular-reticular-structures">Tubular / reticular structures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#noisy-brightfield-like-input">Noisy brightfield-like input</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../nellie_structure_tuning/#notes">Notes</a>
     </li>
     </ul>
                   </li>
@@ -653,12 +663,6 @@
     <li class="toctree-l2"><a class="reference internal" href="../cli/#overview">Overview</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#quick-start">Quick Start</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../cli/#python-fire-cli-recommended">Python Fire CLI (recommended)</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../cli/#legacy-csv-based-cli">Legacy CSV-based CLI</a>
-    </li>
-        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#arguments">Arguments</a>
         <ul>
@@ -1107,9 +1111,9 @@
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="#environment-cp3yml">environment-cp3.yml</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="#environment-bfsyml">environment-BFS.yml</a>
+    <li class="toctree-l3"><a class="reference internal" href="#environment-bfs2yml">environment-bfs2.yml</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="#environment-bfs-gpuyml">environment-BFS-gpu.yml</a>
+    <li class="toctree-l3"><a class="reference internal" href="#environment-bfs2-gpuyml">environment-bfs2-gpu.yml</a>
     </li>
         </ul>
     </li>
@@ -1308,6 +1312,7 @@
 </li>
 <li>Purpose: All other operations (segmentation, tracking, GUI)</li>
 <li>Cellpose version: 4.0.7+ (latest)</li>
+<li>Nellie: 0.3+ (organelle segmentation, included automatically)</li>
 <li>Usage: Main pipeline, Streamlit GUI</li>
 </ol>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>┌─────────────────────────────────────────────────────────┐
@@ -1343,7 +1348,7 @@
 <li>Conda or Mamba installed</li>
 <li>Windows 10/11, macOS 10.14+, or Linux (Ubuntu 20.04+)</li>
 <li>10GB+ free disk space</li>
-<li>(Optional) NVIDIA GPU with CUDA 13.1 for GPU acceleration</li>
+<li>(Optional) NVIDIA GPU with CUDA 12.x for GPU acceleration</li>
 </ul>
 <h3 id="installation">Installation<a class="headerlink" href="#installation" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="c1"># 1. Clone repository</span>
@@ -1354,9 +1359,9 @@
 <a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a>conda<span class="w"> </span>env<span class="w"> </span>create<span class="w"> </span>-f<span class="w"> </span>environment-cp3.yml
 <a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a>
 <a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a><span class="c1"># 3. Create main BFS2 environment</span>
-<a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a>conda<span class="w"> </span>env<span class="w"> </span>create<span class="w"> </span>-f<span class="w"> </span>environment-BFS.yml
+<a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a>conda<span class="w"> </span>env<span class="w"> </span>create<span class="w"> </span>-f<span class="w"> </span>environment-bfs2.yml
 <a id="__codelineno-1-10" name="__codelineno-1-10" href="#__codelineno-1-10"></a><span class="c1"># OR for GPU support:</span>
-<a id="__codelineno-1-11" name="__codelineno-1-11" href="#__codelineno-1-11"></a>conda<span class="w"> </span>env<span class="w"> </span>create<span class="w"> </span>-f<span class="w"> </span>environment-BFS-gpu.yml
+<a id="__codelineno-1-11" name="__codelineno-1-11" href="#__codelineno-1-11"></a>conda<span class="w"> </span>env<span class="w"> </span>create<span class="w"> </span>-f<span class="w"> </span>environment-bfs2-gpu.yml
 <a id="__codelineno-1-12" name="__codelineno-1-12" href="#__codelineno-1-12"></a>
 <a id="__codelineno-1-13" name="__codelineno-1-13" href="#__codelineno-1-13"></a><span class="c1"># 4. Verify installations</span>
 <a id="__codelineno-1-14" name="__codelineno-1-14" href="#__codelineno-1-14"></a>conda<span class="w"> </span>activate<span class="w"> </span>BFS-cp3
@@ -1426,7 +1431,7 @@
 <h3 id="step-3-create-main-bfs2-environment">Step 3: Create Main BFS2 Environment<a class="headerlink" href="#step-3-create-main-bfs2-environment" title="Permanent link">&para;</a></h3>
 <p>The main environment for all operations except denoising.</p>
 <p><strong>Option A: CPU-only (Most users)</strong></p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>conda<span class="w"> </span>env<span class="w"> </span>create<span class="w"> </span>-f<span class="w"> </span>environment-BFS.yml
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>conda<span class="w"> </span>env<span class="w"> </span>create<span class="w"> </span>-f<span class="w"> </span>environment-bfs2.yml
 <a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>
 <a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="c1"># This takes 10-15 minutes</span>
 <a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="c1"># Creates environment named: BFS</span>
@@ -1436,7 +1441,7 @@
 <a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>nvidia-smi<span class="w">  </span><span class="c1"># Should show GPU info</span>
 <a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a>
 <a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a><span class="c1"># Create GPU environment</span>
-<a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a>conda<span class="w"> </span>env<span class="w"> </span>create<span class="w"> </span>-f<span class="w"> </span>environment-BFS-gpu.yml
+<a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a>conda<span class="w"> </span>env<span class="w"> </span>create<span class="w"> </span>-f<span class="w"> </span>environment-bfs2-gpu.yml
 <a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a>
 <a id="__codelineno-8-7" name="__codelineno-8-7" href="#__codelineno-8-7"></a><span class="c1"># This takes 10-15 minutes</span>
 <a id="__codelineno-8-8" name="__codelineno-8-8" href="#__codelineno-8-8"></a><span class="c1"># Creates environment named: BFS-gpu</span>
@@ -1513,7 +1518,7 @@
 <a id="__codelineno-14-4" name="__codelineno-14-4" href="#__codelineno-14-4"></a>
 <a id="__codelineno-14-5" name="__codelineno-14-5" href="#__codelineno-14-5"></a><span class="c1"># Update main environment</span>
 <a id="__codelineno-14-6" name="__codelineno-14-6" href="#__codelineno-14-6"></a>conda<span class="w"> </span>activate<span class="w"> </span>BFS
-<a id="__codelineno-14-7" name="__codelineno-14-7" href="#__codelineno-14-7"></a>conda<span class="w"> </span>env<span class="w"> </span>update<span class="w"> </span>-f<span class="w"> </span>environment-BFS.yml<span class="w"> </span>--prune
+<a id="__codelineno-14-7" name="__codelineno-14-7" href="#__codelineno-14-7"></a>conda<span class="w"> </span>env<span class="w"> </span>update<span class="w"> </span>-f<span class="w"> </span>environment-bfs2.yml<span class="w"> </span>--prune
 </code></pre></div>
 <h3 id="removing-environments">Removing Environments<a class="headerlink" href="#removing-environments" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a><span class="c1"># Remove CP3 environment</span>
@@ -1592,7 +1597,7 @@
 </code></pre></div></p>
 <p><strong>Solution 2: Use mamba (faster solver)</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a>conda<span class="w"> </span>install<span class="w"> </span>mamba<span class="w"> </span>-n<span class="w"> </span>base
-<a id="__codelineno-19-2" name="__codelineno-19-2" href="#__codelineno-19-2"></a>mamba<span class="w"> </span>env<span class="w"> </span>create<span class="w"> </span>-f<span class="w"> </span>environment-BFS.yml
+<a id="__codelineno-19-2" name="__codelineno-19-2" href="#__codelineno-19-2"></a>mamba<span class="w"> </span>env<span class="w"> </span>create<span class="w"> </span>-f<span class="w"> </span>environment-bfs2.yml
 </code></pre></div></p>
 <p><strong>Solution 3: Check internet connection</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-20-1" name="__codelineno-20-1" href="#__codelineno-20-1"></a><span class="c1"># Test conda forge access</span>
@@ -1652,13 +1657,13 @@
 <a id="__codelineno-25-4" name="__codelineno-25-4" href="#__codelineno-25-4"></a><span class="c1"># Install matching PyTorch</span>
 <a id="__codelineno-25-5" name="__codelineno-25-5" href="#__codelineno-25-5"></a><span class="c1"># CUDA 13.x: pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu130</span>
 <a id="__codelineno-25-6" name="__codelineno-25-6" href="#__codelineno-25-6"></a><span class="c1"># CUDA 12.x: pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu121</span>
-<a id="__codelineno-25-7" name="__codelineno-25-7" href="#__codelineno-25-7"></a><span class="c1"># CUDA 12.x (legacy): pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu121</span>
+<a id="__codelineno-25-7" name="__codelineno-25-7" href="#__codelineno-25-7"></a><span class="c1"># CUDA 11.x: pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu118</span>
 </code></pre></div></p>
 <hr />
 <h2 id="advanced-configuration">Advanced Configuration<a class="headerlink" href="#advanced-configuration" title="Permanent link">&para;</a></h2>
 <h3 id="custom-environment-location">Custom Environment Location<a class="headerlink" href="#custom-environment-location" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-26-1" name="__codelineno-26-1" href="#__codelineno-26-1"></a><span class="c1"># Specify custom location</span>
-<a id="__codelineno-26-2" name="__codelineno-26-2" href="#__codelineno-26-2"></a>conda<span class="w"> </span>env<span class="w"> </span>create<span class="w"> </span>-f<span class="w"> </span>environment-BFS.yml<span class="w"> </span>-p<span class="w"> </span>/custom/path/BFS
+<a id="__codelineno-26-2" name="__codelineno-26-2" href="#__codelineno-26-2"></a>conda<span class="w"> </span>env<span class="w"> </span>create<span class="w"> </span>-f<span class="w"> </span>environment-bfs2.yml<span class="w"> </span>-p<span class="w"> </span>/custom/path/BFS
 <a id="__codelineno-26-3" name="__codelineno-26-3" href="#__codelineno-26-3"></a>
 <a id="__codelineno-26-4" name="__codelineno-26-4" href="#__codelineno-26-4"></a><span class="c1"># Activate with full path</span>
 <a id="__codelineno-26-5" name="__codelineno-26-5" href="#__codelineno-26-5"></a>conda<span class="w"> </span>activate<span class="w"> </span>/custom/path/BFS
@@ -1705,7 +1710,7 @@
 <a id="__codelineno-29-12" name="__codelineno-29-12" href="#__codelineno-29-12"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">cellpose==3.0.11</span><span class="w">  </span><span class="c1"># Exact version!</span>
 <a id="__codelineno-29-13" name="__codelineno-29-13" href="#__codelineno-29-13"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">bioio&gt;=3.0.0</span>
 </code></pre></div>
-<h3 id="environment-bfsyml">environment-BFS.yml<a class="headerlink" href="#environment-bfsyml" title="Permanent link">&para;</a></h3>
+<h3 id="environment-bfs2yml">environment-bfs2.yml<a class="headerlink" href="#environment-bfs2yml" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-30-1" name="__codelineno-30-1" href="#__codelineno-30-1"></a><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">BFS</span>
 <a id="__codelineno-30-2" name="__codelineno-30-2" href="#__codelineno-30-2"></a><span class="nt">channels</span><span class="p">:</span>
 <a id="__codelineno-30-3" name="__codelineno-30-3" href="#__codelineno-30-3"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">conda-forge</span>
@@ -1722,7 +1727,7 @@
 <a id="__codelineno-30-14" name="__codelineno-30-14" href="#__codelineno-30-14"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">streamlit&gt;=1.28.0</span>
 <a id="__codelineno-30-15" name="__codelineno-30-15" href="#__codelineno-30-15"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">napari&gt;=0.4.18</span>
 </code></pre></div>
-<h3 id="environment-bfs-gpuyml">environment-BFS-gpu.yml<a class="headerlink" href="#environment-bfs-gpuyml" title="Permanent link">&para;</a></h3>
+<h3 id="environment-bfs2-gpuyml">environment-bfs2-gpu.yml<a class="headerlink" href="#environment-bfs2-gpuyml" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-31-1" name="__codelineno-31-1" href="#__codelineno-31-1"></a><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">BFS-gpu</span>
 <a id="__codelineno-31-2" name="__codelineno-31-2" href="#__codelineno-31-2"></a><span class="nt">channels</span><span class="p">:</span>
 <a id="__codelineno-31-3" name="__codelineno-31-3" href="#__codelineno-31-3"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">conda-forge</span>
@@ -1737,7 +1742,7 @@
 <a id="__codelineno-31-12" name="__codelineno-31-12" href="#__codelineno-31-12"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">numpy&gt;=1.24.0</span>
 <a id="__codelineno-31-13" name="__codelineno-31-13" href="#__codelineno-31-13"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">pip</span>
 <a id="__codelineno-31-14" name="__codelineno-31-14" href="#__codelineno-31-14"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">pip</span><span class="p">:</span>
-<a id="__codelineno-31-15" name="__codelineno-31-15" href="#__codelineno-31-15"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">cupy-cuda13x&gt;=14.0.1</span><span class="w">  </span><span class="c1"># GPU acceleration</span>
+<a id="__codelineno-31-15" name="__codelineno-31-15" href="#__codelineno-31-15"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">cupy-cuda13x&gt;=13.0.0</span><span class="w">  </span><span class="c1"># GPU acceleration</span>
 <a id="__codelineno-31-16" name="__codelineno-31-16" href="#__codelineno-31-16"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">cellpose&gt;=4.0.7</span>
 <a id="__codelineno-31-17" name="__codelineno-31-17" href="#__codelineno-31-17"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">streamlit&gt;=1.28.0</span>
 </code></pre></div>
@@ -1749,7 +1754,7 @@
 </code></pre></div></p>
 <p><strong>Use environment files</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-33-1" name="__codelineno-33-1" href="#__codelineno-33-1"></a><span class="c1"># Reproducible installations</span>
-<a id="__codelineno-33-2" name="__codelineno-33-2" href="#__codelineno-33-2"></a>conda<span class="w"> </span>env<span class="w"> </span>create<span class="w"> </span>-f<span class="w"> </span>environment-BFS.yml
+<a id="__codelineno-33-2" name="__codelineno-33-2" href="#__codelineno-33-2"></a>conda<span class="w"> </span>env<span class="w"> </span>create<span class="w"> </span>-f<span class="w"> </span>environment-bfs2.yml
 </code></pre></div></p>
 <p><strong>Verify before running</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-34-1" name="__codelineno-34-1" href="#__codelineno-34-1"></a><span class="c1"># Always check you&#39;re in correct environment</span>
@@ -1758,7 +1763,7 @@
 </code></pre></div></p>
 <p><strong>Update regularly</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-35-1" name="__codelineno-35-1" href="#__codelineno-35-1"></a><span class="c1"># Keep environments up to date</span>
-<a id="__codelineno-35-2" name="__codelineno-35-2" href="#__codelineno-35-2"></a>conda<span class="w"> </span>env<span class="w"> </span>update<span class="w"> </span>-f<span class="w"> </span>environment-BFS.yml<span class="w"> </span>--prune
+<a id="__codelineno-35-2" name="__codelineno-35-2" href="#__codelineno-35-2"></a>conda<span class="w"> </span>env<span class="w"> </span>update<span class="w"> </span>-f<span class="w"> </span>environment-bfs2.yml<span class="w"> </span>--prune
 </code></pre></div></p>
 <h3 id="dont">DON'T:<a class="headerlink" href="#dont" title="Permanent link">&para;</a></h3>
 <p><strong>Mix Cellpose versions</strong>

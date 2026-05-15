@@ -91,7 +91,9 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../installation/#installation-overview">Installation Overview</a>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../installation/#quick-install-recommended-install-scripts">Quick Install (Recommended): Install Scripts</a>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#standalone-installer-recommended">Standalone Installer (Recommended)</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#install-scripts-alternative">Install Scripts (Alternative)</a>
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="../installation/#windows">Windows</a>
     </li>
@@ -369,6 +371,12 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#napari-crashes">Napari Crashes</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="#multiple-reader-error-opening-zarr-files">Multiple Reader Error Opening Zarr Files</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#napari-zarr-version-mismatch-warning">Napari Zarr Version Mismatch Warning</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#indexerror-in-napari-volumetric-3d-mode">IndexError in Napari Volumetric (3D) Mode</a>
+    </li>
         </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#testing-issues">Testing Issues</a>
@@ -419,8 +427,6 @@
     <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#23-channel-specification">2.3 Channel Specification</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#24-pixel-size-calibration">2.4 Pixel Size Calibration</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#25-worker-configuration">2.5 Worker Configuration</a>
     </li>
         </ul>
     </li>
@@ -494,17 +500,13 @@
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#71-input-selection">7.1 Input Selection</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#72-core-settings">7.2 Core Settings</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#72-structure-segmentation-nellie">7.2 Structure Segmentation (Nellie)</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#73-cellpose-parameters-nuclei">7.3 Cellpose Parameters (Nuclei)</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#73-core-settings">7.3 Core Settings</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#73b-cellpose-parameters-cellcytoplasm">7.3b Cellpose Parameters (Cell/Cytoplasm)</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#73c-anisotropy">7.3c Anisotropy</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#73-cellpose-parameters">7.3 Cellpose Parameters</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#74-segmentation-modes">7.4 Segmentation Modes</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#74b-gpu-model-configuration">7.4b GPU &amp; Model Configuration</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#75-roi-detection">7.5 ROI Detection</a>
     </li>
@@ -516,8 +518,6 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#79-preprocessing-3d-flows-mode">7.9 Preprocessing - 3D Flows Mode</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#79b-per-model-preprocessing">7.9b Per-Model Preprocessing</a>
-    </li>
     <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#710-merged-nuclei-detection">7.10 Merged Nuclei Detection</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#711-merged-nuclei-crop-preprocessing">7.11 Merged Nuclei Crop Preprocessing</a>
@@ -526,9 +526,7 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#713-io-settings">7.13 I/O Settings</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#714-multi-channel-input">7.14 Multi-Channel Input</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#715-debug-logging">7.15 Debug &amp; Logging</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#714-debug-logging">7.14 Debug &amp; Logging</a>
     </li>
         </ul>
     </li>
@@ -538,21 +536,11 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#82-core-parameters">8.2 Core Parameters</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#83-cost-function">8.3 Cost Function</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#83-gap-closing">8.3 Gap Closing</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#84-anisotropy">8.4 Anisotropy</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#84-division-detection">8.4 Division Detection</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#85-gap-closing">8.5 Gap Closing</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#86-cell-division-mitosis">8.6 Cell Division (Mitosis)</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#87-track-filtering">8.7 Track Filtering</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#88-gpu-configuration">8.8 GPU Configuration</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#89-parallel-processing">8.9 Parallel Processing</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#810-output">8.10 Output</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#85-post-filtering">8.5 Post-Filtering</a>
     </li>
         </ul>
     </li>
@@ -560,61 +548,21 @@
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#91-pixel-size-critical">9.1 Pixel Size (CRITICAL!)</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#92-input-mask-selection">9.2 Input &amp; Mask Selection</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#93-gpu-basic-measurements">9.3 GPU Basic Measurements</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#94-cellprofiler-measurements">9.4 CellProfiler Measurements</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#94a-core-cellprofiler-measurements">9.4a Core CellProfiler Measurements</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#94b-colocalization-measurements">9.4b Colocalization Measurements</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#94c-multi-mask-measurements">9.4c Multi-Mask Measurements</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#95-cellprofiler-channel-configuration">9.5 CellProfiler Channel Configuration</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#96-cellprofiler-advanced-parameters">9.6 CellProfiler Advanced Parameters</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#97-channel-configuration">9.7 Channel Configuration</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#98-timepoint-configuration">9.8 Timepoint Configuration</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#99-output-configuration">9.9 Output Configuration</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#910-gpu-configuration">9.10 GPU Configuration</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#911-parallel-processing-memory">9.11 Parallel Processing &amp; Memory</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#912-compartment-encoding">9.12 Compartment Encoding</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#913-control-flags">9.13 Control Flags</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#92-feature-categories">9.2 Feature Categories</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#10-postprocessing-parameters">10. Postprocessing Parameters</a>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#10-parameter-tuning-guide">10. Parameter Tuning Guide</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#101-overview">10.1 Overview</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#101-by-sample-type">10.1 By Sample Type</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#102-ome-zarr-conversion">10.2 OME-Zarr Conversion</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#102-by-imaging-quality">10.2 By Imaging Quality</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#103-folder-selection">10.3 Folder Selection</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#104-network-destination">10.4 Network Destination</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#103-by-performance-needs">10.3 By Performance Needs</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#11-parameter-tuning-guide">11. Parameter Tuning Guide</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#111-by-sample-type">11.1 By Sample Type</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#112-by-imaging-quality">11.2 By Imaging Quality</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#113-by-performance-needs">11.3 By Performance Needs</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#12-common-issues-solutions">12. Common Issues &amp; Solutions</a>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#11-common-issues-solutions">11. Common Issues &amp; Solutions</a>
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#over-segmentation-too-many-cells">Over-segmentation (too many cells)</a>
     </li>
@@ -632,19 +580,81 @@
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#13-appendices">13. Appendices</a>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#12-appendices">12. Appendices</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#13a-parameter-quick-reference">13.A Parameter Quick Reference</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#12a-parameter-quick-reference">12.A Parameter Quick Reference</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#13b-file-format-specifications">13.B File Format Specifications</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#12b-file-format-specifications">12.B File Format Specifications</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#13c-computational-requirements">13.C Computational Requirements</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#12c-computational-requirements">12.C Computational Requirements</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#13d-glossary">13.D Glossary</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#12d-glossary">12.D Glossary</a>
     </li>
         </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#document-information">Document Information</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../nellie_structure_tuning/">Nellie Structure Tuning</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../nellie_structure_tuning/#mental-model">Mental Model</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../nellie_structure_tuning/#before-tuning-parameters">Before Tuning Parameters</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../nellie_structure_tuning/#recommended-tuning-workflow">Recommended Tuning Workflow</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../nellie_structure_tuning/#quality-tuning">Quality Tuning</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#frangi-filter">Frangi Filter</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#labelling">Labelling</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#networking-branch-labels">Networking / Branch Labels</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../nellie_structure_tuning/#performance-tuning">Performance Tuning</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#seg_nellie_device">seg_nellie_device</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#seg_nellie_low_memory">seg_nellie_low_memory</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#seg_nellie_max_chunk_voxels">seg_nellie_max_chunk_voxels</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#seg_nellie_filter_max_threshold_samples">seg_nellie_filter_max_threshold_samples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#seg_nellie_label_flush_interval">seg_nellie_label_flush_interval</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../nellie_structure_tuning/#symptom-first-parameters-to-try">Symptom -&gt; First Parameters To Try</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#too-many-tiny-false-positives">Too many tiny false positives</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#missing-fine-real-structures">Missing fine real structures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#thick-structures-are-weak-or-broken">Thick structures are weak or broken</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#border-artifacts-at-crop-edges">Border artifacts at crop edges</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#branch-labels-are-messy-but-organelle-masks-look-good">Branch labels are messy but organelle masks look good</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#memory-or-runtime-problems">Memory or runtime problems</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../nellie_structure_tuning/#practical-starting-points">Practical Starting Points</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#small-puncta-like-structures">Small puncta-like structures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#tubular-reticular-structures">Tubular / reticular structures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#noisy-brightfield-like-input">Noisy brightfield-like input</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../nellie_structure_tuning/#notes">Notes</a>
     </li>
     </ul>
                   </li>
@@ -653,12 +663,6 @@
     <li class="toctree-l2"><a class="reference internal" href="../cli/#overview">Overview</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#quick-start">Quick Start</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../cli/#python-fire-cli-recommended">Python Fire CLI (recommended)</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../cli/#legacy-csv-based-cli">Legacy CSV-based CLI</a>
-    </li>
-        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#arguments">Arguments</a>
         <ul>
@@ -1107,9 +1111,9 @@
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#environment-cp3yml">environment-cp3.yml</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#environment-bfsyml">environment-BFS.yml</a>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#environment-bfs2yml">environment-bfs2.yml</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#environment-bfs-gpuyml">environment-BFS-gpu.yml</a>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#environment-bfs2-gpuyml">environment-bfs2-gpu.yml</a>
     </li>
         </ul>
     </li>
@@ -1306,11 +1310,11 @@
 <p><strong>Solution 1: Update Conda</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>conda<span class="w"> </span>update<span class="w"> </span>-n<span class="w"> </span>base<span class="w"> </span>conda
 <a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>conda<span class="w"> </span>clean<span class="w"> </span>--all
-<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>conda<span class="w"> </span>env<span class="w"> </span>create<span class="w"> </span>-f<span class="w"> </span>environment-BFS.yml
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>conda<span class="w"> </span>env<span class="w"> </span>create<span class="w"> </span>-f<span class="w"> </span>environment-bfs2.yml
 </code></pre></div></p>
 <p><strong>Solution 2: Use Mamba (Faster Solver)</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>conda<span class="w"> </span>install<span class="w"> </span>mamba<span class="w"> </span>-n<span class="w"> </span>base<span class="w"> </span>-c<span class="w"> </span>conda-forge
-<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>mamba<span class="w"> </span>env<span class="w"> </span>create<span class="w"> </span>-f<span class="w"> </span>environment-BFS.yml
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>mamba<span class="w"> </span>env<span class="w"> </span>create<span class="w"> </span>-f<span class="w"> </span>environment-bfs2.yml
 </code></pre></div></p>
 <p><strong>Solution 3: Try Different Channels</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="c1"># Edit environment file to prioritize conda-forge</span>
@@ -1330,7 +1334,7 @@ This is expected! BFS2 requires <strong>two separate environments</strong>:
 <p>Never try to install both versions in one environment.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="c1"># Correct setup</span>
 <a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>conda<span class="w"> </span>env<span class="w"> </span>create<span class="w"> </span>-f<span class="w"> </span>environment-cp3.yml<span class="w">  </span><span class="c1"># CP3 environment</span>
-<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>conda<span class="w"> </span>env<span class="w"> </span>create<span class="w"> </span>-f<span class="w"> </span>environment-BFS.yml<span class="w">  </span><span class="c1"># CP4 environment</span>
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>conda<span class="w"> </span>env<span class="w"> </span>create<span class="w"> </span>-f<span class="w"> </span>environment-bfs2.yml<span class="w">  </span><span class="c1"># CP4 environment</span>
 </code></pre></div>
 <h3 id="pip-installation-fails">pip Installation Fails<a class="headerlink" href="#pip-installation-fails" title="Permanent link">&para;</a></h3>
 <p><strong>Symptom:</strong>
@@ -1376,7 +1380,7 @@ This is expected! BFS2 requires <strong>two separate environments</strong>:
 <a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a>conda<span class="w"> </span>env<span class="w"> </span>list
 <a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a>
 <a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a><span class="c1"># Create missing environment</span>
-<a id="__codelineno-13-5" name="__codelineno-13-5" href="#__codelineno-13-5"></a>conda<span class="w"> </span>env<span class="w"> </span>create<span class="w"> </span>-f<span class="w"> </span>environment-BFS.yml
+<a id="__codelineno-13-5" name="__codelineno-13-5" href="#__codelineno-13-5"></a>conda<span class="w"> </span>env<span class="w"> </span>create<span class="w"> </span>-f<span class="w"> </span>environment-bfs2.yml
 </code></pre></div></p>
 <h3 id="switching-between-environments">Switching Between Environments<a class="headerlink" href="#switching-between-environments" title="Permanent link">&para;</a></h3>
 <p><strong>Remember this workflow:</strong></p>
@@ -1445,11 +1449,9 @@ This is expected! BFS2 requires <strong>two separate environments</strong>:
 </code></pre></div></p>
 <p><strong>Solution 1: Check NVIDIA Drivers</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-24-1" name="__codelineno-24-1" href="#__codelineno-24-1"></a>nvidia-smi
-<a id="__codelineno-24-2" name="__codelineno-24-2" href="#__codelineno-24-2"></a><span class="c1"># Should show GPU information and &quot;CUDA Version: 13.1&quot;</span>
+<a id="__codelineno-24-2" name="__codelineno-24-2" href="#__codelineno-24-2"></a><span class="c1"># Should show GPU information</span>
 <a id="__codelineno-24-3" name="__codelineno-24-3" href="#__codelineno-24-3"></a><span class="c1"># If not, install/update NVIDIA drivers</span>
 </code></pre></div></p>
-<p>For CUDA 13.1 (Blackwell/Ada/Hopper GPUs), driver <strong>595.71+</strong> is required:
-- Windows: <a href="https://www.nvidia.com/en-us/drivers/details/265219/">Download NVIDIA driver 595.71+</a></p>
 <p><strong>Solution 2: Check CUDA Installation</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-25-1" name="__codelineno-25-1" href="#__codelineno-25-1"></a>nvcc<span class="w"> </span>--version
 <a id="__codelineno-25-2" name="__codelineno-25-2" href="#__codelineno-25-2"></a><span class="c1"># Should show CUDA version</span>
@@ -1478,47 +1480,25 @@ This is expected! BFS2 requires <strong>two separate environments</strong>:
 Check CUDA compatibility:
 <div class="highlight"><pre><span></span><code><a id="__codelineno-28-1" name="__codelineno-28-1" href="#__codelineno-28-1"></a><span class="c1"># Check driver CUDA version</span>
 <a id="__codelineno-28-2" name="__codelineno-28-2" href="#__codelineno-28-2"></a>nvidia-smi
-<a id="__codelineno-28-3" name="__codelineno-28-3" href="#__codelineno-28-3"></a><span class="c1"># Look for &quot;CUDA Version: 13.1&quot;</span>
+<a id="__codelineno-28-3" name="__codelineno-28-3" href="#__codelineno-28-3"></a><span class="c1"># Look for &quot;CUDA Version: 13.x&quot;</span>
 <a id="__codelineno-28-4" name="__codelineno-28-4" href="#__codelineno-28-4"></a>
 <a id="__codelineno-28-5" name="__codelineno-28-5" href="#__codelineno-28-5"></a><span class="c1"># Install matching PyTorch</span>
 <a id="__codelineno-28-6" name="__codelineno-28-6" href="#__codelineno-28-6"></a>pip3<span class="w"> </span>install<span class="w"> </span>torch<span class="w"> </span>torchvision<span class="w"> </span>--index-url<span class="w"> </span>https://download.pytorch.org/whl/cu130
 </code></pre></div></p>
-<p><strong>CUDA Compatibility Matrix:</strong></p>
-<table>
-<thead>
-<tr>
-<th>GPU Driver</th>
-<th>CUDA Toolkit</th>
-<th>PyTorch Install</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>≥595.71</td>
-<td>13.1 (recommended)</td>
-<td>pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu130</td>
-</tr>
-<tr>
-<td>≥520.61.05</td>
-<td>12.x</td>
-<td>pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu121</td>
-</tr>
-<tr>
-<td>≥450.80.02</td>
-<td>11.x</td>
-<td>pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu118</td>
-</tr>
-</tbody>
-</table>
-<p>Download latest NVIDIA drivers: <a href="https://www.nvidia.com/en-us/drivers/details/265219/">Windows 595.71+</a></p>
+<p><strong>CUDA Compatibility Matrix:</strong>
+| GPU Driver | CUDA Toolkit | PyTorch Install |
+|------------|--------------|-----------------|
+| ≥555.42.02 | 13.x | pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu130 |
+| ≥520.61.05 | 12.x | pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu121 |
+| ≥450.80.02 | 11.x | pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu118 |</p>
 <h3 id="cupy-installation-issues">CuPy Installation Issues<a class="headerlink" href="#cupy-installation-issues" title="Permanent link">&para;</a></h3>
 <p><strong>Symptom:</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-29-1" name="__codelineno-29-1" href="#__codelineno-29-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">cupy</span>
 <a id="__codelineno-29-2" name="__codelineno-29-2" href="#__codelineno-29-2"></a><span class="c1"># ModuleNotFoundError: No module named &#39;cupy&#39;</span>
 </code></pre></div></p>
 <p><strong>Solution:</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-30-1" name="__codelineno-30-1" href="#__codelineno-30-1"></a><span class="c1"># Install CuPy for CUDA 13.1</span>
-<a id="__codelineno-30-2" name="__codelineno-30-2" href="#__codelineno-30-2"></a>pip<span class="w"> </span>install<span class="w"> </span>cupy-cuda13x
+<div class="highlight"><pre><span></span><code><a id="__codelineno-30-1" name="__codelineno-30-1" href="#__codelineno-30-1"></a><span class="c1"># Install CuPy for CUDA 12.x</span>
+<a id="__codelineno-30-2" name="__codelineno-30-2" href="#__codelineno-30-2"></a>pip<span class="w"> </span>install<span class="w"> </span>cupy-cuda12x
 <a id="__codelineno-30-3" name="__codelineno-30-3" href="#__codelineno-30-3"></a>
 <a id="__codelineno-30-4" name="__codelineno-30-4" href="#__codelineno-30-4"></a><span class="c1"># Verify</span>
 <a id="__codelineno-30-5" name="__codelineno-30-5" href="#__codelineno-30-5"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">&quot;import cupy as cp; print(cp.cuda.runtime.getDeviceCount())&quot;</span>
@@ -1864,49 +1844,97 @@ Check CUDA compatibility:
 <div class="highlight"><pre><span></span><code><a id="__codelineno-81-1" name="__codelineno-81-1" href="#__codelineno-81-1"></a>pip<span class="w"> </span>uninstall<span class="w"> </span>napari
 <a id="__codelineno-81-2" name="__codelineno-81-2" href="#__codelineno-81-2"></a>pip<span class="w"> </span>install<span class="w"> </span>napari<span class="o">[</span>all<span class="o">]</span>
 </code></pre></div></p>
+<h3 id="multiple-reader-error-opening-zarr-files">Multiple Reader Error Opening Zarr Files<a class="headerlink" href="#multiple-reader-error-opening-zarr-files" title="Permanent link">&para;</a></h3>
+<p><strong>Symptom:</strong>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-82-1" name="__codelineno-82-1" href="#__codelineno-82-1"></a>MultipleReaderError: Multiple plugins found capable of reading *.zarr.
+<a id="__codelineno-82-2" name="__codelineno-82-2" href="#__codelineno-82-2"></a>Select plugin from {&#39;napari&#39;: &#39;napari builtins&#39;, &#39;napari-ome-zarr&#39;: &#39;napari-ome-zarr&#39;}
+</code></pre></div></p>
+<p><strong>Cause:</strong>
+Both napari builtins and <code>napari-ome-zarr</code> can read <code>.zarr</code> files. Napari doesn't know which to use.</p>
+<p><strong>Solution 1: Set Default Reader (Recommended)</strong></p>
+<p>Run once in the napari console (<code>Plugins → napari console</code>):
+<div class="highlight"><pre><span></span><code><a id="__codelineno-83-1" name="__codelineno-83-1" href="#__codelineno-83-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">napari.settings</span><span class="w"> </span><span class="kn">import</span> <span class="n">get_settings</span>
+<a id="__codelineno-83-2" name="__codelineno-83-2" href="#__codelineno-83-2"></a><span class="n">settings</span> <span class="o">=</span> <span class="n">get_settings</span><span class="p">()</span>
+<a id="__codelineno-83-3" name="__codelineno-83-3" href="#__codelineno-83-3"></a><span class="n">settings</span><span class="o">.</span><span class="n">plugins</span><span class="o">.</span><span class="n">extension2reader</span><span class="p">[</span><span class="s2">&quot;.zarr&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="s2">&quot;napari-ome-zarr&quot;</span>
+<a id="__codelineno-83-4" name="__codelineno-83-4" href="#__codelineno-83-4"></a><span class="n">settings</span><span class="o">.</span><span class="n">save</span><span class="p">()</span>
+</code></pre></div>
+This persists across sessions.</p>
+<p><strong>Solution 2: Upgrade napari-ome-zarr</strong>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-84-1" name="__codelineno-84-1" href="#__codelineno-84-1"></a>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--upgrade<span class="w"> </span>napari-ome-zarr
+</code></pre></div>
+Newer versions handle the reader conflict more gracefully.</p>
+<h3 id="napari-zarr-version-mismatch-warning">Napari Zarr Version Mismatch Warning<a class="headerlink" href="#napari-zarr-version-mismatch-warning" title="Permanent link">&para;</a></h3>
+<p><strong>Symptom:</strong>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-85-1" name="__codelineno-85-1" href="#__codelineno-85-1"></a>WARNING: version mismatch: detected: FormatV04, requested: FormatV05
+</code></pre></div></p>
+<p><strong>Cause:</strong>
+The zarr file uses OME-NGFF v0.4 metadata (Zarr v2 format) but <code>napari-ome-zarr</code> prefers v0.5. This is a <strong>non-fatal warning</strong> — the data loads and displays correctly. NGFF v0.5 requires Zarr v3 format which is a larger migration.</p>
+<p><strong>Solution:</strong>
+This warning is safe to ignore. The data will load correctly. Upgrading <code>napari-ome-zarr</code> to the latest version may reduce or suppress the warning.</p>
+<h3 id="indexerror-in-napari-volumetric-3d-mode">IndexError in Napari Volumetric (3D) Mode<a class="headerlink" href="#indexerror-in-napari-volumetric-3d-mode" title="Permanent link">&para;</a></h3>
+<p><strong>Symptom:</strong>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-86-1" name="__codelineno-86-1" href="#__codelineno-86-1"></a>IndexError: too many indices for array: array is 2-dimensional, but 3 were indexed
+</code></pre></div>
+Error occurs in <code>ScalarFieldBase._get_value_ray</code> when moving the mouse in volumetric/3D mode with OME-Zarr files that have <code>coordinateTransformations</code> (voxel scale metadata).</p>
+<p><strong>Cause:</strong>
+This is a napari async slicing race condition. When switching to 3D mode with multi-timepoint data, napari's async slicer needs to reload the data as a 3D subvolume. If the mouse moves before loading completes, the ray-caster tries to index a stale 2D slice with 3D coordinates.</p>
+<p>Additionally, <code>napari-ome-zarr</code>'s <code>transform_scale</code> function uses <code>.pop()</code> which mutates the cached <code>coordinateTransformations</code> metadata in-place, potentially corrupting scale values for subsequent reads.</p>
+<p><strong>Solution:</strong>
+Call the BFS2 monkey-patch after creating the napari viewer:
+<div class="highlight"><pre><span></span><code><a id="__codelineno-87-1" name="__codelineno-87-1" href="#__codelineno-87-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">napari</span>
+<a id="__codelineno-87-2" name="__codelineno-87-2" href="#__codelineno-87-2"></a><span class="n">viewer</span> <span class="o">=</span> <span class="n">napari</span><span class="o">.</span><span class="n">Viewer</span><span class="p">()</span>
+<a id="__codelineno-87-3" name="__codelineno-87-3" href="#__codelineno-87-3"></a>
+<a id="__codelineno-87-4" name="__codelineno-87-4" href="#__codelineno-87-4"></a><span class="kn">from</span><span class="w"> </span><span class="nn">bfs2.visualization.napari_viewer</span><span class="w"> </span><span class="kn">import</span> <span class="n">patch_napari_3d_value_error</span>
+<a id="__codelineno-87-5" name="__codelineno-87-5" href="#__codelineno-87-5"></a><span class="n">patch_napari_3d_value_error</span><span class="p">(</span><span class="n">viewer</span><span class="p">)</span>
+</code></pre></div></p>
+<p>This applies three fixes:
+1. <strong>IndexError</strong> — catches and returns <code>None</code> during async 2D→3D transitions
+2. <strong><code>.pop()</code> mutation</strong> — deep-copies metadata before <code>transform_scale</code> modifies it
+3. <strong>Additive blending</strong> — hooks into layer insertion events to set <code>blending = "additive"</code> on all Image layers (napari-ome-zarr does not read blending from OMERO metadata)</p>
+<p>Layers created through BFS2's <code>add_image_layer</code> / <code>add_labels_layer</code> are already patched automatically for the IndexError.</p>
 <hr />
 <h2 id="testing-issues">Testing Issues<a class="headerlink" href="#testing-issues" title="Permanent link">&para;</a></h2>
 <h3 id="tests-fail-to-run">Tests Fail to Run<a class="headerlink" href="#tests-fail-to-run" title="Permanent link">&para;</a></h3>
 <p><strong>Symptom:</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-82-1" name="__codelineno-82-1" href="#__codelineno-82-1"></a>pytest: command not found
+<div class="highlight"><pre><span></span><code><a id="__codelineno-88-1" name="__codelineno-88-1" href="#__codelineno-88-1"></a>pytest: command not found
 </code></pre></div></p>
 <p><strong>Solution:</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-83-1" name="__codelineno-83-1" href="#__codelineno-83-1"></a>conda<span class="w"> </span>activate<span class="w"> </span>BFS
-<a id="__codelineno-83-2" name="__codelineno-83-2" href="#__codelineno-83-2"></a>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--system<span class="w"> </span>-r<span class="w"> </span>requirements-dev.txt
-<a id="__codelineno-83-3" name="__codelineno-83-3" href="#__codelineno-83-3"></a>pytest
+<div class="highlight"><pre><span></span><code><a id="__codelineno-89-1" name="__codelineno-89-1" href="#__codelineno-89-1"></a>conda<span class="w"> </span>activate<span class="w"> </span>BFS
+<a id="__codelineno-89-2" name="__codelineno-89-2" href="#__codelineno-89-2"></a>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--system<span class="w"> </span>-r<span class="w"> </span>requirements-dev.txt
+<a id="__codelineno-89-3" name="__codelineno-89-3" href="#__codelineno-89-3"></a>pytest
 </code></pre></div></p>
 <h3 id="tests-fail-with-import-errors">Tests Fail with Import Errors<a class="headerlink" href="#tests-fail-with-import-errors" title="Permanent link">&para;</a></h3>
 <p><strong>Symptom:</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-84-1" name="__codelineno-84-1" href="#__codelineno-84-1"></a>ImportError: cannot import name &#39;run_crop&#39;
+<div class="highlight"><pre><span></span><code><a id="__codelineno-90-1" name="__codelineno-90-1" href="#__codelineno-90-1"></a>ImportError: cannot import name &#39;run_crop&#39;
 </code></pre></div></p>
 <p><strong>Solution:</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-85-1" name="__codelineno-85-1" href="#__codelineno-85-1"></a><span class="c1"># Install BFS2 in editable mode</span>
-<a id="__codelineno-85-2" name="__codelineno-85-2" href="#__codelineno-85-2"></a>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--system<span class="w"> </span>-e<span class="w"> </span>.
-<a id="__codelineno-85-3" name="__codelineno-85-3" href="#__codelineno-85-3"></a>
-<a id="__codelineno-85-4" name="__codelineno-85-4" href="#__codelineno-85-4"></a><span class="c1"># Verify</span>
-<a id="__codelineno-85-5" name="__codelineno-85-5" href="#__codelineno-85-5"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">&quot;from BFS.preprocessing import crop; print(&#39;OK&#39;)&quot;</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-91-1" name="__codelineno-91-1" href="#__codelineno-91-1"></a><span class="c1"># Install BFS2 in editable mode</span>
+<a id="__codelineno-91-2" name="__codelineno-91-2" href="#__codelineno-91-2"></a>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--system<span class="w"> </span>-e<span class="w"> </span>.
+<a id="__codelineno-91-3" name="__codelineno-91-3" href="#__codelineno-91-3"></a>
+<a id="__codelineno-91-4" name="__codelineno-91-4" href="#__codelineno-91-4"></a><span class="c1"># Verify</span>
+<a id="__codelineno-91-5" name="__codelineno-91-5" href="#__codelineno-91-5"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">&quot;from BFS.preprocessing import crop; print(&#39;OK&#39;)&quot;</span>
 </code></pre></div></p>
 <h3 id="gpu-tests-fail-on-cpu-only-system">GPU Tests Fail on CPU-Only System<a class="headerlink" href="#gpu-tests-fail-on-cpu-only-system" title="Permanent link">&para;</a></h3>
 <p><strong>Symptom:</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-86-1" name="__codelineno-86-1" href="#__codelineno-86-1"></a>CUDA driver version is insufficient for CUDA runtime version
+<div class="highlight"><pre><span></span><code><a id="__codelineno-92-1" name="__codelineno-92-1" href="#__codelineno-92-1"></a>CUDA driver version is insufficient for CUDA runtime version
 </code></pre></div></p>
 <p><strong>Solution:</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-87-1" name="__codelineno-87-1" href="#__codelineno-87-1"></a><span class="c1"># Skip GPU tests</span>
-<a id="__codelineno-87-2" name="__codelineno-87-2" href="#__codelineno-87-2"></a>pytest<span class="w"> </span>-m<span class="w"> </span><span class="s2">&quot;not gpu&quot;</span>
-<a id="__codelineno-87-3" name="__codelineno-87-3" href="#__codelineno-87-3"></a>
-<a id="__codelineno-87-4" name="__codelineno-87-4" href="#__codelineno-87-4"></a><span class="c1"># Or configure pytest to always skip</span>
-<a id="__codelineno-87-5" name="__codelineno-87-5" href="#__codelineno-87-5"></a><span class="c1"># pytest.ini:</span>
-<a id="__codelineno-87-6" name="__codelineno-87-6" href="#__codelineno-87-6"></a><span class="c1"># [pytest]</span>
-<a id="__codelineno-87-7" name="__codelineno-87-7" href="#__codelineno-87-7"></a><span class="c1"># markers =</span>
-<a id="__codelineno-87-8" name="__codelineno-87-8" href="#__codelineno-87-8"></a><span class="c1">#     gpu: skip by default</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-93-1" name="__codelineno-93-1" href="#__codelineno-93-1"></a><span class="c1"># Skip GPU tests</span>
+<a id="__codelineno-93-2" name="__codelineno-93-2" href="#__codelineno-93-2"></a>pytest<span class="w"> </span>-m<span class="w"> </span><span class="s2">&quot;not gpu&quot;</span>
+<a id="__codelineno-93-3" name="__codelineno-93-3" href="#__codelineno-93-3"></a>
+<a id="__codelineno-93-4" name="__codelineno-93-4" href="#__codelineno-93-4"></a><span class="c1"># Or configure pytest to always skip</span>
+<a id="__codelineno-93-5" name="__codelineno-93-5" href="#__codelineno-93-5"></a><span class="c1"># pytest.ini:</span>
+<a id="__codelineno-93-6" name="__codelineno-93-6" href="#__codelineno-93-6"></a><span class="c1"># [pytest]</span>
+<a id="__codelineno-93-7" name="__codelineno-93-7" href="#__codelineno-93-7"></a><span class="c1"># markers =</span>
+<a id="__codelineno-93-8" name="__codelineno-93-8" href="#__codelineno-93-8"></a><span class="c1">#     gpu: skip by default</span>
 </code></pre></div></p>
 <h3 id="tests-take-too-long">Tests Take Too Long<a class="headerlink" href="#tests-take-too-long" title="Permanent link">&para;</a></h3>
 <p><strong>Solution:</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-88-1" name="__codelineno-88-1" href="#__codelineno-88-1"></a><span class="c1"># Run only fast tests</span>
-<a id="__codelineno-88-2" name="__codelineno-88-2" href="#__codelineno-88-2"></a>pytest<span class="w"> </span>-m<span class="w"> </span><span class="s2">&quot;unit and not slow&quot;</span>
-<a id="__codelineno-88-3" name="__codelineno-88-3" href="#__codelineno-88-3"></a>
-<a id="__codelineno-88-4" name="__codelineno-88-4" href="#__codelineno-88-4"></a><span class="c1"># Use parallel execution</span>
-<a id="__codelineno-88-5" name="__codelineno-88-5" href="#__codelineno-88-5"></a>pytest<span class="w"> </span>-n<span class="w"> </span>auto
+<div class="highlight"><pre><span></span><code><a id="__codelineno-94-1" name="__codelineno-94-1" href="#__codelineno-94-1"></a><span class="c1"># Run only fast tests</span>
+<a id="__codelineno-94-2" name="__codelineno-94-2" href="#__codelineno-94-2"></a>pytest<span class="w"> </span>-m<span class="w"> </span><span class="s2">&quot;unit and not slow&quot;</span>
+<a id="__codelineno-94-3" name="__codelineno-94-3" href="#__codelineno-94-3"></a>
+<a id="__codelineno-94-4" name="__codelineno-94-4" href="#__codelineno-94-4"></a><span class="c1"># Use parallel execution</span>
+<a id="__codelineno-94-5" name="__codelineno-94-5" href="#__codelineno-94-5"></a>pytest<span class="w"> </span>-n<span class="w"> </span>auto
 </code></pre></div></p>
 <hr />
 <h2 id="getting-help">Getting Help<a class="headerlink" href="#getting-help" title="Permanent link">&para;</a></h2>
@@ -1923,7 +1951,7 @@ Check CUDA compatibility:
 <li><a href="../installation/">Installation Guide</a></li>
 <li><a href="../BFS2_Parameter_Guide/">Parameter Guide</a></li>
 <li>
-<p><a href="testing/">Testing Docs</a></p>
+<p><a href="../testing/">Testing Docs</a></p>
 </li>
 <li>
 <p><strong>Create New Issue:</strong></p>
@@ -1949,30 +1977,30 @@ Check CUDA compatibility:
 <hr />
 <h2 id="system-information-collection">System Information Collection<a class="headerlink" href="#system-information-collection" title="Permanent link">&para;</a></h2>
 <p>When reporting issues, include this information:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-89-1" name="__codelineno-89-1" href="#__codelineno-89-1"></a><span class="c1"># System info script</span>
-<a id="__codelineno-89-2" name="__codelineno-89-2" href="#__codelineno-89-2"></a>python<span class="w"> </span><span class="s">&lt;&lt; EOF</span>
-<a id="__codelineno-89-3" name="__codelineno-89-3" href="#__codelineno-89-3"></a><span class="s">import sys</span>
-<a id="__codelineno-89-4" name="__codelineno-89-4" href="#__codelineno-89-4"></a><span class="s">import platform</span>
-<a id="__codelineno-89-5" name="__codelineno-89-5" href="#__codelineno-89-5"></a><span class="s">import cellpose</span>
-<a id="__codelineno-89-6" name="__codelineno-89-6" href="#__codelineno-89-6"></a><span class="s">import torch</span>
-<a id="__codelineno-89-7" name="__codelineno-89-7" href="#__codelineno-89-7"></a><span class="s">import numpy as np</span>
-<a id="__codelineno-89-8" name="__codelineno-89-8" href="#__codelineno-89-8"></a>
-<a id="__codelineno-89-9" name="__codelineno-89-9" href="#__codelineno-89-9"></a><span class="s">print(f&quot;OS: {platform.system()} {platform.release()}&quot;)</span>
-<a id="__codelineno-89-10" name="__codelineno-89-10" href="#__codelineno-89-10"></a><span class="s">print(f&quot;Python: {sys.version}&quot;)</span>
-<a id="__codelineno-89-11" name="__codelineno-89-11" href="#__codelineno-89-11"></a><span class="s">print(f&quot;NumPy: {np.__version__}&quot;)</span>
-<a id="__codelineno-89-12" name="__codelineno-89-12" href="#__codelineno-89-12"></a><span class="s">print(f&quot;PyTorch: {torch.__version__}&quot;)</span>
-<a id="__codelineno-89-13" name="__codelineno-89-13" href="#__codelineno-89-13"></a><span class="s">print(f&quot;Cellpose: {cellpose.__version__}&quot;)</span>
-<a id="__codelineno-89-14" name="__codelineno-89-14" href="#__codelineno-89-14"></a><span class="s">print(f&quot;CUDA available: {torch.cuda.is_available()}&quot;)</span>
-<a id="__codelineno-89-15" name="__codelineno-89-15" href="#__codelineno-89-15"></a><span class="s">if torch.cuda.is_available():</span>
-<a id="__codelineno-89-16" name="__codelineno-89-16" href="#__codelineno-89-16"></a><span class="s">    print(f&quot;CUDA version: {torch.version.cuda}&quot;)</span>
-<a id="__codelineno-89-17" name="__codelineno-89-17" href="#__codelineno-89-17"></a><span class="s">    print(f&quot;GPU: {torch.cuda.get_device_name(0)}&quot;)</span>
-<a id="__codelineno-89-18" name="__codelineno-89-18" href="#__codelineno-89-18"></a>
-<a id="__codelineno-89-19" name="__codelineno-89-19" href="#__codelineno-89-19"></a><span class="s"># Conda environment</span>
-<a id="__codelineno-89-20" name="__codelineno-89-20" href="#__codelineno-89-20"></a><span class="s">import subprocess</span>
-<a id="__codelineno-89-21" name="__codelineno-89-21" href="#__codelineno-89-21"></a><span class="s">result = subprocess.run([&quot;conda&quot;, &quot;list&quot;], capture_output=True, text=True)</span>
-<a id="__codelineno-89-22" name="__codelineno-89-22" href="#__codelineno-89-22"></a><span class="s">print(&quot;\nConda packages:&quot;)</span>
-<a id="__codelineno-89-23" name="__codelineno-89-23" href="#__codelineno-89-23"></a><span class="s">print(result.stdout)</span>
-<a id="__codelineno-89-24" name="__codelineno-89-24" href="#__codelineno-89-24"></a><span class="s">EOF</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-95-1" name="__codelineno-95-1" href="#__codelineno-95-1"></a><span class="c1"># System info script</span>
+<a id="__codelineno-95-2" name="__codelineno-95-2" href="#__codelineno-95-2"></a>python<span class="w"> </span><span class="s">&lt;&lt; EOF</span>
+<a id="__codelineno-95-3" name="__codelineno-95-3" href="#__codelineno-95-3"></a><span class="s">import sys</span>
+<a id="__codelineno-95-4" name="__codelineno-95-4" href="#__codelineno-95-4"></a><span class="s">import platform</span>
+<a id="__codelineno-95-5" name="__codelineno-95-5" href="#__codelineno-95-5"></a><span class="s">import cellpose</span>
+<a id="__codelineno-95-6" name="__codelineno-95-6" href="#__codelineno-95-6"></a><span class="s">import torch</span>
+<a id="__codelineno-95-7" name="__codelineno-95-7" href="#__codelineno-95-7"></a><span class="s">import numpy as np</span>
+<a id="__codelineno-95-8" name="__codelineno-95-8" href="#__codelineno-95-8"></a>
+<a id="__codelineno-95-9" name="__codelineno-95-9" href="#__codelineno-95-9"></a><span class="s">print(f&quot;OS: {platform.system()} {platform.release()}&quot;)</span>
+<a id="__codelineno-95-10" name="__codelineno-95-10" href="#__codelineno-95-10"></a><span class="s">print(f&quot;Python: {sys.version}&quot;)</span>
+<a id="__codelineno-95-11" name="__codelineno-95-11" href="#__codelineno-95-11"></a><span class="s">print(f&quot;NumPy: {np.__version__}&quot;)</span>
+<a id="__codelineno-95-12" name="__codelineno-95-12" href="#__codelineno-95-12"></a><span class="s">print(f&quot;PyTorch: {torch.__version__}&quot;)</span>
+<a id="__codelineno-95-13" name="__codelineno-95-13" href="#__codelineno-95-13"></a><span class="s">print(f&quot;Cellpose: {cellpose.__version__}&quot;)</span>
+<a id="__codelineno-95-14" name="__codelineno-95-14" href="#__codelineno-95-14"></a><span class="s">print(f&quot;CUDA available: {torch.cuda.is_available()}&quot;)</span>
+<a id="__codelineno-95-15" name="__codelineno-95-15" href="#__codelineno-95-15"></a><span class="s">if torch.cuda.is_available():</span>
+<a id="__codelineno-95-16" name="__codelineno-95-16" href="#__codelineno-95-16"></a><span class="s">    print(f&quot;CUDA version: {torch.version.cuda}&quot;)</span>
+<a id="__codelineno-95-17" name="__codelineno-95-17" href="#__codelineno-95-17"></a><span class="s">    print(f&quot;GPU: {torch.cuda.get_device_name(0)}&quot;)</span>
+<a id="__codelineno-95-18" name="__codelineno-95-18" href="#__codelineno-95-18"></a>
+<a id="__codelineno-95-19" name="__codelineno-95-19" href="#__codelineno-95-19"></a><span class="s"># Conda environment</span>
+<a id="__codelineno-95-20" name="__codelineno-95-20" href="#__codelineno-95-20"></a><span class="s">import subprocess</span>
+<a id="__codelineno-95-21" name="__codelineno-95-21" href="#__codelineno-95-21"></a><span class="s">result = subprocess.run([&quot;conda&quot;, &quot;list&quot;], capture_output=True, text=True)</span>
+<a id="__codelineno-95-22" name="__codelineno-95-22" href="#__codelineno-95-22"></a><span class="s">print(&quot;\nConda packages:&quot;)</span>
+<a id="__codelineno-95-23" name="__codelineno-95-23" href="#__codelineno-95-23"></a><span class="s">print(result.stdout)</span>
+<a id="__codelineno-95-24" name="__codelineno-95-24" href="#__codelineno-95-24"></a><span class="s">EOF</span>
 </code></pre></div>
 <p>Save output and include in issue reports.</p>
               

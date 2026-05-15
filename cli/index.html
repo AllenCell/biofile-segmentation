@@ -91,7 +91,9 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../installation/#installation-overview">Installation Overview</a>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../installation/#quick-install-recommended-install-scripts">Quick Install (Recommended): Install Scripts</a>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#standalone-installer-recommended">Standalone Installer (Recommended)</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#install-scripts-alternative">Install Scripts (Alternative)</a>
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="../installation/#windows">Windows</a>
     </li>
@@ -369,6 +371,12 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#napari-crashes">Napari Crashes</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#multiple-reader-error-opening-zarr-files">Multiple Reader Error Opening Zarr Files</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#napari-zarr-version-mismatch-warning">Napari Zarr Version Mismatch Warning</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#indexerror-in-napari-volumetric-3d-mode">IndexError in Napari Volumetric (3D) Mode</a>
+    </li>
         </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/#testing-issues">Testing Issues</a>
@@ -419,8 +427,6 @@
     <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#23-channel-specification">2.3 Channel Specification</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#24-pixel-size-calibration">2.4 Pixel Size Calibration</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#25-worker-configuration">2.5 Worker Configuration</a>
     </li>
         </ul>
     </li>
@@ -494,17 +500,13 @@
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#71-input-selection">7.1 Input Selection</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#72-core-settings">7.2 Core Settings</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#72-structure-segmentation-nellie">7.2 Structure Segmentation (Nellie)</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#73-cellpose-parameters-nuclei">7.3 Cellpose Parameters (Nuclei)</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#73-core-settings">7.3 Core Settings</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#73b-cellpose-parameters-cellcytoplasm">7.3b Cellpose Parameters (Cell/Cytoplasm)</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#73c-anisotropy">7.3c Anisotropy</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#73-cellpose-parameters">7.3 Cellpose Parameters</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#74-segmentation-modes">7.4 Segmentation Modes</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#74b-gpu-model-configuration">7.4b GPU &amp; Model Configuration</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#75-roi-detection">7.5 ROI Detection</a>
     </li>
@@ -516,8 +518,6 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#79-preprocessing-3d-flows-mode">7.9 Preprocessing - 3D Flows Mode</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#79b-per-model-preprocessing">7.9b Per-Model Preprocessing</a>
-    </li>
     <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#710-merged-nuclei-detection">7.10 Merged Nuclei Detection</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#711-merged-nuclei-crop-preprocessing">7.11 Merged Nuclei Crop Preprocessing</a>
@@ -526,9 +526,7 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#713-io-settings">7.13 I/O Settings</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#714-multi-channel-input">7.14 Multi-Channel Input</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#715-debug-logging">7.15 Debug &amp; Logging</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#714-debug-logging">7.14 Debug &amp; Logging</a>
     </li>
         </ul>
     </li>
@@ -538,21 +536,11 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#82-core-parameters">8.2 Core Parameters</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#83-cost-function">8.3 Cost Function</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#83-gap-closing">8.3 Gap Closing</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#84-anisotropy">8.4 Anisotropy</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#84-division-detection">8.4 Division Detection</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#85-gap-closing">8.5 Gap Closing</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#86-cell-division-mitosis">8.6 Cell Division (Mitosis)</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#87-track-filtering">8.7 Track Filtering</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#88-gpu-configuration">8.8 GPU Configuration</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#89-parallel-processing">8.9 Parallel Processing</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#810-output">8.10 Output</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#85-post-filtering">8.5 Post-Filtering</a>
     </li>
         </ul>
     </li>
@@ -560,61 +548,21 @@
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#91-pixel-size-critical">9.1 Pixel Size (CRITICAL!)</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#92-input-mask-selection">9.2 Input &amp; Mask Selection</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#93-gpu-basic-measurements">9.3 GPU Basic Measurements</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#94-cellprofiler-measurements">9.4 CellProfiler Measurements</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#94a-core-cellprofiler-measurements">9.4a Core CellProfiler Measurements</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#94b-colocalization-measurements">9.4b Colocalization Measurements</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#94c-multi-mask-measurements">9.4c Multi-Mask Measurements</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#95-cellprofiler-channel-configuration">9.5 CellProfiler Channel Configuration</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#96-cellprofiler-advanced-parameters">9.6 CellProfiler Advanced Parameters</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#97-channel-configuration">9.7 Channel Configuration</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#98-timepoint-configuration">9.8 Timepoint Configuration</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#99-output-configuration">9.9 Output Configuration</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#910-gpu-configuration">9.10 GPU Configuration</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#911-parallel-processing-memory">9.11 Parallel Processing &amp; Memory</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#912-compartment-encoding">9.12 Compartment Encoding</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#913-control-flags">9.13 Control Flags</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#92-feature-categories">9.2 Feature Categories</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#10-postprocessing-parameters">10. Postprocessing Parameters</a>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#10-parameter-tuning-guide">10. Parameter Tuning Guide</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#101-overview">10.1 Overview</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#101-by-sample-type">10.1 By Sample Type</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#102-ome-zarr-conversion">10.2 OME-Zarr Conversion</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#102-by-imaging-quality">10.2 By Imaging Quality</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#103-folder-selection">10.3 Folder Selection</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#104-network-destination">10.4 Network Destination</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#103-by-performance-needs">10.3 By Performance Needs</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#11-parameter-tuning-guide">11. Parameter Tuning Guide</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#111-by-sample-type">11.1 By Sample Type</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#112-by-imaging-quality">11.2 By Imaging Quality</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#113-by-performance-needs">11.3 By Performance Needs</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#12-common-issues-solutions">12. Common Issues &amp; Solutions</a>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#11-common-issues-solutions">11. Common Issues &amp; Solutions</a>
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#over-segmentation-too-many-cells">Over-segmentation (too many cells)</a>
     </li>
@@ -632,19 +580,81 @@
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#13-appendices">13. Appendices</a>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#12-appendices">12. Appendices</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#13a-parameter-quick-reference">13.A Parameter Quick Reference</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#12a-parameter-quick-reference">12.A Parameter Quick Reference</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#13b-file-format-specifications">13.B File Format Specifications</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#12b-file-format-specifications">12.B File Format Specifications</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#13c-computational-requirements">13.C Computational Requirements</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#12c-computational-requirements">12.C Computational Requirements</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#13d-glossary">13.D Glossary</a>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#12d-glossary">12.D Glossary</a>
     </li>
         </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#document-information">Document Information</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../nellie_structure_tuning/">Nellie Structure Tuning</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../nellie_structure_tuning/#mental-model">Mental Model</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../nellie_structure_tuning/#before-tuning-parameters">Before Tuning Parameters</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../nellie_structure_tuning/#recommended-tuning-workflow">Recommended Tuning Workflow</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../nellie_structure_tuning/#quality-tuning">Quality Tuning</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#frangi-filter">Frangi Filter</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#labelling">Labelling</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#networking-branch-labels">Networking / Branch Labels</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../nellie_structure_tuning/#performance-tuning">Performance Tuning</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#seg_nellie_device">seg_nellie_device</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#seg_nellie_low_memory">seg_nellie_low_memory</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#seg_nellie_max_chunk_voxels">seg_nellie_max_chunk_voxels</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#seg_nellie_filter_max_threshold_samples">seg_nellie_filter_max_threshold_samples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#seg_nellie_label_flush_interval">seg_nellie_label_flush_interval</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../nellie_structure_tuning/#symptom-first-parameters-to-try">Symptom -&gt; First Parameters To Try</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#too-many-tiny-false-positives">Too many tiny false positives</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#missing-fine-real-structures">Missing fine real structures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#thick-structures-are-weak-or-broken">Thick structures are weak or broken</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#border-artifacts-at-crop-edges">Border artifacts at crop edges</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#branch-labels-are-messy-but-organelle-masks-look-good">Branch labels are messy but organelle masks look good</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#memory-or-runtime-problems">Memory or runtime problems</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../nellie_structure_tuning/#practical-starting-points">Practical Starting Points</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#small-puncta-like-structures">Small puncta-like structures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#tubular-reticular-structures">Tubular / reticular structures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#noisy-brightfield-like-input">Noisy brightfield-like input</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../nellie_structure_tuning/#notes">Notes</a>
     </li>
     </ul>
                   </li>
@@ -653,12 +663,6 @@
     <li class="toctree-l2"><a class="reference internal" href="#overview">Overview</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#quick-start">Quick Start</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="#python-fire-cli-recommended">Python Fire CLI (recommended)</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="#legacy-csv-based-cli">Legacy CSV-based CLI</a>
-    </li>
-        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#arguments">Arguments</a>
         <ul>
@@ -1107,9 +1111,9 @@
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#environment-cp3yml">environment-cp3.yml</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#environment-bfsyml">environment-BFS.yml</a>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#environment-bfs2yml">environment-bfs2.yml</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#environment-bfs-gpuyml">environment-BFS-gpu.yml</a>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#environment-bfs2-gpuyml">environment-bfs2-gpu.yml</a>
     </li>
         </ul>
     </li>
@@ -1281,30 +1285,18 @@
           <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
             <div class="section" itemprop="articleBody">
               
-                <h1 id="bfs2-cli-headless-pipeline-execution">BFS2 CLI - Headless Pipeline Execution<a class="headerlink" href="#bfs2-cli-headless-pipeline-execution" title="Permanent link">&para;</a></h1>
+                <h1 id="bfs-20-cli-headless-pipeline-execution">BFS 2.0 CLI - Headless Pipeline Execution<a class="headerlink" href="#bfs-20-cli-headless-pipeline-execution" title="Permanent link">&para;</a></h1>
 <h2 id="overview">Overview<a class="headerlink" href="#overview" title="Permanent link">&para;</a></h2>
-<p>BFS2 supports headless command-line execution for automated pipeline processing. This allows you to run the entire pipeline (preprocessing, segmentation, tracking, feature extraction) without the Streamlit GUI.</p>
+<p>BFS 2.0 supports headless command-line execution for automated pipeline processing. This allows you to run the entire pipeline (preprocessing, segmentation, tracking, feature extraction) without the Streamlit GUI.</p>
 <h2 id="quick-start">Quick Start<a class="headerlink" href="#quick-start" title="Permanent link">&para;</a></h2>
-<h3 id="python-fire-cli-recommended">Python Fire CLI (recommended)<a class="headerlink" href="#python-fire-cli-recommended" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="c1"># Run segmentation</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>bfs<span class="w"> </span>segment<span class="w"> </span>--input-path<span class="w"> </span>data/image.nd2<span class="w"> </span>--channel<span class="w"> </span>DAPI
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="c1"># Using BFS_cli.py</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>python<span class="w"> </span>BFS_cli.py<span class="w"> </span>configs/processing_parameters.csv<span class="w"> </span>data/dataset_paths.csv
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>
-<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="c1"># Run tracking</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>bfs<span class="w"> </span>track<span class="w"> </span>--masks-dir<span class="w"> </span>project/masks/DAPI
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="c1"># Using BFS.py directly</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>python<span class="w"> </span>BFS.py<span class="w"> </span>configs/processing_parameters.csv<span class="w"> </span>data/dataset_paths.csv
 <a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="c1"># Run full pipeline</span>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>bfs<span class="w"> </span>pipeline<span class="w"> </span>--input-path<span class="w"> </span>data/image.nd2<span class="w"> </span>--stages<span class="w"> </span>segment,track,features
-<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>
-<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a><span class="c1"># Get help</span>
-<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>bfs<span class="w"> </span>--help
-<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>bfs<span class="w"> </span>segment<span class="w"> </span>--help
-</code></pre></div>
-<h3 id="legacy-csv-based-cli">Legacy CSV-based CLI<a class="headerlink" href="#legacy-csv-based-cli" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="c1"># Using BFS_cli.py with CSV configuration files</span>
-<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>python<span class="w"> </span>BFS_cli.py<span class="w"> </span>processing_parameters.csv<span class="w"> </span>data/dataset_paths.csv
-<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>
-<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="c1"># With custom log file</span>
-<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a>python<span class="w"> </span>BFS_cli.py<span class="w"> </span>processing_parameters.csv<span class="w"> </span>data/dataset_paths.csv<span class="w"> </span>--log-file<span class="w"> </span>my_pipeline.log
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="c1"># With custom log file</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>python<span class="w"> </span>BFS_cli.py<span class="w"> </span>configs/processing_parameters.csv<span class="w"> </span>data/dataset_paths.csv<span class="w"> </span>--log-file<span class="w"> </span>my_pipeline.log
 </code></pre></div>
 <h2 id="arguments">Arguments<a class="headerlink" href="#arguments" title="Permanent link">&para;</a></h2>
 <h3 id="required">Required<a class="headerlink" href="#required" title="Permanent link">&para;</a></h3>
@@ -1343,14 +1335,14 @@
 <li>All other stage-specific parameters...</li>
 </ul>
 <p><strong>Example</strong>:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>Parameter,Value,Stage,Description
-<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>pipeline_run_preprocess,True,pipeline,Run preprocessing chain
-<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>pipeline_run_segment,True,pipeline,Run segmentation
-<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>pipeline_run_track,True,pipeline,Run tracking
-<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>blackref_enabled,True,preprocessing,Enable black reference correction
-<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>denoise_enabled,True,denoise,Run CP3 denoising
-<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a>seg_model_nuc,C:/models/nuclei_model.pth,segment,Cellpose nuclei model path
-<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a>project_root,C:/projects/my_experiment,io,Root folder for outputs
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>Parameter,Value,Stage,Description
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>pipeline_run_preprocess,True,pipeline,Run preprocessing chain
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>pipeline_run_segment,True,pipeline,Run segmentation
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>pipeline_run_track,True,pipeline,Run tracking
+<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a>blackref_enabled,True,preprocessing,Enable black reference correction
+<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a>denoise_enabled,True,denoise,Run CP3 denoising
+<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a>seg_model_nuc,C:/models/nuclei_model.pth,segment,Cellpose nuclei model path
+<a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a>project_root,C:/projects/my_experiment,io,Root folder for outputs
 </code></pre></div>
 <h3 id="dataset-paths-csv">Dataset Paths CSV<a class="headerlink" href="#dataset-paths-csv" title="Permanent link">&para;</a></h3>
 <p>This file lists all files to process with optional per-file configurations.</p>
@@ -1369,31 +1361,31 @@
 <li><code>crop_z_min</code>, <code>crop_z_max</code>, <code>crop_y_min</code>, <code>crop_y_max</code>, <code>crop_x_min</code>, <code>crop_x_max</code>: 3D crop coordinates (optional, detected via "Apply to All Files")</li>
 </ul>
 <p><strong>Example</strong>:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>path,selected,scenes,tp_start,tp_end,channels,status
-<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>C:/data/exp1/sample1.nd2,True,0,1,50,0,pending
-<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>C:/data/exp1/sample2.nd2,True,0,1,50,0,pending
-<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>C:/data/exp1/control.nd2,False,0,1,50,0,skip
-<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>https://example.com/data.zarr,True,all,1,100,0,1,pending
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>path,selected,scenes,tp_start,tp_end,channels,status
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>C:/data/exp1/sample1.nd2,True,0,1,50,0,pending
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>C:/data/exp1/sample2.nd2,True,0,1,50,0,pending
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>C:/data/exp1/control.nd2,False,0,1,50,0,skip
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>https://example.com/data.zarr,True,all,1,100,0,1,pending
 </code></pre></div>
 <h2 id="features">Features<a class="headerlink" href="#features" title="Permanent link">&para;</a></h2>
 <h3 id="batch-preprocessing">Batch Preprocessing<a class="headerlink" href="#batch-preprocessing" title="Permanent link">&para;</a></h3>
 <p>The CLI supports batch preprocessing (Black Reference -&gt; Attenuation -&gt; Denoise) for multiple files:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="c1"># Enable preprocessing in params CSV</span>
-<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>pipeline_run_preprocess,True,pipeline,Run<span class="w"> </span>preprocessing<span class="w"> </span>chain
-<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>blackref_enabled,True,preprocessing,Enable<span class="w"> </span>black<span class="w"> </span>reference
-<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a>zatt_enabled,True,preprocessing,Enable<span class="w"> </span>z-attenuation
-<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a>denoise_enabled,True,denoise,Enable<span class="w"> </span>denoising
-<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a>
-<a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a><span class="c1"># Run batch processing</span>
-<a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a>python<span class="w"> </span>BFS_cli.py<span class="w"> </span>params.csv<span class="w"> </span>paths_with_multiple_files.csv
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="c1"># Enable preprocessing in params CSV</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>pipeline_run_preprocess,True,pipeline,Run<span class="w"> </span>preprocessing<span class="w"> </span>chain
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>blackref_enabled,True,preprocessing,Enable<span class="w"> </span>black<span class="w"> </span>reference
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>zatt_enabled,True,preprocessing,Enable<span class="w"> </span>z-attenuation
+<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>denoise_enabled,True,denoise,Enable<span class="w"> </span>denoising
+<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a>
+<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="c1"># Run batch processing</span>
+<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a>python<span class="w"> </span>BFS_cli.py<span class="w"> </span>params.csv<span class="w"> </span>paths_with_multiple_files.csv
 </code></pre></div>
 <h3 id="stage-selection">Stage Selection<a class="headerlink" href="#stage-selection" title="Permanent link">&para;</a></h3>
 <p>Control which pipeline stages run via the parameters CSV:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>pipeline_run_preprocess,False,pipeline,Skip preprocessing
-<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>pipeline_run_segment,True,pipeline,Run segmentation
-<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>pipeline_run_track,True,pipeline,Run tracking
-<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a>pipeline_run_features,False,pipeline,Skip features
-<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a>pipeline_run_visualize,False,pipeline,Skip visualization
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>pipeline_run_preprocess,False,pipeline,Skip preprocessing
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>pipeline_run_segment,True,pipeline,Run segmentation
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>pipeline_run_track,True,pipeline,Run tracking
+<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a>pipeline_run_features,False,pipeline,Skip features
+<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a>pipeline_run_visualize,False,pipeline,Skip visualization
 </code></pre></div>
 <h3 id="3d-crop-support">3D Crop Support<a class="headerlink" href="#3d-crop-support" title="Permanent link">&para;</a></h3>
 <p>When crop coordinates are stored in the dataset CSV (from "Apply to All Files" crop detection), the reader will:</p>
@@ -1404,19 +1396,19 @@
 <p>This is particularly beneficial for remote files (S3/HTTP) where network bandwidth is the bottleneck.</p>
 <h3 id="progress-tracking">Progress Tracking<a class="headerlink" href="#progress-tracking" title="Permanent link">&para;</a></h3>
 <p>The CLI provides detailed progress updates:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>[Stage 1/3] Preprocessing...
-<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>Processing 1/5: sample1.nd2
-<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a>  - Black Reference: sample1.nd2
-<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a>  - Z-Attenuation: sample1.nd2
-<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a>  - Denoise: sample1.nd2
-<a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a>  Complete: C:/project/BROffsetCorrected_AttenuationCorrected_Denoised/sample1
-<a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a>
-<a id="__codelineno-6-8" name="__codelineno-6-8" href="#__codelineno-6-8"></a>[Stage 2/3] Segmenting...
-<a id="__codelineno-6-9" name="__codelineno-6-9" href="#__codelineno-6-9"></a>Segmenting 1/5: sample1.nd2
-<a id="__codelineno-6-10" name="__codelineno-6-10" href="#__codelineno-6-10"></a>...
-<a id="__codelineno-6-11" name="__codelineno-6-11" href="#__codelineno-6-11"></a>
-<a id="__codelineno-6-12" name="__codelineno-6-12" href="#__codelineno-6-12"></a>Pipeline Complete!
-<a id="__codelineno-6-13" name="__codelineno-6-13" href="#__codelineno-6-13"></a>Duration: 0:45:32
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>[Stage 1/3] Preprocessing...
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>Processing 1/5: sample1.nd2
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>  - Black Reference: sample1.nd2
+<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a>  - Z-Attenuation: sample1.nd2
+<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a>  - Denoise: sample1.nd2
+<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a>  Complete: C:/project/BROffsetCorrected_AttenuationCorrected_Denoised/sample1
+<a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a>
+<a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a>[Stage 2/3] Segmenting...
+<a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a>Segmenting 1/5: sample1.nd2
+<a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a>...
+<a id="__codelineno-5-11" name="__codelineno-5-11" href="#__codelineno-5-11"></a>
+<a id="__codelineno-5-12" name="__codelineno-5-12" href="#__codelineno-5-12"></a>Pipeline Complete!
+<a id="__codelineno-5-13" name="__codelineno-5-13" href="#__codelineno-5-13"></a>Duration: 0:45:32
 </code></pre></div>
 <h3 id="logging">Logging<a class="headerlink" href="#logging" title="Permanent link">&para;</a></h3>
 <p>All pipeline execution is logged to both console and file:</p>
@@ -1424,12 +1416,12 @@
 <li><strong>Console</strong>: High-level progress and status updates</li>
 <li><strong>Log File</strong>: Detailed debug information, timestamps, error tracebacks</li>
 </ul>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="c1"># View log file</span>
-<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>cat<span class="w"> </span>bfs_pipeline_20250101_120000.log
-<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>
-<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="c1"># Or with custom name</span>
-<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a>python<span class="w"> </span>BFS_cli.py<span class="w"> </span>params.csv<span class="w"> </span>paths.csv<span class="w"> </span>--log-file<span class="w"> </span>my_run.log
-<a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a>cat<span class="w"> </span>my_run.log
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="c1"># View log file</span>
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>cat<span class="w"> </span>bfs_pipeline_20250101_120000.log
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a>
+<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="c1"># Or with custom name</span>
+<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a>python<span class="w"> </span>BFS_cli.py<span class="w"> </span>params.csv<span class="w"> </span>paths.csv<span class="w"> </span>--log-file<span class="w"> </span>my_run.log
+<a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a>cat<span class="w"> </span>my_run.log
 </code></pre></div>
 <h3 id="error-handling">Error Handling<a class="headerlink" href="#error-handling" title="Permanent link">&para;</a></h3>
 <p>Robust error handling with detailed messages:</p>
@@ -1458,56 +1450,56 @@
 </li>
 <li>
 <p><strong>Run Headlessly</strong>:
-   <div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>python<span class="w"> </span>BFS_cli.py<span class="w"> </span>configs/processing_parameters.csv<span class="w"> </span>configs/dataset_paths.csv
+   <div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>python<span class="w"> </span>BFS_cli.py<span class="w"> </span>configs/processing_parameters.csv<span class="w"> </span>configs/dataset_paths.csv
 </code></pre></div></p>
 </li>
 </ol>
 <h2 id="workflow-examples">Workflow Examples<a class="headerlink" href="#workflow-examples" title="Permanent link">&para;</a></h2>
 <h3 id="example-1-full-pipeline-with-preprocessing">Example 1: Full Pipeline with Preprocessing<a class="headerlink" href="#example-1-full-pipeline-with-preprocessing" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="c1"># 1. Prepare parameters (or use GUI to create)</span>
-<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="c1"># Ensure these are set in processing_parameters.csv:</span>
-<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a><span class="c1">#   - pipeline_run_preprocess = True</span>
-<a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a><span class="c1">#   - blackref_enabled = True</span>
-<a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a><span class="c1">#   - zatt_enabled = True</span>
-<a id="__codelineno-9-6" name="__codelineno-9-6" href="#__codelineno-9-6"></a><span class="c1">#   - denoise_enabled = True</span>
-<a id="__codelineno-9-7" name="__codelineno-9-7" href="#__codelineno-9-7"></a><span class="c1">#   - pipeline_run_segment = True</span>
-<a id="__codelineno-9-8" name="__codelineno-9-8" href="#__codelineno-9-8"></a><span class="c1">#   - pipeline_run_track = True</span>
-<a id="__codelineno-9-9" name="__codelineno-9-9" href="#__codelineno-9-9"></a><span class="c1">#   - pipeline_run_features = True</span>
-<a id="__codelineno-9-10" name="__codelineno-9-10" href="#__codelineno-9-10"></a>
-<a id="__codelineno-9-11" name="__codelineno-9-11" href="#__codelineno-9-11"></a><span class="c1"># 2. Run pipeline</span>
-<a id="__codelineno-9-12" name="__codelineno-9-12" href="#__codelineno-9-12"></a>python<span class="w"> </span>BFS_cli.py<span class="w"> </span>configs/processing_parameters.csv<span class="w"> </span>data/my_dataset.csv<span class="w"> </span>--log-file<span class="w"> </span>full_pipeline.log
-<a id="__codelineno-9-13" name="__codelineno-9-13" href="#__codelineno-9-13"></a>
-<a id="__codelineno-9-14" name="__codelineno-9-14" href="#__codelineno-9-14"></a><span class="c1"># 3. Check outputs</span>
-<a id="__codelineno-9-15" name="__codelineno-9-15" href="#__codelineno-9-15"></a>ls<span class="w"> </span>project/BROffsetCorrected_AttenuationCorrected_Denoised/
-<a id="__codelineno-9-16" name="__codelineno-9-16" href="#__codelineno-9-16"></a>ls<span class="w"> </span>project/segment/
-<a id="__codelineno-9-17" name="__codelineno-9-17" href="#__codelineno-9-17"></a>ls<span class="w"> </span>project/segment_tracked/
-<a id="__codelineno-9-18" name="__codelineno-9-18" href="#__codelineno-9-18"></a>ls<span class="w"> </span>project/FEATURES/
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="c1"># 1. Prepare parameters (or use GUI to create)</span>
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="c1"># Ensure these are set in processing_parameters.csv:</span>
+<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="c1">#   - pipeline_run_preprocess = True</span>
+<a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a><span class="c1">#   - blackref_enabled = True</span>
+<a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a><span class="c1">#   - zatt_enabled = True</span>
+<a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a><span class="c1">#   - denoise_enabled = True</span>
+<a id="__codelineno-8-7" name="__codelineno-8-7" href="#__codelineno-8-7"></a><span class="c1">#   - pipeline_run_segment = True</span>
+<a id="__codelineno-8-8" name="__codelineno-8-8" href="#__codelineno-8-8"></a><span class="c1">#   - pipeline_run_track = True</span>
+<a id="__codelineno-8-9" name="__codelineno-8-9" href="#__codelineno-8-9"></a><span class="c1">#   - pipeline_run_features = True</span>
+<a id="__codelineno-8-10" name="__codelineno-8-10" href="#__codelineno-8-10"></a>
+<a id="__codelineno-8-11" name="__codelineno-8-11" href="#__codelineno-8-11"></a><span class="c1"># 2. Run pipeline</span>
+<a id="__codelineno-8-12" name="__codelineno-8-12" href="#__codelineno-8-12"></a>python<span class="w"> </span>BFS_cli.py<span class="w"> </span>configs/processing_parameters.csv<span class="w"> </span>data/my_dataset.csv<span class="w"> </span>--log-file<span class="w"> </span>full_pipeline.log
+<a id="__codelineno-8-13" name="__codelineno-8-13" href="#__codelineno-8-13"></a>
+<a id="__codelineno-8-14" name="__codelineno-8-14" href="#__codelineno-8-14"></a><span class="c1"># 3. Check outputs</span>
+<a id="__codelineno-8-15" name="__codelineno-8-15" href="#__codelineno-8-15"></a>ls<span class="w"> </span>project/BROffsetCorrected_AttenuationCorrected_Denoised/
+<a id="__codelineno-8-16" name="__codelineno-8-16" href="#__codelineno-8-16"></a>ls<span class="w"> </span>project/segment/
+<a id="__codelineno-8-17" name="__codelineno-8-17" href="#__codelineno-8-17"></a>ls<span class="w"> </span>project/segment_tracked/
+<a id="__codelineno-8-18" name="__codelineno-8-18" href="#__codelineno-8-18"></a>ls<span class="w"> </span>project/FEATURES/
 </code></pre></div>
 <h3 id="example-2-segmentation-and-tracking-only">Example 2: Segmentation and Tracking Only<a class="headerlink" href="#example-2-segmentation-and-tracking-only" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="c1"># 1. Disable preprocessing in parameters</span>
-<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="c1">#   - pipeline_run_preprocess = False</span>
-<a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a><span class="c1">#   - pipeline_run_segment = True</span>
-<a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a><span class="c1">#   - pipeline_run_track = True</span>
-<a id="__codelineno-10-5" name="__codelineno-10-5" href="#__codelineno-10-5"></a><span class="c1">#   - pipeline_run_features = False</span>
-<a id="__codelineno-10-6" name="__codelineno-10-6" href="#__codelineno-10-6"></a>
-<a id="__codelineno-10-7" name="__codelineno-10-7" href="#__codelineno-10-7"></a><span class="c1"># 2. Run pipeline (assumes raw/denoised data already exists)</span>
-<a id="__codelineno-10-8" name="__codelineno-10-8" href="#__codelineno-10-8"></a>python<span class="w"> </span>BFS_cli.py<span class="w"> </span>configs/processing_parameters.csv<span class="w"> </span>data/my_dataset.csv
-<a id="__codelineno-10-9" name="__codelineno-10-9" href="#__codelineno-10-9"></a>
-<a id="__codelineno-10-10" name="__codelineno-10-10" href="#__codelineno-10-10"></a><span class="c1"># 3. Check tracking outputs</span>
-<a id="__codelineno-10-11" name="__codelineno-10-11" href="#__codelineno-10-11"></a>ls<span class="w"> </span>project/segment_tracked/
+<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="c1"># 1. Disable preprocessing in parameters</span>
+<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="c1">#   - pipeline_run_preprocess = False</span>
+<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a><span class="c1">#   - pipeline_run_segment = True</span>
+<a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a><span class="c1">#   - pipeline_run_track = True</span>
+<a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a><span class="c1">#   - pipeline_run_features = False</span>
+<a id="__codelineno-9-6" name="__codelineno-9-6" href="#__codelineno-9-6"></a>
+<a id="__codelineno-9-7" name="__codelineno-9-7" href="#__codelineno-9-7"></a><span class="c1"># 2. Run pipeline (assumes raw/denoised data already exists)</span>
+<a id="__codelineno-9-8" name="__codelineno-9-8" href="#__codelineno-9-8"></a>python<span class="w"> </span>BFS_cli.py<span class="w"> </span>configs/processing_parameters.csv<span class="w"> </span>data/my_dataset.csv
+<a id="__codelineno-9-9" name="__codelineno-9-9" href="#__codelineno-9-9"></a>
+<a id="__codelineno-9-10" name="__codelineno-9-10" href="#__codelineno-9-10"></a><span class="c1"># 3. Check tracking outputs</span>
+<a id="__codelineno-9-11" name="__codelineno-9-11" href="#__codelineno-9-11"></a>ls<span class="w"> </span>project/segment_tracked/
 </code></pre></div>
 <h3 id="example-3-batch-preprocessing-only">Example 3: Batch Preprocessing Only<a class="headerlink" href="#example-3-batch-preprocessing-only" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="c1"># 1. Enable only preprocessing</span>
-<a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a><span class="c1">#   - pipeline_run_preprocess = True</span>
-<a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a><span class="c1">#   - pipeline_run_segment = False</span>
-<a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a><span class="c1">#   - pipeline_run_track = False</span>
-<a id="__codelineno-11-5" name="__codelineno-11-5" href="#__codelineno-11-5"></a><span class="c1">#   - pipeline_run_features = False</span>
-<a id="__codelineno-11-6" name="__codelineno-11-6" href="#__codelineno-11-6"></a>
-<a id="__codelineno-11-7" name="__codelineno-11-7" href="#__codelineno-11-7"></a><span class="c1"># 2. Run preprocessing for all files</span>
-<a id="__codelineno-11-8" name="__codelineno-11-8" href="#__codelineno-11-8"></a>python<span class="w"> </span>BFS_cli.py<span class="w"> </span>configs/processing_parameters.csv<span class="w"> </span>data/large_batch.csv
-<a id="__codelineno-11-9" name="__codelineno-11-9" href="#__codelineno-11-9"></a>
-<a id="__codelineno-11-10" name="__codelineno-11-10" href="#__codelineno-11-10"></a><span class="c1"># 3. Preprocessed data ready for downstream analysis</span>
-<a id="__codelineno-11-11" name="__codelineno-11-11" href="#__codelineno-11-11"></a>ls<span class="w"> </span>project/BROffsetCorrected_AttenuationCorrected_Denoised/
+<div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="c1"># 1. Enable only preprocessing</span>
+<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="c1">#   - pipeline_run_preprocess = True</span>
+<a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a><span class="c1">#   - pipeline_run_segment = False</span>
+<a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a><span class="c1">#   - pipeline_run_track = False</span>
+<a id="__codelineno-10-5" name="__codelineno-10-5" href="#__codelineno-10-5"></a><span class="c1">#   - pipeline_run_features = False</span>
+<a id="__codelineno-10-6" name="__codelineno-10-6" href="#__codelineno-10-6"></a>
+<a id="__codelineno-10-7" name="__codelineno-10-7" href="#__codelineno-10-7"></a><span class="c1"># 2. Run preprocessing for all files</span>
+<a id="__codelineno-10-8" name="__codelineno-10-8" href="#__codelineno-10-8"></a>python<span class="w"> </span>BFS_cli.py<span class="w"> </span>configs/processing_parameters.csv<span class="w"> </span>data/large_batch.csv
+<a id="__codelineno-10-9" name="__codelineno-10-9" href="#__codelineno-10-9"></a>
+<a id="__codelineno-10-10" name="__codelineno-10-10" href="#__codelineno-10-10"></a><span class="c1"># 3. Preprocessed data ready for downstream analysis</span>
+<a id="__codelineno-10-11" name="__codelineno-10-11" href="#__codelineno-10-11"></a>ls<span class="w"> </span>project/BROffsetCorrected_AttenuationCorrected_Denoised/
 </code></pre></div>
 <h2 id="exit-codes">Exit Codes<a class="headerlink" href="#exit-codes" title="Permanent link">&para;</a></h2>
 <ul>
@@ -1517,50 +1509,50 @@
 </ul>
 <h2 id="troubleshooting">Troubleshooting<a class="headerlink" href="#troubleshooting" title="Permanent link">&para;</a></h2>
 <h3 id="cli-not-working">CLI Not Working<a class="headerlink" href="#cli-not-working" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="c1"># Check that both files exist</span>
-<a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a>ls<span class="w"> </span>BFS.py<span class="w"> </span>BFS_cli.py
-<a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a>
-<a id="__codelineno-12-4" name="__codelineno-12-4" href="#__codelineno-12-4"></a><span class="c1"># Check Python version (requires 3.12+)</span>
-<a id="__codelineno-12-5" name="__codelineno-12-5" href="#__codelineno-12-5"></a>python<span class="w"> </span>--version
-<a id="__codelineno-12-6" name="__codelineno-12-6" href="#__codelineno-12-6"></a>
-<a id="__codelineno-12-7" name="__codelineno-12-7" href="#__codelineno-12-7"></a><span class="c1"># Check dependencies</span>
-<a id="__codelineno-12-8" name="__codelineno-12-8" href="#__codelineno-12-8"></a>pip<span class="w"> </span>list<span class="w"> </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span>streamlit
-<a id="__codelineno-12-9" name="__codelineno-12-9" href="#__codelineno-12-9"></a>pip<span class="w"> </span>list<span class="w"> </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span>pandas
+<div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="c1"># Check that both files exist</span>
+<a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a>ls<span class="w"> </span>BFS.py<span class="w"> </span>BFS_cli.py
+<a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a>
+<a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a><span class="c1"># Check Python version (requires 3.12+)</span>
+<a id="__codelineno-11-5" name="__codelineno-11-5" href="#__codelineno-11-5"></a>python<span class="w"> </span>--version
+<a id="__codelineno-11-6" name="__codelineno-11-6" href="#__codelineno-11-6"></a>
+<a id="__codelineno-11-7" name="__codelineno-11-7" href="#__codelineno-11-7"></a><span class="c1"># Check dependencies</span>
+<a id="__codelineno-11-8" name="__codelineno-11-8" href="#__codelineno-11-8"></a>pip<span class="w"> </span>list<span class="w"> </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span>streamlit
+<a id="__codelineno-11-9" name="__codelineno-11-9" href="#__codelineno-11-9"></a>pip<span class="w"> </span>list<span class="w"> </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span>pandas
 </code></pre></div>
 <h3 id="parameters-not-loading">Parameters Not Loading<a class="headerlink" href="#parameters-not-loading" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="c1"># Regenerate parameters using GUI</span>
-<a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a>streamlit<span class="w"> </span>run<span class="w"> </span>BFS.py
-<a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a><span class="c1"># In GUI: Click &quot;Create/Load Default Parameters&quot;</span>
-<a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a><span class="c1"># Export via &quot;Export Parameters CSV&quot;</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="c1"># Regenerate parameters using GUI</span>
+<a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a>streamlit<span class="w"> </span>run<span class="w"> </span>BFS.py
+<a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a><span class="c1"># In GUI: Click &quot;Create/Load Default Parameters&quot;</span>
+<a id="__codelineno-12-4" name="__codelineno-12-4" href="#__codelineno-12-4"></a><span class="c1"># Export via &quot;Export Parameters CSV&quot;</span>
 </code></pre></div>
 <h3 id="files-not-processing">Files Not Processing<a class="headerlink" href="#files-not-processing" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="c1"># Check selected column in paths CSV</span>
-<a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a>cat<span class="w"> </span>data/my_dataset.csv<span class="w"> </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span>selected
-<a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a>
-<a id="__codelineno-14-4" name="__codelineno-14-4" href="#__codelineno-14-4"></a><span class="c1"># Ensure at least one file has selected=True</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="c1"># Check selected column in paths CSV</span>
+<a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a>cat<span class="w"> </span>data/my_dataset.csv<span class="w"> </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span>selected
+<a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a>
+<a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a><span class="c1"># Ensure at least one file has selected=True</span>
 </code></pre></div>
 <h2 id="advanced-usage">Advanced Usage<a class="headerlink" href="#advanced-usage" title="Permanent link">&para;</a></h2>
 <h3 id="using-urls-ome-zarr-and-nd2">Using URLs (OME-ZARR and ND2)<a class="headerlink" href="#using-urls-ome-zarr-and-nd2" title="Permanent link">&para;</a></h3>
 <p>The CLI supports processing data from URLs:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a>path,selected,scenes,tp_start,tp_end,channels,status
-<a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a>https://example.com/dataset.zarr,True,0,1,100,0,1,pending
-<a id="__codelineno-15-3" name="__codelineno-15-3" href="#__codelineno-15-3"></a>s3://bucket/data.zarr,True,0,1,100,0,1,pending
-<a id="__codelineno-15-4" name="__codelineno-15-4" href="#__codelineno-15-4"></a>https://s3.amazonaws.com/bucket/file.nd2,True,0,1,50,0,pending
+<div class="highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a>path,selected,scenes,tp_start,tp_end,channels,status
+<a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a>https://example.com/dataset.zarr,True,0,1,100,0,1,pending
+<a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a>s3://bucket/data.zarr,True,0,1,100,0,1,pending
+<a id="__codelineno-14-4" name="__codelineno-14-4" href="#__codelineno-14-4"></a>https://s3.amazonaws.com/bucket/file.nd2,True,0,1,50,0,pending
 </code></pre></div>
 <p>For ND2 files over HTTP/S3, the <code>RemoteND2Reader</code> uses byte-range requests to stream data without downloading the entire file.</p>
 <h3 id="custom-output-directories">Custom Output Directories<a class="headerlink" href="#custom-output-directories" title="Permanent link">&para;</a></h3>
 <p>Set <code>project_root</code> in parameters CSV:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a>Parameter,Value,Stage,Description
-<a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a>project_root,/mnt/storage/experiment_results,io,Root folder for outputs
+<div class="highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a>Parameter,Value,Stage,Description
+<a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a>project_root,/mnt/storage/experiment_results,io,Root folder for outputs
 </code></pre></div>
 <h3 id="parallel-processing">Parallel Processing<a class="headerlink" href="#parallel-processing" title="Permanent link">&para;</a></h3>
 <p>Control worker counts via parameters:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a>Parameter,Value,Stage,Description
-<a id="__codelineno-17-2" name="__codelineno-17-2" href="#__codelineno-17-2"></a>blackref_workers,8,preprocessing,Black reference workers
-<a id="__codelineno-17-3" name="__codelineno-17-3" href="#__codelineno-17-3"></a>denoise_batch_workers,2,denoise,Files to denoise in parallel
-<a id="__codelineno-17-4" name="__codelineno-17-4" href="#__codelineno-17-4"></a>seg_workers,6,segment,Segmentation workers
-<a id="__codelineno-17-5" name="__codelineno-17-5" href="#__codelineno-17-5"></a>track_max_workers,4,track,Tracking workers
-<a id="__codelineno-17-6" name="__codelineno-17-6" href="#__codelineno-17-6"></a>feat_workers,2,features,Feature extraction workers
+<div class="highlight"><pre><span></span><code><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a>Parameter,Value,Stage,Description
+<a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a>blackref_workers,8,preprocessing,Black reference workers
+<a id="__codelineno-16-3" name="__codelineno-16-3" href="#__codelineno-16-3"></a>denoise_batch_workers,2,denoise,Files to denoise in parallel
+<a id="__codelineno-16-4" name="__codelineno-16-4" href="#__codelineno-16-4"></a>seg_workers,6,segment,Segmentation workers
+<a id="__codelineno-16-5" name="__codelineno-16-5" href="#__codelineno-16-5"></a>track_max_workers,4,track,Tracking workers
+<a id="__codelineno-16-6" name="__codelineno-16-6" href="#__codelineno-16-6"></a>feat_workers,2,features,Feature extraction workers
 </code></pre></div>
 <h2 id="support">Support<a class="headerlink" href="#support" title="Permanent link">&para;</a></h2>
 <p>For issues, questions, or feature requests:</p>
@@ -1572,7 +1564,7 @@
             </div>
           </div><footer>
     <div class="rst-footer-buttons" role="navigation" aria-label="Footer Navigation">
-        <a href="../BFS2_Parameter_Guide/" class="btn btn-neutral float-left" title="Parameter Guide"><span class="icon icon-circle-arrow-left"></span> Previous</a>
+        <a href="../nellie_structure_tuning/" class="btn btn-neutral float-left" title="Nellie Structure Tuning"><span class="icon icon-circle-arrow-left"></span> Previous</a>
         <a href="../testing/" class="btn btn-neutral float-right" title="Overview">Next <span class="icon icon-circle-arrow-right"></span></a>
     </div>
 
@@ -1601,7 +1593,7 @@
         </span>
     
     
-      <span><a href="../BFS2_Parameter_Guide/" style="color: #fcfcfc">&laquo; Previous</a></span>
+      <span><a href="../nellie_structure_tuning/" style="color: #fcfcfc">&laquo; Previous</a></span>
     
     
       <span><a href="../testing/" style="color: #fcfcfc">Next &raquo;</a></span>

@@ -1,0 +1,1820 @@
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" >
+<head>
+    <meta charset="utf-8" />
+    <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="author" content="BFS2 Development Team" /><link rel="canonical" href="https://allencell.github.io/biofile-segmentation/PLUGINS/" />
+      <link rel="shortcut icon" href="../img/favicon.ico" />
+    <title>BFS2 Plugin System - BFS2 Documentation</title>
+    <link rel="stylesheet" href="../css/theme.css" />
+    <link rel="stylesheet" href="../css/theme_extra.css" />
+        <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github.min.css" />
+    
+      <script>
+        // Current page data
+        var mkdocs_page_name = "BFS2 Plugin System";
+        var mkdocs_page_input_path = "PLUGINS.md";
+        var mkdocs_page_url = "/biofile-segmentation/PLUGINS/";
+      </script>
+    
+    <!--[if lt IE 9]>
+      <script src="../js/html5shiv.min.js"></script>
+    <![endif]-->
+      <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/highlight.min.js"></script>
+        <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/languages/yaml.min.js"></script>
+        <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/languages/python.min.js"></script>
+        <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/languages/bash.min.js"></script>
+      <script>hljs.highlightAll();</script> 
+</head>
+
+<body class="wy-body-for-nav" role="document">
+
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side stickynav">
+    <div class="wy-side-scroll">
+      <div class="wy-side-nav-search">
+          <a href=".." class="icon icon-home"> BFS2 Documentation
+        </a>
+        <div class="version">
+          2.0.0
+        </div><div role="search">
+  <form id ="rtd-search-form" class="wy-form" action="../search.html" method="get">
+      <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" title="Type search term here" />
+  </form>
+</div>
+      </div>
+
+      <div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="..">Home</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="..#quick-links">Quick Links</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="..#what-is-bfs2">What is BFS2?</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="..#pipeline-overview">Pipeline Overview</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="..#key-features">Key Features</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="..#getting-started">Getting Started</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="..#documentation">Documentation</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="..#user-guide">User Guide</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="..#developer-guide">Developer Guide</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="..#parameter-reference">Parameter Reference</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="..#support">Support</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="..#version">Version</a>
+    </li>
+    </ul>
+                </li>
+              </ul>
+              <p class="caption"><span class="caption-text">Getting Started</span></p>
+              <ul>
+                  <li class="toctree-l1"><a class="reference internal" href="../installation/">Installation</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#system-requirements">System Requirements</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#minimum-requirements">Minimum Requirements</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#recommended-requirements">Recommended Requirements</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#gpu-requirements-optional-but-recommended">GPU Requirements (Optional but Recommended)</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#installation-overview">Installation Overview</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#standalone-installer-recommended">Standalone Installer (Recommended)</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#install-scripts-alternative">Install Scripts (Alternative)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#windows">Windows</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#linuxwsl">Linux/WSL</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#verify-installation">Verify Installation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#run-tests-optional">Run Tests (Optional)</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#alternative-conda-installation">Alternative: Conda Installation</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#step-1-install-condamamba">Step 1: Install Conda/Mamba</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#step-2-clone-repository">Step 2: Clone Repository</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#step-3-create-environments">Step 3: Create Environments</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#step-4-verify-installation">Step 4: Verify Installation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#step-5-run-tests-optional">Step 5: Run Tests (Optional)</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#detailed-installation">Detailed Installation</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#method-1-using-environment-files-recommended">Method 1: Using Environment Files (Recommended)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#method-2-manual-installation">Method 2: Manual Installation</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#development-installation">Development Installation</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#platform-specific-instructions">Platform-Specific Instructions</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#windows_1">Windows</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#macos">macOS</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#linux-ubuntudebian">Linux (Ubuntu/Debian)</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#verification-and-testing">Verification and Testing</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#basic-verification">Basic Verification</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#run-test-suite">Run Test Suite</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#test-gpu-setup">Test GPU Setup</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#test-dual-environment-setup">Test Dual Environment Setup</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#troubleshooting">Troubleshooting</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#environment-creation-fails">Environment Creation Fails</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#import-errors">Import Errors</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#gpu-not-detected">GPU Not Detected</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#cellpose-version-conflicts">Cellpose Version Conflicts</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#out-of-memory-errors">Out of Memory Errors</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#next-steps">Next Steps</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#updating-bfs2">Updating BFS2</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#uninstalling">Uninstalling</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#support">Support</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../quickstart/">Quick Start</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#prerequisites">Prerequisites</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#5-minute-quickstart">5-Minute Quickstart</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#1-activate-environment">1. Activate Environment</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#2-launch-gui">2. Launch GUI</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#3-configure-parameters">3. Configure Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#4-run-pipeline">4. Run Pipeline</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#5-view-results">5. View Results</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#detailed-walkthrough">Detailed Walkthrough</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#example-complete-3d-cell-segmentation">Example: Complete 3D Cell Segmentation</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#common-workflows">Common Workflows</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#workflow-1-simple-2d-segmentation">Workflow 1: Simple 2D Segmentation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#workflow-2-3d-volume-segmentation-no-time">Workflow 2: 3D Volume Segmentation (No Time)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#workflow-3-time-lapse-with-tracking">Workflow 3: Time-Lapse with Tracking</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#workflow-4-multi-channel-feature-extraction">Workflow 4: Multi-Channel Feature Extraction</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#using-the-command-line">Using the Command Line</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#bfs-cli-commands">BFS CLI Commands</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#legacy-module-commands">Legacy Module Commands</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#remote-file-support-s3https">Remote File Support (S3/HTTPS)</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#gpu-acceleration">GPU Acceleration</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#enable-gpu-for-segmentation">Enable GPU for Segmentation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#verify-gpu-usage">Verify GPU Usage</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#gpu-vs-cpu-performance">GPU vs CPU Performance</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#batch-processing">Batch Processing</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#process-multiple-files">Process Multiple Files</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#parallel-batch-processing">Parallel Batch Processing</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#tips-and-tricks">Tips and Tricks</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#1-start-small">1. Start Small</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#2-monitor-progress">2. Monitor Progress</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#3-check-outputs-incrementally">3. Check Outputs Incrementally</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#4-save-quality-control-outputs">4. Save Quality Control Outputs</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#5-optimize-parameters-iteratively">5. Optimize Parameters Iteratively</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#example-datasets">Example Datasets</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#download-test-data">Download Test Data</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#provided-examples">Provided Examples</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#next-steps">Next Steps</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#common-issues">Common Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#module-not-found-bfs2">"Module not found: bfs2"</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#cellpose-version-conflict">"Cellpose version conflict"</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#out-of-memory">"Out of memory"</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#support">Support</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../troubleshooting/">Troubleshooting</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/#table-of-contents">Table of Contents</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/#installation-issues">Installation Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#conda-environment-creation-fails">Conda Environment Creation Fails</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#dependency-conflicts">Dependency Conflicts</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#pip-installation-fails">pip Installation Fails</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/#environment-issues">Environment Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#wrong-environment-activated">Wrong Environment Activated</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#environment-not-found">Environment Not Found</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#switching-between-environments">Switching Between Environments</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/#import-errors">Import Errors</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#modulenotfounderror-no-module-named-bfs">ModuleNotFoundError: No module named 'BFS'</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#importerror-dll-load-failed-windows">ImportError: DLL load failed (Windows)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#importerror-cannot-import-name-cellposemodel">ImportError: cannot import name 'CellposeModel'</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/#gpu-issues">GPU Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#gpu-not-detected">GPU Not Detected</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#cuda-version-mismatch">CUDA Version Mismatch</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#cupy-installation-issues">CuPy Installation Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#out-of-gpu-memory">Out of GPU Memory</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/#file-io-issues">File I/O Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#file-not-found">File Not Found</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#cannot-read-nd2czi-files">Cannot Read ND2/CZI Files</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#permission-denied">Permission Denied</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#large-file-handling">Large File Handling</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/#segmentation-issues">Segmentation Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#poor-segmentation-quality">Poor Segmentation Quality</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#segmentation-crashes">Segmentation Crashes</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#cellpose-model-not-found">Cellpose Model Not Found</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/#memory-issues">Memory Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#system-runs-out-of-ram">System Runs Out of RAM</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#memory-leak">Memory Leak</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/#performance-issues">Performance Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#slow-processing">Slow Processing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#slow-startup">Slow Startup</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/#gui-issues">GUI Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#streamlit-wont-start">Streamlit Won't Start</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#streamlit-shows-wrong-data">Streamlit Shows Wrong Data</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#gui-freezes">GUI Freezes</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#napari-crashes">Napari Crashes</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#multiple-reader-error-opening-zarr-files">Multiple Reader Error Opening Zarr Files</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#napari-zarr-version-mismatch-warning">Napari Zarr Version Mismatch Warning</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#indexerror-in-napari-volumetric-3d-mode">IndexError in Napari Volumetric (3D) Mode</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/#testing-issues">Testing Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#tests-fail-to-run">Tests Fail to Run</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#tests-fail-with-import-errors">Tests Fail with Import Errors</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#gpu-tests-fail-on-cpu-only-system">GPU Tests Fail on CPU-Only System</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#tests-take-too-long">Tests Take Too Long</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/#getting-help">Getting Help</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/#system-information-collection">System Information Collection</a>
+    </li>
+    </ul>
+                  </li>
+              </ul>
+              <p class="caption"><span class="caption-text">User Guide</span></p>
+              <ul>
+                  <li class="toctree-l1"><a class="reference internal" href="../BFS2_Parameter_Guide/">Parameter Guide</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#comprehensive-reference-for-image-processing-parameters">Comprehensive Reference for Image Processing Parameters</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#table-of-contents">Table of Contents</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#1-introduction-quick-start">1. Introduction &amp; Quick Start</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#11-overview">1.1 Overview</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#12-parameter-organization">1.2 Parameter Organization</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#13-most-important-parameters-to-tune">1.3 Most Important Parameters to Tune</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#14-how-to-read-this-guide">1.4 How to Read This Guide</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#2-load-data-input-parameters">2. Load Data &amp; Input Parameters</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#21-input-path-specification">2.1 Input Path Specification</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#22-scene-timepoint-selection">2.2 Scene &amp; Timepoint Selection</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#23-channel-specification">2.3 Channel Specification</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#24-pixel-size-calibration">2.4 Pixel Size Calibration</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#3-test-cropping-parameters">3. Test Cropping Parameters</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#31-overview">3.1 Overview</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#32-parameters">3.2 Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#33-crop-coordinates-calculated-automatically">3.3 Crop Coordinates (calculated automatically)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#34-output-folder-naming">3.4 Output Folder Naming</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#35-bandwidth-optimization-for-remote-files">3.5 Bandwidth Optimization for Remote Files</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#4-black-reference-subtraction">4. Black Reference Subtraction</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#41-overview">4.1 Overview</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#42-core-parameters">4.2 Core Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#43-auto-detection-parameters">4.3 Auto-Detection Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#44-manual-mode-parameters">4.4 Manual Mode Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#45-processing-parameters">4.5 Processing Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#46-file-format-parameters">4.6 File Format Parameters</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#5-z-attenuation-photobleaching-correction">5. Z-Attenuation &amp; Photobleaching Correction</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#51-overview">5.1 Overview</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#52-core-parameters">5.2 Core Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#53-z-attenuation-model">5.3 Z-Attenuation Model</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#54-photobleaching-model">5.4 Photobleaching Model</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#55-gain-limiting">5.5 Gain Limiting</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#56-performance-parameters">5.6 Performance Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#57-diagnostic-outputs">5.7 Diagnostic Outputs</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#6-cellpose-3-denoising">6. Cellpose 3 Denoising</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#61-overview">6.1 Overview</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#62-core-parameters">6.2 Core Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#63-normalization-parameters">6.3 Normalization Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#64-performance-parameters">6.4 Performance Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#65-channel-selection">6.5 Channel Selection</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#66-constant-rescaling-parameters">6.6 Constant Rescaling Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#67-cp3-environment-setup">6.7 CP3 Environment Setup</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#7-segmentation-parameters">7. Segmentation Parameters</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#71-input-selection">7.1 Input Selection</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#72-structure-segmentation-nellie">7.2 Structure Segmentation (Nellie)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#73-core-settings">7.3 Core Settings</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#73-cellpose-parameters">7.3 Cellpose Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#74-segmentation-modes">7.4 Segmentation Modes</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#75-roi-detection">7.5 ROI Detection</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#76-multi-roi-handling">7.6 Multi-ROI Handling</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#77-roi-temporal-smoothing">7.7 ROI Temporal Smoothing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#78-preprocessing-2d-stitched-mode">7.8 Preprocessing - 2D Stitched Mode</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#79-preprocessing-3d-flows-mode">7.9 Preprocessing - 3D Flows Mode</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#710-merged-nuclei-detection">7.10 Merged Nuclei Detection</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#711-merged-nuclei-crop-preprocessing">7.11 Merged Nuclei Crop Preprocessing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#712-object-filtering">7.12 Object Filtering</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#713-io-settings">7.13 I/O Settings</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#714-debug-logging">7.14 Debug &amp; Logging</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#8-tracking-parameters">8. Tracking Parameters</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#81-overview">8.1 Overview</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#82-core-parameters">8.2 Core Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#83-gap-closing">8.3 Gap Closing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#84-division-detection">8.4 Division Detection</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#85-post-filtering">8.5 Post-Filtering</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#9-feature-extraction-parameters">9. Feature Extraction Parameters</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#91-pixel-size-critical">9.1 Pixel Size (CRITICAL!)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#92-feature-categories">9.2 Feature Categories</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#10-parameter-tuning-guide">10. Parameter Tuning Guide</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#101-by-sample-type">10.1 By Sample Type</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#102-by-imaging-quality">10.2 By Imaging Quality</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#103-by-performance-needs">10.3 By Performance Needs</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#11-common-issues-solutions">11. Common Issues &amp; Solutions</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#over-segmentation-too-many-cells">Over-segmentation (too many cells)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#under-segmentation-cells-merged">Under-segmentation (cells merged)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#missing-dim-cells">Missing dim cells</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#false-positives-background-noise-labeled">False positives (background noise labeled)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#attenuation-artifacts">Attenuation artifacts</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#memory-errors-oom">Memory errors / OOM</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#slow-processing">Slow processing</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#12-appendices">12. Appendices</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#12a-parameter-quick-reference">12.A Parameter Quick Reference</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#12b-file-format-specifications">12.B File Format Specifications</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#12c-computational-requirements">12.C Computational Requirements</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#12d-glossary">12.D Glossary</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#document-information">Document Information</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../nellie_structure_tuning/">Nellie Structure Tuning</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../nellie_structure_tuning/#mental-model">Mental Model</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../nellie_structure_tuning/#before-tuning-parameters">Before Tuning Parameters</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../nellie_structure_tuning/#recommended-tuning-workflow">Recommended Tuning Workflow</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../nellie_structure_tuning/#quality-tuning">Quality Tuning</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#frangi-filter">Frangi Filter</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#labelling">Labelling</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#networking-branch-labels">Networking / Branch Labels</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../nellie_structure_tuning/#performance-tuning">Performance Tuning</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#seg_nellie_device">seg_nellie_device</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#seg_nellie_low_memory">seg_nellie_low_memory</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#seg_nellie_max_chunk_voxels">seg_nellie_max_chunk_voxels</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#seg_nellie_filter_max_threshold_samples">seg_nellie_filter_max_threshold_samples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#seg_nellie_label_flush_interval">seg_nellie_label_flush_interval</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../nellie_structure_tuning/#symptom-first-parameters-to-try">Symptom -&gt; First Parameters To Try</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#too-many-tiny-false-positives">Too many tiny false positives</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#missing-fine-real-structures">Missing fine real structures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#thick-structures-are-weak-or-broken">Thick structures are weak or broken</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#border-artifacts-at-crop-edges">Border artifacts at crop edges</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#branch-labels-are-messy-but-organelle-masks-look-good">Branch labels are messy but organelle masks look good</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#memory-or-runtime-problems">Memory or runtime problems</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../nellie_structure_tuning/#practical-starting-points">Practical Starting Points</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#small-puncta-like-structures">Small puncta-like structures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#tubular-reticular-structures">Tubular / reticular structures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../nellie_structure_tuning/#noisy-brightfield-like-input">Noisy brightfield-like input</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../nellie_structure_tuning/#notes">Notes</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../cli/">CLI Usage</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#overview">Overview</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#quick-start">Quick Start</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#arguments">Arguments</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#required">Required</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#optional">Optional</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#file-formats">File Formats</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#processing-parameters-csv">Processing Parameters CSV</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#dataset-paths-csv">Dataset Paths CSV</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#features">Features</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#batch-preprocessing">Batch Preprocessing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#stage-selection">Stage Selection</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#3d-crop-support">3D Crop Support</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#progress-tracking">Progress Tracking</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#logging">Logging</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#error-handling">Error Handling</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#integration-with-gui">Integration with GUI</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#workflow-examples">Workflow Examples</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#example-1-full-pipeline-with-preprocessing">Example 1: Full Pipeline with Preprocessing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#example-2-segmentation-and-tracking-only">Example 2: Segmentation and Tracking Only</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#example-3-batch-preprocessing-only">Example 3: Batch Preprocessing Only</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#exit-codes">Exit Codes</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#troubleshooting">Troubleshooting</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#cli-not-working">CLI Not Working</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#parameters-not-loading">Parameters Not Loading</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#files-not-processing">Files Not Processing</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#advanced-usage">Advanced Usage</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#using-urls-ome-zarr-and-nd2">Using URLs (OME-ZARR and ND2)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#custom-output-directories">Custom Output Directories</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#parallel-processing">Parallel Processing</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#support">Support</a>
+    </li>
+    </ul>
+                  </li>
+              </ul>
+              <p class="caption"><span class="caption-text">Developer Guide</span></p>
+              <ul>
+                  <li class="toctree-l1"><a class="reference internal" >Testing</a>
+    <ul>
+                <li class="toctree-l2"><a class="reference internal" href="../testing/">Overview</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/#quick-start">Quick Start</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/#test-infrastructure-overview">Test Infrastructure Overview</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/#documentation-structure">Documentation Structure</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/#quick-reference">Quick Reference</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/#status-badges">Status Badges</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/#need-help">Need Help?</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/#contributing_1">Contributing</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../testing/running-tests/">Running Tests</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#basic-commands">Basic Commands</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#test-markers">Test Markers</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#coverage-options">Coverage Options</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#parallel-execution">Parallel Execution</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#output-control">Output Control</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#failure-handling">Failure Handling</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#timeout-configuration">Timeout Configuration</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#selection-and-filtering">Selection and Filtering</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#practical-examples">Practical Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#environment-variables">Environment Variables</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#configuration-files">Configuration Files</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#tips-and-tricks">Tips and Tricks</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#common-command-combinations">Common Command Combinations</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#next-steps">Next Steps</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../testing/test-types/">Test Types</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#overview">Overview</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#test-markers">Test Markers</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#unit-tests">Unit Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#integration-tests">Integration Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#gui-tests">GUI Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#gpu-tests">GPU Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#slow-tests">Slow Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#special-markers">Special Markers</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#combining-markers">Combining Markers</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#test-selection-examples">Test Selection Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#summary">Summary</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#next-steps">Next Steps</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../testing/coverage-reports/">Coverage Reports</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#what-is-coverage">What is Coverage?</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#coverage-targets">Coverage Targets</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#generating-coverage-reports">Generating Coverage Reports</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#terminal-output">Terminal Output</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#html-coverage-report">HTML Coverage Report</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#codecov-dashboard">Codecov Dashboard</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#branch-coverage">Branch Coverage</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#analyzing-coverage-gaps">Analyzing Coverage Gaps</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#coverage-configuration">Coverage Configuration</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#best-practices">Best Practices</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#troubleshooting">Troubleshooting</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#next-steps">Next Steps</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../testing/gui-testing/">GUI Testing</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#why-hybrid-testing">Why Hybrid Testing?</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#streamlit-apptest">Streamlit AppTest</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#selenium-webdriver">Selenium WebDriver</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#hybrid-testing-strategy">Hybrid Testing Strategy</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#best-practices">Best Practices</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#troubleshooting">Troubleshooting</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#next-steps">Next Steps</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../testing/writing-tests/">Writing Tests</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#table-of-contents">Table of Contents</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#getting-started">Getting Started</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#test-structure">Test Structure</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#naming-conventions">Naming Conventions</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#writing-unit-tests">Writing Unit Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#writing-integration-tests">Writing Integration Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#writing-gui-tests">Writing GUI Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#using-fixtures">Using Fixtures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#assertions-and-validation">Assertions and Validation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#mocking-and-patching">Mocking and Patching</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#documentation">Documentation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#code-review-checklist">Code Review Checklist</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#examples">Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#getting-help">Getting Help</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../testing/test-fixtures/">Test Fixtures</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#what-are-fixtures">What are Fixtures?</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#available-fixtures">Available Fixtures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#fixture-scopes">Fixture Scopes</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#creating-custom-fixtures">Creating Custom Fixtures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#fixture-composition">Fixture Composition</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#parametrized-fixtures">Parametrized Fixtures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#fixture-cleanup">Fixture Cleanup</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#fixture-best-practices">Fixture Best Practices</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#finding-available-fixtures">Finding Available Fixtures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#examples">Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#see-also">See Also</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../testing/ci-cd/">CI/CD Integration</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#overview">Overview</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#github-actions-workflow">GitHub Actions Workflow</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#test-matrix">Test Matrix</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#ci-jobs">CI Jobs</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#local-ci-simulation">Local CI Simulation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#pull-request-workflow">Pull Request Workflow</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#ci-configuration-details">CI Configuration Details</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#troubleshooting-ci-failures">Troubleshooting CI Failures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#advanced-ci-workflows">Advanced CI Workflows</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#ci-badges">CI Badges</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#self-hosted-runners">Self-Hosted Runners</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#best-practices">Best Practices</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#monitoring-ci-performance">Monitoring CI Performance</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#see-also">See Also</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../testing/performance/">Performance</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#overview">Overview</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#test-execution-times">Test Execution Times</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#measuring-performance">Measuring Performance</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#performance-markers">Performance Markers</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#memory-profiling">Memory Profiling</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#profiling">Profiling</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#parallel-execution-performance">Parallel Execution Performance</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#gpu-performance">GPU Performance</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#regression-testing">Regression Testing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#optimization-strategies">Optimization Strategies</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#performance-testing-best-practices">Performance Testing Best Practices</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#performance-regression-detection">Performance Regression Detection</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#resource-monitoring">Resource Monitoring</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#see-also">See Also</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../testing/troubleshooting/">Troubleshooting</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#table-of-contents">Table of Contents</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#test-discovery-issues">Test Discovery Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#test-execution-failures">Test Execution Failures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#fixture-issues">Fixture Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#marker-issues">Marker Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#import-and-module-issues">Import and Module Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#parallel-execution-issues">Parallel Execution Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#coverage-issues">Coverage Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#gui-testing-issues">GUI Testing Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#performance-issues">Performance Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#debugging-tips">Debugging Tips</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#getting-help">Getting Help</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#see-also">See Also</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../testing/examples/">Examples</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#table-of-contents">Table of Contents</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#unit-test-examples">Unit Test Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#integration-test-examples">Integration Test Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#gui-test-examples">GUI Test Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#gpu-test-examples">GPU Test Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#parametrized-test-examples">Parametrized Test Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#fixture-usage-examples">Fixture Usage Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#mock-and-patch-examples">Mock and Patch Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#complete-test-module-example">Complete Test Module Example</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#see-also">See Also</a>
+    </li>
+    </ul>
+                </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../environment-setup/">Environment Setup</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../environment-setup/#table-of-contents">Table of Contents</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../environment-setup/#why-two-environments">Why Two Environments?</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../environment-setup/#quick-setup">Quick Setup</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#prerequisites">Prerequisites</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#installation">Installation</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../environment-setup/#detailed-setup">Detailed Setup</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#step-1-install-conda">Step 1: Install Conda</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#step-2-create-cellpose-3-environment">Step 2: Create Cellpose 3 Environment</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#step-3-create-main-bfs2-environment">Step 3: Create Main BFS2 Environment</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../environment-setup/#environment-management">Environment Management</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#activating-environments">Activating Environments</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#switching-environments">Switching Environments</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#listing-environments">Listing Environments</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#updating-environments">Updating Environments</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#removing-environments">Removing Environments</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../environment-setup/#verification">Verification</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#complete-verification-script">Complete Verification Script</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../environment-setup/#troubleshooting">Troubleshooting</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#environment-creation-fails">Environment Creation Fails</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#wrong-cellpose-version">Wrong Cellpose Version</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#import-errors">Import Errors</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#gpu-not-detected">GPU Not Detected</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../environment-setup/#advanced-configuration">Advanced Configuration</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#custom-environment-location">Custom Environment Location</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#minimal-installation-core-only">Minimal Installation (Core Only)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#adding-development-tools">Adding Development Tools</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../environment-setup/#environment-file-reference">Environment File Reference</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#environment-cp3yml">environment-cp3.yml</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#environment-bfs2yml">environment-bfs2.yml</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#environment-bfs2-gpuyml">environment-bfs2-gpu.yml</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../environment-setup/#best-practices">Best Practices</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#do">DO:</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#dont">DON'T:</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../environment-setup/#quick-reference-card">Quick Reference Card</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../environment-setup/#next-steps">Next Steps</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../environment-setup/#support">Support</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../contributing/">Contributing</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../contributing/#table-of-contents">Table of Contents</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../contributing/#code-of-conduct">Code of Conduct</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../contributing/#getting-started">Getting Started</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#1-fork-the-repository">1. Fork the Repository</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#2-set-up-development-environments">2. Set Up Development Environments</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#3-install-development-dependencies">3. Install Development Dependencies</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#4-verify-installation">4. Verify Installation</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../contributing/#development-workflow">Development Workflow</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#branch-strategy">Branch Strategy</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#commit-messages">Commit Messages</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../contributing/#testing-guidelines">Testing Guidelines</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#running-tests">Running Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#writing-tests">Writing Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#test-coverage">Test Coverage</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../contributing/#code-style">Code Style</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#python-style">Python Style</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#style-guidelines">Style Guidelines</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#import-organization">Import Organization</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../contributing/#submitting-changes">Submitting Changes</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#pull-request-process">Pull Request Process</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#pull-request-template">Pull Request Template</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../contributing/#reporting-bugs">Reporting Bugs</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#before-submitting">Before Submitting</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#bug-report-template">Bug Report Template</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../contributing/#requesting-features">Requesting Features</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#feature-request-template">Feature Request Template</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../contributing/#documentation">Documentation</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#updating-documentation">Updating Documentation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#building-documentation-locally">Building Documentation Locally</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../contributing/#questions">Questions?</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../contributing/#license">License</a>
+    </li>
+    </ul>
+                  </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../about/">About</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../about/#overview">Overview</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../about/#features">Features</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../about/#preprocessing">Preprocessing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../about/#segmentation">Segmentation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../about/#tracking">Tracking</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../about/#feature-extraction">Feature Extraction</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../about/#supported-formats">Supported Formats</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../about/#system-requirements">System Requirements</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../about/#minimum">Minimum</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../about/#recommended">Recommended</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../about/#version-history">Version History</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../about/#v200-2025-11-01">v2.0.0 (2025-11-01)</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../about/#license">License</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../about/#citation">Citation</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../about/#contributors">Contributors</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../about/#contact">Contact</a>
+    </li>
+    </ul>
+                </li>
+              </ul>
+      </div>
+    </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap">
+      <nav class="wy-nav-top" role="navigation" aria-label="Mobile navigation menu">
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="..">BFS2 Documentation</a>
+        
+      </nav>
+      <div class="wy-nav-content">
+        <div class="rst-content"><div role="navigation" aria-label="breadcrumbs navigation">
+  <ul class="wy-breadcrumbs">
+    <li><a href=".." class="icon icon-home" aria-label="Docs"></a></li>
+      <li class="breadcrumb-item active">BFS2 Plugin System</li>
+    <li class="wy-breadcrumbs-aside">
+          <a href="https://github.com/AllenCell/biofile-segmentation/edit/main/docs/PLUGINS.md">Edit on BFS</a>
+    </li>
+  </ul>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+            <div class="section" itemprop="articleBody">
+              
+                <h1 id="bfs2-plugin-system">BFS2 Plugin System<a class="headerlink" href="#bfs2-plugin-system" title="Permanent link">&para;</a></h1>
+<p>The BFS2 plugin system allows you to add custom postprocessing analysis scripts
+that integrate seamlessly into the Streamlit GUI and CLI pipeline. Plugins are
+auto-discovered, validated at load time, and their parameters are persisted to
+the processing_parameters.csv for reproducibility.</p>
+<h2 id="quick-start">Quick Start<a class="headerlink" href="#quick-start" title="Permanent link">&para;</a></h2>
+<ol>
+<li><strong>Create</strong> a <code>plugins/</code> folder inside your project directory</li>
+<li><strong>Copy</strong> an example plugin from <code>bfs2/plugins/</code> (any file starting with <code>plugin_</code>)</li>
+<li><strong>Open</strong> the Streamlit app → Postprocessing → Plugins tab</li>
+<li><strong>Select</strong> your plugin, configure parameters, and click Run</li>
+</ol>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>my_project/
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>├── configs/
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>│   └── processing_parameters.csv   ← plugin params saved here
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>├── plugins/
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>│   └── plugin_my_analysis.py       ← your plugin goes here
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>├── preprocessed/
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>├── segmented/
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>└── tracked/
+</code></pre></div>
+<h2 id="writing-a-plugin">Writing a Plugin<a class="headerlink" href="#writing-a-plugin" title="Permanent link">&para;</a></h2>
+<h3 id="minimal-example">Minimal Example<a class="headerlink" href="#minimal-example" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="sd">&quot;&quot;&quot;plugin_my_analysis.py - Minimal BFS2 plugin.&quot;&quot;&quot;</span>
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">Any</span>
+<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a>
+<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="kn">from</span><span class="w"> </span><span class="nn">bfs2.plugins</span><span class="w"> </span><span class="kn">import</span> <span class="n">BFS2Plugin</span><span class="p">,</span> <span class="n">PluginWidget</span><span class="p">,</span> <span class="n">PluginResult</span>
+<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a>
+<a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a>
+<a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a><span class="k">class</span><span class="w"> </span><span class="nc">MyAnalysisPlugin</span><span class="p">(</span><span class="n">BFS2Plugin</span><span class="p">):</span>
+<a id="__codelineno-1-10" name="__codelineno-1-10" href="#__codelineno-1-10"></a>    <span class="n">name</span> <span class="o">=</span> <span class="s2">&quot;My Analysis&quot;</span>
+<a id="__codelineno-1-11" name="__codelineno-1-11" href="#__codelineno-1-11"></a>    <span class="n">description</span> <span class="o">=</span> <span class="s2">&quot;A short description of what this does&quot;</span>
+<a id="__codelineno-1-12" name="__codelineno-1-12" href="#__codelineno-1-12"></a>    <span class="n">version</span> <span class="o">=</span> <span class="s2">&quot;1.0.0&quot;</span>
+<a id="__codelineno-1-13" name="__codelineno-1-13" href="#__codelineno-1-13"></a>    <span class="n">author</span> <span class="o">=</span> <span class="s2">&quot;Your Name&quot;</span>
+<a id="__codelineno-1-14" name="__codelineno-1-14" href="#__codelineno-1-14"></a>
+<a id="__codelineno-1-15" name="__codelineno-1-15" href="#__codelineno-1-15"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">get_widgets</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="n">PluginWidget</span><span class="p">]:</span>
+<a id="__codelineno-1-16" name="__codelineno-1-16" href="#__codelineno-1-16"></a>        <span class="k">return</span> <span class="p">[</span>
+<a id="__codelineno-1-17" name="__codelineno-1-17" href="#__codelineno-1-17"></a>            <span class="n">PluginWidget</span><span class="p">(</span>
+<a id="__codelineno-1-18" name="__codelineno-1-18" href="#__codelineno-1-18"></a>                <span class="n">key</span><span class="o">=</span><span class="s2">&quot;threshold&quot;</span><span class="p">,</span>
+<a id="__codelineno-1-19" name="__codelineno-1-19" href="#__codelineno-1-19"></a>                <span class="n">label</span><span class="o">=</span><span class="s2">&quot;Threshold&quot;</span><span class="p">,</span>
+<a id="__codelineno-1-20" name="__codelineno-1-20" href="#__codelineno-1-20"></a>                <span class="n">widget_type</span><span class="o">=</span><span class="s2">&quot;slider&quot;</span><span class="p">,</span>
+<a id="__codelineno-1-21" name="__codelineno-1-21" href="#__codelineno-1-21"></a>                <span class="n">default</span><span class="o">=</span><span class="mf">0.5</span><span class="p">,</span>
+<a id="__codelineno-1-22" name="__codelineno-1-22" href="#__codelineno-1-22"></a>                <span class="n">min_value</span><span class="o">=</span><span class="mf">0.0</span><span class="p">,</span>
+<a id="__codelineno-1-23" name="__codelineno-1-23" href="#__codelineno-1-23"></a>                <span class="n">max_value</span><span class="o">=</span><span class="mf">1.0</span><span class="p">,</span>
+<a id="__codelineno-1-24" name="__codelineno-1-24" href="#__codelineno-1-24"></a>                <span class="n">step</span><span class="o">=</span><span class="mf">0.01</span><span class="p">,</span>
+<a id="__codelineno-1-25" name="__codelineno-1-25" href="#__codelineno-1-25"></a>                <span class="n">help</span><span class="o">=</span><span class="s2">&quot;Intensity threshold for detection&quot;</span><span class="p">,</span>
+<a id="__codelineno-1-26" name="__codelineno-1-26" href="#__codelineno-1-26"></a>            <span class="p">),</span>
+<a id="__codelineno-1-27" name="__codelineno-1-27" href="#__codelineno-1-27"></a>        <span class="p">]</span>
+<a id="__codelineno-1-28" name="__codelineno-1-28" href="#__codelineno-1-28"></a>
+<a id="__codelineno-1-29" name="__codelineno-1-29" href="#__codelineno-1-29"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">run</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">params</span><span class="p">,</span> <span class="n">project_root</span><span class="p">,</span> <span class="n">input_images</span><span class="p">):</span>
+<a id="__codelineno-1-30" name="__codelineno-1-30" href="#__codelineno-1-30"></a>        <span class="n">threshold</span> <span class="o">=</span> <span class="n">params</span><span class="p">[</span><span class="s2">&quot;threshold&quot;</span><span class="p">]</span>
+<a id="__codelineno-1-31" name="__codelineno-1-31" href="#__codelineno-1-31"></a>        <span class="n">masks_dir</span> <span class="o">=</span> <span class="n">input_images</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">&quot;segmented&quot;</span><span class="p">)</span>
+<a id="__codelineno-1-32" name="__codelineno-1-32" href="#__codelineno-1-32"></a>
+<a id="__codelineno-1-33" name="__codelineno-1-33" href="#__codelineno-1-33"></a>        <span class="c1"># Your analysis logic here...</span>
+<a id="__codelineno-1-34" name="__codelineno-1-34" href="#__codelineno-1-34"></a>        <span class="n">output_dir</span> <span class="o">=</span> <span class="n">project_root</span> <span class="o">/</span> <span class="s2">&quot;plugin_output&quot;</span> <span class="o">/</span> <span class="s2">&quot;my_analysis&quot;</span>
+<a id="__codelineno-1-35" name="__codelineno-1-35" href="#__codelineno-1-35"></a>        <span class="n">output_dir</span><span class="o">.</span><span class="n">mkdir</span><span class="p">(</span><span class="n">parents</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">exist_ok</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+<a id="__codelineno-1-36" name="__codelineno-1-36" href="#__codelineno-1-36"></a>
+<a id="__codelineno-1-37" name="__codelineno-1-37" href="#__codelineno-1-37"></a>        <span class="k">return</span> <span class="n">PluginResult</span><span class="p">(</span>
+<a id="__codelineno-1-38" name="__codelineno-1-38" href="#__codelineno-1-38"></a>            <span class="n">success</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+<a id="__codelineno-1-39" name="__codelineno-1-39" href="#__codelineno-1-39"></a>            <span class="n">output_paths</span><span class="o">=</span><span class="p">{</span><span class="s2">&quot;results&quot;</span><span class="p">:</span> <span class="n">output_dir</span> <span class="o">/</span> <span class="s2">&quot;results.csv&quot;</span><span class="p">},</span>
+<a id="__codelineno-1-40" name="__codelineno-1-40" href="#__codelineno-1-40"></a>            <span class="n">summary</span><span class="o">=</span><span class="p">{</span><span class="s2">&quot;objects_found&quot;</span><span class="p">:</span> <span class="mi">42</span><span class="p">},</span>
+<a id="__codelineno-1-41" name="__codelineno-1-41" href="#__codelineno-1-41"></a>        <span class="p">)</span>
+</code></pre></div>
+<h3 id="naming-convention">Naming Convention<a class="headerlink" href="#naming-convention" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Component</th>
+<th>Convention</th>
+<th>Example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>File name</strong></td>
+<td><code>plugin_&lt;snake_case&gt;.py</code></td>
+<td><code>plugin_intensity_stats.py</code></td>
+</tr>
+<tr>
+<td><strong>Class name</strong></td>
+<td><code>&lt;PascalCase&gt;Plugin</code></td>
+<td><code>IntensityStatsPlugin</code></td>
+</tr>
+<tr>
+<td><strong>Plugin name</strong></td>
+<td>Human-readable string</td>
+<td><code>"Intensity Statistics"</code></td>
+</tr>
+<tr>
+<td><strong>Widget keys</strong></td>
+<td><code>snake_case</code></td>
+<td><code>"percentile_low"</code></td>
+</tr>
+<tr>
+<td><strong>CSV param keys</strong></td>
+<td>Auto-generated</td>
+<td><code>plugin_intensity_statistics_percentile_low</code></td>
+</tr>
+</tbody>
+</table>
+<p>Files that don't start with <code>plugin_</code> or start with <code>_</code> are ignored during
+auto-discovery, so you can have helper modules like <code>_utils.py</code> alongside
+your plugins.</p>
+<h2 id="plugin-template-api">Plugin Template API<a class="headerlink" href="#plugin-template-api" title="Permanent link">&para;</a></h2>
+<h3 id="bfs2plugin-base-class">BFS2Plugin (Base Class)<a class="headerlink" href="#bfs2plugin-base-class" title="Permanent link">&para;</a></h3>
+<p>Every plugin must subclass <code>BFS2Plugin</code> and implement two methods:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="k">class</span><span class="w"> </span><span class="nc">BFS2Plugin</span><span class="p">(</span><span class="n">ABC</span><span class="p">):</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>    <span class="c1"># Required class attributes</span>
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>    <span class="n">name</span><span class="p">:</span> <span class="nb">str</span>          <span class="c1"># Human-readable name (MUST override)</span>
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>    <span class="n">description</span><span class="p">:</span> <span class="nb">str</span>   <span class="c1"># Short description</span>
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>    <span class="n">version</span><span class="p">:</span> <span class="nb">str</span>       <span class="c1"># Version string (default: &quot;0.1.0&quot;)</span>
+<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>    <span class="n">author</span><span class="p">:</span> <span class="nb">str</span>        <span class="c1"># Author name</span>
+<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a>
+<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a>    <span class="c1"># Auto-generated properties</span>
+<a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a>    <span class="n">plugin_id</span><span class="p">:</span> <span class="nb">str</span>     <span class="c1"># snake_case slug from name (e.g. &quot;intensity_statistics&quot;)</span>
+<a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a>
+<a id="__codelineno-2-11" name="__codelineno-2-11" href="#__codelineno-2-11"></a>    <span class="c1"># Required methods</span>
+<a id="__codelineno-2-12" name="__codelineno-2-12" href="#__codelineno-2-12"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">get_widgets</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="n">PluginWidget</span><span class="p">]:</span> <span class="o">...</span>
+<a id="__codelineno-2-13" name="__codelineno-2-13" href="#__codelineno-2-13"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">run</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">params</span><span class="p">,</span> <span class="n">project_root</span><span class="p">,</span> <span class="n">input_images</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">PluginResult</span><span class="p">:</span> <span class="o">...</span>
+<a id="__codelineno-2-14" name="__codelineno-2-14" href="#__codelineno-2-14"></a>
+<a id="__codelineno-2-15" name="__codelineno-2-15" href="#__codelineno-2-15"></a>    <span class="c1"># Optional methods</span>
+<a id="__codelineno-2-16" name="__codelineno-2-16" href="#__codelineno-2-16"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">validate_inputs</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">params</span><span class="p">,</span> <span class="n">input_images</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span><span class="p">:</span> <span class="o">...</span>
+<a id="__codelineno-2-17" name="__codelineno-2-17" href="#__codelineno-2-17"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">get_default_params</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]:</span> <span class="o">...</span>  <span class="c1"># Returns widget defaults</span>
+<a id="__codelineno-2-18" name="__codelineno-2-18" href="#__codelineno-2-18"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">csv_key</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">widget_key</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span> <span class="o">...</span>  <span class="c1"># Returns full CSV parameter key</span>
+</code></pre></div>
+<h3 id="pluginwidget-parameter-definition">PluginWidget (Parameter Definition)<a class="headerlink" href="#pluginwidget-parameter-definition" title="Permanent link">&para;</a></h3>
+<p>Each widget maps to one Streamlit UI control and one row in the CSV:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="nd">@dataclass</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="k">class</span><span class="w"> </span><span class="nc">PluginWidget</span><span class="p">:</span>
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>    <span class="n">key</span><span class="p">:</span> <span class="nb">str</span>           <span class="c1"># Unique parameter name</span>
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>    <span class="n">label</span><span class="p">:</span> <span class="nb">str</span>         <span class="c1"># Display label in UI</span>
+<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>    <span class="n">widget_type</span><span class="p">:</span> <span class="nb">str</span>   <span class="c1"># One of the types below</span>
+<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a>    <span class="n">default</span><span class="p">:</span> <span class="n">Any</span>       <span class="c1"># Default value</span>
+<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a>    <span class="n">min_value</span><span class="p">:</span> <span class="nb">float</span>   <span class="c1"># For number_input/slider</span>
+<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a>    <span class="n">max_value</span><span class="p">:</span> <span class="nb">float</span>   <span class="c1"># For number_input/slider</span>
+<a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a>    <span class="n">step</span><span class="p">:</span> <span class="nb">float</span>        <span class="c1"># For number_input/slider</span>
+<a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a>    <span class="n">options</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="c1"># For selectbox</span>
+<a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a>    <span class="n">help</span><span class="p">:</span> <span class="nb">str</span>          <span class="c1"># Tooltip text</span>
+</code></pre></div>
+<p><strong>Supported widget types:</strong></p>
+<table>
+<thead>
+<tr>
+<th>Type</th>
+<th>Streamlit Widget</th>
+<th>Value Type</th>
+<th>Required Fields</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>"number_input"</code></td>
+<td><code>st.number_input()</code></td>
+<td><code>int</code> or <code>float</code></td>
+<td><code>default</code>, optionally <code>min_value</code>, <code>max_value</code>, <code>step</code></td>
+</tr>
+<tr>
+<td><code>"slider"</code></td>
+<td><code>st.slider()</code></td>
+<td><code>float</code></td>
+<td><code>default</code>, <code>min_value</code>, <code>max_value</code>, optionally <code>step</code></td>
+</tr>
+<tr>
+<td><code>"checkbox"</code></td>
+<td><code>st.checkbox()</code></td>
+<td><code>bool</code></td>
+<td><code>default</code> (True/False)</td>
+</tr>
+<tr>
+<td><code>"selectbox"</code></td>
+<td><code>st.selectbox()</code></td>
+<td><code>str</code></td>
+<td><code>default</code>, <code>options</code> (list of strings)</td>
+</tr>
+<tr>
+<td><code>"text_input"</code></td>
+<td><code>st.text_input()</code></td>
+<td><code>str</code></td>
+<td><code>default</code></td>
+</tr>
+<tr>
+<td><code>"file_path"</code></td>
+<td><code>st.text_input()</code></td>
+<td><code>str</code></td>
+<td><code>default</code> (path string)</td>
+</tr>
+</tbody>
+</table>
+<h3 id="pluginresult-return-value">PluginResult (Return Value)<a class="headerlink" href="#pluginresult-return-value" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="nd">@dataclass</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="k">class</span><span class="w"> </span><span class="nc">PluginResult</span><span class="p">:</span>
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>    <span class="n">success</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span>                           <span class="c1"># Did it work?</span>
+<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a>    <span class="n">error_message</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>               <span class="c1"># What went wrong?</span>
+<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a>    <span class="n">output_paths</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Path</span><span class="p">]</span> <span class="o">=</span> <span class="p">{}</span>             <span class="c1"># Name -&gt; output file/dir</span>
+<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a>    <span class="n">summary</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]</span> <span class="o">=</span> <span class="p">{}</span>                   <span class="c1"># Metrics for the UI</span>
+</code></pre></div>
+<h3 id="run-method-signature">run() Method Signature<a class="headerlink" href="#run-method-signature" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="k">def</span><span class="w"> </span><span class="nf">run</span><span class="p">(</span>
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>    <span class="bp">self</span><span class="p">,</span>
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>    <span class="n">params</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">],</span>      <span class="c1"># Widget values keyed by widget key</span>
+<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a>    <span class="n">project_root</span><span class="p">:</span> <span class="n">Path</span><span class="p">,</span>            <span class="c1"># Project directory path</span>
+<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a>    <span class="n">input_images</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Path</span><span class="p">],</span> <span class="c1"># Available pipeline outputs</span>
+<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">PluginResult</span><span class="p">:</span>
+</code></pre></div>
+<p><strong><code>params</code></strong> contains widget values already type-converted:
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="p">{</span>
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>    <span class="s2">&quot;threshold&quot;</span><span class="p">:</span> <span class="mf">0.5</span><span class="p">,</span>        <span class="c1"># from slider</span>
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a>    <span class="s2">&quot;method&quot;</span><span class="p">:</span> <span class="s2">&quot;otsu&quot;</span><span class="p">,</span>        <span class="c1"># from selectbox</span>
+<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a>    <span class="s2">&quot;invert&quot;</span><span class="p">:</span> <span class="kc">True</span><span class="p">,</span>          <span class="c1"># from checkbox</span>
+<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a>    <span class="s2">&quot;output_name&quot;</span><span class="p">:</span> <span class="s2">&quot;result&quot;</span><span class="p">,</span> <span class="c1"># from text_input</span>
+<a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="p">}</span>
+</code></pre></div></p>
+<p><strong><code>input_images</code></strong> contains available pipeline output directories:
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="p">{</span>
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>    <span class="s2">&quot;raw&quot;</span><span class="p">:</span> <span class="n">Path</span><span class="p">(</span><span class="s2">&quot;/project/raw&quot;</span><span class="p">),</span>
+<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>    <span class="s2">&quot;preprocessed&quot;</span><span class="p">:</span> <span class="n">Path</span><span class="p">(</span><span class="s2">&quot;/project/FixedOffsetCorrected&quot;</span><span class="p">),</span>
+<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a>    <span class="s2">&quot;segmented&quot;</span><span class="p">:</span> <span class="n">Path</span><span class="p">(</span><span class="s2">&quot;/project/segmented/FixedOffsetCorrected_2d_stitched&quot;</span><span class="p">),</span>
+<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a>    <span class="s2">&quot;tracked&quot;</span><span class="p">:</span> <span class="n">Path</span><span class="p">(</span><span class="s2">&quot;/project/tracked/FixedOffsetCorrected_2d_stitched_tracked&quot;</span><span class="p">),</span>
+<a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a>    <span class="s2">&quot;features&quot;</span><span class="p">:</span> <span class="n">Path</span><span class="p">(</span><span class="s2">&quot;/project/FEATURES&quot;</span><span class="p">),</span>
+<a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a><span class="p">}</span>
+</code></pre></div></p>
+<h3 id="validate_inputs-optional">validate_inputs() (Optional)<a class="headerlink" href="#validate_inputs-optional" title="Permanent link">&para;</a></h3>
+<p>Called before <code>run()</code>. Return an error message string to block execution,
+or <code>None</code> if inputs are valid:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="k">def</span><span class="w"> </span><span class="nf">validate_inputs</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">params</span><span class="p">,</span> <span class="n">input_images</span><span class="p">):</span>
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>    <span class="k">if</span> <span class="s2">&quot;segmented&quot;</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">input_images</span><span class="p">:</span>
+<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a>        <span class="k">return</span> <span class="s2">&quot;Segmentation masks required. Run segmentation first.&quot;</span>
+<a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a>    <span class="k">if</span> <span class="n">params</span><span class="p">[</span><span class="s2">&quot;threshold&quot;</span><span class="p">]</span> <span class="o">&lt;=</span> <span class="mi">0</span><span class="p">:</span>
+<a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a>        <span class="k">return</span> <span class="s2">&quot;Threshold must be positive&quot;</span>
+<a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a>    <span class="k">return</span> <span class="kc">None</span>  <span class="c1"># All good</span>
+</code></pre></div>
+<h2 id="parameter-csv-persistence">Parameter CSV Persistence<a class="headerlink" href="#parameter-csv-persistence" title="Permanent link">&para;</a></h2>
+<p>Plugin widget values are automatically saved to <code>processing_parameters.csv</code>
+when configured in the Streamlit UI. This enables:</p>
+<ul>
+<li><strong>Session persistence</strong>: Parameters are restored when you reopen the app</li>
+<li><strong>CLI reproducibility</strong>: Headless scripts can read the same CSV</li>
+<li><strong>Experiment tracking</strong>: All settings recorded in one file</li>
+</ul>
+<h3 id="csv-format">CSV Format<a class="headerlink" href="#csv-format" title="Permanent link">&para;</a></h3>
+<p>Plugin parameters use the naming pattern <code>plugin_&lt;plugin_id&gt;_&lt;widget_key&gt;</code>:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>Parameter,Value,Stage,Description
+<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a>plugin_selected,Intensity Statistics,general,Auto-updated: plugin_selected
+<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a>plugin_intensity_statistics_image_source,preprocessed,general,Auto-updated: ...
+<a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a>plugin_intensity_statistics_percentile_low,5.0,general,Auto-updated: ...
+<a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a>plugin_intensity_statistics_percentile_high,95.0,general,Auto-updated: ...
+<a id="__codelineno-9-6" name="__codelineno-9-6" href="#__codelineno-9-6"></a>plugin_intensity_statistics_output_format,csv,general,Auto-updated: ...
+</code></pre></div>
+<h3 id="reading-plugin-params-in-cliheadless-mode">Reading Plugin Params in CLI/Headless Mode<a class="headerlink" href="#reading-plugin-params-in-cliheadless-mode" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">csv</span>
+<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
+<a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">bfs2.plugins</span><span class="w"> </span><span class="kn">import</span> <span class="n">discover_plugins</span>
+<a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a>
+<a id="__codelineno-10-5" name="__codelineno-10-5" href="#__codelineno-10-5"></a><span class="c1"># Load params from CSV</span>
+<a id="__codelineno-10-6" name="__codelineno-10-6" href="#__codelineno-10-6"></a><span class="n">params_csv</span> <span class="o">=</span> <span class="n">Path</span><span class="p">(</span><span class="s2">&quot;project/configs/processing_parameters.csv&quot;</span><span class="p">)</span>
+<a id="__codelineno-10-7" name="__codelineno-10-7" href="#__codelineno-10-7"></a><span class="n">csv_params</span> <span class="o">=</span> <span class="p">{}</span>
+<a id="__codelineno-10-8" name="__codelineno-10-8" href="#__codelineno-10-8"></a><span class="k">with</span> <span class="nb">open</span><span class="p">(</span><span class="n">params_csv</span><span class="p">)</span> <span class="k">as</span> <span class="n">f</span><span class="p">:</span>
+<a id="__codelineno-10-9" name="__codelineno-10-9" href="#__codelineno-10-9"></a>    <span class="n">reader</span> <span class="o">=</span> <span class="n">csv</span><span class="o">.</span><span class="n">DictReader</span><span class="p">(</span><span class="n">f</span><span class="p">)</span>
+<a id="__codelineno-10-10" name="__codelineno-10-10" href="#__codelineno-10-10"></a>    <span class="k">for</span> <span class="n">row</span> <span class="ow">in</span> <span class="n">reader</span><span class="p">:</span>
+<a id="__codelineno-10-11" name="__codelineno-10-11" href="#__codelineno-10-11"></a>        <span class="n">csv_params</span><span class="p">[</span><span class="n">row</span><span class="p">[</span><span class="s2">&quot;Parameter&quot;</span><span class="p">]]</span> <span class="o">=</span> <span class="n">row</span><span class="p">[</span><span class="s2">&quot;Value&quot;</span><span class="p">]</span>
+<a id="__codelineno-10-12" name="__codelineno-10-12" href="#__codelineno-10-12"></a>
+<a id="__codelineno-10-13" name="__codelineno-10-13" href="#__codelineno-10-13"></a><span class="c1"># Discover and instantiate plugins</span>
+<a id="__codelineno-10-14" name="__codelineno-10-14" href="#__codelineno-10-14"></a><span class="n">plugins</span> <span class="o">=</span> <span class="n">discover_plugins</span><span class="p">(</span><span class="n">Path</span><span class="p">(</span><span class="s2">&quot;project/plugins&quot;</span><span class="p">))</span>
+<a id="__codelineno-10-15" name="__codelineno-10-15" href="#__codelineno-10-15"></a><span class="n">plugin</span> <span class="o">=</span> <span class="n">plugins</span><span class="p">[</span><span class="s2">&quot;Intensity Statistics&quot;</span><span class="p">]</span>
+<a id="__codelineno-10-16" name="__codelineno-10-16" href="#__codelineno-10-16"></a>
+<a id="__codelineno-10-17" name="__codelineno-10-17" href="#__codelineno-10-17"></a><span class="c1"># Read plugin params from CSV using csv_key()</span>
+<a id="__codelineno-10-18" name="__codelineno-10-18" href="#__codelineno-10-18"></a><span class="n">run_params</span> <span class="o">=</span> <span class="p">{}</span>
+<a id="__codelineno-10-19" name="__codelineno-10-19" href="#__codelineno-10-19"></a><span class="k">for</span> <span class="n">widget</span> <span class="ow">in</span> <span class="n">plugin</span><span class="o">.</span><span class="n">get_widgets</span><span class="p">():</span>
+<a id="__codelineno-10-20" name="__codelineno-10-20" href="#__codelineno-10-20"></a>    <span class="n">csv_key</span> <span class="o">=</span> <span class="n">plugin</span><span class="o">.</span><span class="n">csv_key</span><span class="p">(</span><span class="n">widget</span><span class="o">.</span><span class="n">key</span><span class="p">)</span>
+<a id="__codelineno-10-21" name="__codelineno-10-21" href="#__codelineno-10-21"></a>    <span class="k">if</span> <span class="n">csv_key</span> <span class="ow">in</span> <span class="n">csv_params</span><span class="p">:</span>
+<a id="__codelineno-10-22" name="__codelineno-10-22" href="#__codelineno-10-22"></a>        <span class="n">run_params</span><span class="p">[</span><span class="n">widget</span><span class="o">.</span><span class="n">key</span><span class="p">]</span> <span class="o">=</span> <span class="n">csv_params</span><span class="p">[</span><span class="n">csv_key</span><span class="p">]</span>
+<a id="__codelineno-10-23" name="__codelineno-10-23" href="#__codelineno-10-23"></a>    <span class="k">else</span><span class="p">:</span>
+<a id="__codelineno-10-24" name="__codelineno-10-24" href="#__codelineno-10-24"></a>        <span class="n">run_params</span><span class="p">[</span><span class="n">widget</span><span class="o">.</span><span class="n">key</span><span class="p">]</span> <span class="o">=</span> <span class="n">widget</span><span class="o">.</span><span class="n">default</span>
+<a id="__codelineno-10-25" name="__codelineno-10-25" href="#__codelineno-10-25"></a>
+<a id="__codelineno-10-26" name="__codelineno-10-26" href="#__codelineno-10-26"></a><span class="c1"># Or use defaults directly</span>
+<a id="__codelineno-10-27" name="__codelineno-10-27" href="#__codelineno-10-27"></a><span class="n">run_params</span> <span class="o">=</span> <span class="n">plugin</span><span class="o">.</span><span class="n">get_default_params</span><span class="p">()</span>
+<a id="__codelineno-10-28" name="__codelineno-10-28" href="#__codelineno-10-28"></a>
+<a id="__codelineno-10-29" name="__codelineno-10-29" href="#__codelineno-10-29"></a><span class="c1"># Collect input images</span>
+<a id="__codelineno-10-30" name="__codelineno-10-30" href="#__codelineno-10-30"></a><span class="n">input_images</span> <span class="o">=</span> <span class="p">{</span>
+<a id="__codelineno-10-31" name="__codelineno-10-31" href="#__codelineno-10-31"></a>    <span class="s2">&quot;preprocessed&quot;</span><span class="p">:</span> <span class="n">Path</span><span class="p">(</span><span class="s2">&quot;project/preprocessed&quot;</span><span class="p">),</span>
+<a id="__codelineno-10-32" name="__codelineno-10-32" href="#__codelineno-10-32"></a>    <span class="s2">&quot;segmented&quot;</span><span class="p">:</span> <span class="n">Path</span><span class="p">(</span><span class="s2">&quot;project/segmented&quot;</span><span class="p">),</span>
+<a id="__codelineno-10-33" name="__codelineno-10-33" href="#__codelineno-10-33"></a><span class="p">}</span>
+<a id="__codelineno-10-34" name="__codelineno-10-34" href="#__codelineno-10-34"></a>
+<a id="__codelineno-10-35" name="__codelineno-10-35" href="#__codelineno-10-35"></a><span class="c1"># Run</span>
+<a id="__codelineno-10-36" name="__codelineno-10-36" href="#__codelineno-10-36"></a><span class="n">result</span> <span class="o">=</span> <span class="n">plugin</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">run_params</span><span class="p">,</span> <span class="n">Path</span><span class="p">(</span><span class="s2">&quot;project&quot;</span><span class="p">),</span> <span class="n">input_images</span><span class="p">)</span>
+<a id="__codelineno-10-37" name="__codelineno-10-37" href="#__codelineno-10-37"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;Success: </span><span class="si">{</span><span class="n">result</span><span class="o">.</span><span class="n">success</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+</code></pre></div>
+<h2 id="included-example-plugins">Included Example Plugins<a class="headerlink" href="#included-example-plugins" title="Permanent link">&para;</a></h2>
+<p>BFS2 ships with six example plugins in <code>bfs2/plugins/</code>:</p>
+<h3 id="1-intensity-statistics-plugin_intensity_statspy">1. Intensity Statistics (<code>plugin_intensity_stats.py</code>)<a class="headerlink" href="#1-intensity-statistics-plugin_intensity_statspy" title="Permanent link">&para;</a></h3>
+<p>Computes per-label intensity statistics (mean, median, std) on segmented objects.</p>
+<p><strong>Widgets:</strong>
+- Image source (preprocessed/raw)
+- Mask source (tracked/segmented)
+- Percentile low/high cutoffs
+- Output format (CSV/Parquet)</p>
+<p><strong>Output:</strong> <code>plugin_output/intensity_stats/intensity_stats.csv</code></p>
+<h3 id="2-threshold-filter-plugin_threshold_filterpy">2. Threshold Filter (<code>plugin_threshold_filter.py</code>)<a class="headerlink" href="#2-threshold-filter-plugin_threshold_filterpy" title="Permanent link">&para;</a></h3>
+<p>Applies global or Otsu intensity thresholding to create binary masks.</p>
+<p><strong>Widgets:</strong>
+- Image source
+- Threshold method (global/otsu)
+- Threshold value
+- Invert toggle
+- Minimum object size filter</p>
+<p><strong>Output:</strong> <code>plugin_output/threshold_filter/*.tif</code></p>
+<h3 id="3-mask-overlay-export-plugin_mask_overlay_exportpy">3. Mask Overlay Export (<code>plugin_mask_overlay_export.py</code>)<a class="headerlink" href="#3-mask-overlay-export-plugin_mask_overlay_exportpy" title="Permanent link">&para;</a></h3>
+<p>Creates composite images with mask contour overlays for visual QC and figures.</p>
+<p><strong>Widgets:</strong>
+- Image/mask source selection
+- Z slice index for 3D volumes
+- Contour thickness and color
+- Brightness percentile for contrast</p>
+<p><strong>Output:</strong> <code>plugin_output/mask_overlay/*_overlay.png</code></p>
+<h3 id="4-cell-sorting-kinetics-plugin_cell_sorting_kineticspy">4. Cell Sorting Kinetics (<code>plugin_cell_sorting_kinetics.py</code>)<a class="headerlink" href="#4-cell-sorting-kinetics-plugin_cell_sorting_kineticspy" title="Permanent link">&para;</a></h3>
+<p>Quantifies cadherin-mediated cell sorting dynamics in 3D spheroids by computing
+sorting metrics over time from tracked + classified cells.</p>
+<p><strong>Widgets:</strong>
+- Classification CSV and Features CSV/Parquet file paths
+- Neighbor distance threshold, min classification confidence
+- Permutations for H_random, class A/B names (auto-detected if empty)
+- GPU toggle, output mode (CSV Only / CSV + Graphs)
+- Individual graph toggles (sorting index, cluster metrics, Moran's I, cell counts, dashboard)
+- Figure DPI</p>
+<p><strong>Output:</strong> <code>plugin_output/cell_sorting_kinetics/sorting_kinetics.csv</code> + optional PNG figures</p>
+<h3 id="5-spheroid-fluidization-metrics-plugin_spheroid_fluidizationpy">5. Spheroid Fluidization Metrics (<code>plugin_spheroid_fluidization.py</code>)<a class="headerlink" href="#5-spheroid-fluidization-metrics-plugin_spheroid_fluidizationpy" title="Permanent link">&para;</a></h3>
+<p>Quantifies tissue "fluidization" for cells migrating within a 3D epithelium
+(round acinar spheroid). Ingests tracking JSON and optional 3D labeled masks.
+Computes kinematic, collective, rearrangement, and glassy dynamics metrics.</p>
+<p><strong>Metrics:</strong>
+- MSD and cage-relative MSD with power-law exponent α
+- Non-Gaussian parameter α2 (Van Hove tails)
+- Velocity autocorrelation and spatial velocity correlation with correlation length ξ_v
+- Polarization order parameter over time
+- T1-like neighbor exchange rate (topological rearrangements)
+- Self-overlap Q(a, Δt) and four-point susceptibility χ4 (glassy dynamics)
+- Shape index from cell masks (optional)</p>
+<p><strong>Widgets:</strong>
+- Tracking JSON path
+- Nuclei/cell mask directories and filename templates (optional)
+- Start/end timepoints, voxel sizes (Z/Y/X µm)
+- K neighbors, cage length fraction
+- Output mode (CSV Only / CSV + Graphs), figure DPI</p>
+<p><strong>Output:</strong> <code>plugin_output/spheroid_fluidization/</code> containing:
+- <code>tracks_corrected_with_velocities.csv</code> — drift-corrected tracks with velocity components
+- <code>metrics_summary.json</code> — key scalar metrics (α, ξ_v, etc.)
+- <code>polarization_timeseries.csv</code>, <code>t1_rate_timeseries.csv</code> — per-timepoint series
+- PNG plots: MSD, crMSD, α2, velocity autocorrelation, spatial correlation, polarization, T1 rate, Q curve, χ4
+- <code>report.html</code> and <code>report.pdf</code> — consolidated reports</p>
+<h3 id="6-spheroid-thickness-metrics-plugin_spheroid_thicknesspy">6. Spheroid Thickness Metrics (<code>plugin_spheroid_thickness.py</code>)<a class="headerlink" href="#6-spheroid-thickness-metrics-plugin_spheroid_thicknesspy" title="Permanent link">&para;</a></h3>
+<p>Quantifies 3D epithelial spheroid geometry from labeled mask volumes. Computes
+core geometry, directional thickness maps, asymmetry, and optional cell-based
+inner diameter predictions. Supports single-file and batch mode.</p>
+<p><strong>Metrics:</strong>
+- Solid/lumen/shell volumes, occupancy &amp; lumen fractions
+- Equivalent-sphere diameters (outer, inner) and diameter ratio
+- Spherical thickness map T(θ, φ) with mean/std/min/max/CV
+- Top vs bottom hemisphere asymmetry
+- Principal-axis diameters (ellipsoid approximation)
+- Cell-based inner diameter prediction (optional, from cells CSV)</p>
+<p><strong>Widgets:</strong>
+- Labels TIFF path (single file) or directory (batch mode)
+- Voxel spacing (z,y,x µm), theta/phi bins
+- Label ID range (min/max)
+- Save thickness map PNGs toggle
+- Cells CSV for prediction (optional)
+- Timepoint regex, batch glob pattern, worker count</p>
+<p><strong>Output:</strong> <code>plugin_output/spheroid_thickness/</code> containing:
+- <code>&lt;basename&gt;_spheroid_metrics.csv</code> — per-label metrics table
+- <code>&lt;basename&gt;_meta.json</code> — run metadata
+- <code>per_label/&lt;basename&gt;/label_####_thickness_map.png</code> — thickness heatmaps
+- <code>per_label/&lt;basename&gt;/label_####_theta_profile.png</code> — θ profiles
+- <code>per_label/&lt;basename&gt;/*.npy</code> — raw thickness/R_inner/R_outer arrays
+- <code>spheroid_metrics_all.csv</code> — combined table (batch mode)</p>
+<h2 id="plugin-discovery-and-validation">Plugin Discovery and Validation<a class="headerlink" href="#plugin-discovery-and-validation" title="Permanent link">&para;</a></h2>
+<h3 id="how-discovery-works">How Discovery Works<a class="headerlink" href="#how-discovery-works" title="Permanent link">&para;</a></h3>
+<ol>
+<li>The Plugins tab scans <code>&lt;project_root&gt;/plugins/</code> for <code>*.py</code> files</li>
+<li>Files starting with <code>_</code> are skipped (helper modules)</li>
+<li>Each file is imported and inspected for <code>BFS2Plugin</code> subclasses</li>
+<li>Each candidate class is validated (see below)</li>
+<li>Valid plugins appear in the dropdown</li>
+</ol>
+<h3 id="validation-checks">Validation Checks<a class="headerlink" href="#validation-checks" title="Permanent link">&para;</a></h3>
+<p>At discovery time, each plugin class is checked for:</p>
+<ul>
+<li>Is a proper subclass of <code>BFS2Plugin</code> (not the base class itself)</li>
+<li>Has a <code>name</code> attribute that overrides the default <code>"Unnamed Plugin"</code></li>
+<li>Can be instantiated with no arguments</li>
+<li><code>get_widgets()</code> returns a <code>list</code> of <code>PluginWidget</code> instances</li>
+<li>All widget keys are unique within the plugin</li>
+</ul>
+<p>Invalid plugins are logged as warnings and silently skipped.</p>
+<h3 id="debugging-plugin-issues">Debugging Plugin Issues<a class="headerlink" href="#debugging-plugin-issues" title="Permanent link">&para;</a></h3>
+<p>If your plugin doesn't appear in the dropdown:</p>
+<ol>
+<li>Check the terminal/console for warning messages</li>
+<li>Ensure the file is named <code>plugin_*.py</code> (or any <code>.py</code> not starting with <code>_</code>)</li>
+<li>Verify <code>name</code> is set to something other than <code>"Unnamed Plugin"</code></li>
+<li>Test your plugin independently:</li>
+</ol>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">bfs2.plugins</span><span class="w"> </span><span class="kn">import</span> <span class="n">validate_plugin</span>
+<a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">your_plugin_file</span><span class="w"> </span><span class="kn">import</span> <span class="n">YourPlugin</span>
+<a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a>
+<a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a><span class="n">errors</span> <span class="o">=</span> <span class="n">validate_plugin</span><span class="p">(</span><span class="n">YourPlugin</span><span class="p">)</span>
+<a id="__codelineno-11-5" name="__codelineno-11-5" href="#__codelineno-11-5"></a><span class="k">if</span> <span class="n">errors</span><span class="p">:</span>
+<a id="__codelineno-11-6" name="__codelineno-11-6" href="#__codelineno-11-6"></a>    <span class="nb">print</span><span class="p">(</span><span class="s2">&quot;Validation errors:&quot;</span><span class="p">,</span> <span class="n">errors</span><span class="p">)</span>
+<a id="__codelineno-11-7" name="__codelineno-11-7" href="#__codelineno-11-7"></a><span class="k">else</span><span class="p">:</span>
+<a id="__codelineno-11-8" name="__codelineno-11-8" href="#__codelineno-11-8"></a>    <span class="nb">print</span><span class="p">(</span><span class="s2">&quot;Plugin is valid!&quot;</span><span class="p">)</span>
+</code></pre></div>
+<h2 id="best-practices">Best Practices<a class="headerlink" href="#best-practices" title="Permanent link">&para;</a></h2>
+<h3 id="output-directory-convention">Output Directory Convention<a class="headerlink" href="#output-directory-convention" title="Permanent link">&para;</a></h3>
+<p>Always write outputs to <code>plugin_output/&lt;plugin_slug&gt;/</code>:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="n">output_dir</span> <span class="o">=</span> <span class="n">project_root</span> <span class="o">/</span> <span class="s2">&quot;plugin_output&quot;</span> <span class="o">/</span> <span class="s2">&quot;my_analysis&quot;</span>
+<a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a><span class="n">output_dir</span><span class="o">.</span><span class="n">mkdir</span><span class="p">(</span><span class="n">parents</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">exist_ok</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+</code></pre></div>
+<h3 id="error-handling">Error Handling<a class="headerlink" href="#error-handling" title="Permanent link">&para;</a></h3>
+<p>Return <code>PluginResult(success=False, error_message="...")</code> instead of raising
+exceptions. The UI will display the error message to the user:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="k">def</span><span class="w"> </span><span class="nf">run</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">params</span><span class="p">,</span> <span class="n">project_root</span><span class="p">,</span> <span class="n">input_images</span><span class="p">):</span>
+<a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a>    <span class="k">try</span><span class="p">:</span>
+<a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a>        <span class="c1"># ... analysis ...</span>
+<a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a>    <span class="k">except</span> <span class="ne">FileNotFoundError</span> <span class="k">as</span> <span class="n">e</span><span class="p">:</span>
+<a id="__codelineno-13-5" name="__codelineno-13-5" href="#__codelineno-13-5"></a>        <span class="k">return</span> <span class="n">PluginResult</span><span class="p">(</span><span class="n">success</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">error_message</span><span class="o">=</span><span class="sa">f</span><span class="s2">&quot;File not found: </span><span class="si">{</span><span class="n">e</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+<a id="__codelineno-13-6" name="__codelineno-13-6" href="#__codelineno-13-6"></a>    <span class="k">except</span> <span class="ne">Exception</span> <span class="k">as</span> <span class="n">e</span><span class="p">:</span>
+<a id="__codelineno-13-7" name="__codelineno-13-7" href="#__codelineno-13-7"></a>        <span class="k">return</span> <span class="n">PluginResult</span><span class="p">(</span><span class="n">success</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">error_message</span><span class="o">=</span><span class="sa">f</span><span class="s2">&quot;Unexpected error: </span><span class="si">{</span><span class="n">e</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+</code></pre></div>
+<h3 id="using-pipeline-outputs">Using Pipeline Outputs<a class="headerlink" href="#using-pipeline-outputs" title="Permanent link">&para;</a></h3>
+<p>Access images through the <code>input_images</code> dict. Always check that the
+required data exists:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="k">def</span><span class="w"> </span><span class="nf">validate_inputs</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">params</span><span class="p">,</span> <span class="n">input_images</span><span class="p">):</span>
+<a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a>    <span class="k">if</span> <span class="s2">&quot;tracked&quot;</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">input_images</span><span class="p">:</span>
+<a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a>        <span class="k">return</span> <span class="s2">&quot;Tracked masks not found. Run tracking first.&quot;</span>
+<a id="__codelineno-14-4" name="__codelineno-14-4" href="#__codelineno-14-4"></a>    <span class="k">return</span> <span class="kc">None</span>
+<a id="__codelineno-14-5" name="__codelineno-14-5" href="#__codelineno-14-5"></a>
+<a id="__codelineno-14-6" name="__codelineno-14-6" href="#__codelineno-14-6"></a><span class="k">def</span><span class="w"> </span><span class="nf">run</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">params</span><span class="p">,</span> <span class="n">project_root</span><span class="p">,</span> <span class="n">input_images</span><span class="p">):</span>
+<a id="__codelineno-14-7" name="__codelineno-14-7" href="#__codelineno-14-7"></a>    <span class="n">mask_dir</span> <span class="o">=</span> <span class="n">input_images</span><span class="p">[</span><span class="s2">&quot;tracked&quot;</span><span class="p">]</span>
+<a id="__codelineno-14-8" name="__codelineno-14-8" href="#__codelineno-14-8"></a>    <span class="n">tiff_files</span> <span class="o">=</span> <span class="nb">sorted</span><span class="p">(</span><span class="n">mask_dir</span><span class="o">.</span><span class="n">glob</span><span class="p">(</span><span class="s2">&quot;*.tif&quot;</span><span class="p">))</span>
+<a id="__codelineno-14-9" name="__codelineno-14-9" href="#__codelineno-14-9"></a>    <span class="c1"># ...</span>
+</code></pre></div>
+<h3 id="dependencies">Dependencies<a class="headerlink" href="#dependencies" title="Permanent link">&para;</a></h3>
+<p>Plugins run in the same Python environment as BFS2. If your plugin needs
+additional packages, use lazy imports with helpful error messages:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a><span class="k">def</span><span class="w"> </span><span class="nf">run</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">params</span><span class="p">,</span> <span class="n">project_root</span><span class="p">,</span> <span class="n">input_images</span><span class="p">):</span>
+<a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a>    <span class="k">try</span><span class="p">:</span>
+<a id="__codelineno-15-3" name="__codelineno-15-3" href="#__codelineno-15-3"></a>        <span class="kn">import</span><span class="w"> </span><span class="nn">scipy.ndimage</span>
+<a id="__codelineno-15-4" name="__codelineno-15-4" href="#__codelineno-15-4"></a>    <span class="k">except</span> <span class="ne">ImportError</span><span class="p">:</span>
+<a id="__codelineno-15-5" name="__codelineno-15-5" href="#__codelineno-15-5"></a>        <span class="k">return</span> <span class="n">PluginResult</span><span class="p">(</span>
+<a id="__codelineno-15-6" name="__codelineno-15-6" href="#__codelineno-15-6"></a>            <span class="n">success</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>
+<a id="__codelineno-15-7" name="__codelineno-15-7" href="#__codelineno-15-7"></a>            <span class="n">error_message</span><span class="o">=</span><span class="s2">&quot;This plugin requires scipy. Install with: pip install scipy&quot;</span><span class="p">,</span>
+<a id="__codelineno-15-8" name="__codelineno-15-8" href="#__codelineno-15-8"></a>        <span class="p">)</span>
+<a id="__codelineno-15-9" name="__codelineno-15-9" href="#__codelineno-15-9"></a>    <span class="c1"># ... use scipy ...</span>
+</code></pre></div>
+<h3 id="helper-modules">Helper Modules<a class="headerlink" href="#helper-modules" title="Permanent link">&para;</a></h3>
+<p>Place shared utility code in <code>_</code>-prefixed files that won't be auto-discovered:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a>plugins/
+<a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a>├── _helpers.py              ← Shared utilities (not discovered)
+<a id="__codelineno-16-3" name="__codelineno-16-3" href="#__codelineno-16-3"></a>├── plugin_analysis_a.py     ← Plugin A (discovered)
+<a id="__codelineno-16-4" name="__codelineno-16-4" href="#__codelineno-16-4"></a>└── plugin_analysis_b.py     ← Plugin B (discovered)
+</code></pre></div>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a><span class="c1"># In plugin_analysis_a.py</span>
+<a id="__codelineno-17-2" name="__codelineno-17-2" href="#__codelineno-17-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">_helpers</span><span class="w"> </span><span class="kn">import</span> <span class="n">compute_features</span>  <span class="c1"># Import from helper</span>
+</code></pre></div>
+<h2 id="architecture-overview">Architecture Overview<a class="headerlink" href="#architecture-overview" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a>Streamlit UI                          CLI / Script
+<a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a>     │                                     │
+<a id="__codelineno-18-3" name="__codelineno-18-3" href="#__codelineno-18-3"></a>     ▼                                     ▼
+<a id="__codelineno-18-4" name="__codelineno-18-4" href="#__codelineno-18-4"></a>┌─────────────────┐              ┌──────────────────┐
+<a id="__codelineno-18-5" name="__codelineno-18-5" href="#__codelineno-18-5"></a>│  Plugins Tab    │              │  discover_plugins │
+<a id="__codelineno-18-6" name="__codelineno-18-6" href="#__codelineno-18-6"></a>│  (postproc.py)  │              │  + CSV params     │
+<a id="__codelineno-18-7" name="__codelineno-18-7" href="#__codelineno-18-7"></a>└────────┬────────┘              └────────┬─────────┘
+<a id="__codelineno-18-8" name="__codelineno-18-8" href="#__codelineno-18-8"></a>         │                                │
+<a id="__codelineno-18-9" name="__codelineno-18-9" href="#__codelineno-18-9"></a>         ▼                                ▼
+<a id="__codelineno-18-10" name="__codelineno-18-10" href="#__codelineno-18-10"></a>┌─────────────────┐              ┌──────────────────┐
+<a id="__codelineno-18-11" name="__codelineno-18-11" href="#__codelineno-18-11"></a>│ discover_plugins│              │  plugin.run()    │
+<a id="__codelineno-18-12" name="__codelineno-18-12" href="#__codelineno-18-12"></a>│ render widgets  │              │  (headless)      │
+<a id="__codelineno-18-13" name="__codelineno-18-13" href="#__codelineno-18-13"></a>│ save to CSV     │              └──────────────────┘
+<a id="__codelineno-18-14" name="__codelineno-18-14" href="#__codelineno-18-14"></a>│ plugin.run()    │
+<a id="__codelineno-18-15" name="__codelineno-18-15" href="#__codelineno-18-15"></a>└────────┬────────┘
+<a id="__codelineno-18-16" name="__codelineno-18-16" href="#__codelineno-18-16"></a>         │
+<a id="__codelineno-18-17" name="__codelineno-18-17" href="#__codelineno-18-17"></a>         ▼
+<a id="__codelineno-18-18" name="__codelineno-18-18" href="#__codelineno-18-18"></a>┌─────────────────────────────────────┐
+<a id="__codelineno-18-19" name="__codelineno-18-19" href="#__codelineno-18-19"></a>│  processing_parameters.csv          │
+<a id="__codelineno-18-20" name="__codelineno-18-20" href="#__codelineno-18-20"></a>│  plugin_&lt;id&gt;_&lt;key&gt; = value          │
+<a id="__codelineno-18-21" name="__codelineno-18-21" href="#__codelineno-18-21"></a>│  (shared between GUI and CLI)       │
+<a id="__codelineno-18-22" name="__codelineno-18-22" href="#__codelineno-18-22"></a>└─────────────────────────────────────┘
+</code></pre></div>
+              
+            </div>
+          </div><footer>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <!-- Copyright etc -->
+      <p>Copyright &copy; 2025 BFS2 Development Team</p>
+  </div>
+
+  Built with <a href="https://www.mkdocs.org/">MkDocs</a> using a <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a> provided by <a href="https://readthedocs.org">Read the Docs</a>.
+</footer>
+          
+        </div>
+      </div>
+
+    </section>
+
+  </div>
+
+  <div class="rst-versions" role="note" aria-label="Versions">
+  <span class="rst-current-version" data-toggle="rst-current-version">
+    
+        <span>
+          <a href="https://github.com/AllenCell/biofile-segmentation" class="fa fa-code-fork" style="color: #fcfcfc"> BFS</a>
+        </span>
+    
+    
+    
+  </span>
+</div>
+    <script src="../js/jquery-3.6.0.min.js"></script>
+    <script>var base_url = "..";</script>
+    <script src="../js/theme_extra.js"></script>
+    <script src="../js/theme.js"></script>
+      <script src="../search/main.js"></script>
+    <script>
+        jQuery(function () {
+            SphinxRtdTheme.Navigation.enable(true);
+        });
+    </script>
+
+</body>
+</html>

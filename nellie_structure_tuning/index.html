@@ -1,0 +1,1646 @@
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" >
+<head>
+    <meta charset="utf-8" />
+    <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="author" content="BFS2 Development Team" /><link rel="canonical" href="https://allencell.github.io/biofile-segmentation/nellie_structure_tuning/" />
+      <link rel="shortcut icon" href="../img/favicon.ico" />
+    <title>Nellie Structure Tuning - BFS2 Documentation</title>
+    <link rel="stylesheet" href="../css/theme.css" />
+    <link rel="stylesheet" href="../css/theme_extra.css" />
+        <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github.min.css" />
+    
+      <script>
+        // Current page data
+        var mkdocs_page_name = "Nellie Structure Tuning";
+        var mkdocs_page_input_path = "nellie_structure_tuning.md";
+        var mkdocs_page_url = "/biofile-segmentation/nellie_structure_tuning/";
+      </script>
+    
+    <!--[if lt IE 9]>
+      <script src="../js/html5shiv.min.js"></script>
+    <![endif]-->
+      <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/highlight.min.js"></script>
+        <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/languages/yaml.min.js"></script>
+        <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/languages/python.min.js"></script>
+        <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/languages/bash.min.js"></script>
+      <script>hljs.highlightAll();</script> 
+</head>
+
+<body class="wy-body-for-nav" role="document">
+
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side stickynav">
+    <div class="wy-side-scroll">
+      <div class="wy-side-nav-search">
+          <a href=".." class="icon icon-home"> BFS2 Documentation
+        </a>
+        <div class="version">
+          2.0.0
+        </div><div role="search">
+  <form id ="rtd-search-form" class="wy-form" action="../search.html" method="get">
+      <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" title="Type search term here" />
+  </form>
+</div>
+      </div>
+
+      <div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="..">Home</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="..#quick-links">Quick Links</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="..#what-is-bfs2">What is BFS2?</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="..#pipeline-overview">Pipeline Overview</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="..#key-features">Key Features</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="..#getting-started">Getting Started</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="..#documentation">Documentation</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="..#user-guide">User Guide</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="..#developer-guide">Developer Guide</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="..#parameter-reference">Parameter Reference</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="..#support">Support</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="..#version">Version</a>
+    </li>
+    </ul>
+                </li>
+              </ul>
+              <p class="caption"><span class="caption-text">Getting Started</span></p>
+              <ul>
+                  <li class="toctree-l1"><a class="reference internal" href="../installation/">Installation</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#system-requirements">System Requirements</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#minimum-requirements">Minimum Requirements</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#recommended-requirements">Recommended Requirements</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#gpu-requirements-optional-but-recommended">GPU Requirements (Optional but Recommended)</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#installation-overview">Installation Overview</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#standalone-installer-recommended">Standalone Installer (Recommended)</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#install-scripts-alternative">Install Scripts (Alternative)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#windows">Windows</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#linuxwsl">Linux/WSL</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#verify-installation">Verify Installation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#run-tests-optional">Run Tests (Optional)</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#alternative-conda-installation">Alternative: Conda Installation</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#step-1-install-condamamba">Step 1: Install Conda/Mamba</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#step-2-clone-repository">Step 2: Clone Repository</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#step-3-create-environments">Step 3: Create Environments</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#step-4-verify-installation">Step 4: Verify Installation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#step-5-run-tests-optional">Step 5: Run Tests (Optional)</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#detailed-installation">Detailed Installation</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#method-1-using-environment-files-recommended">Method 1: Using Environment Files (Recommended)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#method-2-manual-installation">Method 2: Manual Installation</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#development-installation">Development Installation</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#platform-specific-instructions">Platform-Specific Instructions</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#windows_1">Windows</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#macos">macOS</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#linux-ubuntudebian">Linux (Ubuntu/Debian)</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#verification-and-testing">Verification and Testing</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#basic-verification">Basic Verification</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#run-test-suite">Run Test Suite</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#test-gpu-setup">Test GPU Setup</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#test-dual-environment-setup">Test Dual Environment Setup</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#troubleshooting">Troubleshooting</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#environment-creation-fails">Environment Creation Fails</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#import-errors">Import Errors</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#gpu-not-detected">GPU Not Detected</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#cellpose-version-conflicts">Cellpose Version Conflicts</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#out-of-memory-errors">Out of Memory Errors</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#next-steps">Next Steps</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#updating-bfs2">Updating BFS2</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#uninstalling">Uninstalling</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#support">Support</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../quickstart/">Quick Start</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#prerequisites">Prerequisites</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#5-minute-quickstart">5-Minute Quickstart</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#1-activate-environment">1. Activate Environment</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#2-launch-gui">2. Launch GUI</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#3-configure-parameters">3. Configure Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#4-run-pipeline">4. Run Pipeline</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#5-view-results">5. View Results</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#detailed-walkthrough">Detailed Walkthrough</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#example-complete-3d-cell-segmentation">Example: Complete 3D Cell Segmentation</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#common-workflows">Common Workflows</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#workflow-1-simple-2d-segmentation">Workflow 1: Simple 2D Segmentation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#workflow-2-3d-volume-segmentation-no-time">Workflow 2: 3D Volume Segmentation (No Time)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#workflow-3-time-lapse-with-tracking">Workflow 3: Time-Lapse with Tracking</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#workflow-4-multi-channel-feature-extraction">Workflow 4: Multi-Channel Feature Extraction</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#using-the-command-line">Using the Command Line</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#bfs-cli-commands">BFS CLI Commands</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#legacy-module-commands">Legacy Module Commands</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#remote-file-support-s3https">Remote File Support (S3/HTTPS)</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#gpu-acceleration">GPU Acceleration</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#enable-gpu-for-segmentation">Enable GPU for Segmentation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#verify-gpu-usage">Verify GPU Usage</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#gpu-vs-cpu-performance">GPU vs CPU Performance</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#batch-processing">Batch Processing</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#process-multiple-files">Process Multiple Files</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#parallel-batch-processing">Parallel Batch Processing</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#tips-and-tricks">Tips and Tricks</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#1-start-small">1. Start Small</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#2-monitor-progress">2. Monitor Progress</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#3-check-outputs-incrementally">3. Check Outputs Incrementally</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#4-save-quality-control-outputs">4. Save Quality Control Outputs</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#5-optimize-parameters-iteratively">5. Optimize Parameters Iteratively</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#example-datasets">Example Datasets</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#download-test-data">Download Test Data</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#provided-examples">Provided Examples</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#next-steps">Next Steps</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#common-issues">Common Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#module-not-found-bfs2">"Module not found: bfs2"</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#cellpose-version-conflict">"Cellpose version conflict"</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#out-of-memory">"Out of memory"</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#support">Support</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../troubleshooting/">Troubleshooting</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/#table-of-contents">Table of Contents</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/#installation-issues">Installation Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#conda-environment-creation-fails">Conda Environment Creation Fails</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#dependency-conflicts">Dependency Conflicts</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#pip-installation-fails">pip Installation Fails</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/#environment-issues">Environment Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#wrong-environment-activated">Wrong Environment Activated</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#environment-not-found">Environment Not Found</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#switching-between-environments">Switching Between Environments</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/#import-errors">Import Errors</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#modulenotfounderror-no-module-named-bfs">ModuleNotFoundError: No module named 'BFS'</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#importerror-dll-load-failed-windows">ImportError: DLL load failed (Windows)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#importerror-cannot-import-name-cellposemodel">ImportError: cannot import name 'CellposeModel'</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/#gpu-issues">GPU Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#gpu-not-detected">GPU Not Detected</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#cuda-version-mismatch">CUDA Version Mismatch</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#cupy-installation-issues">CuPy Installation Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#out-of-gpu-memory">Out of GPU Memory</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/#file-io-issues">File I/O Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#file-not-found">File Not Found</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#cannot-read-nd2czi-files">Cannot Read ND2/CZI Files</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#permission-denied">Permission Denied</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#large-file-handling">Large File Handling</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/#segmentation-issues">Segmentation Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#poor-segmentation-quality">Poor Segmentation Quality</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#segmentation-crashes">Segmentation Crashes</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#cellpose-model-not-found">Cellpose Model Not Found</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/#memory-issues">Memory Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#system-runs-out-of-ram">System Runs Out of RAM</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#memory-leak">Memory Leak</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/#performance-issues">Performance Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#slow-processing">Slow Processing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#slow-startup">Slow Startup</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/#gui-issues">GUI Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#streamlit-wont-start">Streamlit Won't Start</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#streamlit-shows-wrong-data">Streamlit Shows Wrong Data</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#gui-freezes">GUI Freezes</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#napari-crashes">Napari Crashes</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#multiple-reader-error-opening-zarr-files">Multiple Reader Error Opening Zarr Files</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#napari-zarr-version-mismatch-warning">Napari Zarr Version Mismatch Warning</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#indexerror-in-napari-volumetric-3d-mode">IndexError in Napari Volumetric (3D) Mode</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/#testing-issues">Testing Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#tests-fail-to-run">Tests Fail to Run</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#tests-fail-with-import-errors">Tests Fail with Import Errors</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#gpu-tests-fail-on-cpu-only-system">GPU Tests Fail on CPU-Only System</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#tests-take-too-long">Tests Take Too Long</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/#getting-help">Getting Help</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/#system-information-collection">System Information Collection</a>
+    </li>
+    </ul>
+                  </li>
+              </ul>
+              <p class="caption"><span class="caption-text">User Guide</span></p>
+              <ul class="current">
+                  <li class="toctree-l1"><a class="reference internal" href="../BFS2_Parameter_Guide/">Parameter Guide</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#comprehensive-reference-for-image-processing-parameters">Comprehensive Reference for Image Processing Parameters</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#table-of-contents">Table of Contents</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#1-introduction-quick-start">1. Introduction &amp; Quick Start</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#11-overview">1.1 Overview</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#12-parameter-organization">1.2 Parameter Organization</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#13-most-important-parameters-to-tune">1.3 Most Important Parameters to Tune</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#14-how-to-read-this-guide">1.4 How to Read This Guide</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#2-load-data-input-parameters">2. Load Data &amp; Input Parameters</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#21-input-path-specification">2.1 Input Path Specification</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#22-scene-timepoint-selection">2.2 Scene &amp; Timepoint Selection</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#23-channel-specification">2.3 Channel Specification</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#24-pixel-size-calibration">2.4 Pixel Size Calibration</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#3-test-cropping-parameters">3. Test Cropping Parameters</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#31-overview">3.1 Overview</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#32-parameters">3.2 Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#33-crop-coordinates-calculated-automatically">3.3 Crop Coordinates (calculated automatically)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#34-output-folder-naming">3.4 Output Folder Naming</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#35-bandwidth-optimization-for-remote-files">3.5 Bandwidth Optimization for Remote Files</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#4-black-reference-subtraction">4. Black Reference Subtraction</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#41-overview">4.1 Overview</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#42-core-parameters">4.2 Core Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#43-auto-detection-parameters">4.3 Auto-Detection Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#44-manual-mode-parameters">4.4 Manual Mode Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#45-processing-parameters">4.5 Processing Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#46-file-format-parameters">4.6 File Format Parameters</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#5-z-attenuation-photobleaching-correction">5. Z-Attenuation &amp; Photobleaching Correction</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#51-overview">5.1 Overview</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#52-core-parameters">5.2 Core Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#53-z-attenuation-model">5.3 Z-Attenuation Model</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#54-photobleaching-model">5.4 Photobleaching Model</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#55-gain-limiting">5.5 Gain Limiting</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#56-performance-parameters">5.6 Performance Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#57-diagnostic-outputs">5.7 Diagnostic Outputs</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#6-cellpose-3-denoising">6. Cellpose 3 Denoising</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#61-overview">6.1 Overview</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#62-core-parameters">6.2 Core Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#63-normalization-parameters">6.3 Normalization Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#64-performance-parameters">6.4 Performance Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#65-channel-selection">6.5 Channel Selection</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#66-constant-rescaling-parameters">6.6 Constant Rescaling Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#67-cp3-environment-setup">6.7 CP3 Environment Setup</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#7-segmentation-parameters">7. Segmentation Parameters</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#71-input-selection">7.1 Input Selection</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#72-structure-segmentation-nellie">7.2 Structure Segmentation (Nellie)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#73-core-settings">7.3 Core Settings</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#73-cellpose-parameters">7.3 Cellpose Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#74-segmentation-modes">7.4 Segmentation Modes</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#75-roi-detection">7.5 ROI Detection</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#76-multi-roi-handling">7.6 Multi-ROI Handling</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#77-roi-temporal-smoothing">7.7 ROI Temporal Smoothing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#78-preprocessing-2d-stitched-mode">7.8 Preprocessing - 2D Stitched Mode</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#79-preprocessing-3d-flows-mode">7.9 Preprocessing - 3D Flows Mode</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#710-merged-nuclei-detection">7.10 Merged Nuclei Detection</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#711-merged-nuclei-crop-preprocessing">7.11 Merged Nuclei Crop Preprocessing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#712-object-filtering">7.12 Object Filtering</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#713-io-settings">7.13 I/O Settings</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#714-debug-logging">7.14 Debug &amp; Logging</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#8-tracking-parameters">8. Tracking Parameters</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#81-overview">8.1 Overview</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#82-core-parameters">8.2 Core Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#83-gap-closing">8.3 Gap Closing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#84-division-detection">8.4 Division Detection</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#85-post-filtering">8.5 Post-Filtering</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#9-feature-extraction-parameters">9. Feature Extraction Parameters</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#91-pixel-size-critical">9.1 Pixel Size (CRITICAL!)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#92-feature-categories">9.2 Feature Categories</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#10-parameter-tuning-guide">10. Parameter Tuning Guide</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#101-by-sample-type">10.1 By Sample Type</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#102-by-imaging-quality">10.2 By Imaging Quality</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#103-by-performance-needs">10.3 By Performance Needs</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#11-common-issues-solutions">11. Common Issues &amp; Solutions</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#over-segmentation-too-many-cells">Over-segmentation (too many cells)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#under-segmentation-cells-merged">Under-segmentation (cells merged)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#missing-dim-cells">Missing dim cells</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#false-positives-background-noise-labeled">False positives (background noise labeled)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#attenuation-artifacts">Attenuation artifacts</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#memory-errors-oom">Memory errors / OOM</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#slow-processing">Slow processing</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#12-appendices">12. Appendices</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#12a-parameter-quick-reference">12.A Parameter Quick Reference</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#12b-file-format-specifications">12.B File Format Specifications</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#12c-computational-requirements">12.C Computational Requirements</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#12d-glossary">12.D Glossary</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#document-information">Document Information</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1 current"><a class="reference internal current" href="#">Nellie Structure Tuning</a>
+    <ul class="current">
+    <li class="toctree-l2"><a class="reference internal" href="#mental-model">Mental Model</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#before-tuning-parameters">Before Tuning Parameters</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#recommended-tuning-workflow">Recommended Tuning Workflow</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#quality-tuning">Quality Tuning</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#frangi-filter">Frangi Filter</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#labelling">Labelling</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#networking-branch-labels">Networking / Branch Labels</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#performance-tuning">Performance Tuning</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#seg_nellie_device">seg_nellie_device</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#seg_nellie_low_memory">seg_nellie_low_memory</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#seg_nellie_max_chunk_voxels">seg_nellie_max_chunk_voxels</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#seg_nellie_filter_max_threshold_samples">seg_nellie_filter_max_threshold_samples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#seg_nellie_label_flush_interval">seg_nellie_label_flush_interval</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#symptom-first-parameters-to-try">Symptom -&gt; First Parameters To Try</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#too-many-tiny-false-positives">Too many tiny false positives</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#missing-fine-real-structures">Missing fine real structures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#thick-structures-are-weak-or-broken">Thick structures are weak or broken</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#border-artifacts-at-crop-edges">Border artifacts at crop edges</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#branch-labels-are-messy-but-organelle-masks-look-good">Branch labels are messy but organelle masks look good</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#memory-or-runtime-problems">Memory or runtime problems</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#practical-starting-points">Practical Starting Points</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#small-puncta-like-structures">Small puncta-like structures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#tubular-reticular-structures">Tubular / reticular structures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#noisy-brightfield-like-input">Noisy brightfield-like input</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#notes">Notes</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../cli/">CLI Usage</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#overview">Overview</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#quick-start">Quick Start</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#arguments">Arguments</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#required">Required</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#optional">Optional</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#file-formats">File Formats</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#processing-parameters-csv">Processing Parameters CSV</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#dataset-paths-csv">Dataset Paths CSV</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#features">Features</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#batch-preprocessing">Batch Preprocessing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#stage-selection">Stage Selection</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#3d-crop-support">3D Crop Support</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#progress-tracking">Progress Tracking</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#logging">Logging</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#error-handling">Error Handling</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#integration-with-gui">Integration with GUI</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#workflow-examples">Workflow Examples</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#example-1-full-pipeline-with-preprocessing">Example 1: Full Pipeline with Preprocessing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#example-2-segmentation-and-tracking-only">Example 2: Segmentation and Tracking Only</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#example-3-batch-preprocessing-only">Example 3: Batch Preprocessing Only</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#exit-codes">Exit Codes</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#troubleshooting">Troubleshooting</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#cli-not-working">CLI Not Working</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#parameters-not-loading">Parameters Not Loading</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#files-not-processing">Files Not Processing</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#advanced-usage">Advanced Usage</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#using-urls-ome-zarr-and-nd2">Using URLs (OME-ZARR and ND2)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#custom-output-directories">Custom Output Directories</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#parallel-processing">Parallel Processing</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#support">Support</a>
+    </li>
+    </ul>
+                  </li>
+              </ul>
+              <p class="caption"><span class="caption-text">Developer Guide</span></p>
+              <ul>
+                  <li class="toctree-l1"><a class="reference internal" >Testing</a>
+    <ul>
+                <li class="toctree-l2"><a class="reference internal" href="../testing/">Overview</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/#quick-start">Quick Start</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/#test-infrastructure-overview">Test Infrastructure Overview</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/#documentation-structure">Documentation Structure</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/#quick-reference">Quick Reference</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/#status-badges">Status Badges</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/#need-help">Need Help?</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/#contributing_1">Contributing</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../testing/running-tests/">Running Tests</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#basic-commands">Basic Commands</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#test-markers">Test Markers</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#coverage-options">Coverage Options</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#parallel-execution">Parallel Execution</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#output-control">Output Control</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#failure-handling">Failure Handling</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#timeout-configuration">Timeout Configuration</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#selection-and-filtering">Selection and Filtering</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#practical-examples">Practical Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#environment-variables">Environment Variables</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#configuration-files">Configuration Files</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#tips-and-tricks">Tips and Tricks</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#common-command-combinations">Common Command Combinations</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#next-steps">Next Steps</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../testing/test-types/">Test Types</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#overview">Overview</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#test-markers">Test Markers</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#unit-tests">Unit Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#integration-tests">Integration Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#gui-tests">GUI Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#gpu-tests">GPU Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#slow-tests">Slow Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#special-markers">Special Markers</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#combining-markers">Combining Markers</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#test-selection-examples">Test Selection Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#summary">Summary</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#next-steps">Next Steps</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../testing/coverage-reports/">Coverage Reports</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#what-is-coverage">What is Coverage?</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#coverage-targets">Coverage Targets</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#generating-coverage-reports">Generating Coverage Reports</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#terminal-output">Terminal Output</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#html-coverage-report">HTML Coverage Report</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#codecov-dashboard">Codecov Dashboard</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#branch-coverage">Branch Coverage</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#analyzing-coverage-gaps">Analyzing Coverage Gaps</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#coverage-configuration">Coverage Configuration</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#best-practices">Best Practices</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#troubleshooting">Troubleshooting</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#next-steps">Next Steps</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../testing/gui-testing/">GUI Testing</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#why-hybrid-testing">Why Hybrid Testing?</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#streamlit-apptest">Streamlit AppTest</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#selenium-webdriver">Selenium WebDriver</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#hybrid-testing-strategy">Hybrid Testing Strategy</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#best-practices">Best Practices</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#troubleshooting">Troubleshooting</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#next-steps">Next Steps</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../testing/writing-tests/">Writing Tests</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#table-of-contents">Table of Contents</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#getting-started">Getting Started</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#test-structure">Test Structure</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#naming-conventions">Naming Conventions</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#writing-unit-tests">Writing Unit Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#writing-integration-tests">Writing Integration Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#writing-gui-tests">Writing GUI Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#using-fixtures">Using Fixtures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#assertions-and-validation">Assertions and Validation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#mocking-and-patching">Mocking and Patching</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#documentation">Documentation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#code-review-checklist">Code Review Checklist</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#examples">Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#getting-help">Getting Help</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../testing/test-fixtures/">Test Fixtures</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#what-are-fixtures">What are Fixtures?</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#available-fixtures">Available Fixtures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#fixture-scopes">Fixture Scopes</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#creating-custom-fixtures">Creating Custom Fixtures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#fixture-composition">Fixture Composition</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#parametrized-fixtures">Parametrized Fixtures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#fixture-cleanup">Fixture Cleanup</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#fixture-best-practices">Fixture Best Practices</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#finding-available-fixtures">Finding Available Fixtures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#examples">Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#see-also">See Also</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../testing/ci-cd/">CI/CD Integration</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#overview">Overview</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#github-actions-workflow">GitHub Actions Workflow</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#test-matrix">Test Matrix</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#ci-jobs">CI Jobs</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#local-ci-simulation">Local CI Simulation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#pull-request-workflow">Pull Request Workflow</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#ci-configuration-details">CI Configuration Details</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#troubleshooting-ci-failures">Troubleshooting CI Failures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#advanced-ci-workflows">Advanced CI Workflows</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#ci-badges">CI Badges</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#self-hosted-runners">Self-Hosted Runners</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#best-practices">Best Practices</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#monitoring-ci-performance">Monitoring CI Performance</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#see-also">See Also</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../testing/performance/">Performance</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#overview">Overview</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#test-execution-times">Test Execution Times</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#measuring-performance">Measuring Performance</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#performance-markers">Performance Markers</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#memory-profiling">Memory Profiling</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#profiling">Profiling</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#parallel-execution-performance">Parallel Execution Performance</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#gpu-performance">GPU Performance</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#regression-testing">Regression Testing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#optimization-strategies">Optimization Strategies</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#performance-testing-best-practices">Performance Testing Best Practices</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#performance-regression-detection">Performance Regression Detection</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#resource-monitoring">Resource Monitoring</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#see-also">See Also</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../testing/troubleshooting/">Troubleshooting</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#table-of-contents">Table of Contents</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#test-discovery-issues">Test Discovery Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#test-execution-failures">Test Execution Failures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#fixture-issues">Fixture Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#marker-issues">Marker Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#import-and-module-issues">Import and Module Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#parallel-execution-issues">Parallel Execution Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#coverage-issues">Coverage Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#gui-testing-issues">GUI Testing Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#performance-issues">Performance Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#debugging-tips">Debugging Tips</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#getting-help">Getting Help</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#see-also">See Also</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../testing/examples/">Examples</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#table-of-contents">Table of Contents</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#unit-test-examples">Unit Test Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#integration-test-examples">Integration Test Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#gui-test-examples">GUI Test Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#gpu-test-examples">GPU Test Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#parametrized-test-examples">Parametrized Test Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#fixture-usage-examples">Fixture Usage Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#mock-and-patch-examples">Mock and Patch Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#complete-test-module-example">Complete Test Module Example</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#see-also">See Also</a>
+    </li>
+    </ul>
+                </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../environment-setup/">Environment Setup</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../environment-setup/#table-of-contents">Table of Contents</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../environment-setup/#why-two-environments">Why Two Environments?</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../environment-setup/#quick-setup">Quick Setup</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#prerequisites">Prerequisites</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#installation">Installation</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../environment-setup/#detailed-setup">Detailed Setup</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#step-1-install-conda">Step 1: Install Conda</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#step-2-create-cellpose-3-environment">Step 2: Create Cellpose 3 Environment</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#step-3-create-main-bfs2-environment">Step 3: Create Main BFS2 Environment</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../environment-setup/#environment-management">Environment Management</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#activating-environments">Activating Environments</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#switching-environments">Switching Environments</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#listing-environments">Listing Environments</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#updating-environments">Updating Environments</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#removing-environments">Removing Environments</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../environment-setup/#verification">Verification</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#complete-verification-script">Complete Verification Script</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../environment-setup/#troubleshooting">Troubleshooting</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#environment-creation-fails">Environment Creation Fails</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#wrong-cellpose-version">Wrong Cellpose Version</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#import-errors">Import Errors</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#gpu-not-detected">GPU Not Detected</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../environment-setup/#advanced-configuration">Advanced Configuration</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#custom-environment-location">Custom Environment Location</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#minimal-installation-core-only">Minimal Installation (Core Only)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#adding-development-tools">Adding Development Tools</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../environment-setup/#environment-file-reference">Environment File Reference</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#environment-cp3yml">environment-cp3.yml</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#environment-bfs2yml">environment-bfs2.yml</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#environment-bfs2-gpuyml">environment-bfs2-gpu.yml</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../environment-setup/#best-practices">Best Practices</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#do">DO:</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#dont">DON'T:</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../environment-setup/#quick-reference-card">Quick Reference Card</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../environment-setup/#next-steps">Next Steps</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../environment-setup/#support">Support</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../contributing/">Contributing</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../contributing/#table-of-contents">Table of Contents</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../contributing/#code-of-conduct">Code of Conduct</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../contributing/#getting-started">Getting Started</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#1-fork-the-repository">1. Fork the Repository</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#2-set-up-development-environments">2. Set Up Development Environments</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#3-install-development-dependencies">3. Install Development Dependencies</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#4-verify-installation">4. Verify Installation</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../contributing/#development-workflow">Development Workflow</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#branch-strategy">Branch Strategy</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#commit-messages">Commit Messages</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../contributing/#testing-guidelines">Testing Guidelines</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#running-tests">Running Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#writing-tests">Writing Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#test-coverage">Test Coverage</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../contributing/#code-style">Code Style</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#python-style">Python Style</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#style-guidelines">Style Guidelines</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#import-organization">Import Organization</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../contributing/#submitting-changes">Submitting Changes</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#pull-request-process">Pull Request Process</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#pull-request-template">Pull Request Template</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../contributing/#reporting-bugs">Reporting Bugs</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#before-submitting">Before Submitting</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#bug-report-template">Bug Report Template</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../contributing/#requesting-features">Requesting Features</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#feature-request-template">Feature Request Template</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../contributing/#documentation">Documentation</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#updating-documentation">Updating Documentation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#building-documentation-locally">Building Documentation Locally</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../contributing/#questions">Questions?</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../contributing/#license">License</a>
+    </li>
+    </ul>
+                  </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../about/">About</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../about/#overview">Overview</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../about/#features">Features</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../about/#preprocessing">Preprocessing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../about/#segmentation">Segmentation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../about/#tracking">Tracking</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../about/#feature-extraction">Feature Extraction</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../about/#supported-formats">Supported Formats</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../about/#system-requirements">System Requirements</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../about/#minimum">Minimum</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../about/#recommended">Recommended</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../about/#version-history">Version History</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../about/#v200-2025-11-01">v2.0.0 (2025-11-01)</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../about/#license">License</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../about/#citation">Citation</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../about/#contributors">Contributors</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../about/#contact">Contact</a>
+    </li>
+    </ul>
+                </li>
+              </ul>
+      </div>
+    </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap">
+      <nav class="wy-nav-top" role="navigation" aria-label="Mobile navigation menu">
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="..">BFS2 Documentation</a>
+        
+      </nav>
+      <div class="wy-nav-content">
+        <div class="rst-content"><div role="navigation" aria-label="breadcrumbs navigation">
+  <ul class="wy-breadcrumbs">
+    <li><a href=".." class="icon icon-home" aria-label="Docs"></a></li>
+          <li class="breadcrumb-item">User Guide</li>
+      <li class="breadcrumb-item active">Nellie Structure Tuning</li>
+    <li class="wy-breadcrumbs-aside">
+          <a href="https://github.com/AllenCell/biofile-segmentation/edit/main/docs/nellie_structure_tuning.md">Edit on BFS</a>
+    </li>
+  </ul>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+            <div class="section" itemprop="articleBody">
+              
+                <h1 id="nellie-structure-segmentation-tuning">Nellie Structure Segmentation Tuning<a class="headerlink" href="#nellie-structure-segmentation-tuning" title="Permanent link">&para;</a></h1>
+<p>This guide explains how to tune BFS2's Nellie-backed structure segmentation for better quality and better runtime behavior.</p>
+<p>Use this guide when:</p>
+<ul>
+<li>structure masks are too noisy</li>
+<li>real structures are being missed</li>
+<li>branch outputs are fragmented or over-connected</li>
+<li>large Z-stacks are running out of memory or running too slowly</li>
+</ul>
+<h2 id="mental-model">Mental Model<a class="headerlink" href="#mental-model" title="Permanent link">&para;</a></h2>
+<p>Nellie in BFS2 runs three major stages:</p>
+<ol>
+<li>Frangi filtering</li>
+<li>Enhances curvilinear or network-like structures across a radius range.</li>
+<li>Labelling</li>
+<li>Converts the filtered image into organelle instance labels.</li>
+<li>Networking</li>
+<li>Skeletonizes and assigns branch labels.</li>
+</ol>
+<p>If the final output is poor, start by fixing the earliest stage that looks wrong:</p>
+<ul>
+<li>bad filter response -&gt; tune filter radius / sensitivity</li>
+<li>good filter response but noisy masks -&gt; tune labelling</li>
+<li>good organelle masks but bad branch topology -&gt; tune networking</li>
+</ul>
+<h2 id="before-tuning-parameters">Before Tuning Parameters<a class="headerlink" href="#before-tuning-parameters" title="Permanent link">&para;</a></h2>
+<p>Do these first:</p>
+<ol>
+<li>Pick the correct structure input source.</li>
+<li>Try <code>Fixed Offset Corrected</code>, <code>Label Free</code>, or denoised variants depending on which image best isolates the structure.</li>
+<li>Pick the correct structure channel.</li>
+<li>BFS2 now supports a dedicated structure channel selector. Use the channel that actually contains the target structure.</li>
+<li>Verify voxel sizes.</li>
+<li><code>voxel_xy_um</code> and <code>voxel_z_um</code> must be correct. Nellie uses physical radii in um, not raw pixels.</li>
+<li>Decide whether you care about <code>organelle</code> labels or <code>branch</code> labels.</li>
+<li><code>branch</code> quality depends on <code>organelle</code> quality. Do not tune networking first if the organelle masks are already poor.</li>
+</ol>
+<h2 id="recommended-tuning-workflow">Recommended Tuning Workflow<a class="headerlink" href="#recommended-tuning-workflow" title="Permanent link">&para;</a></h2>
+<p>Tune in this order:</p>
+<ol>
+<li><code>seg_nellie_filter_min_radius_um</code></li>
+<li><code>seg_nellie_filter_max_radius_um</code></li>
+<li><code>seg_nellie_label_min_radius_um</code></li>
+<li><code>seg_nellie_label_threshold</code> or <code>seg_nellie_label_otsu_thresh_intensity</code></li>
+<li><code>seg_nellie_network_min_radius_um</code></li>
+<li><code>seg_nellie_network_max_radius_um</code></li>
+<li>Performance settings only after quality is acceptable</li>
+</ol>
+<p>Change one parameter group at a time.</p>
+<h2 id="quality-tuning">Quality Tuning<a class="headerlink" href="#quality-tuning" title="Permanent link">&para;</a></h2>
+<h3 id="frangi-filter">Frangi Filter<a class="headerlink" href="#frangi-filter" title="Permanent link">&para;</a></h3>
+<p>These control what Nellie considers "structure-like" before thresholding.</p>
+<h4 id="seg_nellie_filter_min_radius_um"><code>seg_nellie_filter_min_radius_um</code><a class="headerlink" href="#seg_nellie_filter_min_radius_um" title="Permanent link">&para;</a></h4>
+<ul>
+<li>Smaller values make Nellie more sensitive to fine structures.</li>
+<li>Larger values suppress small speckle and thin false positives.</li>
+</ul>
+<p>Use it when:</p>
+<ul>
+<li>Too much tiny noise is segmented: increase it.</li>
+<li>Fine real structures are missing: decrease it.</li>
+</ul>
+<h4 id="seg_nellie_filter_max_radius_um"><code>seg_nellie_filter_max_radius_um</code><a class="headerlink" href="#seg_nellie_filter_max_radius_um" title="Permanent link">&para;</a></h4>
+<ul>
+<li>Larger values allow thicker structures to be enhanced.</li>
+<li>Smaller values bias the filter toward finer structures only.</li>
+</ul>
+<p>Use it when:</p>
+<ul>
+<li>Thick organelles are weak or broken: increase it.</li>
+<li>Broad background texture is being enhanced: decrease it.</li>
+</ul>
+<h4 id="seg_nellie_filter_alpha_sq"><code>seg_nellie_filter_alpha_sq</code><a class="headerlink" href="#seg_nellie_filter_alpha_sq" title="Permanent link">&para;</a></h4>
+<ul>
+<li>Adjusts Frangi sensitivity to blob-like responses.</li>
+</ul>
+<p>Use it when:</p>
+<ul>
+<li>Structures are too aggressively accepted even when they look rounded or ambiguous: decrease it.</li>
+<li>The filter is too selective and missing valid structures: increase it slightly.</li>
+</ul>
+<h4 id="seg_nellie_filter_beta_sq"><code>seg_nellie_filter_beta_sq</code><a class="headerlink" href="#seg_nellie_filter_beta_sq" title="Permanent link">&para;</a></h4>
+<ul>
+<li>Adjusts Frangi sensitivity to plate-like responses.</li>
+</ul>
+<p>Use it when:</p>
+<ul>
+<li>Sheet-like or planar structures are being missed: increase it.</li>
+<li>Planar background texture is leaking into the mask: decrease it.</li>
+</ul>
+<h4 id="seg_nellie_filter_frob_thresh"><code>seg_nellie_filter_frob_thresh</code><a class="headerlink" href="#seg_nellie_filter_frob_thresh" title="Permanent link">&para;</a></h4>
+<ul>
+<li>Manual override for the Frobenius threshold.</li>
+<li>Leave blank unless you know the auto-threshold is unstable on your data.</li>
+</ul>
+<p>Use it when:</p>
+<ul>
+<li>Auto-thresholding produces very inconsistent filter responses across similar timepoints.</li>
+</ul>
+<h4 id="seg_nellie_filter_frob_thresh_division"><code>seg_nellie_filter_frob_thresh_division</code><a class="headerlink" href="#seg_nellie_filter_frob_thresh_division" title="Permanent link">&para;</a></h4>
+<ul>
+<li>Scales Nellie's auto-estimated Frobenius threshold.</li>
+</ul>
+<p>Use it when:</p>
+<ul>
+<li>Weak background is passing through: decrease it.</li>
+<li>Real structures are too faint after filtering: increase it.</li>
+</ul>
+<h4 id="seg_nellie_filter_remove_edges"><code>seg_nellie_filter_remove_edges</code><a class="headerlink" href="#seg_nellie_filter_remove_edges" title="Permanent link">&para;</a></h4>
+<ul>
+<li>Suppresses edge artifacts at crop borders.</li>
+</ul>
+<p>Use it when:</p>
+<ul>
+<li>Structures are being falsely detected along crop boundaries.</li>
+</ul>
+<h3 id="labelling">Labelling<a class="headerlink" href="#labelling" title="Permanent link">&para;</a></h3>
+<p>These parameters decide which filtered responses become organelle instances.</p>
+<h4 id="seg_nellie_label_min_radius_um"><code>seg_nellie_label_min_radius_um</code><a class="headerlink" href="#seg_nellie_label_min_radius_um" title="Permanent link">&para;</a></h4>
+<ul>
+<li>Removes tiny connected components after thresholding.</li>
+</ul>
+<p>Use it when:</p>
+<ul>
+<li>You see many tiny false organelles: increase it.</li>
+<li>Small true organelles disappear: decrease it.</li>
+</ul>
+<h4 id="seg_nellie_label_threshold"><code>seg_nellie_label_threshold</code><a class="headerlink" href="#seg_nellie_label_threshold" title="Permanent link">&para;</a></h4>
+<ul>
+<li>Fixed threshold override.</li>
+<li>Leave blank to use Nellie's default threshold behavior.</li>
+</ul>
+<p>Use it when:</p>
+<ul>
+<li>Auto-thresholding is unstable or obviously too permissive / too conservative.</li>
+</ul>
+<h4 id="seg_nellie_label_otsu_thresh_intensity"><code>seg_nellie_label_otsu_thresh_intensity</code><a class="headerlink" href="#seg_nellie_label_otsu_thresh_intensity" title="Permanent link">&para;</a></h4>
+<ul>
+<li>Switches labelling toward Otsu-style intensity thresholding.</li>
+</ul>
+<p>Use it when:</p>
+<ul>
+<li>Default labelling floods the image with background.</li>
+<li>Or the opposite: default labelling is missing obvious structure.</li>
+</ul>
+<p>Try it as a toggle before hard-coding a manual threshold.</p>
+<h4 id="seg_nellie_label_chunk_z"><code>seg_nellie_label_chunk_z</code><a class="headerlink" href="#seg_nellie_label_chunk_z" title="Permanent link">&para;</a></h4>
+<ul>
+<li>Processes labelling in Z chunks.</li>
+</ul>
+<p>Use it when:</p>
+<ul>
+<li>Large stacks cause memory pressure.</li>
+<li>You need lower peak RAM/VRAM usage.</li>
+</ul>
+<p>Do not start here for quality tuning.</p>
+<h4 id="seg_nellie_label_histogram_nbins"><code>seg_nellie_label_histogram_nbins</code><a class="headerlink" href="#seg_nellie_label_histogram_nbins" title="Permanent link">&para;</a></h4>
+<ul>
+<li>Controls threshold histogram granularity.</li>
+</ul>
+<p>Use it when:</p>
+<ul>
+<li>Threshold estimates are unstable on complex intensity distributions.</li>
+</ul>
+<h4 id="seg_nellie_label_threshold_sampling_pixels"><code>seg_nellie_label_threshold_sampling_pixels</code><a class="headerlink" href="#seg_nellie_label_threshold_sampling_pixels" title="Permanent link">&para;</a></h4>
+<ul>
+<li>Limits how many pixels are sampled when estimating thresholds.</li>
+</ul>
+<p>Use it when:</p>
+<ul>
+<li>Threshold estimation is too slow: decrease it.</li>
+<li>Threshold estimation looks unstable on heterogeneous volumes: increase it.</li>
+</ul>
+<h3 id="networking-branch-labels">Networking / Branch Labels<a class="headerlink" href="#networking-branch-labels" title="Permanent link">&para;</a></h3>
+<p>These only matter if organelle masks are already reasonable.</p>
+<h4 id="seg_nellie_network_min_radius_um"><code>seg_nellie_network_min_radius_um</code><a class="headerlink" href="#seg_nellie_network_min_radius_um" title="Permanent link">&para;</a></h4>
+<ul>
+<li>Minimum radius assumed during branch analysis.</li>
+</ul>
+<p>Use it when:</p>
+<ul>
+<li>Branch output is too noisy or over-fragmented: increase it.</li>
+<li>Fine valid branches disappear: decrease it.</li>
+</ul>
+<h4 id="seg_nellie_network_max_radius_um"><code>seg_nellie_network_max_radius_um</code><a class="headerlink" href="#seg_nellie_network_max_radius_um" title="Permanent link">&para;</a></h4>
+<ul>
+<li>Maximum radius assumed during branch analysis.</li>
+</ul>
+<p>Use it when:</p>
+<ul>
+<li>Thick branches are split apart or under-connected: increase it.</li>
+<li>Broad blobs are treated like branches: decrease it.</li>
+</ul>
+<h2 id="performance-tuning">Performance Tuning<a class="headerlink" href="#performance-tuning" title="Permanent link">&para;</a></h2>
+<h3 id="seg_nellie_device"><code>seg_nellie_device</code><a class="headerlink" href="#seg_nellie_device" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>auto</code>: recommended default</li>
+<li><code>cpu</code>: useful for debugging or when GPU backend is unstable</li>
+<li><code>gpu</code>: force GPU backend</li>
+</ul>
+<h3 id="seg_nellie_low_memory"><code>seg_nellie_low_memory</code><a class="headerlink" href="#seg_nellie_low_memory" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Reduces peak memory use.</li>
+<li>Usually slower.</li>
+</ul>
+<p>Use it when:</p>
+<ul>
+<li>GPU or RAM usage is too high</li>
+<li>large cropped volumes are failing due to memory pressure</li>
+</ul>
+<h3 id="seg_nellie_max_chunk_voxels"><code>seg_nellie_max_chunk_voxels</code><a class="headerlink" href="#seg_nellie_max_chunk_voxels" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Lower values reduce memory pressure.</li>
+<li>Higher values reduce chunk overhead.</li>
+</ul>
+<p>Use it when:</p>
+<ul>
+<li>out-of-memory or allocation failures happen: decrease it</li>
+<li>low-memory mode is too slow and memory is available: increase it</li>
+</ul>
+<h3 id="seg_nellie_filter_max_threshold_samples"><code>seg_nellie_filter_max_threshold_samples</code><a class="headerlink" href="#seg_nellie_filter_max_threshold_samples" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Performance knob for filter threshold estimation.</li>
+</ul>
+<p>Use it when:</p>
+<ul>
+<li>filter threshold estimation is expensive on very large volumes</li>
+</ul>
+<h3 id="seg_nellie_label_flush_interval"><code>seg_nellie_label_flush_interval</code><a class="headerlink" href="#seg_nellie_label_flush_interval" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Controls how often Nellie flushes label memmaps to disk.</li>
+</ul>
+<p>Use it when:</p>
+<ul>
+<li>disk I/O is dominating runtime: increase slightly</li>
+<li>long-running jobs hold too much dirty data in memory: decrease it</li>
+</ul>
+<h2 id="symptom-first-parameters-to-try">Symptom -&gt; First Parameters To Try<a class="headerlink" href="#symptom-first-parameters-to-try" title="Permanent link">&para;</a></h2>
+<h3 id="too-many-tiny-false-positives">Too many tiny false positives<a class="headerlink" href="#too-many-tiny-false-positives" title="Permanent link">&para;</a></h3>
+<p>Try:</p>
+<ol>
+<li>Increase <code>seg_nellie_filter_min_radius_um</code></li>
+<li>Increase <code>seg_nellie_label_min_radius_um</code></li>
+<li>Decrease <code>seg_nellie_filter_frob_thresh_division</code></li>
+<li>Try <code>seg_nellie_label_otsu_thresh_intensity=true</code></li>
+</ol>
+<h3 id="missing-fine-real-structures">Missing fine real structures<a class="headerlink" href="#missing-fine-real-structures" title="Permanent link">&para;</a></h3>
+<p>Try:</p>
+<ol>
+<li>Decrease <code>seg_nellie_filter_min_radius_um</code></li>
+<li>Increase <code>seg_nellie_filter_frob_thresh_division</code></li>
+<li>Decrease <code>seg_nellie_label_min_radius_um</code></li>
+<li>If needed, set a lower <code>seg_nellie_label_threshold</code></li>
+</ol>
+<h3 id="thick-structures-are-weak-or-broken">Thick structures are weak or broken<a class="headerlink" href="#thick-structures-are-weak-or-broken" title="Permanent link">&para;</a></h3>
+<p>Try:</p>
+<ol>
+<li>Increase <code>seg_nellie_filter_max_radius_um</code></li>
+<li>Increase <code>seg_nellie_network_max_radius_um</code></li>
+</ol>
+<h3 id="border-artifacts-at-crop-edges">Border artifacts at crop edges<a class="headerlink" href="#border-artifacts-at-crop-edges" title="Permanent link">&para;</a></h3>
+<p>Try:</p>
+<ol>
+<li>Enable <code>seg_nellie_filter_remove_edges</code></li>
+</ol>
+<h3 id="branch-labels-are-messy-but-organelle-masks-look-good">Branch labels are messy but organelle masks look good<a class="headerlink" href="#branch-labels-are-messy-but-organelle-masks-look-good" title="Permanent link">&para;</a></h3>
+<p>Try:</p>
+<ol>
+<li>Increase <code>seg_nellie_network_min_radius_um</code></li>
+<li>Increase or decrease <code>seg_nellie_network_max_radius_um</code> depending on whether branches are fragmenting or over-connecting</li>
+</ol>
+<h3 id="memory-or-runtime-problems">Memory or runtime problems<a class="headerlink" href="#memory-or-runtime-problems" title="Permanent link">&para;</a></h3>
+<p>Try:</p>
+<ol>
+<li>Enable <code>seg_nellie_low_memory</code></li>
+<li>Decrease <code>seg_nellie_max_chunk_voxels</code></li>
+<li>Set <code>seg_nellie_device=cpu</code> if GPU backend is unstable</li>
+<li>Decrease <code>seg_nellie_label_threshold_sampling_pixels</code></li>
+<li>Decrease <code>seg_nellie_filter_max_threshold_samples</code></li>
+</ol>
+<h2 id="practical-starting-points">Practical Starting Points<a class="headerlink" href="#practical-starting-points" title="Permanent link">&para;</a></h2>
+<h3 id="small-puncta-like-structures">Small puncta-like structures<a class="headerlink" href="#small-puncta-like-structures" title="Permanent link">&para;</a></h3>
+<ul>
+<li>lower <code>seg_nellie_filter_min_radius_um</code></li>
+<li>lower <code>seg_nellie_label_min_radius_um</code></li>
+<li>keep <code>seg_nellie_filter_max_radius_um</code> modest</li>
+</ul>
+<h3 id="tubular-reticular-structures">Tubular / reticular structures<a class="headerlink" href="#tubular-reticular-structures" title="Permanent link">&para;</a></h3>
+<ul>
+<li>widen the filter radius range</li>
+<li>focus on <code>seg_nellie_filter_max_radius_um</code></li>
+<li>then tune network min/max radius</li>
+</ul>
+<h3 id="noisy-brightfield-like-input">Noisy brightfield-like input<a class="headerlink" href="#noisy-brightfield-like-input" title="Permanent link">&para;</a></h3>
+<ul>
+<li>choose the cleanest input source first</li>
+<li>increase <code>seg_nellie_filter_min_radius_um</code></li>
+<li>increase <code>seg_nellie_label_min_radius_um</code></li>
+<li>test <code>seg_nellie_label_otsu_thresh_intensity</code></li>
+</ul>
+<h2 id="notes">Notes<a class="headerlink" href="#notes" title="Permanent link">&para;</a></h2>
+<ul>
+<li>BFS2 exposes these settings to the API, params CSV, and Streamlit structure-segmentation UI.</li>
+<li>For headless runs, edit <code>processing_parameters.csv</code> using the <code>seg_nellie_*</code> keys.</li>
+<li>Start from defaults and change only a few parameters at a time.</li>
+</ul>
+              
+            </div>
+          </div><footer>
+    <div class="rst-footer-buttons" role="navigation" aria-label="Footer Navigation">
+        <a href="../BFS2_Parameter_Guide/" class="btn btn-neutral float-left" title="Parameter Guide"><span class="icon icon-circle-arrow-left"></span> Previous</a>
+        <a href="../cli/" class="btn btn-neutral float-right" title="CLI Usage">Next <span class="icon icon-circle-arrow-right"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <!-- Copyright etc -->
+      <p>Copyright &copy; 2025 BFS2 Development Team</p>
+  </div>
+
+  Built with <a href="https://www.mkdocs.org/">MkDocs</a> using a <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a> provided by <a href="https://readthedocs.org">Read the Docs</a>.
+</footer>
+          
+        </div>
+      </div>
+
+    </section>
+
+  </div>
+
+  <div class="rst-versions" role="note" aria-label="Versions">
+  <span class="rst-current-version" data-toggle="rst-current-version">
+    
+        <span>
+          <a href="https://github.com/AllenCell/biofile-segmentation" class="fa fa-code-fork" style="color: #fcfcfc"> BFS</a>
+        </span>
+    
+    
+      <span><a href="../BFS2_Parameter_Guide/" style="color: #fcfcfc">&laquo; Previous</a></span>
+    
+    
+      <span><a href="../cli/" style="color: #fcfcfc">Next &raquo;</a></span>
+    
+  </span>
+</div>
+    <script src="../js/jquery-3.6.0.min.js"></script>
+    <script>var base_url = "..";</script>
+    <script src="../js/theme_extra.js"></script>
+    <script src="../js/theme.js"></script>
+      <script src="../search/main.js"></script>
+    <script>
+        jQuery(function () {
+            SphinxRtdTheme.Navigation.enable(true);
+        });
+    </script>
+
+</body>
+</html>
