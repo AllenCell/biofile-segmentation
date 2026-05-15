@@ -46,124 +46,134 @@ classifiers = [
 ]
 
 dependencies = [
-    # Core scientific computing (NumPy 2.x compatible)
-    "numpy>=2.0.0",
-    "pandas>=2.0.0",
-    "scipy>=1.10.0",
-    "scikit-image>=0.24.0",
-    "scikit-learn>=1.3.0",
+    # Core scientific computing
+    "numpy>=2.4",
+    "pandas>=2.2",
+    "scipy>=1.17",
+    "scikit-image>=0.26",
+    "scikit-learn>=1.8",
 
     # Image I/O
-    "bioio>=3.0.0",
-    "bioio-nd2>=1.0.0",
-    "bioio-czi>=1.0.0",
-    "bioio-ome-zarr>=3.0.0",
-    "bioio-tifffile>=1.0.0",
-    "tifffile>=2023.0.0",
-    "ome-zarr>=0.9.0",
-    "zarr>=2.16.0",
+    "bioio>=3.2",
+    "bioio-nd2>=1.6",
+    "bioio-czi>=2.6",
+    "bioio-ome-zarr>=3.2",
+    "bioio-ome-tiff>=1.4",
+    "bioio-tifffile>=1.3",
+    "tifffile>=2026.2",
+    "ome-zarr>=0.13",
+    "ome-types>=0.6",
+    "zarr>=3.1",
 
     # Segmentation (Cellpose 4)
-    "cellpose>=4.0.7",
+    "cellpose>=4.0.8",
 
     # Feature extraction (cp_measure only - centrosome/mahotas require C compiler)
-    "cp_measure>=0.1.10",
+    "cp_measure>=0.1.13",
 
     # Visualization
-    "napari>=0.5.0",
-    "napari-ome-zarr>=0.5.0",
-    "magicgui>=0.8.0",
-    "vispy>=0.14.0",
+    "napari>=0.6.6",
+    "napari-ome-zarr>=0.6",
+    "magicgui>=0.10",
+    "vispy>=0.16",
 
     # Data processing
-    "dask>=2023.0.0",
-    "xarray>=2023.0.0",
+    "dask>=2026.1",
+    "xarray>=2026.2",
 
     # GUI
-    "streamlit>=1.28.0",
+    "streamlit>=1.54",
 
     # Utilities
-    "tqdm>=4.65.0",
-    "psutil>=5.9.0",
-    "fire>=0.5.0",
-    "pyyaml>=6.0.0",
-    "joblib>=1.3.0",
-    "networkx>=3.0.0",
-    "natsort>=8.0.0",
+    "tqdm>=4.67",
+    "psutil>=7.2",
+    "fire>=0.7",
+    "pyyaml>=6.0",
+    "joblib>=1.5",
+    "networkx>=3.6",
+    "natsort>=8.4",
 
     # PyQt for napari (Windows/Linux GUI)
-    "pyqt6>=6.5.0",
+    "pyqt6>=6.10",
 ]
 
 [project.optional-dependencies]
-# GPU acceleration (CUDA 13.x)
+# GPU acceleration (CUDA 13.1)
 gpu = [
-    "cupy-cuda13x>=13.0.0",
-    "torch>=2.0.0",
-    "torchvision>=0.15.0",
+    "cupy-cuda13x>=14.0.1",
+    "torch>=2.10",
+    "torchvision>=0.25",
 ]
 
-# Alternative: GPU acceleration (CUDA 12.x)
+# Alternative: GPU acceleration (CUDA 12.x legacy)
 gpu-cuda12 = [
-    "cupy-cuda12x>=12.0.0",
-    "torch>=2.0.0",
-    "torchvision>=0.15.0",
+    "cupy-cuda12x>=14.0.1",
+    "torch>=2.10",
+    "torchvision>=0.25",
 ]
 
 # Structured logging
 logging = [
-    "structlog>=24.1.0",
+    "structlog>=25.5",
 ]
 
 # Advanced feature extraction (requires C compiler)
 features = [
-    "centrosome>=1.2.0",
-    "mahotas>=1.4.0",
+    "centrosome>=1.3",
+    "mahotas>=1.4",
 ]
 
 # Pydantic validation (optional boundary validation)
 pydantic = [
-    "pydantic>=2.0.0",
+    "pydantic>=2.12",
 ]
 
 # FastAPI service layer (optional)
 fastapi = [
-    "fastapi>=0.110.0",
-    "uvicorn>=0.27.0",
+    "fastapi>=0.133",
+    "uvicorn>=0.41",
+]
+
+# TensorRT optimization for Cellpose inference (~1.5-2x speedup)
+# Uses ONNX export → TRT Builder API (not torch.compile backend).
+# Install: uv pip install tensorrt --prerelease=allow
+tensorrt = [
+    "onnx>=1.17",
+    "tensorrt>=10",
 ]
 
 # Analytics (DuckDB + Arrow)
 analytics = [
-    "duckdb>=0.9.0",
-    "pyarrow>=14.0.0",
+    "duckdb>=1.4",
+    "pyarrow>=23.0",
 ]
 
 # Development dependencies
 dev = [
-    "pytest>=7.4.0",
-    "pytest-cov>=4.1.0",
-    "pytest-xdist>=3.3.1",
-    "pytest-timeout>=2.1.0",
-    "pytest-benchmark>=4.0.0",
-    "pytest-asyncio>=0.23.0",
-    "httpx>=0.26.0",
-    "ruff>=0.1.0",
-    "mypy>=1.5.0",
-    "pre-commit>=3.0.0",
+    "pytest>=9.0",
+    "pytest-cov>=7.0",
+    "pytest-xdist>=3.8",
+    "pytest-timeout>=2.4",
+    "pytest-benchmark>=5.2",
+    "pytest-asyncio>=1.3",
+    "httpx>=0.28",
+    "ruff>=0.15",
+    "mypy>=1.19",
+    "pre-commit>=4.5",
 ]
 
 # Documentation dependencies
 docs = [
-    "mkdocs>=1.5.0",
-    "mkdocs-material>=9.0.0",
-    "pymdown-extensions>=10.0",
-    "mkdocs-with-pdf>=0.9.0",
+    "mkdocs>=1.6",
+    "mkdocs-material>=9.7",
+    "pymdown-extensions>=10.21",
+    "mkdocs-with-pdf>=0.9",
 ]
 
 # GUI testing dependencies
 gui = [
-    "selenium>=4.0.0",
-    "webdriver-manager>=3.8.0",
+    "selenium>=4.41",
+    "webdriver-manager>=4.0",
 ]
 
 # All optional dependencies

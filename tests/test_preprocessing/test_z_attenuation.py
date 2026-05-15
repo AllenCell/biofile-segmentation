@@ -25,14 +25,10 @@ def test_run_z_attenuation_correction_creates_qc_dir(temp_output_dir, tmp_path):
     output_dir = temp_output_dir / "output"
 
     # Mock the internal z-normalization function
-    with patch('bfs2.preprocessing.z_attenuation._run_z_normalization') as mock_run:
+    with patch("bfs2.preprocessing.z_attenuation._run_z_normalization") as mock_run:
         mock_run.return_value = None
 
-        result = run_z_attenuation_correction(
-            input_dir=str(input_dir),
-            output_dir=str(output_dir),
-            use_gpu=False
-        )
+        result = run_z_attenuation_correction(input_dir=str(input_dir), output_dir=str(output_dir), use_gpu=False)
 
         # QC_Diagnostics should be created
         qc_dir = output_dir / "QC_Diagnostics"
@@ -49,7 +45,7 @@ def test_run_z_attenuation_correction_parameter_routing(temp_output_dir):
     input_dir.mkdir(parents=True, exist_ok=True)
     output_dir = temp_output_dir / "output"
 
-    with patch('bfs2.preprocessing.z_attenuation._run_z_normalization') as mock_run:
+    with patch("bfs2.preprocessing.z_attenuation._run_z_normalization") as mock_run:
         mock_run.return_value = None
 
         run_z_attenuation_correction(
@@ -60,21 +56,21 @@ def test_run_z_attenuation_correction_parameter_routing(temp_output_dir):
             z_model="exp",
             time_model="auto",
             max_gain=10.0,
-            workers=4
+            workers=4,
         )
 
         # Check that _run_z_normalization was called with correct parameters
         mock_run.assert_called_once()
         call_args = mock_run.call_args[1]
 
-        assert call_args['input_dir'] == str(input_dir)
-        assert call_args['output_dir'] == str(output_dir)
-        assert call_args['pattern'] == "*_T*.tif"
-        assert call_args['use_gpu'] is True
-        assert call_args['z_model'] == "exp"
-        assert call_args['time_model'] == "auto"
-        assert call_args['max_gain'] == 10.0
-        assert call_args['workers'] == 4
+        assert call_args["input_dir"] == str(input_dir)
+        assert call_args["output_dir"] == str(output_dir)
+        assert call_args["pattern"] == "*_T*.tif"
+        assert call_args["use_gpu"] is True
+        assert call_args["z_model"] == "exp"
+        assert call_args["time_model"] == "auto"
+        assert call_args["max_gain"] == 10.0
+        assert call_args["workers"] == 4
 
 
 @pytest.mark.unit
@@ -86,26 +82,22 @@ def test_run_z_attenuation_correction_diagnostic_paths(temp_output_dir):
     input_dir.mkdir(parents=True, exist_ok=True)
     output_dir = temp_output_dir / "output"
 
-    with patch('bfs2.preprocessing.z_attenuation._run_z_normalization') as mock_run:
+    with patch("bfs2.preprocessing.z_attenuation._run_z_normalization") as mock_run:
         mock_run.return_value = None
 
         run_z_attenuation_correction(
-            input_dir=str(input_dir),
-            output_dir=str(output_dir),
-            save_plots=True,
-            save_fits=True,
-            save_z_fits=True
+            input_dir=str(input_dir), output_dir=str(output_dir), save_plots=True, save_fits=True, save_z_fits=True
         )
 
         call_args = mock_run.call_args[1]
         qc_dir = output_dir / "QC_Diagnostics"
 
         # Check diagnostic paths
-        assert call_args['plots_pdf_name'] == str(qc_dir / "Normalization_QC.pdf")
-        assert call_args['time_params_csv'] == str(qc_dir / "time_model_params.csv")
-        assert call_args['time_series_csv'] == str(qc_dir / "time_model_series.csv")
-        assert call_args['z_fits_csv'] == str(qc_dir / "z_fit_params.csv")
-        assert call_args['csv_name'] == str(qc_dir / "z_time_gains.csv")
+        assert call_args["plots_pdf_name"] == str(qc_dir / "Normalization_QC.pdf")
+        assert call_args["time_params_csv"] == str(qc_dir / "time_model_params.csv")
+        assert call_args["time_series_csv"] == str(qc_dir / "time_model_series.csv")
+        assert call_args["z_fits_csv"] == str(qc_dir / "z_fit_params.csv")
+        assert call_args["csv_name"] == str(qc_dir / "z_time_gains.csv")
 
 
 @pytest.mark.unit
@@ -117,28 +109,25 @@ def test_run_z_attenuation_correction_default_parameters(temp_output_dir):
     input_dir.mkdir(parents=True, exist_ok=True)
     output_dir = temp_output_dir / "output"
 
-    with patch('bfs2.preprocessing.z_attenuation._run_z_normalization') as mock_run:
+    with patch("bfs2.preprocessing.z_attenuation._run_z_normalization") as mock_run:
         mock_run.return_value = None
 
         # Call with minimal parameters
-        run_z_attenuation_correction(
-            input_dir=str(input_dir),
-            output_dir=str(output_dir)
-        )
+        run_z_attenuation_correction(input_dir=str(input_dir), output_dir=str(output_dir))
 
         call_args = mock_run.call_args[1]
 
         # Check defaults
-        assert call_args['pattern'] == "*_T*.tif"
-        assert call_args['use_gpu'] is True
-        assert call_args['apply_gain'] is True
-        assert call_args['z_model'] == "exp"
-        assert call_args['time_model'] == "auto"
-        assert call_args['max_gain'] == 10.0
-        assert call_args['boost_only_z'] is True
-        assert call_args['boost_only_t'] is True
-        assert call_args['target_percentile'] == 60.0
-        assert call_args['workers'] == 2
+        assert call_args["pattern"] == "*_T*.tif"
+        assert call_args["use_gpu"] is True
+        assert call_args["apply_gain"] is True
+        assert call_args["z_model"] == "exp"
+        assert call_args["time_model"] == "auto"
+        assert call_args["max_gain"] == 10.0
+        assert call_args["boost_only_z"] is True
+        assert call_args["boost_only_t"] is True
+        assert call_args["target_percentile"] == 60.0
+        assert call_args["workers"] == 2
 
 
 @pytest.mark.unit
@@ -150,32 +139,20 @@ def test_run_z_attenuation_correction_z_model_options(temp_output_dir):
     input_dir.mkdir(parents=True, exist_ok=True)
     output_dir = temp_output_dir / "output"
 
-    with patch('bfs2.preprocessing.z_attenuation._run_z_normalization') as mock_run:
+    with patch("bfs2.preprocessing.z_attenuation._run_z_normalization") as mock_run:
         mock_run.return_value = None
 
         # Test exp model
-        run_z_attenuation_correction(
-            input_dir=str(input_dir),
-            output_dir=str(output_dir),
-            z_model="exp"
-        )
-        assert mock_run.call_args[1]['z_model'] == "exp"
+        run_z_attenuation_correction(input_dir=str(input_dir), output_dir=str(output_dir), z_model="exp")
+        assert mock_run.call_args[1]["z_model"] == "exp"
 
         # Test ma model
-        run_z_attenuation_correction(
-            input_dir=str(input_dir),
-            output_dir=str(output_dir),
-            z_model="ma"
-        )
-        assert mock_run.call_args[1]['z_model'] == "ma"
+        run_z_attenuation_correction(input_dir=str(input_dir), output_dir=str(output_dir), z_model="ma")
+        assert mock_run.call_args[1]["z_model"] == "ma"
 
         # Test none
-        run_z_attenuation_correction(
-            input_dir=str(input_dir),
-            output_dir=str(output_dir),
-            z_model="none"
-        )
-        assert mock_run.call_args[1]['z_model'] == "none"
+        run_z_attenuation_correction(input_dir=str(input_dir), output_dir=str(output_dir), z_model="none")
+        assert mock_run.call_args[1]["z_model"] == "none"
 
 
 @pytest.mark.unit
@@ -187,40 +164,24 @@ def test_run_z_attenuation_correction_time_model_options(temp_output_dir):
     input_dir.mkdir(parents=True, exist_ok=True)
     output_dir = temp_output_dir / "output"
 
-    with patch('bfs2.preprocessing.z_attenuation._run_z_normalization') as mock_run:
+    with patch("bfs2.preprocessing.z_attenuation._run_z_normalization") as mock_run:
         mock_run.return_value = None
 
         # Test auto
-        run_z_attenuation_correction(
-            input_dir=str(input_dir),
-            output_dir=str(output_dir),
-            time_model="auto"
-        )
-        assert mock_run.call_args[1]['time_model'] == "auto"
+        run_z_attenuation_correction(input_dir=str(input_dir), output_dir=str(output_dir), time_model="auto")
+        assert mock_run.call_args[1]["time_model"] == "auto"
 
         # Test exp
-        run_z_attenuation_correction(
-            input_dir=str(input_dir),
-            output_dir=str(output_dir),
-            time_model="exp"
-        )
-        assert mock_run.call_args[1]['time_model'] == "exp"
+        run_z_attenuation_correction(input_dir=str(input_dir), output_dir=str(output_dir), time_model="exp")
+        assert mock_run.call_args[1]["time_model"] == "exp"
 
         # Test ma
-        run_z_attenuation_correction(
-            input_dir=str(input_dir),
-            output_dir=str(output_dir),
-            time_model="ma"
-        )
-        assert mock_run.call_args[1]['time_model'] == "ma"
+        run_z_attenuation_correction(input_dir=str(input_dir), output_dir=str(output_dir), time_model="ma")
+        assert mock_run.call_args[1]["time_model"] == "ma"
 
         # Test none
-        run_z_attenuation_correction(
-            input_dir=str(input_dir),
-            output_dir=str(output_dir),
-            time_model="none"
-        )
-        assert mock_run.call_args[1]['time_model'] == "none"
+        run_z_attenuation_correction(input_dir=str(input_dir), output_dir=str(output_dir), time_model="none")
+        assert mock_run.call_args[1]["time_model"] == "none"
 
 
 @pytest.mark.unit
@@ -232,24 +193,16 @@ def test_run_z_attenuation_correction_gpu_usage(temp_output_dir):
     input_dir.mkdir(parents=True, exist_ok=True)
     output_dir = temp_output_dir / "output"
 
-    with patch('bfs2.preprocessing.z_attenuation._run_z_normalization') as mock_run:
+    with patch("bfs2.preprocessing.z_attenuation._run_z_normalization") as mock_run:
         mock_run.return_value = None
 
         # GPU enabled
-        run_z_attenuation_correction(
-            input_dir=str(input_dir),
-            output_dir=str(output_dir),
-            use_gpu=True
-        )
-        assert mock_run.call_args[1]['use_gpu'] is True
+        run_z_attenuation_correction(input_dir=str(input_dir), output_dir=str(output_dir), use_gpu=True)
+        assert mock_run.call_args[1]["use_gpu"] is True
 
         # GPU disabled
-        run_z_attenuation_correction(
-            input_dir=str(input_dir),
-            output_dir=str(output_dir),
-            use_gpu=False
-        )
-        assert mock_run.call_args[1]['use_gpu'] is False
+        run_z_attenuation_correction(input_dir=str(input_dir), output_dir=str(output_dir), use_gpu=False)
+        assert mock_run.call_args[1]["use_gpu"] is False
 
 
 @pytest.mark.unit
@@ -261,20 +214,17 @@ def test_run_z_attenuation_correction_kwargs_passthrough(temp_output_dir):
     input_dir.mkdir(parents=True, exist_ok=True)
     output_dir = temp_output_dir / "output"
 
-    with patch('bfs2.preprocessing.z_attenuation._run_z_normalization') as mock_run:
+    with patch("bfs2.preprocessing.z_attenuation._run_z_normalization") as mock_run:
         mock_run.return_value = None
 
         # Pass custom kwargs
         run_z_attenuation_correction(
-            input_dir=str(input_dir),
-            output_dir=str(output_dir),
-            custom_param1="value1",
-            custom_param2=42
+            input_dir=str(input_dir), output_dir=str(output_dir), custom_param1="value1", custom_param2=42
         )
 
         call_args = mock_run.call_args[1]
-        assert call_args['custom_param1'] == "value1"
-        assert call_args['custom_param2'] == 42
+        assert call_args["custom_param1"] == "value1"
+        assert call_args["custom_param2"] == 42
 
 
 @pytest.mark.unit
@@ -286,15 +236,12 @@ def test_run_z_attenuation_correction_error_handling(temp_output_dir):
     input_dir.mkdir(parents=True, exist_ok=True)
     output_dir = temp_output_dir / "output"
 
-    with patch('bfs2.preprocessing.z_attenuation._run_z_normalization') as mock_run:
+    with patch("bfs2.preprocessing.z_attenuation._run_z_normalization") as mock_run:
         mock_run.side_effect = RuntimeError("Z-norm failed")
 
         # Should raise RuntimeError
         with pytest.raises(RuntimeError, match="Z-attenuation correction failed"):
-            run_z_attenuation_correction(
-                input_dir=str(input_dir),
-                output_dir=str(output_dir)
-            )
+            run_z_attenuation_correction(input_dir=str(input_dir), output_dir=str(output_dir))
 
 
 @pytest.mark.unit
@@ -306,15 +253,12 @@ def test_run_z_attenuation_correction_exception_propagation(temp_output_dir):
     input_dir.mkdir(parents=True, exist_ok=True)
     output_dir = temp_output_dir / "output"
 
-    with patch('bfs2.preprocessing.z_attenuation._run_z_normalization') as mock_run:
+    with patch("bfs2.preprocessing.z_attenuation._run_z_normalization") as mock_run:
         mock_run.side_effect = ValueError("Invalid parameter")
 
         # Should raise RuntimeError wrapping the original exception
         with pytest.raises(RuntimeError, match="Z-attenuation correction failed"):
-            run_z_attenuation_correction(
-                input_dir=str(input_dir),
-                output_dir=str(output_dir)
-            )
+            run_z_attenuation_correction(input_dir=str(input_dir), output_dir=str(output_dir))
 
 
 @pytest.mark.unit
@@ -326,7 +270,7 @@ def test_run_z_attenuation_correction_advanced_params(temp_output_dir):
     input_dir.mkdir(parents=True, exist_ok=True)
     output_dir = temp_output_dir / "output"
 
-    with patch('bfs2.preprocessing.z_attenuation._run_z_normalization') as mock_run:
+    with patch("bfs2.preprocessing.z_attenuation._run_z_normalization") as mock_run:
         mock_run.return_value = None
 
         run_z_attenuation_correction(
@@ -339,18 +283,18 @@ def test_run_z_attenuation_correction_advanced_params(temp_output_dir):
             time_auto_exp_margin=0.95,
             z_chunk=64,
             prepass_fast=False,
-            xy_stride=8
+            xy_stride=8,
         )
 
         call_args = mock_run.call_args[1]
-        assert call_args['z_fit_auto'] == "max_stat"
-        assert call_args['z_boost_min_auto'] == "max_hi"
-        assert call_args['time_window'] == 5
-        assert call_args['time_edge_trim'] == 2
-        assert call_args['time_auto_exp_margin'] == 0.95
-        assert call_args['z_chunk'] == 64
-        assert call_args['prepass_fast'] is False
-        assert call_args['xy_stride'] == 8
+        assert call_args["z_fit_auto"] == "max_stat"
+        assert call_args["z_boost_min_auto"] == "max_hi"
+        assert call_args["time_window"] == 5
+        assert call_args["time_edge_trim"] == 2
+        assert call_args["time_auto_exp_margin"] == 0.95
+        assert call_args["z_chunk"] == 64
+        assert call_args["prepass_fast"] is False
+        assert call_args["xy_stride"] == 8
 
 
 @pytest.mark.unit
@@ -362,20 +306,17 @@ def test_run_z_attenuation_correction_boost_only_flags(temp_output_dir):
     input_dir.mkdir(parents=True, exist_ok=True)
     output_dir = temp_output_dir / "output"
 
-    with patch('bfs2.preprocessing.z_attenuation._run_z_normalization') as mock_run:
+    with patch("bfs2.preprocessing.z_attenuation._run_z_normalization") as mock_run:
         mock_run.return_value = None
 
         # Test with boost_only disabled
         run_z_attenuation_correction(
-            input_dir=str(input_dir),
-            output_dir=str(output_dir),
-            boost_only_z=False,
-            boost_only_t=False
+            input_dir=str(input_dir), output_dir=str(output_dir), boost_only_z=False, boost_only_t=False
         )
 
         call_args = mock_run.call_args[1]
-        assert call_args['boost_only_z'] is False
-        assert call_args['boost_only_t'] is False
+        assert call_args["boost_only_z"] is False
+        assert call_args["boost_only_t"] is False
 
 
 @pytest.mark.unit
@@ -384,17 +325,16 @@ def test_z_atten_batch_from_csv_mock(temp_output_dir):
     from bfs2.preprocessing.z_attenuation import z_atten_batch_from_csv
 
     # Create mock CSV data - filenames without extension become subdirectory names
-    csv_data = pd.DataFrame({
-        'path': [str(temp_output_dir / "file1.nd2"), str(temp_output_dir / "file2.nd2")],
-        'valid': [True, True]
-    })
+    csv_data = pd.DataFrame(
+        {"path": [str(temp_output_dir / "file1.nd2"), str(temp_output_dir / "file2.nd2")], "valid": [True, True]}
+    )
 
     params = {
-        'zatt_use_gpu': False,
-        'zatt_z_model': 'exp',
-        'zatt_time_model': 'auto',
-        'zatt_workers': 2,
-        'blackref_enabled': False,  # Use Raw folder as input
+        "zatt_use_gpu": False,
+        "zatt_z_model": "exp",
+        "zatt_time_model": "auto",
+        "cpu_workers": 2,
+        "blackref_enabled": False,  # Use Raw folder as input
     }
 
     # Create output_base_dir as sibling to Raw
@@ -408,14 +348,10 @@ def test_z_atten_batch_from_csv_mock(temp_output_dir):
     (raw_dir / "file2").mkdir(parents=True, exist_ok=True)
 
     # Mock the run function
-    with patch('bfs2.preprocessing.z_attenuation.run_z_attenuation_correction') as mock_run:
+    with patch("bfs2.preprocessing.z_attenuation.run_z_attenuation_correction") as mock_run:
         mock_run.return_value = str(output_base_dir)
 
-        logger = z_atten_batch_from_csv(
-            dataset_paths=csv_data,
-            output_base_dir=output_base_dir,
-            params=params
-        )
+        logger = z_atten_batch_from_csv(dataset_paths=csv_data, output_base_dir=output_base_dir, params=params)
 
         # Should have processed 2 files
         assert mock_run.call_count == 2
@@ -430,14 +366,13 @@ def test_z_atten_batch_error_handling(temp_output_dir):
     """Test batch z-attenuation error handling."""
     from bfs2.preprocessing.z_attenuation import z_atten_batch_from_csv
 
-    csv_data = pd.DataFrame({
-        'path': [str(temp_output_dir / "file1.nd2"), str(temp_output_dir / "file2.nd2")],
-        'valid': [True, True]
-    })
+    csv_data = pd.DataFrame(
+        {"path": [str(temp_output_dir / "file1.nd2"), str(temp_output_dir / "file2.nd2")], "valid": [True, True]}
+    )
 
     params = {
-        'zatt_use_gpu': False,
-        'blackref_enabled': False,  # Use Raw folder as input
+        "zatt_use_gpu": False,
+        "blackref_enabled": False,  # Use Raw folder as input
     }
 
     # Create project structure
@@ -450,17 +385,13 @@ def test_z_atten_batch_error_handling(temp_output_dir):
     (raw_dir / "file2").mkdir(parents=True, exist_ok=True)
 
     # Mock: first succeeds, second fails
-    with patch('bfs2.preprocessing.z_attenuation.run_z_attenuation_correction') as mock_run:
+    with patch("bfs2.preprocessing.z_attenuation.run_z_attenuation_correction") as mock_run:
         mock_run.side_effect = [
             str(output_base_dir),  # Success
-            RuntimeError("Processing failed")  # Failure
+            RuntimeError("Processing failed"),  # Failure
         ]
 
-        logger = z_atten_batch_from_csv(
-            dataset_paths=csv_data,
-            output_base_dir=output_base_dir,
-            params=params
-        )
+        logger = z_atten_batch_from_csv(dataset_paths=csv_data, output_base_dir=output_base_dir, params=params)
 
         # Should have attempted 2 files
         assert mock_run.call_count == 2
@@ -475,35 +406,24 @@ def test_z_atten_batch_input_dir_detection(temp_output_dir):
     """Test batch processing input directory detection based on BR enabled."""
     from bfs2.preprocessing.z_attenuation import z_atten_batch_from_csv
 
-    csv_data = pd.DataFrame({
-        'path': [str(temp_output_dir / "file1.nd2")],
-        'valid': [True]
-    })
+    csv_data = pd.DataFrame({"path": [str(temp_output_dir / "file1.nd2")], "valid": [True]})
 
     output_base_dir = temp_output_dir / "output"
 
     # Mock run function
-    with patch('bfs2.preprocessing.z_attenuation.run_z_attenuation_correction') as mock_run:
+    with patch("bfs2.preprocessing.z_attenuation.run_z_attenuation_correction") as mock_run:
         mock_run.return_value = str(output_base_dir)
 
         # Test with BR enabled
-        params_br = {'blackref_enabled': True}
-        z_atten_batch_from_csv(
-            dataset_paths=csv_data,
-            output_base_dir=output_base_dir,
-            params=params_br
-        )
+        params_br = {"blackref_enabled": True}
+        z_atten_batch_from_csv(dataset_paths=csv_data, output_base_dir=output_base_dir, params=params_br)
 
         # Should use BlackRefSubtracted as input
         # (input_base would be constructed in the function)
 
         # Test with BR disabled
-        params_no_br = {'blackref_enabled': False}
-        z_atten_batch_from_csv(
-            dataset_paths=csv_data,
-            output_base_dir=output_base_dir,
-            params=params_no_br
-        )
+        params_no_br = {"blackref_enabled": False}
+        z_atten_batch_from_csv(dataset_paths=csv_data, output_base_dir=output_base_dir, params=params_no_br)
 
         # Should use Raw as input
 
@@ -513,20 +433,13 @@ def test_z_atten_batch_missing_input_dir(temp_output_dir):
     """Test batch processing when input directory missing."""
     from bfs2.preprocessing.z_attenuation import z_atten_batch_from_csv
 
-    csv_data = pd.DataFrame({
-        'path': [str(temp_output_dir / "file1.nd2")],
-        'valid': [True]
-    })
+    csv_data = pd.DataFrame({"path": [str(temp_output_dir / "file1.nd2")], "valid": [True]})
 
-    params = {'blackref_enabled': False}
+    params = {"blackref_enabled": False}
     output_base_dir = temp_output_dir / "output"
 
     # Don't create the input directory - should fail
-    logger = z_atten_batch_from_csv(
-        dataset_paths=csv_data,
-        output_base_dir=output_base_dir,
-        params=params
-    )
+    logger = z_atten_batch_from_csv(dataset_paths=csv_data, output_base_dir=output_base_dir, params=params)
 
     # Should have failed
     summary = logger.get_summary()
@@ -542,22 +455,18 @@ def test_run_z_attenuation_correction_diagnostic_flags(temp_output_dir):
     input_dir.mkdir(parents=True, exist_ok=True)
     output_dir = temp_output_dir / "output"
 
-    with patch('bfs2.preprocessing.z_attenuation._run_z_normalization') as mock_run:
+    with patch("bfs2.preprocessing.z_attenuation._run_z_normalization") as mock_run:
         mock_run.return_value = None
 
         # Disable diagnostics
         run_z_attenuation_correction(
-            input_dir=str(input_dir),
-            output_dir=str(output_dir),
-            save_plots=False,
-            save_fits=False,
-            save_z_fits=False
+            input_dir=str(input_dir), output_dir=str(output_dir), save_plots=False, save_fits=False, save_z_fits=False
         )
 
         call_args = mock_run.call_args[1]
-        assert call_args['save_plots'] is False
-        assert call_args['save_fits'] is False
-        assert call_args['save_z_fits'] is False
+        assert call_args["save_plots"] is False
+        assert call_args["save_fits"] is False
+        assert call_args["save_z_fits"] is False
 
 
 @pytest.mark.unit
@@ -569,23 +478,15 @@ def test_run_z_attenuation_correction_skip_if_exists_flag(temp_output_dir):
     input_dir.mkdir(parents=True, exist_ok=True)
     output_dir = temp_output_dir / "output"
 
-    with patch('bfs2.preprocessing.z_attenuation._run_z_normalization') as mock_run:
+    with patch("bfs2.preprocessing.z_attenuation._run_z_normalization") as mock_run:
         mock_run.return_value = None
 
         # Test skip_if_exists=False (overwrite=True)
-        run_z_attenuation_correction(
-            input_dir=str(input_dir),
-            output_dir=str(output_dir),
-            skip_if_exists=False
-        )
-        assert mock_run.call_args[1]['overwrite'] is True
-        assert mock_run.call_args[1]['skip_if_exists'] is False
+        run_z_attenuation_correction(input_dir=str(input_dir), output_dir=str(output_dir), skip_if_exists=False)
+        assert mock_run.call_args[1]["overwrite"] is True
+        assert mock_run.call_args[1]["skip_if_exists"] is False
 
         # Test skip_if_exists=True (overwrite=False)
-        run_z_attenuation_correction(
-            input_dir=str(input_dir),
-            output_dir=str(output_dir),
-            skip_if_exists=True
-        )
-        assert mock_run.call_args[1]['overwrite'] is False
-        assert mock_run.call_args[1]['skip_if_exists'] is True
+        run_z_attenuation_correction(input_dir=str(input_dir), output_dir=str(output_dir), skip_if_exists=True)
+        assert mock_run.call_args[1]["overwrite"] is False
+        assert mock_run.call_args[1]["skip_if_exists"] is True

@@ -24,11 +24,7 @@ def test_pipeline_preprocessing_chain_basic(temp_output_dir):
     volume[5:15, 50:150, 50:150] = 1000
 
     # Step 1: Calculate crop
-    result = calculate_test_crop_coords(
-        volume=volume,
-        crop_percentage=25,
-        crop_xy_only=True
-    )
+    result = calculate_test_crop_coords(volume=volume, crop_percentage=25, crop_xy_only=True)
 
     # ROI detection may fail on some systems (GPU issues), skip if None
     if result[0] is None:
@@ -103,11 +99,7 @@ def test_pipeline_full_preprocessing_workflow(temp_output_dir):
 
     # Step 4: Calculate crop coordinates
     try:
-        result = calculate_test_crop_coords(
-            volume=loaded_stack,
-            crop_percentage=30,
-            crop_xy_only=True
-        )
+        result = calculate_test_crop_coords(volume=loaded_stack, crop_percentage=30, crop_xy_only=True)
     except (TypeError, ValueError):
         pytest.skip("ROI detection failed (likely GPU/CUDA issue)")
 
@@ -164,7 +156,7 @@ def test_pipeline_batch_processing_workflow(temp_output_dir):
             output_dir=output_dir,
             in_path=input_dir,
             br_channel_map=br_channel_map,
-            skip_if_exists=False
+            skip_if_exists=False,
         )
         results.append((status, message))
 
@@ -233,14 +225,11 @@ def test_pipeline_error_propagation(temp_output_dir):
 
     # Should fail gracefully
     status, message = process_single_file(
-        raw_file=raw_file,
-        output_dir=output_dir,
-        in_path=input_dir,
-        br_channel_map=br_channel_map
+        raw_file=raw_file, output_dir=output_dir, in_path=input_dir, br_channel_map=br_channel_map
     )
 
     assert status == "failed"
-    assert "No BR image available" in message
+    assert "No BR image for" in message
 
 
 @pytest.mark.integration
@@ -261,10 +250,7 @@ def test_pipeline_multichannel_processing(temp_output_dir):
         tifffile.imwrite(str(raw_file), raw_stack)
 
     # Create BR for both channels
-    br_channel_map = {
-        "C0": np.full((100, 100), 100, dtype=np.uint16),
-        "C1": np.full((100, 100), 150, dtype=np.uint16)
-    }
+    br_channel_map = {"C0": np.full((100, 100), 100, dtype=np.uint16), "C1": np.full((100, 100), 150, dtype=np.uint16)}
 
     # Process all channels
     for ch in channels:
@@ -274,7 +260,7 @@ def test_pipeline_multichannel_processing(temp_output_dir):
             output_dir=output_dir,
             in_path=input_dir,
             br_channel_map=br_channel_map,
-            skip_if_exists=False
+            skip_if_exists=False,
         )
         assert status == "success"
 
@@ -297,11 +283,7 @@ def test_pipeline_memory_efficiency_large_stack(temp_output_dir):
     volume[10:25, 64:192, 64:192] = 1000
 
     # Calculate crop
-    result = calculate_test_crop_coords(
-        volume=volume,
-        crop_percentage=20,
-        crop_xy_only=False
-    )
+    result = calculate_test_crop_coords(volume=volume, crop_percentage=20, crop_xy_only=False)
 
     # ROI detection may fail on some systems (GPU issues), skip if None
     if result[0] is None:
@@ -356,10 +338,7 @@ def test_pipeline_parameter_validation_chain(temp_output_dir):
     from bfs2.preprocessing.crop import get_output_folder_name_with_crop
 
     # Test parameter consistency
-    params = {
-        "crop_enabled": "True",
-        "crop_percentage": 25
-    }
+    params = {"crop_enabled": "True", "crop_percentage": 25}
 
     # Get folder name with crop suffix
     folder_name = get_output_folder_name_with_crop("Raw_Denoised", params)
@@ -381,34 +360,38 @@ def test_pipeline_csv_batch_processing_mock(temp_output_dir):
     file_paths = [
         str(temp_output_dir / "raw1.nd2"),
         str(temp_output_dir / "raw2.nd2"),
-        str(temp_output_dir / "raw3.nd2")
+        str(temp_output_dir / "raw3.nd2"),
     ]
 
     # Create mock files
     for fp in file_paths:
         Path(fp).touch()
 
-    csv_data = pd.DataFrame({
-        'path': file_paths,
-        'valid': [True, True, True]
-    })
+    # Create a BR directory for each file
+    br_dir = temp_output_dir / "br_files"
+    br_dir.mkdir(parents=True, exist_ok=True)
 
-    params = {
-        'blackref_auto_detect': True,
-        'blackref_workers': 2
-    }
+    csv_data = pd.DataFrame(
+        {
+            "path": file_paths,
+            "valid": [True, True, True],
+            "br_path": [str(br_dir)] * 3,
+        }
+    )
+
+    params = {"blackref_auto_detect": True, "cpu_workers": 2}
 
     output_base_dir = temp_output_dir / "BlackRefSubtracted"
 
-    # Mock the processing function
-    with patch('bfs2.preprocessing.black_reference.run_black_reference_subtraction') as mock_br:
+    # Mock the processing functions
+    with (
+        patch("bfs2.preprocessing.black_reference.run_black_reference_subtraction") as mock_br,
+        patch("bfs2.preprocessing.black_reference.find_black_reference_files", return_value={}),
+        patch("bfs2.preprocessing.black_reference.detect_scene_subfolders", return_value=[]),
+    ):
         mock_br.return_value = str(output_base_dir)
 
-        logger = black_ref_batch_from_csv(
-            dataset_paths=csv_data,
-            output_base_dir=output_base_dir,
-            params=params
-        )
+        logger = black_ref_batch_from_csv(dataset_paths=csv_data, output_base_dir=output_base_dir, params=params)
 
         # Should have processed all files
         assert mock_br.call_count == 3
@@ -438,7 +421,7 @@ def test_pipeline_file_cleanup_workflow(temp_output_dir):
     assert output_file.exists()
 
     # Step 3: Verify can be deleted/overwritten
-    tifffile.imwrite(str(output_file), result, compression='lzw')
+    tifffile.imwrite(str(output_file), result, compression="lzw")
     assert output_file.exists()
 
 
@@ -452,15 +435,11 @@ def test_pipeline_diagnostics_output_organization(temp_output_dir):
     output_dir = temp_output_dir / "output"
 
     # Mock the internal z-normalization function to avoid actual processing
-    with patch('bfs2.preprocessing.z_attenuation._run_z_normalization') as mock_run:
+    with patch("bfs2.preprocessing.z_attenuation._run_z_normalization") as mock_run:
         mock_run.return_value = None
 
         run_z_attenuation_correction(
-            input_dir=str(input_dir),
-            output_dir=str(output_dir),
-            save_plots=True,
-            save_fits=True,
-            save_z_fits=True
+            input_dir=str(input_dir), output_dir=str(output_dir), save_plots=True, save_fits=True, save_z_fits=True
         )
 
         # Verify QC_Diagnostics directory structure was created
@@ -470,8 +449,8 @@ def test_pipeline_diagnostics_output_organization(temp_output_dir):
         # Verify _run_z_normalization was called with proper paths
         assert mock_run.called
         call_kwargs = mock_run.call_args[1]
-        assert "QC_Diagnostics" in str(call_kwargs.get('plots_pdf_name', ''))
-        assert "QC_Diagnostics" in str(call_kwargs.get('time_params_csv', ''))
+        assert "QC_Diagnostics" in str(call_kwargs.get("plots_pdf_name", ""))
+        assert "QC_Diagnostics" in str(call_kwargs.get("time_params_csv", ""))
 
 
 @pytest.mark.integration
@@ -502,7 +481,7 @@ def test_pipeline_timepoint_series_processing(temp_output_dir):
             output_dir=output_dir,
             in_path=input_dir,
             br_channel_map=br_channel_map,
-            skip_if_exists=False
+            skip_if_exists=False,
         )
         assert status == "success"
 
@@ -547,7 +526,7 @@ def test_pipeline_stress_many_files(temp_output_dir):
             output_dir=output_dir,
             in_path=input_dir,
             br_channel_map=br_channel_map,
-            skip_if_exists=False
+            skip_if_exists=False,
         )
         if status == "success":
             success_count += 1

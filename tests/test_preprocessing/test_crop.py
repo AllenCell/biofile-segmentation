@@ -73,14 +73,14 @@ def test_calculate_test_crop_coords_xy_only(synthetic_3d_volume):
         assert (y_max - y_min) < orig_dims[1], "Y should be cropped"
         assert (x_max - x_min) < orig_dims[2], "X should be cropped"
 
-        # Z-range should be kept (approximately full, within ROI)
-        # Note: Z might be slightly smaller due to ROI detection
-        assert (z_max - z_min) >= orig_dims[0] * 0.5, "Z should be mostly preserved in XY-only mode"
+        # Z-range should be the FULL volume Z range (not ROI Z range)
+        assert z_min == 0, "XY-only: z_min should be 0 (full volume)"
+        assert z_max == orig_dims[0], "XY-only: z_max should be full volume Z depth"
 
 
 @pytest.mark.unit
 def test_calculate_test_crop_coords_all_dims(synthetic_3d_volume):
-    """Test all-dimensions crop mode."""
+    """Test all-dimensions crop mode: Z = full ROI range, XY = percentage."""
     from bfs2.preprocessing.crop import calculate_test_crop_coords
 
     mock_roi = _mock_roi_for_volume(synthetic_3d_volume)
@@ -89,23 +89,24 @@ def test_calculate_test_crop_coords_all_dims(synthetic_3d_volume):
         crop_coords, orig_dims, crop_dims = calculate_test_crop_coords(
             volume=synthetic_3d_volume,
             crop_percentage=30,
-            crop_xy_only=False  # Crop all dimensions
+            crop_xy_only=False  # Z = full ROI range, XY = percentage
         )
 
         z_min, z_max, y_min, y_max, x_min, x_max = crop_coords
 
-        # All dimensions should be cropped
-        assert (z_max - z_min) < orig_dims[0], "Z should be cropped"
+        # Z should be full detected ROI range (not cropped by percentage)
+        roi_z_size = mock_roi[1] - mock_roi[0]
+        assert (z_max - z_min) == roi_z_size, (
+            f"Z should be full ROI range ({roi_z_size}), got {z_max - z_min}"
+        )
+
+        # XY should be cropped by percentage
         assert (y_max - y_min) < orig_dims[1], "Y should be cropped"
         assert (x_max - x_min) < orig_dims[2], "X should be cropped"
 
-        # Should be roughly equal percentage (within reasonable margin)
-        z_ratio = (z_max - z_min) / orig_dims[0]
         y_ratio = (y_max - y_min) / orig_dims[1]
         x_ratio = (x_max - x_min) / orig_dims[2]
 
-        # All ratios should be similar (allowing for ROI effects)
-        assert 0.1 < z_ratio < 0.6, "Z crop ratio should be reasonable"
         assert 0.1 < y_ratio < 0.6, "Y crop ratio should be reasonable"
         assert 0.1 < x_ratio < 0.6, "X crop ratio should be reasonable"
 
@@ -308,3 +309,97 @@ def test_crop_coordinates_within_bounds():
                 assert 0 <= z_min < z_max <= orig_dims[0], f"Z coords out of bounds: {z_min}, {z_max}"
                 assert 0 <= y_min < y_max <= orig_dims[1], f"Y coords out of bounds: {y_min}, {y_max}"
                 assert 0 <= x_min < x_max <= orig_dims[2], f"X coords out of bounds: {x_min}, {x_max}"
+
+
+@pytest.mark.unit
+def test_crop_xy_only_uses_full_volume_z():
+    """Test that XY-only mode uses full volume Z, not ROI Z bounds."""
+    from bfs2.preprocessing.crop import calculate_test_crop_coords
+
+    volume = _create_test_volume_with_signal((50, 200, 200))
+    # Mock ROI that only covers Z[5:45] (simulating threshold-based Z trimming)
+    mock_roi = (5, 45, 20, 180, 20, 180)
+
+    with patch("bfs2.segmentation.roi_detection.detect_roi_gpu", return_value=mock_roi):
+        crop_coords, orig_dims, crop_dims = calculate_test_crop_coords(
+            volume=volume,
+            crop_percentage=50,
+            crop_xy_only=True,
+        )
+
+        z_min, z_max, y_min, y_max, x_min, x_max = crop_coords
+
+        # XY-only: Z should be full volume range, NOT limited to ROI Z[5:45]
+        assert z_min == 0, f"Expected z_min=0, got {z_min}"
+        assert z_max == 50, f"Expected z_max=50, got {z_max}"
+
+        # XY should still be cropped
+        assert (y_max - y_min) < 160, "Y should be cropped"
+        assert (x_max - x_min) < 160, "X should be cropped"
+
+
+@pytest.mark.unit
+def test_crop_xy_only_100_percent_uses_full_z():
+    """Test XY-only at 100% keeps full volume Z, uses ROI XY."""
+    from bfs2.preprocessing.crop import calculate_test_crop_coords
+
+    volume = _create_test_volume_with_signal((50, 200, 200))
+    mock_roi = (10, 40, 20, 180, 20, 180)
+
+    with patch("bfs2.segmentation.roi_detection.detect_roi_gpu", return_value=mock_roi):
+        crop_coords, _, _ = calculate_test_crop_coords(
+            volume=volume,
+            crop_percentage=100,
+            crop_xy_only=True,
+        )
+
+        z_min, z_max, y_min, y_max, x_min, x_max = crop_coords
+
+        assert z_min == 0, f"Expected z_min=0, got {z_min}"
+        assert z_max == 50, f"Expected z_max=50, got {z_max}"
+        # XY should be based on ROI (may be expanded by min_roi_size)
+        assert 0 <= y_min < y_max <= 200
+        assert 0 <= x_min < x_max <= 200
+
+
+@pytest.mark.unit
+def test_z_edge_extension_captures_dim_slices():
+    """Test that Z-edge extension captures dim boundary slices."""
+    from bfs2.segmentation.roi_detection import _extend_z_bounds_for_dim_slices
+
+    # Create volume with background=100.
+    # ROI XY bounds (20:80, 20:80) contain a mix of signal and background,
+    # so the low threshold (median + 2*MAD) is reasonable.
+    volume = np.full((50, 100, 100), 100, dtype=np.uint16)  # background=100
+    # Bright signal in a sub-region of the XY ROI
+    volume[10:40, 40:60, 40:60] = 5000  # bright signal (only part of XY ROI)
+    # Dim but real signal at top boundary (clearly above background of 100)
+    volume[40:45, 40:60, 40:60] = 500  # dim signal, well above bg=100
+
+    # Use wider XY bounds so the ROI sample includes both signal and background
+    new_z0, new_z1 = _extend_z_bounds_for_dim_slices(
+        volume, z0=10, z1=40, y0=20, y1=80, x0=20, x1=80
+    )
+
+    # Should extend z1 to capture dim slices
+    assert new_z1 >= 45, f"Expected z1 >= 45, got {new_z1}"
+    # z0 should not change (no dim signal below z=10)
+    assert new_z0 == 10, f"Expected z0=10, got {new_z0}"
+
+
+@pytest.mark.unit
+def test_z_edge_extension_stops_at_empty():
+    """Test that Z-edge extension stops at truly empty slices."""
+    from bfs2.segmentation.roi_detection import _extend_z_bounds_for_dim_slices
+
+    # Create volume: signal only in z=10-40, nothing beyond
+    volume = np.full((50, 100, 100), 100, dtype=np.uint16)  # uniform background
+    volume[10:40, 30:70, 30:70] = 5000  # signal region
+
+    new_z0, new_z1 = _extend_z_bounds_for_dim_slices(
+        volume, z0=10, z1=40, y0=30, y1=70, x0=30, x1=70
+    )
+
+    # Should NOT extend into truly empty slices
+    assert new_z1 == 40, f"Expected z1=40 (no extension), got {new_z1}"
+    assert new_z0 == 10, f"Expected z0=10 (no extension), got {new_z0}"

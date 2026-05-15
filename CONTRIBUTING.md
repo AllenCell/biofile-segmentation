@@ -30,31 +30,48 @@ cd BFS
 
 ### 2. Set Up Development Environments
 
-BFS2 requires two separate conda environments:
+BFS2 uses a dual-environment architecture:
 
-**Main BFS2 environment (for development):**
+| Environment | Purpose | Required? | When to Activate |
+|-------------|---------|-----------|------------------|
+| **bfs2** (venv or conda) | Main development environment (Cellpose 4, all processing) | **Always** | Your working environment for all development |
+| **bfs2-cp3** | Cellpose 3 for denoising only | Optional | **Never manually** - called as subprocess |
+
+**Important:** You always work in the main bfs2 environment. The CP3 environment is only needed if you use denoising, and BFS2 calls it automatically as a subprocess.
+
+**Using install scripts (recommended):**
 ```bash
-# CPU-only
-conda env create -f environment-BFS.yml
-conda activate BFS
+# Linux/WSL
+./install.sh --dev
 
-# OR GPU-enabled
-conda env create -f environment-BFS-gpu.yml
-conda activate BFS-gpu
+# Windows
+.\install.ps1 -Dev
 ```
 
-**Cellpose 3 environment (for denoising):**
+**Or manually with conda:**
 ```bash
+# CPU-only
+conda env create -f environment-bfs2.yml
+conda activate bfs2
+
+# OR GPU-enabled (recommended for segmentation)
+conda env create -f environment-bfs2-gpu.yml
+conda activate bfs2
+
+# Cellpose 3 (optional, for denoising only)
 conda env create -f environment-cp3.yml
-conda activate BFS-cp3
+# Do NOT activate - BFS2 calls it as a subprocess
 ```
 
 ### 3. Install Development Dependencies
 
 ```bash
-conda activate BFS
-pip install uv  # Fast package installer
-uv pip install --system -r requirements-dev.txt
+# If using venv (from install scripts)
+source .venv/bin/activate  # Linux
+# .\.venv\Scripts\Activate.ps1  # Windows
+
+# Install dev dependencies
+uv pip install -r requirements-dev.txt
 ```
 
 ### 4. Verify Installation
@@ -64,10 +81,10 @@ uv pip install --system -r requirements-dev.txt
 pytest -m "unit and not slow"
 
 # Check code style
-ruff check .
+ruff check bfs2/
 
 # Run type checking
-mypy BFS/
+mypy bfs2/
 ```
 
 ## Development Workflow
@@ -120,7 +137,7 @@ pytest -m integration    # Integration tests
 pytest -m "not slow"     # Skip slow tests
 
 # Run with coverage
-pytest --cov=BFS --cov-report=html
+pytest --cov=bfs2 --cov-report=html
 ```
 
 ### Writing Tests
@@ -171,17 +188,17 @@ See [TESTING.md](TESTING.md) for comprehensive testing documentation.
 
 ### Python Style
 
-We use **Ruff** for linting and **Black** for formatting:
+We use **Ruff** for both linting and formatting:
 
 ```bash
 # Format code
-black BFS/ tests/
+ruff format bfs2/ tests/
 
 # Lint code
-ruff check BFS/ tests/
+ruff check bfs2/ tests/
 
 # Auto-fix issues
-ruff check --fix BFS/ tests/
+ruff check --fix bfs2/ tests/
 ```
 
 ### Style Guidelines
@@ -246,8 +263,8 @@ import pandas as pd
 from bioio import BioImage
 
 # Local
-from BFS.preprocessing.crop import calculate_crop_coords
-from BFS.utils.io import load_parameters
+from bfs2.preprocessing.crop import calculate_crop_coords
+from bfs2.utils.io import load_parameters
 ```
 
 ## Submitting Changes

@@ -17,12 +17,12 @@ class TestAnnotation:
     def test_annotation_creation(self):
         """Test creating an annotation."""
         annotation = Annotation(
-            track_id=1,
+            object_id=1,
             timepoint=5,
             class_label="healthy",
             class_id=1,
         )
-        assert annotation.track_id == 1
+        assert annotation.object_id == 1
         assert annotation.timepoint == 5
         assert annotation.class_label == "healthy"
         assert annotation.class_id == 1
@@ -32,7 +32,7 @@ class TestAnnotation:
     def test_annotation_with_centroid(self):
         """Test annotation with centroid."""
         annotation = Annotation(
-            track_id=1,
+            object_id=1,
             timepoint=5,
             class_label="healthy",
             class_id=1,
@@ -43,14 +43,14 @@ class TestAnnotation:
     def test_annotation_to_dict(self):
         """Test converting annotation to dict."""
         annotation = Annotation(
-            track_id=1,
+            object_id=1,
             timepoint=5,
             class_label="healthy",
             class_id=1,
             centroid=(10.0, 20.0, 30.0),
         )
         d = annotation.to_dict()
-        assert d["track_id"] == 1
+        assert d["object_id"] == 1
         assert d["timepoint"] == 5
         assert d["class_label"] == "healthy"
         assert d["centroid"] == [10.0, 20.0, 30.0]
@@ -67,7 +67,7 @@ class TestAnnotation:
             "source": "predicted",
         }
         annotation = Annotation.from_dict(d)
-        assert annotation.track_id == 2
+        assert annotation.object_id == 2
         assert annotation.timepoint == 10
         assert annotation.class_label == "apoptotic"
         assert annotation.centroid == (5.0, 15.0, 25.0)
@@ -113,7 +113,7 @@ class TestAnnotationManager:
             class_label="healthy",
         )
         assert len(manager) == 1
-        assert annotation.track_id == 1
+        assert annotation.object_id == 1
         assert annotation.class_label == "healthy"
 
     def test_annotate_track(self):
@@ -187,7 +187,7 @@ class TestAnnotationManager:
 
         df = manager.to_dataframe()
         assert len(df) == 2
-        assert "track_id" in df.columns
+        assert "object_id" in df.columns
         assert "class_label" in df.columns
 
     def test_from_dataframe(self):

@@ -50,7 +50,7 @@ Example (Batch Processing)
 >>> z_atten_batch_from_csv(
 ...     dataset_paths=dataset_paths,
 ...     output_base_dir=Path("output/AttenuationCorrected"),
-...     params={'zatt_use_gpu': True, 'zatt_workers': 2},
+...     params={'zatt_use_gpu': True, 'cpu_workers': 2},
 ...     scene_workers=2  # Process 2 subfolders in parallel
 ... )
 
@@ -100,17 +100,34 @@ try:
     from ..utils.debug_utils import BatchProgressLogger, PerformanceTimer, log_array_operation, log_file_io, log_step
 except ImportError:
     # Fallback if debug_utils not available
-    def log_step(msg, debug_mode=True): pass
-    def log_file_io(*args, **kwargs): pass
-    def log_array_operation(*args, **kwargs): pass
+    def log_step(msg, debug_mode=True):
+        pass
+
+    def log_file_io(*args, **kwargs):
+        pass
+
+    def log_array_operation(*args, **kwargs):
+        pass
+
     class PerformanceTimer:
-        def __init__(self, *args, **kwargs): pass
-        def __enter__(self): return self
-        def __exit__(self, *args): return False
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
     class BatchProgressLogger:
-        def __init__(self, *args, **kwargs): pass
-        def update(self, *args): pass
-        def finish(self): pass
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def update(self, *args):
+            pass
+
+        def finish(self):
+            pass
 
 
 class PipelinedTiffSaver:
@@ -125,37 +142,51 @@ class PipelinedTiffSaver:
         self.futures: list[Future] = []
         self.max_pending = max_pending
 
-    def save_async(self, path: Path, data: np.ndarray, compress: bool = True,
-                   compression: str = "zstd", photometric: str = "minisblack"):
+    def save_async(
+        self,
+        path: Path,
+        data: np.ndarray,
+        compress: bool = True,
+        compression: str = "zstd",
+        photometric: str = "minisblack",
+    ):
         """Queue a save operation to run in background."""
         # Limit queue depth to avoid memory accumulation
         while len([f for f in self.futures if not f.done()]) >= self.max_pending:
             time.sleep(0.01)
 
-        future = self.executor.submit(
-            self._write_tiff, path, data, compress, compression, photometric
-        )
+        future = self.executor.submit(self._write_tiff, path, data, compress, compression, photometric)
         self.futures.append(future)
 
         # Clean up completed futures
         self.futures = [f for f in self.futures if not f.done()]
 
     @staticmethod
-    def _write_tiff(path: Path, data: np.ndarray, compress: bool,
-                    compression: str, photometric: str):
+    def _write_tiff(path: Path, data: np.ndarray, compress: bool, compression: str, photometric: str):
         path.parent.mkdir(parents=True, exist_ok=True)
         if compress:
             try:
-                imwrite(str(path), data, bigtiff=True, photometric=photometric,
-                        compression=compression, compressionargs={"level": 3},
-                        metadata={'axes': 'ZYX'})
+                imwrite(
+                    str(path),
+                    data,
+                    bigtiff=True,
+                    photometric=photometric,
+                    compression=compression,
+                    compressionargs={"level": 3},
+                    metadata={"axes": "ZYX"},
+                )
             except TypeError:
                 # Fallback for older tifffile versions
-                imwrite(str(path), data, bigtiff=True, photometric=photometric,
-                        compression=compression, metadata={'axes': 'ZYX'})
+                imwrite(
+                    str(path),
+                    data,
+                    bigtiff=True,
+                    photometric=photometric,
+                    compression=compression,
+                    metadata={"axes": "ZYX"},
+                )
         else:
-            imwrite(str(path), data, bigtiff=True, photometric=photometric,
-                    metadata={'axes': 'ZYX'})
+            imwrite(str(path), data, bigtiff=True, photometric=photometric, metadata={"axes": "ZYX"})
 
     def wait_all(self):
         """Wait for all pending saves to complete."""
@@ -171,6 +202,7 @@ class PipelinedTiffSaver:
         self.wait_all()
         self.executor.shutdown(wait=True)
 
+
 # ---------------- GPU (CuPy) ----------------
 try:
     import cupy as cp
@@ -180,12 +212,14 @@ except Exception:
 # ---------------- Utils ----------------
 CHAN_TIME_RE = re.compile(r"_(\d{3,4}|C\d+)_T(\d+)", re.IGNORECASE)
 
+
 def parse_channel_time(fname: str) -> tuple[str, int]:
     """Parse channel and time index from filename."""
     m = CHAN_TIME_RE.search(fname)
     if not m:
         return ("UNK", 0)
     return m.group(1), int(m.group(2))
+
 
 def _extract_channel_from_filename(filename: str, channel_names: list[str]) -> str | None:
     """Extract channel name from filename.
@@ -218,7 +252,7 @@ def _extract_channel_from_filename(filename: str, channel_names: list[str]) -> s
         return None
 
     # Try channel index pattern (_C0_, _C1_, etc.)
-    match = re.search(r'_C(\d+)_', filename)
+    match = re.search(r"_C(\d+)_", filename)
     if match:
         ch_idx = int(match.group(1))
         if 0 <= ch_idx < len(channel_names):
@@ -232,13 +266,14 @@ def _extract_channel_from_filename(filename: str, channel_names: list[str]) -> s
 
     # Try numeric pattern (wavelength, etc.)
     # Extract numbers that might be channel indicators
-    numbers = re.findall(r'_(\d{3,4})_', filename)
+    numbers = re.findall(r"_(\d{3,4})_", filename)
     for num in numbers:
         for ch_name in channel_names:
             if num in ch_name:
                 return ch_name
 
     return None
+
 
 def _get_channel_names_from_files(files: list[Path], params: dict[str, Any] | None = None) -> list[str]:
     """Extract channel names ONLY from processing_parameters.csv.
@@ -271,7 +306,7 @@ def _get_channel_names_from_files(files: list[Path], params: dict[str, Any] | No
         )
 
     logging.info(f"DEBUG: params dict has {len(params)} keys")
-    channel_count = params.get('channel_count', 0)
+    channel_count = params.get("channel_count", 0)
     logging.info(f"DEBUG: channel_count = '{channel_count}', type = {type(channel_count)}")
 
     if not channel_count:
@@ -286,12 +321,12 @@ def _get_channel_names_from_files(files: list[Path], params: dict[str, Any] | No
         missing_channels = []
 
         for i in range(channel_count):
-            ch_name = params.get(f'ch{i}_name', '')
+            ch_name = params.get(f"ch{i}_name", "")
             if ch_name:
                 channel_names.append(ch_name)
                 logging.info(f"  Found: ch{i}_name = '{ch_name}'")
             else:
-                missing_channels.append(f'ch{i}_name')
+                missing_channels.append(f"ch{i}_name")
                 logging.error(f"  MISSING: ch{i}_name not found in params")
 
         if len(channel_names) == channel_count:
@@ -307,6 +342,7 @@ def _get_channel_names_from_files(files: list[Path], params: dict[str, Any] | No
     except (ValueError, KeyError) as e:
         raise ValueError(f"CRITICAL ERROR: Failed to parse channel names from params: {e}") from e
 
+
 def _open_stack(path: Path, use_memmap: bool):
     """Open a TIFF stack with optional memory mapping."""
     if use_memmap:
@@ -316,9 +352,11 @@ def _open_stack(path: Path, use_memmap: bool):
             return imread(str(path))
     return imread(str(path))
 
+
 # ---------------- Percentiles ----------------
-def _percentiles_multi_chunked(arr3d, qs: list[float], use_gpu: bool,
-                               xy_stride: int = 1, z_chunk: int = 8) -> np.ndarray:
+def _percentiles_multi_chunked(
+    arr3d, qs: list[float], use_gpu: bool, xy_stride: int = 1, z_chunk: int = 8
+) -> np.ndarray:
     """Per-slice percentiles for qs (0..100). Returns (len(qs), Z)."""
     if xy_stride < 1:
         xy_stride = 1
@@ -330,25 +368,26 @@ def _percentiles_multi_chunked(arr3d, qs: list[float], use_gpu: bool,
             g = g[:, ::xy_stride, ::xy_stride]
         qs_cp = cp.asarray(qs, dtype=cp.float32)
         for s in range(0, Z, z_chunk):
-            ge = g[s:s+z_chunk]
+            ge = g[s : s + z_chunk]
             if ge.size == 0:
                 break
             flat = ge.reshape(ge.shape[0], -1)
             p = cp.percentile(flat, qs_cp, axis=1, method="linear")
-            out[:, s:s+ge.shape[0]] = cp.asnumpy(p).astype(np.float32, copy=False)
+            out[:, s : s + ge.shape[0]] = cp.asnumpy(p).astype(np.float32, copy=False)
     else:
         a = np.asarray(arr3d, dtype=np.float32)
         if xy_stride > 1:
             a = a[:, ::xy_stride, ::xy_stride]
         for s in range(0, Z, z_chunk):
-            ae = a[s:s+z_chunk]
+            ae = a[s : s + z_chunk]
             flat = ae.reshape(ae.shape[0], -1)
             try:
                 p = xp_percentile(flat, qs, axis=1)
             except TypeError:
                 p = xp_percentile(flat, qs, axis=1)
-            out[:, s:s+ae.shape[0]] = p.astype(np.float32, copy=False)
+            out[:, s : s + ae.shape[0]] = p.astype(np.float32, copy=False)
     return out
+
 
 def _smooth_1d(x: np.ndarray, model: str, window: int) -> np.ndarray:
     """Smooth 1D array using exponential fit or moving average."""
@@ -359,40 +398,48 @@ def _smooth_1d(x: np.ndarray, model: str, window: int) -> np.ndarray:
     if model == "exp":
         idx = np.arange(n, dtype=np.float32)
         b, a = np.polyfit(idx, np.log(np.clip(x, 1e-9, None)), 1)
-        return np.exp(a + b*idx).astype(np.float32)
+        return np.exp(a + b * idx).astype(np.float32)
     # Moving-average with reflect padding to avoid endpoint artifacts
     w = max(3, min(window, n))
-    k = max(1, w//2)
-    ker = np.ones(2*k+1, np.float32) / (2*k+1)
+    k = max(1, w // 2)
+    ker = np.ones(2 * k + 1, np.float32) / (2 * k + 1)
     x_pad = np.pad(x, (k, k), mode="reflect")
     y = np.convolve(x_pad, ker, mode="valid")
     return y.astype(np.float32)
+
 
 def _rmse_log(a, b):
     """Compute RMSE in log space."""
     a = np.log(np.clip(np.asarray(a, dtype=np.float32), 1e-9, None))
     b = np.log(np.clip(np.asarray(b, dtype=np.float32), 1e-9, None))
-    return float(np.sqrt(np.mean((a-b)**2)))
+    return float(np.sqrt(np.mean((a - b) ** 2)))
+
 
 # ---------------- Z gain (fit OR reuse) ----------------
-def compute_z_gain(arr3d,
-                   q_bg: float, q_hi: float, z_model: str,
-                   max_gain: float, use_gpu: bool,
-                   xy_stride: int = 1, z_chunk: int = 8,
-                   boost_only_z: bool = False,
-                   target_percentile: float = 50.0,
-                   # Z threshold boosting
-                   z_boost_min_index: int | None = None,
-                   z_boost_min_frac: float | None = None,
-                   z_boost_min_auto: str = "none",     # 'none'|'max_hi'|'max_stat'|'fit_start'
-                   # Z exp fit start
-                   z_fit_auto: str = "none",
-                   z_fit_min_index: int | None = None,
-                   # REUSE Z
-                   reuse_params: dict | None = None,
-                   # SNR
-                   snr_lo_q: float = 16.0, snr_hi_q: float = 84.0
-                   ) -> tuple[dict[str, np.ndarray], float]:
+def compute_z_gain(
+    arr3d,
+    q_bg: float,
+    q_hi: float,
+    z_model: str,
+    max_gain: float,
+    use_gpu: bool,
+    xy_stride: int = 1,
+    z_chunk: int = 8,
+    boost_only_z: bool = False,
+    target_percentile: float = 50.0,
+    # Z threshold boosting
+    z_boost_min_index: int | None = None,
+    z_boost_min_frac: float | None = None,
+    z_boost_min_auto: str = "none",  # 'none'|'max_hi'|'max_stat'|'fit_start'
+    # Z exp fit start
+    z_fit_auto: str = "none",
+    z_fit_min_index: int | None = None,
+    # REUSE Z
+    reuse_params: dict | None = None,
+    # SNR
+    snr_lo_q: float = 16.0,
+    snr_hi_q: float = 84.0,
+) -> tuple[dict[str, np.ndarray], float]:
     """
     Compute per-slice stats and gains.
     If reuse_params is provided, we do NOT fit; instead we reconstruct stat_model from (a,b,z_fit_start)
@@ -436,7 +483,7 @@ def compute_z_gain(arr3d,
             thr = max(thr, int(z_boost_min_index))
 
         gain_z_raw = target / np.clip(stat_model, 1e-6, None)
-        gain_z = np.clip(gain_z_raw, (1.0 if boost_only_z else 1.0/max_gain), max_gain).astype(np.float32)
+        gain_z = np.clip(gain_z_raw, (1.0 if boost_only_z else 1.0 / max_gain), max_gain).astype(np.float32)
         if thr > 0:
             if boost_only_z:
                 gain_z[:thr] = 1.0
@@ -453,8 +500,9 @@ def compute_z_gain(arr3d,
             "noise_sigma": noise_sigma,
             "snr_pre": snr_pre,
             "z_fit_start": int(z_fit_start),
-            "z_exp_a": float(a), "z_exp_b": float(b),
-            "z_model_used": "exp"
+            "z_exp_a": float(a),
+            "z_exp_b": float(b),
+            "z_model_used": "exp",
         }
         return info, target
 
@@ -469,13 +517,13 @@ def compute_z_gain(arr3d,
     # z_fit_start selection
     z_fit_start = 0
     if z_fit_min_index is not None:
-        z_fit_start = int(np.clip(int(z_fit_min_index), 0, max(0, Z-3)))
+        z_fit_start = int(np.clip(int(z_fit_min_index), 0, max(0, Z - 3)))
     elif z_fit_auto == "max_hi":
         z_fit_start = int(np.argmax(hi))
-        z_fit_start = int(np.clip(z_fit_start, 0, max(0, Z-3)))
+        z_fit_start = int(np.clip(z_fit_start, 0, max(0, Z - 3)))
     elif z_fit_auto == "max_stat":
         z_fit_start = int(np.argmax(stat))
-        z_fit_start = int(np.clip(z_fit_start, 0, max(0, Z-3)))
+        z_fit_start = int(np.clip(z_fit_start, 0, max(0, Z - 3)))
 
     # model along z
     if z_model == "exp":
@@ -501,7 +549,7 @@ def compute_z_gain(arr3d,
 
     target = float(xp_percentile(stat, float(target_percentile)))
     gain_z_raw = target / np.clip(stat_model, 1e-6, None)
-    gain_z = np.clip(gain_z_raw, (1.0 if boost_only_z else 1.0/max_gain), max_gain).astype(np.float32)
+    gain_z = np.clip(gain_z_raw, (1.0 if boost_only_z else 1.0 / max_gain), max_gain).astype(np.float32)
 
     # AUTO boost threshold on fit path
     thr_auto = 0
@@ -524,25 +572,38 @@ def compute_z_gain(arr3d,
             gain_z[:thr] = np.minimum(gain_z[:thr], 1.0)
 
     info = {
-        "bg": bg.astype(np.float32), "hi": hi.astype(np.float32),
-        "stat": stat, "stat_model": stat_model.astype(np.float32),
-        "gain_z_raw": gain_z_raw.astype(np.float32), "gain_z": gain_z,
-        "noise_sigma": noise_sigma, "snr_pre": snr_pre,
+        "bg": bg.astype(np.float32),
+        "hi": hi.astype(np.float32),
+        "stat": stat,
+        "stat_model": stat_model.astype(np.float32),
+        "gain_z_raw": gain_z_raw.astype(np.float32),
+        "gain_z": gain_z,
+        "noise_sigma": noise_sigma,
+        "snr_pre": snr_pre,
         "z_fit_start": int(z_fit_start),
-        "z_exp_a": float(z_exp_a), "z_exp_b": float(z_exp_b),
-        "z_model_used": z_model_used
+        "z_exp_a": float(z_exp_a),
+        "z_exp_b": float(z_exp_b),
+        "z_model_used": z_model_used,
     }
     return info, target
 
+
 # ---------------- apply (STREAMING), original dtype, uniform scale_factor ----------------
-def apply_and_write_full(vol3d, info, t_gain: float, use_gpu: bool,
-                         scale_factor: float, out_path: Path, compress: bool,
-                         photometric="minisblack"):
+def apply_and_write_full(
+    vol3d,
+    info,
+    t_gain: float,
+    use_gpu: bool,
+    scale_factor: float,
+    out_path: Path,
+    compress: bool,
+    photometric="minisblack",
+):
     """Apply gains to full volume and write once via imwrite after squeezing axes."""
     dtype = vol3d.dtype
-    dtype_max_val = (np.iinfo(dtype).max if np.issubdtype(dtype, np.integer) else None)
+    dtype_max_val = np.iinfo(dtype).max if np.issubdtype(dtype, np.integer) else None
     if use_gpu and _HAVE_CUPY:
-        g  = cp.asarray(vol3d, dtype=cp.float32)
+        g = cp.asarray(vol3d, dtype=cp.float32)
         bg = cp.asarray(info["bg"], dtype=cp.float32)[:, None, None]
         gz = cp.asarray(info["gain_z"], dtype=cp.float32)[:, None, None]
         out = (g - bg) * (gz * float(t_gain)) * float(scale_factor)
@@ -558,7 +619,7 @@ def apply_and_write_full(vol3d, info, t_gain: float, use_gpu: bool,
         except Exception:
             pass
     else:
-        a  = vol3d.astype(np.float32, copy=False)
+        a = vol3d.astype(np.float32, copy=False)
         bg = info["bg"][:, None, None]
         gz = info["gain_z"][:, None, None]
         tmp = (a - bg) * (gz * float(t_gain)) * float(scale_factor)
@@ -572,20 +633,31 @@ def apply_and_write_full(vol3d, info, t_gain: float, use_gpu: bool,
     if compress:
         try:
             # Use zstd for faster compression with similar ratio (releases GIL)
-            imwrite(str(out_path), out_np, photometric=photometric,
-                    compression="zstd", compressionargs={"level": 3},
-                    metadata={'axes': 'ZYX'})
+            imwrite(
+                str(out_path),
+                out_np,
+                photometric=photometric,
+                compression="zstd",
+                compressionargs={"level": 3},
+                metadata={"axes": "ZYX"},
+            )
         except TypeError:
-            imwrite(str(out_path), out_np, photometric=photometric,
-                    compression="zstd",
-                    metadata={'axes': 'ZYX'})
+            imwrite(str(out_path), out_np, photometric=photometric, compression="zstd", metadata={"axes": "ZYX"})
     else:
-        imwrite(str(out_path), out_np, photometric=photometric,
-                metadata={'axes': 'ZYX'})
+        imwrite(str(out_path), out_np, photometric=photometric, metadata={"axes": "ZYX"})
 
-def apply_and_write_streaming(vol3d, info, t_gain: float, use_gpu: bool,
-                              z_apply_chunk: int, scale_factor: float,
-                              out_path: Path, compress: bool, photometric="minisblack"):
+
+def apply_and_write_streaming(
+    vol3d,
+    info,
+    t_gain: float,
+    use_gpu: bool,
+    z_apply_chunk: int,
+    scale_factor: float,
+    out_path: Path,
+    compress: bool,
+    photometric="minisblack",
+):
     """Apply in z-chunks and write each page directly; avoids allocating a full output array."""
     dtype = vol3d.dtype
     Z = int(vol3d.shape[0])
@@ -593,12 +665,12 @@ def apply_and_write_streaming(vol3d, info, t_gain: float, use_gpu: bool,
 
     with TiffWriter(str(out_path), bigtiff=True) as tw:
         _height, _width = int(vol3d.shape[1]), int(vol3d.shape[2])
-        dtype_max_val = (np.iinfo(dtype).max if np.issubdtype(dtype, np.integer) else None)
+        dtype_max_val = np.iinfo(dtype).max if np.issubdtype(dtype, np.integer) else None
         page_num = 0
         for s in range(0, Z, z_apply_chunk):
             e = min(Z, s + z_apply_chunk)
             if use_gpu and _HAVE_CUPY:
-                g  = cp.asarray(vol3d[s:e], dtype=cp.float32)
+                g = cp.asarray(vol3d[s:e], dtype=cp.float32)
                 bg = cp.asarray(info["bg"][s:e], dtype=cp.float32)[:, None, None]
                 gz = cp.asarray(info["gain_z"][s:e], dtype=cp.float32)[:, None, None]
                 chunk = (g - bg) * (gz * float(t_gain)) * float(scale_factor)
@@ -609,7 +681,7 @@ def apply_and_write_streaming(vol3d, info, t_gain: float, use_gpu: bool,
                 buf = cp.asnumpy(chunk)
                 del g, bg, gz, chunk
             else:
-                a  = vol3d[s:e].astype(np.float32, copy=False)
+                a = vol3d[s:e].astype(np.float32, copy=False)
                 bg = info["bg"][s:e][:, None, None]
                 gz = info["gain_z"][s:e][:, None, None]
                 tmp = (a - bg) * (gz * float(t_gain)) * float(scale_factor)
@@ -619,37 +691,40 @@ def apply_and_write_streaming(vol3d, info, t_gain: float, use_gpu: bool,
                     buf = np.maximum(tmp, 0).astype(dtype, copy=False)
 
             # Batch write entire chunk at once (faster than page-by-page)
-            meta = {'axes': 'ZYX'} if page_num == 0 else None
+            # Don't pass shaped metadata here: TiffWriter.write() stores the
+            # chunk shape in ImageDescription, but the full file has Z pages.
+            # This mismatch causes "invalid shaped series metadata" on read.
             page_num += buf.shape[0]
 
             if compress:
                 # Use zstd for faster compression (releases GIL better than zlib)
                 try:
-                    tw.write(buf,
-                             photometric=photometric,
-                             metadata=meta,
-                             compression="zstd",
-                             compressionargs={"level": 3})
+                    tw.write(buf, photometric=photometric, compression="zstd", compressionargs={"level": 3})
                 except TypeError:
-                    tw.write(buf,
-                             photometric=photometric,
-                             metadata=meta,
-                             compression="zstd")
+                    tw.write(buf, photometric=photometric, compression="zstd")
             else:
-                tw.write(buf, photometric=photometric, metadata=meta)
+                tw.write(buf, photometric=photometric)
             del buf
 
 
-def apply_and_write_full_async(vol3d, info, t_gain: float, use_gpu: bool,
-                               scale_factor: float, out_path: Path, compress: bool,
-                               saver: PipelinedTiffSaver, photometric="minisblack"):
+def apply_and_write_full_async(
+    vol3d,
+    info,
+    t_gain: float,
+    use_gpu: bool,
+    scale_factor: float,
+    out_path: Path,
+    compress: bool,
+    saver: PipelinedTiffSaver,
+    photometric="minisblack",
+):
     """Apply gains to full volume and queue async write via PipelinedTiffSaver.
 
     This variant returns immediately after queuing the write, allowing the caller
     to continue processing while I/O happens in the background.
     """
     dtype = vol3d.dtype
-    dtype_max_val = (np.iinfo(dtype).max if np.issubdtype(dtype, np.integer) else None)
+    dtype_max_val = np.iinfo(dtype).max if np.issubdtype(dtype, np.integer) else None
     if use_gpu and _HAVE_CUPY:
         g = cp.asarray(vol3d, dtype=cp.float32)
         bg = cp.asarray(info["bg"], dtype=cp.float32)[:, None, None]
@@ -682,10 +757,20 @@ def apply_and_write_full_async(vol3d, info, t_gain: float, use_gpu: bool,
 
 
 # ---------------- time stat & model chooser ----------------
-def estimate_time_stat(arr, q_bg: float, q_hi: float, z_model: str, use_gpu: bool,
-                       prepass_fast: bool, xy_stride: int, nz_samples: int, z_chunk: int,
-                       snr_lo_q: float, snr_hi_q: float,
-                       z_indices: np.ndarray | None = None) -> tuple[float, float, np.ndarray | None]:
+def estimate_time_stat(
+    arr,
+    q_bg: float,
+    q_hi: float,
+    z_model: str,
+    use_gpu: bool,
+    prepass_fast: bool,
+    xy_stride: int,
+    nz_samples: int,
+    z_chunk: int,
+    snr_lo_q: float,
+    snr_hi_q: float,
+    z_indices: np.ndarray | None = None,
+) -> tuple[float, float, np.ndarray | None]:
     r"""Return (median_z(\hat{Δ}_z), median_z SNR, z_indices_used) for the file.
 
     Parameters
@@ -711,30 +796,39 @@ def estimate_time_stat(arr, q_bg: float, q_hi: float, z_model: str, use_gpu: boo
             if z_indices is not None:
                 z_idx = z_indices
             else:
-                z_idx = np.arange(Z, dtype=int) if nz_samples >= Z else np.linspace(0, Z-1, nz_samples).round().astype(int)
+                z_idx = (
+                    np.arange(Z, dtype=int)
+                    if nz_samples >= Z
+                    else np.linspace(0, Z - 1, nz_samples).round().astype(int)
+                )
             z_indices_used = z_idx  # Record which z-planes were used
-            P = _percentiles_multi_chunked(vol3d[z_idx], [q_bg, q_hi, snr_lo_q, snr_hi_q], use_gpu,
-                                           xy_stride=xy_stride, z_chunk=z_chunk)
-            stat = (P[1]-P[0]).astype(np.float32)
-            noise_sigma = 0.5 * np.clip(P[3]-P[2], 1e-6, None).astype(np.float32)
+            P = _percentiles_multi_chunked(
+                vol3d[z_idx], [q_bg, q_hi, snr_lo_q, snr_hi_q], use_gpu, xy_stride=xy_stride, z_chunk=z_chunk
+            )
+            stat = (P[1] - P[0]).astype(np.float32)
+            noise_sigma = 0.5 * np.clip(P[3] - P[2], 1e-6, None).astype(np.float32)
             stat_model = _smooth_1d(stat, model=z_model, window=5)
             snr_z = stat / np.clip(noise_sigma, 1e-6, None)
             return float(xp_median(stat_model)), float(xp_median(snr_z))
         # Full z-stack mode (no subsampling)
         z_indices_used = np.arange(Z, dtype=int)
         P = _percentiles_multi_chunked(vol3d, [q_bg, q_hi, snr_lo_q, snr_hi_q], use_gpu, xy_stride=1, z_chunk=z_chunk)
-        stat = (P[1]-P[0]).astype(np.float32)
-        noise_sigma = 0.5 * np.clip(P[3]-P[2], 1e-6, None).astype(np.float32)
+        stat = (P[1] - P[0]).astype(np.float32)
+        noise_sigma = 0.5 * np.clip(P[3] - P[2], 1e-6, None).astype(np.float32)
         stat_model = _smooth_1d(stat, model=z_model, window=9)
         snr_z = stat / np.clip(noise_sigma, 1e-6, None)
         return float(xp_median(stat_model)), float(xp_median(snr_z))
+
     if arr.ndim == 4:
         vals = [_one(arr[c]) for c in range(arr.shape[0])]
         return float(np.median([v[0] for v in vals])), float(np.median([v[1] for v in vals])), z_indices_used
     stat, snr = _one(arr)
     return stat, snr, z_indices_used
 
-def choose_time_model(stats_t: np.ndarray, time_window: int, time_edge_trim: int = 3, auto_exp_margin: float = 0.98) -> tuple[str, np.ndarray, np.ndarray, float, float, float, float]:
+
+def choose_time_model(
+    stats_t: np.ndarray, time_window: int, time_edge_trim: int = 3, auto_exp_margin: float = 0.98
+) -> tuple[str, np.ndarray, np.ndarray, float, float, float, float]:
     """Return (model_name, model_exp, model_ma, rmse_exp, rmse_ma, exp_a, exp_b).
 
     - Exponential fit is computed on a lightly smoothed and edge-trimmed series to
@@ -744,99 +838,103 @@ def choose_time_model(stats_t: np.ndarray, time_window: int, time_edge_trim: int
     n = len(stats_t)
     idx_full = np.arange(n, dtype=np.float32)
     # Smooth series for robust exponential fitting
-    smooth_w = max(3, min(time_window, max(3, n//3)))
+    smooth_w = max(3, min(time_window, max(3, n // 3)))
     s_for_fit = _smooth_1d(stats_t, model="ma", window=int(smooth_w))
-    et = int(max(0, min(time_edge_trim, max(0, (n-3)//2))))
-    if n - 2*et < 3:
+    et = int(max(0, min(time_edge_trim, max(0, (n - 3) // 2))))
+    if n - 2 * et < 3:
         et = 0
-    idx = np.arange(et, n-et, dtype=np.float32)
-    y = np.log(np.clip(s_for_fit[et:n-et], 1e-9, None)) if et > 0 else np.log(np.clip(s_for_fit, 1e-9, None))
+    idx = np.arange(et, n - et, dtype=np.float32)
+    y = np.log(np.clip(s_for_fit[et : n - et], 1e-9, None)) if et > 0 else np.log(np.clip(s_for_fit, 1e-9, None))
     if len(idx) == 0:
         idx = idx_full
         y = np.log(np.clip(s_for_fit, 1e-9, None))
     b, a = np.polyfit(idx, y, 1)
-    model_exp = np.exp(a + b*idx_full).astype(np.float32)
-    model_ma  = _smooth_1d(stats_t, model="ma",  window=time_window)
+    model_exp = np.exp(a + b * idx_full).astype(np.float32)
+    model_ma = _smooth_1d(stats_t, model="ma", window=time_window)
     # RMSE calculation: Use smoothed data for exp (since fit was on smoothed data)
     # This ensures RMSE reflects actual fit quality, not mismatch with noisy raw data.
     # For MA, use raw data since MA inherently handles noise.
-    rmse_exp  = _rmse_log(s_for_fit, model_exp)  # Compare smoothed to smoothed-fit
-    rmse_ma   = _rmse_log(stats_t, model_ma)     # Compare raw to MA (which is itself a smoother)
+    rmse_exp = _rmse_log(s_for_fit, model_exp)  # Compare smoothed to smoothed-fit
+    rmse_ma = _rmse_log(stats_t, model_ma)  # Compare raw to MA (which is itself a smoother)
     is_monotone = np.all(np.diff(model_exp) <= 1e-12)
     use_exp = (rmse_exp <= float(auto_exp_margin) * rmse_ma) and is_monotone
     return ("exp" if use_exp else "ma", model_exp, model_ma, rmse_exp, rmse_ma, float(a), float(b))
 
+
 # ---------------- main internal run function ----------------
-def _run_z_normalization(input_dir: str,
-        output_dir: str,
-        pattern: str = "*_T*.tif",
-        recursive: bool = False,
-        use_gpu: bool = True,
-        apply_gain: bool = True,
-        write_images: bool = True,
-        suffix: str = "",
-        q_bg: float = 10.0,
-        q_hi: float = 99.5,
-        z_model: str = "exp",              # 'exp' | 'ma' | 'none'
-        time_model: str = "auto",          # 'exp' | 'ma' | 'auto' | 'none'
-        time_window: int = 7,
-        time_edge_trim: int = 3,
-        time_auto_exp_margin: float = 0.98,
-        max_gain: float = 6.0,
-        overwrite: bool = True,
-        csv_name: str = "z_time_gains.csv",
-        # GPU/memory knobs
-        z_chunk: int = 32,
-        # FAST prepass
-        prepass_fast: bool = True,
-        xy_stride: int = 16,
-        nz_samples: int = 5,
-        # Full pass stats stride (apply is full-res)
-        full_xy_stride: int = 2,
-        # Boost & targets
-        boost_only_z: bool = True,
-        boost_only_t: bool = True,
-        target_percentile: float = 60.0,
-        # Z threshold boosting
-        z_boost_min_index: int | None = None,
-        z_boost_min_frac: float | None = None,
-        z_boost_min_auto: str = "none",    # 'none'|'max_hi'|'max_stat'|'fit_start'
-        # Z exponential fit start
-        z_fit_auto: str = "max_hi",        # 'none'|'max_hi'|'max_stat'
-        z_fit_min_index: int | None = None,
-        # Time anchoring
-        time_anchor_avg_n: int = 1,
-        time_anchor_index: int | None = None,
-        time_freeze_until: int | None = None,
-        # Apply chunk size & anti-clip scale
-        z_apply_chunk: int = 64,  # Increased from 16 for better I/O batching
-        safety_headroom: float = 0.98,
-        # SNR quantiles
-        snr_lo_q: float = 16.0, snr_hi_q: float = 84.0,
-        # I/O & memory
-        stream_write: bool = True,
-        read_memmap: bool = True,
-        async_write: bool = True,  # Enable pipelined async writes for better throughput
-        # Parallelism, plots, compression
-        workers: int = 2,
-        save_plots: bool = True,
-        plots_pdf_name: str = "Normalization_QC.pdf",
-        tiff_compress: bool = True,
-        # Export / reuse time fits
-        save_fits: bool = True,
-        time_params_csv: str = "time_model_params.csv",
-        time_series_csv: str = "time_model_series.csv",
-        reuse_time_params: str | None = None,
-        reuse_time_series: str | None = None,
-        # Export / reuse Z fits
-        save_z_fits: bool = True,
-        z_fits_csv: str = "z_fit_params.csv",
-        reuse_z_fits: str | None = None,
-        skip_if_exists: bool = False,
-        channels_to_process: list[str] | None = None,
-        params_dict: dict[str, Any] | None = None,
-        regenerate_plots_only: bool = False,
-        diag_data_file: str = "z_attenuation_diag.pkl"):
+def _run_z_normalization(
+    input_dir: str,
+    output_dir: str,
+    pattern: str = "*_T*.tif",
+    recursive: bool = False,
+    use_gpu: bool = True,
+    apply_gain: bool = True,
+    write_images: bool = True,
+    suffix: str = "",
+    q_bg: float = 10.0,
+    q_hi: float = 99.5,
+    z_model: str = "exp",  # 'exp' | 'ma' | 'none'
+    time_model: str = "auto",  # 'exp' | 'ma' | 'auto' | 'none'
+    time_window: int = 7,
+    time_edge_trim: int = 3,
+    time_auto_exp_margin: float = 0.98,
+    max_gain: float = 6.0,
+    overwrite: bool = True,
+    csv_name: str = "z_time_gains.csv",
+    # GPU/memory knobs
+    z_chunk: int = 32,
+    # FAST prepass
+    prepass_fast: bool = True,
+    xy_stride: int = 16,
+    nz_samples: int = 5,
+    # Full pass stats stride (apply is full-res)
+    full_xy_stride: int = 2,
+    # Boost & targets
+    boost_only_z: bool = True,
+    boost_only_t: bool = True,
+    target_percentile: float = 60.0,
+    # Z threshold boosting
+    z_boost_min_index: int | None = None,
+    z_boost_min_frac: float | None = None,
+    z_boost_min_auto: str = "none",  # 'none'|'max_hi'|'max_stat'|'fit_start'
+    # Z exponential fit start
+    z_fit_auto: str = "max_hi",  # 'none'|'max_hi'|'max_stat'
+    z_fit_min_index: int | None = None,
+    # Time anchoring
+    time_anchor_avg_n: int = 1,
+    time_anchor_index: int | None = None,
+    time_freeze_until: int | None = None,
+    # Apply chunk size & anti-clip scale
+    z_apply_chunk: int = 64,  # Increased from 16 for better I/O batching
+    safety_headroom: float = 0.98,
+    # SNR quantiles
+    snr_lo_q: float = 16.0,
+    snr_hi_q: float = 84.0,
+    # I/O & memory
+    stream_write: bool = True,
+    read_memmap: bool = True,
+    async_write: bool = True,  # Enable pipelined async writes for better throughput
+    # Parallelism, plots, compression
+    workers: int = 2,
+    save_plots: bool = True,
+    plots_pdf_name: str = "Normalization_QC.pdf",
+    tiff_compress: bool = True,
+    # Export / reuse time fits
+    save_fits: bool = True,
+    time_params_csv: str = "time_model_params.csv",
+    time_series_csv: str = "time_model_series.csv",
+    reuse_time_params: str | None = None,
+    reuse_time_series: str | None = None,
+    # Export / reuse Z fits
+    save_z_fits: bool = True,
+    z_fits_csv: str = "z_fit_params.csv",
+    reuse_z_fits: str | None = None,
+    skip_if_exists: bool = False,
+    channels_to_process: list[str] | None = None,
+    params_dict: dict[str, Any] | None = None,
+    regenerate_plots_only: bool = False,
+    diag_data_file: str = "z_attenuation_diag.pkl",
+):
     """Internal function that performs z-attenuation and photobleaching correction.
 
     If channels_to_process is provided, only files matching those channel names
@@ -870,13 +968,16 @@ def _run_z_normalization(input_dir: str,
             # Check if plots exist when save_plots is True
             plots_exist = not save_plots or Path(plots_pdf_name).exists()
             if plots_exist:
-                logging.info(f"All {len(files)} output files already exist. Skipping z-attenuation (including prepass).")
+                logging.info(
+                    f"All {len(files)} output files already exist. Skipping z-attenuation (including prepass)."
+                )
                 return
 
     # ---------- Regenerate plots only mode ----------
     # Load saved diagnostic data and skip all processing
     if regenerate_plots_only:
         import pickle
+
         diag_path = out_dir / diag_data_file
         if not diag_path.exists():
             logging.error(f"Cannot regenerate plots: diagnostic data file not found at {diag_path}")
@@ -936,10 +1037,32 @@ def _run_z_normalization(input_dir: str,
                         ax2.plot(t, snr_t, color="purple", linestyle="--", label="SNR")
                         ax2.set_ylabel("SNR (median_z)")
                     # Compose equation text
-                    exp_txt = (f"exp: y = exp({a:.3g} + {b:.3g}·t)  |  RMSE={rmse_exp:.4g}" if np.isfinite(a) and np.isfinite(b) else f"exp fit  |  RMSE={rmse_exp:.4g}")
+                    exp_txt = (
+                        f"exp: y = exp({a:.3g} + {b:.3g}·t)  |  RMSE={rmse_exp:.4g}"
+                        if np.isfinite(a) and np.isfinite(b)
+                        else f"exp fit  |  RMSE={rmse_exp:.4g}"
+                    )
                     ma_txt = f"MA(window={time_window}, reflect)  |  RMSE={rmse_ma:.4g}"
-                    ax1.text(0.99, 0.12, exp_txt, transform=ax1.transAxes, va="bottom", ha="right", fontsize=8, bbox={"boxstyle": "round", "facecolor": "#fff", "alpha": 0.6})
-                    ax1.text(0.99, 0.02, ma_txt, transform=ax1.transAxes, va="bottom", ha="right", fontsize=8, bbox={"boxstyle": "round", "facecolor": "#fff", "alpha": 0.6})
+                    ax1.text(
+                        0.99,
+                        0.12,
+                        exp_txt,
+                        transform=ax1.transAxes,
+                        va="bottom",
+                        ha="right",
+                        fontsize=8,
+                        bbox={"boxstyle": "round", "facecolor": "#fff", "alpha": 0.6},
+                    )
+                    ax1.text(
+                        0.99,
+                        0.02,
+                        ma_txt,
+                        transform=ax1.transAxes,
+                        va="bottom",
+                        ha="right",
+                        fontsize=8,
+                        bbox={"boxstyle": "round", "facecolor": "#fff", "alpha": 0.6},
+                    )
                     # Unified legend
                     lines1, labels1 = ax1.get_legend_handles_labels()
                     lines2, labels2 = ax2.get_legend_handles_labels()
@@ -964,7 +1087,9 @@ def _run_z_normalization(input_dir: str,
                             ax.plot(z, zz["stat"], "o", markersize=3, label="Δ_z raw")
                             ax.plot(z, zz["stat_model"], "-", label="Δ_z model")
                             ax.plot(z, zz["stat_post"], "--", label="Δ_z post")
-                            ax.axhline(zz["target_val"], color="gray", linestyle=":", label=f"target={zz['target_val']:.1f}")
+                            ax.axhline(
+                                zz["target_val"], color="gray", linestyle=":", label=f"target={zz['target_val']:.1f}"
+                            )
                             ax.set_xlabel("z index")
                             ax.set_ylabel("Δ̂_z")
                             ax.set_title(f"Z profile (ch {ch}, T={t_pick})")
@@ -989,7 +1114,9 @@ def _run_z_normalization(input_dir: str,
 
     # Get full channel list from metadata (prioritizes processing_parameters.csv)
     # Always retrieve channel names for both filtering and C0->name mapping
-    logging.info(f"DEBUG: About to call _get_channel_names_from_files with params_dict={'present' if params_dict else 'None'}")
+    logging.info(
+        f"DEBUG: About to call _get_channel_names_from_files with params_dict={'present' if params_dict else 'None'}"
+    )
     if params_dict:
         logging.info(f"DEBUG: params_dict keys (first 10): {list(params_dict.keys())[:10]}")
     all_channel_names = _get_channel_names_from_files(files, params_dict)
@@ -1006,15 +1133,15 @@ def _run_z_normalization(input_dir: str,
 
         # If params has channel names, create reverse mapping to file codes
         if params_dict:
-            channel_count = params_dict.get('channel_count', 0)
+            channel_count = params_dict.get("channel_count", 0)
             if channel_count:
                 try:
                     channel_count = int(channel_count)
                     for i in range(channel_count):
-                        ch_name = params_dict.get(f'ch{i}_name', '')
+                        ch_name = params_dict.get(f"ch{i}_name", "")
                         if ch_name and ch_name in channels_to_process:
                             # Add the file code (C0, C1, etc.) to the filter list
-                            expanded_channels.add(f'C{i}')
+                            expanded_channels.add(f"C{i}")
                             logging.info(f"  Mapped '{ch_name}' -> 'C{i}'")
                             mapped_count += 1
                 except (ValueError, KeyError):
@@ -1024,13 +1151,15 @@ def _run_z_normalization(input_dir: str,
         if mapped_count == 0 and all_channel_names:
             for idx, ch_name in enumerate(all_channel_names):
                 if ch_name in channels_to_process:
-                    expanded_channels.add(f'C{idx}')
+                    expanded_channels.add(f"C{idx}")
                     logging.info(f"  Inferred mapping '{ch_name}' -> 'C{idx}' from file list")
                     mapped_count += 1
 
         # If still no mappings, warn and process all (fallback)
         if mapped_count == 0:
-            logging.warning(f"Could not map selected channels {channels_to_process} to file codes. Processing all channels as fallback.")
+            logging.warning(
+                f"Could not map selected channels {channels_to_process} to file codes. Processing all channels as fallback."
+            )
             expanded_channels = None  # Signal to process all
         else:
             logging.info(f"  Expanded filter (includes file codes): {expanded_channels}")
@@ -1063,7 +1192,7 @@ def _run_z_normalization(input_dir: str,
     for p in files:
         ch, _t = parse_channel_time(p.name)
         # Map C0, C1 etc. to actual channel names if available
-        if all_channel_names and ch.startswith('C') and ch[1:].isdigit():
+        if all_channel_names and ch.startswith("C") and ch[1:].isdigit():
             ch_idx = int(ch[1:])
             if 0 <= ch_idx < len(all_channel_names):
                 ch = all_channel_names[ch_idx]
@@ -1075,7 +1204,7 @@ def _run_z_normalization(input_dir: str,
     ch_code_to_name = {}
     if all_channel_names:
         for idx, name in enumerate(all_channel_names):
-            ch_code_to_name[f'C{idx}'] = name
+            ch_code_to_name[f"C{idx}"] = name
         logging.info(f"Channel code mapping: {ch_code_to_name}")
 
     # Log channel groups
@@ -1103,46 +1232,92 @@ def _run_z_normalization(input_dir: str,
                 tlen = int(psub.get("n_timepoints", pd.Series([len(lst)])).iloc[0])
                 if model_used == "exp":
                     idx = np.arange(tlen, dtype=np.float32)
-                    stats_model = np.exp(a + b*idx).astype(np.float32)
+                    stats_model = np.exp(a + b * idx).astype(np.float32)
                 elif model_used == "ma":
                     if series_df is None:
                         raise ValueError("MA model selected but no time series CSV provided.")
-                    ssub = series_df[series_df["channel"].astype(str)==str(ch)].sort_values("time_index")
+                    ssub = series_df[series_df["channel"].astype(str) == str(ch)].sort_values("time_index")
                     stats_model = ssub["stats_model"].to_numpy(dtype=np.float32)
                     if len(stats_model) != tlen:
                         logging.warning(f"Channel {ch}: series length {len(stats_model)} != expected {tlen}")
                 else:
                     stats_model = np.ones(len(lst), np.float32)
             else:
-                ssub = series_df[series_df["channel"].astype(str)==str(ch)].sort_values("time_index")
+                ssub = series_df[series_df["channel"].astype(str) == str(ch)].sort_values("time_index")
                 stats_model = ssub["stats_model"].to_numpy(dtype=np.float32)
                 model_used = ssub["time_model_used"].iloc[0] if "time_model_used" in ssub else "ma"
                 baseline = float(ssub["baseline"].iloc[0]) if "baseline" in ssub else float(stats_model[0])
 
             gains_t_raw = baseline / np.clip(stats_model, 1e-6, None)
-            gains_t = np.clip(gains_t_raw, 1.0, max_gain).astype(np.float32) if boost_only_t \
-                      else np.clip(gains_t_raw, 1.0/max_gain, max_gain).astype(np.float32)
+            gains_t = (
+                np.clip(gains_t_raw, 1.0, max_gain).astype(np.float32)
+                if boost_only_t
+                else np.clip(gains_t_raw, 1.0 / max_gain, max_gain).astype(np.float32)
+            )
             for pth, g_raw, g in zip(lst, gains_t_raw, gains_t):
                 time_gain_raw_by_file[pth] = float(g_raw)
                 time_gain_by_file[pth] = float(g)
-            diag[ch] = {"stats_t": stats_model,
-                            "model_exp": (stats_model if model_used=="exp" else _smooth_1d(stats_model,"exp",time_window)),
-                            "model_ma": (stats_model if model_used=="ma" else _smooth_1d(stats_model,"ma",time_window)),
-                            "chosen": model_used, "rmse_exp": np.nan, "rmse_ma": np.nan,
-                            "stats_model": stats_model, "baseline": baseline, "gains_t": gains_t,
-                            "exp_a": float(a), "exp_b": float(b), "snr_t": None}
+            diag[ch] = {
+                "stats_t": stats_model,
+                "model_exp": (stats_model if model_used == "exp" else _smooth_1d(stats_model, "exp", time_window)),
+                "model_ma": (stats_model if model_used == "ma" else _smooth_1d(stats_model, "ma", time_window)),
+                "chosen": model_used,
+                "rmse_exp": np.nan,
+                "rmse_ma": np.nan,
+                "stats_model": stats_model,
+                "baseline": baseline,
+                "gains_t": gains_t,
+                "exp_a": float(a),
+                "exp_b": float(b),
+                "snr_t": None,
+            }
         logging.info("Reused TIME fits from CSV; skipped time prepass.")
     else:
         logging.info("Prepass: estimating TIME bleaching curves (per channel)…")
         for ch, lst in by_chan.items():
+            # Single timepoint: no temporal bleaching to fit — set time gain to 1.0
+            # and skip directly to z-correction
+            if len(lst) < 2:
+                logging.info(f"  [Ch{ch}] Single timepoint — skipping time fitting (gain=1.0)")
+                for pth in lst:
+                    time_gain_raw_by_file[pth] = 1.0
+                    time_gain_by_file[pth] = 1.0
+                diag[ch] = {
+                    "stats_t": np.ones(1, dtype=np.float32),
+                    "model_exp": np.ones(1, dtype=np.float32),
+                    "model_ma": np.ones(1, dtype=np.float32),
+                    "chosen": "none",
+                    "rmse_exp": 0.0,
+                    "rmse_ma": 0.0,
+                    "stats_model": np.ones(1, dtype=np.float32),
+                    "baseline": 1.0,
+                    "gains_t": np.ones(1, dtype=np.float32),
+                    "exp_a": 0.0,
+                    "exp_b": 0.0,
+                    "snr_t": np.ones(1, dtype=np.float32),
+                    "z_indices": None,
+                }
+                continue
+
             stats_t: list[float] = []
             snr_t: list[float] = []
             z_indices_cache: np.ndarray | None = None  # Cache z-plane indices for consistency
             for p in tqdm(lst, desc=f"[Prepass] {ch}"):
                 arr = _open_stack(p, read_memmap)
-                s, snr, z_idx_used = estimate_time_stat(arr, q_bg, q_hi, z_model, use_gpu,
-                                            prepass_fast, xy_stride, nz_samples, z_chunk,
-                                            snr_lo_q, snr_hi_q, z_indices=z_indices_cache)
+                s, snr, z_idx_used = estimate_time_stat(
+                    arr,
+                    q_bg,
+                    q_hi,
+                    z_model,
+                    use_gpu,
+                    prepass_fast,
+                    xy_stride,
+                    nz_samples,
+                    z_chunk,
+                    snr_lo_q,
+                    snr_hi_q,
+                    z_indices=z_indices_cache,
+                )
                 # Cache z_indices from first file for consistent sampling across all timepoints
                 if z_indices_cache is None and z_idx_used is not None:
                     z_indices_cache = z_idx_used
@@ -1153,14 +1328,18 @@ def _run_z_normalization(input_dir: str,
             stats_t = np.asarray(stats_t, dtype=np.float32)
             snr_t = np.asarray(snr_t, dtype=np.float32)
             if time_model == "auto":
-                chosen, model_exp, model_ma, rmse_exp, rmse_ma, exp_a, exp_b = choose_time_model(stats_t, time_window, time_edge_trim, time_auto_exp_margin)
+                chosen, model_exp, model_ma, rmse_exp, rmse_ma, exp_a, exp_b = choose_time_model(
+                    stats_t, time_window, time_edge_trim, time_auto_exp_margin
+                )
                 stats_model = model_exp if chosen == "exp" else model_ma
-            elif time_model in ("exp","ma","none"):
+            elif time_model in ("exp", "ma", "none"):
                 chosen = time_model
                 # Always compute both for plotting
-                _, model_exp, model_ma, rmse_exp, rmse_ma, exp_a, exp_b = choose_time_model(stats_t, time_window, time_edge_trim, time_auto_exp_margin)
-                rmse_exp  = _rmse_log(stats_t, model_exp)
-                rmse_ma   = _rmse_log(stats_t, model_ma)
+                _, model_exp, model_ma, rmse_exp, rmse_ma, exp_a, exp_b = choose_time_model(
+                    stats_t, time_window, time_edge_trim, time_auto_exp_margin
+                )
+                rmse_exp = _rmse_log(stats_t, model_exp)
+                rmse_ma = _rmse_log(stats_t, model_ma)
                 stats_model = model_exp if chosen == "exp" else model_ma
             else:
                 raise ValueError("--time_model must be 'exp'|'ma'|'auto'|'none'")
@@ -1171,64 +1350,92 @@ def _run_z_normalization(input_dir: str,
                     pos = time_indices.index(int(time_anchor_index))
                 except ValueError:
                     pos = 0
-                baseline = float(stats_model[max(0, min(pos, len(stats_model)-1))])
+                baseline = float(stats_model[max(0, min(pos, len(stats_model) - 1))])
             elif time_anchor_avg_n and time_anchor_avg_n > 1:
                 k = int(time_anchor_avg_n)
-                baseline = float(np.mean(stats_model[:max(1, min(k, len(stats_model)))]))
+                baseline = float(np.mean(stats_model[: max(1, min(k, len(stats_model)))]))
             else:
                 baseline = float(stats_model[0]) if len(stats_model) else 1.0
 
             gains_t_raw = baseline / np.clip(stats_model, 1e-6, None)
-            gains_t = np.clip(gains_t_raw, 1.0, max_gain).astype(np.float32) if boost_only_t \
-                      else np.clip(gains_t_raw, 1.0/max_gain, max_gain).astype(np.float32)
+            gains_t = (
+                np.clip(gains_t_raw, 1.0, max_gain).astype(np.float32)
+                if boost_only_t
+                else np.clip(gains_t_raw, 1.0 / max_gain, max_gain).astype(np.float32)
+            )
             for pth, g_raw, g in zip(lst, gains_t_raw, gains_t):
                 time_gain_raw_by_file[pth] = float(g_raw)
                 time_gain_by_file[pth] = float(g)
-            diag[ch] = {"stats_t": stats_t, "model_exp": model_exp, "model_ma": model_ma,
-                            "chosen": chosen, "rmse_exp": rmse_exp, "rmse_ma": rmse_ma,
-                            "stats_model": stats_model, "baseline": baseline, "gains_t": gains_t,
-                            "exp_a": float(exp_a), "exp_b": float(exp_b), "snr_t": snr_t,
-                            "z_indices": z_indices_cache}
+            diag[ch] = {
+                "stats_t": stats_t,
+                "model_exp": model_exp,
+                "model_ma": model_ma,
+                "chosen": chosen,
+                "rmse_exp": rmse_exp,
+                "rmse_ma": rmse_ma,
+                "stats_model": stats_model,
+                "baseline": baseline,
+                "gains_t": gains_t,
+                "exp_a": float(exp_a),
+                "exp_b": float(exp_b),
+                "snr_t": snr_t,
+                "z_indices": z_indices_cache,
+            }
         if save_fits:
             params_rows, series_rows = [], []
             for ch, _lst in by_chan.items():
                 d = diag[ch]
-                hl = (np.log(2)/abs(d.get("exp_b", np.nan))) if (d["chosen"]=="exp" and d.get("exp_b") not in (None,0)) else np.nan
-                params_rows.append({
-                    "channel": ch, "time_model_used": d["chosen"],
-                    "exp_a": d.get("exp_a", np.nan), "exp_b": d.get("exp_b", np.nan),
-                    "half_life_frames": hl, "baseline": d["baseline"],
-                    "time_window": time_window, "n_timepoints": len(d["stats_model"])
-                })
+                hl = (
+                    (np.log(2) / abs(d.get("exp_b", np.nan)))
+                    if (d["chosen"] == "exp" and d.get("exp_b") not in (None, 0))
+                    else np.nan
+                )
+                params_rows.append(
+                    {
+                        "channel": ch,
+                        "time_model_used": d["chosen"],
+                        "exp_a": d.get("exp_a", np.nan),
+                        "exp_b": d.get("exp_b", np.nan),
+                        "half_life_frames": hl,
+                        "baseline": d["baseline"],
+                        "time_window": time_window,
+                        "n_timepoints": len(d["stats_model"]),
+                    }
+                )
                 for i, sm in enumerate(d["stats_model"]):
-                    series_rows.append({
-                        "channel": ch, "time_index": i,
-                        "stats_model": float(sm),
-                        "time_gain_raw": float(d["baseline"]/max(sm,1e-6)),
-                        "time_gain": float(d["gains_t"][i]),
-                        "time_model_used": d["chosen"], "baseline": d["baseline"]
-                    })
+                    series_rows.append(
+                        {
+                            "channel": ch,
+                            "time_index": i,
+                            "stats_model": float(sm),
+                            "time_gain_raw": float(d["baseline"] / max(sm, 1e-6)),
+                            "time_gain": float(d["gains_t"][i]),
+                            "time_model_used": d["chosen"],
+                            "baseline": d["baseline"],
+                        }
+                    )
             pd.DataFrame(params_rows).to_csv(out_dir / time_params_csv, index=False)
             pd.DataFrame(series_rows).to_csv(out_dir / time_series_csv, index=False)
-            logging.info(f"Saved TIME fits -> {out_dir/time_params_csv}, {out_dir/time_series_csv}")
+            logging.info(f"Saved TIME fits -> {out_dir / time_params_csv}, {out_dir / time_series_csv}")
 
     # ---------- Z fits REUSE (load if provided) ----------
-    z_reuse_map: dict[tuple[str,int], dict] = {}
+    z_reuse_map: dict[tuple[str, int], dict] = {}
     if reuse_z_fits:
         zdf = pd.read_csv(reuse_z_fits)
         if "channel" in zdf.columns and "time_index" in zdf.columns:
             for _, r in zdf.iterrows():
                 z_reuse_map[(str(r["channel"]), int(r["time_index"]))] = {
                     "z_fit_start": int(r["z_fit_start"]),
-                    "z_exp_a": float(r["z_exp_a"]), "z_exp_b": float(r["z_exp_b"]),
+                    "z_exp_a": float(r["z_exp_a"]),
+                    "z_exp_b": float(r["z_exp_b"]),
                     "target_value": float(r["target_value"]),
-                    "z_len": int(r.get("z_len", -1))
+                    "z_len": int(r.get("z_len", -1)),
                 }
         logging.info(f"Loaded Z fits for {len(z_reuse_map)} (channel,time) pairs from {reuse_z_fits}")
 
     # ---------- per-file processing (optionally parallel) ----------
     rows: list[dict[str, object]] = []
-    z_overlays: dict[tuple[str,int], dict[str,np.ndarray]] = {}
+    z_overlays: dict[tuple[str, int], dict[str, np.ndarray]] = {}
     z_fit_rows: list[dict[str, object]] = []
 
     # Initialize async saver for pipelined I/O (overlaps writes with compute)
@@ -1253,18 +1460,30 @@ def _run_z_normalization(input_dir: str,
             if (R.get("z_len", arr.shape[0]) == arr.shape[0]) or (R.get("z_len", -1) < 0):
                 rparams = R
             else:
-                logging.warning(f"{p.name}: Z length mismatch (file {arr.shape[0]} vs reuse {R.get('z_len')}); refitting.")
+                logging.warning(
+                    f"{p.name}: Z length mismatch (file {arr.shape[0]} vs reuse {R.get('z_len')}); refitting."
+                )
 
         def _handle(vol3d, c_label: str):
             info, target_val = compute_z_gain(
-                vol3d, q_bg, q_hi, z_model, max_gain, use_gpu,
-                xy_stride=full_xy_stride, z_chunk=z_chunk,
-                boost_only_z=boost_only_z, target_percentile=target_percentile,
-                z_boost_min_index=z_boost_min_index, z_boost_min_frac=z_boost_min_frac,
+                vol3d,
+                q_bg,
+                q_hi,
+                z_model,
+                max_gain,
+                use_gpu,
+                xy_stride=full_xy_stride,
+                z_chunk=z_chunk,
+                boost_only_z=boost_only_z,
+                target_percentile=target_percentile,
+                z_boost_min_index=z_boost_min_index,
+                z_boost_min_frac=z_boost_min_frac,
                 z_boost_min_auto=z_boost_min_auto,
-                z_fit_auto=z_fit_auto, z_fit_min_index=z_fit_min_index,
+                z_fit_auto=z_fit_auto,
+                z_fit_min_index=z_fit_min_index,
                 reuse_params=rparams,
-                snr_lo_q=snr_lo_q, snr_hi_q=snr_hi_q
+                snr_lo_q=snr_lo_q,
+                snr_hi_q=snr_hi_q,
             )
 
             # Uniform anti-clip scale factor from modeled Δ
@@ -1277,17 +1496,16 @@ def _run_z_normalization(input_dir: str,
             # Write output image unless skip_write is set (output already exists)
             if write_images and not skip_write:
                 if stream_write:
-                    apply_and_write_streaming(vol3d, info, t_gain, use_gpu,
-                                              z_apply_chunk, scale_factor,
-                                              out_path, tiff_compress)
+                    apply_and_write_streaming(
+                        vol3d, info, t_gain, use_gpu, z_apply_chunk, scale_factor, out_path, tiff_compress
+                    )
                 elif saver is not None:
                     # Use async write for pipelined I/O (returns immediately)
-                    apply_and_write_full_async(vol3d, info, t_gain, use_gpu,
-                                               scale_factor, out_path, tiff_compress,
-                                               saver)
+                    apply_and_write_full_async(
+                        vol3d, info, t_gain, use_gpu, scale_factor, out_path, tiff_compress, saver
+                    )
                 else:
-                    apply_and_write_full(vol3d, info, t_gain, use_gpu,
-                                         scale_factor, out_path, tiff_compress)
+                    apply_and_write_full(vol3d, info, t_gain, use_gpu, scale_factor, out_path, tiff_compress)
 
             # Per-slice rows
             Z = vol3d.shape[0]
@@ -1296,21 +1514,33 @@ def _run_z_normalization(input_dir: str,
             snr_post_z = (stat_z_post / (info["noise_sigma"] * info["gain_z"] + 1e-9)).astype(np.float32)
             my_rows = []
             for zi in range(Z):
-                my_rows.append({
-                    "filename": p.name, "out_filename": out_path.name, "channel": c_label,
-                    "time_index": t, "z_index": zi,
-                    "bg": float(info["bg"][zi]), "hi": float(info["hi"][zi]), "stat": float(info["stat"][zi]),
-                    "z_gain_raw": float(info["gain_z_raw"][zi]), "z_gain": float(info["gain_z"][zi]),
-                    "time_gain_raw": float(t_gain_raw), "time_gain": float(t_gain),
-                    "total_gain": float(info["gain_z"][zi] * t_gain),
-                    "stat_z_post": float(stat_z_post[zi]), "stat_zt_post": float(stat_zt_post[zi]),
-                    "snr_pre": float(info["snr_pre"][zi]), "snr_post_z": float(snr_post_z[zi]),
-                    "scale_factor": float(scale_factor),
-                    "z_fit_start": int(info["z_fit_start"]),
-                    "applied": int(bool(apply_gain)),
-                    "boost_only_z": int(bool(boost_only_z)), "boost_only_t": int(bool(boost_only_t)),
-                    "time_model_used": diag[ch_name]["chosen"]
-                })
+                my_rows.append(
+                    {
+                        "filename": p.name,
+                        "out_filename": out_path.name,
+                        "channel": c_label,
+                        "time_index": t,
+                        "z_index": zi,
+                        "bg": float(info["bg"][zi]),
+                        "hi": float(info["hi"][zi]),
+                        "stat": float(info["stat"][zi]),
+                        "z_gain_raw": float(info["gain_z_raw"][zi]),
+                        "z_gain": float(info["gain_z"][zi]),
+                        "time_gain_raw": float(t_gain_raw),
+                        "time_gain": float(t_gain),
+                        "total_gain": float(info["gain_z"][zi] * t_gain),
+                        "stat_z_post": float(stat_z_post[zi]),
+                        "stat_zt_post": float(stat_zt_post[zi]),
+                        "snr_pre": float(info["snr_pre"][zi]),
+                        "snr_post_z": float(snr_post_z[zi]),
+                        "scale_factor": float(scale_factor),
+                        "z_fit_start": int(info["z_fit_start"]),
+                        "applied": int(bool(apply_gain)),
+                        "boost_only_z": int(bool(boost_only_z)),
+                        "boost_only_t": int(bool(boost_only_t)),
+                        "time_model_used": diag[ch_name]["chosen"],
+                    }
+                )
             return my_rows, info, bool(rparams is not None), target_val
 
         if arr.ndim == 3:
@@ -1365,23 +1595,30 @@ def _run_z_normalization(input_dir: str,
                 snr_post_z = (post_stat / np.clip(post_noise, 1e-6, None)).astype(np.float32)
                 z_overlays[(ch, t)] = {
                     "stat": (info["stat"] if not reused_z else None),
-                    "stat_model": info["stat_model"], "post": info["stat_model"] * info["gain_z"],
-                    "z_fit_start": info["z_fit_start"], "reused": reused_z,
-                    "snr_pre_z": snr_pre_z, "snr_post_z": snr_post_z
+                    "stat_model": info["stat_model"],
+                    "post": info["stat_model"] * info["gain_z"],
+                    "z_fit_start": info["z_fit_start"],
+                    "reused": reused_z,
+                    "snr_pre_z": snr_pre_z,
+                    "snr_post_z": snr_post_z,
                 }
-                if (not reused_z) and save_z_fits and info.get("z_model_used","exp")=="exp":
-                    z_fit_rows.append({
-                        "channel": ch, "time_index": t, "z_len": len(info["stat_model"]),
-                        "z_fit_start": int(info["z_fit_start"]),
-                        "z_exp_a": float(info.get("z_exp_a", np.nan)),
-                        "z_exp_b": float(info.get("z_exp_b", np.nan)),
-                        "target_value": float(target_val),
-                        "target_percentile": float(target_percentile),
-                        "z_model_used": info.get("z_model_used","exp"),
-                        "boost_only_z": int(bool(boost_only_z)),
-                        "z_boost_min_index": int(z_boost_min_index) if z_boost_min_index is not None else -1,
-                        "z_boost_min_frac": float(z_boost_min_frac) if z_boost_min_frac is not None else np.nan
-                    })
+                if (not reused_z) and save_z_fits and info.get("z_model_used", "exp") == "exp":
+                    z_fit_rows.append(
+                        {
+                            "channel": ch,
+                            "time_index": t,
+                            "z_len": len(info["stat_model"]),
+                            "z_fit_start": int(info["z_fit_start"]),
+                            "z_exp_a": float(info.get("z_exp_a", np.nan)),
+                            "z_exp_b": float(info.get("z_exp_b", np.nan)),
+                            "target_value": float(target_val),
+                            "target_percentile": float(target_percentile),
+                            "z_model_used": info.get("z_model_used", "exp"),
+                            "boost_only_z": int(bool(boost_only_z)),
+                            "z_boost_min_index": int(z_boost_min_index) if z_boost_min_index is not None else -1,
+                            "z_boost_min_frac": float(z_boost_min_frac) if z_boost_min_frac is not None else np.nan,
+                        }
+                    )
     else:
         with ThreadPoolExecutor(max_workers=int(workers)) as ex:
             futs = {ex.submit(_process_file, p): p for p in files}
@@ -1398,23 +1635,30 @@ def _run_z_normalization(input_dir: str,
                     snr_post_z = (post_stat / np.clip(post_noise, 1e-6, None)).astype(np.float32)
                     z_overlays[(ch, t)] = {
                         "stat": (info["stat"] if not reused_z else None),
-                        "stat_model": info["stat_model"], "post": info["stat_model"] * info["gain_z"],
-                        "z_fit_start": info["z_fit_start"], "reused": reused_z,
-                        "snr_pre_z": snr_pre_z, "snr_post_z": snr_post_z
+                        "stat_model": info["stat_model"],
+                        "post": info["stat_model"] * info["gain_z"],
+                        "z_fit_start": info["z_fit_start"],
+                        "reused": reused_z,
+                        "snr_pre_z": snr_pre_z,
+                        "snr_post_z": snr_post_z,
                     }
-                    if (not reused_z) and save_z_fits and info.get("z_model_used","exp")=="exp":
-                        z_fit_rows.append({
-                            "channel": ch, "time_index": t, "z_len": len(info["stat_model"]),
-                            "z_fit_start": int(info["z_fit_start"]),
-                            "z_exp_a": float(info.get("z_exp_a", np.nan)),
-                            "z_exp_b": float(info.get("z_exp_b", np.nan)),
-                            "target_value": float(target_val),
-                            "target_percentile": float(target_percentile),
-                            "z_model_used": info.get("z_model_used","exp"),
-                            "boost_only_z": int(bool(boost_only_z)),
-                            "z_boost_min_index": int(z_boost_min_index) if z_boost_min_index is not None else -1,
-                            "z_boost_min_frac": float(z_boost_min_frac) if z_boost_min_frac is not None else np.nan
-                        })
+                    if (not reused_z) and save_z_fits and info.get("z_model_used", "exp") == "exp":
+                        z_fit_rows.append(
+                            {
+                                "channel": ch,
+                                "time_index": t,
+                                "z_len": len(info["stat_model"]),
+                                "z_fit_start": int(info["z_fit_start"]),
+                                "z_exp_a": float(info.get("z_exp_a", np.nan)),
+                                "z_exp_b": float(info.get("z_exp_b", np.nan)),
+                                "target_value": float(target_val),
+                                "target_percentile": float(target_percentile),
+                                "z_model_used": info.get("z_model_used", "exp"),
+                                "boost_only_z": int(bool(boost_only_z)),
+                                "z_boost_min_index": int(z_boost_min_index) if z_boost_min_index is not None else -1,
+                                "z_boost_min_frac": float(z_boost_min_frac) if z_boost_min_frac is not None else np.nan,
+                            }
+                        )
 
     # Wait for all async writes to complete before writing CSVs
     if saver is not None:
@@ -1426,17 +1670,34 @@ def _run_z_normalization(input_dir: str,
     # ---------- CSV (per-slice) ----------
     csv_path = out_dir / csv_name
     with open(csv_path, "w", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=[
-            "filename","out_filename","channel","time_index","z_index",
-            "bg","hi","stat",
-            "z_gain_raw","z_gain",
-            "time_gain_raw","time_gain","total_gain",
-            "stat_z_post","stat_zt_post",
-            "snr_pre","snr_post_z",
-            "scale_factor","z_fit_start",
-            "applied","boost_only_z","boost_only_t",
-            "time_model_used"
-        ])
+        writer = csv.DictWriter(
+            f,
+            fieldnames=[
+                "filename",
+                "out_filename",
+                "channel",
+                "time_index",
+                "z_index",
+                "bg",
+                "hi",
+                "stat",
+                "z_gain_raw",
+                "z_gain",
+                "time_gain_raw",
+                "time_gain",
+                "total_gain",
+                "stat_z_post",
+                "stat_zt_post",
+                "snr_pre",
+                "snr_post_z",
+                "scale_factor",
+                "z_fit_start",
+                "applied",
+                "boost_only_z",
+                "boost_only_t",
+                "time_model_used",
+            ],
+        )
         writer.writeheader()
         writer.writerows(rows)
     logging.info(f"Images -> {out_dir}")
@@ -1451,6 +1712,7 @@ def _run_z_normalization(input_dir: str,
     # ---------- Save diagnostic data for plot regeneration ----------
     if save_plots:
         import pickle
+
         diag_path = out_dir / diag_data_file
         # Convert z_overlays keys from tuple to string for JSON compatibility
         z_overlays_serializable = {f"{ch}_{t}": v for (ch, t), v in z_overlays.items()}
@@ -1463,7 +1725,9 @@ def _run_z_normalization(input_dir: str,
         }
         with open(diag_path, "wb") as f:
             pickle.dump(diag_data, f)
-        logging.info(f"Saved diagnostic data -> {diag_path} (use regenerate_plots_only=True to regenerate PDF without reprocessing)")
+        logging.info(
+            f"Saved diagnostic data -> {diag_path} (use regenerate_plots_only=True to regenerate PDF without reprocessing)"
+        )
 
     # ---------- QC plots ----------
     if save_plots:
@@ -1500,10 +1764,32 @@ def _run_z_normalization(input_dir: str,
                     ax2.plot(t, snr_t, color="purple", linestyle="--", label="SNR")
                     ax2.set_ylabel("SNR (median_z)")
                 # Compose equation text
-                exp_txt = (f"exp: y = exp({a:.3g} + {b:.3g}·t)  |  RMSE={rmse_exp:.4g}" if np.isfinite(a) and np.isfinite(b) else f"exp fit  |  RMSE={rmse_exp:.4g}")
+                exp_txt = (
+                    f"exp: y = exp({a:.3g} + {b:.3g}·t)  |  RMSE={rmse_exp:.4g}"
+                    if np.isfinite(a) and np.isfinite(b)
+                    else f"exp fit  |  RMSE={rmse_exp:.4g}"
+                )
                 ma_txt = f"MA(window={time_window}, reflect)  |  RMSE={rmse_ma:.4g}"
-                ax1.text(0.99, 0.12, exp_txt, transform=ax1.transAxes, va="bottom", ha="right", fontsize=8, bbox={"boxstyle": "round", "facecolor": "#fff", "alpha": 0.6})
-                ax1.text(0.99, 0.02, ma_txt, transform=ax1.transAxes, va="bottom", ha="right", fontsize=8, bbox={"boxstyle": "round", "facecolor": "#fff", "alpha": 0.6})
+                ax1.text(
+                    0.99,
+                    0.12,
+                    exp_txt,
+                    transform=ax1.transAxes,
+                    va="bottom",
+                    ha="right",
+                    fontsize=8,
+                    bbox={"boxstyle": "round", "facecolor": "#fff", "alpha": 0.6},
+                )
+                ax1.text(
+                    0.99,
+                    0.02,
+                    ma_txt,
+                    transform=ax1.transAxes,
+                    va="bottom",
+                    ha="right",
+                    fontsize=8,
+                    bbox={"boxstyle": "round", "facecolor": "#fff", "alpha": 0.6},
+                )
                 # Unified legend
                 lines1, labels1 = ax1.get_legend_handles_labels()
                 lines2, labels2 = ax2.get_legend_handles_labels()
@@ -1556,6 +1842,7 @@ def _run_z_normalization(input_dir: str,
                         plt.close(fig2)
         logging.info(f"QC plots -> {pdf_path}")
 
+
 # ---------------- Public API wrapper ----------------
 def run_z_attenuation_correction(
     input_dir: str,
@@ -1586,7 +1873,7 @@ def run_z_attenuation_correction(
     params_dict: dict[str, Any] | None = None,
     debug_mode: bool = False,
     regenerate_plots_only: bool = False,
-    **kwargs
+    **kwargs,
 ) -> str:
     """Run z-attenuation and photobleaching correction.
 
@@ -1711,7 +1998,7 @@ def run_z_attenuation_correction(
 
     # Early skip check: if skip_if_exists and all outputs already exist, skip entirely
     if skip_if_exists and not regenerate_plots_only:
-        input_files = sorted(list(input_dir.glob(pattern)))
+        input_files = sorted(input_dir.glob(pattern))
         if input_files:
             all_outputs_exist = True
             for p in input_files:
@@ -1734,48 +2021,49 @@ def run_z_attenuation_correction(
     else:
         logger.info("Processing all channels (no filter)")
 
-    log_step(f"Configuration: z_model={z_model}, time_model={time_model}, use_gpu={use_gpu}, workers={workers}", debug_mode)
+    log_step(
+        f"Configuration: z_model={z_model}, time_model={time_model}, use_gpu={use_gpu}, workers={workers}", debug_mode
+    )
 
     # Prepare parameters for the internal run function
     # Route diagnostic outputs to QC_Diagnostics/
     log_step("Preparing parameters for z-normalization", debug_mode)
     params = {
-        'input_dir': str(input_dir),
-        'output_dir': str(output_dir),
-        'pattern': pattern,
-        'use_gpu': use_gpu,
-        'apply_gain': apply_gain,
-        'z_model': z_model,
-        'z_fit_auto': z_fit_auto,
-        'z_boost_min_auto': z_boost_min_auto,
-        'time_model': time_model,
-        'time_window': time_window,
-        'time_edge_trim': time_edge_trim,
-        'time_auto_exp_margin': time_auto_exp_margin,
-        'max_gain': max_gain,
-        'boost_only_z': boost_only_z,
-        'boost_only_t': boost_only_t,
-        'target_percentile': target_percentile,
-        'workers': workers,
-        'z_chunk': z_chunk,
-        'prepass_fast': prepass_fast,
-        'xy_stride': xy_stride,
-        'skip_if_exists': skip_if_exists,
-        'overwrite': not skip_if_exists,
-        'channels_to_process': channels_to_process,
-        'params_dict': params_dict,
-
+        "input_dir": str(input_dir),
+        "output_dir": str(output_dir),
+        "pattern": pattern,
+        "use_gpu": use_gpu,
+        "apply_gain": apply_gain,
+        "z_model": z_model,
+        "z_fit_auto": z_fit_auto,
+        "z_boost_min_auto": z_boost_min_auto,
+        "time_model": time_model,
+        "time_window": time_window,
+        "time_edge_trim": time_edge_trim,
+        "time_auto_exp_margin": time_auto_exp_margin,
+        "max_gain": max_gain,
+        "boost_only_z": boost_only_z,
+        "boost_only_t": boost_only_t,
+        "target_percentile": target_percentile,
+        "workers": workers,
+        "z_chunk": z_chunk,
+        "prepass_fast": prepass_fast,
+        "xy_stride": xy_stride,
+        "skip_if_exists": skip_if_exists,
+        "overwrite": not skip_if_exists,
+        "channels_to_process": channels_to_process,
+        "params_dict": params_dict,
         # Diagnostic outputs -> QC_Diagnostics/
-        'save_plots': save_plots,
-        'plots_pdf_name': str(qc_dir / "Normalization_QC.pdf"),
-        'save_fits': save_fits,
-        'time_params_csv': str(qc_dir / "time_model_params.csv"),
-        'time_series_csv': str(qc_dir / "time_model_series.csv"),
-        'save_z_fits': save_z_fits,
-        'z_fits_csv': str(qc_dir / "z_fit_params.csv"),
-        'csv_name': str(qc_dir / "z_time_gains.csv"),
-        'regenerate_plots_only': regenerate_plots_only,
-        'diag_data_file': str(qc_dir / "z_attenuation_diag.pkl"),
+        "save_plots": save_plots,
+        "plots_pdf_name": str(qc_dir / "Normalization_QC.pdf"),
+        "save_fits": save_fits,
+        "time_params_csv": str(qc_dir / "time_model_params.csv"),
+        "time_series_csv": str(qc_dir / "time_model_series.csv"),
+        "save_z_fits": save_z_fits,
+        "z_fits_csv": str(qc_dir / "z_fit_params.csv"),
+        "csv_name": str(qc_dir / "z_time_gains.csv"),
+        "regenerate_plots_only": regenerate_plots_only,
+        "diag_data_file": str(qc_dir / "z_attenuation_diag.pkl"),
     }
 
     # Merge in any additional kwargs
@@ -1825,7 +2113,7 @@ def detect_scene_subfolders(parent_dir: Path, base_name: str) -> list[str]:
 
 def _extract_scene_number(subfolder_name: str) -> int | None:
     """Extract scene number from subfolder name like 'filename_S0' -> 0."""
-    match = re.search(r'_[Ss](\d+)$', subfolder_name)
+    match = re.search(r"_[Ss](\d+)$", subfolder_name)
     return int(match.group(1)) if match else None
 
 
@@ -1835,8 +2123,7 @@ class ThreadSafeCallbacks:
     Ensures atomic updates when multiple threads call callbacks simultaneously.
     """
 
-    def __init__(self, progress_callback: Callable | None = None,
-                 output_callback: Callable | None = None):
+    def __init__(self, progress_callback: Callable | None = None, output_callback: Callable | None = None):
         """Initialize thread-safe callback wrappers.
 
         Parameters
@@ -1870,7 +2157,7 @@ def z_atten_batch_from_csv(
     params: dict[str, Any],
     progress_callback=None,
     output_callback=None,
-    scene_workers: int = 1
+    scene_workers: int = 1,
 ):
     """Batch z-attenuation correction for multiple datasets from CSV.
 
@@ -1920,9 +2207,9 @@ def z_atten_batch_from_csv(
         """Local copy of sanitize_output_dirname helper."""
         path_obj = Path(filepath)
         filename = path_obj.name
-        while '.' in filename:
-            filename, _ = filename.rsplit('.', 1)
-        return re.sub(r'[<>:"/\\|?*]', '_', filename)
+        while "." in filename:
+            filename, _ = filename.rsplit(".", 1)
+        return re.sub(r'[<>:"/\\|?*]', "_", filename)
 
     # Initialize batch logger with thread-safe lock
     logger_obj = BatchProcessingLogger(log_dir=str(output_base_dir.parent / "logs"))
@@ -1932,11 +2219,11 @@ def z_atten_batch_from_csv(
     safe_callbacks = ThreadSafeCallbacks(progress_callback, output_callback)
 
     # Filter to valid and selected paths only
-    if 'selected' in dataset_paths.columns:
-        valid_paths = dataset_paths[(dataset_paths['valid']) & (dataset_paths['selected'])]
+    if "selected" in dataset_paths.columns:
+        valid_paths = dataset_paths[(dataset_paths["valid"]) & (dataset_paths["selected"])]
     else:
         # Fallback to old behavior if 'selected' column doesn't exist
-        valid_paths = dataset_paths[dataset_paths['valid']]
+        valid_paths = dataset_paths[dataset_paths["valid"]]
     total_files = len(valid_paths)
 
     safe_callbacks.report_output(f"[Batch Z-Atten] Starting batch z-attenuation correction of {total_files} files")
@@ -1945,13 +2232,13 @@ def z_atten_batch_from_csv(
 
     # Determine input directory based on prior preprocessing
     # Check if black reference / fixed offset correction was enabled
-    br_enabled = params.get('blackref_enabled', 'False')
-    br_enabled = str(br_enabled).lower() in ('true', '1', 'yes')
+    br_enabled = params.get("blackref_enabled", "False")
+    br_enabled = str(br_enabled).lower() in ("true", "1", "yes")
 
     if br_enabled:
         # Check correction mode to determine folder name
-        blackref_mode = params.get('blackref_mode', 'image')
-        if blackref_mode == 'offset':
+        blackref_mode = params.get("blackref_mode", "image")
+        if blackref_mode == "offset":
             input_folder = "FixedOffsetCorrected"
         else:  # image mode
             input_folder = "BROffsetCorrected"
@@ -1961,8 +2248,8 @@ def z_atten_batch_from_csv(
         input_base = output_base_dir.parent / "Raw"
 
     # Parse channel selection
-    zatt_channels_str = params.get('zatt_channels', '')
-    channels_to_process = [c.strip() for c in zatt_channels_str.split(',') if c.strip()] if zatt_channels_str else None
+    zatt_channels_str = params.get("zatt_channels", "")
+    channels_to_process = [c.strip() for c in zatt_channels_str.split(",") if c.strip()] if zatt_channels_str else None
 
     if channels_to_process:
         safe_callbacks.report_output(f"  Processing selected channels: {channels_to_process}")
@@ -1986,27 +2273,27 @@ def z_atten_batch_from_csv(
         run_z_attenuation_correction(
             input_dir=str(scene_input_dir),
             output_dir=str(scene_output_dir),
-            pattern='*_T*.tif',  # Standard timepoint pattern generated by extraction
-            use_gpu=params.get('zatt_use_gpu', True),
-            apply_gain=params.get('zatt_apply_gain', True),
-            z_model=params.get('zatt_z_model', 'exp'),
-            z_fit_auto=params.get('zatt_z_fit_auto', 'max_hi'),
-            z_boost_min_auto=params.get('zatt_z_boost_min_auto', 'fit_start'),
-            time_model=params.get('zatt_time_model', 'auto'),
-            time_window=int(params.get('zatt_time_window', 7)),
-            time_edge_trim=int(params.get('zatt_time_edge_trim', 3)),
-            time_auto_exp_margin=float(params.get('zatt_time_auto_exp_margin', 0.98)),
-            max_gain=float(params.get('zatt_max_gain', 10.0)),
-            boost_only_z=params.get('zatt_boost_only_z', True),
-            boost_only_t=params.get('zatt_boost_only_t', True),
-            target_percentile=float(params.get('zatt_target_percentile', 60.0)),
-            workers=int(params.get('zatt_workers', 2)),
-            z_chunk=int(params.get('zatt_z_chunk', 32)),
-            prepass_fast=params.get('zatt_prepass_fast', True),
-            xy_stride=int(params.get('zatt_xy_stride', 16)),
-            save_plots=params.get('zatt_save_plots', True),
-            save_fits=params.get('zatt_save_fits', True),
-            save_z_fits=params.get('zatt_save_z_fits', True),
+            pattern="*_T*.tif",  # Standard timepoint pattern generated by extraction
+            use_gpu=params.get("zatt_use_gpu", True),
+            apply_gain=params.get("zatt_apply_gain", True),
+            z_model=params.get("zatt_z_model", "exp"),
+            z_fit_auto=params.get("zatt_z_fit_auto", "max_hi"),
+            z_boost_min_auto=params.get("zatt_z_boost_min_auto", "fit_start"),
+            time_model=params.get("zatt_time_model", "auto"),
+            time_window=int(params.get("zatt_time_window", 7)),
+            time_edge_trim=int(params.get("zatt_time_edge_trim", 3)),
+            time_auto_exp_margin=float(params.get("zatt_time_auto_exp_margin", 0.98)),
+            max_gain=float(params.get("zatt_max_gain", 10.0)),
+            boost_only_z=params.get("zatt_boost_only_z", True),
+            boost_only_t=params.get("zatt_boost_only_t", True),
+            target_percentile=float(params.get("zatt_target_percentile", 60.0)),
+            workers=int(params.get("cpu_workers", 8)),
+            z_chunk=int(params.get("zatt_z_chunk", 32)),
+            prepass_fast=params.get("zatt_prepass_fast", True),
+            xy_stride=int(params.get("zatt_xy_stride", 16)),
+            save_plots=params.get("zatt_save_plots", True),
+            save_fits=params.get("zatt_save_fits", True),
+            save_z_fits=params.get("zatt_save_z_fits", True),
             channels_to_process=channels_to_process,
             params_dict=params,
         )
@@ -2027,7 +2314,7 @@ def z_atten_batch_from_csv(
             scene_subfolders = detect_scene_subfolders(input_base, file_dirname)
 
             # Filter to only the scene specified in this row (if row.scene exists)
-            row_scene = getattr(row, 'scene', None)
+            row_scene = getattr(row, "scene", None)
             if row_scene is not None and scene_subfolders:
                 try:
                     # Handle both numeric and string scene values, and NaN
@@ -2042,7 +2329,9 @@ def z_atten_batch_from_csv(
 
             if scene_subfolders:
                 # Process each scene independently
-                safe_callbacks.report_output(f"  Detected {len(scene_subfolders)} scene subfolder(s): {scene_subfolders}")
+                safe_callbacks.report_output(
+                    f"  Detected {len(scene_subfolders)} scene subfolder(s): {scene_subfolders}"
+                )
 
                 output_dirs = []
 
@@ -2055,8 +2344,7 @@ def z_atten_batch_from_csv(
                 else:
                     # Parallel processing with ThreadPoolExecutor
                     with ThreadPoolExecutor(max_workers=scene_workers) as executor:
-                        futures = {executor.submit(process_scene_subfolder, sf): sf
-                                  for sf in scene_subfolders}
+                        futures = {executor.submit(process_scene_subfolder, sf): sf for sf in scene_subfolders}
                         for future in as_completed(futures):
                             scene_name = futures[future]
                             try:
@@ -2069,10 +2357,7 @@ def z_atten_batch_from_csv(
                 # Thread-safe logger update
                 with logger_lock:
                     logger_obj.add_record(
-                        filepath=filepath,
-                        status="success",
-                        step="z_attenuation",
-                        output_dir=", ".join(output_dirs)
+                        filepath=filepath, status="success", step="z_attenuation", output_dir=", ".join(output_dirs)
                     )
                 safe_callbacks.report_output("  [OK] Success: Z-attenuation correction complete for all scenes")
 
@@ -2097,27 +2382,27 @@ def z_atten_batch_from_csv(
                 run_z_attenuation_correction(
                     input_dir=str(input_dir),
                     output_dir=str(atten_output_dir),
-                    pattern='*_T*.tif',  # Standard timepoint pattern generated by extraction
-                    use_gpu=params.get('zatt_use_gpu', True),
-                    apply_gain=params.get('zatt_apply_gain', True),
-                    z_model=params.get('zatt_z_model', 'exp'),
-                    z_fit_auto=params.get('zatt_z_fit_auto', 'max_hi'),
-                    z_boost_min_auto=params.get('zatt_z_boost_min_auto', 'fit_start'),
-                    time_model=params.get('zatt_time_model', 'auto'),
-                    time_window=int(params.get('zatt_time_window', 7)),
-                    time_edge_trim=int(params.get('zatt_time_edge_trim', 3)),
-                    time_auto_exp_margin=float(params.get('zatt_time_auto_exp_margin', 0.98)),
-                    max_gain=float(params.get('zatt_max_gain', 10.0)),
-                    boost_only_z=params.get('zatt_boost_only_z', True),
-                    boost_only_t=params.get('zatt_boost_only_t', True),
-                    target_percentile=float(params.get('zatt_target_percentile', 60.0)),
-                    workers=int(params.get('zatt_workers', 2)),
-                    z_chunk=int(params.get('zatt_z_chunk', 32)),
-                    prepass_fast=params.get('zatt_prepass_fast', True),
-                    xy_stride=int(params.get('zatt_xy_stride', 16)),
-                    save_plots=params.get('zatt_save_plots', True),
-                    save_fits=params.get('zatt_save_fits', True),
-                    save_z_fits=params.get('zatt_save_z_fits', True),
+                    pattern="*_T*.tif",  # Standard timepoint pattern generated by extraction
+                    use_gpu=params.get("zatt_use_gpu", True),
+                    apply_gain=params.get("zatt_apply_gain", True),
+                    z_model=params.get("zatt_z_model", "exp"),
+                    z_fit_auto=params.get("zatt_z_fit_auto", "max_hi"),
+                    z_boost_min_auto=params.get("zatt_z_boost_min_auto", "fit_start"),
+                    time_model=params.get("zatt_time_model", "auto"),
+                    time_window=int(params.get("zatt_time_window", 7)),
+                    time_edge_trim=int(params.get("zatt_time_edge_trim", 3)),
+                    time_auto_exp_margin=float(params.get("zatt_time_auto_exp_margin", 0.98)),
+                    max_gain=float(params.get("zatt_max_gain", 10.0)),
+                    boost_only_z=params.get("zatt_boost_only_z", True),
+                    boost_only_t=params.get("zatt_boost_only_t", True),
+                    target_percentile=float(params.get("zatt_target_percentile", 60.0)),
+                    workers=int(params.get("cpu_workers", 8)),
+                    z_chunk=int(params.get("zatt_z_chunk", 32)),
+                    prepass_fast=params.get("zatt_prepass_fast", True),
+                    xy_stride=int(params.get("zatt_xy_stride", 16)),
+                    save_plots=params.get("zatt_save_plots", True),
+                    save_fits=params.get("zatt_save_fits", True),
+                    save_z_fits=params.get("zatt_save_z_fits", True),
                     channels_to_process=channels_to_process,
                     params_dict=params,
                 )
@@ -2125,22 +2410,14 @@ def z_atten_batch_from_csv(
                 # Thread-safe logger update
                 with logger_lock:
                     logger_obj.add_record(
-                        filepath=filepath,
-                        status="success",
-                        step="z_attenuation",
-                        output_dir=str(atten_output_dir)
+                        filepath=filepath, status="success", step="z_attenuation", output_dir=str(atten_output_dir)
                     )
                 safe_callbacks.report_output("  [OK] Success: Z-attenuation correction complete")
 
         except Exception as e:
             # Thread-safe logger update
             with logger_lock:
-                logger_obj.add_record(
-                    filepath=filepath,
-                    status="failed",
-                    step="z_attenuation",
-                    error_message=str(e)
-                )
+                logger_obj.add_record(filepath=filepath, status="failed", step="z_attenuation", error_message=str(e))
             safe_callbacks.report_output(f"  [X] Error: {e}")
 
     # Save batch processing log

@@ -8,6 +8,8 @@ Key bottlenecks addressed:
 - Moment calculations
 """
 
+import sys
+import time
 from math import factorial
 
 import numpy as np
@@ -59,6 +61,8 @@ from cp_measure.core.measureobjectsizeshape import (
     ZERNIKE_N,
 )
 
+F_SURFACE_AREA = "SurfaceArea"
+F_SPHERICITY = "Sphericity"
 
 def _distance_transform_gpu(mask: "cp.ndarray") -> "cp.ndarray":
     """
@@ -342,13 +346,231 @@ def _compute_zernike_gpu(
     return results
 
 
+def _normalize_spacing_3d(spacing: tuple | None) -> tuple[float, float, float]:
+    """Normalize spacing tuple to positive (z, y, x) values."""
+    if not spacing or len(spacing) != 3:
+        return (1.0, 1.0, 1.0)
+    try:
+        z, y, x = (float(spacing[0]), float(spacing[1]), float(spacing[2]))
+    except Exception:
+        return (1.0, 1.0, 1.0)
+    if z <= 0 or y <= 0 or x <= 0:
+        return (1.0, 1.0, 1.0)
+    return (z, y, x)
+
+
+def _compute_surface_area_3d_gpu(
+    masks_gpu: "cp.ndarray",
+    labels_fg: "cp.ndarray",
+    fg: "cp.ndarray",
+    max_label: int,
+    spacing: tuple[float, float, float],
+) -> "cp.ndarray":
+    """Approximate per-object surface area on GPU via exposed voxel faces."""
+    z_spacing, y_spacing, x_spacing = spacing
+    area_xy = np.float32(y_spacing * x_spacing)  # faces normal to Z axis
+    area_xz = np.float32(x_spacing * z_spacing)  # faces normal to Y axis
+    area_yz = np.float32(y_spacing * z_spacing)  # faces normal to X axis
+
+    padded = cp.pad(masks_gpu, 1, mode="constant", constant_values=0)
+    center = padded[1:-1, 1:-1, 1:-1]
+
+    exposed = cp.zeros(center.shape, dtype=cp.float32)
+    exposed += cp.where((center > 0) & (padded[:-2, 1:-1, 1:-1] != center), area_xy, 0.0)
+    exposed += cp.where((center > 0) & (padded[2:, 1:-1, 1:-1] != center), area_xy, 0.0)
+    exposed += cp.where((center > 0) & (padded[1:-1, :-2, 1:-1] != center), area_xz, 0.0)
+    exposed += cp.where((center > 0) & (padded[1:-1, 2:, 1:-1] != center), area_xz, 0.0)
+    exposed += cp.where((center > 0) & (padded[1:-1, 1:-1, :-2] != center), area_yz, 0.0)
+    exposed += cp.where((center > 0) & (padded[1:-1, 1:-1, 2:] != center), area_yz, 0.0)
+
+    surface_all = cp.bincount(
+        labels_fg,
+        weights=exposed[fg].astype(cp.float64),
+        minlength=max_label + 1,
+    ).astype(cp.float64)
+    return surface_all
+
+
+def _compute_sizeshape_3d_gpu(
+    masks_gpu: "cp.ndarray",
+    spacing: tuple | None = None,
+    timing_logs: bool = False,
+    timing_prefix: str = "",
+) -> dict:
+    """Compute 3D size/shape metrics fully on GPU."""
+
+    def _log(stage: str, t0: float, extra: str = "") -> None:
+        if timing_logs:
+            suffix = f" {extra}" if extra else ""
+            sys.stderr.write(f"[timing] CP{timing_prefix} sizeshape::{stage}: {time.perf_counter() - t0:.4f}s{suffix}\n")
+
+    t_total = time.perf_counter()
+    masks_gpu = masks_gpu.astype(cp.int32, copy=False)
+    fg = masks_gpu > 0
+    labels_fg = masks_gpu[fg]
+
+    if labels_fg.size == 0:
+        return {}
+
+    t0 = time.perf_counter()
+    unique_labels = cp.unique(labels_fg)
+    unique_labels = unique_labels[unique_labels > 0]
+    max_label = int(labels_fg.max())
+    nobjects = int(unique_labels.size)
+    _log("unique_labels", t0, f"objects={nobjects}")
+
+    t0 = time.perf_counter()
+    counts_all = cp.bincount(labels_fg, minlength=max_label + 1).astype(cp.float64)
+    volume = counts_all[unique_labels]
+    _log("volume", t0)
+
+    t0 = time.perf_counter()
+    z_idx, y_idx, x_idx = cp.where(fg)
+
+    zmin_all = cp.full(max_label + 1, cp.inf, dtype=cp.float32)
+    zmax_all = cp.full(max_label + 1, -cp.inf, dtype=cp.float32)
+    ymin_all = cp.full(max_label + 1, cp.inf, dtype=cp.float32)
+    ymax_all = cp.full(max_label + 1, -cp.inf, dtype=cp.float32)
+    xmin_all = cp.full(max_label + 1, cp.inf, dtype=cp.float32)
+    xmax_all = cp.full(max_label + 1, -cp.inf, dtype=cp.float32)
+
+    zf = z_idx.astype(cp.float32)
+    yf = y_idx.astype(cp.float32)
+    xf = x_idx.astype(cp.float32)
+
+    cp.minimum.at(zmin_all, labels_fg, zf)
+    cp.maximum.at(zmax_all, labels_fg, zf)
+    cp.minimum.at(ymin_all, labels_fg, yf)
+    cp.maximum.at(ymax_all, labels_fg, yf)
+    cp.minimum.at(xmin_all, labels_fg, xf)
+    cp.maximum.at(xmax_all, labels_fg, xf)
+
+    zmin = zmin_all[unique_labels].astype(cp.float64)
+    zmax = zmax_all[unique_labels].astype(cp.float64)
+    ymin = ymin_all[unique_labels].astype(cp.float64)
+    ymax = ymax_all[unique_labels].astype(cp.float64)
+    xmin = xmin_all[unique_labels].astype(cp.float64)
+    xmax = xmax_all[unique_labels].astype(cp.float64)
+
+    # regionprops bbox max is exclusive; convert max index -> exclusive bound
+    zmax_excl = zmax + 1.0
+    ymax_excl = ymax + 1.0
+    xmax_excl = xmax + 1.0
+    bbox_volume = (zmax_excl - zmin) * (ymax_excl - ymin) * (xmax_excl - xmin)
+    extent = volume / cp.maximum(bbox_volume, 1.0)
+    _log("bbox_and_extent", t0)
+
+    t0 = time.perf_counter()
+    # First-order moments (centroid)
+    sum_z_all = cp.bincount(labels_fg, weights=zf, minlength=max_label + 1).astype(cp.float64)
+    sum_y_all = cp.bincount(labels_fg, weights=yf, minlength=max_label + 1).astype(cp.float64)
+    sum_x_all = cp.bincount(labels_fg, weights=xf, minlength=max_label + 1).astype(cp.float64)
+
+    centroid_z = sum_z_all[unique_labels] / cp.maximum(volume, 1.0)
+    centroid_y = sum_y_all[unique_labels] / cp.maximum(volume, 1.0)
+    centroid_x = sum_x_all[unique_labels] / cp.maximum(volume, 1.0)
+
+    # Second-order central moments for axis lengths
+    sum_zz_all = cp.bincount(labels_fg, weights=zf * zf, minlength=max_label + 1).astype(cp.float64)
+    sum_yy_all = cp.bincount(labels_fg, weights=yf * yf, minlength=max_label + 1).astype(cp.float64)
+    sum_xx_all = cp.bincount(labels_fg, weights=xf * xf, minlength=max_label + 1).astype(cp.float64)
+    sum_zy_all = cp.bincount(labels_fg, weights=zf * yf, minlength=max_label + 1).astype(cp.float64)
+    sum_zx_all = cp.bincount(labels_fg, weights=zf * xf, minlength=max_label + 1).astype(cp.float64)
+    sum_yx_all = cp.bincount(labels_fg, weights=yf * xf, minlength=max_label + 1).astype(cp.float64)
+
+    ex2 = sum_xx_all[unique_labels] / cp.maximum(volume, 1.0)
+    ey2 = sum_yy_all[unique_labels] / cp.maximum(volume, 1.0)
+    ez2 = sum_zz_all[unique_labels] / cp.maximum(volume, 1.0)
+    exy = sum_yx_all[unique_labels] / cp.maximum(volume, 1.0)
+    exz = sum_zx_all[unique_labels] / cp.maximum(volume, 1.0)
+    eyz = sum_zy_all[unique_labels] / cp.maximum(volume, 1.0)
+
+    cxx = cp.maximum(ex2 - centroid_x * centroid_x, 0.0)
+    cyy = cp.maximum(ey2 - centroid_y * centroid_y, 0.0)
+    czz = cp.maximum(ez2 - centroid_z * centroid_z, 0.0)
+    cxy = exy - centroid_x * centroid_y
+    cxz = exz - centroid_x * centroid_z
+    cyz = eyz - centroid_y * centroid_z
+
+    cov = cp.empty((nobjects, 3, 3), dtype=cp.float64)
+    cov[:, 0, 0] = czz
+    cov[:, 0, 1] = cyz
+    cov[:, 0, 2] = cxz
+    cov[:, 1, 0] = cyz
+    cov[:, 1, 1] = cyy
+    cov[:, 1, 2] = cxy
+    cov[:, 2, 0] = cxz
+    cov[:, 2, 1] = cxy
+    cov[:, 2, 2] = cxx
+
+    eigvals = cp.maximum(cp.linalg.eigvalsh(cov), 0.0)
+    # Equivalent ellipsoid axis lengths from covariance eigenvalues
+    major_axis = 2.0 * cp.sqrt(5.0 * eigvals[:, 2])
+    minor_axis = 2.0 * cp.sqrt(5.0 * eigvals[:, 0])
+    _log("centroid_and_axes", t0)
+
+    t0 = time.perf_counter()
+    spacing_zyx = _normalize_spacing_3d(spacing)
+    surface_all = _compute_surface_area_3d_gpu(
+        masks_gpu=masks_gpu,
+        labels_fg=labels_fg,
+        fg=fg,
+        max_label=max_label,
+        spacing=spacing_zyx,
+    )
+    surface_area = surface_all[unique_labels]
+    _log("surface_area", t0)
+
+    t0 = time.perf_counter()
+    eq_diameter = cp.power((6.0 * volume) / np.pi, 1.0 / 3.0)
+    convex_area = bbox_volume  # Fast upper-bound proxy in full-GPU path.
+    solidity = volume / cp.maximum(convex_area, 1.0)
+    filled_area = volume
+    euler_number = cp.ones_like(volume)
+
+    voxel_volume = spacing_zyx[0] * spacing_zyx[1] * spacing_zyx[2]
+    volume_for_sphericity = volume * voxel_volume
+    sphericity_num = (np.pi ** (1.0 / 3.0)) * cp.power(6.0 * volume_for_sphericity, 2.0 / 3.0)
+    sphericity = cp.where(surface_area > 0, sphericity_num / surface_area, 0.0)
+    _log("derived_metrics", t0)
+
+    results = {
+        F_VOLUME: volume,
+        F_BBOX_VOLUME: bbox_volume,
+        F_CONVEX_AREA: convex_area,
+        F_EQUIVALENT_DIAMETER: eq_diameter,
+        F_MAJOR_AXIS_LENGTH: major_axis,
+        F_MINOR_AXIS_LENGTH: minor_axis,
+        F_EXTENT: extent,
+        F_EULER_NUMBER: euler_number,
+        F_SOLIDITY: solidity,
+        F_FILLED_AREA: filled_area,
+        F_CENTER_X: centroid_x,
+        F_CENTER_Y: centroid_y,
+        F_CENTER_Z: centroid_z,
+        F_MIN_X: xmin,
+        F_MAX_X: xmax_excl,
+        F_MIN_Y: ymin,
+        F_MAX_Y: ymax_excl,
+        F_MIN_Z: zmin,
+        F_MAX_Z: zmax_excl,
+        F_SURFACE_AREA: surface_area,
+        F_SPHERICITY: sphericity,
+    }
+
+    _log("total_gpu_3d", t_total, f"objects={nobjects}")
+    return results
+
+
 def get_sizeshape_gpu(
     masks: np.ndarray,
     pixels: np.ndarray,
     calculate_advanced: bool = True,
     new_features: bool = True,
     spacing: tuple | None = None,
-    use_gpu: bool | None = None
+    use_gpu: bool | None = None,
+    timing_label: str | None = None,
+    timing_logs: bool = False,
 ) -> dict:
     """
     GPU-accelerated size and shape measurements.
@@ -367,13 +589,29 @@ def get_sizeshape_gpu(
         Voxel spacing for 3D
     use_gpu : bool, optional
         Force GPU (True) or CPU (False) mode. If None, auto-detect.
+    timing_label : str, optional
+        Context label for timing logs.
+    timing_logs : bool, optional
+        Emit detailed timing logs for internal stages.
 
     Returns
     -------
     dict
         Dictionary of size and shape measurements
     """
+    timing_prefix = f" [{timing_label}]" if timing_label else ""
+
+    def _log_timing(stage: str, started_at: float, extra: str = "") -> None:
+        if timing_logs:
+            suffix = f" {extra}" if extra else ""
+            sys.stderr.write(
+                f"[timing] CP{timing_prefix} sizeshape::{stage}: {time.perf_counter() - started_at:.4f}s{suffix}\n"
+            )
+
+    t_total = time.perf_counter()
+
     # Determine whether to use GPU
+    requested_mode = use_gpu
     if use_gpu is None:
         use_gpu = GPU_AVAILABLE
     elif use_gpu and not GPU_AVAILABLE:
@@ -381,42 +619,85 @@ def get_sizeshape_gpu(
 
     if not use_gpu:
         # Fall back to CPU implementation
+        t_stage = time.perf_counter()
         from cp_measure.core.measureobjectsizeshape import get_sizeshape
-        return get_sizeshape(masks, pixels, calculate_advanced, new_features, spacing)
+
+        results_cpu = get_sizeshape(masks, pixels, calculate_advanced, new_features, spacing)
+        reason = "forced_cpu" if requested_mode is False else "gpu_unavailable"
+        _log_timing("cpu_fallback", t_stage, f"reason={reason}")
+        _log_timing("total", t_total)
+        return results_cpu
 
     # GPU implementation
+    t_stage = time.perf_counter()
     masks_gpu = to_gpu(masks)
     pixels_gpu = to_gpu(pixels)
+    _log_timing("to_gpu", t_stage)
 
+    t_stage = time.perf_counter()
     unique_labels = cp.unique(masks_gpu)
     unique_labels = unique_labels[unique_labels > 0]
     nobjects = len(unique_labels)
+    _log_timing("unique_labels", t_stage)
 
     if nobjects == 0:
+        _log_timing("total", t_total, "objects=0")
         return {}
 
     is_2d = masks_gpu.ndim == 2
+    if not is_2d:
+        t_stage = time.perf_counter()
+        try:
+            results_3d = _compute_sizeshape_3d_gpu(
+                masks_gpu=masks_gpu,
+                spacing=spacing,
+                timing_logs=timing_logs,
+                timing_prefix=timing_prefix,
+            )
+            if not calculate_advanced:
+                results_3d.pop(F_SOLIDITY, None)
+            if not new_features:
+                results_3d.pop(F_FILLED_AREA, None)
+            _log_timing("gpu_3d_path", t_stage, f"objects={nobjects}")
+            _log_timing("total", t_total, f"objects={nobjects} ndim={masks_gpu.ndim}")
+            return ensure_numpy(results_3d)
+        except Exception as e:
+            _log_timing("gpu_3d_error", t_stage, f"error={type(e).__name__}")
+            # GPU-first policy with CPU fallback on errors.
+            t_cpu = time.perf_counter()
+            from cp_measure.core.measureobjectsizeshape import get_sizeshape
+
+            results_cpu = get_sizeshape(
+                to_cpu(masks_gpu),
+                to_cpu(pixels_gpu),
+                calculate_advanced,
+                new_features,
+                spacing,
+            )
+            _log_timing("cpu_fallback", t_cpu, "reason=gpu_3d_error")
+            _log_timing("total", t_total, f"objects={nobjects} ndim={masks_gpu.ndim}")
+            return results_cpu
+
     results = {}
 
-    # For now, we'll use a hybrid approach:
-    # - Use GPU for distance transforms (radius calculations)
-    # - Use CPU (skimage) for regionprops (well-optimized and complex)
-
     # Compute radius statistics on GPU (major speedup)
-    if is_2d:
-        max_radius, mean_radius, median_radius = _compute_radius_stats_gpu(
-            masks_gpu, unique_labels
-        )
+    t_stage = time.perf_counter()
+    max_radius, mean_radius, median_radius = _compute_radius_stats_gpu(
+        masks_gpu, unique_labels
+    )
+    _log_timing("radius_stats_gpu", t_stage, f"objects={nobjects}")
 
-        results[F_MAXIMUM_RADIUS] = to_cpu(max_radius)
-        results[F_MEAN_RADIUS] = to_cpu(mean_radius)
-        results[F_MEDIAN_RADIUS] = to_cpu(median_radius)
+    results[F_MAXIMUM_RADIUS] = to_cpu(max_radius)
+    results[F_MEAN_RADIUS] = to_cpu(mean_radius)
+    results[F_MEDIAN_RADIUS] = to_cpu(median_radius)
 
     # Use CPU for regionprops (complex operations)
     import skimage.measure
 
+    t_stage = time.perf_counter()
     masks_cpu = to_cpu(masks_gpu)
     pixels_cpu = to_cpu(pixels_gpu)
+    _log_timing("to_cpu_regionprops_inputs", t_stage)
 
     desired_properties = [
         "area", "area_bbox", "area_convex",
@@ -424,44 +705,36 @@ def get_sizeshape_gpu(
         "euler_number", "extent", "axis_major_length", "axis_minor_length",
     ]
 
-    if is_2d:
-        desired_properties += ["eccentricity", "orientation", "perimeter", "solidity"]
-        if new_features:
-            desired_properties += ["area_filled", "perimeter_crofton"]
-        if calculate_advanced:
-            desired_properties += [
-                "inertia_tensor", "inertia_tensor_eigvals",
-                "moments", "moments_hu", "moments_central", "moments_normalized"
-            ]
-    else:
-        if calculate_advanced:
-            desired_properties += ["solidity"]
-        if new_features:
-            desired_properties += ["area_filled", "area_convex"]
+    desired_properties += ["eccentricity", "orientation", "perimeter", "solidity"]
+    if new_features:
+        desired_properties += ["area_filled", "perimeter_crofton"]
+    if calculate_advanced:
+        desired_properties += [
+            "inertia_tensor", "inertia_tensor_eigvals",
+            "moments", "moments_hu", "moments_central", "moments_normalized"
+        ]
 
+    t_stage = time.perf_counter()
     props = skimage.measure.regionprops_table(
         masks_cpu, pixels_cpu, properties=desired_properties
     )
+    _log_timing("regionprops_table", t_stage, f"properties={len(desired_properties)} objects={nobjects}")
 
-    # Basic properties
-    if is_2d:
-        results[F_AREA] = props["area"]
-        results[F_PERIMETER] = props["perimeter"]
-        results[F_ECCENTRICITY] = props["eccentricity"]
-        results[F_ORIENTATION] = props["orientation"] * (180 / np.pi)
-        results[F_SOLIDITY] = props["solidity"]
-        results[F_BBOX_AREA] = props["area_bbox"]
+    # Basic 2D properties
+    results[F_AREA] = props["area"]
+    results[F_PERIMETER] = props["perimeter"]
+    results[F_ECCENTRICITY] = props["eccentricity"]
+    results[F_ORIENTATION] = props["orientation"] * (180 / np.pi)
+    results[F_SOLIDITY] = props["solidity"]
+    results[F_BBOX_AREA] = props["area_bbox"]
 
-        # Form factor and compactness
-        formfactor = 4.0 * np.pi * props["area"] / props["perimeter"] ** 2
-        denom = np.maximum(4.0 * np.pi * props["area"], 1)
-        compactness = props["perimeter"] ** 2 / denom
+    # Form factor and compactness
+    formfactor = 4.0 * np.pi * props["area"] / props["perimeter"] ** 2
+    denom = np.maximum(4.0 * np.pi * props["area"], 1)
+    compactness = props["perimeter"] ** 2 / denom
 
-        results[F_FORM_FACTOR] = formfactor
-        results[F_COMPACTNESS] = compactness
-    else:
-        results[F_VOLUME] = props["area"]
-        results[F_BBOX_VOLUME] = props["area_bbox"]
+    results[F_FORM_FACTOR] = formfactor
+    results[F_COMPACTNESS] = compactness
 
     # Common properties
     results[F_CONVEX_AREA] = props["area_convex"]
@@ -471,33 +744,21 @@ def get_sizeshape_gpu(
     results[F_EXTENT] = props["extent"]
     results[F_EULER_NUMBER] = props["euler_number"]
 
-    # Centroid
-    if is_2d:
-        results[F_CENTER_X] = props["centroid-1"]
-        results[F_CENTER_Y] = props["centroid-0"]
-        results[F_MIN_X] = props["bbox-1"]
-        results[F_MAX_X] = props["bbox-3"]
-        results[F_MIN_Y] = props["bbox-0"]
-        results[F_MAX_Y] = props["bbox-2"]
-    else:
-        results[F_CENTER_X] = props["centroid-2"]
-        results[F_CENTER_Y] = props["centroid-1"]
-        results[F_CENTER_Z] = props["centroid-0"]
-        results[F_MIN_X] = props["bbox-2"]
-        results[F_MAX_X] = props["bbox-5"]
-        results[F_MIN_Y] = props["bbox-1"]
-        results[F_MAX_Y] = props["bbox-4"]
-        results[F_MIN_Z] = props["bbox-0"]
-        results[F_MAX_Z] = props["bbox-3"]
+    # Centroid and bounding box (2D)
+    results[F_CENTER_X] = props["centroid-1"]
+    results[F_CENTER_Y] = props["centroid-0"]
+    results[F_MIN_X] = props["bbox-1"]
+    results[F_MAX_X] = props["bbox-3"]
+    results[F_MIN_Y] = props["bbox-0"]
+    results[F_MAX_Y] = props["bbox-2"]
 
     # New features
     if new_features:
         results[F_FILLED_AREA] = props.get("area_filled", np.zeros(nobjects))
-        if is_2d:
-            results["PerimeterCrofton"] = props.get("perimeter_crofton", np.zeros(nobjects))
+        results["PerimeterCrofton"] = props.get("perimeter_crofton", np.zeros(nobjects))
 
     # Advanced moments (2D only for now)
-    if calculate_advanced and is_2d:
+    if calculate_advanced:
         for i in range(4):
             for j in range(4):
                 if f"moments-{i}-{j}" in props:
@@ -520,7 +781,8 @@ def get_sizeshape_gpu(
             if f"inertia_tensor_eigvals-{i}" in props:
                 results[f"InertiaTensorEigenvalues_{i}"] = props[f"inertia_tensor_eigvals-{i}"]
 
-    return results
+    _log_timing("total", t_total, f"objects={nobjects} ndim={masks_gpu.ndim}")
+    return ensure_numpy(results)
 
 
 def get_zernike_gpu(
@@ -566,21 +828,103 @@ def get_zernike_gpu(
     return ensure_numpy(zernike_results)
 
 
+def _compute_feret_for_projection(
+    projection: np.ndarray,
+    unique_labels: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Compute min/max Feret diameters for a 2D label projection on CPU.
+
+    Uses convex hull + rotating calipers for each object.
+
+    Parameters
+    ----------
+    projection : numpy.ndarray
+        2D labeled mask (projected from 3D)
+    unique_labels : numpy.ndarray
+        Array of unique label values (CPU)
+
+    Returns
+    -------
+    tuple
+        (min_feret, max_feret) arrays of shape (nobjects,)
+    """
+    from scipy.spatial import ConvexHull
+
+    nobjects = len(unique_labels)
+    min_feret = np.zeros(nobjects, dtype=np.float64)
+    max_feret = np.zeros(nobjects, dtype=np.float64)
+
+    for i, label in enumerate(unique_labels):
+        obj_mask = projection == label
+        coords = np.argwhere(obj_mask)
+
+        if len(coords) < 3:
+            if len(coords) == 2:
+                dist = np.linalg.norm(coords[0].astype(float) - coords[1].astype(float))
+                min_feret[i] = dist
+                max_feret[i] = dist
+            elif len(coords) == 1:
+                min_feret[i] = 1.0
+                max_feret[i] = 1.0
+            continue
+
+        try:
+            hull = ConvexHull(coords)
+            hull_pts = coords[hull.vertices].astype(np.float64)
+        except Exception:
+            # Degenerate hull (collinear points)
+            dists = np.sqrt(np.sum((coords[:, None] - coords[None, :]) ** 2, axis=2))
+            max_feret[i] = np.max(dists)
+            min_feret[i] = max_feret[i]
+            continue
+
+        # Rotating calipers for min/max Feret
+        n = len(hull_pts)
+        if n < 2:
+            min_feret[i] = 1.0
+            max_feret[i] = 1.0
+            continue
+
+        # Compute all edge-to-edge distances for max Feret
+        dists = np.sqrt(np.sum((hull_pts[:, None] - hull_pts[None, :]) ** 2, axis=2))
+        max_feret[i] = np.max(dists)
+
+        # Compute min Feret as minimum width across all edge directions
+        min_width = np.inf
+        for j in range(n):
+            # Edge vector
+            edge = hull_pts[(j + 1) % n] - hull_pts[j]
+            edge_len = np.linalg.norm(edge)
+            if edge_len == 0:
+                continue
+            # Normal to edge
+            normal = np.array([-edge[1], edge[0]]) / edge_len
+            # Project all hull points onto normal
+            projections = hull_pts @ normal
+            width = np.max(projections) - np.min(projections)
+            min_width = min(min_width, width)
+
+        min_feret[i] = min_width if np.isfinite(min_width) else max_feret[i]
+
+    return min_feret, max_feret
+
+
 def get_ferret_gpu(
     masks: np.ndarray,
     pixels: np.ndarray,
-    use_gpu: bool | None = None
+    use_gpu: bool | None = None,
 ) -> dict:
     """
-    GPU-accelerated Feret diameter measurements.
+    GPU-accelerated Feret diameter measurements with 3D projection support.
 
-    Note: Feret diameter requires convex hull computation which is complex on GPU.
-    Currently uses CPU implementation with GPU data transfer optimization.
+    For 3D masks, projects to XY, YZ, and XZ planes and computes Feret
+    diameters on each projection. For 2D masks, computes XY only.
 
     Parameters
     ----------
     masks : numpy.ndarray
-        Labeled mask array
+        Labeled mask array (2D or 3D)
     pixels : numpy.ndarray
         Grayscale image
     use_gpu : bool, optional
@@ -589,12 +933,66 @@ def get_ferret_gpu(
     Returns
     -------
     dict
-        Dictionary with min and max Feret diameters
+        Dictionary with Feret diameter columns.
+        2D: MinFeretDiameter_XY, MaxFeretDiameter_XY
+        3D: MinFeretDiameter_XY/YZ/XZ, MaxFeretDiameter_XY/YZ/XZ
     """
-    # Feret diameter uses convex hull which is complex on GPU
-    # Fall back to CPU but with optimized data handling
-    from cp_measure.core.measureobjectsizeshape import get_ferret
-    return get_ferret(masks, pixels)
+    if use_gpu is None:
+        use_gpu = GPU_AVAILABLE
+    elif use_gpu and not GPU_AVAILABLE:
+        raise RuntimeError("GPU requested but not available")
+
+    # Get unique labels
+    if use_gpu:
+        masks_gpu = to_gpu(masks)
+        unique_labels_gpu = cp.unique(masks_gpu)
+        unique_labels_gpu = unique_labels_gpu[unique_labels_gpu > 0]
+        nobjects = len(unique_labels_gpu)
+
+        if nobjects == 0:
+            return {}
+
+        unique_labels_cpu = to_cpu(unique_labels_gpu)
+    else:
+        unique_labels_cpu = np.unique(masks)
+        unique_labels_cpu = unique_labels_cpu[unique_labels_cpu > 0]
+        nobjects = len(unique_labels_cpu)
+
+        if nobjects == 0:
+            return {}
+
+    is_3d = masks.ndim == 3
+    results = {}
+
+    if is_3d and use_gpu:
+        # Project 3D mask to 2D for each plane using GPU max projection
+        masks_gpu = to_gpu(masks)
+
+        # XY projection: collapse Z axis (axis=0)
+        proj_xy = to_cpu(cp.max(masks_gpu, axis=0))
+        # YZ projection: collapse X axis (axis=2)
+        proj_yz = to_cpu(cp.max(masks_gpu, axis=2))
+        # XZ projection: collapse Y axis (axis=1)
+        proj_xz = to_cpu(cp.max(masks_gpu, axis=1))
+
+        projections = [("XY", proj_xy), ("YZ", proj_yz), ("XZ", proj_xz)]
+    elif is_3d:
+        # 3D without GPU - use numpy for projections
+        proj_xy = np.max(masks, axis=0)
+        proj_yz = np.max(masks, axis=2)
+        proj_xz = np.max(masks, axis=1)
+        projections = [("XY", proj_xy), ("YZ", proj_yz), ("XZ", proj_xz)]
+    else:
+        # 2D input: only XY
+        masks_cpu = masks if isinstance(masks, np.ndarray) else to_cpu(masks)
+        projections = [("XY", masks_cpu)]
+
+    for plane_name, proj in projections:
+        min_f, max_f = _compute_feret_for_projection(proj, unique_labels_cpu)
+        results[f"MinFeretDiameter_{plane_name}"] = min_f
+        results[f"MaxFeretDiameter_{plane_name}"] = max_f
+
+    return results
 
 
 # Aliases for backward compatibility

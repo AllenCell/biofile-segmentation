@@ -216,35 +216,34 @@ def gpu_label_reductions(
     else:
         vmin_full = vmax_full = None
 
-    # Allocate coordinate arrays if needed - OPTIMIZED with broadcasting
-    # Instead of full Z*Y*X arrays (312MB+), use broadcasting (<1MB)
+    # Coordinate-heavy metrics (centroid, bbox): operate on foreground flat indices
+    # directly to avoid materializing full broadcasted Z/Y/X volumes.
     if need_coords(want):
-        Z, Y, X = mask.shape
+        _, Y, X = mask.shape
+        plane = Y * X
 
-        # Create 1D coordinate arrays and broadcast - no memory multiplication
-        z_1d = cp.arange(Z, dtype=cp.float32)[:, None, None]  # (Z, 1, 1)
-        y_1d = cp.arange(Y, dtype=cp.float32)[None, :, None]  # (1, Y, 1)
-        x_1d = cp.arange(X, dtype=cp.float32)[None, None, :]  # (1, 1, X)
+        fg = cp.nonzero(lab)[0]
+        lf = lab[fg]
 
-        # For bincount, we need flattened coordinates - use broadcast_to which is memory-efficient
-        z_flat = cp.broadcast_to(z_1d, (Z, Y, X)).ravel()
-        y_flat = cp.broadcast_to(y_1d, (Z, Y, X)).ravel()
-        x_flat = cp.broadcast_to(x_1d, (Z, Y, X)).ravel()
+        fg_i64 = fg.astype(cp.int64, copy=False)
+        zf_i = fg_i64 // plane
+        rem_i = fg_i64 - zf_i * plane
+        yf_i = rem_i // X
+        xf_i = rem_i - yf_i * X
+
+        zf = zf_i.astype(cp.float32, copy=False)
+        yf = yf_i.astype(cp.float32, copy=False)
+        xf = xf_i.astype(cp.float32, copy=False)
 
         if "centroid" in want:
-            sumz_full = cp.bincount(lab, weights=val * z_flat, minlength=Lmax + 1)
-            sumy_full = cp.bincount(lab, weights=val * y_flat, minlength=Lmax + 1)
-            sumx_full = cp.bincount(lab, weights=val * x_flat, minlength=Lmax + 1)
+            fg_val = val[fg]
+            sumz_full = cp.bincount(lf, weights=fg_val * zf, minlength=Lmax + 1)
+            sumy_full = cp.bincount(lf, weights=fg_val * yf, minlength=Lmax + 1)
+            sumx_full = cp.bincount(lf, weights=fg_val * xf, minlength=Lmax + 1)
         else:
             sumz_full = sumy_full = sumx_full = None
 
         if "bbox" in want:
-            fg = cp.nonzero(lab)[0]
-            lf = lab[fg]
-            zf = z_flat[fg]
-            yf = y_flat[fg]
-            xf = x_flat[fg]
-
             zmin_full = cp.full((Lmax + 1,), cp.inf, dtype=cp.float32)
             ymin_full = cp.full((Lmax + 1,), cp.inf, dtype=cp.float32)
             xmin_full = cp.full((Lmax + 1,), cp.inf, dtype=cp.float32)
@@ -262,7 +261,7 @@ def gpu_label_reductions(
             zmin_full = ymin_full = xmin_full = None
             zmax_full = ymax_full = xmax_full = None
 
-        del z_flat, y_flat, x_flat, z_1d, y_1d, x_1d
+        del fg, lf, fg_i64, zf_i, rem_i, yf_i, xf_i, zf, yf, xf
     else:
         sumz_full = sumy_full = sumx_full = None
         zmin_full = ymin_full = xmin_full = None

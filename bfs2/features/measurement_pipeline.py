@@ -43,35 +43,65 @@ try:
     from ..utils.debug_utils import BatchProgressLogger, PerformanceTimer, log_array_operation, log_file_io, log_step
 except ImportError:
     # Fallback if debug_utils not available
-    def log_step(msg, debug_mode=True): pass
-    def log_file_io(*args, **kwargs): pass
-    def log_array_operation(*args, **kwargs): pass
-    class PerformanceTimer:
-        def __init__(self, *args, **kwargs): pass
-        def __enter__(self): return self
-        def __exit__(self, *args): return False
-    class BatchProgressLogger:
-        def __init__(self, *args, **kwargs): pass
-        def update(self, *args): pass
-        def finish(self): pass
+    def log_step(msg, debug_mode=True):
+        pass
 
-# Optional CuPy import
-try:
-    import cupy as cp
-    _CUPY_AVAILABLE = True
-    _CP_MEM = cp.cuda.MemoryPool()
-    _CP_PIN = cp.cuda.PinnedMemoryPool()
-    cp.cuda.set_allocator(_CP_MEM.malloc)
-    cp.cuda.set_pinned_memory_allocator(_CP_PIN.malloc)
-except ImportError:
-    _CUPY_AVAILABLE = False
+    def log_file_io(*args, **kwargs):
+        pass
+
+    def log_array_operation(*args, **kwargs):
+        pass
+
+    class PerformanceTimer:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    class BatchProgressLogger:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def update(self, *args):
+            pass
+
+        def finish(self):
+            pass
+
+
+# Lazy CuPy initialization — deferred to first process_timepoint() call.
+# This prevents the main process from creating a CUDA context at import time,
+# which would hold VRAM and compete with GPU worker threads/processes.
+_CUPY_AVAILABLE = False
+_CP_MEM = None
+_CP_PIN = None
+_cupy_initialized = False
+
+
+def _init_cupy():
+    """Initialize CuPy memory pools on first use (not at import time)."""
+    global _CUPY_AVAILABLE, _CP_MEM, _CP_PIN, _cupy_initialized
+    if _cupy_initialized:
+        return
+    _cupy_initialized = True
+    try:
+        import cupy as cp
+
+        _CUPY_AVAILABLE = True
+        _CP_MEM = cp.cuda.MemoryPool()
+        _CP_PIN = cp.cuda.PinnedMemoryPool()
+        cp.cuda.set_allocator(_CP_MEM.malloc)
+        cp.cuda.set_pinned_memory_allocator(_CP_PIN.malloc)
+    except (ImportError, Exception):
+        _CUPY_AVAILABLE = False
 
 
 def _io_mask_and_first_channel(
-    t: int,
-    raw_reader: RawReader,
-    first_ch: int,
-    mask_reader: MaskReader
+    t: int, raw_reader: RawReader, first_ch: int, mask_reader: MaskReader
 ) -> tuple[np.ndarray, np.ndarray]:
     """
     Load mask and first channel image in parallel.
@@ -184,6 +214,7 @@ def process_timepoint(
     gpu_sema,  # multiprocessing.BoundedSemaphore or None
     free_gpu_between_tp: bool,
     mask_type: str = "nuclei",  # Compartment: nuclei, cytoplasm, cell
+    gpu_device: int | None = None,
 ) -> pd.DataFrame | None:
     """
     Process a single timepoint: load data, compute measurements, return DataFrame.
@@ -219,6 +250,9 @@ def process_timepoint(
     mask_type : str
         Compartment type for column naming: 'nuclei', 'cytoplasm', or 'cell'.
         Results in column names like 'gpu_int_mean_C0_nuclei'.
+    gpu_device : int or None
+        CUDA device index to bind this timepoint's GPU work to. If None,
+        uses current/default CUDA device.
 
     Returns
     -------
@@ -277,6 +311,9 @@ def process_timepoint(
     ...     free_gpu_between_tp=False
     ... )
     """
+    # Initialize CuPy on first call (lazy — avoids CUDA context in main process)
+    _init_cupy()
+
     # Construct readers from serialized arguments
     raw_reader = RawReader(*raw_args)
     mask_reader = MaskReader(*mask_args)
@@ -291,16 +328,23 @@ def process_timepoint(
         sys.stderr.write(f"[warn] missing file(s) at t={t}: {e}\n")
         return None
 
-    # Extract unique labels
-    labels_sorted = np.unique(msk)
-    labels_sorted = labels_sorted[labels_sorted != 0]
-
+    # Create sequential relabeling for efficient GPU processing.
+    # This also returns sorted original labels, so avoid a second np.unique pass.
+    msk_seq, labels_sorted = _relabel_sequential_view(msk)
     if labels_sorted.size == 0:
         return None
 
-    # Create sequential relabeling for efficient GPU processing
-    msk_seq, labels_ck = _relabel_sequential_view(msk)
-    assert np.array_equal(labels_sorted, labels_ck)
+    def _select_gpu_device() -> None:
+        """Bind current thread to the requested CUDA device."""
+        if not gpu or gpu_device is None or not _CUPY_AVAILABLE:
+            return
+        try:
+            import cupy as cp
+
+            cp.cuda.Device(int(gpu_device)).use()
+        except Exception:
+            # Keep processing on default device if explicit binding fails.
+            pass
 
     def measure_one_channel(ch: int, img: np.ndarray | None) -> dict[str, np.ndarray]:
         """
@@ -324,6 +368,7 @@ def process_timepoint(
         results: dict[str, np.ndarray] = {}
 
         if gpu:
+            _select_gpu_device()
             # Acquire GPU semaphore if provided
             if gpu_sema is not None:
                 gpu_sema.acquire()
@@ -336,14 +381,6 @@ def process_timepoint(
                 for k, v in g.items():
                     results[f"{k}_C{ch}_{mask_type}"] = v
             finally:
-                # Free GPU memory if requested
-                if free_gpu_between_tp and _CUPY_AVAILABLE:
-                    try:
-                        _CP_MEM.free_all_blocks()
-                        _CP_PIN.free_all_blocks()
-                    except Exception:
-                        pass
-
                 # Release GPU semaphore
                 if gpu_sema is not None:
                     gpu_sema.release()
@@ -352,23 +389,35 @@ def process_timepoint(
 
     # Collect measurements for all channels
     results: dict[str, np.ndarray] = {}
+    try:
+        # First channel (reuse loaded image)
+        results.update(measure_one_channel(channels[0], img0))
+        del img0
 
-    # First channel (reuse loaded image)
-    results.update(measure_one_channel(channels[0], img0))
-    del img0
-
-    # Remaining channels
-    rest = channels[1:]
-    if rest and channel_threads > 1:
-        # Parallel channel processing
-        with ThreadPoolExecutor(max_workers=channel_threads) as tpool:
-            futs = [tpool.submit(measure_one_channel, ch, None) for ch in rest]
-            for f in futs:
-                results.update(f.result())
-    else:
-        # Sequential channel processing
-        for ch in rest:
-            results.update(measure_one_channel(ch, None))
+        # Remaining channels
+        rest = channels[1:]
+        if rest and channel_threads > 1:
+            # Parallel channel processing
+            with ThreadPoolExecutor(max_workers=channel_threads) as tpool:
+                futs = [tpool.submit(measure_one_channel, ch, None) for ch in rest]
+                for f in futs:
+                    results.update(f.result())
+        else:
+            # Sequential channel processing
+            for ch in rest:
+                results.update(measure_one_channel(ch, None))
+    finally:
+        # Clear GPU pools once per timepoint (not once per channel) to avoid
+        # repeated expensive reallocations when multiple channels are measured.
+        if free_gpu_between_tp and _CUPY_AVAILABLE:
+            _select_gpu_device()
+            try:
+                if _CP_MEM is not None:
+                    _CP_MEM.free_all_blocks()
+                if _CP_PIN is not None:
+                    _CP_PIN.free_all_blocks()
+            except Exception:
+                pass
 
     # Assemble DataFrame
     # Note: voxels -> µm³ conversion is applied in batch_processor before CSV write

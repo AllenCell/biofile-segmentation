@@ -2,6 +2,7 @@
 CSV serialization/deserialization for BFS2Configuration.
 Handles conversion to/from the processing_parameters.csv format.
 """
+import ast
 import csv
 import json
 import types
@@ -79,8 +80,14 @@ def _convert_value(field_type, value_str: str) -> Any:
         try:
             return json.loads(value_str)
         except (json.JSONDecodeError, ValueError):
-            # Fallback for Python literal syntax
-            return eval(value_str)  # noqa: S307
+            # Fallback for Python literal syntax (e.g., tuples: (1, 2, 3))
+            try:
+                return ast.literal_eval(value_str)
+            except (ValueError, SyntaxError) as e:
+                raise ValueError(
+                    f"Cannot parse '{value_str}' as list/tuple. "
+                    f"Use JSON syntax [1, 2, 3] or Python literal (1, 2, 3). Error: {e}"
+                ) from e
     else:
         # String or other type - return as-is
         return value_str

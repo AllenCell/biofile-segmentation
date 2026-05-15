@@ -64,7 +64,7 @@ class TestArrayBackend:
         """Test ArrayBackend context manager."""
         from bfs2.utils.xp import ArrayBackend
 
-        with ArrayBackend(use_gpu=False) as xp:
+        with ArrayBackend("cpu") as xp:
             assert xp is np
             arr = xp.array([1, 2, 3])
             assert isinstance(arr, np.ndarray)

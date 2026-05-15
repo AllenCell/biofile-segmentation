@@ -15,6 +15,7 @@ denoise_cp3_runner.py script to avoid dependency conflicts between CP3 and CP4.
 from __future__ import annotations
 
 import logging
+import os
 import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -40,18 +41,37 @@ try:
     )
 except ImportError:
     # Fallback if debug_utils not available
-    def log_step(msg, debug_mode=True): pass
-    def log_file_io(*args, **kwargs): pass
-    def log_array_operation(*args, **kwargs): pass
-    def log_subprocess(*args, **kwargs): pass
+    def log_step(msg, debug_mode=True):
+        pass
+
+    def log_file_io(*args, **kwargs):
+        pass
+
+    def log_array_operation(*args, **kwargs):
+        pass
+
+    def log_subprocess(*args, **kwargs):
+        pass
+
     class PerformanceTimer:
-        def __init__(self, *args, **kwargs): pass
-        def __enter__(self): return self
-        def __exit__(self, *args): return False
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
     class BatchProgressLogger:
-        def __init__(self, *args, **kwargs): pass
-        def update(self, *args): pass
-        def finish(self): pass
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def update(self, *args):
+            pass
+
+        def finish(self):
+            pass
 
 
 def parse_timepoint_range(tp_str: str) -> tuple[int, int] | None:
@@ -90,7 +110,9 @@ def parse_timepoint_range(tp_str: str) -> tuple[int, int] | None:
 
             # Validate 1-based range
             if start < 1:
-                raise ValueError(f"Timepoint range must be 1-based (start from 1, not 0). Got start={start}. Use '1-{end+1}' instead of '0-{end}'.")
+                raise ValueError(
+                    f"Timepoint range must be 1-based (start from 1, not 0). Got start={start}. Use '1-{end + 1}' instead of '0-{end}'."
+                )
             if end < 1:
                 raise ValueError(f"Timepoint range must be 1-based. Got end={end}.")
             if end < start:
@@ -153,7 +175,9 @@ def find_local_raw_tiffs(project_root: Path, filename_stem: str) -> Path | None:
     return None
 
 
-def check_denoise_output_exists(output_dir: Path, channels_spec: str, timepoint_range: tuple[int, int] | None = None) -> bool:
+def check_denoise_output_exists(
+    output_dir: Path, channels_spec: str, timepoint_range: tuple[int, int] | None = None
+) -> bool:
     """
     Check if denoised output files already exist for the specified range.
 
@@ -217,8 +241,7 @@ def check_denoise_output_exists(output_dir: Path, channels_spec: str, timepoint_
             continue
 
         # Get actual files
-        actual_files = [f.name for f in check_dir.glob("*.tif")] + \
-                       [f.name for f in check_dir.glob("*.tiff")]
+        actual_files = [f.name for f in check_dir.glob("*.tif")] + [f.name for f in check_dir.glob("*.tiff")]
 
         if not actual_files:
             continue
@@ -309,6 +332,7 @@ def get_scene_indices(scene_sel: str, filepath: str) -> list[int]:
     if not scene_sel or not str(scene_sel).strip() or str(scene_sel).strip().lower() == "all":
         try:
             from bioio import BioImage
+
             bio = BioImage(filepath)
             scene_count = len(bio.scenes)
             logger.info(f"Detected {scene_count} scene(s) from file metadata: {bio.scenes}")
@@ -338,11 +362,7 @@ def get_scene_indices(scene_sel: str, filepath: str) -> list[int]:
 
 
 def resolve_denoise_input_path(
-    raw_filepath: str,
-    project_root: Path,
-    denoise_input_source: str,
-    scene_idx: int,
-    params: dict[str, Any]
+    raw_filepath: str, project_root: Path, denoise_input_source: str, scene_idx: int, params: dict[str, Any]
 ) -> Path | None:
     """
     Resolve the actual input path for denoising based on input source selection.
@@ -370,6 +390,7 @@ def resolve_denoise_input_path(
     # Get crop suffix from params
     try:
         from .crop import get_crop_suffix
+
         crop_suffix = get_crop_suffix(params)
     except ImportError:
         crop_suffix = "_Crop" if params.get("crop_enabled", "").lower() in ("true", "1", "yes") else ""
@@ -419,9 +440,9 @@ def resolve_denoise_input_path(
     raw_path = Path(raw_filepath)
     filename_stem = raw_path.name
     # Strip common extensions
-    for ext in ['.ome.zarr', '.zarr', '.ome.tiff', '.ome.tif', '.nd2', '.czi']:
+    for ext in [".ome.zarr", ".zarr", ".ome.tiff", ".ome.tif", ".nd2", ".czi"]:
         if filename_stem.lower().endswith(ext):
-            filename_stem = filename_stem[:-len(ext)]
+            filename_stem = filename_stem[: -len(ext)]
             break
 
     # Search for preprocessed directory
@@ -475,8 +496,8 @@ def build_denoise_command(
         - denoise_p_high: upper percentile (for percentile norm)
 
         Additional keys (both modes):
-        - denoise_max_workers: max parallel workers
-        - denoise_file_workers: file I/O workers
+        - gpu_workers: max parallel GPU workers
+        - io_workers: file I/O workers
         - denoise_channels: channel specification
         - denoise_black_offset: black reference offset (constant mode)
         - denoise_eval_mode: "slice" or "3d"
@@ -511,10 +532,10 @@ def build_denoise_command(
 
     # Parse common parameters
     channels_spec = str(params.get("denoise_channels", "0")).strip()
-    max_workers = int(params.get("denoise_max_workers", 4))
-    file_workers = int(params.get("denoise_file_workers", 2))
+    max_workers = int(params.get("gpu_workers", 2))
+    file_workers = int(params.get("io_workers", 2))
     black_offset = int(params.get("denoise_black_offset", 100))
-    eval_mode = str(params.get("denoise_eval_mode", "slice")).lower()
+    eval_mode = str(params.get("denoise_eval_mode", "3d")).lower()
     # NOTE: denoise_save_raw is NOT used here - only for Raw Extraction
     tp_range = parse_timepoint_range(params.get("tp_range", ""))
 
@@ -528,13 +549,20 @@ def build_denoise_command(
 
     # Build base arguments
     base_args = [
-        "--raw", str(raw_path),
-        "--out", str(output_dir),
-        "--channels", channels_spec,
-        "--max_workers", str(max_workers),
-        "--file_workers", str(file_workers),
-        "--black_offset", str(black_offset),
-        "--eval_mode", eval_mode,
+        "--raw",
+        str(raw_path),
+        "--out",
+        str(output_dir),
+        "--channels",
+        channels_spec,
+        "--max_workers",
+        str(max_workers),
+        "--file_workers",
+        str(file_workers),
+        "--black_offset",
+        str(black_offset),
+        "--eval_mode",
+        eval_mode,
     ]
 
     # NOTE: --save_raw flag is NOT added here
@@ -561,13 +589,21 @@ def build_denoise_command(
             ch_out_min = float(params.get(f"const_ch{ch}_out_min", 0.0))
             ch_out_max = float(params.get(f"const_ch{ch}_out_max", 65535.0))
 
-            print(f"[DEBUG denoise.py] Ch{ch}: raw_max={ch_raw_max}, out_min={ch_out_min}, out_max={ch_out_max}", flush=True)
+            print(
+                f"[DEBUG denoise.py] Ch{ch}: raw_max={ch_raw_max}, out_min={ch_out_min}, out_max={ch_out_max}",
+                flush=True,
+            )
 
-            base_args.extend([
-                f"--ch{ch}_raw_max", str(ch_raw_max),
-                f"--ch{ch}_out_min", str(ch_out_min),
-                f"--ch{ch}_out_max", str(ch_out_max),
-            ])
+            base_args.extend(
+                [
+                    f"--ch{ch}_raw_max",
+                    str(ch_raw_max),
+                    f"--ch{ch}_out_min",
+                    str(ch_out_min),
+                    f"--ch{ch}_out_max",
+                    str(ch_out_max),
+                ]
+            )
             logger.info(f"Channel {ch} rescaling: raw_max={ch_raw_max}, out_min={ch_out_min}, out_max={ch_out_max}")
     else:
         # Dynamic rescaling mode (default)
@@ -578,11 +614,16 @@ def build_denoise_command(
         p_low = float(params.get("denoise_p_low", 1.0))
         p_high = float(params.get("denoise_p_high", 99.0))
 
-        base_args.extend([
-            "--norm", norm_mode,
-            "--p_low", str(p_low),
-            "--p_high", str(p_high),
-        ])
+        base_args.extend(
+            [
+                "--norm",
+                norm_mode,
+                "--p_low",
+                str(p_low),
+                "--p_high",
+                str(p_high),
+            ]
+        )
 
     # Add timepoint range if specified
     if tp_range:
@@ -659,7 +700,8 @@ def build_denoise_command(
 def run_denoise_subprocess(
     cmd: list[str],
     output_callback=None,
-    debug_mode: bool = False
+    debug_mode: bool = False,
+    env_overrides: dict[str, str] | None = None,
 ) -> tuple[int, list[str]]:
     """
     Execute denoising subprocess and capture output.
@@ -692,7 +734,8 @@ def run_denoise_subprocess(
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
-            bufsize=1
+            bufsize=1,
+            env={**os.environ, **(env_overrides or {})},
         )
 
         if proc.stdout:
@@ -723,6 +766,7 @@ def denoise_cp3(
     output_callback=None,
     use_parallel: bool = True,
     debug_mode: bool = False,
+    gpu_device: int | None = None,
 ) -> tuple[int, Path]:
     """
     Run CP3 denoising on raw image.
@@ -771,7 +815,7 @@ def denoise_cp3(
     output_dir.mkdir(parents=True, exist_ok=True)
 
     # Validate input file (handle both local paths and S3/HTTP URLs)
-    is_url = str(raw_path).lower().startswith(('http://', 'https://', 's3://'))
+    is_url = str(raw_path).lower().startswith(("http://", "https://", "s3://"))
 
     if is_url:
         # S3/URL input - keep as string, skip existence check (bioio will handle it)
@@ -786,7 +830,7 @@ def denoise_cp3(
         logger.info(f"Processing local file: {raw_file_str}")
 
     channels_spec = params.get("denoise_channels", "0")
-    max_workers = int(params.get("denoise_max_workers", 4))
+    max_workers = int(params.get("gpu_workers", 2))
     skip_if_exists = params.get("denoise_skip_if_exists", "False").lower() in ("true", "1", "yes")
 
     # Parse timepoint range for smart skip checking
@@ -809,9 +853,26 @@ def denoise_cp3(
         logger.info(f"Using parallel denoising with {max_workers} workers")
         logger.info(f"  Multiple channels: {has_multiple_channels}, Multiple timepoints: {has_multiple_timepoints}")
         if output_callback:
-            output_callback(f"[Denoise] Using parallel processing with {max_workers} workers")
+            output_callback("[Denoise] Using single subprocess with multi-GPU support")
 
         from .denoise_parallel import denoise_cp3_parallel
+
+        # Resolve GPU devices for multi-model inference within single subprocess
+        denoise_gpu_devices = None
+        use_gpu = params.get("denoise_use_gpu", True)
+        if isinstance(use_gpu, str):
+            use_gpu = use_gpu.lower() in ("true", "1", "yes")
+        if use_gpu:
+            from bfs2.utils.gpu_scheduler import resolve_gpu_devices
+
+            denoise_gpu_devices = resolve_gpu_devices(
+                params.get("gpu_devices", params.get("gpu_device", "0")),
+                fallback=int(gpu_device) if gpu_device is not None else 0,
+                use_gpu=True,
+            )
+            if denoise_gpu_devices:
+                logger.info(f"[Denoise] GPU devices for multi-model inference: {denoise_gpu_devices}")
+
         return denoise_cp3_parallel(
             raw_path=raw_file_str,
             output_dir=str(output_dir),
@@ -821,6 +882,7 @@ def denoise_cp3(
             cp3_env_name=cp3_env_name,
             max_workers=max_workers,
             output_callback=output_callback,
+            gpu_devices=denoise_gpu_devices,
         )
 
     # Fall back to sequential processing (single channel or single timepoint)
@@ -847,7 +909,22 @@ def denoise_cp3(
 
     # Execute subprocess
     log_step("Executing denoise subprocess", debug_mode)
-    exit_code, output_lines = run_denoise_subprocess(cmd, output_callback=output_callback, debug_mode=debug_mode)
+    env_overrides: dict[str, str] = {}
+    use_gpu = params.get("denoise_use_gpu", True)
+    if isinstance(use_gpu, str):
+        use_gpu = use_gpu.lower() in ("true", "1", "yes")
+    effective_device = params.get("denoise_cuda_visible_devices", None)
+    if effective_device is None and gpu_device is not None and use_gpu:
+        effective_device = str(int(gpu_device))
+    if effective_device is not None:
+        env_overrides["CUDA_VISIBLE_DEVICES"] = str(effective_device)
+
+    exit_code, output_lines = run_denoise_subprocess(
+        cmd,
+        output_callback=output_callback,
+        debug_mode=debug_mode,
+        env_overrides=env_overrides,
+    )
 
     if exit_code == 0:
         log_step("Denoising completed successfully", debug_mode)
@@ -927,26 +1004,26 @@ def denoise_batch_from_csv(
         """Local copy of sanitize_output_dirname helper."""
         path_obj = Path(filepath)
         filename = path_obj.name
-        while '.' in filename:
-            filename, _ = filename.rsplit('.', 1)
-        return re.sub(r'[<>:"/\\|?*]', '_', filename)
+        while "." in filename:
+            filename, _ = filename.rsplit(".", 1)
+        return re.sub(r'[<>:"/\\|?*]', "_", filename)
 
     # Initialize batch logger
     logger_obj = BatchProcessingLogger(log_dir=str(output_base_dir.parent / "logs"))
 
     # Filter to valid and selected paths only
-    if 'selected' in dataset_paths.columns:
-        valid_paths = dataset_paths[(dataset_paths['valid']) & (dataset_paths['selected'])]
+    if "selected" in dataset_paths.columns:
+        valid_paths = dataset_paths[(dataset_paths["valid"]) & (dataset_paths["selected"])]
     else:
         # Fallback to old behavior if 'selected' column doesn't exist
-        valid_paths = dataset_paths[dataset_paths['valid']]
+        valid_paths = dataset_paths[dataset_paths["valid"]]
     total_files = len(valid_paths)
 
     if output_callback:
         output_callback(f"[Batch Denoise] Starting batch processing of {total_files} files")
 
     # Get batch worker count from params (default: 1 for sequential processing)
-    batch_workers = int(params.get("denoise_batch_workers", 1))
+    batch_workers = int(params.get("gpu_workers", 1))
 
     if output_callback:
         output_callback(f"[Batch Denoise] Using {batch_workers} parallel workers")
@@ -963,20 +1040,20 @@ def denoise_batch_from_csv(
 
         # Override with per-file settings if present (from CSV columns)
         # tp_start and tp_end
-        if hasattr(row, 'tp_start') and row.tp_start and str(row.tp_start).strip():
+        if hasattr(row, "tp_start") and row.tp_start and str(row.tp_start).strip():
             tp_start_str = str(row.tp_start).strip()
             # If we have both tp_start and tp_end in CSV, update tp_range
-            if hasattr(row, 'tp_end') and row.tp_end and str(row.tp_end).strip():
+            if hasattr(row, "tp_end") and row.tp_end and str(row.tp_end).strip():
                 tp_end_str = str(row.tp_end).strip()
-                file_params['tp_range'] = f"{tp_start_str}-{tp_end_str}"
+                file_params["tp_range"] = f"{tp_start_str}-{tp_end_str}"
                 if output_callback:
                     output_callback(f"  Per-file timepoint range: {file_params['tp_range']}")
 
         # Denoise channels - use denoise_channels column from CSV if present
         # This is separate from general 'channels' column used by other preprocessing steps
-        if hasattr(row, 'denoise_channels') and row.denoise_channels and str(row.denoise_channels).strip():
+        if hasattr(row, "denoise_channels") and row.denoise_channels and str(row.denoise_channels).strip():
             # Per-file denoise_channels from CSV takes priority
-            file_params['denoise_channels'] = str(row.denoise_channels).strip()
+            file_params["denoise_channels"] = str(row.denoise_channels).strip()
             if output_callback:
                 output_callback(f"  Per-file denoise_channels: {file_params['denoise_channels']}")
         # Note: Do NOT use general 'channels' column - that's for other preprocessing steps
@@ -984,7 +1061,7 @@ def denoise_batch_from_csv(
 
         # Get per-file scene selection from 'scenes' column
         file_scene_sel = None
-        if hasattr(row, 'scenes') and row.scenes:
+        if hasattr(row, "scenes") and row.scenes:
             file_scene_sel = str(row.scenes)
         else:
             file_scene_sel = scene_sel  # Fallback to global scene_sel
@@ -997,7 +1074,9 @@ def denoise_batch_from_csv(
 
         if output_callback:
             output_callback(f"\n[{idx}/{total_files}] Processing: {Path(filepath).name}")
-            output_callback(f"  Scene selection: {file_scene_sel or 'all'} -> {len(scene_indices)} scene(s): {scene_indices}")
+            output_callback(
+                f"  Scene selection: {file_scene_sel or 'all'} -> {len(scene_indices)} scene(s): {scene_indices}"
+            )
 
         try:
             # Track results across all scenes for this file
@@ -1020,14 +1099,18 @@ def denoise_batch_from_csv(
                     project_root=output_base_dir.parent,  # Go up from output dir to project root
                     denoise_input_source=denoise_input_source,
                     scene_idx=scene_idx,
-                    params=file_params
+                    params=file_params,
                 )
 
                 if input_path is None:
                     # Could not find preprocessed input - fail for this scene
                     if output_callback:
-                        output_callback(f"  [X] Scene {scene_idx} FAILED: Could not find preprocessed input for '{denoise_input_source}'")
-                        output_callback(f"    Expected: {output_base_dir.parent}/FixedOffsetCorrected*/{sanitize_dirname(filepath)}_S{scene_idx}/")
+                        output_callback(
+                            f"  [X] Scene {scene_idx} FAILED: Could not find preprocessed input for '{denoise_input_source}'"
+                        )
+                        output_callback(
+                            f"    Expected: {output_base_dir.parent}/FixedOffsetCorrected*/{sanitize_dirname(filepath)}_S{scene_idx}/"
+                        )
                     all_success = False
                     failed_scenes.append(scene_idx)
                     continue
@@ -1098,38 +1181,18 @@ def denoise_batch_from_csv(
                 idx, filepath, success, message, output_dir = future.result()
 
                 if success:
-                    logger_obj.add_record(
-                        filepath=filepath,
-                        status="success",
-                        step="denoise",
-                        output_dir=output_dir
-                    )
+                    logger_obj.add_record(filepath=filepath, status="success", step="denoise", output_dir=output_dir)
                 else:
-                    logger_obj.add_record(
-                        filepath=filepath,
-                        status="failed",
-                        step="denoise",
-                        error_message=message
-                    )
+                    logger_obj.add_record(filepath=filepath, status="failed", step="denoise", error_message=message)
     else:
         # Sequential processing (original behavior when batch_workers=1)
         for idx, row in enumerate(valid_paths.itertuples(), start=1):
             idx, filepath, success, message, output_dir = _process_single_file(idx, row)
 
             if success:
-                logger_obj.add_record(
-                    filepath=filepath,
-                    status="success",
-                    step="denoise",
-                    output_dir=output_dir
-                )
+                logger_obj.add_record(filepath=filepath, status="success", step="denoise", output_dir=output_dir)
             else:
-                logger_obj.add_record(
-                    filepath=filepath,
-                    status="failed",
-                    step="denoise",
-                    error_message=message
-                )
+                logger_obj.add_record(filepath=filepath, status="failed", step="denoise", error_message=message)
 
     # Save batch processing log
     logger_obj.save_to_csv()

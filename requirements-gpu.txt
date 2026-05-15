@@ -14,15 +14,15 @@
 # GPU array operations - Choose based on your CUDA version:
 # For CUDA 13.x (recommended): uv pip install cupy-cuda13x
 # For CUDA 12.x:               uv pip install cupy-cuda12x
-# For CUDA 11.x (legacy):      uv pip install cupy-cuda11x
-cupy-cuda13x>=13.0.0 ; python_version >= "3.9"
+# For CUDA 11.x (legacy):      uv pip install cupy-cuda11x (unsupported)
+cupy-cuda13x>=14.0.1 ; python_version >= "3.9"
 
 # GPU-accelerated machine learning (RAPIDS cuML)
 # For real-time classification of mitotic cells
-# Install via conda: conda install -c rapidsai -c conda-forge -c nvidia cuml=24.10 python=3.11 cuda-version=12.0
-# Or pip (limited support): pip install cuml-cu12
+# Install via conda: conda install -c rapidsai -c conda-forge -c nvidia cuml=24.10 python=3.12 cuda-version=13.1
+# Or pip (limited support): pip install cuml-cu13
 --extra-index-url https://pypi.nvidia.com
-cuml-cu12>=24.10.0
+cuml-cu13>=24.10.0
 
 # Note: PyTorch with CUDA 13.x should be installed via pip:
 #   pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu130
@@ -31,9 +31,14 @@ cuml-cu12>=24.10.0
 
 # GPU Requirements:
 # - NVIDIA GPU with compute capability >= 6.0 (Pascal or newer)
-# - CUDA 13.x drivers installed
+# - NVIDIA driver 595.71+ required for CUDA 13.1 (Blackwell/Ada/Hopper)
+#   Windows: https://www.nvidia.com/en-us/drivers/details/265219/
+# - CUDA 13.1 drivers installed (recommended) or CUDA 12.x (legacy)
 # - At least 6GB VRAM recommended
 # - For large 3D volumes, 8GB+ VRAM recommended
+#
+# NVComp 5.1.0 (optional, for postprocessing compression):
+#   Windows: https://developer.nvidia.com/nvcomp-downloads?target_os=Windows&target_arch=x86_64&target_version=11&target_type=exe_local
 
 # Performance Benefits:
 # - 5-10x faster segmentation with Cellpose

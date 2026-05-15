@@ -361,7 +361,6 @@ if HAS_SKLEARN:
                 "C": 1.0,
                 "max_iter": 1000,
                 "solver": "lbfgs",
-                "multi_class": "multinomial",
                 "random_state": 42,
             },
             "param_grid": {
@@ -738,6 +737,8 @@ class ClassifierTrainer:
         self.class_names: list[str] = []
         self.feature_names: list[str] = []
         self.training_result: TrainingResult | None = None
+        self.scaler: Any = None
+        self.normalize_method: str = "none"
 
         logger.info(f"Initialized {model_type} classifier")
 
@@ -1422,6 +1423,8 @@ class ClassifierTrainer:
             "class_names": self.class_names,
             "feature_names": self.feature_names,
             "training_result": (self.training_result.to_dict() if self.training_result else None),
+            "scaler": self.scaler,
+            "normalize_method": self.normalize_method,
             "version": "1.0",
             "timestamp": datetime.now().isoformat(),
         }
@@ -1458,6 +1461,8 @@ class ClassifierTrainer:
         trainer.model = data["model"]
         trainer.class_names = data["class_names"]
         trainer.feature_names = data["feature_names"]
+        trainer.scaler = data.get("scaler")
+        trainer.normalize_method = data.get("normalize_method", "none")
 
         logger.info(f"Loaded {data['model_type']} model from {path}")
         return trainer

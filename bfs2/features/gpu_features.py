@@ -37,10 +37,11 @@ except ImportError:
 @dataclass
 class GPUMetricsConfig:
     """Configuration for GPU-based feature extraction."""
+
     metrics: list[str] = field(default_factory=lambda: ["voxels", "int_mean"])
     channels: list[int] = field(default_factory=lambda: [0])
-    voxel_xy_um: float = 0.16
-    voxel_z_um: float = 0.5
+    voxel_xy_um: float | None = None
+    voxel_z_um: float | None = None
     norm: str = "none"
     p_low: float = 1.0
     p_high: float = 99.0
@@ -53,7 +54,9 @@ class GPUMetricsConfig:
     @property
     def voxel_volume_um3(self) -> float:
         """Calculate voxel volume in cubic micrometers."""
-        return self.voxel_xy_um * self.voxel_xy_um * self.voxel_z_um
+        xy = self.voxel_xy_um if self.voxel_xy_um is not None else 1.0
+        z = self.voxel_z_um if self.voxel_z_um is not None else 1.0
+        return xy * xy * z
 
 
 def parse_channel_spec(spec: str) -> list[int]:
@@ -71,10 +74,10 @@ def parse_channel_spec(spec: str) -> list[int]:
         List of channel indices
     """
     channels = []
-    for part in spec.split(','):
+    for part in spec.split(","):
         part = part.strip()
-        if '-' in part:
-            start, end = part.split('-')
+        if "-" in part:
+            start, end = part.split("-")
             channels.extend(range(int(start), int(end) + 1))
         else:
             channels.append(int(part))
@@ -273,12 +276,14 @@ def run_feature_extraction(args) -> str | None:
     output_path = Path(args.out)
 
     channels = parse_channel_spec(args.channels)
-    metrics = [m.strip() for m in args.gpu_metrics.split(',')]
+    metrics = [m.strip() for m in args.gpu_metrics.split(",")]
 
     t_start = args.t_start
     t_stop = args.t_stop
 
-    voxel_volume = args.voxel_xy_um * args.voxel_xy_um * args.voxel_z_um
+    xy = float(args.voxel_xy_um) if args.voxel_xy_um is not None else 1.0
+    z = float(args.voxel_z_um) if args.voxel_z_um is not None else 1.0
+    voxel_volume = xy * xy * z
 
     # Detect timepoint range if not specified
     if t_stop is None:
@@ -288,7 +293,7 @@ def run_feature_extraction(args) -> str | None:
             # Try to extract timepoints from filenames
             t_values = []
             for f in mask_files:
-                match = re.search(r'T(\d+)', f.stem)
+                match = re.search(r"T(\d+)", f.stem)
                 if match:
                     t_values.append(int(match.group(1)))
             if t_values:
@@ -319,11 +324,9 @@ def run_feature_extraction(args) -> str | None:
     if "centroid" in metrics:
         fieldnames.extend(["gpu_centroid_z", "gpu_centroid_y", "gpu_centroid_x"])
     if "bbox" in metrics:
-        fieldnames.extend([
-            "gpu_bbox_z_min", "gpu_bbox_z_max",
-            "gpu_bbox_y_min", "gpu_bbox_y_max",
-            "gpu_bbox_x_min", "gpu_bbox_x_max"
-        ])
+        fieldnames.extend(
+            ["gpu_bbox_z_min", "gpu_bbox_z_max", "gpu_bbox_y_min", "gpu_bbox_y_max", "gpu_bbox_x_min", "gpu_bbox_x_max"]
+        )
 
     # Add channel suffix for multi-channel
     if len(channels) > 1:
@@ -333,11 +336,11 @@ def run_feature_extraction(args) -> str | None:
             for f in base_fields:
                 fieldnames.append(f"{f}_ch{ch}")
 
-    mode = 'a' if args.append and output_path.exists() else 'w'
+    mode = "a" if args.append and output_path.exists() else "w"
 
-    with open(output_path, mode, newline='') as csvfile:
+    with open(output_path, mode, newline="") as csvfile:
         writer = csv.DictWriter(csvfile, fieldnames=fieldnames)
-        if mode == 'w':
+        if mode == "w":
             writer.writeheader()
 
         # Process each timepoint
@@ -346,7 +349,7 @@ def run_feature_extraction(args) -> str | None:
             mask_file = None
 
             # Try pattern substitution
-            if '{t' in mask_pattern:
+            if "{t" in mask_pattern:
                 # Handle format specifiers like {t:03d}
                 try:
                     mask_filename = mask_pattern.format(t=t)
@@ -356,10 +359,10 @@ def run_feature_extraction(args) -> str | None:
 
             # Fallback to glob
             if mask_file is None or not mask_file.exists():
-                pattern = mask_pattern.replace('{t}', '*').replace('{t:03d}', '*')
+                pattern = mask_pattern.replace("{t}", "*").replace("{t:03d}", "*")
                 matches = list(masks_path.glob(pattern))
                 for m in matches:
-                    if f'T{t:03d}' in m.stem or f'T{t}' in m.stem:
+                    if f"T{t:03d}" in m.stem or f"T{t}" in m.stem:
                         mask_file = m
                         break
 
@@ -385,6 +388,7 @@ def run_feature_extraction(args) -> str | None:
                     if raw_path.is_file():
                         # Single file (ND2, CZI, etc.)
                         from bioio import BioImage
+
                         bio = BioImage(str(raw_path))
                         # Get data for timepoint t, channel ch
                         image = bio.get_image_data("ZYX", T=t, C=ch)

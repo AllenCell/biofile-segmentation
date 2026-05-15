@@ -12,7 +12,6 @@ import logging
 
 import numpy as np
 from scipy.optimize import linear_sum_assignment
-from scipy.spatial.distance import cdist
 
 from bfs2.utils.xp import (
     HAS_CUPY as USE_GPU,
@@ -31,12 +30,7 @@ except ImportError:
     cp = None
 
 
-def calculate_single_cost(
-    n_prev,
-    n_curr,
-    search_radius: float,
-    cost_weights: list[float]
-) -> float:
+def calculate_single_cost(n_prev, n_curr, search_radius: float, cost_weights: list[float]) -> float:
     """Calculate cost for a single nucleus pair (legacy matcher).
 
     Uses weighted combination of normalized distance and area difference.
@@ -77,10 +71,7 @@ def calculate_single_cost(
         dist = float(xp.sqrt(xp_sum((a - b) ** 2)))
 
     area_diff = abs(n_prev.area - n_curr.area) / max(n_prev.area, n_curr.area, 1)
-    cost = (
-        cost_weights[0] * (dist / search_radius) +
-        cost_weights[1] * area_diff
-    )
+    cost = cost_weights[0] * (dist / search_radius) + cost_weights[1] * area_diff
 
     return cost
 
@@ -95,13 +86,21 @@ def build_overlap_cost_matrix(
     search_radius: float,
     dist_weight: float,
     intersection_counts: np.ndarray | None,
-    dummy_cost: float = 2.0
+    dummy_cost: float = 2.0,
+    min_overlap_fraction: float = 0.05,
+    size_weight: float = 0.0,
+    motion_weight: float = 0.0,
+    predicted_positions: dict[int, tuple] | None = None,
+    z_scale: float = 1.0,
 ) -> np.ndarray:
-    """Build dense cost matrix using IoU + distance.
+    """Build dense cost matrix using IoU + distance + size + motion prediction.
 
-    Cost = (1 - IoU) + dist_weight * (distance / search_radius)
+    Cost = d/R + dist_weight * (1 - IoU) + size_weight * |a1 - a2| / max(a1, a2)
+           + motion_weight * ||candidate - predicted||_aniso / R
 
-    Pairs with <20% overlap in either direction are assigned dummy_cost.
+    Distance is the primary signal; overlap modulates via dist_weight.
+    Pairs with <min_overlap_fraction overlap in either direction use fallback
+    (same formula with IoU=0).
 
     Original lines: 1802-1862
 
@@ -127,6 +126,14 @@ def build_overlap_cost_matrix(
         Flattened intersection matrix from iou_matching module, or None.
     dummy_cost : float, optional
         Cost for non-overlapping pairs, by default 2.0.
+    size_weight : float, optional
+        Weight for area-similarity term in cost, by default 0.0.
+    motion_weight : float, optional
+        Weight for motion prediction term in cost, by default 0.0.
+    predicted_positions : dict[int, tuple] | None, optional
+        Maps prev label_id -> (z, y, x) predicted position in voxels.
+    z_scale : float, optional
+        Anisotropy correction: physical_z = voxel_z * z_scale, by default 1.0.
 
     Returns
     -------
@@ -137,10 +144,14 @@ def build_overlap_cost_matrix(
     n_curr = len(curr_nuclei)
     cost_mat = np.full((n_prev, n_curr), dummy_cost, dtype=np.float32)
 
+    # Pre-compute centroids (used by both overlap and distance-fallback paths)
+    cent_prev = np.asarray([n.centroid for n in prev_nuclei], dtype=np.float32)
+    cent_curr = np.asarray([n.centroid for n in curr_nuclei], dtype=np.float32)
+
     max_prev_label = int(prev_mask.max())
     max_curr_label = int(curr_mask.max())
 
-    # Reshape intersection counts to 2D matrix
+    # --- Overlap-based costs ---
     if intersection_counts is not None and intersection_counts.size:
         inter_mat = intersection_counts.reshape((max_prev_label + 1, max_curr_label + 1))
 
@@ -155,10 +166,7 @@ def build_overlap_cost_matrix(
         mask_keep = (
             (p_labels > 0)
             & (c_labels > 0)
-            & np.array([
-                pl in prev_label_to_idx and cl in curr_label_to_idx
-                for pl, cl in zip(p_labels, c_labels)
-            ])
+            & np.array([pl in prev_label_to_idx and cl in curr_label_to_idx for pl, cl in zip(p_labels, c_labels)])
         )
         p_labels = p_labels[mask_keep]
         c_labels = c_labels[mask_keep]
@@ -171,8 +179,8 @@ def build_overlap_cost_matrix(
             overlap_prev = inter_vals / xp.maximum(areas_prev[p_labels], 1)
             overlap_curr = inter_vals / xp.maximum(areas_curr[c_labels], 1)
 
-            # Filter by 20% threshold in both directions
-            good = (overlap_prev >= 0.20) & (overlap_curr >= 0.20)
+            # Filter by minimum overlap threshold in both directions
+            good = (overlap_prev >= min_overlap_fraction) & (overlap_curr >= min_overlap_fraction)
 
             if np.any(good):
                 p_labels = p_labels[good]
@@ -180,38 +188,68 @@ def build_overlap_cost_matrix(
                 inter_vals = inter_vals[good]
 
                 # Map to indices
-                p_indices = np.array(
-                    [prev_label_to_idx[pl] for pl in p_labels],
-                    dtype=np.int32
-                )
-                c_indices = np.array(
-                    [curr_label_to_idx[cl] for cl in c_labels],
-                    dtype=np.int32
-                )
+                p_indices = np.array([prev_label_to_idx[pl] for pl in p_labels], dtype=np.int32)
+                c_indices = np.array([curr_label_to_idx[cl] for cl in c_labels], dtype=np.int32)
 
-                # Compute centroids and distances
-                cent_prev = np.asarray(
-                    [n.centroid for n in prev_nuclei],
-                    dtype=np.float32
-                )
-                cent_curr = np.asarray(
-                    [n.centroid for n in curr_nuclei],
-                    dtype=np.float32
-                )
+                # Compute distances (with anisotropy correction)
                 diffs = cent_prev[p_indices] - cent_curr[c_indices]
+                diffs[:, 0] *= z_scale  # anisotropy correction on z
                 xp = get_array_module_from_array(diffs)
                 dists = xp.sqrt(xp_sum(diffs * diffs, axis=1))
 
                 # Compute IoU
-                overlap_frac = inter_vals / (
-                    areas_prev[p_labels] + areas_curr[c_labels] - inter_vals
-                )
+                overlap_frac = inter_vals / (areas_prev[p_labels] + areas_curr[c_labels] - inter_vals)
 
-                # Compute costs
-                costs = (1.0 - overlap_frac) + dist_weight * (
-                    dists / max(search_radius, 1e-6)
-                )
+                # Compute costs: distance-primary, overlap modulates
+                costs = (dists / max(search_radius, 1e-6)) + dist_weight * (1.0 - overlap_frac)
+
+                # Add size similarity term
+                if size_weight > 0:
+                    a_prev = areas_prev[p_labels].astype(np.float32)
+                    a_curr = areas_curr[c_labels].astype(np.float32)
+                    size_diff = np.abs(a_prev - a_curr) / np.maximum(a_prev, a_curr)
+                    costs = costs + size_weight * size_diff
+
+                # Add motion prediction term
+                if motion_weight > 0 and predicted_positions is not None:
+                    p_labels_np = p_labels
+                    motion_costs = np.zeros(len(p_labels_np), dtype=np.float32)
+                    for k in range(len(p_labels_np)):
+                        pred = predicted_positions.get(int(p_labels_np[k]))
+                        if pred is not None:
+                            curr_cent = curr_nuclei[c_indices[k]].centroid
+                            diff = np.array(pred, dtype=np.float32) - np.array(curr_cent, dtype=np.float32)
+                            diff[0] *= z_scale  # anisotropy correction on z
+                            motion_costs[k] = np.sqrt(np.sum(diff**2)) / max(search_radius, 1e-6)
+                    costs = costs + motion_weight * motion_costs
+
                 cost_mat[p_indices, c_indices] = costs.astype(np.float32)
+
+    # --- Distance-based fallback for zero-overlap pairs ---
+    # Pairs still at dummy_cost had no voxel overlap (e.g. 1-voxel z-shift).
+    # Add fallback costs so the Hungarian solver can assign them optimally.
+    if n_prev > 0 and n_curr > 0:
+        cent_prev_s = cent_prev.copy()
+        cent_prev_s[:, 0] *= z_scale
+        cent_curr_s = cent_curr.copy()
+        cent_curr_s[:, 0] *= z_scale
+        dist_all = np.sqrt(((cent_prev_s[:, None, :] - cent_curr_s[None, :, :]) ** 2).sum(axis=2))
+
+        needs_fallback = cost_mat >= dummy_cost - 1e-6
+        within_range = dist_all < search_radius
+        fallback_mask = needs_fallback & within_range
+
+        if np.any(fallback_mask):
+            d_norm = dist_all[fallback_mask] / max(search_radius, 1e-6)
+            fb_costs = d_norm + dist_weight  # unified: same formula with IoU=0
+
+            if size_weight > 0:
+                fi, fj = np.nonzero(fallback_mask)
+                a_p = np.array([prev_nuclei[i].area for i in fi], dtype=np.float32)
+                a_c = np.array([curr_nuclei[j].area for j in fj], dtype=np.float32)
+                fb_costs = fb_costs + size_weight * np.abs(a_p - a_c) / np.maximum(a_p, a_c)
+
+            cost_mat[fallback_mask] = fb_costs.astype(np.float32)
 
     return cost_mat
 
@@ -224,7 +262,7 @@ def solve_assignment(
     tracks_dict: dict,
     track_history_dict: dict,
     next_track_id_container: list,
-    cost_threshold: float = 1.0
+    cost_threshold: float = 1.0,
 ) -> tuple[set[int], set[int], dict[int, int]]:
     """Solve Hungarian assignment and create links.
 
@@ -306,7 +344,7 @@ def swap_if_better(
     tracks_dict: dict,
     track_history_dict: dict,
     next_track_id_container: list,
-    mitosis_cost_threshold: float = 0.7
+    mitosis_cost_threshold: float = 0.7,
 ) -> None:
     """Swap assignments if better overlap exists, or detect mitosis.
 
@@ -344,7 +382,7 @@ def swap_if_better(
     n_curr = len(curr_nuclei)
     next_track_id = next_track_id_container[0]
 
-    for curr_idx_unmatched in (set(range(n_curr)) - matched_curr):
+    for curr_idx_unmatched in set(range(n_curr)) - matched_curr:
         col = cost_matrix[:, curr_idx_unmatched]
         best_row = int(np.argmin(col))
         best_cost = float(col[best_row])
@@ -359,6 +397,13 @@ def swap_if_better(
 
             if not plausibility_check_fn(prev_n, curr_n):
                 continue
+
+            # Ensure prev has a valid track before linking
+            if prev_n.track_id is None or prev_n.track_id not in tracks_dict:
+                prev_n.track_id = next_track_id
+                tracks_dict[next_track_id] = [prev_n]
+                track_history_dict[next_track_id] = [prev_n.timepoint]
+                next_track_id += 1
 
             curr_n.track_id = prev_n.track_id
             curr_n.track_length = prev_n.track_length + 1
@@ -380,7 +425,7 @@ def swap_if_better(
         if old_cost < mitosis_cost_threshold and best_cost < mitosis_cost_threshold:
             parent_prev = prev_nuclei[best_row]
             child_n = curr_nuclei[curr_idx_unmatched]  # Second child
-            old_curr_n = curr_nuclei[old_curr_idx]     # First child (already linked)
+            old_curr_n = curr_nuclei[old_curr_idx]  # First child (already linked)
 
             if not plausibility_check_fn(parent_prev, child_n):
                 continue
@@ -427,10 +472,7 @@ def swap_if_better(
             try:
                 tracks_dict[prev_nuclei[best_row].track_id].remove(old_curr_n)
             except (ValueError, KeyError):
-                logger.debug(
-                    f"Warning: Could not remove nucleus from track "
-                    f"{prev_nuclei[best_row].track_id}"
-                )
+                logger.debug(f"Warning: Could not remove nucleus from track {prev_nuclei[best_row].track_id}")
 
             # Give it a fresh track ID (no parent linkage - starts new track)
             old_curr_n.track_id = next_track_id
@@ -440,7 +482,7 @@ def swap_if_better(
             track_history_dict[next_track_id] = [old_curr_n.timepoint]
             next_track_id += 1
 
-            matched_curr.remove(old_curr_idx)
+            matched_curr.discard(old_curr_idx)
 
             # Link the better nucleus
             prev_n = prev_nuclei[best_row]
@@ -473,7 +515,8 @@ def distance_rescue(
     tracks_dict: dict,
     track_history_dict: dict,
     next_track_id_container: list,
-    max_volume_ratio: float = 5.0
+    max_volume_ratio: float = 5.0,
+    z_scale: float = 1.0,
 ) -> None:
     """Distance-based fallback for unmatched nuclei.
 
@@ -506,6 +549,8 @@ def distance_rescue(
         Mutable container [next_track_id].
     max_volume_ratio : float, optional
         Maximum area ratio to allow, by default 5.0.
+    z_scale : float, optional
+        Anisotropy correction: physical_z = voxel_z * z_scale, by default 1.0.
     """
     n_prev = len(prev_nuclei)
     n_curr = len(curr_nuclei)
@@ -538,22 +583,27 @@ def distance_rescue(
     if not (prev_pts_list and curr_pts_list):
         return
 
-    # Compute distances (GPU if available)
+    # Compute distances with anisotropy correction (GPU if available)
     if USE_GPU:
         try:
             prev_pts = cp.asarray(prev_pts_list, dtype=cp.float32)
             curr_pts = cp.asarray(curr_pts_list, dtype=cp.float32)
             diffs = prev_pts[:, None, :] - curr_pts[None, :, :]
+            diffs[:, :, 0] *= z_scale  # anisotropy correction on z
             dists = cp.sqrt(cp.sum(diffs * diffs, axis=2))
             dists_np = cp.asnumpy(dists)
         except Exception:
             prev_pts = np.asarray(prev_pts_list, dtype=np.float32)
             curr_pts = np.asarray(curr_pts_list, dtype=np.float32)
-            dists_np = cdist(prev_pts, curr_pts)
+            diffs = prev_pts[:, None, :] - curr_pts[None, :, :]
+            diffs[:, :, 0] *= z_scale  # anisotropy correction on z
+            dists_np = np.sqrt(np.sum(diffs * diffs, axis=2))
     else:
         prev_pts = np.asarray(prev_pts_list, dtype=np.float32)
         curr_pts = np.asarray(curr_pts_list, dtype=np.float32)
-        dists_np = cdist(prev_pts, curr_pts)
+        diffs = prev_pts[:, None, :] - curr_pts[None, :, :]
+        diffs[:, :, 0] *= z_scale  # anisotropy correction on z
+        dists_np = np.sqrt(np.sum(diffs * diffs, axis=2))
 
     next_track_id = next_track_id_container[0]
 
@@ -565,13 +615,13 @@ def distance_rescue(
             continue
 
         curr_idx = indices_curr[jc]
+        if curr_idx in matched_curr:
+            continue
         prev_n = prev_nuclei[prev_idx]
         curr_n = curr_nuclei[curr_idx]
 
         # Volume ratio check
-        volume_ratio = max(prev_n.area, curr_n.area) / max(
-            min(prev_n.area, curr_n.area), 1
-        )
+        volume_ratio = max(prev_n.area, curr_n.area) / max(min(prev_n.area, curr_n.area), 1)
         if volume_ratio > max_volume_ratio:
             continue
 

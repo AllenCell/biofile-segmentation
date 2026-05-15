@@ -220,18 +220,15 @@ def test_build_denoise_command_dynamic_mode(temp_output_dir, tmp_path):
         "denoise_p_low": 1.0,
         "denoise_p_high": 99.0,
         "denoise_channels": "0",
-        "denoise_max_workers": 4,
-        "denoise_file_workers": 2,
+        "gpu_workers": 4,
+        "io_workers": 2,
         "denoise_black_offset": 100,
         "denoise_eval_mode": "slice",
         "save_raw": "False",
     }
 
     cmd = build_denoise_command(
-        raw_path=str(raw_file),
-        output_dir=temp_output_dir,
-        params=params,
-        cp3_env_name="cellpose3"
+        raw_path=str(raw_file), output_dir=temp_output_dir, params=params, cp3_env_name="cellpose3"
     )
 
     assert cmd is not None
@@ -262,8 +259,8 @@ def test_build_denoise_command_constant_mode(temp_output_dir, tmp_path):
     params = {
         "denoise_method": "Constant Rescaling",
         "denoise_channels": "0",
-        "denoise_max_workers": 4,
-        "denoise_file_workers": 2,
+        "gpu_workers": 4,
+        "io_workers": 2,
         "denoise_black_offset": 100,
         "denoise_eval_mode": "slice",
         "save_raw": "False",
@@ -274,10 +271,7 @@ def test_build_denoise_command_constant_mode(temp_output_dir, tmp_path):
     }
 
     cmd = build_denoise_command(
-        raw_path=str(raw_file),
-        output_dir=temp_output_dir,
-        params=params,
-        cp3_env_name="cellpose3"
+        raw_path=str(raw_file), output_dir=temp_output_dir, params=params, cp3_env_name="cellpose3"
     )
 
     assert cmd is not None
@@ -308,15 +302,12 @@ def test_build_denoise_command_with_timepoint_range(temp_output_dir, tmp_path):
     params = {
         "denoise_method": "Dynamic Rescaling",
         "denoise_channels": "0",
-        "denoise_max_workers": 4,
+        "gpu_workers": 4,
         "tp_range": "1-10",  # Timepoint range
     }
 
     cmd = build_denoise_command(
-        raw_path=str(raw_file),
-        output_dir=temp_output_dir,
-        params=params,
-        cp3_env_name="cellpose3"
+        raw_path=str(raw_file), output_dir=temp_output_dir, params=params, cp3_env_name="cellpose3"
     )
 
     assert cmd is not None
@@ -342,7 +333,7 @@ def test_build_denoise_command_with_scene(temp_output_dir, tmp_path):
     params = {
         "denoise_method": "Dynamic Rescaling",
         "denoise_channels": "0",
-        "denoise_max_workers": 4,
+        "gpu_workers": 4,
     }
 
     cmd = build_denoise_command(
@@ -350,7 +341,7 @@ def test_build_denoise_command_with_scene(temp_output_dir, tmp_path):
         output_dir=temp_output_dir,
         params=params,
         scene_idx=2,  # Scene index
-        cp3_env_name="cellpose3"
+        cp3_env_name="cellpose3",
     )
 
     assert cmd is not None
@@ -378,14 +369,11 @@ def test_build_denoise_command_with_cp3_python(temp_output_dir, tmp_path):
     params = {
         "denoise_method": "Dynamic Rescaling",
         "denoise_channels": "0",
-        "denoise_max_workers": 4,
+        "gpu_workers": 4,
     }
 
     cmd = build_denoise_command(
-        raw_path=str(raw_file),
-        output_dir=temp_output_dir,
-        params=params,
-        cp3_python=str(fake_python)
+        raw_path=str(raw_file), output_dir=temp_output_dir, params=params, cp3_python=str(fake_python)
     )
 
     assert cmd is not None
@@ -431,10 +419,7 @@ def test_build_denoise_command_save_raw_flag(temp_output_dir, tmp_path):
     }
 
     cmd = build_denoise_command(
-        raw_path=str(raw_file),
-        output_dir=temp_output_dir,
-        params=params,
-        cp3_env_name="cellpose3"
+        raw_path=str(raw_file), output_dir=temp_output_dir, params=params, cp3_env_name="cellpose3"
     )
 
     assert cmd is not None
@@ -448,7 +433,7 @@ def test_run_denoise_subprocess_mock():
     from bfs2.preprocessing.denoise import run_denoise_subprocess
 
     # Mock subprocess to avoid actual execution
-    with patch('subprocess.Popen') as mock_popen:
+    with patch("subprocess.Popen") as mock_popen:
         # Setup mock process
         mock_process = MagicMock()
         mock_process.stdout = ["Line 1\n", "Line 2\n", "Line 3\n"]
@@ -475,7 +460,7 @@ def test_run_denoise_subprocess_with_callback():
     def mock_callback(line):
         callback_lines.append(line)
 
-    with patch('subprocess.Popen') as mock_popen:
+    with patch("subprocess.Popen") as mock_popen:
         mock_process = MagicMock()
         mock_process.stdout = ["Output line 1\n", "Output line 2\n"]
         mock_process.wait.return_value = 0
@@ -495,7 +480,7 @@ def test_run_denoise_subprocess_error():
     """Test subprocess execution error handling."""
     from bfs2.preprocessing.denoise import run_denoise_subprocess
 
-    with patch('subprocess.Popen') as mock_popen:
+    with patch("subprocess.Popen") as mock_popen:
         # Simulate subprocess failure
         mock_popen.side_effect = Exception("Subprocess failed")
 
@@ -518,12 +503,7 @@ def test_denoise_cp3_missing_input_file(temp_output_dir):
     }
 
     with pytest.raises(FileNotFoundError):
-        denoise_cp3(
-            raw_path="nonexistent.nd2",
-            output_dir=temp_output_dir,
-            params=params,
-            cp3_env_name="cellpose3"
-        )
+        denoise_cp3(raw_path="nonexistent.nd2", output_dir=temp_output_dir, params=params, cp3_env_name="cellpose3")
 
 
 @pytest.mark.unit
@@ -548,10 +528,7 @@ def test_denoise_cp3_skip_if_exists(temp_output_dir, tmp_path):
 
     # Should skip and return exit_code=0
     exit_code, output_dir = denoise_cp3(
-        raw_path=str(raw_file),
-        output_dir=temp_output_dir,
-        params=params,
-        cp3_env_name="cellpose3"
+        raw_path=str(raw_file), output_dir=temp_output_dir, params=params, cp3_env_name="cellpose3"
     )
 
     assert exit_code == 0
@@ -578,7 +555,7 @@ def test_denoise_cp3_invalid_command_config(temp_output_dir, tmp_path):
             output_dir=temp_output_dir,
             params=params,
             cp3_python=None,
-            cp3_env_name=None  # Invalid: no environment specified
+            cp3_env_name=None,  # Invalid: no environment specified
         )
 
 
@@ -588,10 +565,7 @@ def test_denoise_batch_from_csv_mock(temp_output_dir, tmp_path):
     from bfs2.preprocessing.denoise import denoise_batch_from_csv
 
     # Create mock CSV with file paths
-    csv_data = pd.DataFrame({
-        'path': [str(tmp_path / "file1.nd2"), str(tmp_path / "file2.nd2")],
-        'valid': [True, True]
-    })
+    csv_data = pd.DataFrame({"path": [str(tmp_path / "file1.nd2"), str(tmp_path / "file2.nd2")], "valid": [True, True]})
 
     # Create fake files
     (tmp_path / "file1.nd2").touch()
@@ -606,20 +580,19 @@ def test_denoise_batch_from_csv_mock(temp_output_dir, tmp_path):
     params = {
         "denoise_method": "Dynamic Rescaling",
         "denoise_channels": "0",
-        "denoise_max_workers": 2,
+        "gpu_workers": 2,
     }
 
     # Mock both denoise_cp3 and resolve_denoise_input_path
-    with patch('bfs2.preprocessing.denoise.denoise_cp3') as mock_denoise, \
-         patch('bfs2.preprocessing.denoise.resolve_denoise_input_path') as mock_resolve:
+    with (
+        patch("bfs2.preprocessing.denoise.denoise_cp3") as mock_denoise,
+        patch("bfs2.preprocessing.denoise.resolve_denoise_input_path") as mock_resolve,
+    ):
         mock_denoise.return_value = (0, temp_output_dir)
         mock_resolve.return_value = temp_output_dir / "Raw" / "file1_S0"
 
         logger = denoise_batch_from_csv(
-            dataset_paths=csv_data,
-            output_base_dir=temp_output_dir,
-            params=params,
-            cp3_env_name="cellpose3"
+            dataset_paths=csv_data, output_base_dir=temp_output_dir, params=params, cp3_env_name="cellpose3"
         )
 
         # Should have called denoise (exact count depends on implementation)
@@ -633,10 +606,7 @@ def test_denoise_batch_error_handling(temp_output_dir, tmp_path):
     """Test batch denoising error handling."""
     from bfs2.preprocessing.denoise import denoise_batch_from_csv
 
-    csv_data = pd.DataFrame({
-        'path': [str(tmp_path / "file1.nd2"), str(tmp_path / "file2.nd2")],
-        'valid': [True, True]
-    })
+    csv_data = pd.DataFrame({"path": [str(tmp_path / "file1.nd2"), str(tmp_path / "file2.nd2")], "valid": [True, True]})
 
     # Create both files
     (tmp_path / "file1.nd2").touch()
@@ -654,19 +624,18 @@ def test_denoise_batch_error_handling(temp_output_dir, tmp_path):
     }
 
     # Mock denoise_cp3 and resolve path: first succeeds, second fails
-    with patch('bfs2.preprocessing.denoise.denoise_cp3') as mock_denoise, \
-         patch('bfs2.preprocessing.denoise.resolve_denoise_input_path') as mock_resolve:
+    with (
+        patch("bfs2.preprocessing.denoise.denoise_cp3") as mock_denoise,
+        patch("bfs2.preprocessing.denoise.resolve_denoise_input_path") as mock_resolve,
+    ):
         mock_denoise.side_effect = [
             (0, temp_output_dir),  # First call succeeds
-            FileNotFoundError("File not found")  # Second call fails
+            FileNotFoundError("File not found"),  # Second call fails
         ]
         mock_resolve.return_value = temp_output_dir / "Raw" / "file1_S0"
 
         logger = denoise_batch_from_csv(
-            dataset_paths=csv_data,
-            output_base_dir=temp_output_dir,
-            params=params,
-            cp3_env_name="cellpose3"
+            dataset_paths=csv_data, output_base_dir=temp_output_dir, params=params, cp3_env_name="cellpose3"
         )
 
         # Logger should exist and have records
@@ -691,15 +660,12 @@ def test_denoise_command_worker_configuration(temp_output_dir, tmp_path):
     params = {
         "denoise_method": "Dynamic Rescaling",
         "denoise_channels": "0",
-        "denoise_max_workers": 8,  # Custom worker count
-        "denoise_file_workers": 4,  # Custom file workers
+        "gpu_workers": 8,  # Custom worker count
+        "io_workers": 4,  # Custom file workers
     }
 
     cmd = build_denoise_command(
-        raw_path=str(raw_file),
-        output_dir=temp_output_dir,
-        params=params,
-        cp3_env_name="cellpose3"
+        raw_path=str(raw_file), output_dir=temp_output_dir, params=params, cp3_env_name="cellpose3"
     )
 
     assert cmd is not None
@@ -730,10 +696,7 @@ def test_denoise_eval_mode_configuration(temp_output_dir, tmp_path):
     }
 
     cmd = build_denoise_command(
-        raw_path=str(raw_file),
-        output_dir=temp_output_dir,
-        params=params_slice,
-        cp3_env_name="cellpose3"
+        raw_path=str(raw_file), output_dir=temp_output_dir, params=params_slice, cp3_env_name="cellpose3"
     )
 
     assert "--eval_mode" in cmd
@@ -747,10 +710,7 @@ def test_denoise_eval_mode_configuration(temp_output_dir, tmp_path):
     }
 
     cmd = build_denoise_command(
-        raw_path=str(raw_file),
-        output_dir=temp_output_dir,
-        params=params_3d,
-        cp3_env_name="cellpose3"
+        raw_path=str(raw_file), output_dir=temp_output_dir, params=params_3d, cp3_env_name="cellpose3"
     )
 
     assert "3d" in cmd

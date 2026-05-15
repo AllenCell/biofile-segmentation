@@ -788,7 +788,7 @@ if ($InstallCp3) {
         # Install PyTorch for GPU support if requested
         if ($InstallGpu) {
             Write-Host "  Installing PyTorch with CUDA for CP3..." -ForegroundColor Cyan
-            & uv pip install --python .venv-cp3 torch torchvision --index-url https://download.pytorch.org/whl/cu121 2>&1 | Write-Host
+            & uv pip install --python .venv-cp3 torch torchvision --index-url https://download.pytorch.org/whl/cu130 2>&1 | Write-Host
         } else {
             Write-Host "  Installing PyTorch CPU-only for CP3..." -ForegroundColor Cyan
             & uv pip install --python .venv-cp3 torch torchvision 2>&1 | Write-Host

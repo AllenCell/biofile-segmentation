@@ -55,8 +55,7 @@ import sys
 
 # Skip widget creation tests on headless CI environments
 _SKIP_WIDGET_TESTS = (
-    os.environ.get("CI", "false").lower() == "true" or
-    os.environ.get("DISPLAY", "") == "" and sys.platform == "linux"
+    os.environ.get("CI", "false").lower() == "true" or os.environ.get("DISPLAY", "") == "" and sys.platform == "linux"
 )
 
 
@@ -75,7 +74,7 @@ class TestWidgetCreation:
         widget = create_position_selector_widget(state, positions)
 
         assert widget is not None
-        assert hasattr(widget, 'position')
+        assert hasattr(widget, "scene_id")
         assert callable(widget)
 
     def test_create_track_filter_widget(self):
@@ -86,8 +85,8 @@ class TestWidgetCreation:
         widget = create_track_filter_widget(state)
 
         assert widget is not None
-        assert hasattr(widget, 'show_selected')
-        assert hasattr(widget, 'track_id')
+        assert hasattr(widget, "show_selected")
+        assert hasattr(widget, "track_id")
         assert callable(widget)
 
 
@@ -185,13 +184,15 @@ class TestTrackFiltering:
         state = VisualizationState()
 
         # Set up mock track data
-        state.current_track_data = np.array([
-            [1, 0, 50, 100, 200],
-            [1, 1, 51, 101, 201],
-            [2, 0, 60, 110, 210],
-            [2, 1, 61, 111, 211],
-            [3, 0, 70, 120, 220],
-        ])
+        state.current_track_data = np.array(
+            [
+                [1, 0, 50, 100, 200],
+                [1, 1, 51, 101, 201],
+                [2, 0, 60, 110, 210],
+                [2, 1, 61, 111, 211],
+                [3, 0, 70, 120, 220],
+            ]
+        )
 
         state.available_track_ids = [1, 2, 3]
 
@@ -220,11 +221,13 @@ class TestTrackFiltering:
         state = VisualizationState()
 
         # Set up mock track data
-        original_track_data = np.array([
-            [1, 0, 50, 100, 200],
-            [1, 1, 51, 101, 201],
-            [2, 0, 60, 110, 210],
-        ])
+        original_track_data = np.array(
+            [
+                [1, 0, 50, 100, 200],
+                [1, 1, 51, 101, 201],
+                [2, 0, 60, 110, 210],
+            ]
+        )
 
         state.current_track_data = original_track_data.copy()
         state.available_track_ids = [1, 2]

@@ -108,7 +108,7 @@ def get_array_module(backend: Backend = "numpy") -> Any:
     if backend in ("cupy", "gpu"):
         if not HAS_CUPY:
             raise ImportError(
-                "CuPy not available. Install with: pip install cupy-cuda12x"
+                "CuPy not available. Install with: pip install cupy-cuda13x"
             )
         return cp
     return np

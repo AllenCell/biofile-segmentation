@@ -152,8 +152,6 @@ def parse_arguments() -> argparse.Namespace:
                            help='Threshold method (default: robust). "robust" recommended for sparse foreground')
     roi_group.add_argument('--roi_percentile_value', type=float, default=95.0,
                            help='Percentile for percentile method (default: 95.0)')
-    roi_group.add_argument('--roi_skip_first_slice', action='store_true', default=True,
-                           help='Force z_min >= 1 (default: True)')
     roi_group.add_argument('--roi_top_z_include_margin', type=int, default=2,
                            help='Extend to top if within N slices (default: 2)')
     roi_group.add_argument('--save_roi_visualization', action='store_true', default=True,

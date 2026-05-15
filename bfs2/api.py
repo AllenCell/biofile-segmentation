@@ -199,7 +199,16 @@ def run_preprocessing(
                     crop_enabled=request.crop_enabled,
                     crop_percentage=request.crop_percentage,
                     progress_callback=adapted_progress,
-                    extra_params=request.extra_params,
+                    extra_params={
+                        **(request.extra_params or {}),
+                        "gpu_device": getattr(request, "gpu_device", 0),
+                        "gpu_devices": ",".join(
+                            str(d)
+                            for d in (getattr(request, "gpu_devices", None) or [getattr(request, "gpu_device", 0)])
+                        ),
+                        "gpu_slots_per_device": getattr(request, "gpu_slots_per_device", 1),
+                        "gpu_auto_tune": str(getattr(request, "gpu_auto_tune", True)).lower(),
+                    },
                 )
 
                 if preproc_result.get("success"):
@@ -263,6 +272,8 @@ def run_segmentation(
     request: SegmentationRequest,
     progress_callback: ProgressCallbackType = None,
     output_callback: OutputCallbackType = None,
+    gpu_scheduler: Any = None,
+    model_cache: Any = None,
 ) -> SegmentationResult:
     """
     Run the segmentation pipeline.
@@ -312,7 +323,7 @@ def run_segmentation(
         run_logger.start_step("segmentation")
 
         try:
-            with performance_timer("segmentation_total"):
+            with performance_timer("segmentation_api_call", scene=request.input_path.name):
                 # Validate inputs with descriptive errors
                 if not request.input_path.exists():
                     available_dirs = []
@@ -374,7 +385,8 @@ def run_segmentation(
                         "seg_nuclei_method": getattr(request, "nuclei_method", "2d_stitched"),
                         "seg_nuclei_flow_threshold": getattr(request, "nuclei_flow_threshold", 0.4),
                         "seg_nuclei_cellprob_threshold": getattr(request, "nuclei_cellprob_threshold", 0.0),
-                        "seg_nuclei_flow3d_smooth": getattr(request, "nuclei_flow3d_smooth", 2.0),
+                        "seg_nuclei_flow3d_smooth_z": getattr(request, "nuclei_flow3d_smooth_z", 3.0),
+                        "seg_nuclei_flow3d_smooth_xy": getattr(request, "nuclei_flow3d_smooth_xy", 0.0),
                         "seg_nuclei_min_size": getattr(request, "nuclei_min_size", 1000),
                         "seg_nuclei_stitch_threshold": getattr(request, "nuclei_stitch_threshold", 0.5),
                         "seg_nuclei_normalize": str(getattr(request, "nuclei_normalize", True)).lower(),
@@ -383,14 +395,15 @@ def run_segmentation(
                         "seg_cell_method": getattr(request, "cell_method", "2d_stitched"),
                         "seg_cell_flow_threshold": getattr(request, "cell_flow_threshold", 0.4),
                         "seg_cell_cellprob_threshold": getattr(request, "cell_cellprob_threshold", 0.0),
-                        "seg_cell_flow3d_smooth": getattr(request, "cell_flow3d_smooth", 2.0),
+                        "seg_cell_flow3d_smooth_z": getattr(request, "cell_flow3d_smooth_z", 3.0),
+                        "seg_cell_flow3d_smooth_xy": getattr(request, "cell_flow3d_smooth_xy", 0.0),
                         "seg_cell_min_size": getattr(request, "cell_min_size", 2000),
                         "seg_cell_stitch_threshold": getattr(request, "cell_stitch_threshold", 0.5),
                         "seg_cell_normalize": str(getattr(request, "cell_normalize", True)).lower(),
                         "seg_cell_niter": getattr(request, "cell_niter", 0),
                         # Shared Cellpose parameters
                         "seg_diameter": request.diameter or 0,
-                        "anisotropy_ratio": getattr(request, "anisotropy", 3.077),
+                        "anisotropy_ratio": getattr(request, "anisotropy", 1.0),
                         # Legacy parameters (for backwards compatibility)
                         "seg_flow_threshold": request.flow_threshold,
                         "seg_cellprob_threshold": request.cellprob_threshold,
@@ -404,12 +417,19 @@ def run_segmentation(
                         "seg_batch_size": getattr(request, "batch_size", 32),
                         "seg_downsample": getattr(request, "downsample", 2),
                         "seg_workers": getattr(request, "num_workers", 4),
+                        "seg_gpu_device": getattr(request, "gpu_device", 0),
+                        "seg_gpu_devices": ",".join(
+                            str(d)
+                            for d in (getattr(request, "gpu_devices", None) or [getattr(request, "gpu_device", 0)])
+                        ),
+                        "seg_gpu_slots_per_device": getattr(request, "gpu_slots_per_device", 1),
+                        "seg_gpu_auto_tune": str(getattr(request, "gpu_auto_tune", True)).lower(),
                         # ROI Detection
                         "seg_roi_enable": str(getattr(request, "roi_enable", True)).lower(),
                         "seg_roi_tile_size": getattr(request, "roi_tile_size", 512),
                         "seg_roi_threshold": getattr(request, "roi_threshold", 0.1),
                         "seg_roi_min_size": getattr(request, "roi_min_area", 10000),
-                        "seg_roi_padding": getattr(request, "roi_padding", "5,20,20"),
+                        "seg_roi_padding": getattr(request, "roi_padding", "5,8,8"),
                         "seg_edge_crop": getattr(request, "edge_crop", 50),
                         "seg_multi_roi_enable": str(getattr(request, "multi_roi", False)).lower(),
                         "seg_multi_roi_max_components": getattr(request, "max_rois", 5),
@@ -437,6 +457,14 @@ def run_segmentation(
                         "seg_boundary_mode": getattr(request, "boundary_mode", "none"),
                         "seg_keep_unmatched": str(getattr(request, "keep_unmatched", False)).lower(),
                         "seg_ensure_sequential": str(getattr(request, "ensure_sequential", True)).lower(),
+                        # GPU precision
+                        "seg_use_bfloat16": str(getattr(request, "use_bfloat16", False)).lower(),
+                        # Model compilation
+                        "seg_use_tensorrt": str(getattr(request, "use_tensorrt", False)).lower(),
+                        "seg_compile_model": str(getattr(request, "compile_model", False)).lower(),
+                        "seg_generate_performance_report": str(
+                            getattr(request, "generate_performance_report", False)
+                        ).lower(),
                         # Debug
                         "seg_debug_mode": str(getattr(request, "debug_mode", False)).lower(),
                         "seg_verbose_logging": str(getattr(request, "verbose_logging", True)).lower(),
@@ -446,6 +474,12 @@ def run_segmentation(
                         ).lower(),
                         "seg_save_roi_visualization": str(getattr(request, "save_roi_visualization", False)).lower(),
                         "seg_save_roi_binary_mask": str(getattr(request, "save_roi_binary_mask", False)).lower(),
+                        # Load from saved masks (skip Cellpose)
+                        "seg_load_from_seg_crops": str(getattr(request, "load_from_seg_crops", False)).lower(),
+                        # Fragment fixing
+                        "seg_fix_fragments_before": str(getattr(request, "fix_fragments_before", False)).lower(),
+                        "seg_fix_fragments_after": str(getattr(request, "fix_fragments_after", False)).lower(),
+                        "seg_fragment_max_pct": str((getattr(request, "fragment_max_pct", 0.1) or 0.1) * 100),
                         # Nuclei preprocessing parameters for 2D stitched method
                         "seg_stitch_percentile_low": getattr(request, "nuclei_percentile_low", 1.0),
                         "seg_stitch_percentile_high": getattr(request, "nuclei_percentile_high", 90.0),
@@ -496,6 +530,8 @@ def run_segmentation(
                         params=seg_params,
                         nuclei_input_override=getattr(request, "nuclei_input_override", None),
                         cyto_input_override=getattr(request, "cyto_input_override", None),
+                        gpu_scheduler=gpu_scheduler,
+                        model_cache=model_cache,
                     )
 
                     # Extract results from orchestrator output
@@ -671,99 +707,191 @@ def run_tracking(
                 # Track each position/channel group
                 all_results = []
                 total_groups = len(file_groups)
+                from concurrent.futures import ThreadPoolExecutor, as_completed
 
-                for idx, (position_key, file_list) in enumerate(file_groups.items()):
-                    if progress_callback:
-                        progress_callback(
-                            "tracking",
-                            idx,
-                            total_groups,
-                            f"Tracking {position_key[0]}/{position_key[1]}",
+                from .utils.gpu_scheduler import (
+                    GPUDeviceScheduler,
+                    autotune_gpu_slots_per_device,
+                    format_gpu_runtime_summary,
+                    resolve_gpu_devices,
+                )
+
+                use_gpu = bool(request.use_gpu)
+                gpu_devices = resolve_gpu_devices(
+                    getattr(request, "gpu_devices", None) or getattr(request, "gpu_device", 0),
+                    fallback=getattr(request, "gpu_device", 0),
+                    use_gpu=use_gpu,
+                )
+                auto_tune = bool(getattr(request, "gpu_auto_tune", True))
+                requested_slots = int(getattr(request, "gpu_slots_per_device", 1) or 1)
+                worker_count = max(1, int(getattr(request, "num_workers", 8)))
+                if use_gpu and auto_tune and gpu_devices:
+                    tuned = [
+                        autotune_gpu_slots_per_device(
+                            requested_slots=requested_slots,
+                            n_workers=worker_count,
+                            device=dev,
+                        )
+                        for dev in gpu_devices
+                    ]
+                    slots_per_device = max(1, min(tuned)) if tuned else requested_slots
+                else:
+                    slots_per_device = requested_slots
+
+                scheduler = GPUDeviceScheduler(
+                    devices=gpu_devices,
+                    slots_per_device=slots_per_device,
+                    use_gpu=use_gpu,
+                    label="tracking_api",
+                )
+                log.info(
+                    format_gpu_runtime_summary(
+                        use_gpu=use_gpu,
+                        devices=scheduler.devices,
+                        slots_per_device=scheduler.slots_per_device if scheduler.enabled else None,
+                        auto_tune=auto_tune,
+                    )
+                )
+
+                base_params = {
+                    # Linking parameters
+                    "search_radius": request.search_radius,
+                    "max_displacement": request.max_displacement,
+                    "gap_frames": request.gap_frames,
+                    "min_track_length": request.min_track_length,
+                    "max_gap_distance": getattr(request, "max_gap_distance", request.max_displacement),
+                    "physical_units": getattr(request, "physical_units", False),
+                    "search_radius_um": getattr(request, "search_radius_um", 10.0),
+                    # Output directory options
+                    "single_channel": single_channel_mode,  # Omit _C# suffix when True
+                    # Anisotropy
+                    "anisotropy_enabled": getattr(request, "anisotropy_enabled", True),
+                    "anisotropy_ratio": getattr(request, "anisotropy_ratio", 1.0),
+                    "auto_anisotropy": getattr(request, "auto_anisotropy", True),
+                    # Plausibility gates (used by overlap matcher)
+                    "max_jump_factor": getattr(request, "max_jump_factor", 1.8),
+                    "max_z_step": getattr(request, "max_z_step", None),
+                    "z_scale": getattr(request, "anisotropy_ratio", 1.0),
+                    "dist_weight_in_cost": getattr(request, "dist_weight_in_cost", 0.03),
+                    "min_overlap_fraction": getattr(request, "min_overlap_fraction", 0.05),
+                    # Cost function
+                    "cost_function": getattr(request, "cost_function", "iou"),
+                    "iou_threshold": request.iou_threshold,
+                    # Cost weights
+                    "size_weight": request.size_weight,
+                    "motion_weight": getattr(request, "motion_weight", 0.0),
+                    # Division handling
+                    "allow_division": request.allow_division,
+                    # Post-filtering
+                    "max_track_length": getattr(request, "max_track_length", 0),
+                    "min_displacement": getattr(request, "min_displacement", 0.0),
+                    "max_displacement_filter": getattr(request, "max_displacement_filter", 0.0),
+                    "must_start_before": getattr(request, "must_start_before", 0),
+                    "must_end_after": getattr(request, "must_end_after", 0),
+                    "max_gap_fraction": getattr(request, "max_gap_fraction", 0.2),
+                    "remove_edge": getattr(request, "remove_edge", True),
+                    "remove_incomplete": getattr(request, "remove_incomplete", False),
+                    "remove_division_artifacts": getattr(request, "remove_division_artifacts", True),
+                    # Processing options
+                    "use_gpu": request.use_gpu,
+                    "gpu_device": getattr(request, "gpu_device", 0),
+                    "gpu_devices": gpu_devices,
+                    "gpu_slots_per_device": slots_per_device,
+                    "gpu_auto_tune": auto_tune,
+                    "use_features": getattr(request, "use_features", False),
+                    "num_workers": getattr(request, "num_workers", 8),
+                    "chunk_frames": getattr(request, "chunk_frames", 100),
+                    "prefetch": getattr(request, "prefetch", 2),
+                    # Output options
+                    "output_format": getattr(request, "output_format", "parquet"),
+                    "save_lineage": getattr(request, "save_lineage", True),
+                    "save_cost_matrix": getattr(request, "save_cost_matrix", False),
+                    # Physical calibration (for statistics)
+                    "voxel_xy_um": getattr(request, "voxel_xy_um", None),
+                    "voxel_z_um": getattr(request, "voxel_z_um", None),
+                }
+
+                def _run_group(
+                    position_key: tuple[str, str], file_list: list[tuple[str, int]], assigned_device: int | None
+                ):
+                    with scheduler.acquire(assigned_device) as active_device:
+                        group_params = dict(base_params)
+                        if active_device is not None:
+                            group_params["gpu_device"] = int(active_device)
+                        return process_position_group(
+                            position_key=position_key,
+                            file_list=file_list,
+                            output_dir=tracks_dir,
+                            params=group_params,
+                            progress_callback=None,  # Handle at group level
+                            output_callback=output_callback,
+                            gpu_device=active_device,
                         )
 
-                    params = {
-                        # Linking parameters
-                        "search_radius": request.search_radius,
-                        "max_displacement": request.max_displacement,
-                        "gap_frames": request.gap_frames,
-                        "min_track_length": request.min_track_length,
-                        "max_gap_distance": getattr(request, "max_gap_distance", request.max_displacement),
-                        "physical_units": getattr(request, "physical_units", False),
-                        "search_radius_um": getattr(request, "search_radius_um", 10.0),
-                        # Output directory options
-                        "single_channel": single_channel_mode,  # Omit _C# suffix when True
-                        # Anisotropy
-                        "anisotropy_enabled": getattr(request, "anisotropy_enabled", True),
-                        "anisotropy_ratio": getattr(request, "anisotropy_ratio", 3.077),
-                        "auto_anisotropy": getattr(request, "auto_anisotropy", True),
-                        # Plausibility gates (used by overlap matcher)
-                        "max_jump_factor": getattr(request, "max_jump_factor", 2.0),
-                        "max_z_step": getattr(request, "max_z_step", None),
-                        "z_scale": getattr(request, "z_scale", 1.0),
-                        "dist_weight_in_cost": getattr(request, "dist_weight_in_cost", 0.5),
-                        # LAP Solver
-                        "solver_type": getattr(request, "solver_type", "lap"),
-                        "block_size": getattr(request, "block_size", 1000),
-                        "alternative_cost": getattr(request, "alternative_cost", 1.05),
-                        # Cost function
-                        "cost_function": getattr(request, "cost_function", "iou"),
-                        "iou_threshold": request.iou_threshold,
-                        # Cost weights
-                        "distance_weight": request.distance_weight,
-                        "size_weight": request.size_weight,
-                        "intensity_weight": request.intensity_weight,
-                        "shape_weight": getattr(request, "shape_weight", 0.0),
-                        "overlap_weight": getattr(request, "overlap_weight", 0.0),
-                        "motion_weight": getattr(request, "motion_weight", 0.0),
-                        "normalize_costs": getattr(request, "normalize_costs", True),
-                        # Division handling
-                        "allow_division": request.allow_division,
-                        "division_penalty": request.division_penalty,
-                        "min_division_interval": getattr(request, "min_division_interval", 5),
-                        "max_daughters": getattr(request, "max_daughters", 2),
-                        "division_size_ratio": getattr(request, "division_size_ratio", 0.3),
-                        "division_distance_factor": getattr(request, "division_distance_factor", 1.5),
-                        "use_intensity_drop": getattr(request, "use_intensity_drop", False),
-                        # Merge handling
-                        "allow_merge": request.allow_merge,
-                        "merge_penalty": request.merge_penalty,
-                        "max_merge_parents": getattr(request, "max_merge_parents", 2),
-                        # Post-filtering
-                        "max_track_length": getattr(request, "max_track_length", 0),
-                        "min_displacement": getattr(request, "min_displacement", 0.0),
-                        "max_displacement_filter": getattr(request, "max_displacement_filter", 0.0),
-                        "must_start_before": getattr(request, "must_start_before", 0),
-                        "must_end_after": getattr(request, "must_end_after", 0),
-                        "max_gap_fraction": getattr(request, "max_gap_fraction", 0.2),
-                        "remove_edge": getattr(request, "remove_edge", True),
-                        "remove_incomplete": getattr(request, "remove_incomplete", False),
-                        "remove_division_artifacts": getattr(request, "remove_division_artifacts", True),
-                        # Processing options
-                        "use_gpu": request.use_gpu,
-                        "gpu_device": getattr(request, "gpu_device", 0),
-                        "use_features": getattr(request, "use_features", False),
-                        "num_workers": getattr(request, "num_workers", 8),
-                        "chunk_frames": getattr(request, "chunk_frames", 100),
-                        "prefetch": getattr(request, "prefetch", 2),
-                        # Output options
-                        "output_format": getattr(request, "output_format", "parquet"),
-                        "save_lineage": getattr(request, "save_lineage", True),
-                        "save_cost_matrix": getattr(request, "save_cost_matrix", False),
-                    }
+                completed_groups = 0
+                if worker_count > 1 and total_groups > 1:
+                    with ThreadPoolExecutor(max_workers=worker_count) as executor:
+                        futures = {}
+                        for position_key, file_list in file_groups.items():
+                            assigned_device = scheduler.next_device() if scheduler.enabled else None
+                            future = executor.submit(_run_group, position_key, file_list, assigned_device)
+                            futures[future] = position_key
 
-                    group_result = process_position_group(
-                        position_key=position_key,
-                        file_list=file_list,
-                        output_dir=tracks_dir,
-                        params=params,
-                        progress_callback=None,  # Handle at group level
-                        output_callback=output_callback,
-                    )
-
-                    all_results.append(group_result)
-                    # Note: orchestrator returns 'total_tracks' in stats dict
-                    num_tracks += group_result.get("stats", {}).get("total_tracks", 0)
-                    num_frames = max(num_frames, len(file_list))
+                        for future in as_completed(futures):
+                            position_key = futures[future]
+                            try:
+                                group_result = future.result()
+                            except Exception as group_error:
+                                log.error(
+                                    f"Tracking group failed for {position_key[0]}/{position_key[1]}: {group_error}"
+                                )
+                                completed_groups += 1
+                                if progress_callback:
+                                    progress_callback(
+                                        "tracking",
+                                        completed_groups,
+                                        total_groups,
+                                        f"Failed {position_key[0]}/{position_key[1]}",
+                                    )
+                                continue
+                            all_results.append(group_result)
+                            num_tracks += group_result.get("stats", {}).get("total_tracks", 0)
+                            num_frames = max(num_frames, len(file_groups[position_key]))
+                            completed_groups += 1
+                            if progress_callback:
+                                progress_callback(
+                                    "tracking",
+                                    completed_groups,
+                                    total_groups,
+                                    f"Tracking {position_key[0]}/{position_key[1]}",
+                                )
+                else:
+                    for position_key, file_list in file_groups.items():
+                        assigned_device = scheduler.next_device() if scheduler.enabled else None
+                        try:
+                            group_result = _run_group(position_key, file_list, assigned_device)
+                        except Exception as group_error:
+                            log.error(f"Tracking group failed for {position_key[0]}/{position_key[1]}: {group_error}")
+                            completed_groups += 1
+                            if progress_callback:
+                                progress_callback(
+                                    "tracking",
+                                    completed_groups,
+                                    total_groups,
+                                    f"Failed {position_key[0]}/{position_key[1]}",
+                                )
+                            continue
+                        all_results.append(group_result)
+                        num_tracks += group_result.get("stats", {}).get("total_tracks", 0)
+                        num_frames = max(num_frames, len(file_list))
+                        completed_groups += 1
+                        if progress_callback:
+                            progress_callback(
+                                "tracking",
+                                completed_groups,
+                                total_groups,
+                                f"Tracking {position_key[0]}/{position_key[1]}",
+                            )
 
                 if progress_callback:
                     progress_callback("tracking", total_groups, total_groups, "Tracking complete")
@@ -971,6 +1099,13 @@ def run_features(
                     # Colocalization parameters
                     "cp_coloc_threshold": getattr(request, "cp_coloc_threshold", 15),
                     "cp_granularity_image_sample": getattr(request, "cp_granularity_image_sample", 0.25),
+                    # Neighbor configuration
+                    "cp_neighbor_distance_method": getattr(
+                        request, "cp_neighbor_distance_method", "Adjacent (touching)"
+                    ),
+                    "cp_neighbor_expand_distance": getattr(request, "cp_neighbor_expand_distance", 5),
+                    "cp_neighbor_mask_path": getattr(request, "cp_neighbor_mask_path", ""),
+                    "cp_neighbor_mask_pattern": getattr(request, "cp_neighbor_mask_pattern", ""),
                     # Additional measurements
                     "calc_neighbors": getattr(request, "calc_neighbors", False),
                     "n_neighbors": getattr(request, "n_neighbors", 5),
@@ -988,8 +1123,8 @@ def run_features(
                     "end_timepoint": getattr(request, "end_timepoint", -1),
                     "timepoint_step": getattr(request, "timepoint_step", 1),
                     # Physical calibration
-                    "voxel_xy_um": getattr(request, "voxel_xy_um", 0.65),
-                    "voxel_z_um": getattr(request, "voxel_z_um", 2.0),
+                    "voxel_xy_um": getattr(request, "voxel_xy_um", None),
+                    "voxel_z_um": getattr(request, "voxel_z_um", None),
                     "physical_units": getattr(request, "physical_units", True),
                     # Processing options
                     "use_gpu": request.use_gpu,
@@ -1007,6 +1142,9 @@ def run_features(
                     "csv_compression": getattr(request, "csv_compression", "none"),
                     "split_by_timepoint": getattr(request, "split_by_timepoint", False),
                     "include_metadata": getattr(request, "include_metadata", True),
+                    # Filename options
+                    "input_source": getattr(request, "input_source", ""),
+                    "add_timestamp": getattr(request, "add_timestamp", False),
                 }
 
                 try:
@@ -1032,9 +1170,29 @@ def run_features(
                     if progress_callback:
                         progress_callback("features", 1, 1, "Feature extraction complete (placeholder)")
 
-                # Determine output path
-                if request.output_format == "parquet":
-                    features_path = features_dir / "features.parquet"
+                # Determine output path from batch processor result
+                csv_path = None
+                if isinstance(feat_result, dict):
+                    csv_path = feat_result.get("output_path")
+
+                if csv_path is not None:
+                    csv_path = Path(csv_path)
+                    stem = csv_path.stem
+                    # Convert to requested format
+                    if request.output_format == "parquet" and csv_path.exists():
+                        import pandas as _pd
+
+                        features_path = csv_path.with_suffix(".parquet")
+                        _pd.read_csv(csv_path).to_parquet(features_path, index=False)
+                        csv_path.unlink()
+                    elif request.output_format == "hdf5" and csv_path.exists():
+                        import pandas as _pd
+
+                        features_path = csv_path.with_name(f"{stem}.h5")
+                        _pd.read_csv(csv_path).to_hdf(features_path, key="features", mode="w")
+                        csv_path.unlink()
+                    else:
+                        features_path = csv_path
                 else:
                     features_path = features_dir / "features.csv"
 

@@ -12,7 +12,10 @@ Measurement Types:
 
 from __future__ import annotations
 
+import inspect
 import logging
+import sys
+import time
 from dataclasses import dataclass
 from typing import Any
 
@@ -29,6 +32,7 @@ try:
         get_correlation_measurements,
         get_multimask_measurements,
     )
+
     HAS_CP_MEASURE = True
 
     # Patch cp_measure's get_intensity to fix 3D bug
@@ -36,68 +40,64 @@ try:
     # See: https://github.com/afermg/cp_measure/blob/main/src/cp_measure/core/measureobjectintensity.py
     def _patch_get_intensity():
         """
-        Patch get_intensity to work with 3D images.
+        Patch get_intensity to work with 3D images when needed.
 
-        The bug in cp_measure:
-            masked_image = pixels
-            if pixels.ndim == 2:
-                img = pixels.reshape(1, *pixels.shape)
-                masked_image = img
-
-        For 3D inputs, 'img' is never assigned but used later, causing UnboundLocalError.
-        The fix: add 'else: img = pixels' for 3D case.
+        Strategy:
+        1. Probe the currently installed function on a tiny 3D example.
+        2. Only if the known UnboundLocalError appears, apply source patch.
+        3. If source is unavailable (common in wheel/zip installs), avoid noisy warnings.
         """
-        import inspect
-
         from cp_measure.core import measureobjectintensity
 
+        original_get_intensity = measureobjectintensity.get_intensity
+
+        # Probe runtime behavior first. If this passes, no patch is required.
+        probe_labels = np.zeros((1, 2, 2), dtype=np.int32)
+        probe_labels[0, 0, 0] = 1
+        probe_pixels = np.ones((1, 2, 2), dtype=np.float32)
         try:
-            # Get the original source code
-            original_source = inspect.getsource(measureobjectintensity.get_intensity)
+            _ = original_get_intensity(probe_labels, probe_pixels)
+            return True
+        except UnboundLocalError as e:
+            # Continue only for the specific historical bug.
+            if "img" not in str(e):
+                logger.warning(f"cp_measure get_intensity failed during probe: {e}")
+                return False
+        except Exception:
+            # Non-bug exceptions are not patch targets here.
+            return True
 
-            # Check if the bug exists (img only set for 2D)
-            if "if pixels.ndim == 2:" in original_source and "else:" not in original_source.split("if pixels.ndim == 2:")[1].split("\n")[0:5]:
-                # Find the buggy pattern and fix it
-                # Original:
-                #     if pixels.ndim == 2:
-                #         img = pixels.reshape(1, *pixels.shape)
-                #         masked_image = img
-                # Fixed:
-                #     if pixels.ndim == 2:
-                #         img = pixels.reshape(1, *pixels.shape)
-                #         masked_image = img
-                #     else:
-                #         img = pixels
+        # Known bug detected: try source-based patch.
+        try:
+            original_source = inspect.getsource(original_get_intensity)
 
-                buggy_pattern = """if pixels.ndim == 2:
+            buggy_pattern = """if pixels.ndim == 2:
         img = pixels.reshape(1, *pixels.shape)
         masked_image = img"""
 
-                fixed_pattern = """if pixels.ndim == 2:
+            fixed_pattern = """if pixels.ndim == 2:
         img = pixels.reshape(1, *pixels.shape)
         masked_image = img
     else:
         img = pixels"""
 
-                if buggy_pattern in original_source:
-                    fixed_source = original_source.replace(buggy_pattern, fixed_pattern)
+            if buggy_pattern not in original_source:
+                logger.warning("cp_measure get_intensity 3D bug detected but patch pattern was not found")
+                return False
 
-                    # Compile and execute the fixed function
-                    # Get the module's globals for proper context
-                    module_globals = measureobjectintensity.__dict__.copy()
+            fixed_source = original_source.replace(buggy_pattern, fixed_pattern)
+            module_globals = measureobjectintensity.__dict__.copy()
+            exec(compile(fixed_source, "<patched>", "exec"), module_globals)
+            measureobjectintensity.get_intensity = module_globals["get_intensity"]
+            return True
 
-                    # Execute the fixed source to create the new function
-                    exec(compile(fixed_source, '<patched>', 'exec'), module_globals)
-
-                    # Replace the function in the module
-                    measureobjectintensity.get_intensity = module_globals['get_intensity']
-                    return True
-
+        except OSError:
+            # Source unavailable (e.g., zipped/compiled install). Avoid startup warning spam.
+            logger.info("cp_measure source unavailable; skipping source patch for get_intensity")
+            return False
         except Exception as e:
-            import sys
-            print(f"Warning: Failed to patch cp_measure get_intensity: {e}", file=sys.stderr)
-
-        return False
+            logger.warning(f"Failed to patch cp_measure get_intensity: {e}")
+            return False
 
     # Apply the patch
     _INTENSITY_PATCHED = _patch_get_intensity()
@@ -370,6 +370,7 @@ class CPMeasureConfig:
     This dataclass holds all configuration for cp_measure feature extraction,
     including which measurements to run and their parameters.
     """
+
     # Enable/disable measurement categories
     enable_intensity: bool = False
     enable_sizeshape: bool = False
@@ -436,8 +437,15 @@ class CPMeasureConfig:
     # Physical calibration (for 3D surface area)
     spacing: tuple[float, float, float] | None = None
 
+    # Neighbor parameters
+    neighbor_distance_method: str = "adjacent"  # "adjacent", "expand", or "within"
+    neighbor_expand_distance: int = 0  # Expansion distance (pixels) for "expand" method
+
     # GPU acceleration
     use_gpu: bool = False  # Use GPU-accelerated cp_measure (requires CuPy)
+
+    # Instrumentation
+    timing_logs: bool = False  # Emit per-stage timing logs to stderr
 
     def get_enabled_measurements(self) -> list[str]:
         """Return list of enabled measurement names."""
@@ -476,6 +484,37 @@ class CPMeasureConfig:
         """Check if any CellProfiler measurement is enabled."""
         return len(self.get_enabled_measurements()) > 0
 
+    def optimize_for_3d(self, ndim: int) -> CPMeasureConfig:
+        """Return a copy with reduced texture gray levels for 3D images.
+
+        GLCM cost scales as O(gray_levels^2). For 3D volumes the number of
+        voxel pairs per label is already large, so 64 gray levels (4K GLCM
+        cells) is sufficient vs 256 (65K cells).
+        """
+        if ndim < 3 or self.texture_gray_levels <= 64:
+            return self
+        from dataclasses import replace
+
+        return replace(self, texture_gray_levels=64)
+
+    def make_image_only_variant(self) -> CPMeasureConfig:
+        """Return a copy with mask-only measurements disabled.
+
+        Used when processing 2nd+ channel of the same mask: the first
+        channel already produced sizeshape, neighbors, overlap, zernike,
+        and ferret results which are mask-only (identical across channels).
+        """
+        from dataclasses import replace
+
+        return replace(
+            self,
+            enable_sizeshape=False,
+            enable_neighbors=False,
+            enable_overlap=False,
+            enable_zernike=False,
+            enable_ferret=False,
+        )
+
     def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary for serialization."""
         return {
@@ -510,6 +549,8 @@ class CPMeasureConfig:
             "coloc_threshold": self.coloc_threshold,
             "sizeshape_advanced": self.sizeshape_advanced,
             "sizeshape_new_features": self.sizeshape_new_features,
+            "use_gpu": self.use_gpu,
+            "timing_logs": self.timing_logs,
         }
 
     @classmethod
@@ -594,6 +635,7 @@ class CPMeasureConfig:
                 float(get_param_func(params, "voxel_xy_um", None) or 0),
             ),
             use_gpu=use_gpu,
+            timing_logs=str(get_param_func(params, "cp_timing_logs", "True")) == "True",
         )
 
 
@@ -622,6 +664,7 @@ def check_cp_measure_gpu_available() -> bool:
     """Check if GPU-accelerated cp_measure is available."""
     try:
         from .cp_measure_gpu import GPU_AVAILABLE
+
         return GPU_AVAILABLE
     except ImportError:
         return False
@@ -684,6 +727,7 @@ class GPUDataContext:
         if self.use_gpu:
             try:
                 import cupy as cp
+
                 self._cp = cp
 
                 # Single transfer to GPU
@@ -731,6 +775,7 @@ def run_cp_measurements(
     config: CPMeasureConfig,
     second_image: np.ndarray | None = None,
     second_mask: np.ndarray | None = None,
+    timing_context: str | None = None,
 ) -> dict[str, Any]:
     """
     Run CellProfiler measurements on a single timepoint.
@@ -747,6 +792,8 @@ def run_cp_measurements(
         Second channel for colocalization
     second_mask : np.ndarray | None
         Second mask for multi-mask measurements
+    timing_context : str | None
+        Optional context string (e.g., timepoint/channel/mask) for timing log labels.
 
     Returns
     -------
@@ -760,14 +807,41 @@ def run_cp_measurements(
     - Mask with sequential integer labels (1,2,3...) - use relabel_sequential if needed
     """
     if not HAS_CP_MEASURE:
-        raise ImportError(
-            "cp_measure package not installed. "
-            "Install with: pip install cp_measure"
-        )
+        raise ImportError("cp_measure package not installed. Install with: pip install cp_measure")
 
     from skimage.segmentation import relabel_sequential
 
     results = {}
+
+    timing_enabled = bool(getattr(config, "timing_logs", False))
+    timing_prefix = f" [{timing_context}]" if timing_context else ""
+
+    def _log_timing(stage: str, started_at: float) -> None:
+        if timing_enabled:
+            sys.stderr.write(f"[timing] CP{timing_prefix} {stage}: {time.perf_counter() - started_at:.4f}s\n")
+
+    t_total = time.perf_counter()
+
+    t0 = time.perf_counter()
+    # Defensive check: ensure inputs are numpy arrays (not tuples/lists)
+    # tifffile.imread can return lists for multi-series TIFFs
+    if not isinstance(mask, np.ndarray):
+        logger.warning(f"run_cp_measurements: mask is {type(mask).__name__}, converting to ndarray")
+        mask = np.asarray(mask)
+    if not isinstance(image, np.ndarray):
+        logger.warning(f"run_cp_measurements: image is {type(image).__name__}, converting to ndarray")
+        image = np.asarray(image)
+
+    # Fix dtype=object arrays from heterogeneous list/tuple conversion
+    if mask.dtype == object:
+        mask = np.asarray(mask, dtype=np.int32)
+    if image.dtype == object:
+        image = np.asarray(image, dtype=np.float32)
+    _log_timing("prepare_inputs", t0)
+
+    t0 = time.perf_counter()
+    # Auto-reduce texture gray levels for 3D volumes (GLCM cost is O(levels^2))
+    config = config.optimize_for_3d(image.ndim)
 
     # Normalize image to 0-1 range as required by cp_measure
     # Always use 65535 (uint16 max) as divisor for absolute 0-1 scale
@@ -780,23 +854,27 @@ def run_cp_measurements(
         second_image_norm = second_image.astype(np.float32) / NORM_SCALE
     else:
         second_image_norm = None
+    _log_timing("normalize_images", t0)
 
+    t0 = time.perf_counter()
     # Relabel mask to have sequential labels (required by cp_measure)
     # Keep forward_map to map results back to original labels
     mask_relabeled = mask.astype(np.int32)
-    mask_relabeled, forward_map, inverse_map = relabel_sequential(mask_relabeled)
-    # forward_map: original_label -> new_sequential_label
+    mask_relabeled, _forward_map, inverse_map = relabel_sequential(mask_relabeled)
     # inverse_map: new_sequential_label -> original_label
     # Store inverse_map in results so convert_cp_results_to_dataframe can use it
     results["__inverse_label_map__"] = inverse_map
 
     # Relabel second mask if provided
+    second_inverse_map = None
     if second_mask is not None:
         second_mask_relabeled = second_mask.astype(np.int32)
-        second_mask_relabeled, _, _ = relabel_sequential(second_mask_relabeled)
+        second_mask_relabeled, _, second_inverse_map = relabel_sequential(second_mask_relabeled)
     else:
         second_mask_relabeled = None
+    _log_timing("relabel_masks", t0)
 
+    t0 = time.perf_counter()
     # Get measurement functions (GPU or CPU based on config)
     if config.use_gpu:
         try:
@@ -805,6 +883,7 @@ def run_cp_measurements(
                 get_correlation_measurements_gpu,
                 get_multimask_measurements_gpu,
             )
+
             core_funcs = get_core_measurements_gpu(use_gpu=True)
             coloc_funcs = get_correlation_measurements_gpu(use_gpu=True)
             multi_funcs = get_multimask_measurements_gpu(use_gpu=True)
@@ -817,59 +896,129 @@ def run_cp_measurements(
         core_funcs = get_core_measurements()
         coloc_funcs = get_correlation_measurements()
         multi_funcs = get_multimask_measurements()
+    _log_timing("resolve_measurement_functions", t0)
+
+    t0 = time.perf_counter()
+    # Pre-transfer to GPU once (shared across all measurements)
+    # Each GPU measurement function's internal to_gpu() call becomes a no-op
+    # since the arrays already have __cuda_array_interface__
+    second_image_gpu = second_image_norm
+    second_mask_gpu = second_mask_relabeled
+    if config.use_gpu and check_cp_measure_gpu_available():
+        try:
+            import cupy as _cp
+
+            mask_gpu = _cp.asarray(mask_relabeled)
+            image_gpu = _cp.asarray(image_norm)
+            if second_image_norm is not None:
+                second_image_gpu = _cp.asarray(second_image_norm)
+            if second_mask_relabeled is not None:
+                second_mask_gpu = _cp.asarray(second_mask_relabeled)
+        except Exception:
+            mask_gpu = mask_relabeled
+            image_gpu = image_norm
+            second_image_gpu = second_image_norm
+            second_mask_gpu = second_mask_relabeled
+    else:
+        mask_gpu = mask_relabeled
+        image_gpu = image_norm
+    _log_timing("transfer_to_gpu", t0)
 
     # Run core measurements (3D supported via our patched get_intensity)
     if config.enable_intensity and "intensity" in core_funcs:
+        t_stage = time.perf_counter()
         try:
-            intensity_results = core_funcs["intensity"](mask_relabeled, image_norm)
+            intensity_results = core_funcs["intensity"](mask_gpu, image_gpu)
             results.update(intensity_results)
         except Exception as e:
-            logger.warning(f"Intensity measurement failed: {e}")
+            import traceback
+
+            logger.warning(f"Intensity measurement failed: {e}\n{traceback.format_exc()}")
+        finally:
+            _log_timing("intensity", t_stage)
 
     if config.enable_sizeshape and "sizeshape" in core_funcs:
+        t_stage = time.perf_counter()
         try:
-            sizeshape_results = core_funcs["sizeshape"](
-                mask_relabeled, image_norm,
-                calculate_advanced=config.sizeshape_advanced,
-                new_features=config.sizeshape_new_features,
-                spacing=config.spacing,
-            )
+            sizeshape_func = core_funcs["sizeshape"]
+            if timing_enabled:
+                try:
+                    n_objects = int(mask_relabeled.max()) if mask_relabeled.size else 0
+                    n_voxels = int(np.count_nonzero(mask_relabeled))
+                except Exception:
+                    n_objects = -1
+                    n_voxels = -1
+
+                impl_name = (
+                    f"{getattr(sizeshape_func, '__module__', 'unknown')}."
+                    f"{getattr(sizeshape_func, '__name__', 'sizeshape')}"
+                )
+                gpu_pref = bool(config.use_gpu)
+                gpu_ready = bool(check_cp_measure_gpu_available())
+                mode = "gpu" if (gpu_pref and gpu_ready) else "cpu"
+                if "cp_measure_gpu.measureobjectsizeshape" in impl_name and mask_relabeled.ndim == 3:
+                    mode = "gpu-native-3d"
+                elif gpu_pref and not gpu_ready:
+                    mode = "cpu-fallback(gpu-unavailable)"
+
+                sys.stderr.write(
+                    f"[timing] CP{timing_prefix} sizeshape_dispatch: mode={mode}, impl={impl_name}, "
+                    f"ndim={mask_relabeled.ndim}, objects={n_objects}, voxels={n_voxels}\n"
+                )
+
+            sizeshape_kwargs = {
+                "calculate_advanced": config.sizeshape_advanced,
+                "new_features": config.sizeshape_new_features,
+                "spacing": config.spacing,
+            }
+            try:
+                sig = inspect.signature(sizeshape_func)
+                if "timing_label" in sig.parameters:
+                    sizeshape_kwargs["timing_label"] = timing_context
+                if "timing_logs" in sig.parameters:
+                    sizeshape_kwargs["timing_logs"] = timing_enabled
+            except (TypeError, ValueError):
+                pass
+
+            sizeshape_results = sizeshape_func(mask_gpu, image_gpu, **sizeshape_kwargs)
             results.update(sizeshape_results)
         except Exception as e:
             logger.warning(f"SizeShape measurement failed: {e}")
+        finally:
+            _log_timing("sizeshape", t_stage)
 
     if config.enable_texture:
         if "texture" not in core_funcs:
-            import sys
             sys.stderr.write(f"[warn] Texture requested but not in core_funcs. Available: {list(core_funcs.keys())}\n")
         else:
             # Process each texture scale separately
             for scale in config.texture_scale_list:
+                t_stage = time.perf_counter()
                 try:
                     texture_results = core_funcs["texture"](
-                        mask_relabeled, image_norm,
+                        mask_gpu,
+                        image_gpu,
                         scale=scale,
                         gray_levels=config.texture_gray_levels,
                     )
                     # Add scale suffix to feature names for multiple scales
                     if len(config.texture_scale_list) > 1:
-                        texture_results = {
-                            f"{k}_scale{scale}": v for k, v in texture_results.items()
-                        }
+                        texture_results = {f"{k}_scale{scale}": v for k, v in texture_results.items()}
                     results.update(texture_results)
                 except Exception as e:
-                    import sys
                     import traceback
+
                     sys.stderr.write(f"[error] Texture measurement failed at scale {scale}: {e}\n")
                     sys.stderr.write(traceback.format_exc())
-    else:
-        if not config.enable_texture:
-            pass  # Texture not enabled, skip silently
+                finally:
+                    _log_timing(f"texture_scale_{scale}", t_stage)
 
     if config.enable_granularity and "granularity" in core_funcs:
+        t_stage = time.perf_counter()
         try:
             granularity_results = core_funcs["granularity"](
-                mask_relabeled, image_norm,
+                mask_gpu,
+                image_gpu,
                 subsample_size=config.granularity_subsample,
                 image_sample_size=config.granularity_image_sample,
                 element_size=config.granularity_element_size,
@@ -878,11 +1027,15 @@ def run_cp_measurements(
             results.update(granularity_results)
         except Exception as e:
             logger.warning(f"Granularity measurement failed: {e}")
+        finally:
+            _log_timing("granularity", t_stage)
 
     if config.enable_radial_distribution and "radial_distribution" in core_funcs:
+        t_stage = time.perf_counter()
         try:
             radial_results = core_funcs["radial_distribution"](
-                mask_relabeled, image_norm,
+                mask_gpu,
+                image_gpu,
                 scaled=config.radial_scaled,
                 bin_count=config.radial_bin_count,
                 maximum_radius=config.radial_max_radius,
@@ -890,89 +1043,142 @@ def run_cp_measurements(
             results.update(radial_results)
         except Exception as e:
             logger.warning(f"Radial distribution measurement failed: {e}")
+        finally:
+            _log_timing("radial_distribution", t_stage)
 
     if config.enable_radial_zernikes and "radial_zernikes" in core_funcs:
+        t_stage = time.perf_counter()
         try:
             radial_zern_results = core_funcs["radial_zernikes"](
-                mask_relabeled, image_norm,
+                mask_gpu,
+                image_gpu,
                 zernike_degree=config.zernike_degree,
             )
             results.update(radial_zern_results)
         except Exception as e:
             logger.warning(f"Radial Zernikes measurement failed: {e}")
+        finally:
+            _log_timing("radial_zernikes", t_stage)
 
     if config.enable_zernike and "zernike" in core_funcs:
+        t_stage = time.perf_counter()
         try:
             zernike_results = core_funcs["zernike"](
-                mask_relabeled, image_norm,
+                mask_gpu,
+                image_gpu,
                 zernike_numbers=config.zernike_degree,
             )
             results.update(zernike_results)
         except Exception as e:
             logger.warning(f"Zernike measurement failed: {e}")
+        finally:
+            _log_timing("zernike", t_stage)
 
     if config.enable_ferret and "ferret" in core_funcs:
+        t_stage = time.perf_counter()
         try:
-            ferret_results = core_funcs["ferret"](mask_relabeled, image_norm)
+            ferret_results = core_funcs["ferret"](mask_gpu, image_gpu)
             results.update(ferret_results)
         except Exception as e:
             logger.warning(f"Ferret measurement failed: {e}")
+        finally:
+            _log_timing("ferret", t_stage)
 
     # Run colocalization measurements (require second image)
-    if second_image_norm is not None:
+    if second_image_gpu is not None:
         if config.enable_pearson and "pearson" in coloc_funcs:
+            t_stage = time.perf_counter()
             try:
-                pearson_results = coloc_funcs["pearson"](image_norm, second_image_norm, mask_relabeled)
+                pearson_results = coloc_funcs["pearson"](image_gpu, second_image_gpu, mask_gpu)
                 results.update(pearson_results)
             except Exception as e:
                 logger.warning(f"Pearson colocalization measurement failed: {e}")
+            finally:
+                _log_timing("coloc_pearson", t_stage)
 
         if config.enable_manders and "manders_fold" in coloc_funcs:
+            t_stage = time.perf_counter()
             try:
                 manders_results = coloc_funcs["manders_fold"](
-                    image_norm, second_image_norm, mask_relabeled,
+                    image_gpu,
+                    second_image_gpu,
+                    mask_gpu,
                     thr=config.coloc_threshold,
                 )
                 results.update(manders_results)
             except Exception as e:
                 logger.warning(f"Manders colocalization measurement failed: {e}")
+            finally:
+                _log_timing("coloc_manders", t_stage)
 
         if config.enable_costes and "costes" in coloc_funcs:
+            t_stage = time.perf_counter()
             try:
                 costes_results = coloc_funcs["costes"](
-                    image_norm, second_image_norm, mask_relabeled,
+                    image_gpu,
+                    second_image_gpu,
+                    mask_gpu,
                     thr=config.coloc_threshold,
                 )
                 results.update(costes_results)
             except Exception as e:
                 logger.warning(f"Costes colocalization measurement failed: {e}")
+            finally:
+                _log_timing("coloc_costes", t_stage)
 
         if config.enable_rwc and "rwc" in coloc_funcs:
+            t_stage = time.perf_counter()
             try:
                 rwc_results = coloc_funcs["rwc"](
-                    image_norm, second_image_norm, mask_relabeled,
+                    image_gpu,
+                    second_image_gpu,
+                    mask_gpu,
                     thr=config.coloc_threshold,
                 )
                 results.update(rwc_results)
             except Exception as e:
                 logger.warning(f"RWC colocalization measurement failed: {e}")
+            finally:
+                _log_timing("coloc_rwc", t_stage)
 
     # Run multi-mask measurements (require second mask)
-    if second_mask_relabeled is not None:
+    if second_mask_gpu is not None:
         if config.enable_overlap and "overlap" in multi_funcs:
+            t_stage = time.perf_counter()
             try:
-                overlap_results = multi_funcs["overlap"](mask_relabeled, second_mask_relabeled)
+                overlap_results = multi_funcs["overlap"](mask_gpu, second_mask_gpu)
                 results.update(overlap_results)
             except Exception as e:
                 logger.warning(f"Overlap measurement failed: {e}")
+            finally:
+                _log_timing("overlap", t_stage)
 
         if config.enable_neighbors and "neighbors" in multi_funcs:
+            t_stage = time.perf_counter()
             try:
-                neighbors_results = multi_funcs["neighbors"](mask_relabeled, second_mask_relabeled)
+                neighbors_results = multi_funcs["neighbors"](
+                    mask_gpu,
+                    second_mask_gpu,
+                    distance_method=config.neighbor_distance_method,
+                    distance=config.neighbor_expand_distance,
+                )
+                # Remap NeighborLabelIDs from sequential to original labels
+                if "NeighborLabelIDs" in neighbors_results and second_inverse_map is not None:
+                    remapped = []
+                    for ids_str in neighbors_results["NeighborLabelIDs"]:
+                        if ids_str:
+                            orig_ids = [str(int(second_inverse_map[int(x)])) for x in ids_str.split(",")]
+                            remapped.append(",".join(orig_ids))
+                        else:
+                            remapped.append("")
+                    neighbors_results["NeighborLabelIDs"] = remapped
                 results.update(neighbors_results)
             except Exception as e:
                 logger.warning(f"Neighbors measurement failed: {e}")
+            finally:
+                _log_timing("neighbors", t_stage)
 
+    _log_timing("total", t_total)
     return results
 
 
@@ -1022,16 +1228,20 @@ def convert_cp_results_to_dataframe(
         # Number of objects is len(inverse_map) - 1 (excluding background)
         n_objects = len(inverse_map) - 1
         original_labels = inverse_map[1:]  # Skip background (index 0)
-        logger.info(f"[CP] Using inverse_map: n_objects={n_objects}, first 5 original_labels={list(original_labels[:5])}")
+        logger.info(
+            f"[CP] Using inverse_map: n_objects={n_objects}, first 5 original_labels={list(original_labels[:5])}"
+        )
     else:
         # Fallback: get unique labels from mask
         unique_labels = np.unique(labels)
         original_labels = unique_labels[unique_labels > 0]
         n_objects = len(original_labels)
-        logger.warning(f"[CP] No inverse_map found, using mask labels: n_objects={n_objects}, first 5={list(original_labels[:5])}")
+        logger.warning(
+            f"[CP] No inverse_map found, using mask labels: n_objects={n_objects}, first 5={list(original_labels[:5])}"
+        )
 
     # Log the results we got from cp_measure
-    result_keys = [k for k in results.keys() if not k.startswith('__')]
+    result_keys = [k for k in results.keys() if not k.startswith("__")]
     logger.info(f"[CP] Results contain {len(result_keys)} feature keys: {result_keys[:5]}...")
 
     # Validate that all result arrays have expected length
@@ -1044,42 +1254,32 @@ def convert_cp_results_to_dataframe(
     if mismatched_keys:
         logger.warning(f"[CP] Mismatched result lengths: {mismatched_keys[:5]}...")
 
-    rows = []
-    for i in range(n_objects):
-        original_label = int(original_labels[i])
-        row = {"object_id": original_label, "timepoint": timepoint}
+    # Build column suffix: _C{channel}_{compartment}
+    # e.g., cp_Area_C0_nuclei
+    suffix = ""
+    if channel is not None:
+        suffix += f"_C{channel}"
+    if mask_type is not None:
+        suffix += f"_{mask_type}"
 
-        # Add scene_id first (required for merge with GPU features)
-        if scene_id is not None:
-            row["scene_id"] = scene_id
+    # Vectorized column-based construction (no per-object Python loop)
+    data: dict[str, Any] = {
+        "object_id": original_labels.astype(int),
+        "timepoint": np.full(n_objects, timepoint, dtype=int),
+    }
+    if scene_id is not None:
+        data["scene_id"] = np.full(n_objects, scene_id)
+    if channel is not None:
+        data["cp_channel"] = np.full(n_objects, channel, dtype=int)
+    if mask_type is not None:
+        data["cp_mask_type"] = np.full(n_objects, mask_type)
 
-        # Add channel and mask type as separate metadata columns
-        if channel is not None:
-            row["cp_channel"] = channel
-        if mask_type is not None:
-            row["cp_mask_type"] = mask_type
+    for feature_name, values in results.items():
+        if isinstance(values, (list, np.ndarray)) and len(values) == n_objects:
+            data[f"cp_{feature_name}{suffix}"] = np.asarray(values)
+        elif isinstance(values, dict):
+            for sub_key, sub_values in values.items():
+                if isinstance(sub_values, (list, np.ndarray)) and len(sub_values) == n_objects:
+                    data[f"cp_{feature_name}_{sub_key}{suffix}"] = np.asarray(sub_values)
 
-        # Build column suffix: _C{channel}_{compartment}
-        # e.g., cp_Area_C0_nuclei
-        suffix = ""
-        if channel is not None:
-            suffix += f"_C{channel}"
-        if mask_type is not None:
-            suffix += f"_{mask_type}"
-
-        for feature_name, values in results.items():
-            if isinstance(values, (list, np.ndarray)):
-                if i < len(values):
-                    val = values[i]
-                    if isinstance(val, (np.floating, np.integer)):
-                        val = float(val) if np.issubdtype(type(val), np.floating) else int(val)
-                    row[f"cp_{feature_name}{suffix}"] = val
-            elif isinstance(values, dict):
-                # Nested dict (some measurements return this)
-                for sub_key, sub_values in values.items():
-                    if isinstance(sub_values, (list, np.ndarray)) and i < len(sub_values):
-                        row[f"cp_{feature_name}_{sub_key}{suffix}"] = sub_values[i]
-
-        rows.append(row)
-
-    return pd.DataFrame(rows)
+    return pd.DataFrame(data)

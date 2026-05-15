@@ -12,12 +12,22 @@ This module provides bridge functions for the new typed API.
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
+
+from bfs2.io.metadata_extractor import get_zarr_parent_if_resolution_level, is_zarr_directory
+from bfs2.utils.gpu_scheduler import (
+    GPUDeviceScheduler,
+    autotune_gpu_slots_per_device,
+    bind_gpu_device,
+    format_gpu_runtime_summary,
+    resolve_gpu_devices,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -27,17 +37,21 @@ def is_raw_format(path: Path | str) -> bool:
     path_str = str(path).lower()
 
     # URLs are always raw format (OME-ZARR)
-    if path_str.startswith(('http://', 'https://', 's3://', 'gs://')):
+    if path_str.startswith(("http://", "https://", "s3://", "gs://")):
+        return True
+
+    # Check for zarr directory (handles paths like .zarr/0 where suffix is not .zarr)
+    if is_zarr_directory(str(path)):
         return True
 
     # Check file extension
     suffix = Path(path_str).suffix.lower()
-    return suffix in ['.nd2', '.czi', '.zarr']
+    return suffix in [".nd2", ".czi", ".zarr"]
 
 
 def is_csv_file(path: Path | str) -> bool:
     """Check if path is a CSV file."""
-    return str(path).lower().endswith('.csv')
+    return str(path).lower().endswith(".csv")
 
 
 def run_preprocessing_pipeline(
@@ -137,18 +151,20 @@ def run_preprocessing_pipeline(
     params = dict(extra_params) if extra_params else {}
 
     # Override with explicit function arguments (these take precedence)
-    params.update({
-        "save_raw": str(save_raw).lower(),
-        "blackref_enabled": str(black_reference),
-        "blackref_mode": black_reference_mode,
-        "blackref_pixel_offset": str(black_reference_offset),
-        "zatt_enabled": str(z_attenuation),
-        "zatt_z_model": z_attenuation_model,
-        "denoise_enabled": str(denoise),
-        "denoise_model": denoise_model,
-        "crop_enabled": str(crop_enabled),
-        "crop_percentage": str(crop_percentage),
-    })
+    params.update(
+        {
+            "save_raw": str(save_raw).lower(),
+            "blackref_enabled": str(black_reference),
+            "blackref_mode": black_reference_mode,
+            "blackref_pixel_offset": str(black_reference_offset),
+            "zatt_enabled": str(z_attenuation),
+            "zatt_z_model": z_attenuation_model,
+            "denoise_enabled": str(denoise),
+            "denoise_model": denoise_model,
+            "crop_enabled": str(crop_enabled),
+            "crop_percentage": str(crop_percentage),
+        }
+    )
 
     if channels:
         params["channels_to_process"] = ",".join(channels)
@@ -176,7 +192,7 @@ def run_preprocessing_pipeline(
                 denoise_model=denoise_model,
                 progress_callback=progress_callback,
             )
-        elif is_raw_format(input_path) or str(input_path).startswith(('http://', 'https://')):
+        elif is_raw_format(input_path) or str(input_path).startswith(("http://", "https://")):
             # Single raw file: extract and process
             logger.info(f"Processing raw format file: {input_path}")
             return _process_single_raw_file(
@@ -248,16 +264,16 @@ def _process_csv_row(
     # Get per-file settings from CSV columns
     # Support both 'scene' (singular) and 'scenes' (plural) column names
     file_scene = None
-    if 'scene' in row.index and pd.notna(row.get('scene')):
-        file_scene = str(int(row['scene']))  # Single scene index as string
-    elif 'scenes' in row.index and pd.notna(row.get('scenes')):
-        file_scene = str(row['scenes'])  # Could be "all" or "0,1,2"
+    if "scene" in row.index and pd.notna(row.get("scene")):
+        file_scene = str(int(row["scene"]))  # Single scene index as string
+    elif "scenes" in row.index and pd.notna(row.get("scenes")):
+        file_scene = str(row["scenes"])  # Could be "all" or "0,1,2"
 
     # Build tp_range from tp_start/tp_end columns if present
     file_tp_range = None
-    if 'tp_start' in row.index and 'tp_end' in row.index:
-        tp_start = row.get('tp_start')
-        tp_end = row.get('tp_end')
+    if "tp_start" in row.index and "tp_end" in row.index:
+        tp_start = row.get("tp_start")
+        tp_end = row.get("tp_end")
         # Check for non-empty, non-NaN values
         tp_start_valid = pd.notna(tp_start) and str(tp_start).strip() != ""
         tp_end_valid = pd.notna(tp_end) and str(tp_end).strip() != ""
@@ -266,8 +282,10 @@ def _process_csv_row(
             tp_end_int = int(tp_end)
             # Auto-convert 0-based to 1-based with warning
             if tp_start_int == 0:
-                logger.warning(f"tp_start=0 detected - converting to 1-based indexing (tp_start=1, tp_end={tp_end_int + 1}). "
-                             f"Timepoints should be 1-based (1 = first timepoint).")
+                logger.warning(
+                    f"tp_start=0 detected - converting to 1-based indexing (tp_start=1, tp_end={tp_end_int + 1}). "
+                    f"Timepoints should be 1-based (1 = first timepoint)."
+                )
                 tp_start_int = 1
                 tp_end_int = tp_end_int + 1
             file_tp_range = f"{tp_start_int}-{tp_end_int}"
@@ -275,18 +293,18 @@ def _process_csv_row(
 
     # Get per-file channel selection if present
     file_channels = None
-    if 'channels' in row.index and pd.notna(row.get('channels')):
-        file_channels = str(row['channels'])
+    if "channels" in row.index and pd.notna(row.get("channels")):
+        file_channels = str(row["channels"])
 
     # Create per-file params with overrides
     file_params = dict(params)
     if file_tp_range:
-        file_params['tp_range'] = file_tp_range
+        file_params["tp_range"] = file_tp_range
     if file_channels:
-        file_params['channels_to_process'] = file_channels
+        file_params["channels_to_process"] = file_channels
 
     # Get per-file crop coordinates from CSV columns
-    crop_cols = ['crop_z_min', 'crop_z_max', 'crop_y_min', 'crop_y_max', 'crop_x_min', 'crop_x_max']
+    crop_cols = ["crop_z_min", "crop_z_max", "crop_y_min", "crop_y_max", "crop_x_min", "crop_x_max"]
     has_crop_coords = False
     for col in crop_cols:
         if col in row.index and pd.notna(row[col]):
@@ -294,26 +312,28 @@ def _process_csv_row(
             has_crop_coords = True
 
     if has_crop_coords:
-        logger.info(f"Per-file crop coords: Z[{file_params.get('crop_z_min', '?')}:{file_params.get('crop_z_max', '?')}], "
-                   f"Y[{file_params.get('crop_y_min', '?')}:{file_params.get('crop_y_max', '?')}], "
-                   f"X[{file_params.get('crop_x_min', '?')}:{file_params.get('crop_x_max', '?')}]")
+        logger.info(
+            f"Per-file crop coords: Z[{file_params.get('crop_z_min', '?')}:{file_params.get('crop_z_max', '?')}], "
+            f"Y[{file_params.get('crop_y_min', '?')}:{file_params.get('crop_y_max', '?')}], "
+            f"X[{file_params.get('crop_x_min', '?')}:{file_params.get('crop_x_max', '?')}]"
+        )
 
     # Also get crop_use_specific_timepoint and crop_timepoint if present
-    if 'crop_use_specific_timepoint' in row.index and pd.notna(row['crop_use_specific_timepoint']):
-        file_params['crop_use_specific_timepoint'] = row['crop_use_specific_timepoint']
-    if 'crop_timepoint' in row.index and pd.notna(row['crop_timepoint']):
-        file_params['crop_timepoint'] = int(row['crop_timepoint'])
+    if "crop_use_specific_timepoint" in row.index and pd.notna(row["crop_use_specific_timepoint"]):
+        file_params["crop_use_specific_timepoint"] = row["crop_use_specific_timepoint"]
+    if "crop_timepoint" in row.index and pd.notna(row["crop_timepoint"]):
+        file_params["crop_timepoint"] = int(row["crop_timepoint"])
 
     # Get per-file br_path from CSV row (overrides global black_reference_path)
     file_br_path = black_reference_path
-    if 'br_path' in row.index and pd.notna(row.get('br_path')):
-        row_br_path = str(row['br_path']).strip()
+    if "br_path" in row.index and pd.notna(row.get("br_path")):
+        row_br_path = str(row["br_path"]).strip()
         if row_br_path:
             file_br_path = Path(row_br_path)
             logger.info(f"Using per-file BR path from CSV: {file_br_path}")
 
     # Process this file
-    if is_raw_format(file_path) or str(file_path).startswith(('http://', 'https://')):
+    if is_raw_format(file_path) or str(file_path).startswith(("http://", "https://")):
         return _process_single_raw_file(
             raw_path=str(file_path),
             output_dir=output_dir,
@@ -364,6 +384,7 @@ def _process_single_stage(
     z_attenuation_model: str,
     denoise: bool,
     denoise_model: str,
+    gpu_device: int | None = None,
 ) -> dict[str, Any]:
     """Process a SINGLE preprocessing stage for one CSV row.
 
@@ -390,16 +411,16 @@ def _process_single_stage(
 
     # Get per-file settings from CSV columns
     file_scene = None
-    if 'scene' in row.index and pd.notna(row.get('scene')):
-        file_scene = str(int(row['scene']))
-    elif 'scenes' in row.index and pd.notna(row.get('scenes')):
-        file_scene = str(row['scenes'])
+    if "scene" in row.index and pd.notna(row.get("scene")):
+        file_scene = str(int(row["scene"]))
+    elif "scenes" in row.index and pd.notna(row.get("scenes")):
+        file_scene = str(row["scenes"])
 
     # Build tp_range from tp_start/tp_end columns if present
     file_tp_range = None
-    if 'tp_start' in row.index and 'tp_end' in row.index:
-        tp_start = row.get('tp_start')
-        tp_end = row.get('tp_end')
+    if "tp_start" in row.index and "tp_end" in row.index:
+        tp_start = row.get("tp_start")
+        tp_end = row.get("tp_end")
         # Check for non-empty, non-NaN values
         tp_start_valid = pd.notna(tp_start) and str(tp_start).strip() != ""
         tp_end_valid = pd.notna(tp_end) and str(tp_end).strip() != ""
@@ -408,8 +429,10 @@ def _process_single_stage(
             tp_end_int = int(tp_end)
             # Auto-convert 0-based to 1-based with warning
             if tp_start_int == 0:
-                logger.warning(f"tp_start=0 detected - converting to 1-based indexing (tp_start=1, tp_end={tp_end_int + 1}). "
-                             f"Timepoints should be 1-based (1 = first timepoint).")
+                logger.warning(
+                    f"tp_start=0 detected - converting to 1-based indexing (tp_start=1, tp_end={tp_end_int + 1}). "
+                    f"Timepoints should be 1-based (1 = first timepoint)."
+                )
                 tp_start_int = 1
                 tp_end_int = tp_end_int + 1
             file_tp_range = f"{tp_start_int}-{tp_end_int}"
@@ -417,24 +440,24 @@ def _process_single_stage(
     # Create per-file params with overrides
     file_params = dict(params)
     if file_tp_range:
-        file_params['tp_range'] = file_tp_range
+        file_params["tp_range"] = file_tp_range
 
     # Get per-file crop coordinates from CSV columns
-    crop_cols = ['crop_z_min', 'crop_z_max', 'crop_y_min', 'crop_y_max', 'crop_x_min', 'crop_x_max']
+    crop_cols = ["crop_z_min", "crop_z_max", "crop_y_min", "crop_y_max", "crop_x_min", "crop_x_max"]
     for col in crop_cols:
         if col in row.index and pd.notna(row[col]):
             file_params[col] = int(row[col])
 
     # Get per-file br_path from CSV row (overrides global black_reference_path)
     file_br_path = black_reference_path
-    if 'br_path' in row.index and pd.notna(row.get('br_path')):
-        row_br_path = str(row['br_path']).strip()
+    if "br_path" in row.index and pd.notna(row.get("br_path")):
+        row_br_path = str(row["br_path"]).strip()
         if row_br_path:
             file_br_path = Path(row_br_path)
 
     # Get file stem for identifying scene subdirectories
     if is_url_path(str(file_path)):
-        file_stem = get_path_stem(str(file_path)).replace('.ome', '')
+        file_stem = get_path_stem(str(file_path)).replace(".ome", "")
     else:
         file_stem = Path(file_path).stem
 
@@ -446,6 +469,29 @@ def _process_single_stage(
         if stage == "save_raw":
             raw_dir = output_dir / f"Raw{suffix}"
             raw_dir.mkdir(parents=True, exist_ok=True)
+
+            # Orchestrator-level skip check (avoids calling extract_scenes_to_tiff entirely)
+            skip_raw = str(file_params.get("raw_skip_if_exists", "True")).lower() in ("true", "1", "yes")
+            if skip_raw:
+                raw_skip_triggered = False
+                if scenes and scenes.lower() != "all":
+                    try:
+                        scene_indices_raw = [int(s.strip()) for s in str(scenes).split(",") if s.strip()]
+                        raw_skip_triggered = all(
+                            (raw_dir / f"{file_stem}_S{s_idx}").exists()
+                            and any((raw_dir / f"{file_stem}_S{s_idx}").glob("*.tif"))
+                            for s_idx in scene_indices_raw
+                        )
+                    except (ValueError, AttributeError):
+                        pass
+                else:
+                    # scenes == "all": check for any scene folders with TIFFs
+                    scene_dirs = [d for d in raw_dir.iterdir() if d.is_dir() and d.name.startswith(f"{file_stem}_S")] if raw_dir.exists() else []
+                    raw_skip_triggered = bool(scene_dirs) and all(any(d.glob("*.tif")) for d in scene_dirs)
+
+                if raw_skip_triggered:
+                    logger.info(f"[SKIP] Raw output already exists for {file_stem} scene(s) {scenes} - skipping")
+                    return {"success": True, "stage": stage}
 
             logger.info(f"[{stage}] Extracting raw TIFFs: {file_stem} scene={file_scene}")
             extract_scenes_to_tiff(
@@ -462,6 +508,35 @@ def _process_single_stage(
         elif stage == "extraction":
             extract_dir = output_dir / f"Raw{suffix}"
             extract_dir.mkdir(parents=True, exist_ok=True)
+
+            # Orchestrator-level skip check
+            skip_extract = str(file_params.get("raw_skip_if_exists", "True")).lower() in (
+                "true",
+                "1",
+                "yes",
+            )
+            if skip_extract:
+                ext_skip_triggered = False
+                if scenes and scenes.lower() != "all":
+                    try:
+                        scene_indices_ext = [int(s.strip()) for s in str(scenes).split(",") if s.strip()]
+                        ext_skip_triggered = all(
+                            (extract_dir / f"{file_stem}_S{s_idx}").exists()
+                            and any((extract_dir / f"{file_stem}_S{s_idx}").glob("*.tif"))
+                            for s_idx in scene_indices_ext
+                        )
+                    except (ValueError, AttributeError):
+                        pass
+                else:
+                    # scenes == "all": check for any scene folders with TIFFs
+                    scene_dirs = [d for d in extract_dir.iterdir() if d.is_dir() and d.name.startswith(f"{file_stem}_S")] if extract_dir.exists() else []
+                    ext_skip_triggered = bool(scene_dirs) and all(any(d.glob("*.tif")) for d in scene_dirs)
+
+                if ext_skip_triggered:
+                    logger.info(
+                        f"[SKIP] Extraction output already exists for {file_stem} scene(s) {scenes} - skipping"
+                    )
+                    return {"success": True, "stage": stage}
 
             logger.info(f"[{stage}] Extracting: {file_stem} scene={file_scene}")
             extract_scenes_to_tiff(
@@ -482,11 +557,36 @@ def _process_single_stage(
                 extract_dir = output_dir / f"BROffsetCorrected{suffix}"
             extract_dir.mkdir(parents=True, exist_ok=True)
 
+            # Skip if BR output already exists for this scene
+            skip_br = str(file_params.get("blackref_skip_if_exists", "True")).lower() in ("true", "1", "yes")
+            if skip_br:
+                br_skip_triggered = False
+                if scenes and scenes.lower() != "all":
+                    try:
+                        scene_indices_br = [int(s.strip()) for s in str(scenes).split(",") if s.strip()]
+                        br_skip_triggered = True
+                        for s_idx in scene_indices_br:
+                            br_scene_dir = extract_dir / f"{file_stem}_S{s_idx}"
+                            if not br_scene_dir.exists() or not any(br_scene_dir.glob("*.tif")):
+                                br_skip_triggered = False
+                                break
+                    except (ValueError, AttributeError):
+                        pass
+                else:
+                    # scenes == "all": check for any scene folders with TIFFs
+                    br_scene_dirs = [d for d in extract_dir.iterdir() if d.is_dir() and d.name.startswith(f"{file_stem}_S")] if extract_dir.exists() else []
+                    br_skip_triggered = bool(br_scene_dirs) and all(any(d.glob("*.tif")) for d in br_scene_dirs)
+
+                if br_skip_triggered:
+                    logger.info(f"[SKIP] BR output already exists for {file_stem} scene(s) {scenes} - skipping")
+                    return {"success": True, "stage": stage}
+
             # Check if we can reuse saved raw TIFFs
             raw_dir = output_dir / f"Raw{suffix}"
             raw_tiffs_exist = raw_dir.exists() and any(
                 d.is_dir() and d.name.startswith(file_stem) and any(d.glob("*.tif"))
-                for d in raw_dir.iterdir() if d.is_dir()
+                for d in raw_dir.iterdir()
+                if d.is_dir()
             )
 
             if black_reference_mode == "offset":
@@ -494,16 +594,25 @@ def _process_single_stage(
                     logger.info(f"[{stage}] Applying offset {black_reference_offset} to saved raw: {file_stem}")
                     from .black_reference import apply_fixed_offset_to_tiffs
 
+                    # Parse channel selection
+                    br_channels_to_correct = None
+                    br_channels_str = file_params.get("blackref_channels", "all") if file_params else "all"
+                    if br_channels_str and str(br_channels_str).lower() != "all":
+                        try:
+                            br_channels_to_correct = {
+                                int(x.strip()) for x in str(br_channels_str).split(",") if x.strip()
+                            }
+                        except (ValueError, TypeError):
+                            br_channels_to_correct = None
+
                     # Filter to only requested scenes to avoid processing stale folders
-                    all_scene_dirs = [
-                        d for d in raw_dir.iterdir()
-                        if d.is_dir() and d.name.startswith(file_stem)
-                    ]
+                    all_scene_dirs = [d for d in raw_dir.iterdir() if d.is_dir() and d.name.startswith(file_stem)]
                     if scenes and scenes.lower() != "all":
                         try:
                             requested_indices = {int(s.strip()) for s in str(scenes).split(",") if s.strip()}
                             scene_subdirs = [
-                                d for d in all_scene_dirs
+                                d
+                                for d in all_scene_dirs
                                 if any(d.name.endswith(f"_S{idx}") for idx in requested_indices)
                             ]
                         except ValueError:
@@ -519,6 +628,7 @@ def _process_single_stage(
                             out_path=str(scene_out),
                             offset_value=black_reference_offset,
                             skip_if_exists=True,
+                            channels_to_correct=br_channels_to_correct,
                         )
                 else:
                     logger.info(f"[{stage}] Extracting with offset {black_reference_offset}: {file_stem}")
@@ -552,16 +662,12 @@ def _process_single_stage(
                     input_dir = temp_dir
 
                 # Filter to only requested scenes to avoid processing stale folders
-                all_scene_dirs = [
-                    d for d in input_dir.iterdir()
-                    if d.is_dir() and d.name.startswith(file_stem)
-                ]
+                all_scene_dirs = [d for d in input_dir.iterdir() if d.is_dir() and d.name.startswith(file_stem)]
                 if scenes and scenes.lower() != "all":
                     try:
                         requested_indices = {int(s.strip()) for s in str(scenes).split(",") if s.strip()}
                         scene_subdirs = [
-                            d for d in all_scene_dirs
-                            if any(d.name.endswith(f"_S{idx}") for idx in requested_indices)
+                            d for d in all_scene_dirs if any(d.name.endswith(f"_S{idx}") for idx in requested_indices)
                         ]
                     except ValueError:
                         scene_subdirs = all_scene_dirs
@@ -580,6 +686,7 @@ def _process_single_stage(
                             br_manual = {"C0": str(file_br_path)}
                         else:
                             from .black_reference import find_black_reference_files
+
                             br_manual = {ch: str(p) for ch, p in find_black_reference_files(file_br_path).items()}
                         br_auto = False
 
@@ -593,15 +700,38 @@ def _process_single_stage(
                     if any(file_params.get(k) for k in crop_keys):
                         crop_region = {k: int(file_params.get(k, 0)) for k in crop_keys if file_params.get(k)}
 
+                    # Parse channel_name_map for BR channel matching
+                    channel_name_map = None
+                    channel_name_map_str = file_params.get("channel_name_map", "") if file_params else ""
+                    if channel_name_map_str:
+                        try:
+                            channel_name_map = json.loads(channel_name_map_str)
+                        except (json.JSONDecodeError, TypeError):
+                            channel_name_map = None
+
+                    # Parse blackref_channels selection (same pattern as zatt_channels)
+                    br_channels_to_correct = None
+                    br_channels_str = file_params.get("blackref_channels", "all") if file_params else "all"
+                    if br_channels_str and str(br_channels_str).lower() != "all":
+                        try:
+                            br_channels_to_correct = {
+                                int(x.strip()) for x in str(br_channels_str).split(",") if x.strip()
+                            }
+                        except (ValueError, TypeError):
+                            br_channels_to_correct = None
+
                     run_black_reference_subtraction(
                         in_path=str(scene_dir),
                         out_path=str(scene_out),
                         br_auto_detect=br_auto,
                         br_manual_paths=br_manual,
                         skip_if_exists=True,
-                        workers=int(file_params.get("blackref_workers", 8)) if file_params else 8,
+                        workers=int(file_params.get("cpu_workers", 8)) if file_params else 8,
                         scene_index=scene_idx,
                         crop_region=crop_region,
+                        channel_name_map=channel_name_map,
+                        channels_to_correct=br_channels_to_correct,
+                        params_dict=file_params,
                     )
 
             return {"success": True, "stage": stage}
@@ -626,16 +756,12 @@ def _process_single_stage(
             za_output.mkdir(parents=True, exist_ok=True)
 
             # Filter to only requested scenes to avoid processing stale folders
-            all_scene_dirs = [
-                d for d in input_base.iterdir()
-                if d.is_dir() and d.name.startswith(file_stem)
-            ]
+            all_scene_dirs = [d for d in input_base.iterdir() if d.is_dir() and d.name.startswith(file_stem)]
             if scenes and scenes.lower() != "all":
                 try:
                     requested_indices = {int(s.strip()) for s in str(scenes).split(",") if s.strip()}
                     scene_subdirs = [
-                        d for d in all_scene_dirs
-                        if any(d.name.endswith(f"_S{idx}") for idx in requested_indices)
+                        d for d in all_scene_dirs if any(d.name.endswith(f"_S{idx}") for idx in requested_indices)
                     ]
                 except ValueError:
                     scene_subdirs = all_scene_dirs
@@ -647,15 +773,16 @@ def _process_single_stage(
                 scene_out.mkdir(parents=True, exist_ok=True)
 
                 logger.info(f"[{stage}] Processing: {scene_dir.name}")
-                run_z_attenuation_correction(
-                    input_dir=str(scene_dir),
-                    output_dir=str(scene_out),
-                    z_model=z_attenuation_model,
-                    use_gpu=file_params.get("zatt_use_gpu", True),
-                    skip_if_exists=True,
-                    params_dict=file_params,
-                    regenerate_plots_only=file_params.get("zatt_regenerate_plots_only", False),
-                )
+                with bind_gpu_device(gpu_device):
+                    run_z_attenuation_correction(
+                        input_dir=str(scene_dir),
+                        output_dir=str(scene_out),
+                        z_model=z_attenuation_model,
+                        use_gpu=file_params.get("zatt_use_gpu", True),
+                        skip_if_exists=True,
+                        params_dict=file_params,
+                        regenerate_plots_only=file_params.get("zatt_regenerate_plots_only", False),
+                    )
 
             return {"success": True, "stage": stage}
 
@@ -694,16 +821,12 @@ def _process_single_stage(
             cp3_env_name = file_params.get("cp3_env_name", "bfs2-cp3")
 
             # Filter to only requested scenes to avoid processing stale folders
-            all_scene_dirs = [
-                d for d in input_base.iterdir()
-                if d.is_dir() and d.name.startswith(file_stem)
-            ]
+            all_scene_dirs = [d for d in input_base.iterdir() if d.is_dir() and d.name.startswith(file_stem)]
             if scenes and scenes.lower() != "all":
                 try:
                     requested_indices = {int(s.strip()) for s in str(scenes).split(",") if s.strip()}
                     scene_subdirs = [
-                        d for d in all_scene_dirs
-                        if any(d.name.endswith(f"_S{idx}") for idx in requested_indices)
+                        d for d in all_scene_dirs if any(d.name.endswith(f"_S{idx}") for idx in requested_indices)
                     ]
                 except ValueError:
                     scene_subdirs = all_scene_dirs
@@ -715,6 +838,10 @@ def _process_single_stage(
                 scene_out.mkdir(parents=True, exist_ok=True)
 
                 logger.info(f"[{stage}] Denoising: {scene_dir.name}")
+                # Denoise manages its own multi-GPU parallelism via subprocess.
+                # Do NOT restrict CUDA_VISIBLE_DEVICES — the subprocess needs
+                # to see ALL GPUs so it can load one model per device and
+                # round-robin timepoints across them for parallel inference.
                 denoise_cp3(
                     raw_path=str(scene_dir),
                     output_dir=scene_out,
@@ -722,6 +849,7 @@ def _process_single_stage(
                     scene_idx=None,
                     cp3_python=cp3_python if cp3_python else None,
                     cp3_env_name=cp3_env_name,
+                    gpu_device=None,
                 )
 
             return {"success": True, "stage": stage}
@@ -760,7 +888,7 @@ def _process_csv_batch(
 
     # Find path column (handle various names)
     path_col = None
-    for col in ['path', 'Path', 'file_path', 'File Path', 'filepath', 'FilePath']:
+    for col in ["path", "Path", "file_path", "File Path", "filepath", "FilePath"]:
         if col in df.columns:
             path_col = col
             break
@@ -769,8 +897,8 @@ def _process_csv_batch(
         raise ValueError(f"CSV must have a path column. Found columns: {list(df.columns)}")
 
     # Filter to selected files if 'selected' column exists
-    if 'selected' in df.columns:
-        df = df[df['selected']]
+    if "selected" in df.columns:
+        df = df[df["selected"]]
 
     if len(df) == 0:
         raise ValueError("No files selected for processing in CSV")
@@ -782,6 +910,32 @@ def _process_csv_batch(
 
     # Get parallel scene processing setting (default: 4 scenes in parallel)
     parallel_scenes = int(params.get("parallel_scenes", 4))
+    requested_gpu_slots = int(params.get("gpu_slots_per_device", 1) or 1)
+    gpu_auto_tune = str(params.get("gpu_auto_tune", "True")).lower() in ("true", "1", "yes")
+    gpu_devices = resolve_gpu_devices(
+        params.get("gpu_devices", params.get("gpu_device", "0")),
+        fallback=int(params.get("gpu_device", 0)),
+        use_gpu=True,
+    )
+    if gpu_auto_tune and gpu_devices:
+        tuned_slots = [
+            autotune_gpu_slots_per_device(
+                requested_slots=requested_gpu_slots,
+                n_workers=parallel_scenes,
+                device=dev,
+            )
+            for dev in gpu_devices
+        ]
+        gpu_slots_per_device = max(1, min(tuned_slots)) if tuned_slots else requested_gpu_slots
+    else:
+        gpu_slots_per_device = max(1, requested_gpu_slots)
+
+    gpu_scheduler = GPUDeviceScheduler(
+        devices=gpu_devices,
+        slots_per_device=gpu_slots_per_device,
+        use_gpu=True,
+        label="preprocess",
+    )
 
     # STAGE-BY-STAGE PROCESSING: Process ALL scenes through each stage before moving to next
     # This ensures all raw extractions complete before any offset corrections start, etc.
@@ -792,6 +946,15 @@ def _process_csv_batch(
         # All rows are different scenes from same file - use stage-by-stage processing
         logger.info(f"Processing {len(df)} scenes STAGE-BY-STAGE (all scenes complete each stage before next)")
         logger.info(f"  Using {parallel_scenes} parallel workers per stage")
+        logger.info(
+            "  "
+            + format_gpu_runtime_summary(
+                use_gpu=True,
+                devices=gpu_scheduler.devices,
+                slots_per_device=gpu_scheduler.slots_per_device if gpu_scheduler.enabled else None,
+                auto_tune=gpu_auto_tune,
+            )
+        )
 
         # Collect all rows for batch processing
         all_rows = [(idx, row) for idx, row in df.iterrows()]
@@ -815,17 +978,38 @@ def _process_csv_batch(
         # Process each stage for ALL scenes before moving to next stage
         for stage_name in stages_to_run:
             logger.info(f"=== STAGE: {stage_name.upper()} - Processing all {len(df)} scenes ===")
+            stage_use_gpu = False
+            if stage_name == "z_attenuation":
+                stage_use_gpu = str(params.get("zatt_use_gpu", "True")).lower() in ("true", "1", "yes")
+            # Denoise manages its own multi-GPU parallelism internally via
+            # subprocess with per-device model loading.  Do NOT acquire a
+            # single GPU slot from the scheduler — that would restrict
+            # CUDA_VISIBLE_DEVICES to one device and defeat multi-GPU.
 
             if progress_callback:
                 progress_callback("preprocessing", 0, len(df), f"Stage: {stage_name}")
 
-            def process_stage_for_row(row_data, current_stage):
+            def process_stage_for_row(row_data, current_stage, assigned_device: int | None):
                 idx, row = row_data
+                # Build per-row params with crop coordinates from CSV row
+                row_params = dict(params) if params else {}
+                crop_cols = [
+                    "crop_z_min",
+                    "crop_z_max",
+                    "crop_y_min",
+                    "crop_y_max",
+                    "crop_x_min",
+                    "crop_x_max",
+                ]
+                for col in crop_cols:
+                    if col in row.index and pd.notna(row[col]):
+                        row_params[col] = int(row[col])
+
                 return _process_single_stage(
                     row=row,
                     path_col=path_col,
                     output_dir=output_dir,
-                    params=params,
+                    params=row_params,
                     stage=current_stage,
                     black_reference=black_reference,
                     black_reference_mode=black_reference_mode,
@@ -835,12 +1019,20 @@ def _process_csv_batch(
                     z_attenuation_model=z_attenuation_model,
                     denoise=denoise,
                     denoise_model=denoise_model,
+                    gpu_device=assigned_device,
                 )
 
             completed_stage = 0
             with ThreadPoolExecutor(max_workers=parallel_scenes) as executor:
                 futures = {
-                    executor.submit(process_stage_for_row, row_data, stage_name): row_data[0]
+                    executor.submit(
+                        _run_stage_row,
+                        process_stage_for_row,
+                        row_data,
+                        stage_name,
+                        stage_use_gpu,
+                        gpu_scheduler,
+                    ): row_data[0]
                     for row_data in all_rows
                 }
 
@@ -851,7 +1043,7 @@ def _process_csv_batch(
                             "preprocessing",
                             completed_stage,
                             len(df),
-                            f"Stage {stage_name}: {completed_stage}/{len(df)} scenes"
+                            f"Stage {stage_name}: {completed_stage}/{len(df)} scenes",
                         )
 
                     try:
@@ -866,6 +1058,7 @@ def _process_csv_batch(
 
         # Collect final outputs
         from .crop import get_crop_suffix, get_output_folder_name_with_crop
+
         suffix = get_crop_suffix(params)
 
         # Determine final output folder based on enabled stages
@@ -945,6 +1138,21 @@ def _process_csv_batch(
     }
 
 
+def _run_stage_row(
+    stage_fn,
+    row_data,
+    stage_name: str,
+    stage_use_gpu: bool,
+    gpu_scheduler: GPUDeviceScheduler,
+):
+    """Execute one stage row with optional GPU slot + device assignment."""
+    if stage_use_gpu and gpu_scheduler.enabled:
+        assigned_device = gpu_scheduler.next_device()
+        with gpu_scheduler.acquire(assigned_device) as active_device:
+            return stage_fn(row_data, stage_name, active_device)
+    return stage_fn(row_data, stage_name, None)
+
+
 def _process_single_raw_file(
     raw_path: str,
     output_dir: Path,
@@ -964,6 +1172,9 @@ def _process_single_raw_file(
     from .crop import get_crop_suffix
     from .raw_extraction import extract_scenes_to_tiff, get_path_stem, is_url_path
 
+    # Normalize zarr resolution-level paths (e.g., .zarr/0 → .zarr) for BioImage
+    raw_path = get_zarr_parent_if_resolution_level(raw_path)
+
     stages_run = []
 
     # Determine scene selection
@@ -971,7 +1182,7 @@ def _process_single_raw_file(
 
     # Get the file stem for this specific file - used to identify its scene subdirectories
     if is_url_path(raw_path):
-        file_stem = get_path_stem(raw_path).replace('.ome', '')
+        file_stem = get_path_stem(raw_path).replace(".ome", "")
     else:
         file_stem = Path(raw_path).stem
 
@@ -1007,10 +1218,30 @@ def _process_single_raw_file(
         expected_scene_dir = raw_dir / f"{file_stem}{expected_scene_suffix}"
         skip_raw = str(params.get("raw_skip_if_exists", "True")).lower() in ("true", "1", "yes")
 
-        if skip_raw and expected_scene_dir.exists() and any(expected_scene_dir.glob("*.tif")):
+        # Enhanced skip check: try specific scene first, then glob for any scene folders
+        skip_triggered = False
+        if skip_raw:
+            if expected_scene_dir.exists() and any(expected_scene_dir.glob("*.tif")):
+                skip_triggered = True
+            elif scenes and str(scenes).lower() == "all":
+                # Fallback: check for ANY scene folder with TIFFs (don't rely only on S0)
+                scene_dirs = [d for d in raw_dir.iterdir() if d.is_dir() and d.name.startswith(f"{file_stem}_S")] if raw_dir.exists() else []
+                if scene_dirs and all(any(d.glob("*.tif")) for d in scene_dirs):
+                    skip_triggered = True
+                    logger.debug(
+                        f"[SKIP_CHECK] Fallback glob found {len(scene_dirs)} existing scene dir(s) for {file_stem}"
+                    )
+
+        if skip_triggered:
             logger.info(f"Skipping raw extraction for {file_stem} (output exists)")
             raw_tiffs_dir = raw_dir  # Raw TIFFs exist, can reuse
         else:
+            if skip_raw:
+                logger.debug(
+                    f"[SKIP_CHECK] Raw skip NOT triggered: expected_scene_dir={expected_scene_dir}, "
+                    f"exists={expected_scene_dir.exists()}, "
+                    f"has_tifs={any(expected_scene_dir.glob('*.tif')) if expected_scene_dir.exists() else 'N/A'}"
+                )
             logger.info(f"Saving raw TIFFs (no correction): {raw_path}")
 
             extract_scenes_to_tiff(
@@ -1036,19 +1267,34 @@ def _process_single_raw_file(
         expected_scene_dir = extract_dir / f"{file_stem}{expected_scene_suffix}"
         skip_extract = str(params.get("blackref_skip_if_exists", "True")).lower() in ("true", "1", "yes")
 
-        if skip_extract and expected_scene_dir.exists() and any(expected_scene_dir.glob("*.tif")):
+        # Enhanced skip: check specific scene first, then glob for any scene folders
+        ext_skip_triggered = False
+        if skip_extract:
+            if expected_scene_dir.exists() and any(expected_scene_dir.glob("*.tif")):
+                ext_skip_triggered = True
+            elif scenes and str(scenes).lower() == "all":
+                ext_scene_dirs = [d for d in extract_dir.iterdir() if d.is_dir() and d.name.startswith(f"{file_stem}_S")] if extract_dir.exists() else []
+                ext_skip_triggered = bool(ext_scene_dirs) and all(any(d.glob("*.tif")) for d in ext_scene_dirs)
+
+        if ext_skip_triggered:
             logger.info(f"Skipping extraction for {file_stem}{expected_scene_suffix} (output exists)")
         elif raw_tiffs_dir is not None:
             # Reuse saved raw TIFFs - apply offset by reading and subtracting
             logger.info(f"Applying pixel offset {black_reference_offset} to saved raw TIFFs (avoiding re-download)")
             from .black_reference import apply_fixed_offset_to_tiffs
 
+            # Parse channel selection
+            br_channels_to_correct = None
+            br_channels_str = params.get("blackref_channels", "all") if params else "all"
+            if br_channels_str and str(br_channels_str).lower() != "all":
+                try:
+                    br_channels_to_correct = {int(x.strip()) for x in str(br_channels_str).split(",") if x.strip()}
+                except (ValueError, TypeError):
+                    br_channels_to_correct = None
+
             # Process each scene subfolder - filter to only requested scenes
             # to avoid processing stale folders from previous runs
-            all_scene_dirs = [
-                d for d in raw_tiffs_dir.iterdir()
-                if d.is_dir() and d.name.startswith(file_stem)
-            ]
+            all_scene_dirs = [d for d in raw_tiffs_dir.iterdir() if d.is_dir() and d.name.startswith(file_stem)]
 
             # Filter to only scenes that were requested for processing
             if scenes and scenes.lower() != "all":
@@ -1056,8 +1302,7 @@ def _process_single_raw_file(
                 try:
                     requested_indices = {int(s.strip()) for s in str(scenes).split(",") if s.strip()}
                     scene_subdirs = [
-                        d for d in all_scene_dirs
-                        if any(d.name.endswith(f"_S{idx}") for idx in requested_indices)
+                        d for d in all_scene_dirs if any(d.name.endswith(f"_S{idx}") for idx in requested_indices)
                     ]
                     logger.debug(f"Filtered to {len(scene_subdirs)} scene(s) matching requested: {scenes}")
                 except ValueError:
@@ -1075,6 +1320,7 @@ def _process_single_raw_file(
                     out_path=str(scene_out),
                     offset_value=black_reference_offset,
                     skip_if_exists=skip_extract,
+                    channels_to_correct=br_channels_to_correct,
                 )
         else:
             # No saved raw TIFFs - extract directly from source with offset
@@ -1099,9 +1345,29 @@ def _process_single_raw_file(
         expected_br_scene_dir = br_output / f"{file_stem}{expected_scene_suffix}"
         skip_br = str(params.get("blackref_skip_if_exists", "True")).lower() in ("true", "1", "yes")
 
-        if skip_br and expected_br_scene_dir.exists() and any(expected_br_scene_dir.glob("*.tif")):
+        # Enhanced skip check: try specific scene first, then glob for any scene folders
+        br_skip_triggered = False
+        if skip_br:
+            if expected_br_scene_dir.exists() and any(expected_br_scene_dir.glob("*.tif")):
+                br_skip_triggered = True
+            elif scenes and str(scenes).lower() == "all":
+                # Fallback: check for ANY scene folder with TIFFs
+                br_scene_dirs = [d for d in br_output.iterdir() if d.is_dir() and d.name.startswith(f"{file_stem}_S")] if br_output.exists() else []
+                if br_scene_dirs and all(any(d.glob("*.tif")) for d in br_scene_dirs):
+                    br_skip_triggered = True
+                    logger.debug(
+                        f"[SKIP_CHECK] BR fallback glob found {len(br_scene_dirs)} existing scene dir(s)"
+                    )
+
+        if br_skip_triggered:
             logger.info(f"Skipping BR extraction for {file_stem}{expected_scene_suffix} (output exists)")
         else:
+            if skip_br:
+                logger.debug(
+                    f"[SKIP_CHECK] BR skip NOT triggered: expected={expected_br_scene_dir}, "
+                    f"exists={expected_br_scene_dir.exists()}, "
+                    f"has_tifs={any(expected_br_scene_dir.glob('*.tif')) if expected_br_scene_dir.exists() else 'N/A'}"
+                )
             # Determine input source: reuse saved raw TIFFs or extract new
             if raw_tiffs_dir is not None:
                 # Reuse saved raw TIFFs (avoid re-downloading)
@@ -1129,18 +1395,14 @@ def _process_single_raw_file(
 
             # Process each scene subfolder for THIS file only
             # Filter to only requested scenes to avoid processing stale folders
-            all_scene_dirs = [
-                d for d in extract_dir.iterdir()
-                if d.is_dir() and d.name.startswith(file_stem)
-            ]
+            all_scene_dirs = [d for d in extract_dir.iterdir() if d.is_dir() and d.name.startswith(file_stem)]
 
             # Filter to only scenes that were requested for processing
             if scenes and scenes.lower() != "all":
                 try:
                     requested_indices = {int(s.strip()) for s in str(scenes).split(",") if s.strip()}
                     scene_subdirs = [
-                        d for d in all_scene_dirs
-                        if any(d.name.endswith(f"_S{idx}") for idx in requested_indices)
+                        d for d in all_scene_dirs if any(d.name.endswith(f"_S{idx}") for idx in requested_indices)
                     ]
                 except ValueError:
                     scene_subdirs = all_scene_dirs
@@ -1160,6 +1422,7 @@ def _process_single_raw_file(
                         br_manual = {"C0": str(black_reference_path)}
                     else:
                         from .black_reference import find_black_reference_files
+
                         br_manual = {ch: str(p) for ch, p in find_black_reference_files(black_reference_path).items()}
                     br_auto = False
 
@@ -1173,6 +1436,24 @@ def _process_single_raw_file(
                 if params and any(params.get(k) for k in crop_keys):
                     crop_region = {k: int(params.get(k, 0)) for k in crop_keys if params.get(k)}
 
+                # Parse channel_name_map for BR channel matching
+                channel_name_map = None
+                channel_name_map_str = params.get("channel_name_map", "") if params else ""
+                if channel_name_map_str:
+                    try:
+                        channel_name_map = json.loads(channel_name_map_str)
+                    except (json.JSONDecodeError, TypeError):
+                        channel_name_map = None
+
+                # Parse blackref_channels selection (same pattern as zatt_channels)
+                br_channels_to_correct = None
+                br_channels_str = params.get("blackref_channels", "all") if params else "all"
+                if br_channels_str and str(br_channels_str).lower() != "all":
+                    try:
+                        br_channels_to_correct = {int(x.strip()) for x in str(br_channels_str).split(",") if x.strip()}
+                    except (ValueError, TypeError):
+                        br_channels_to_correct = None
+
                 run_black_reference_subtraction(
                     in_path=str(scene_dir),
                     out_path=str(scene_out),
@@ -1181,9 +1462,12 @@ def _process_single_raw_file(
                     skip_if_exists=skip_br,
                     save_br_projections=params.get("blackref_save_projections", False) if params else False,
                     debug_mode=params.get("debug_mode_preproc", False) if params else False,
-                    workers=int(params.get("blackref_workers", 8)) if params else 8,
+                    workers=int(params.get("cpu_workers", 8)) if params else 8,
                     scene_index=scene_idx,
                     crop_region=crop_region,
+                    channel_name_map=channel_name_map,
+                    channels_to_correct=br_channels_to_correct,
+                    params_dict=params,
                 )
 
         current_input = br_output
@@ -1196,7 +1480,16 @@ def _process_single_raw_file(
         expected_scene_dir = extract_dir / f"{file_stem}{expected_scene_suffix}"
         skip_extract = str(params.get("blackref_skip_if_exists", "True")).lower() in ("true", "1", "yes")
 
-        if skip_extract and expected_scene_dir.exists() and any(expected_scene_dir.glob("*.tif")):
+        # Enhanced skip: check specific scene first, then glob for any scene folders
+        raw_ext_skip = False
+        if skip_extract:
+            if expected_scene_dir.exists() and any(expected_scene_dir.glob("*.tif")):
+                raw_ext_skip = True
+            elif scenes and str(scenes).lower() == "all":
+                raw_ext_dirs = [d for d in extract_dir.iterdir() if d.is_dir() and d.name.startswith(f"{file_stem}_S")] if extract_dir.exists() else []
+                raw_ext_skip = bool(raw_ext_dirs) and all(any(d.glob("*.tif")) for d in raw_ext_dirs)
+
+        if raw_ext_skip:
             logger.info(f"Skipping raw extraction for {file_stem}{expected_scene_suffix} (output exists)")
         else:
             extract_dir.mkdir(parents=True, exist_ok=True)
@@ -1225,6 +1518,7 @@ def _process_single_raw_file(
         if zatt_input_source and zatt_input_source != "auto":
             # User specified explicit input source - find that folder
             from bfs2.utils.folder_naming import INPUT_SOURCE_TO_FOLDER
+
             za_suffix = get_crop_suffix(params)
             candidate = None
 
@@ -1235,7 +1529,9 @@ def _process_single_raw_file(
                 zatt_input = candidate
                 logger.info(f"Z-attenuation input source override: {zatt_input_source} -> {zatt_input}")
             elif candidate:
-                logger.warning(f"Z-attenuation input source '{zatt_input_source}' not found at {candidate}, using {current_input}")
+                logger.warning(
+                    f"Z-attenuation input source '{zatt_input_source}' not found at {candidate}, using {current_input}"
+                )
 
         # Determine output folder name based on input source
         # Build folder name by preserving the full processing chain
@@ -1278,18 +1574,14 @@ def _process_single_raw_file(
 
         # Process scene subfolders for THIS file only (filter by file_stem)
         # Filter to only requested scenes to avoid processing stale folders
-        all_scene_dirs = [
-            d for d in zatt_input.iterdir()
-            if d.is_dir() and d.name.startswith(file_stem)
-        ]
+        all_scene_dirs = [d for d in zatt_input.iterdir() if d.is_dir() and d.name.startswith(file_stem)]
 
         # Filter to only scenes that were requested for processing
         if scenes and scenes.lower() != "all":
             try:
                 requested_indices = {int(s.strip()) for s in str(scenes).split(",") if s.strip()}
                 scene_subdirs = [
-                    d for d in all_scene_dirs
-                    if any(d.name.endswith(f"_S{idx}") for idx in requested_indices)
+                    d for d in all_scene_dirs if any(d.name.endswith(f"_S{idx}") for idx in requested_indices)
                 ]
             except ValueError:
                 scene_subdirs = all_scene_dirs
@@ -1354,7 +1646,9 @@ def _process_single_raw_file(
                 denoise_input = candidate
                 logger.info(f"Denoise input source override: {denoise_input_source} -> {denoise_input}")
             elif candidate:
-                logger.warning(f"Denoise input source '{denoise_input_source}' not found at {candidate}, using {current_input}")
+                logger.warning(
+                    f"Denoise input source '{denoise_input_source}' not found at {candidate}, using {current_input}"
+                )
 
         # Determine output folder name based on input source
         # Build folder name by preserving the full processing chain
@@ -1390,18 +1684,14 @@ def _process_single_raw_file(
 
         # Filter scene subdirectories for THIS file only
         # Filter to only requested scenes to avoid processing stale folders
-        all_scene_dirs = [
-            d for d in denoise_input.iterdir()
-            if d.is_dir() and d.name.startswith(file_stem)
-        ]
+        all_scene_dirs = [d for d in denoise_input.iterdir() if d.is_dir() and d.name.startswith(file_stem)]
 
         # Filter to only scenes that were requested for processing
         if scenes and scenes.lower() != "all":
             try:
                 requested_indices = {int(s.strip()) for s in str(scenes).split(",") if s.strip()}
                 scene_subdirs = [
-                    d for d in all_scene_dirs
-                    if any(d.name.endswith(f"_S{idx}") for idx in requested_indices)
+                    d for d in all_scene_dirs if any(d.name.endswith(f"_S{idx}") for idx in requested_indices)
                 ]
             except ValueError:
                 scene_subdirs = all_scene_dirs
@@ -1476,7 +1766,11 @@ def _process_tiff_directory(
     progress_callback=None,
 ) -> dict[str, Any]:
     """Process a directory of TIFF files."""
-    from .black_reference import find_black_reference_files, run_black_reference_subtraction, run_pixel_offset_subtraction
+    from .black_reference import (
+        apply_fixed_offset_to_tiffs,
+        find_black_reference_files,
+        run_black_reference_subtraction,
+    )
     from .crop import get_output_folder_name_with_crop
     from .denoise import denoise_cp3
     from .z_attenuation import run_z_attenuation_correction
@@ -1498,12 +1792,21 @@ def _process_tiff_directory(
                 br_output = output_dir / "FixedOffsetCorrected"
                 br_output.mkdir(parents=True, exist_ok=True)
 
-                run_pixel_offset_subtraction(
+                # Parse channel selection
+                br_channels_to_correct = None
+                br_channels_str = params.get("blackref_channels", "all") if params else "all"
+                if br_channels_str and str(br_channels_str).lower() != "all":
+                    try:
+                        br_channels_to_correct = {int(x.strip()) for x in str(br_channels_str).split(",") if x.strip()}
+                    except (ValueError, TypeError):
+                        br_channels_to_correct = None
+
+                apply_fixed_offset_to_tiffs(
                     in_path=str(current_input),
                     out_path=str(br_output),
                     offset_value=black_reference_offset,
                     skip_if_exists=params.get("blackref_skip_if_exists", True) if params else True,
-                    debug_mode=params.get("debug_mode_preproc", False) if params else False,
+                    channels_to_correct=br_channels_to_correct,
                 )
                 current_input = br_output
             else:
@@ -1528,6 +1831,24 @@ def _process_tiff_directory(
                 if params and any(params.get(k) for k in crop_keys):
                     crop_region = {k: int(params.get(k, 0)) for k in crop_keys if params.get(k)}
 
+                # Parse channel_name_map for BR channel matching
+                channel_name_map = None
+                channel_name_map_str = params.get("channel_name_map", "") if params else ""
+                if channel_name_map_str:
+                    try:
+                        channel_name_map = json.loads(channel_name_map_str)
+                    except (json.JSONDecodeError, TypeError):
+                        channel_name_map = None
+
+                # Parse blackref_channels selection
+                br_channels_to_correct = None
+                br_channels_str = params.get("blackref_channels", "all") if params else "all"
+                if br_channels_str and str(br_channels_str).lower() != "all":
+                    try:
+                        br_channels_to_correct = {int(x.strip()) for x in str(br_channels_str).split(",") if x.strip()}
+                    except (ValueError, TypeError):
+                        br_channels_to_correct = None
+
                 run_black_reference_subtraction(
                     in_path=str(current_input),
                     out_path=str(br_output),
@@ -1536,8 +1857,11 @@ def _process_tiff_directory(
                     skip_if_exists=params.get("blackref_skip_if_exists", True) if params else True,
                     save_br_projections=params.get("blackref_save_projections", False) if params else False,
                     debug_mode=params.get("debug_mode_preproc", False) if params else False,
-                    workers=int(params.get("blackref_workers", 8)) if params else 8,
+                    workers=int(params.get("cpu_workers", 8)) if params else 8,
                     crop_region=crop_region,
+                    channel_name_map=channel_name_map,
+                    channels_to_correct=br_channels_to_correct,
+                    params_dict=params,
                 )
                 current_input = br_output
 
@@ -1574,7 +1898,7 @@ def _process_tiff_directory(
 
             # Check if current_input has scene subdirectories or files directly
             # Scene subdirs are named like {stem}_S0, {stem}_S1, etc.
-            scene_subdirs = [d for d in current_input.iterdir() if d.is_dir() and '_S' in d.name]
+            scene_subdirs = [d for d in current_input.iterdir() if d.is_dir() and "_S" in d.name]
 
             # Get skip_if_exists setting
             zatt_skip = str(params.get("zatt_skip_if_exists", "True")).lower() in ("true", "1", "yes")
@@ -1658,7 +1982,9 @@ def _process_tiff_directory(
                     denoise_input = candidate
                     logger.info(f"Denoise input source override: {denoise_input_source} -> {denoise_input}")
                 else:
-                    logger.warning(f"Denoise input source '{denoise_input_source}' not found at {candidate}, using {current_input}")
+                    logger.warning(
+                        f"Denoise input source '{denoise_input_source}' not found at {candidate}, using {current_input}"
+                    )
 
             # Determine output folder name based on input source
             # Build folder name by preserving the full processing chain
@@ -1693,7 +2019,7 @@ def _process_tiff_directory(
             cp3_env_name = params.get("cp3_env_name", "bfs2-cp3") if params else "bfs2-cp3"
 
             # Check if denoise_input has scene subdirectories or files directly
-            scene_subdirs = [d for d in denoise_input.iterdir() if d.is_dir() and '_S' in d.name]
+            scene_subdirs = [d for d in denoise_input.iterdir() if d.is_dir() and "_S" in d.name]
 
             # Get skip_if_exists setting
             denoise_skip = str(params.get("denoise_skip_if_exists", "True")).lower() in ("true", "1", "yes")

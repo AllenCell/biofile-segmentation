@@ -1,273 +1,186 @@
-"""Integration tests for end-to-end BFS2 workflows."""
+"""Integration-style workflow contract tests for current BFS2 APIs."""
 
-import tempfile
+from __future__ import annotations
+
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
-import numpy as np
 import pytest
 
 from bfs2.api import run_preprocessing, run_segmentation
-from bfs2.types.requests import PreprocessRequest, SegmentationRequest
-from bfs2.types.results import PreprocessResult, SegmentationResult
+from bfs2.types.requests import (
+    FeatureRequest,
+    PipelineRequest,
+    PreprocessRequest,
+    SegmentationRequest,
+    TrackingRequest,
+)
+from bfs2.types.results import (
+    FeatureResult,
+    PreprocessResult,
+    SegmentationResult,
+    TrackingResult,
+)
 
 
 @pytest.mark.integration
-class TestPreprocessingWorkflow:
-    """Integration tests for preprocessing workflow."""
+class TestRequestContracts:
+    """Validate current request dataclass contracts used in workflows."""
 
-    @pytest.fixture
-    def temp_dirs(self, tmp_path):
-        """Create temporary directories for test."""
-        input_dir = tmp_path / "input"
-        output_dir = tmp_path / "output"
-        input_dir.mkdir()
-        output_dir.mkdir()
-        return input_dir, output_dir
-
-    def test_preprocessing_request_creation(self):
-        """Test creating a valid preprocessing request."""
-        request = PreprocessRequest(
-            input_path="/path/to/input.nd2",
-            output_dir="/path/to/output",
-            stages=["black_reference", "denoise"]
+    def test_request_creation_and_base_fields(self, tmp_path):
+        """Each request type should expose run/analysis/output identity fields."""
+        pre = PreprocessRequest(input_path=tmp_path / "input.nd2", output_dir=tmp_path)
+        seg = SegmentationRequest(input_path=tmp_path / "preprocessed", output_dir=tmp_path, channel="DAPI")
+        trk = TrackingRequest(masks_dir=tmp_path / "masks", output_dir=tmp_path, channel="DAPI")
+        feat = FeatureRequest(
+            masks_dir=tmp_path / "masks",
+            raw_dir=tmp_path / "raw",
+            output_dir=tmp_path,
+            channels=["DAPI"],
         )
-        assert request.input_path == "/path/to/input.nd2"
-        assert request.output_dir == "/path/to/output"
-        assert "black_reference" in request.stages
-        assert "denoise" in request.stages
 
-    def test_preprocessing_request_defaults(self):
-        """Test preprocessing request with default values."""
-        request = PreprocessRequest(
-            input_path="/path/to/input.nd2",
-            output_dir="/path/to/output"
+        for request in (pre, seg, trk, feat):
+            assert hasattr(request, "analysis_id")
+            assert hasattr(request, "run_id")
+            assert hasattr(request, "output_dir")
+            assert request.output_dir == tmp_path
+
+    def test_pipeline_request_stage_mapping(self, tmp_path):
+        """PipelineRequest should map stage names to the stage requests."""
+        pre = PreprocessRequest(input_path=tmp_path / "input.nd2", output_dir=tmp_path)
+        seg = SegmentationRequest(input_path=tmp_path / "preprocessed", output_dir=tmp_path, channel="DAPI")
+        trk = TrackingRequest(masks_dir=tmp_path / "masks", output_dir=tmp_path, channel="DAPI")
+        feat = FeatureRequest(masks_dir=tmp_path / "masks", raw_dir=tmp_path / "raw", output_dir=tmp_path)
+
+        request = PipelineRequest(
+            input_path=tmp_path / "input.nd2",
+            output_dir=tmp_path,
+            stages=["preprocess", "segment", "track", "features"],
+            preprocess=pre,
+            segmentation=seg,
+            tracking=trk,
+            features=feat,
         )
-        assert request.stages is not None  # Should have default stages
-        assert request.analysis_id is not None  # Should have generated ID
 
-    @patch("bfs2.api.run_preprocessing_orchestrator")
-    def test_preprocessing_api_call(self, mock_orchestrator, temp_dirs):
-        """Test preprocessing API call with mocked orchestrator."""
-        input_dir, output_dir = temp_dirs
+        assert request.get_stage_request("preprocess") is pre
+        assert request.get_stage_request("segment") is seg
+        assert request.get_stage_request("track") is trk
+        assert request.get_stage_request("features") is feat
 
-        # Create mock result
-        mock_result = PreprocessResult(
-            success=True,
-            message="Preprocessing completed",
-            output_dir=str(output_dir),
-            manifest_path=str(output_dir / "manifest.json")
+    def test_analysis_id_propagation_pattern(self, tmp_path):
+        """Common workflow pattern should preserve shared analysis_id."""
+        analysis_id = "analysis_shared"
+
+        pre = PreprocessRequest(
+            input_path=tmp_path / "input.nd2",
+            output_dir=tmp_path,
+            analysis_id=analysis_id,
         )
-        mock_orchestrator.return_value = mock_result
+        seg = SegmentationRequest(
+            input_path=tmp_path / "preprocessed",
+            output_dir=tmp_path,
+            channel="DAPI",
+            analysis_id=pre.analysis_id,
+        )
+        trk = TrackingRequest(
+            masks_dir=tmp_path / "masks",
+            output_dir=tmp_path,
+            analysis_id=pre.analysis_id,
+        )
+
+        assert pre.analysis_id == analysis_id
+        assert seg.analysis_id == analysis_id
+        assert trk.analysis_id == analysis_id
+
+
+@pytest.mark.integration
+class TestResultContracts:
+    """Validate current result dataclass contracts used by API responses."""
+
+    def test_result_contract_fields_and_serialization(self, tmp_path):
+        """Result dataclasses should serialize with expected base keys."""
+        pre = PreprocessResult(success=True, output_dir=tmp_path / "preprocessed")
+        seg = SegmentationResult(success=True, masks_dir=tmp_path / "masks", num_objects=5, num_timepoints=1)
+        trk = TrackingResult(success=True, tracks_path=tmp_path / "tracks.json", num_tracks=2)
+        feat = FeatureResult(success=True, features_path=tmp_path / "features.parquet", num_features=12)
+
+        for result in (pre, seg, trk, feat):
+            payload = result.to_dict()
+            assert "success" in payload
+            assert "error_message" in payload
+            assert "run_id" in payload
+            assert "analysis_id" in payload
+
+
+@pytest.mark.integration
+class TestWorkflowEntryPoints:
+    """Integration tests for run_preprocessing and run_segmentation entrypoints."""
+
+    @patch("bfs2.preprocessing.orchestrator.run_preprocessing_pipeline")
+    def test_run_preprocessing_with_mocked_orchestrator(self, mock_preproc, tmp_path):
+        """run_preprocessing should adapt orchestrator output into PreprocessResult."""
+        input_file = tmp_path / "input.nd2"
+        input_file.touch()
+
+        mock_preproc.return_value = {
+            "success": True,
+            "output_dir": tmp_path / "preprocessed",
+            "channels_processed": ["DAPI"],
+            "stages_run": ["denoise"],
+        }
 
         request = PreprocessRequest(
-            input_path=str(input_dir / "test.nd2"),
-            output_dir=str(output_dir),
-            stages=["black_reference"]
+            input_path=input_file,
+            output_dir=tmp_path,
+            channels=["DAPI"],
+            denoise=False,
+            black_reference=False,
+            z_attenuation=False,
         )
 
         result = run_preprocessing(request)
-
+        assert isinstance(result, PreprocessResult)
         assert result.success is True
-        assert mock_orchestrator.called
+        assert result.channels_processed == ["DAPI"]
+        assert mock_preproc.called
 
-    def test_preprocessing_result_structure(self):
-        """Test preprocessing result dataclass structure."""
-        result = PreprocessResult(
-            success=True,
-            message="Test completed",
-            output_dir="/path/to/output",
-            manifest_path="/path/to/manifest.json",
-            timing={"total": 10.5}
-        )
-        assert result.success is True
-        assert result.message == "Test completed"
-        assert result.timing["total"] == 10.5
-
-
-@pytest.mark.integration
-class TestSegmentationWorkflow:
-    """Integration tests for segmentation workflow."""
-
-    @pytest.fixture
-    def temp_dirs(self, tmp_path):
-        """Create temporary directories for test."""
-        input_dir = tmp_path / "input"
-        output_dir = tmp_path / "output"
+    @patch("bfs2.segmentation.orchestrator.run_segmentation_pipeline")
+    def test_run_segmentation_with_mocked_orchestrator(self, mock_seg, tmp_path):
+        """run_segmentation should adapt orchestrator output into SegmentationResult."""
+        input_dir = tmp_path / "preprocessed"
         input_dir.mkdir()
-        output_dir.mkdir()
-        return input_dir, output_dir
+        (input_dir / "image_t000.tif").touch()
 
-    def test_segmentation_request_creation(self):
-        """Test creating a valid segmentation request."""
-        request = SegmentationRequest(
-            input_path="/path/to/input",
-            output_dir="/path/to/output",
-            channels=[0, 1],
-            diameter=15.0
-        )
-        assert request.input_path == "/path/to/input"
-        assert request.channels == [0, 1]
-        assert request.diameter == 15.0
-
-    def test_segmentation_request_validation(self):
-        """Test segmentation request validation."""
-        # Should accept valid channels
-        request = SegmentationRequest(
-            input_path="/path/to/input",
-            output_dir="/path/to/output",
-            channels=[0]
-        )
-        assert request.channels == [0]
-
-    @patch("bfs2.api.run_segmentation_orchestrator")
-    def test_segmentation_api_call(self, mock_orchestrator, temp_dirs):
-        """Test segmentation API call with mocked orchestrator."""
-        input_dir, output_dir = temp_dirs
-
-        # Create mock result
-        mock_result = SegmentationResult(
-            success=True,
-            message="Segmentation completed",
-            output_dir=str(output_dir),
-            manifest_path=str(output_dir / "manifest.json")
-        )
-        mock_orchestrator.return_value = mock_result
+        mock_seg.return_value = {
+            "total_objects": 9,
+            "num_timepoints": 1,
+            "objects_per_timepoint": {0: 9},
+        }
 
         request = SegmentationRequest(
-            input_path=str(input_dir),
-            output_dir=str(output_dir),
-            channels=[0]
+            input_path=input_dir,
+            output_dir=tmp_path,
+            channel="DAPI",
+            use_gpu=False,
         )
 
         result = run_segmentation(request)
-
+        assert isinstance(result, SegmentationResult)
         assert result.success is True
-        assert mock_orchestrator.called
+        assert result.num_objects == 9
+        assert result.num_timepoints == 1
+        assert mock_seg.called
 
-    def test_segmentation_result_structure(self):
-        """Test segmentation result dataclass structure."""
-        result = SegmentationResult(
-            success=True,
-            message="Segmentation complete",
-            output_dir="/path/to/output",
-            manifest_path="/path/to/manifest.json",
-            timing={"cellpose": 15.3, "merge_detection": 2.1}
-        )
-        assert result.success is True
-        assert result.timing["cellpose"] == 15.3
-        assert result.timing["merge_detection"] == 2.1
-
-
-@pytest.mark.integration
-class TestRequestResultContracts:
-    """Test that request and result contracts are properly defined."""
-
-    def test_all_requests_have_required_fields(self):
-        """Test that all request types have required base fields."""
-        from bfs2.types.requests import (
-            PreprocessRequest,
-            SegmentationRequest,
-            TrackingRequest,
-            FeatureRequest,
+    def test_run_segmentation_missing_input_reports_error(self, tmp_path):
+        """Missing segmentation input should fail with actionable error text."""
+        request = SegmentationRequest(
+            input_path=tmp_path / "missing_preprocessed",
+            output_dir=tmp_path,
+            channel="DAPI",
         )
 
-        for RequestClass in [PreprocessRequest, SegmentationRequest, TrackingRequest, FeatureRequest]:
-            request = RequestClass(
-                input_path="/test/path",
-                output_dir="/test/output"
-            )
-            # All requests should have these fields
-            assert hasattr(request, "input_path")
-            assert hasattr(request, "output_dir")
-            assert hasattr(request, "analysis_id")
-            assert hasattr(request, "run_id")
-
-    def test_all_results_have_required_fields(self):
-        """Test that all result types have required base fields."""
-        from bfs2.types.results import (
-            PreprocessResult,
-            SegmentationResult,
-            TrackingResult,
-            FeatureResult,
-        )
-
-        for ResultClass in [PreprocessResult, SegmentationResult, TrackingResult, FeatureResult]:
-            result = ResultClass(
-                success=True,
-                message="Test",
-                output_dir="/test/output",
-                manifest_path="/test/manifest.json"
-            )
-            # All results should have these fields
-            assert hasattr(result, "success")
-            assert hasattr(result, "message")
-            assert hasattr(result, "output_dir")
-            assert hasattr(result, "manifest_path")
-            assert hasattr(result, "timing")
-
-    def test_request_to_dict(self):
-        """Test that requests can be converted to dict."""
-        request = PreprocessRequest(
-            input_path="/test/path",
-            output_dir="/test/output"
-        )
-        request_dict = request.to_dict()
-        assert isinstance(request_dict, dict)
-        assert "input_path" in request_dict
-        assert request_dict["input_path"] == "/test/path"
-
-    def test_result_to_dict(self):
-        """Test that results can be converted to dict."""
-        result = PreprocessResult(
-            success=True,
-            message="Test",
-            output_dir="/test/output",
-            manifest_path="/test/manifest.json"
-        )
-        result_dict = result.to_dict()
-        assert isinstance(result_dict, dict)
-        assert "success" in result_dict
-        assert result_dict["success"] is True
-
-
-@pytest.mark.integration
-class TestWorkflowSequencing:
-    """Test that workflow stages can be sequenced properly."""
-
-    def test_preprocessing_then_segmentation_sequence(self):
-        """Test that preprocessing output can feed into segmentation."""
-        # Create preprocessing request
-        preproc_request = PreprocessRequest(
-            input_path="/path/to/raw.nd2",
-            output_dir="/path/to/preprocessed"
-        )
-
-        # Preprocessing output becomes segmentation input
-        seg_request = SegmentationRequest(
-            input_path=preproc_request.output_dir,  # Use preprocessing output
-            output_dir="/path/to/segmented",
-            channels=[0]
-        )
-
-        assert seg_request.input_path == preproc_request.output_dir
-
-    def test_analysis_id_propagation(self):
-        """Test that analysis_id can be propagated through workflow stages."""
-        analysis_id = "exp_001"
-
-        preproc_request = PreprocessRequest(
-            input_path="/path/to/raw.nd2",
-            output_dir="/path/to/preprocessed",
-            analysis_id=analysis_id
-        )
-
-        seg_request = SegmentationRequest(
-            input_path=preproc_request.output_dir,
-            output_dir="/path/to/segmented",
-            channels=[0],
-            analysis_id=preproc_request.analysis_id  # Propagate ID
-        )
-
-        assert seg_request.analysis_id == analysis_id
-        assert preproc_request.analysis_id == seg_request.analysis_id
+        result = run_segmentation(request)
+        assert isinstance(result, SegmentationResult)
+        assert result.success is False
+        assert result.error_message is not None
+        assert "not found" in result.error_message.lower()

@@ -164,9 +164,6 @@ DEFAULT_COMPRESSION = "zstd"
 # Level 0 or None = no compression (~1-2 GB/s write, limited by Python/tifffile overhead)
 DEFAULT_COMPRESS_LEVEL = 1  # Changed from 3 to 1 for faster writes
 
-# Chunk size for memory-efficient processing (number of Z-slices per chunk)
-DEFAULT_CHUNK_SIZE = 32
-
 
 def get_best_compression() -> tuple[str, int]:
     """Get the best available compression method.
@@ -655,9 +652,7 @@ def save_br_column_analysis(
                 ch_results = {}
 
                 # Save TIFF with scene suffix
-                tiff_path = save_column_profile_tiff(
-                    profiles, output_dir, ch_name, br_filename, scene_suffix
-                )
+                tiff_path = save_column_profile_tiff(profiles, output_dir, ch_name, br_filename, scene_suffix)
                 if tiff_path:
                     ch_results["tiff"] = tiff_path
 
@@ -813,147 +808,6 @@ def crop_br_to_region(
     x_min = max(0, x_min)
 
     return br_image[y_min:y_max, x_min:x_max]
-
-
-# =============================================================================
-# CHUNKED PROCESSING FOR MEMORY EFFICIENCY
-# =============================================================================
-
-
-def process_tiff_chunked_br(
-    input_path: Path,
-    output_path: Path,
-    br_image: np.ndarray,
-    chunk_size: int = DEFAULT_CHUNK_SIZE,
-    compression: str | None = None,
-    compress_level: int | None = None,
-    bigtiff: bool = True,
-) -> None:
-    """Process TIFF file with BR subtraction using chunked I/O.
-
-    Reads and writes in chunks to minimize peak memory usage.
-
-    Parameters
-    ----------
-    input_path : Path
-        Input TIFF file
-    output_path : Path
-        Output TIFF file
-    br_image : np.ndarray
-        2D black reference image (Y, X)
-    chunk_size : int
-        Number of Z-slices to process at once
-    compression : str, optional
-        Compression method. If None, uses best available.
-    compress_level : int, optional
-        Compression level.
-    bigtiff : bool
-        Use BigTIFF format
-    """
-    if compression is None:
-        compression, compress_level = get_best_compression()
-
-    with tifffile.TiffFile(str(input_path)) as tif:
-        # Get shape and dtype from first page
-        first_page = tif.pages[0]
-        dtype = first_page.dtype
-        page_shape = first_page.shape
-        num_pages = len(tif.pages)
-
-        # Pre-allocate chunk buffer in native dtype (saturating subtraction stays in uint16)
-        chunk_buffer = np.empty((min(chunk_size, num_pages),) + page_shape, dtype=dtype)
-
-        # Prepare compression args
-        if compression == "zstd" and compress_level is not None:
-            compressionargs = {"level": compress_level}
-        elif compression == "zlib" and compress_level is not None:
-            compressionargs = {"level": compress_level}
-        else:
-            compressionargs = None
-
-        # Open output file for writing
-        with tifffile.TiffWriter(
-            str(output_path),
-            bigtiff=bigtiff,
-        ) as writer:
-            # Process in chunks
-            for start_idx in range(0, num_pages, chunk_size):
-                end_idx = min(start_idx + chunk_size, num_pages)
-                actual_chunk_size = end_idx - start_idx
-
-                # Read chunk of pages
-                chunk = np.stack([tif.pages[i].asarray() for i in range(start_idx, end_idx)])
-
-                # Subtract BR in-place
-                result = subtract_black_reference_inplace(chunk, br_image, out=chunk_buffer[:actual_chunk_size])
-
-                # Write chunk
-                for i in range(actual_chunk_size):
-                    writer.write(
-                        result[i], compression=compression, compressionargs=compressionargs, metadata={"axes": "YX"}
-                    )
-
-
-def process_tiff_chunked_offset(
-    input_path: Path,
-    output_path: Path,
-    offset_value: int,
-    chunk_size: int = DEFAULT_CHUNK_SIZE,
-    compression: str | None = None,
-    compress_level: int | None = None,
-    bigtiff: bool = True,
-) -> None:
-    """Process TIFF file with pixel offset subtraction using chunked I/O.
-
-    Parameters
-    ----------
-    input_path : Path
-        Input TIFF file
-    output_path : Path
-        Output TIFF file
-    offset_value : int
-        Pixel offset to subtract
-    chunk_size : int
-        Number of Z-slices to process at once
-    compression : str, optional
-        Compression method. If None, uses best available.
-    compress_level : int, optional
-        Compression level.
-    bigtiff : bool
-        Use BigTIFF format
-    """
-    if compression is None:
-        compression, compress_level = get_best_compression()
-
-    with tifffile.TiffFile(str(input_path)) as tif:
-        first_page = tif.pages[0]
-        dtype = first_page.dtype
-        page_shape = first_page.shape
-        num_pages = len(tif.pages)
-
-        # Pre-allocate chunk buffer in native dtype (saturating subtraction stays in uint16)
-        chunk_buffer = np.empty((min(chunk_size, num_pages),) + page_shape, dtype=dtype)
-
-        if compression == "zstd" and compress_level is not None:
-            compressionargs = {"level": compress_level}
-        elif compression == "zlib" and compress_level is not None:
-            compressionargs = {"level": compress_level}
-        else:
-            compressionargs = None
-
-        with tifffile.TiffWriter(str(output_path), bigtiff=bigtiff) as writer:
-            for start_idx in range(0, num_pages, chunk_size):
-                end_idx = min(start_idx + chunk_size, num_pages)
-                actual_chunk_size = end_idx - start_idx
-
-                chunk = np.stack([tif.pages[i].asarray() for i in range(start_idx, end_idx)])
-
-                result = subtract_pixel_offset_inplace(chunk, offset_value, out=chunk_buffer[:actual_chunk_size])
-
-                for i in range(actual_chunk_size):
-                    writer.write(
-                        result[i], compression=compression, compressionargs=compressionargs, metadata={"axes": "YX"}
-                    )
 
 
 def read_channel_from_metadata(file_path: Path) -> str:
@@ -1210,8 +1064,11 @@ def median_project_stack(file_path: Path, scene_index: int = 0) -> np.ndarray:
         raise ValueError(f"Failed to median-project {file_path.name}: {e}") from e
 
 
-def load_br_all_channels(file_path: Path, scene_index: int = 0) -> dict[str, np.ndarray]:
-    """Load BR file and median-project all channels, returning dict keyed by channel name.
+def load_br_all_channels(
+    file_path: Path,
+    scene_index: int = 0,
+) -> dict[str, np.ndarray]:
+    """Load BR file and median-project channels, returning dict keyed by channel name.
 
     Extracts channel names from file metadata (e.g., "488", "640") and returns
     a dict mapping each channel name to its median-projected 2D image.
@@ -1372,16 +1229,9 @@ def process_single_file(
     compression: str | None = None,
     compress_level: int | None = None,
     debug_mode: bool = False,
-    use_chunked: bool = False,
-    chunk_size: int = DEFAULT_CHUNK_SIZE,
     channel_name_map: dict[str, str] | None = None,
 ) -> tuple[str, str]:
     """Process a single raw file with BR subtraction.
-
-    Optimized version with:
-    - Chunked I/O for memory efficiency
-    - In-place operations to minimize allocations
-    - Faster compression (zstd/lzw instead of zlib)
 
     Parameters
     ----------
@@ -1404,10 +1254,6 @@ def process_single_file(
         Compression level. If None, uses optimal default for compression type.
     debug_mode : bool, optional
         Enable verbose debug logging with wall-clock timestamps, by default False
-    use_chunked : bool, optional
-        Use chunked I/O for memory efficiency, by default True
-    chunk_size : int, optional
-        Number of Z-slices per chunk, by default DEFAULT_CHUNK_SIZE
     channel_name_map : dict[str, str], optional
         Mapping from channel indices to names (e.g., {"C0": "488", "C1": "640"}).
         Used when BR images are keyed by actual channel names instead of indices.
@@ -1448,9 +1294,9 @@ def process_single_file(
 
         # Check if we found a BR image
         if br_key is None:
-            # Log available keys for debugging
             available = list(br_channel_map.keys())
-            return ("failed", f"No BR image available for {channel_idx}. Available BR channels: {available}")
+            channel_desc = channel_name_map.get(channel_idx, channel_idx) if channel_name_map else channel_idx
+            return ("failed", f"No BR image for {channel_idx} ({channel_desc}). Available: {available}")
 
         br_image = br_channel_map[br_key]
 
@@ -1470,65 +1316,50 @@ def process_single_file(
 
         t_start = time.time()
 
-        # Use chunked processing for TIFF files (memory efficient)
-        if use_chunked and raw_file.suffix.lower() in [".tif", ".tiff"]:
-            log_step(f"Using chunked BR subtraction (chunk_size={chunk_size})", debug_mode)
-            process_tiff_chunked_br(
-                raw_file,
-                output_file,
-                br_image,
-                chunk_size=chunk_size,
-                compression=compression,
-                compress_level=compress_level,
-                bigtiff=bigtiff,
-            )
+        log_step(f"Loading raw TIFF: {raw_file.name}", debug_mode)
+        raw_stack = tifffile.imread(str(raw_file))
+        file_size_mb = raw_file.stat().st_size / (1024**2)
+        log_file_io("Read", raw_file, file_size_mb, time.time() - t_start, debug_mode)
+        log_array_operation("Loaded raw stack", raw_stack.shape, str(raw_stack.dtype), None, debug_mode)
+
+        # Ensure 3D
+        if raw_stack.ndim == 2:
+            raw_stack = raw_stack[np.newaxis, :, :]
+            log_step(f"Expanded 2D to 3D: {raw_stack.shape}", debug_mode)
+        elif raw_stack.ndim != 3:
+            return ("failed", f"Unexpected raw stack shape: {raw_stack.shape}")
+
+        # Subtract BR using optimized in-place function
+        t_sub = time.time()
+        log_step(f"Subtracting BR image (shape={br_image.shape})", debug_mode)
+        subtracted = subtract_black_reference_inplace(raw_stack, br_image)
+        log_array_operation(
+            "BR subtraction complete", subtracted.shape, str(subtracted.dtype), time.time() - t_sub, debug_mode
+        )
+
+        # Save with optimized compression
+        t_write = time.time()
+        log_step(f"Writing output TIFF: {output_file.name} (compression={compression})", debug_mode)
+
+        # Prepare compression args
+        if compression == "zstd" and compress_level is not None:
+            compressionargs = {"level": compress_level}
+        elif compression == "zlib" and compress_level is not None:
+            compressionargs = {"level": compress_level}
         else:
-            # Fall back to full-load for non-TIFF or when chunked disabled
-            log_step(f"Loading raw TIFF: {raw_file.name}", debug_mode)
-            raw_stack = tifffile.imread(str(raw_file))
-            file_size_mb = raw_file.stat().st_size / (1024**2)
-            log_file_io("Read", raw_file, file_size_mb, time.time() - t_start, debug_mode)
-            log_array_operation("Loaded raw stack", raw_stack.shape, str(raw_stack.dtype), None, debug_mode)
+            compressionargs = None
 
-            # Ensure 3D
-            if raw_stack.ndim == 2:
-                raw_stack = raw_stack[np.newaxis, :, :]
-                log_step(f"Expanded 2D to 3D: {raw_stack.shape}", debug_mode)
-            elif raw_stack.ndim != 3:
-                return ("failed", f"Unexpected raw stack shape: {raw_stack.shape}")
-
-            # Subtract BR using optimized in-place function
-            t_sub = time.time()
-            log_step(f"Subtracting BR image (shape={br_image.shape})", debug_mode)
-            subtracted = subtract_black_reference_inplace(raw_stack, br_image)
-            log_array_operation(
-                "BR subtraction complete", subtracted.shape, str(subtracted.dtype), time.time() - t_sub, debug_mode
-            )
-
-            # Save with optimized compression
-            t_write = time.time()
-            log_step(f"Writing output TIFF: {output_file.name} (compression={compression})", debug_mode)
-
-            # Prepare compression args
-            if compression == "zstd" and compress_level is not None:
-                compressionargs = {"level": compress_level}
-            elif compression == "zlib" and compress_level is not None:
-                compressionargs = {"level": compress_level}
-            else:
-                compressionargs = None
-
-            tifffile.imwrite(
-                str(output_file),
-                subtracted,
-                bigtiff=bigtiff,
-                compression=compression if compression != "none" else None,
-                compressionargs=compressionargs,
-                metadata={"axes": "ZYX"},
-                contiguous=True,  # Write as single block for faster I/O
-            )
-            if debug_mode:
-                file_size_mb = output_file.stat().st_size / (1024**2)
-                log_file_io("Wrote", output_file, file_size_mb, time.time() - t_write, debug_mode)
+        tifffile.imwrite(
+            str(output_file),
+            subtracted,
+            bigtiff=bigtiff,
+            compression=compression if compression != "none" else None,
+            compressionargs=compressionargs,
+            metadata={"axes": "ZYX"},
+        )
+        if debug_mode:
+            file_size_mb = output_file.stat().st_size / (1024**2)
+            log_file_io("Wrote", output_file, file_size_mb, time.time() - t_write, debug_mode)
 
         total_time = time.time() - t_start
         log_step(f"Total processing time: {total_time:.2f}s", debug_mode)
@@ -1553,12 +1384,12 @@ def run_black_reference_subtraction(
     compression: str = "zstd",
     compress_level: int = 3,
     debug_mode: bool = False,
-    use_chunked: bool = False,
-    chunk_size: int = DEFAULT_CHUNK_SIZE,
     channel_name_map: dict[str, str] | None = None,
     sensor_qc_dir: str | None = None,
     scene_index: int | None = None,
     crop_region: dict[str, int] | None = None,
+    channels_to_correct: set[int] | None = None,
+    params_dict: dict[str, Any] | None = None,
 ) -> str:
     """Run black reference subtraction on raw TIFF files.
 
@@ -1593,11 +1424,6 @@ def run_black_reference_subtraction(
         Compression level (zstd: 1-22, zlib: 1-9), by default 3
     debug_mode : bool, optional
         Enable verbose debug logging with wall-clock timestamps, by default False
-    use_chunked : bool, optional
-        Use chunked I/O for memory-constrained systems, by default False.
-        When False, loads entire stacks for maximum throughput.
-    chunk_size : int, optional
-        Z-slices per chunk when use_chunked=True, by default 32
     channel_name_map : dict[str, str], optional
         Mapping from channel indices to names (e.g., {"C0": "488", "C1": "640"}).
         Used to match raw file channels to BR file channels by name.
@@ -1612,6 +1438,13 @@ def run_black_reference_subtraction(
         Scene's crop region on the sensor with keys: crop_y_min, crop_y_max,
         crop_x_min, crop_x_max. Used to crop BR image to match scene region.
         If None, falls back to center-crop based on raw file dimensions.
+    channels_to_correct : set[int], optional
+        Set of channel indices to apply BR correction to (e.g., {0, 1}).
+        Channels not in this set are copied through to output unchanged.
+        If None, all channels are corrected.
+    params_dict : dict[str, Any], optional
+        Full processing parameters dict. Used to build channel_name_map from
+        per-channel keys (ch0_name, ch1_name, ...) when channel_name_map is None.
 
     Returns
     -------
@@ -1641,7 +1474,9 @@ def run_black_reference_subtraction(
                     all_exist = False
                     break
             if all_exist:
-                logger.info(f"[SKIP] All {len(raw_files)} output files already exist - skipping BR subtraction for {in_path.name}")
+                logger.info(
+                    f"[SKIP] All {len(raw_files)} output files already exist - skipping BR subtraction for {in_path.name}"
+                )
                 return str(out_path)
 
     out_path.mkdir(parents=True, exist_ok=True)
@@ -1701,12 +1536,14 @@ def run_black_reference_subtraction(
             # Single BR file - try multi-channel extraction
             br_file = br_files_list[0]
             br_filename = br_file.stem
-            br_cache_key = str(br_file)
+            _br_cache_key = str(br_file)  # Reserved for future caching
             logger.info(f"Attempting multi-channel BR extraction from: {br_file.name}")
             try:
                 multi_channel_br = load_br_all_channels(br_file, scene_index=0)
                 # Check if we got meaningful channel names (not just "C0")
-                if len(multi_channel_br) > 1 or (len(multi_channel_br) == 1 and list(multi_channel_br.keys())[0] != "C0"):
+                if len(multi_channel_br) > 1 or (
+                    len(multi_channel_br) == 1 and list(multi_channel_br.keys())[0] != "C0"
+                ):
                     # Use channel names from BR file metadata
                     # Store original channel keys separately for QC outputs
                     original_channel_keys = list(multi_channel_br.keys())
@@ -1771,6 +1608,28 @@ def run_black_reference_subtraction(
 
     logger.info(f"Found {len(raw_files)} raw file(s) to process")
 
+    # Filter raw files by channel selection
+    if channels_to_correct is not None:
+        selected_files = []
+        skipped_count = 0
+        for f in raw_files:
+            match = re.search(r"_C(\d+)_", f.name)
+            if match:
+                ch_idx = int(match.group(1))
+                if ch_idx in channels_to_correct:
+                    selected_files.append(f)
+                else:
+                    skipped_count += 1
+            else:
+                selected_files.append(f)
+
+        logger.info(f"Channel filter: {len(selected_files)} to correct, {skipped_count} excluded")
+        raw_files = selected_files
+
+        if not raw_files:
+            logger.info("No files to correct after channel filtering")
+            return str(out_path)
+
     # Step 3.5: Pre-crop BR images to match raw file dimensions (do this ONCE, not per-file)
     # Read the first raw file to get target dimensions
     first_raw = tifffile.imread(str(raw_files[0]))
@@ -1818,10 +1677,7 @@ def run_black_reference_subtraction(
             acquisition_date = extract_acquisition_date(br_file)
 
             # Determine which channels to save QC for (exclude index fallback keys)
-            qc_channels = [
-                ch for ch in br_channel_map.keys()
-                if not (ch.startswith("C") and ch[1:].isdigit())
-            ]
+            qc_channels = [ch for ch in br_channel_map.keys() if not (ch.startswith("C") and ch[1:].isdigit())]
             # If no named channels, use all
             if not qc_channels:
                 qc_channels = list(br_channel_map.keys())
@@ -1856,7 +1712,9 @@ def run_black_reference_subtraction(
             # Column profile analysis with scene suffix
             try:
                 col_results = save_br_column_analysis(
-                    br_file, br_channel_map, qc_dir,
+                    br_file,
+                    br_channel_map,
+                    qc_dir,
                     scene_index=scene_index,
                     scene_suffix=scene_suffix,
                 )
@@ -1874,7 +1732,25 @@ def run_black_reference_subtraction(
     failed_count = 0
     skipped_count = 0
 
-    # Log channel name map if provided (for debugging)
+    # Build channel_name_map from params_dict if not provided explicitly
+    if not channel_name_map and params_dict:
+        # Try JSON-encoded channel_name_map first
+        cnm_str = params_dict.get("channel_name_map", "")
+        if cnm_str:
+            try:
+                channel_name_map = json.loads(str(cnm_str))
+            except (json.JSONDecodeError, TypeError):
+                pass
+        # Fall back to per-channel keys (ch0_name, ch1_name, ...)
+        if not channel_name_map:
+            built_map = {}
+            for i in range(20):  # Support up to 20 channels
+                ch_name = params_dict.get(f"ch{i}_name", "")
+                if ch_name:
+                    built_map[f"C{i}"] = str(ch_name)
+            if built_map:
+                channel_name_map = built_map
+
     if channel_name_map:
         logger.info(f"Channel name map: {channel_name_map}")
 
@@ -1891,8 +1767,6 @@ def run_black_reference_subtraction(
                 compression,
                 compress_level,
                 debug_mode,
-                use_chunked,
-                chunk_size,
                 channel_name_map,
             ): raw_file
             for raw_file in raw_files
@@ -2004,13 +1878,10 @@ def process_single_file_offset(
     compression: str | None = None,
     compress_level: int | None = None,
     debug_mode: bool = False,
-    use_chunked: bool = False,
-    chunk_size: int = DEFAULT_CHUNK_SIZE,
 ) -> tuple[str, str]:
     """Process a single raw file with pixel offset subtraction.
 
     Optimized version with:
-    - Chunked I/O for memory efficiency (TIFF files)
     - In-place operations to minimize allocations
     - Faster compression (zstd/lzw instead of zlib)
 
@@ -2034,10 +1905,6 @@ def process_single_file_offset(
         Compression level. If None, uses optimal default for compression type.
     debug_mode : bool, optional
         Enable verbose debug logging with wall-clock timestamps, by default False
-    use_chunked : bool, optional
-        Use chunked I/O for memory efficiency, by default True
-    chunk_size : int, optional
-        Number of Z-slices per chunk, by default DEFAULT_CHUNK_SIZE
 
     Returns
     -------
@@ -2116,120 +1983,101 @@ def process_single_file_offset(
 
         t_start = time.time()
 
-        # Use chunked processing for TIFF files (memory efficient, parallel-friendly)
-        if use_chunked and suffix in [".tif", ".tiff"]:
-            log_step(f"Using chunked offset subtraction (chunk_size={chunk_size})", debug_mode)
-            process_tiff_chunked_offset(
-                raw_file,
-                output_file,
-                offset_value,
-                chunk_size=chunk_size,
-                compression=compression,
-                compress_level=compress_level,
-                bigtiff=bigtiff,
-            )
+        # Load raw stack based on file type (ND2/CZI or TIFF)
+        if suffix == ".nd2" or suffix == ".czi":
+            try:
+                from bioio import BioImage
+
+                log_step(f"Loading {suffix.upper()} file with BioImage: {raw_file.name}", debug_mode)
+                img = BioImage(str(raw_file))
+
+                shape_info = img.dims
+                num_scenes = img.scenes if hasattr(img, "scenes") else ["0"]
+                num_channels = shape_info.C if hasattr(shape_info, "C") else 1
+                num_timepoints = shape_info.T if hasattr(shape_info, "T") else 1
+
+                logger.info(
+                    f"Loaded {suffix} file: {len(num_scenes)} scene(s), {num_channels} channel(s), {num_timepoints} timepoint(s)"
+                )
+
+                if len(num_scenes) > 1:
+                    logger.warning(f"Multi-scene file detected ({len(num_scenes)} scenes). Only processing scene 0.")
+                if num_channels > 1:
+                    logger.warning(f"Multi-channel file detected ({num_channels} channels). Only processing channel 0.")
+                if num_timepoints > 1:
+                    logger.warning(
+                        f"Multi-timepoint file detected ({num_timepoints} timepoints). Only processing timepoint 0."
+                    )
+
+                log_step("Computing dask array to numpy (C=0, T=0)", debug_mode)
+                raw_stack = img.get_image_dask_data("ZYX", C=0, T=0).compute()
+                logger.info(f"Loaded {suffix} file with bioio: {raw_stack.shape}")
+                log_array_operation(
+                    f"Loaded {suffix.upper()} file",
+                    raw_stack.shape,
+                    str(raw_stack.dtype),
+                    time.time() - t_start,
+                    debug_mode,
+                )
+            except ImportError:
+                if suffix == ".nd2":
+                    logger.warning("bioio not available, falling back to nd2reader")
+                    try:
+                        from nd2reader import ND2Reader
+
+                        with ND2Reader(str(raw_file)) as nd2:
+                            raw_stack = np.array([nd2.get_frame_2D(z=z) for z in range(len(nd2))])
+                        logger.info(f"Loaded ND2 file with nd2reader: {raw_stack.shape}")
+                    except ImportError as e:
+                        raise ValueError("Neither bioio nor nd2reader available for ND2 files") from e
+                else:
+                    logger.error("bioio required for CZI files")
+                    raise ValueError("bioio not available for CZI files") from None
         else:
-            # Load raw stack based on file type (ND2/CZI or non-chunked TIFF)
-            if suffix == ".nd2" or suffix == ".czi":
-                try:
-                    from bioio import BioImage
+            log_step(f"Loading TIFF file: {raw_file.name}", debug_mode)
+            raw_stack = tifffile.imread(str(raw_file))
+            file_size_mb = raw_file.stat().st_size / (1024**2)
+            log_file_io("Read", raw_file, file_size_mb, time.time() - t_start, debug_mode)
+            log_array_operation("Loaded TIFF", raw_stack.shape, str(raw_stack.dtype), None, debug_mode)
 
-                    log_step(f"Loading {suffix.upper()} file with BioImage: {raw_file.name}", debug_mode)
-                    img = BioImage(str(raw_file))
+        # Ensure at least 3D
+        if raw_stack.ndim == 2:
+            raw_stack = raw_stack[np.newaxis, :, :]
+            log_step(f"Expanded 2D to 3D: {raw_stack.shape}", debug_mode)
+        elif raw_stack.ndim < 2:
+            return ("failed", f"Unexpected raw stack shape: {raw_stack.shape}")
 
-                    shape_info = img.dims
-                    num_scenes = img.scenes if hasattr(img, "scenes") else ["0"]
-                    num_channels = shape_info.C if hasattr(shape_info, "C") else 1
-                    num_timepoints = shape_info.T if hasattr(shape_info, "T") else 1
+        # Subtract pixel offset using optimized in-place function
+        t_sub = time.time()
+        log_step(f"Subtracting pixel offset: {offset_value}", debug_mode)
+        corrected = subtract_pixel_offset_inplace(raw_stack, offset_value)
+        log_array_operation(
+            "Offset correction complete", corrected.shape, str(corrected.dtype), time.time() - t_sub, debug_mode
+        )
 
-                    logger.info(
-                        f"Loaded {suffix} file: {len(num_scenes)} scene(s), {num_channels} channel(s), {num_timepoints} timepoint(s)"
-                    )
+        # Save with optimized compression
+        t_write = time.time()
+        log_step(f"Writing output TIFF: {output_file.name} (compression={compression})", debug_mode)
 
-                    if len(num_scenes) > 1:
-                        logger.warning(
-                            f"Multi-scene file detected ({len(num_scenes)} scenes). Only processing scene 0."
-                        )
-                    if num_channels > 1:
-                        logger.warning(
-                            f"Multi-channel file detected ({num_channels} channels). Only processing channel 0."
-                        )
-                    if num_timepoints > 1:
-                        logger.warning(
-                            f"Multi-timepoint file detected ({num_timepoints} timepoints). Only processing timepoint 0."
-                        )
+        # Prepare compression args
+        if compression == "zstd" and compress_level is not None:
+            compressionargs = {"level": compress_level}
+        elif compression == "zlib" and compress_level is not None:
+            compressionargs = {"level": compress_level}
+        else:
+            compressionargs = None
 
-                    log_step("Computing dask array to numpy (C=0, T=0)", debug_mode)
-                    raw_stack = img.get_image_dask_data("ZYX", C=0, T=0).compute()
-                    logger.info(f"Loaded {suffix} file with bioio: {raw_stack.shape}")
-                    log_array_operation(
-                        f"Loaded {suffix.upper()} file",
-                        raw_stack.shape,
-                        str(raw_stack.dtype),
-                        time.time() - t_start,
-                        debug_mode,
-                    )
-                except ImportError:
-                    if suffix == ".nd2":
-                        logger.warning("bioio not available, falling back to nd2reader")
-                        try:
-                            from nd2reader import ND2Reader
-
-                            with ND2Reader(str(raw_file)) as nd2:
-                                raw_stack = np.array([nd2.get_frame_2D(z=z) for z in range(len(nd2))])
-                            logger.info(f"Loaded ND2 file with nd2reader: {raw_stack.shape}")
-                        except ImportError as e:
-                            raise ValueError("Neither bioio nor nd2reader available for ND2 files") from e
-                    else:
-                        logger.error("bioio required for CZI files")
-                        raise ValueError("bioio not available for CZI files") from None
-            else:
-                # Non-chunked TIFF loading
-                log_step(f"Loading TIFF file: {raw_file.name}", debug_mode)
-                raw_stack = tifffile.imread(str(raw_file))
-                file_size_mb = raw_file.stat().st_size / (1024**2)
-                log_file_io("Read", raw_file, file_size_mb, time.time() - t_start, debug_mode)
-                log_array_operation("Loaded TIFF", raw_stack.shape, str(raw_stack.dtype), None, debug_mode)
-
-            # Ensure at least 3D
-            if raw_stack.ndim == 2:
-                raw_stack = raw_stack[np.newaxis, :, :]
-                log_step(f"Expanded 2D to 3D: {raw_stack.shape}", debug_mode)
-            elif raw_stack.ndim < 2:
-                return ("failed", f"Unexpected raw stack shape: {raw_stack.shape}")
-
-            # Subtract pixel offset using optimized in-place function
-            t_sub = time.time()
-            log_step(f"Subtracting pixel offset: {offset_value}", debug_mode)
-            corrected = subtract_pixel_offset_inplace(raw_stack, offset_value)
-            log_array_operation(
-                "Offset correction complete", corrected.shape, str(corrected.dtype), time.time() - t_sub, debug_mode
-            )
-
-            # Save with optimized compression
-            t_write = time.time()
-            log_step(f"Writing output TIFF: {output_file.name} (compression={compression})", debug_mode)
-
-            # Prepare compression args
-            if compression == "zstd" and compress_level is not None:
-                compressionargs = {"level": compress_level}
-            elif compression == "zlib" and compress_level is not None:
-                compressionargs = {"level": compress_level}
-            else:
-                compressionargs = None
-
-            tifffile.imwrite(
-                str(output_file),
-                corrected,
-                bigtiff=bigtiff,
-                compression=compression if compression != "none" else None,
-                compressionargs=compressionargs,
-                metadata={"axes": "ZYX"},
-                contiguous=True,  # Write as single block for faster I/O
-            )
-            if debug_mode:
-                file_size_mb = output_file.stat().st_size / (1024**2)
-                log_file_io("Wrote", output_file, file_size_mb, time.time() - t_write, debug_mode)
+        tifffile.imwrite(
+            str(output_file),
+            corrected,
+            bigtiff=bigtiff,
+            compression=compression if compression != "none" else None,
+            compressionargs=compressionargs,
+            metadata={"axes": "ZYX"},
+        )
+        if debug_mode:
+            file_size_mb = output_file.stat().st_size / (1024**2)
+            log_file_io("Wrote", output_file, file_size_mb, time.time() - t_write, debug_mode)
 
         total_time = time.time() - t_start
         log_step(f"Total processing time: {total_time:.2f}s", debug_mode)
@@ -2238,6 +2086,89 @@ def process_single_file_offset(
 
     except Exception as e:
         return ("failed", f"Error processing {raw_file.name}: {str(e)}")
+
+
+def apply_fixed_offset_to_tiffs(
+    in_path: str,
+    out_path: str,
+    offset_value: int,
+    skip_if_exists: bool = False,
+    channels_to_correct: set[int] | None = None,
+) -> None:
+    """Apply fixed pixel offset subtraction to TIFFs in a directory.
+
+    Reads each TIFF, subtracts offset_value (clipping at 0) using cv2 SIMD,
+    and writes the result with ZYX metadata matching raw_extraction.py format.
+    Files for non-selected channels are copied unchanged.
+
+    Parameters
+    ----------
+    in_path : str
+        Directory containing input TIFF files.
+    out_path : str
+        Directory to write offset-corrected TIFF files.
+    offset_value : int
+        Pixel value to subtract from every pixel.
+    skip_if_exists : bool
+        If True, skip files whose output already exists.
+    channels_to_correct : set[int] or None
+        Channel indices to apply offset to (e.g. {1} for EGFP only).
+        None means apply to all channels.
+    """
+    import shutil
+
+    in_dir = Path(in_path)
+    out_dir = Path(out_path)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    tiff_files = sorted(in_dir.glob("*.tif"))
+    if not tiff_files:
+        tiff_files = sorted(in_dir.glob("*.tiff"))
+    if not tiff_files:
+        logger.warning(f"No TIFF files found in {in_path}")
+        return
+
+    logger.info(f"Applying offset {offset_value} to TIFFs in {in_path} (channels={channels_to_correct or 'all'})")
+
+    compression, compress_level = get_best_compression()
+    if compression == "zstd" and compress_level is not None:
+        compressionargs = {"level": compress_level}
+    elif compression == "zlib" and compress_level is not None:
+        compressionargs = {"level": compress_level}
+    else:
+        compressionargs = None
+
+    corrected = 0
+    copied = 0
+    for tiff_file in tiff_files:
+        output_file = out_dir / tiff_file.name
+        if skip_if_exists and output_file.exists():
+            continue
+
+        # Filter by channel index if specified
+        if channels_to_correct is not None:
+            match = re.search(r"_C(\d+)_", tiff_file.name)
+            if match and int(match.group(1)) not in channels_to_correct:
+                shutil.copy2(tiff_file, output_file)
+                copied += 1
+                continue
+
+        # Read full Z-stack, subtract offset, write with ZYX metadata
+        raw_stack = tifffile.imread(str(tiff_file))
+        if raw_stack.ndim == 2:
+            raw_stack = raw_stack[np.newaxis, :, :]
+        corrected_stack = subtract_pixel_offset_inplace(raw_stack, offset_value)
+        tifffile.imwrite(
+            str(output_file),
+            corrected_stack,
+            bigtiff=True,
+            compression=compression if compression != "none" else None,
+            compressionargs=compressionargs,
+            metadata={"axes": "ZYX"},
+        )
+        corrected += 1
+
+    logger.info(f"Offset subtraction complete: {corrected} corrected, {copied} copied unchanged")
 
 
 def run_pixel_offset_subtraction(
@@ -2251,8 +2182,6 @@ def run_pixel_offset_subtraction(
     compression: str = "zstd",
     compress_level: int = 3,
     debug_mode: bool = False,
-    use_chunked: bool = False,
-    chunk_size: int = DEFAULT_CHUNK_SIZE,
 ) -> str:
     """Run fixed pixel offset subtraction on raw TIFF files.
 
@@ -2278,11 +2207,6 @@ def run_pixel_offset_subtraction(
         Compression level (zstd: 1-22, zlib: 1-9), by default 3
     debug_mode : bool, optional
         Enable verbose debug logging with wall-clock timestamps, by default False
-    use_chunked : bool, optional
-        Use chunked I/O for memory-constrained systems, by default False.
-        When False, loads entire stacks for maximum throughput.
-    chunk_size : int, optional
-        Z-slices per chunk when use_chunked=True, by default 32
 
     Returns
     -------
@@ -2309,7 +2233,9 @@ def run_pixel_offset_subtraction(
                     all_exist = False
                     break
             if all_exist:
-                logger.info(f"[SKIP] All {len(raw_files_check)} output files already exist - skipping offset subtraction for {in_path.name}")
+                logger.info(
+                    f"[SKIP] All {len(raw_files_check)} output files already exist - skipping offset subtraction for {in_path.name}"
+                )
                 return str(out_path)
 
     out_path.mkdir(parents=True, exist_ok=True)
@@ -2353,8 +2279,6 @@ def run_pixel_offset_subtraction(
                 compression,
                 compress_level,
                 debug_mode,
-                use_chunked,
-                chunk_size,
             ): raw_file
             for raw_file in raw_files
         }
@@ -2460,11 +2384,11 @@ def black_ref_batch_from_csv(
 
     # Get batch worker count from params (default: 1 for sequential processing)
     # Use same worker count as denoise batch processing
-    batch_workers = int(params.get("denoise_batch_workers", 1))
+    batch_workers = int(params.get("gpu_workers", 1))
 
     # Prevent nested parallelism: when batch_workers > 1, reduce inner workers to 1
-    # to avoid thread explosion (batch_workers * blackref_workers threads)
-    inner_workers = 1 if batch_workers > 1 else int(params.get("blackref_workers", 8))
+    # to avoid thread explosion (batch_workers * cpu_workers threads)
+    inner_workers = 1 if batch_workers > 1 else int(params.get("cpu_workers", 8))
 
     if output_callback:
         output_callback(f"[Batch BR] Using {batch_workers} parallel workers")

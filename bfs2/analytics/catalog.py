@@ -27,11 +27,15 @@ Usage:
 from __future__ import annotations
 
 import json
+import logging
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "FeatureCatalog",
@@ -134,6 +138,9 @@ class FeatureCatalog:
                 with open(self.catalog_path) as f:
                     data = json.load(f)
                     for run_id, info in data.get("datasets", {}).items():
+                        if not re.match(r"^[a-zA-Z0-9_\-]+$", run_id):
+                            logger.warning(f"Skipping invalid run_id in catalog: {run_id!r}")
+                            continue
                         self._datasets[run_id] = DatasetInfo.from_dict(info)
             except (json.JSONDecodeError, KeyError):
                 pass  # Start fresh
@@ -253,13 +260,22 @@ class FeatureCatalog:
 
     def unregister_run(self, run_id: str) -> bool:
         """
-        Unregister a feature dataset.
+        Unregister a feature dataset from the catalog.
+
+        Removes the run from the in-memory catalog and drops the DuckDB view,
+        but does NOT delete underlying Parquet files. This is intentional to
+        prevent accidental data loss. Delete Parquet files manually if needed.
 
         Args:
             run_id: Run to unregister
 
         Returns:
-            True if run was found and removed
+            True if run was found and removed, False if run_id not found
+
+        Note:
+            After unregistering, the Parquet files remain at the original path.
+            To fully remove a run's data, manually delete the directory returned
+            by `get_run(run_id).path` before calling this method.
         """
         if run_id not in self._datasets:
             return False

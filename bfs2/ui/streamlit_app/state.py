@@ -18,7 +18,7 @@ Usage:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
@@ -53,7 +53,7 @@ STAGES = [
 ]
 
 
-class PipelineStage(str, Enum):
+class PipelineStage(StrEnum):
     """Pipeline execution stages (in correct order)."""
     IDLE = "idle"
     LOAD_DATA = "load_data"

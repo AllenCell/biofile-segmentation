@@ -18,6 +18,42 @@ from ..params import save_params_csv_simple as save_params_csv
 from ..state import STAGES, add_completed_stage, get_state, is_stage_completed, reset_all_stages, set_state
 
 
+def _parse_gpu_ids(value: str | int | None) -> list[int]:
+    """Parse comma-separated GPU IDs."""
+    if value is None:
+        return []
+    if isinstance(value, int):
+        return [int(value)]
+    out: list[int] = []
+    seen: set[int] = set()
+    for part in str(value).split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            gpu_id = int(part)
+        except ValueError:
+            continue
+        if gpu_id < 0 or gpu_id in seen:
+            continue
+        seen.add(gpu_id)
+        out.append(gpu_id)
+    return out
+
+
+def _primary_gpu(value: str | int | None) -> int:
+    ids = _parse_gpu_ids(value)
+    return ids[0] if ids else 0
+
+
+def _as_bool(value: str | bool | None, default: bool = True) -> bool:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in ("true", "1", "yes", "on")
+
+
 def render_pipeline_page():
     """Render the Pipeline page."""
     st.subheader("Pipeline Configuration")
@@ -26,13 +62,7 @@ def render_pipeline_page():
     project_root = Path(get_state("project_root", "project"))
 
     # Create tabs
-    tabs = st.tabs([
-        "Data Selection",
-        "Pipeline Steps",
-        "Batch Processing",
-        "Run Pipeline",
-        "Progress"
-    ])
+    tabs = st.tabs(["Data Selection", "Pipeline Steps", "Batch Processing", "Run Pipeline", "Progress"])
 
     # ==================== DATA SELECTION ====================
     with tabs[0]:
@@ -65,7 +95,7 @@ def render_data_selection_tab(params: dict, project_root: Path):
         options=input_modes,
         index=input_modes.index(get_param(params, "input_mode", "Single Path")),
         key="pipeline_input_mode",
-        help="Choose how to specify input data"
+        help="Choose how to specify input data",
     )
     if input_mode != get_param(params, "input_mode", "Single Path"):
         set_param("input_mode", input_mode, save=True)
@@ -88,14 +118,14 @@ def render_single_path_selection(params: dict):
         "Input File Path",
         value=get_param(params, "raw", ""),
         key="pipeline_single_path",
-        help="Path to ND2, CZI, or TIFF file"
+        help="Path to ND2, CZI, or TIFF file",
     )
     if raw_path != get_param(params, "raw", ""):
         set_param("raw", raw_path, save=True)
 
     if raw_path and Path(raw_path).exists():
         # Check if the path is a CSV file (likely a file paths list, not an image)
-        if raw_path.lower().endswith('.csv'):
+        if raw_path.lower().endswith(".csv"):
             st.warning(
                 f"The path '{Path(raw_path).name}' is a CSV file. "
                 "Switch to 'CSV File of Paths' mode to process file lists."
@@ -107,6 +137,7 @@ def render_single_path_selection(params: dict):
         # Show quick metadata
         try:
             from bioio import BioImage
+
             bio = BioImage(raw_path)
 
             col1, col2, col3 = st.columns(3)
@@ -272,7 +303,7 @@ def render_directory_scan(params: dict, project_root: Path):
             "File Pattern",
             value=get_param(params, "scan_pattern", "*.nd2"),
             key="scan_pattern",
-            help="Glob pattern for files (e.g., *.nd2, *.czi, **/*.tif)"
+            help="Glob pattern for files (e.g., *.nd2, *.czi, **/*.tif)",
         )
         if file_pattern != get_param(params, "scan_pattern", "*.nd2"):
             set_param("scan_pattern", file_pattern, save=True)
@@ -296,11 +327,13 @@ def render_directory_scan(params: dict, project_root: Path):
 
             files = list(scan_path.glob(pattern))
             if files:
-                df = pd.DataFrame({
-                    "path": [str(f) for f in files],
-                    "filename": [f.name for f in files],
-                    "size_mb": [f.stat().st_size / 1024 / 1024 for f in files],
-                })
+                df = pd.DataFrame(
+                    {
+                        "path": [str(f) for f in files],
+                        "filename": [f.name for f in files],
+                        "size_mb": [f.stat().st_size / 1024 / 1024 for f in files],
+                    }
+                )
                 set_state("dataset_paths", df)
                 st.success(f"Found {len(files)} files")
 
@@ -339,10 +372,10 @@ def render_steps_tab(params: dict):
 
         with col1:
             enabled = st.checkbox(
-                "",
+                step_name,
                 value=get_param(params, param_name, not default_disabled),
                 key=f"step_{param_name}",
-                label_visibility="collapsed"
+                label_visibility="collapsed",
             )
             if enabled != get_param(params, param_name, not default_disabled):
                 set_param(param_name, str(enabled).lower(), save=True)
@@ -372,7 +405,7 @@ def render_steps_tab(params: dict):
                         "Network Copy",
                         value=get_param(params, "pipeline_postprocess_network_copy", False),
                         key="pipeline_postprocess_network_copy",
-                        help="Copy outputs to network location"
+                        help="Copy outputs to network location",
                     )
                     if network_copy != get_param(params, "pipeline_postprocess_network_copy", False):
                         set_param("pipeline_postprocess_network_copy", str(network_copy).lower(), save=True)
@@ -435,7 +468,7 @@ def render_batch_tab(params: dict, project_root: Path):
                 get_param(params, "batch_parallel_mode", "sequential")
             ),
             key="batch_parallel_mode",
-            help="How to parallelize across data"
+            help="How to parallelize across data",
         )
         if parallel_mode != get_param(params, "batch_parallel_mode", "sequential"):
             set_param("batch_parallel_mode", parallel_mode, save=True)
@@ -454,7 +487,7 @@ def render_batch_tab(params: dict, project_root: Path):
             "GPU Per Worker",
             value=get_param(params, "batch_gpu_per_worker", False),
             key="batch_gpu_per_worker",
-            help="Assign each worker a different GPU"
+            help="Assign each worker a different GPU",
         )
         if gpu_per_worker != get_param(params, "batch_gpu_per_worker", False):
             set_param("batch_gpu_per_worker", str(gpu_per_worker).lower(), save=True)
@@ -465,9 +498,7 @@ def render_batch_tab(params: dict, project_root: Path):
         on_error = st.selectbox(
             "On Error",
             options=["stop", "skip", "retry"],
-            index=["stop", "skip", "retry"].index(
-                get_param(params, "batch_on_error", "skip")
-            ),
+            index=["stop", "skip", "retry"].index(get_param(params, "batch_on_error", "skip")),
             key="batch_on_error",
         )
         if on_error != get_param(params, "batch_on_error", "skip"):
@@ -501,11 +532,9 @@ def render_batch_tab(params: dict, project_root: Path):
         output_structure = st.selectbox(
             "Output Structure",
             options=["flat", "per_file", "per_scene"],
-            index=["flat", "per_file", "per_scene"].index(
-                get_param(params, "batch_output_structure", "per_file")
-            ),
+            index=["flat", "per_file", "per_scene"].index(get_param(params, "batch_output_structure", "per_file")),
             key="batch_output_structure",
-            help="How to organize output directories"
+            help="How to organize output directories",
         )
         if output_structure != get_param(params, "batch_output_structure", "per_file"):
             set_param("batch_output_structure", output_structure, save=True)
@@ -566,10 +595,7 @@ def render_run_tab(params: dict, project_root: Path):
 
     with col1:
         dry_run = st.checkbox(
-            "Dry Run (validate only)",
-            value=False,
-            key="pipeline_dry_run",
-            help="Check configuration without running"
+            "Dry Run (validate only)", value=False, key="pipeline_dry_run", help="Check configuration without running"
         )
 
         continue_from = st.selectbox(
@@ -577,23 +603,15 @@ def render_run_tab(params: dict, project_root: Path):
             options=["beginning", "last_completed", "preprocessing", "segmentation", "features", "tracking"],
             index=0,
             key="pipeline_continue_from",
-            help="Resume from a specific stage"
+            help="Resume from a specific stage",
         )
 
     with col2:
         force_rerun = st.checkbox(
-            "Force Rerun All",
-            value=False,
-            key="pipeline_force_rerun",
-            help="Ignore existing outputs"
+            "Force Rerun All", value=False, key="pipeline_force_rerun", help="Ignore existing outputs"
         )
 
-        st.checkbox(
-            "Save Checkpoints",
-            value=True,
-            key="pipeline_checkpoints",
-            help="Save state after each stage"
-        )
+        st.checkbox("Save Checkpoints", value=True, key="pipeline_checkpoints", help="Save state after each stage")
 
     st.divider()
 
@@ -603,12 +621,14 @@ def render_run_tab(params: dict, project_root: Path):
     with col1:
         if st.button("Save Parameters", key="save_params_pipeline", use_container_width=True):
             from ..params import save_params_csv_simple
+
             save_params_csv_simple()
             st.success("Parameters saved")
 
     with col2:
         if st.button("Save & Run Pipeline", type="primary", use_container_width=True):
             from ..params import save_params_csv_simple
+
             save_params_csv_simple()
             if dry_run:
                 validate_pipeline(params, project_root)
@@ -732,12 +752,14 @@ def validate_pipeline(params: dict, project_root: Path):
         warnings.append(f"Project directory will be created: {project_root}")
 
     # Check enabled steps
-    steps_enabled = any([
-        get_param(params, "pipeline_run_preprocess", True),
-        get_param(params, "pipeline_run_segment", True),
-        get_param(params, "pipeline_run_features", True),
-        get_param(params, "pipeline_run_track", True),
-    ])
+    steps_enabled = any(
+        [
+            get_param(params, "pipeline_run_preprocess", True),
+            get_param(params, "pipeline_run_segment", True),
+            get_param(params, "pipeline_run_features", True),
+            get_param(params, "pipeline_run_track", True),
+        ]
+    )
     if not steps_enabled:
         errors.append("No processing steps enabled")
 
@@ -808,6 +830,10 @@ def run_full_pipeline(params: dict, project_root: Path, continue_from: str, forc
                     z_attenuation=get_param(params, "zatt_enabled", False),
                     denoise=get_param(params, "denoise_enabled", False),
                     denoise_model=get_param(params, "denoise_model", "denoise_cyto3"),
+                    gpu_device=_primary_gpu(get_param(params, "gpu_devices", get_param(params, "gpu_device", 0))),
+                    gpu_devices=_parse_gpu_ids(get_param(params, "gpu_devices", get_param(params, "gpu_device", "0"))),
+                    gpu_slots_per_device=int(get_param(params, "gpu_slots_per_device", 1)),
+                    gpu_auto_tune=_as_bool(get_param(params, "gpu_auto_tune", True), default=True),
                 )
                 result = run_preprocessing(request)
 
@@ -825,6 +851,15 @@ def run_full_pipeline(params: dict, project_root: Path, continue_from: str, forc
                     cellprob_threshold=get_param(params, "seg_cellprob_threshold", 0.0),
                     min_size=get_param(params, "seg_min_size", 1000),
                     use_gpu=get_param(params, "pipeline_use_gpu", True),
+                    gpu_device=_primary_gpu(get_param(params, "seg_gpu_devices", get_param(params, "seg_gpu_device", 0))),
+                    gpu_devices=_parse_gpu_ids(get_param(params, "seg_gpu_devices", get_param(params, "seg_gpu_device", "0"))),
+                    gpu_slots_per_device=int(get_param(params, "seg_gpu_slots_per_device", 1)),
+                    gpu_auto_tune=_as_bool(get_param(params, "seg_gpu_auto_tune", True), default=True),
+                    use_tensorrt=_as_bool(get_param(params, "seg_use_tensorrt", False), default=False),
+                    compile_model=_as_bool(get_param(params, "seg_compile_model", False), default=False),
+                    generate_performance_report=_as_bool(
+                        get_param(params, "seg_generate_performance_report", False), default=False
+                    ),
                 )
                 result = run_segmentation(request)
 
@@ -837,6 +872,10 @@ def run_full_pipeline(params: dict, project_root: Path, continue_from: str, forc
                     raw_dir=project_root / "preprocessed",
                     output_dir=project_root,
                     use_gpu=get_param(params, "pipeline_use_gpu", True),
+                    gpu_device=_primary_gpu(get_param(params, "feat_gpu_device", 0)),
+                    gpu_devices=_parse_gpu_ids(get_param(params, "feat_gpu_device", "0")),
+                    gpu_slots_per_device=int(get_param(params, "feat_gpu_slots", 1)),
+                    gpu_auto_tune=_as_bool(get_param(params, "feat_gpu_auto_tune", True), default=True),
                 )
                 result = run_features(request)
 
@@ -857,6 +896,10 @@ def run_full_pipeline(params: dict, project_root: Path, continue_from: str, forc
                     gap_frames=get_param(params, "track_gap_frames", 2),
                     min_track_length=get_param(params, "track_min_length", 3),
                     use_gpu=get_param(params, "pipeline_use_gpu", True),
+                    gpu_device=_primary_gpu(get_param(params, "track_gpu_devices", get_param(params, "track_gpu_device", 0))),
+                    gpu_devices=_parse_gpu_ids(get_param(params, "track_gpu_devices", get_param(params, "track_gpu_device", "0"))),
+                    gpu_slots_per_device=int(get_param(params, "track_gpu_slots_per_device", 1)),
+                    gpu_auto_tune=_as_bool(get_param(params, "track_gpu_auto_tune", True), default=True),
                 )
                 result = run_tracking(request)
 
@@ -864,20 +907,42 @@ def run_full_pipeline(params: dict, project_root: Path, continue_from: str, forc
                 from bfs2.api import run_classification
                 from bfs2.types import ClassificationRequest
 
+                # Resolve features path from params or default
+                cls_features_file = get_param(params, "cls_features_file", "")
+                if cls_features_file:
+                    # Check features/ then FEATURES/ directories
+                    for features_parent in ["features", "FEATURES"]:
+                        candidate = project_root / features_parent / cls_features_file
+                        if candidate.exists():
+                            cls_features_path = candidate
+                            break
+                    else:
+                        cls_features_path = project_root / "features" / cls_features_file
+                else:
+                    cls_features_path = project_root / "features" / "features.parquet"
+
+                # Resolve model path from params
+                cls_model_file = get_param(params, "cls_model_file", "")
+                cls_model_path = (project_root / "models" / cls_model_file) if cls_model_file else None
+
                 request = ClassificationRequest(
-                    features_path=project_root / "features" / "features.parquet",
+                    features_path=cls_features_path,
                     output_dir=project_root,
-                    classifier_type=get_param(params, "classify_type", "random_forest"),
+                    model_path=cls_model_path,
+                    classifier_type=get_param(
+                        params, "cls_model_type", get_param(params, "classify_type", "random_forest")
+                    ),
+                    use_gpu=get_param(params, "classify_use_gpu", True),
                 )
                 result = run_classification(request)
 
             elif stage == "Postprocess":
                 # Postprocessing is handled separately
-                result = type('Result', (), {'success': True})()
+                result = type("Result", (), {"success": True})()
 
             # Check result
-            if hasattr(result, 'success') and not result.success:
-                error_msg = getattr(result, 'error_message', 'Unknown error')
+            if hasattr(result, "success") and not result.success:
+                error_msg = getattr(result, "error_message", "Unknown error")
                 status_text.error(f"{stage} failed: {error_msg}")
                 if not get_param(params, "pipeline_continue_on_error", False):
                     break
@@ -908,10 +973,12 @@ def save_run_history(project_root: Path, stages: list, status: str):
     else:
         history = []
 
-    history.append({
-        "timestamp": datetime.now().isoformat(),
-        "stages": stages,
-        "status": status,
-    })
+    history.append(
+        {
+            "timestamp": datetime.now().isoformat(),
+            "stages": stages,
+            "status": status,
+        }
+    )
 
     history_file.write_text(json.dumps(history, indent=2))

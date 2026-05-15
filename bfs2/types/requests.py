@@ -135,6 +135,12 @@ class PreprocessRequest(BaseRequest):
     save_raw: bool = False
     save_intermediate: bool = False
 
+    # GPU scheduling (applies to GPU-enabled preprocessing stages)
+    gpu_device: int = 0
+    gpu_devices: list[int] | None = None
+    gpu_slots_per_device: int | None = None
+    gpu_auto_tune: bool = True
+
     # Extra parameters from processing_parameters.csv (channel metadata, etc.)
     # This passes channel_count, ch0_name, ch1_name, etc. to z-attenuation
     extra_params: dict[str, Any] | None = None
@@ -175,7 +181,8 @@ class SegmentationRequest(BaseRequest):
     nuclei_method: Literal["2d_stitched", "3d_flows"] = "2d_stitched"
     nuclei_flow_threshold: float = 0.4
     nuclei_cellprob_threshold: float = 0.0
-    nuclei_flow3d_smooth: float = 2.0
+    nuclei_flow3d_smooth_z: float = 3.0  # Z-axis flow smoothing (fixes ring artifacts)
+    nuclei_flow3d_smooth_xy: float = 0.0  # XY-axis flow smoothing
     nuclei_min_size: int = 1000
     nuclei_stitch_threshold: float = 0.5
     nuclei_normalize: bool = True  # Let Cellpose normalize; False if already preprocessed
@@ -185,7 +192,8 @@ class SegmentationRequest(BaseRequest):
     cell_method: Literal["2d_stitched", "3d_flows"] = "2d_stitched"
     cell_flow_threshold: float = 0.4
     cell_cellprob_threshold: float = 0.0
-    cell_flow3d_smooth: float = 2.0
+    cell_flow3d_smooth_z: float = 3.0  # Z-axis flow smoothing (fixes ring artifacts)
+    cell_flow3d_smooth_xy: float = 0.0  # XY-axis flow smoothing
     cell_min_size: int = 2000
     cell_stitch_threshold: float = 0.5
     cell_normalize: bool = True  # Let Cellpose normalize; False if already preprocessed
@@ -211,6 +219,9 @@ class SegmentationRequest(BaseRequest):
     downsample: int = 2
     num_workers: int = 4
     gpu_device: int = 0
+    gpu_devices: list[int] | None = None
+    gpu_slots_per_device: int | None = None
+    gpu_auto_tune: bool = True
 
     # ROI Detection
     roi_enable: bool = True
@@ -225,7 +236,7 @@ class SegmentationRequest(BaseRequest):
     max_rois: int = 5
     roi_timeout: int = 15
     roi_threshold_method: str = "robust"
-    roi_padding: str = "5,20,20"
+    roi_padding: str = "5,8,8"
 
     # Object filtering
     obj_filtering: bool = True
@@ -284,6 +295,10 @@ class SegmentationRequest(BaseRequest):
     tile_overlap: float = 0.1
     clear_cache: bool = True
     mixed_precision: bool = False
+    use_bfloat16: bool = False  # Cellpose bf16 weights; False (fp32) faster on Blackwell GPUs
+    use_tensorrt: bool = False  # TensorRT optimization for Cellpose inference
+    compile_model: bool = False  # torch.compile with max-autotune (ignored if TRT)
+    generate_performance_report: bool = False  # Save timing CSV after segmentation
 
     # Input overrides (bypass auto-selection)
     nuclei_input_override: Path | None = None
@@ -294,6 +309,14 @@ class SegmentationRequest(BaseRequest):
     boundary_mode: Literal["none", "shave", "reassign"] = "none"
     keep_unmatched: bool = False  # Keep cells without nuclei overlap (assign new IDs)
     ensure_sequential: bool = True  # Relabel to sequential IDs for CellProfiler
+
+    # Fragment fixing (corrects Cellpose flow artifacts)
+    fix_fragments_before: bool = False  # Fix disconnected fragments before harmonization
+    fix_fragments_after: bool = False  # Fix disconnected fragments after harmonization
+    fragment_max_pct: float = 0.1  # Max fragment size as fraction of label volume (10%)
+
+    # Load from saved crops (skip Cellpose for harmonization iteration)
+    load_from_seg_crops: bool = False  # Load masks from PreprocessCrops instead of running Cellpose
 
     # Debug/Output
     debug_mode: bool = False
@@ -347,19 +370,19 @@ class TrackingRequest(BaseRequest):
 
     # Anisotropy
     anisotropy_enabled: bool = True
-    anisotropy_ratio: float = 3.077
+    anisotropy_ratio: float = 1.0  # Z/XY voxel ratio; populated from metadata
     auto_anisotropy: bool = True
 
-    # Plausibility gates (used by overlap matcher)
-    max_jump_factor: float = 2.0  # Max displacement as factor of search_radius
-    max_z_step: int | None = None  # Max Z-slice change per frame (None = disabled)
-    z_scale: float = 1.0  # Z-axis weighting for anisotropy
-    dist_weight_in_cost: float = 0.5  # Distance weight in overlap cost function
+    # Physical calibration (for anisotropy-corrected statistics)
+    voxel_xy_um: float | None = None
+    voxel_z_um: float | None = None
 
-    # LAP Solver
-    solver_type: Literal["lap", "scipy", "gpu_lap"] = "lap"
-    block_size: int = 1000
-    alternative_cost: float = 1.05
+    # Plausibility gates (used by overlap matcher)
+    max_jump_factor: float = 1.8  # Max displacement as factor of search_radius
+    max_z_step: int | None = None  # Max Z-slice change per frame (None = disabled)
+    z_scale: float = 1.0  # Mirrors anisotropy_ratio; populated from metadata
+    dist_weight_in_cost: float = 0.03  # Distance weight in overlap cost function
+    min_overlap_fraction: float = 0.05  # Minimum overlap to consider a match
 
     # Cost function
     cost_function: Literal["iou", "centroid", "hybrid"] = "iou"
@@ -402,6 +425,9 @@ class TrackingRequest(BaseRequest):
     # Processing options
     use_gpu: bool = True
     gpu_device: int = 0
+    gpu_devices: list[int] | None = None
+    gpu_slots_per_device: int | None = None
+    gpu_auto_tune: bool = True
     use_ortools: bool = False
     use_features: bool = False
     num_workers: int = 8
@@ -440,7 +466,7 @@ class FeatureRequest(BaseRequest):
     masks_dir: Path = field(default_factory=Path)
     raw_dir: Path = field(default_factory=Path)
     channels: list[str] = field(default_factory=list)
-    compartments: list[str] = field(default_factory=lambda: ["nuclei"])
+    compartments: list = field(default_factory=lambda: ["nuclei"])
 
     # Mask patterns for each compartment type
     mask_pattern_nuclei: str = "*_tracked.tif"
@@ -507,6 +533,12 @@ class FeatureRequest(BaseRequest):
     # Colocalization parameters
     cp_coloc_threshold: int = 15
 
+    # Neighbor configuration
+    cp_neighbor_distance_method: str = "Adjacent (touching)"
+    cp_neighbor_expand_distance: int = 5
+    cp_neighbor_mask_path: str = ""
+    cp_neighbor_mask_pattern: str = ""
+
     # Additional measurements
     calc_neighbors: bool = False
     n_neighbors: int = 5
@@ -527,13 +559,16 @@ class FeatureRequest(BaseRequest):
     timepoint_step: int = 1
 
     # Physical calibration
-    voxel_xy_um: float = 0.65
-    voxel_z_um: float = 2.0
+    voxel_xy_um: float | None = None
+    voxel_z_um: float | None = None
     physical_units: bool = True
 
     # Processing options
     use_gpu: bool = True
     gpu_device: int = 0
+    gpu_devices: list[int] | None = None
+    gpu_slots_per_device: int | None = None
+    gpu_auto_tune: bool = True
     gpu_batch_size: int = 10000
     clear_cache: bool = True
     batch_size: int = 1000
@@ -551,6 +586,10 @@ class FeatureRequest(BaseRequest):
     include_metadata: bool = True
     include_tracking: bool = True
     tracks_path: Path | None = None
+
+    # Filename options
+    input_source: str = ""  # Input source name for output filename prefix
+    add_timestamp: bool = False  # Append timestamp to output filename
 
     def __post_init__(self):
         super().__post_init__()
@@ -587,9 +626,7 @@ class ClassificationRequest(BaseRequest):
     classes: list[str] = field(default_factory=list)
 
     # Classifier options
-    classifier_type: Literal[
-        "random_forest", "gradient_boost", "svm", "ridge", "logistic"
-    ] = "random_forest"
+    classifier_type: Literal["random_forest", "gradient_boost", "svm", "ridge", "logistic"] = "random_forest"
     use_gpu: bool = True
 
     # Training options
@@ -630,9 +667,7 @@ class PipelineRequest(BaseRequest):
     input_path: Path = field(default_factory=Path)
 
     # Stages to run (order matters)
-    stages: list[str] = field(
-        default_factory=lambda: ["preprocess", "segment", "track", "features"]
-    )
+    stages: list[str] = field(default_factory=lambda: ["preprocess", "segment", "track", "features"])
 
     # Stage-specific requests (None = use defaults or skip)
     preprocess: PreprocessRequest | None = None

@@ -186,8 +186,11 @@ class TestBuildOverlapCostMatrix:
         )
 
         assert cost_mat.shape == (3, 3)
-        # All costs should be dummy_cost since no intersections
-        assert np.all(cost_mat == 2.0)
+        # Off-diagonal pairs are far apart (>100px) so remain at dummy_cost.
+        # Diagonal pairs are within search_radius so get distance-fallback costs.
+        assert cost_mat[0, 1] == 2.0
+        assert cost_mat[1, 0] == 2.0
+        assert cost_mat[0, 0] < 2.0  # distance-fallback for nearby pair
 
     @pytest.mark.unit
     def test_with_intersections(self, simple_masks):
@@ -259,7 +262,11 @@ class TestBuildOverlapCostMatrix:
             dummy_cost=5.0,  # Custom dummy cost
         )
 
-        assert np.all(cost_mat == 5.0)
+        # Off-diagonal pairs are far apart (>100px) so remain at dummy_cost.
+        # Diagonal pairs are within search_radius so get distance-fallback costs.
+        assert cost_mat[0, 1] == 5.0
+        assert cost_mat[1, 0] == 5.0
+        assert cost_mat[0, 0] < 5.0  # distance-fallback for nearby pair
 
 
 # ============================================================================
@@ -274,11 +281,14 @@ class TestSolveAssignment:
     def test_perfect_matching(self):
         """Test perfect one-to-one matching."""
         # Create cost matrix with clear minimum on diagonal
-        cost_matrix = np.array([
-            [0.1, 0.9, 0.9],
-            [0.9, 0.1, 0.9],
-            [0.9, 0.9, 0.1],
-        ], dtype=np.float32)
+        cost_matrix = np.array(
+            [
+                [0.1, 0.9, 0.9],
+                [0.9, 0.1, 0.9],
+                [0.9, 0.9, 0.1],
+            ],
+            dtype=np.float32,
+        )
 
         prev_nuclei = [
             MockNucleus(label_id=1, track_id=1),
@@ -317,10 +327,13 @@ class TestSolveAssignment:
     @pytest.mark.unit
     def test_high_cost_rejected(self):
         """Test that high cost assignments are rejected."""
-        cost_matrix = np.array([
-            [2.0, 2.0],
-            [2.0, 2.0],
-        ], dtype=np.float32)
+        cost_matrix = np.array(
+            [
+                [2.0, 2.0],
+                [2.0, 2.0],
+            ],
+            dtype=np.float32,
+        )
 
         prev_nuclei = [
             MockNucleus(label_id=1, track_id=1),
@@ -356,10 +369,13 @@ class TestSolveAssignment:
     @pytest.mark.unit
     def test_plausibility_rejection(self):
         """Test that implausible links are rejected."""
-        cost_matrix = np.array([
-            [0.1, 0.9],
-            [0.9, 0.1],
-        ], dtype=np.float32)
+        cost_matrix = np.array(
+            [
+                [0.1, 0.9],
+                [0.9, 0.1],
+            ],
+            dtype=np.float32,
+        )
 
         prev_nuclei = [
             MockNucleus(label_id=1, track_id=1),
@@ -435,10 +451,13 @@ class TestSwapIfBetter:
     def test_mitosis_detection(self):
         """Test that mitosis is detected when both links are strong."""
         # One prev nucleus matches two current nuclei strongly
-        cost_matrix = np.array([
-            [0.3, 0.4],  # prev[0] matches curr[0] strongly, also matches curr[1]
-            [0.9, 0.9],  # prev[1] doesn't match well
-        ], dtype=np.float32)
+        cost_matrix = np.array(
+            [
+                [0.3, 0.4],  # prev[0] matches curr[0] strongly, also matches curr[1]
+                [0.9, 0.9],  # prev[1] doesn't match well
+            ],
+            dtype=np.float32,
+        )
 
         prev_nuclei = [
             MockNucleus(label_id=1, track_id=1, track_length=5),
@@ -484,9 +503,12 @@ class TestSwapIfBetter:
     @pytest.mark.unit
     def test_swap_better_assignment(self):
         """Test that assignment is swapped when better match exists."""
-        cost_matrix = np.array([
-            [0.8, 0.2],  # prev[0] has better match with curr[1]
-        ], dtype=np.float32)
+        cost_matrix = np.array(
+            [
+                [0.8, 0.2],  # prev[0] has better match with curr[1]
+            ],
+            dtype=np.float32,
+        )
 
         prev_nuclei = [MockNucleus(label_id=1, track_id=1)]
         curr_nuclei = [

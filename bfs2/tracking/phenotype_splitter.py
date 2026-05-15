@@ -27,7 +27,9 @@ Usage:
     )
 """
 
+import json
 import logging
+import pickle
 from pathlib import Path
 
 import pandas as pd
@@ -231,6 +233,7 @@ def split_tracks_on_phenotype_transition(
         else:
             # Split track at transition points
             split_points = [0] + split_indices + [len(obj_list)]
+            segment_ids = []  # (segment_track_id, segment_list) pairs
 
             for i in range(len(split_points) - 1):
                 start_idx = split_points[i]
@@ -240,20 +243,43 @@ def split_tracks_on_phenotype_transition(
                 if i == 0:
                     # First segment keeps original track ID
                     new_tracks[tid] = segment
+                    segment_ids.append((tid, segment))
                 else:
-                    # Subsequent segments get new track IDs
-                    new_tracks[next_track_id] = segment
+                    new_track_id = next_track_id
+                    new_tracks[new_track_id] = segment
+                    segment_ids.append((new_track_id, segment))
 
                     # Log the split
                     from_pheno = phenotype_seq[start_idx - 1] if start_idx > 0 else "?"
                     to_pheno = phenotype_seq[start_idx] if start_idx < len(phenotype_seq) else "?"
                     logger.info(
                         f"Split track {tid} at t={timepoints[start_idx]} "
-                        f"({from_pheno} → {to_pheno}) → new track {next_track_id}"
+                        f"({from_pheno} -> {to_pheno}) -> new track {new_track_id}"
                     )
 
                     next_track_id += 1
                     split_count += 1
+
+            # Set lineage: each segment N's parent is segment N-1
+            for seg_idx in range(1, len(segment_ids)):
+                parent_seg_id, parent_seg = segment_ids[seg_idx - 1]
+                daughter_seg_id, daughter_seg = segment_ids[seg_idx]
+
+                # Parent segment's last nucleus gets children_ids
+                if parent_seg:
+                    last_parent = parent_seg[-1]
+                    if daughter_seg_id not in last_parent.children_ids:
+                        last_parent.children_ids.append(daughter_seg_id)
+
+                # Daughter segment: set parent_id, track_id, and frame linkage
+                if parent_seg and daughter_seg:
+                    last_parent = parent_seg[-1]
+                    for nuc in daughter_seg:
+                        nuc.parent_id = parent_seg_id
+                        nuc.track_id = daughter_seg_id
+                    # First daughter nucleus gets frame-to-frame linkage
+                    daughter_seg[0].parent_object_number = last_parent.label_id
+                    daughter_seg[0].parent_image_number = last_parent.timepoint
 
     if split_count > 0:
         logger.info(f"Phenotype splitter: created {split_count} new track segments")
@@ -299,27 +325,277 @@ def analyze_track_phenotypes(
         # Count transitions
         transitions = 0
         for i in range(1, len(phenotype_seq)):
-            if (phenotype_seq[i] is not None and
-                phenotype_seq[i - 1] is not None and
-                phenotype_seq[i] != phenotype_seq[i - 1]):
+            if (
+                phenotype_seq[i] is not None
+                and phenotype_seq[i - 1] is not None
+                and phenotype_seq[i] != phenotype_seq[i - 1]
+            ):
                 transitions += 1
 
         # Find dominant phenotype
         if valid_phenos:
             from collections import Counter
+
             dominant = Counter(valid_phenos).most_common(1)[0][0]
         else:
             dominant = None
 
-        rows.append({
-            "track_id": tid,
-            "n_timepoints": len(timepoints),
-            "n_transitions": transitions,
-            "dominant_phenotype": dominant,
-            "phenotype_sequence": "→".join(str(p) for p in phenotype_seq[:10]),  # First 10
-        })
+        rows.append(
+            {
+                "track_id": tid,
+                "n_timepoints": len(timepoints),
+                "n_transitions": transitions,
+                "dominant_phenotype": dominant,
+                "phenotype_sequence": "->".join(str(p) for p in phenotype_seq[:10]),  # First 10
+            }
+        )
 
     return pd.DataFrame(rows)
+
+
+def _resolve_predictions_to_track_ids(
+    predictions_df: pd.DataFrame,
+    track_ids: set[int],
+    lut_df: pd.DataFrame | None = None,
+) -> pd.DataFrame:
+    """Resolve prediction object_ids to track_ids if needed.
+
+    Auto-detects whether predictions ``object_id`` column already contains
+    track_ids or label_ids. If the predictions' object_ids don't match any
+    track_ids in the tracking data, joins with the LUT on
+    (timepoint, object_id) to add a ``track_id`` column.
+
+    Parameters
+    ----------
+    predictions_df : pd.DataFrame
+        Predictions with ``object_id`` and ``timepoint`` columns.
+    track_ids : set[int]
+        Set of track_ids present in the tracking data.
+    lut_df : pd.DataFrame, optional
+        object_id_to_track_id LUT with ``timepoint``, ``object_id``,
+        ``track_id`` columns. Required if predictions use label_ids.
+
+    Returns
+    -------
+    pd.DataFrame
+        Predictions with an ``object_id`` column containing track_ids.
+    """
+    pred_ids = set(predictions_df["object_id"].dropna().astype(int).unique())
+    overlap = pred_ids & track_ids
+
+    # If there's meaningful overlap, predictions already use track_ids
+    if overlap and len(overlap) / max(len(pred_ids), 1) > 0.1:
+        logger.debug(f"Predictions object_ids overlap {len(overlap)}/{len(pred_ids)} track_ids - treating as track_ids")
+        return predictions_df
+
+    # Need LUT to resolve label_ids -> track_ids
+    if lut_df is None:
+        logger.warning(
+            "Predictions object_ids don't match track_ids and no LUT provided. Predictions will be used as-is."
+        )
+        return predictions_df
+
+    logger.info("Resolving prediction label_ids to track_ids via LUT")
+    required_lut_cols = {"timepoint", "object_id", "track_id"}
+    if not required_lut_cols.issubset(set(lut_df.columns)):
+        logger.warning(f"LUT missing required columns {required_lut_cols - set(lut_df.columns)}")
+        return predictions_df
+
+    # Join predictions with LUT on (timepoint, object_id) to get track_id
+    merged = predictions_df.merge(
+        lut_df[["timepoint", "object_id", "track_id"]],
+        on=["timepoint", "object_id"],
+        how="left",
+    )
+
+    # Replace object_id with track_id where available
+    resolved_mask = merged["track_id"].notna()
+    n_resolved = resolved_mask.sum()
+    n_total = len(merged)
+    logger.info(f"Resolved {n_resolved}/{n_total} predictions to track_ids")
+
+    if n_resolved > 0:
+        merged.loc[resolved_mask, "object_id"] = merged.loc[resolved_mask, "track_id"].astype(int)
+    merged = merged.drop(columns=["track_id"])
+
+    return merged
+
+
+def _regenerate_lut_from_json(tracking_data: dict, output_path: Path) -> None:
+    """Rebuild object_id_to_track_id.csv from tracking_data dict.
+
+    Parameters
+    ----------
+    tracking_data : dict
+        Tracking data dict with ``tracks`` key mapping track_id strings to
+        lists of nucleus dicts.
+    output_path : Path
+        Path to write the CSV file.
+    """
+    rows = []
+    tracks = tracking_data.get("tracks", {})
+    for track_id_str, nuclei_list in tracks.items():
+        track_id = int(track_id_str)
+        for nuc in nuclei_list:
+            rows.append(
+                {
+                    "timepoint": nuc["timepoint"],
+                    "object_id": nuc.get("object_id", nuc.get("label_id")),
+                    "track_id": track_id,
+                    "parent_id": nuc.get("parent_id"),
+                }
+            )
+
+    if rows:
+        df = pd.DataFrame(rows)
+        df.sort_values(["timepoint", "object_id"], inplace=True)
+        df.to_csv(output_path, index=False)
+        logger.info(f"Regenerated LUT ({len(df)} rows) to {output_path}")
+
+
+def split_tracks_on_phenotype_transition_json(
+    tracking_data: dict,
+    predictions_df: pd.DataFrame,
+    split_transitions: list[tuple[str, str]] | None = None,
+    min_confidence: float = 0.5,
+    lut_df: pd.DataFrame | None = None,
+) -> tuple[dict, int]:
+    """Split tracks at phenotype transitions, operating on JSON tracking data.
+
+    This is the decoupled variant that operates on ``tracking_data.json``
+    format (dict with string keys to list of dicts) rather than live
+    Nucleus objects. Useful for post-processing from the UI without
+    re-running the tracker.
+
+    Parameters
+    ----------
+    tracking_data : dict
+        Loaded tracking_data.json with ``tracks`` and ``next_track_id`` keys.
+    predictions_df : pd.DataFrame
+        Classification predictions with columns:
+        ``object_id``, ``timepoint``, ``predicted_class``, and optionally
+        ``confidence``.
+    split_transitions : list[tuple[str, str]], optional
+        List of (from_phenotype, to_phenotype) tuples that trigger splits.
+        If None, splits on any phenotype change.
+    min_confidence : float
+        Minimum confidence threshold for predictions.
+    lut_df : pd.DataFrame, optional
+        object_id_to_track_id LUT for resolving label_ids to track_ids.
+
+    Returns
+    -------
+    tuple[dict, int]
+        - Updated tracking_data dict with split tracks and lineage set
+        - Number of new splits created
+    """
+    tracks = tracking_data.get("tracks", {})
+    next_track_id = tracking_data.get("next_track_id", 1)
+
+    # Resolve predictions to track_ids if needed
+    track_ids_set = {int(k) for k in tracks.keys()}
+    resolved_preds = _resolve_predictions_to_track_ids(predictions_df, track_ids_set, lut_df)
+
+    # Filter by confidence
+    if "confidence" in resolved_preds.columns:
+        high_conf_preds = resolved_preds[resolved_preds["confidence"] >= min_confidence]
+    else:
+        high_conf_preds = resolved_preds
+
+    new_tracks = {}
+    split_count = 0
+
+    for tid_str, nuc_list in list(tracks.items()):
+        tid = int(tid_str)
+        timepoints = [n["timepoint"] for n in nuc_list]
+
+        # Get phenotype sequence
+        phenotype_seq = get_track_phenotype_sequence(tid, high_conf_preds, timepoints)
+
+        # Find split points
+        split_indices = find_phenotype_transitions(phenotype_seq, split_transitions)
+
+        if not split_indices:
+            new_tracks[tid_str] = nuc_list
+        else:
+            split_points = [0] + split_indices + [len(nuc_list)]
+            segment_ids = []  # (track_id_int, segment_list) pairs
+
+            for i in range(len(split_points) - 1):
+                start_idx = split_points[i]
+                end_idx = split_points[i + 1]
+                segment = nuc_list[start_idx:end_idx]
+
+                if i == 0:
+                    new_tracks[tid_str] = segment
+                    segment_ids.append((tid, segment))
+                else:
+                    new_tid = next_track_id
+                    new_tracks[str(new_tid)] = segment
+                    segment_ids.append((new_tid, segment))
+
+                    from_pheno = phenotype_seq[start_idx - 1] if start_idx > 0 else "?"
+                    to_pheno = phenotype_seq[start_idx] if start_idx < len(phenotype_seq) else "?"
+                    logger.info(
+                        f"Split track {tid} at t={timepoints[start_idx]} "
+                        f"({from_pheno} -> {to_pheno}) -> new track {new_tid}"
+                    )
+                    next_track_id += 1
+                    split_count += 1
+
+            # Set lineage on JSON dicts
+            for seg_idx in range(1, len(segment_ids)):
+                parent_seg_id, parent_seg = segment_ids[seg_idx - 1]
+                daughter_seg_id, daughter_seg = segment_ids[seg_idx]
+
+                # Parent segment's last nucleus gets children_ids
+                if parent_seg:
+                    last_parent = parent_seg[-1]
+                    children = last_parent.get("children_ids") or []
+                    if daughter_seg_id not in children:
+                        children.append(daughter_seg_id)
+                    last_parent["children_ids"] = children
+
+                # Daughter segment: set parent_id, track_id, and frame linkage
+                if parent_seg and daughter_seg:
+                    last_parent = parent_seg[-1]
+                    for nuc in daughter_seg:
+                        nuc["parent_id"] = parent_seg_id
+                        nuc["track_id"] = daughter_seg_id
+                    daughter_seg[0]["parent_object_number"] = last_parent.get("label_id", last_parent.get("object_id"))
+                    daughter_seg[0]["parent_image_number"] = last_parent["timepoint"]
+
+    if split_count > 0:
+        logger.info(f"Phenotype splitter (JSON): created {split_count} new track segments")
+
+    tracking_data["tracks"] = new_tracks
+    tracking_data["next_track_id"] = next_track_id
+
+    return tracking_data, split_count
+
+
+def save_tracking_data_json(tracking_data: dict, output_dir: Path) -> None:
+    """Save tracking data dict to JSON and pickle files.
+
+    Parameters
+    ----------
+    tracking_data : dict
+        Tracking data dict with ``tracks`` and ``next_track_id`` keys.
+    output_dir : Path
+        Directory to write the files to.
+    """
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    json_path = output_dir / "tracking_data.json"
+    with open(json_path, "w") as f:
+        json.dump(tracking_data, f, indent=2)
+    logger.info(f"Saved tracking data to {json_path}")
+
+    pkl_path = output_dir / "tracking_data.pkl"
+    with open(pkl_path, "wb") as f:
+        pickle.dump(tracking_data, f)
+    logger.info(f"Saved tracking data (pickle) to {pkl_path}")
 
 
 # Common mitotic phase transition configurations

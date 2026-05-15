@@ -42,6 +42,8 @@ class PerformanceEvent:
     timestamp: str = field(default_factory=lambda: datetime.now().isoformat())
     start_time: str = ""
     end_time: str = ""
+    scene: str = ""
+    timepoint: str = ""
     memory_mb: float | None = None
     gpu_memory_mb: float | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
@@ -50,6 +52,8 @@ class PerformanceEvent:
         """Convert to dictionary for serialization."""
         result = {
             "timestamp": self.timestamp,
+            "scene": self.scene,
+            "timepoint": self.timepoint,
             "operation": self.operation,
             "duration_s": round(self.duration_s, 4),
             "start_time": self.start_time,
@@ -199,6 +203,8 @@ class PerformanceTracker:
                 with open(csv_path, "w", newline="", encoding="utf-8") as f:
                     fieldnames = [
                         "timestamp",
+                        "scene",
+                        "timepoint",
                         "operation",
                         "duration_s",
                         "start_time",

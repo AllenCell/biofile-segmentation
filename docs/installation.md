@@ -13,13 +13,17 @@ Complete installation instructions for BFS2, including dual environment setup fo
 ### Recommended Requirements
 - **RAM:** 32GB (for large 3D datasets)
 - **GPU:** NVIDIA GPU with 6GB+ VRAM (for GPU acceleration)
-- **CUDA:** 12.x drivers (for GPU support)
+- **CUDA:** 13.1 drivers (for GPU support)
 - **Disk Space:** 50GB+ (for data and outputs)
 
 ### GPU Requirements (Optional but Recommended)
 - NVIDIA GPU with compute capability ≥ 6.0 (Pascal or newer)
-- CUDA 12.x drivers installed
+- NVIDIA driver **595.71+** required for CUDA 13.1 (Blackwell/Ada/Hopper recommended)
+  - Windows: [Download driver 595.71+](https://www.nvidia.com/en-us/drivers/details/265219/)
+- CUDA 13.1 drivers installed
 - At least 6GB VRAM (8GB+ recommended for large volumes)
+- **NVComp 5.1.0** (optional, for postprocessing compression):
+  - Windows: [Download NVComp 5.1.0](https://developer.nvidia.com/nvcomp-downloads?target_os=Windows&target_arch=x86_64&target_version=11&target_type=exe_local)
 
 To check GPU compatibility:
 ```bash
@@ -30,15 +34,12 @@ nvidia-smi
 
 ## Installation Overview
 
-BFS2 requires **two separate conda environments** due to conflicting Cellpose versions:
-
-1. **bfs2-cp3** - Cellpose 3 environment (for denoising only)
-2. **bfs2** or **bfs2-gpu** - Main environment with Cellpose 4 (for all other operations)
+BFS2 uses Cellpose 4 for segmentation and optionally Cellpose 3 for denoising. Because CP3 and CP4 have conflicting dependencies, denoising requires a **separate Python environment** that BFS2 calls as a subprocess.
 
 ```mermaid
 graph LR
-    A[BFS2 Installation] --> B[Environment 1: bfs2-cp3]
-    A --> C[Environment 2: bfs2]
+    A[BFS2 Installation] --> B[Environment 1: CP3]
+    A --> C[Environment 2: Main]
     B --> D[Cellpose 3<br/>Denoising Only]
     C --> E[Cellpose 4<br/>Main Pipeline + GUI]
 
@@ -48,7 +49,64 @@ graph LR
 
 ---
 
-## Quick Install (Recommended)
+## Quick Install (Recommended): Install Scripts
+
+The easiest way to install BFS2 is with the provided install scripts. **No Python, conda, or uv needs to be pre-installed** — the scripts download everything automatically.
+
+### Windows
+```powershell
+git clone https://github.com/AllenCell/biofile-segmentation.git
+cd BFS
+.\install.bat
+```
+
+### Linux/WSL
+```bash
+git clone https://github.com/AllenCell/biofile-segmentation.git
+cd BFS
+chmod +x install.sh
+./install.sh
+```
+
+The installer will:
+1. Download and install `uv` (fast Python package manager)
+2. Download Python (your choice of 3.12, 3.13, or 3.14)
+3. Create `.venv` with all BFS2 dependencies (Cellpose 4, PyTorch, etc.)
+4. Optionally create `.venv-cp3` for Cellpose 3 denoising
+5. Configure GPU support if selected
+
+See the project README for a step-by-step walkthrough with screenshots.
+
+### Verify Installation
+
+```bash
+# Activate (Windows PowerShell)
+.\.venv\Scripts\Activate.ps1
+
+# Activate (Linux/Mac)
+source .venv/bin/activate
+
+# Check BFS2 imports
+python -c "from bfs2.preprocessing import crop, denoise; print('BFS2 imports successful')"
+
+# Check Cellpose 4
+python -c "import cellpose; print(f'Cellpose version: {cellpose.__version__}')"
+
+# Check GPU (if GPU install)
+python -c "import torch; print(f'GPU available: {torch.cuda.is_available()}')"
+```
+
+### Run Tests (Optional)
+
+```bash
+pytest -m "unit and not slow" -v
+```
+
+---
+
+## Alternative: Conda Installation
+
+For labs already standardized on conda/mamba. This installs the same core packages as the install scripts but through conda channels.
 
 ### Step 1: Install Conda/Mamba
 
@@ -75,16 +133,16 @@ cd BFS
 
 ### Step 3: Create Environments
 
-**Main BFS2 environment (CPU-only):**
-```bash
-conda env create -f environment-bfs2.yml
-conda activate bfs2
-```
-
-**OR Main BFS2 environment (GPU-enabled):**
+**Main BFS2 environment (GPU-enabled):**
 ```bash
 conda env create -f environment-bfs2-gpu.yml
 conda activate bfs2-gpu
+```
+
+**OR Main BFS2 environment (CPU-only):**
+```bash
+conda env create -f environment-bfs2.yml
+conda activate bfs2
 ```
 
 **Cellpose 3 environment (for denoising):**
@@ -147,7 +205,7 @@ python -c "import cellpose; print(cellpose.__version__)"
 #### 1.2 Main Environment (GPU)
 
 ```bash
-# Ensure CUDA 12.x drivers are installed
+# Ensure CUDA 13.1 drivers are installed
 nvidia-smi
 
 # Create GPU environment
@@ -266,7 +324,8 @@ ruff check bfs2/
 
 **Prerequisites:**
 - Visual Studio Build Tools (for some dependencies)
-- CUDA 12.x drivers (for GPU support)
+- CUDA 13.1 drivers (for GPU support) — [Download NVIDIA driver 595.71+](https://www.nvidia.com/en-us/drivers/details/265219/)
+- **NVComp 5.1.0** (optional, for postprocessing compression) — [Download for Windows](https://developer.nvidia.com/nvcomp-downloads?target_os=Windows&target_arch=x86_64&target_version=11&target_type=exe_local)
 
 ```bash
 # Use Anaconda Prompt or PowerShell

@@ -31,15 +31,23 @@ logger = logging.getLogger(__name__)
 # Global rolling history for temporal smoothing
 _roi_threshold_history: deque = deque(maxlen=5)
 
+# Module-level 2D foreground mask from last GPU ROI detection
+# Used by orchestrator for mask-aware percentile computation (thread-safe: ROI runs single-threaded)
+_last_roi_mask_2d: np.ndarray | None = None
+
+
+def get_last_roi_mask() -> np.ndarray | None:
+    """Return 2D foreground mask from last GPU ROI detection (full volume Y,X coords)."""
+    return _last_roi_mask_2d
+
 
 # =============================================================================
 # Modal Contrast Stretch Helpers (CPU)
 # =============================================================================
 
+
 def _compute_modal_stretch_params(
-    samp: np.ndarray,
-    high_percentile: float = 99.9,
-    n_bins: int = 256
+    samp: np.ndarray, high_percentile: float = 99.9, n_bins: int = 256
 ) -> tuple[float, float, bool]:
     """
     Compute modal contrast stretch parameters from sample data.
@@ -122,9 +130,7 @@ def _apply_modal_stretch(
 
 
 def calculate_optimal_threshold(
-    volume: np.ndarray,
-    method: str = "robust",
-    roi_percentile_value: float = 95.0
+    volume: np.ndarray, method: str = "robust", roi_percentile_value: float = 95.0
 ) -> float | None:
     """
     Calculate optimal threshold using vectorized, sample-based approach.
@@ -203,7 +209,8 @@ def calculate_robust_threshold(
     mad_multiplier: float = 5.0,
     verbose: bool = True,
     modal_stretch_enable: bool = True,
-    modal_stretch_high_percentile: float = 99.9
+    modal_stretch_high_percentile: float = 99.9,
+    br_subtracted: bool = False,
 ) -> tuple[float | None, str, dict]:
     """
     Calculate robust threshold for sparse foreground volumes using multiple strategies.
@@ -235,6 +242,10 @@ def calculate_robust_threshold(
         sample before threshold calculation.
     modal_stretch_high_percentile : float, optional
         High percentile for modal stretch validation (default: 99.9)
+    br_subtracted : bool, optional
+        Whether the volume has been black-reference subtracted (default: False).
+        When True, skips modal stretch (background already ~0) and uses tighter
+        foreground fraction / higher percentiles.
 
     Returns
     -------
@@ -271,6 +282,13 @@ def calculate_robust_threshold(
             return None, "failed", debug_info
 
         # =====================================================================
+        # BR-subtracted overrides: background≈0, skip modal stretch, tighter selection
+        # =====================================================================
+        if br_subtracted:
+            modal_stretch_enable = False
+            max_foreground_fraction = 0.15  # Colonies can be 10-15% of image
+
+        # =====================================================================
         # Optional Modal Contrast Stretching (removes camera offset)
         # =====================================================================
         mode_value = 0.0  # Track for threshold conversion at end
@@ -278,9 +296,9 @@ def calculate_robust_threshold(
             mode_value, stretch_high, stretch_valid = _compute_modal_stretch_params(
                 samp, high_percentile=modal_stretch_high_percentile
             )
-            debug_info['modal_stretch_mode'] = mode_value
-            debug_info['modal_stretch_high'] = stretch_high
-            debug_info['modal_stretch_valid'] = stretch_valid
+            debug_info["modal_stretch_mode"] = mode_value
+            debug_info["modal_stretch_high"] = stretch_high
+            debug_info["modal_stretch_valid"] = stretch_valid
 
             if stretch_valid:
                 samp = _apply_modal_stretch(samp, mode_value)
@@ -297,8 +315,8 @@ def calculate_robust_threshold(
                 low_contrast = signal_range < 100
 
                 if low_contrast:
-                    debug_info['low_contrast_detected'] = True
-                    debug_info['signal_range_after_stretch'] = signal_range
+                    debug_info["low_contrast_detected"] = True
+                    debug_info["signal_range_after_stretch"] = signal_range
                     if verbose:
                         logger.warning(
                             f"Low contrast detected: signal range only {signal_range:.1f} after modal stretch. "
@@ -308,8 +326,7 @@ def calculate_robust_threshold(
                 mode_value = 0.0  # Reset so we don't convert threshold back
                 if verbose:
                     logger.warning(
-                        f"Modal stretch skipped (invalid params): mode={mode_value:.1f}, "
-                        f"high={stretch_high:.1f}"
+                        f"Modal stretch skipped (invalid params): mode={mode_value:.1f}, high={stretch_high:.1f}"
                     )
 
         # =====================================================================
@@ -332,9 +349,9 @@ def calculate_robust_threshold(
             bg_mad = 0.0
             bg_stats_threshold = p50
 
-        debug_info['background_median'] = bg_median
-        debug_info['background_mad'] = bg_mad
-        debug_info['background_stats_threshold'] = bg_stats_threshold
+        debug_info["background_median"] = bg_median
+        debug_info["background_mad"] = bg_mad
+        debug_info["background_stats_threshold"] = bg_stats_threshold
 
         # =====================================================================
         # Check if MAD is too small (uniform background) - use percentile instead
@@ -345,31 +362,35 @@ def calculate_robust_threshold(
         percentile_threshold = None
 
         if mad_too_small:
-            # Use adaptive percentile: start at 97th, adjust based on foreground fraction
-            for pct in [97.0, 98.0, 99.0, 99.5]:
+            # Standard percentile range for both cases. BR-subtracted volumes are
+            # rescaled to full dynamic range before ROI detection (in crop.py),
+            # so they no longer need special high-percentile treatment.
+            pct_range = [97.0, 98.0, 99.0, 99.5]
+            for pct in pct_range:
                 pct_thr = float(xp_percentile(samp, pct))
                 pct_fg_frac = float((samp > pct_thr).mean())
                 if pct_fg_frac <= max_foreground_fraction:
                     percentile_threshold = pct_thr
-                    debug_info['percentile_used'] = pct
+                    debug_info["percentile_used"] = pct
                     break
             if percentile_threshold is None:
                 percentile_threshold = float(xp_percentile(samp, 99.5))
-                debug_info['percentile_used'] = 99.5
+                debug_info["percentile_used"] = 99.5
 
-        debug_info['mad_too_small'] = mad_too_small
-        debug_info['percentile_threshold'] = percentile_threshold
+        debug_info["mad_too_small"] = mad_too_small
+        debug_info["percentile_threshold"] = percentile_threshold
 
         # =====================================================================
         # Strategy C: True Otsu threshold
         # =====================================================================
         try:
             from skimage.filters import threshold_otsu
+
             otsu_threshold = float(threshold_otsu(samp))
         except Exception:
             otsu_threshold = float(xp_percentile(samp, 95))
 
-        debug_info['otsu_threshold'] = otsu_threshold
+        debug_info["otsu_threshold"] = otsu_threshold
 
         # =====================================================================
         # Strategy A: Gap Detection (histogram valley between peaks)
@@ -385,13 +406,15 @@ def calculate_robust_threshold(
 
                 # Smooth histogram to reduce noise
                 from scipy.ndimage import gaussian_filter1d
+
                 hist_smooth = gaussian_filter1d(hist.astype(float), sigma=2)
 
                 # Find peaks (local maxima)
                 from scipy.signal import find_peaks
+
                 peaks, peak_props = find_peaks(hist_smooth, height=n_samples * 0.001)
 
-                debug_info['histogram_peaks'] = [float(bin_centers[p]) for p in peaks] if len(peaks) > 0 else []
+                debug_info["histogram_peaks"] = [float(bin_centers[p]) for p in peaks] if len(peaks) > 0 else []
 
                 if len(peaks) >= 2:
                     # Find the two most prominent peaks
@@ -400,16 +423,16 @@ def calculate_robust_threshold(
                     top_two_peaks = sorted(peaks[sorted_peak_indices[:2]])
 
                     # Find minimum (valley) between the two peaks
-                    valley_region = hist_smooth[top_two_peaks[0]:top_two_peaks[1]+1]
+                    valley_region = hist_smooth[top_two_peaks[0] : top_two_peaks[1] + 1]
                     if len(valley_region) > 0:
                         valley_idx = top_two_peaks[0] + np.argmin(valley_region)
                         gap_threshold = float(bin_centers[valley_idx])
-                        debug_info['histogram_valley_idx'] = int(valley_idx)
-                        debug_info['peak_positions'] = [float(bin_centers[p]) for p in top_two_peaks]
+                        debug_info["histogram_valley_idx"] = int(valley_idx)
+                        debug_info["peak_positions"] = [float(bin_centers[p]) for p in top_two_peaks]
         except Exception as e:
-            debug_info['gap_detection_error'] = str(e)
+            debug_info["gap_detection_error"] = str(e)
 
-        debug_info['gap_threshold'] = gap_threshold
+        debug_info["gap_threshold"] = gap_threshold
 
         # =====================================================================
         # Select best threshold based on foreground fraction validation
@@ -418,37 +441,37 @@ def calculate_robust_threshold(
 
         # For low-contrast data, add aggressive percentile thresholds first
         # This ensures we find SOME foreground even when signal is weak
-        if debug_info.get('low_contrast_detected', False):
+        if debug_info.get("low_contrast_detected", False):
             for pct in [85.0, 80.0, 75.0, 70.0]:
                 pct_thr = float(xp_percentile(samp, pct))
                 pct_fg = float((samp > pct_thr).mean())
                 if min_foreground_fraction <= pct_fg <= max_foreground_fraction:
-                    candidates.append(('low_contrast_percentile', pct_thr, pct_fg))
-                    debug_info['low_contrast_percentile'] = pct
+                    candidates.append(("low_contrast_percentile", pct_thr, pct_fg))
+                    debug_info["low_contrast_percentile"] = pct
                     if verbose:
-                        logger.info(f"Low-contrast: using {pct}th percentile = {pct_thr:.1f} (fg={pct_fg*100:.2f}%)")
+                        logger.info(f"Low-contrast: using {pct}th percentile = {pct_thr:.1f} (fg={pct_fg * 100:.2f}%)")
                     break
 
         # Add gap threshold if valid
         if gap_threshold is not None and gap_threshold > bg_stats_threshold:
             fg_frac = float((samp > gap_threshold).mean())
-            candidates.append(('gap_detection', gap_threshold, fg_frac))
+            candidates.append(("gap_detection", gap_threshold, fg_frac))
 
         # Add percentile threshold if MAD was too small (prioritize over Otsu)
         if percentile_threshold is not None:
             fg_frac_pct = float((samp > percentile_threshold).mean())
-            candidates.append(('percentile', percentile_threshold, fg_frac_pct))
+            candidates.append(("percentile", percentile_threshold, fg_frac_pct))
 
         # Add Otsu threshold
         fg_frac_otsu = float((samp > otsu_threshold).mean())
-        candidates.append(('otsu', otsu_threshold, fg_frac_otsu))
+        candidates.append(("otsu", otsu_threshold, fg_frac_otsu))
 
         # Add background stats threshold (only if MAD was reasonable)
         if not mad_too_small:
             fg_frac_bg = float((samp > bg_stats_threshold).mean())
-            candidates.append(('background_stats', bg_stats_threshold, fg_frac_bg))
+            candidates.append(("background_stats", bg_stats_threshold, fg_frac_bg))
 
-        debug_info['candidates'] = [(name, thr, frac) for name, thr, frac in candidates]
+        debug_info["candidates"] = [(name, thr, frac) for name, thr, frac in candidates]
 
         # Select: prefer threshold with foreground fraction in valid range
         # Prioritize gap > percentile > otsu > background_stats
@@ -478,9 +501,9 @@ def calculate_robust_threshold(
             selected_method = best_candidate[0] + "_fallback"
             selected_frac = best_candidate[2]
 
-        debug_info['selected_threshold'] = selected_threshold
-        debug_info['selected_method'] = selected_method
-        debug_info['selected_foreground_fraction'] = selected_frac
+        debug_info["selected_threshold"] = selected_threshold
+        debug_info["selected_method"] = selected_method
+        debug_info["selected_foreground_fraction"] = selected_frac
 
         # =====================================================================
         # Verbose logging
@@ -488,40 +511,50 @@ def calculate_robust_threshold(
         if verbose:
             logger.info("=" * 60)
             logger.info("ROI Threshold Detection (Robust Method):")
+            if br_subtracted:
+                logger.info("  Mode: BR-subtracted (modal stretch skipped, higher percentiles)")
             logger.info(f"  Sample size: {n_samples:,} voxels")
             logger.info(f"  Background estimate: median={bg_median:.1f}, MAD={bg_mad:.1f}")
             if mad_too_small:
-                logger.info(f"  MAD too small ({bg_mad:.1f} < {bg_median*0.01:.1f}), using percentile method")
+                logger.info(f"  MAD too small ({bg_mad:.1f} < {bg_median * 0.01:.1f}), using percentile method")
                 if percentile_threshold is not None:
-                    logger.info(f"  Percentile threshold ({debug_info.get('percentile_used', 97)}th): {percentile_threshold:.1f}")
+                    logger.info(
+                        f"  Percentile threshold ({debug_info.get('percentile_used', 97)}th): {percentile_threshold:.1f}"
+                    )
             else:
                 logger.info(f"  Background+{mad_multiplier}*MAD threshold: {bg_stats_threshold:.1f}")
             logger.info(f"  True Otsu threshold: {otsu_threshold:.1f}")
             if gap_threshold is not None:
                 logger.info(f"  Gap (valley) threshold: {float(gap_threshold):.1f}")
-                if 'peak_positions' in debug_info:
-                    peaks = [int(p) for p in debug_info['peak_positions']]
+                if "peak_positions" in debug_info:
+                    peaks = [int(p) for p in debug_info["peak_positions"]]
                     logger.info(f"  Histogram peaks at: {peaks}")
             else:
                 logger.info("  Gap detection: no clear bimodal peaks found")
             logger.info("-" * 40)
             logger.info("  Candidates (method, threshold, fg_frac):")
             for name, thr, frac in candidates:
-                marker = " <-- SELECTED" if (float(thr) == float(selected_threshold) and name in selected_method) else ""
-                logger.info(f"    {name}: {float(thr):.1f} (fg={float(frac)*100:.2f}%){marker}")
+                marker = (
+                    " <-- SELECTED" if (float(thr) == float(selected_threshold) and name in selected_method) else ""
+                )
+                logger.info(f"    {name}: {float(thr):.1f} (fg={float(frac) * 100:.2f}%){marker}")
             logger.info("-" * 40)
-            logger.info(f"  SELECTED: {selected_method} = {float(selected_threshold):.1f} "
-                       f"(foreground fraction: {float(selected_frac)*100:.2f}%)")
+            logger.info(
+                f"  SELECTED: {selected_method} = {float(selected_threshold):.1f} "
+                f"(foreground fraction: {float(selected_frac) * 100:.2f}%)"
+            )
 
         # =====================================================================
         # Convert threshold back to original scale if modal stretch was applied
         # =====================================================================
         if mode_value > 0:
             original_threshold = selected_threshold + mode_value
-            debug_info['threshold_before_mode_add'] = selected_threshold
-            debug_info['threshold_after_mode_add'] = original_threshold
+            debug_info["threshold_before_mode_add"] = selected_threshold
+            debug_info["threshold_after_mode_add"] = original_threshold
             if verbose:
-                logger.info(f"  Threshold converted: {selected_threshold:.1f} + mode({mode_value:.1f}) = {original_threshold:.1f}")
+                logger.info(
+                    f"  Threshold converted: {selected_threshold:.1f} + mode({mode_value:.1f}) = {original_threshold:.1f}"
+                )
             selected_threshold = original_threshold
 
         if verbose:
@@ -531,10 +564,10 @@ def calculate_robust_threshold(
 
     except Exception as e:
         logger.error(f"Robust threshold calculation failed: {e}")
-        debug_info['error'] = str(e)
+        debug_info["error"] = str(e)
         # Ultimate fallback
         fallback = float(xp_percentile(volume, 95))
-        debug_info['fallback_percentile_95'] = fallback
+        debug_info["fallback_percentile_95"] = fallback
         return fallback, "percentile_fallback", debug_info
 
 
@@ -582,10 +615,9 @@ def _compute_target_threshold_cp(vol_gpu, target_mask_frac: tuple[float, float] 
 # Modal Contrast Stretch Helpers (GPU/CuPy)
 # =============================================================================
 
+
 def _compute_modal_stretch_params_cp(
-    samp_gpu,
-    high_percentile: float = 99.9,
-    n_bins: int = 256
+    samp_gpu, high_percentile: float = 99.9, n_bins: int = 256
 ) -> tuple[float, float, bool]:
     """
     GPU version of modal stretch parameter computation.
@@ -673,7 +705,8 @@ def _compute_robust_threshold_cp(
     mad_multiplier: float = 5.0,
     verbose: bool = True,
     modal_stretch_enable: bool = True,
-    modal_stretch_high_percentile: float = 99.9
+    modal_stretch_high_percentile: float = 99.9,
+    br_subtracted: bool = False,
 ) -> tuple[float, str, dict]:
     """
     GPU version of robust threshold calculation for sparse foreground volumes.
@@ -723,6 +756,13 @@ def _compute_robust_threshold_cp(
         samp = cp.asnumpy(samp_gpu).astype(np.float64)
 
         # =====================================================================
+        # BR-subtracted overrides: background≈0, skip modal stretch, tighter selection
+        # =====================================================================
+        if br_subtracted:
+            modal_stretch_enable = False
+            max_foreground_fraction = 0.15  # Colonies can be 10-15% of image
+
+        # =====================================================================
         # Optional Modal Contrast Stretching (removes camera offset)
         # =====================================================================
         mode_value = 0.0  # Track for threshold conversion at end
@@ -730,9 +770,9 @@ def _compute_robust_threshold_cp(
             mode_value, stretch_high, stretch_valid = _compute_modal_stretch_params(
                 samp, high_percentile=modal_stretch_high_percentile
             )
-            debug_info['modal_stretch_mode'] = mode_value
-            debug_info['modal_stretch_high'] = stretch_high
-            debug_info['modal_stretch_valid'] = stretch_valid
+            debug_info["modal_stretch_mode"] = mode_value
+            debug_info["modal_stretch_high"] = stretch_high
+            debug_info["modal_stretch_valid"] = stretch_valid
 
             if stretch_valid:
                 samp = _apply_modal_stretch(samp, mode_value)
@@ -745,8 +785,7 @@ def _compute_robust_threshold_cp(
                 mode_value = 0.0  # Reset so we don't convert threshold back
                 if verbose:
                     logger.warning(
-                        f"Modal stretch skipped (invalid params): mode={mode_value:.1f}, "
-                        f"high={stretch_high:.1f}"
+                        f"Modal stretch skipped (invalid params): mode={mode_value:.1f}, high={stretch_high:.1f}"
                     )
 
         # =====================================================================
@@ -766,9 +805,9 @@ def _compute_robust_threshold_cp(
             bg_mad = 0.0
             bg_stats_threshold = p50
 
-        debug_info['background_median'] = bg_median
-        debug_info['background_mad'] = bg_mad
-        debug_info['background_stats_threshold'] = bg_stats_threshold
+        debug_info["background_median"] = bg_median
+        debug_info["background_mad"] = bg_mad
+        debug_info["background_stats_threshold"] = bg_stats_threshold
 
         # =====================================================================
         # Check if MAD is too small (uniform background) - use percentile instead
@@ -777,20 +816,23 @@ def _compute_robust_threshold_cp(
         percentile_threshold = None
 
         if mad_too_small:
-            # Use adaptive percentile: start at 97th, adjust based on foreground fraction
-            for pct in [97.0, 98.0, 99.0, 99.5]:
+            # Standard percentile range for both cases. BR-subtracted volumes are
+            # rescaled to full dynamic range before ROI detection (in crop.py),
+            # so they no longer need special high-percentile treatment.
+            pct_range = [97.0, 98.0, 99.0, 99.5]
+            for pct in pct_range:
                 pct_thr = float(xp_percentile(samp, pct))
                 pct_fg_frac = float((samp > pct_thr).mean())
                 if pct_fg_frac <= max_foreground_fraction:
                     percentile_threshold = pct_thr
-                    debug_info['percentile_used'] = pct
+                    debug_info["percentile_used"] = pct
                     break
             if percentile_threshold is None:
                 percentile_threshold = float(xp_percentile(samp, 99.5))
-                debug_info['percentile_used'] = 99.5
+                debug_info["percentile_used"] = 99.5
 
-        debug_info['mad_too_small'] = mad_too_small
-        debug_info['percentile_threshold'] = percentile_threshold
+        debug_info["mad_too_small"] = mad_too_small
+        debug_info["percentile_threshold"] = percentile_threshold
 
         # =====================================================================
         # Strategy C: True Otsu threshold
@@ -800,7 +842,7 @@ def _compute_robust_threshold_cp(
         except Exception:
             otsu_threshold = float(xp_percentile(samp, 95))
 
-        debug_info['otsu_threshold'] = otsu_threshold
+        debug_info["otsu_threshold"] = otsu_threshold
 
         # =====================================================================
         # Strategy A: Gap Detection (histogram valley between peaks)
@@ -819,22 +861,22 @@ def _compute_robust_threshold_cp(
                 hist_smooth = gaussian_filter1d(hist.astype(float), sigma=2)
                 peaks, _ = find_peaks(hist_smooth, height=n_samples * 0.001)
 
-                debug_info['histogram_peaks'] = [float(bin_centers[p]) for p in peaks] if len(peaks) > 0 else []
+                debug_info["histogram_peaks"] = [float(bin_centers[p]) for p in peaks] if len(peaks) > 0 else []
 
                 if len(peaks) >= 2:
                     peak_heights = hist_smooth[peaks]
                     sorted_peak_indices = np.argsort(peak_heights)[::-1]
                     top_two_peaks = sorted(peaks[sorted_peak_indices[:2]])
 
-                    valley_region = hist_smooth[top_two_peaks[0]:top_two_peaks[1]+1]
+                    valley_region = hist_smooth[top_two_peaks[0] : top_two_peaks[1] + 1]
                     if len(valley_region) > 0:
                         valley_idx = top_two_peaks[0] + np.argmin(valley_region)
                         gap_threshold = float(bin_centers[valley_idx])
-                        debug_info['peak_positions'] = [float(bin_centers[p]) for p in top_two_peaks]
+                        debug_info["peak_positions"] = [float(bin_centers[p]) for p in top_two_peaks]
         except Exception as e:
-            debug_info['gap_detection_error'] = str(e)
+            debug_info["gap_detection_error"] = str(e)
 
-        debug_info['gap_threshold'] = gap_threshold
+        debug_info["gap_threshold"] = gap_threshold
 
         # =====================================================================
         # Select best threshold
@@ -843,22 +885,22 @@ def _compute_robust_threshold_cp(
 
         if gap_threshold is not None and gap_threshold > bg_stats_threshold:
             fg_frac = float((samp > gap_threshold).mean())
-            candidates.append(('gap_detection', gap_threshold, fg_frac))
+            candidates.append(("gap_detection", gap_threshold, fg_frac))
 
         # Add percentile threshold if MAD was too small (prioritize over Otsu)
         if percentile_threshold is not None:
             fg_frac_pct = float((samp > percentile_threshold).mean())
-            candidates.append(('percentile', percentile_threshold, fg_frac_pct))
+            candidates.append(("percentile", percentile_threshold, fg_frac_pct))
 
         fg_frac_otsu = float((samp > otsu_threshold).mean())
-        candidates.append(('otsu', otsu_threshold, fg_frac_otsu))
+        candidates.append(("otsu", otsu_threshold, fg_frac_otsu))
 
         # Add background stats threshold (only if MAD was reasonable)
         if not mad_too_small:
             fg_frac_bg = float((samp > bg_stats_threshold).mean())
-            candidates.append(('background_stats', bg_stats_threshold, fg_frac_bg))
+            candidates.append(("background_stats", bg_stats_threshold, fg_frac_bg))
 
-        debug_info['candidates'] = candidates
+        debug_info["candidates"] = candidates
 
         selected_threshold = None
         selected_method = "failed"
@@ -886,9 +928,9 @@ def _compute_robust_threshold_cp(
             selected_method = best_candidate[0] + "_fallback"
             selected_frac = best_candidate[2]
 
-        debug_info['selected_threshold'] = selected_threshold
-        debug_info['selected_method'] = selected_method
-        debug_info['selected_foreground_fraction'] = selected_frac
+        debug_info["selected_threshold"] = selected_threshold
+        debug_info["selected_method"] = selected_method
+        debug_info["selected_foreground_fraction"] = selected_frac
 
         # =====================================================================
         # Verbose logging
@@ -896,40 +938,50 @@ def _compute_robust_threshold_cp(
         if verbose:
             logger.info("=" * 60)
             logger.info("ROI Threshold Detection (GPU Robust Method):")
+            if br_subtracted:
+                logger.info("  Mode: BR-subtracted (modal stretch skipped, higher percentiles)")
             logger.info(f"  Sample size: {n_samples:,} voxels")
             logger.info(f"  Background estimate: median={bg_median:.1f}, MAD={bg_mad:.1f}")
             if mad_too_small:
-                logger.info(f"  MAD too small ({bg_mad:.1f} < {bg_median*0.01:.1f}), using percentile method")
+                logger.info(f"  MAD too small ({bg_mad:.1f} < {bg_median * 0.01:.1f}), using percentile method")
                 if percentile_threshold is not None:
-                    logger.info(f"  Percentile threshold ({debug_info.get('percentile_used', 97)}th): {percentile_threshold:.1f}")
+                    logger.info(
+                        f"  Percentile threshold ({debug_info.get('percentile_used', 97)}th): {percentile_threshold:.1f}"
+                    )
             else:
                 logger.info(f"  Background+{mad_multiplier}*MAD threshold: {bg_stats_threshold:.1f}")
             logger.info(f"  True Otsu threshold: {otsu_threshold:.1f}")
             if gap_threshold is not None:
                 logger.info(f"  Gap (valley) threshold: {float(gap_threshold):.1f}")
-                if 'peak_positions' in debug_info:
-                    peaks = [int(p) for p in debug_info['peak_positions']]
+                if "peak_positions" in debug_info:
+                    peaks = [int(p) for p in debug_info["peak_positions"]]
                     logger.info(f"  Histogram peaks at: {peaks}")
             else:
                 logger.info("  Gap detection: no clear bimodal peaks found")
             logger.info("-" * 40)
             logger.info("  Candidates (method, threshold, fg_frac):")
             for name, thr, frac in candidates:
-                marker = " <-- SELECTED" if (float(thr) == float(selected_threshold) and name in selected_method) else ""
-                logger.info(f"    {name}: {float(thr):.1f} (fg={float(frac)*100:.2f}%){marker}")
+                marker = (
+                    " <-- SELECTED" if (float(thr) == float(selected_threshold) and name in selected_method) else ""
+                )
+                logger.info(f"    {name}: {float(thr):.1f} (fg={float(frac) * 100:.2f}%){marker}")
             logger.info("-" * 40)
-            logger.info(f"  SELECTED: {selected_method} = {float(selected_threshold):.1f} "
-                       f"(foreground fraction: {float(selected_frac)*100:.2f}%)")
+            logger.info(
+                f"  SELECTED: {selected_method} = {float(selected_threshold):.1f} "
+                f"(foreground fraction: {float(selected_frac) * 100:.2f}%)"
+            )
 
         # =====================================================================
         # Convert threshold back to original scale if modal stretch was applied
         # =====================================================================
         if mode_value > 0:
             original_threshold = selected_threshold + mode_value
-            debug_info['threshold_before_mode_add'] = selected_threshold
-            debug_info['threshold_after_mode_add'] = original_threshold
+            debug_info["threshold_before_mode_add"] = selected_threshold
+            debug_info["threshold_after_mode_add"] = original_threshold
             if verbose:
-                logger.info(f"  Threshold converted: {selected_threshold:.1f} + mode({mode_value:.1f}) = {original_threshold:.1f}")
+                logger.info(
+                    f"  Threshold converted: {selected_threshold:.1f} + mode({mode_value:.1f}) = {original_threshold:.1f}"
+                )
             selected_threshold = original_threshold
 
         if verbose:
@@ -939,14 +991,15 @@ def _compute_robust_threshold_cp(
 
     except Exception as e:
         logger.error(f"GPU robust threshold calculation failed: {e}")
-        debug_info['error'] = str(e)
+        debug_info["error"] = str(e)
         # Fallback to percentile
         try:
             import cupy as cp
+
             fallback = float(cp.percentile(vol_gpu, 95))
         except Exception:
             fallback = 0.0
-        debug_info['fallback_percentile_95'] = fallback
+        debug_info["fallback_percentile_95"] = fallback
         return fallback, "percentile_fallback", debug_info
 
 
@@ -985,17 +1038,265 @@ def _slicewise_threshold_cp(vol_gpu) -> float:
     return min(thresholds) if thresholds else 0.0
 
 
+# =============================================================================
+# Adaptive Z-Extent Threshold
+# =============================================================================
+
+
+def _compute_adaptive_z_threshold(nz_fracs: np.ndarray) -> float:
+    """Compute adaptive Z-extent threshold from per-slice signal fractions.
+
+    Uses 75th percentile of nonzero fractions as reference tissue signal,
+    then sets threshold at 10% of that reference. Clamped to [0.5%, 5%].
+
+    For BR-subtracted data with true signal ~8.5%: threshold = 0.85%.
+    For high-signal data with tissue ~20%: threshold = 2% (same as before).
+    """
+    nonzero = nz_fracs[nz_fracs > 0]
+    if len(nonzero) == 0:
+        return 0.02
+    reference = float(np.percentile(nonzero, 75))
+    adaptive = 0.10 * reference
+    return max(0.005, min(0.05, adaptive))
+
+
+def _find_z_bounds_from_signal_profile(nz_fracs: np.ndarray, dropoff_fraction: float = 0.15) -> tuple[int, int]:
+    """Find Z bounds from per-slice signal profile using relative dropoff detection.
+
+    Two-phase algorithm:
+    Phase 1: Simple cutoff at dropoff_fraction of peak signal (existing method).
+    Phase 2: If Phase 1 selects >=95% of slices, use gradient-based knee detection
+             to find where signal transitions from tissue core to scattering tail.
+
+    Parameters
+    ----------
+    nz_fracs : np.ndarray
+        Per-slice signal fractions (shape: (nz,)), in Z-order.
+    dropoff_fraction : float
+        Fraction of peak signal to use as cutoff (default: 0.15 = 15%).
+
+    Returns
+    -------
+    z0, z1 : int
+        Z bounds (z1 exclusive). Returns (0, len(nz_fracs)) if detection fails.
+    """
+    nz = len(nz_fracs)
+    if nz == 0:
+        return 0, 0
+
+    from scipy.ndimage import gaussian_filter1d
+
+    smoothed = gaussian_filter1d(nz_fracs.astype(float), sigma=2)
+
+    # --- Phase 1: Existing cutoff method ---
+    n_peak = max(3, nz // 10)
+    peak_indices = np.argsort(smoothed)[-n_peak:]
+    reference = float(np.median(smoothed[peak_indices]))
+
+    if reference <= 0:
+        return 0, nz
+
+    cutoff = dropoff_fraction * reference
+    above = smoothed >= cutoff
+
+    if not np.any(above):
+        return 0, nz
+
+    z_indices = np.where(above)[0]
+    z0 = int(z_indices[0])
+    z1 = int(z_indices[-1]) + 1
+
+    logger.info(
+        f"GPU ROI: Z-profile dropoff detection: reference={reference:.2%}, "
+        f"cutoff={cutoff:.2%} ({dropoff_fraction:.0%} of peak), "
+        f"Z=[{z0}:{z1}] ({z1 - z0} slices)"
+    )
+
+    # If Phase 1 produced a meaningful crop (<95% of slices), use it
+    if (z1 - z0) < nz * 0.95:
+        return z0, z1
+
+    # --- Phase 2: Gradient-based knee detection ---
+    logger.info(
+        f"GPU ROI: Z-profile cutoff selects {z1 - z0}/{nz} slices "
+        f"(floor signal > {cutoff:.2%}), switching to gradient-based detection"
+    )
+
+    # Normalize smoothed profile to [0, 1]
+    smin, smax = float(smoothed.min()), float(smoothed.max())
+    if smax - smin < 1e-10:
+        # Truly flat profile — no boundary to detect
+        logger.info("GPU ROI: Z-profile is flat, using full Z range")
+        return 0, nz
+
+    normalized = (smoothed - smin) / (smax - smin)
+
+    # First derivative of the normalized profile, smoothed to remove noise
+    grad = np.gradient(normalized)
+    grad_smooth = gaussian_filter1d(grad, sigma=2)
+
+    # Find peak center (highest signal slice) — divides into left/right halves
+    peak_center = int(np.argmax(smoothed))
+
+    # --- Left side (z0): find where signal starts rising significantly ---
+    z0_grad = 0
+    left_region = grad_smooth[: peak_center + 1]
+    if len(left_region) > 2:
+        max_left_grad = float(np.max(left_region))
+        if max_left_grad > 0:
+            grad_thresh = 0.2 * max_left_grad  # 20% of peak gradient
+            left_above = np.where(left_region >= grad_thresh)[0]
+            if len(left_above) > 0:
+                z0_grad = int(left_above[0])
+
+    # --- Right side (z1): find where signal stops falling significantly ---
+    z1_grad = nz
+    right_region = grad_smooth[peak_center:]
+    if len(right_region) > 2:
+        min_right_grad = float(np.min(right_region))
+        if min_right_grad < 0:
+            grad_thresh = 0.2 * min_right_grad  # 20% of peak negative gradient
+            right_below = np.where(right_region <= grad_thresh)[0]
+            if len(right_below) > 0:
+                z1_grad = peak_center + int(right_below[-1]) + 1
+
+    z0_grad = max(0, z0_grad)
+    z1_grad = min(nz, z1_grad)
+
+    # Safety: if gradient produces a very narrow range, don't trust it
+    if (z1_grad - z0_grad) < max(10, int(nz * 0.15)):
+        logger.warning(
+            f"GPU ROI: Gradient method produced narrow Z-range "
+            f"[{z0_grad}:{z1_grad}] ({z1_grad - z0_grad} slices), using full stack"
+        )
+        return 0, nz
+
+    # Safety: if still nearly full stack, just use full stack
+    if (z1_grad - z0_grad) > nz * 0.95:
+        logger.info(f"GPU ROI: Gradient method still selects {z1_grad - z0_grad}/{nz} slices, using full stack")
+        return 0, nz
+
+    logger.info(
+        f"GPU ROI: Z-profile gradient detection: "
+        f"Z=[{z0_grad}:{z1_grad}] ({z1_grad - z0_grad} slices), "
+        f"peak_center={peak_center}"
+    )
+    return z0_grad, z1_grad
+
+
+# =============================================================================
+# Z-Edge Extension for Dim Boundary Slices
+# =============================================================================
+
+
+def _extend_z_bounds_for_dim_slices(
+    volume,
+    z0: int,
+    z1: int,
+    y0: int,
+    y1: int,
+    x0: int,
+    x1: int,
+    max_extend_slices: int = 10,
+    low_threshold_mad_multiplier: float = 2.0,
+) -> tuple[int, int]:
+    """Extend Z bounds to include dim-but-real boundary slices.
+
+    After ROI detection finds z0/z1 using a global threshold, dim slices
+    at the boundaries may be excluded. This checks slices just beyond the
+    detected boundary using a much lower threshold (background median + 2*MAD)
+    to capture dim-but-real data.
+
+    Works with both numpy and cupy arrays via xp abstraction.
+
+    Parameters
+    ----------
+    volume : ndarray
+        Full 3D volume (Z, Y, X) — numpy or cupy.
+    z0, z1 : int
+        Current detected Z bounds (z1 is exclusive).
+    y0, y1, x0, x1 : int
+        Current detected XY bounds (used to focus signal check).
+    max_extend_slices : int
+        Maximum slices to extend in each direction (default: 10).
+    low_threshold_mad_multiplier : float
+        Multiplier for MAD to compute low threshold (default: 2.0).
+
+    Returns
+    -------
+    new_z0, new_z1 : int
+        Extended Z bounds.
+    """
+    xp = get_array_module_from_array(volume)
+
+    # VRAM-safe background stats: subsample with strides on GPU (no ravel/copy).
+    # Samples ~5 Z slices with 8x XY stride → tiny array (~60KB vs ~1GB).
+    n_sample_slices = min(5, z1 - z0)
+    if n_sample_slices == 0:
+        return z0, z1
+
+    z_step = max(1, (z1 - z0) // n_sample_slices)
+    sample = volume[z0:z1:z_step, y0:y1:8, x0:x1:8].ravel()
+    if sample.size == 0:
+        return z0, z1
+
+    bg_median = float(xp_median(sample))
+    mad = float(xp_median(xp.abs(sample.astype(xp.float64) - bg_median)))
+
+    if mad < 1.0:
+        # Very uniform background — use a small absolute offset
+        low_threshold = bg_median + 10.0
+    else:
+        low_threshold = bg_median + low_threshold_mad_multiplier * mad
+
+    # A slice must have at least this fraction of pixels above threshold
+    min_signal_fraction = 0.001  # 0.1% of the XY ROI area
+    xy_area = (y1 - y0) * (x1 - x0)
+    if xy_area <= 0:
+        return z0, z1
+
+    # Extend z1 upward (toward top of stack)
+    # Per-slice comparison + sum is VRAM-safe (~15MB temporary per slice)
+    new_z1 = z1
+    for z in range(z1, min(volume.shape[0], z1 + max_extend_slices)):
+        slice_roi = volume[z, y0:y1, x0:x1]
+        signal_frac = float(xp_sum(slice_roi > low_threshold)) / xy_area
+        if signal_frac >= min_signal_fraction:
+            new_z1 = z + 1
+        else:
+            break  # stop at first truly empty slice
+
+    # Extend z0 downward (toward bottom of stack)
+    new_z0 = z0
+    for z in range(z0 - 1, max(-1, z0 - max_extend_slices - 1), -1):
+        slice_roi = volume[z, y0:y1, x0:x1]
+        signal_frac = float(xp_sum(slice_roi > low_threshold)) / xy_area
+        if signal_frac >= min_signal_fraction:
+            new_z0 = z
+        else:
+            break
+
+    if new_z0 != z0 or new_z1 != z1:
+        logger.info(
+            f"Z-edge extension: Z[{z0}:{z1}] -> Z[{new_z0}:{new_z1}] "
+            f"(low_threshold={low_threshold:.1f}, min_signal_frac={min_signal_fraction})"
+        )
+
+    return new_z0, new_z1
+
+
 def detect_roi_gpu(
     volume: np.ndarray,
     threshold: float | None = None,
-    padding: tuple[int, int, int] = (5, 20, 20),
+    padding: tuple[int, int, int] = (5, 8, 8),
     min_size: int = 5000,
     method: str = "robust",
     keep_n_border: int = 99,
-    roi_skip_first_slice: bool = True,
     roi_top_z_include_margin: int = 2,
     roi_min_component_size: int = 5000,
-    min_component_pct: float = 0.5
+    min_component_pct: float = 0.5,
+    z_extra_volumes: list[np.ndarray] | None = None,
+    br_subtracted: bool = False,
 ) -> tuple[int, int, int, int, int, int] | None:
     """
     GPU-accelerated ROI detection using CuPy with 3D connected components.
@@ -1014,7 +1315,7 @@ def detect_roi_gpu(
     threshold : float or None, optional
         Manual threshold (None = auto-calculate)
     padding : tuple of int, optional
-        Padding around objects (z,y,x) (default: (5,20,20))
+        Padding around objects (z,y,x) (default: (5,8,8))
     min_size : int, optional
         Minimum component size (default: 5000)
     method : str, optional
@@ -1022,14 +1323,17 @@ def detect_roi_gpu(
         "robust" is recommended for sparse foreground volumes (<10% foreground)
     keep_n_border : int, optional
         Keep up to N border-touching components (default: 99)
-    roi_skip_first_slice : bool, optional
-        Force z_min >= 1 (default: True)
     roi_top_z_include_margin : int, optional
         Extend to top if within N slices (default: 2)
     roi_min_component_size : int, optional
         Minimum 2D component size (in pixels) to include in ROI (default: 5000).
         Components smaller than this are excluded. This allows multiple spatially
         separated nuclei/objects to be included in the ROI if each exceeds the threshold.
+    z_extra_volumes : list of np.ndarray, optional
+        Additional 3D volumes (Z,Y,X) from other channels to combine for Z-extent
+        detection only. XY bounds are determined from the primary volume; Z bounds
+        use the max per-slice signal across all channels. Useful when signal decays
+        differently across Z in different channels (e.g., 488 vs 640/H2B).
 
     Returns
     -------
@@ -1053,6 +1357,9 @@ def detect_roi_gpu(
     ...     z0, z1, y0, y1, x0, x1 = roi
     ...     print(f"ROI: Z[{z0}:{z1}], Y[{y0}:{y1}], X[{x0}:{x1}]")
     """
+    global _last_roi_mask_2d
+    _last_roi_mask_2d = None  # Reset before each detection
+
     try:
         import cupy as cp
         import cupyx.scipy.ndimage as cp_nd
@@ -1069,7 +1376,9 @@ def detect_roi_gpu(
         if threshold is None:
             if method == "robust":
                 # Use robust threshold detection for sparse foreground
-                thr, method_used, debug_info = _compute_robust_threshold_cp(vol, verbose=True)
+                thr, method_used, debug_info = _compute_robust_threshold_cp(
+                    vol, verbose=True, br_subtracted=br_subtracted
+                )
                 logger.info(f"GPU ROI using robust threshold: {thr:.1f} (via {method_used})")
             else:
                 # Legacy method: min of coverage-based and slicewise Otsu
@@ -1089,7 +1398,7 @@ def detect_roi_gpu(
         fg_fraction = float(cp.sum(fg)) / float(vol.size)
         if fg_fraction < 0.0001:  # Less than 0.01% foreground
             logger.warning(
-                f"ROI detection found very little foreground (fg_fraction={fg_fraction*100:.4f}%). "
+                f"ROI detection found very little foreground (fg_fraction={fg_fraction * 100:.4f}%). "
                 f"Consider: (1) Select a different ROI channel, (2) Lower the threshold percentile, "
                 f"(3) Use manual threshold based on histogram."
             )
@@ -1097,109 +1406,203 @@ def detect_roi_gpu(
         if not cp.any(fg):
             # Fallback: CPU ROI
             return detect_roi_connected_components(
-                volume, threshold, padding, min_size, method,
-                min_component_pct=min_component_pct
+                volume,
+                threshold,
+                padding,
+                min_size,
+                method,
+                min_component_pct=min_component_pct,
+                z_extra_volumes=z_extra_volumes,
+                br_subtracted=br_subtracted,
             )
 
-        # 3D connected components (same approach as CPU method)
-        lbl3, n3 = cp_nd.label(fg)
+        # Free GPU memory pool before labeling to reduce VRAM pressure
+        cp.get_default_memory_pool().free_all_blocks()
 
-        if n3 == 0:
+        # Z-frequency filtering → 2D labeling (milliseconds vs minutes for 3D)
+        # Count how many Z-slices each (Y,X) pixel is foreground.
+        # Noise pixels appear in 1-2 slices; real tissue appears in many.
+        z_count = fg.sum(axis=0)  # Shape: (Y, X), dtype=int, values 0..Z
+
+        # Require pixel to be foreground in at least 3 Z-slices (or 5% of Z depth)
+        n_z = fg.shape[0]
+        min_z_slices = max(3, int(n_z * 0.05))
+        zmax = z_count >= min_z_slices
+
+        logger.info(
+            f"GPU ROI: Z-frequency filter: min_z_slices={min_z_slices} "
+            f"(of {n_z} total), pixels passing: {int(cp.sum(zmax)):,}"
+        )
+
+        del z_count  # Free immediately
+
+        # Morphological opening to clean up remaining noise in 2D
+        try:
+            zmax = cp_nd.binary_opening(zmax, iterations=1)
+        except Exception:
+            pass
+
+        # 2D connected components (e.g. 1952×1952 = 3.8M pixels, milliseconds)
+        lbl2, n2 = cp_nd.label(zmax)
+
+        if n2 == 0:
+            del fg, zmax
+            cp.get_default_memory_pool().free_all_blocks()
             return detect_roi_connected_components(
-                volume, threshold, padding, min_size, method,
-                min_component_pct=min_component_pct
+                volume,
+                threshold,
+                padding,
+                min_size,
+                method,
+                min_component_pct=min_component_pct,
+                z_extra_volumes=z_extra_volumes,
+                br_subtracted=br_subtracted,
             )
 
-        # Compute component sizes
-        sizes3 = cp.bincount(lbl3.ravel().astype(cp.int64))[1:]
-
-        # Log component statistics for debugging
-        sizes3_cpu = sizes3.get()
-        n_components = len(sizes3_cpu)
-        sorted_sizes = sorted(enumerate(sizes3_cpu), key=lambda x: x[1], reverse=True)
-        top_10 = sorted_sizes[:min(10, n_components)]
+        # Compute 2D component sizes
+        sizes2 = cp.bincount(lbl2.ravel().astype(cp.int64))[1:]
+        sizes2_cpu = sizes2.get()
+        n_components = len(sizes2_cpu)
+        sorted_sizes = sorted(enumerate(sizes2_cpu), key=lambda x: x[1], reverse=True)
+        top_10 = sorted_sizes[: min(10, n_components)]
 
         # Log top 10 component sizes
-        logger.info(f"GPU ROI: Found {n_components} 3D components")
+        logger.info(f"GPU ROI: Found {n_components} 2D components (via Z-max projection)")
         for rank, (idx, size) in enumerate(top_10):
             label = idx + 1
             pct_of_largest = (size / top_10[0][1] * 100) if top_10[0][1] > 0 else 0
-            logger.info(f"  #{rank+1}: label={label}, size={size:,} voxels ({pct_of_largest:.1f}% of largest)")
+            logger.info(f"  #{rank + 1}: label={label}, size={size:,} pixels ({pct_of_largest:.1f}% of largest)")
 
-        # Filter components using RELATIVE threshold (% of largest component)
-        largest_size = top_10[0][1] if top_10 else 0
+        # Filter components using min_component_pct (relative to largest).
+        # Keeps significant colony pieces while filtering noise debris.
+        largest_size = sorted_sizes[0][1]
         min_relative_size = largest_size * (min_component_pct / 100.0)
-
-        # Also enforce minimum absolute size to filter tiny debris
-        min_absolute_size = 1000  # At least 1000 voxels
+        min_absolute_size = 1000  # At least 1000 pixels in 2D
         min_valid_size = max(min_relative_size, min_absolute_size)
 
-        logger.info(f"GPU ROI: Filter threshold = {min_valid_size:.0f} voxels "
-                    f"({min_component_pct:.1f}% of largest={largest_size:,})")
-
-        # Find valid components (above minimum size)
         valid_labels = []
-        for idx, size in enumerate(sizes3_cpu):
-            label = idx + 1
+        for idx, size in sorted_sizes:
             if size >= min_valid_size:
-                valid_labels.append(label)
+                valid_labels.append(idx + 1)  # label = index + 1
 
-        n_valid = len(valid_labels)
-        n_filtered = n_components - n_valid
+        if not valid_labels:
+            # Fallback to largest only
+            valid_labels = [sorted_sizes[0][0] + 1]
 
-        if n_valid > 0:
-            logger.info(f"GPU ROI: Keeping {n_valid} components, filtered out {n_filtered} small ones")
-
-            # Create union mask of valid components
-            mask3 = cp.zeros_like(lbl3, dtype=cp.bool_)
-            for label in valid_labels:
-                mask3 |= (lbl3 == label)
-
-            total_valid_voxels = sum(sizes3_cpu[label - 1] for label in valid_labels)
-            logger.info(f"GPU ROI: Union of {n_valid} components = {total_valid_voxels:,} voxels")
+        if len(valid_labels) > 1:
+            logger.info(
+                f"GPU ROI: Using {len(valid_labels)} components above "
+                f"{min_component_pct}% threshold ({min_valid_size:.0f} pixels)"
+            )
         else:
-            # Fallback: if no valid components, use largest
-            biggest_idx, biggest_size = top_10[0] if top_10 else (0, 0)
-            biggest_label = biggest_idx + 1
-            mask3 = (lbl3 == biggest_label)
-            logger.warning(
-                f"GPU ROI: No components above min size {min_valid_size:.0f}. "
-                f"Using largest: {biggest_size:,} voxels. Consider lowering threshold."
+            logger.info(f"GPU ROI: Using largest component ({largest_size:,} pixels)")
+
+        # Build union mask of all valid components
+        mask2 = cp.zeros_like(lbl2, dtype=cp.bool_)
+        for label_val in valid_labels:
+            mask2 |= lbl2 == label_val
+
+        # Save 2D mask for mask-aware percentile computation in orchestrator
+        _last_roi_mask_2d = cp.asnumpy(mask2)
+
+        y2, x2 = cp.where(mask2)
+        y0, y1 = int(y2.min()), int(y2.max()) + 1
+        x0, x1 = int(x2.min()), int(x2.max()) + 1
+
+        # Find Z extent: count foreground per slice within this component's XY footprint
+        fg_small = fg[:, y0:y1, x0:x1]
+        nz_per_slice = cp.sum(fg_small, axis=(1, 2))
+        xy_pixels = fg_small[0].size
+
+        # Combine additional channels for Z-extent detection (e.g., 640/H2B)
+        if z_extra_volumes:
+            for z_vol in z_extra_volumes:
+                z_vol_gpu = cp.asarray(z_vol, dtype=cp.uint16)
+                # Each channel has different intensity — compute its own threshold
+                z_thr, z_method, _ = _compute_robust_threshold_cp(z_vol_gpu, verbose=False, br_subtracted=br_subtracted)
+                logger.info(f"GPU ROI: Extra Z-channel threshold: {z_thr:.1f} (via {z_method})")
+                z_fg = z_vol_gpu > z_thr
+                z_fg_small = z_fg[:, y0:y1, x0:x1]
+                # Take max of per-slice signal counts across channels
+                nz_per_slice = cp.maximum(nz_per_slice, cp.sum(z_fg_small, axis=(1, 2)))
+                del z_vol_gpu, z_fg, z_fg_small
+            cp.get_default_memory_pool().free_all_blocks()
+            logger.info(f"GPU ROI: Combined {1 + len(z_extra_volumes)} channels for Z-extent detection")
+
+        # Compute per-slice signal fractions for diagnostics and Z-bound detection
+        nz_np = cp.asnumpy(nz_per_slice).astype(float)
+        nz_fracs = nz_np / xy_pixels
+
+        # Log per-slice signal distribution
+        nonzero_fracs = nz_fracs[nz_fracs > 0]
+        median_nonzero = float(np.median(nonzero_fracs)) if len(nonzero_fracs) > 0 else 0.0
+        logger.info(
+            f"GPU ROI: Z per-slice signal: "
+            f"max={nz_fracs.max():.1%}, median(nonzero)={median_nonzero:.2%}, "
+            f"nonzero={len(nonzero_fracs)}/{len(nz_fracs)} slices"
+        )
+
+        if br_subtracted:
+            # After BR subtraction, background≈0 so even dim autofluorescence passes
+            # any flat threshold. Use signal profile dropoff to find real tissue boundary.
+            z0, z1 = _find_z_bounds_from_signal_profile(nz_fracs, dropoff_fraction=0.15)
+        else:
+            # Standard method: adaptive flat threshold
+            adaptive_z_frac = _compute_adaptive_z_threshold(nz_fracs)
+            nz_threshold = adaptive_z_frac * xy_pixels
+            passing = nz_fracs > adaptive_z_frac
+            logger.info(
+                f"GPU ROI: Adaptive Z threshold={adaptive_z_frac:.2%}, "
+                f"passing={int(passing.sum())}/{len(nz_fracs)} slices"
             )
+            z_idx = cp.where(nz_per_slice > nz_threshold)[0]
+            if z_idx.size == 0:
+                del fg, zmax, lbl2, sizes2
+                cp.get_default_memory_pool().free_all_blocks()
+                return detect_roi_connected_components(
+                    volume,
+                    threshold,
+                    padding,
+                    min_size,
+                    method,
+                    min_component_pct=min_component_pct,
+                    z_extra_volumes=z_extra_volumes,
+                    br_subtracted=br_subtracted,
+                )
+            z0, z1 = int(z_idx.min()), int(z_idx.max()) + 1
 
-        # Find 3D bounding box from mask
-        z_any = cp.any(mask3, axis=(1, 2))
-        y_any = cp.any(mask3, axis=(0, 2))
-        x_any = cp.any(mask3, axis=(0, 1))
-
-        z_idx = cp.where(z_any)[0]
-        y_idx = cp.where(y_any)[0]
-        x_idx = cp.where(x_any)[0]
-
-        if z_idx.size == 0 or y_idx.size == 0 or x_idx.size == 0:
-            return detect_roi_connected_components(
-                volume, threshold, padding, min_size, method,
-                min_component_pct=min_component_pct
-            )
-
-        z0, z1 = int(z_idx.min()), int(z_idx.max()) + 1
-        y0, y1 = int(y_idx.min()), int(y_idx.max()) + 1
-        x0, x1 = int(x_idx.min()), int(x_idx.max()) + 1
+        # Free heavy GPU arrays — only vol and scalar coords needed from here
+        del fg, zmax, lbl2, sizes2
+        cp.get_default_memory_pool().free_all_blocks()
 
         # Log raw detected ROI before padding
         logger.info(f"GPU ROI raw detected bounds: Z[{z0}:{z1}], Y[{y0}:{y1}], X[{x0}:{x1}]")
+
+        # Extend Z bounds to include dim boundary slices (skip for BR-subtracted data
+        # where background is near zero and low-threshold extension is meaningless)
+        if br_subtracted:
+            logger.info("GPU ROI: Skipping Z-edge extension (BR-subtracted: low thresholds invalid)")
+        else:
+            z0, z1 = _extend_z_bounds_for_dim_slices(vol, z0, z1, y0, y1, x0, x1)
+
         logger.info(f"Applying ROI padding: (z={padding[0]}, y={padding[1]}, x={padding[2]})")
 
         # Padding + safety clip
         z0 = max(0, z0 - padding[0])
-        if roi_skip_first_slice and z0 == 0:
-            z0 = 1
-            logger.info("GPU ROI z0 adjusted to 1 per ROI_SKIP_FIRST_SLICE=True")
 
-        # Include top-of-stack if within safety margin
-        if roi_top_z_include_margin > 0 and (volume.shape[0] - z1) <= roi_top_z_include_margin:
+        # Include top-of-stack if within safety margin AND detected Z covers >70% of volume
+        # (prevents extending small Z-ranges to the full stack due to safety margin alone)
+        detected_z_frac = (z1 - z0) / volume.shape[0]
+        if (
+            roi_top_z_include_margin > 0
+            and (volume.shape[0] - z1) <= roi_top_z_include_margin
+            and detected_z_frac > 0.7
+        ):
             z1 = volume.shape[0]
-            logger.info(f"GPU ROI z1 extended to top due to safety margin (margin={roi_top_z_include_margin})")
+            logger.info(
+                f"GPU ROI z1 extended to top due to safety margin "
+                f"(margin={roi_top_z_include_margin}, detected_z_frac={detected_z_frac:.1%})"
+            )
 
         z1 = min(volume.shape[0], z1 + padding[0])
         y0 = max(0, y0 - padding[1])
@@ -1214,8 +1617,14 @@ def detect_roi_gpu(
                 "falling back to CPU 3D connected components for tighter crop"
             )
             return detect_roi_connected_components(
-                volume, threshold, padding, min_size, method,
-                min_component_pct=min_component_pct
+                volume,
+                threshold,
+                padding,
+                min_size,
+                method,
+                min_component_pct=min_component_pct,
+                z_extra_volumes=z_extra_volumes,
+                br_subtracted=br_subtracted,
             )
 
         logger.info(f"GPU ROI with padding -> {(z0, z1, y0, y1, x0, x1)}  (covers {cov:.1%})")
@@ -1224,14 +1633,21 @@ def detect_roi_gpu(
     except Exception as e:
         logger.debug(f"GPU ROI failed -> {e}")
         return detect_roi_connected_components(
-            volume, None, padding, min_size, "otsu",
-            min_component_pct=min_component_pct
+            volume,
+            None,
+            padding,
+            min_size,
+            "otsu",
+            min_component_pct=min_component_pct,
+            z_extra_volumes=z_extra_volumes,
+            br_subtracted=br_subtracted,
         )
 
     finally:
         # CuPy pool cleanup – avoids VRAM creep
         try:
             import cupy as cp
+
             cp.get_default_memory_pool().free_all_blocks()
         except Exception:
             pass
@@ -1240,14 +1656,13 @@ def detect_roi_gpu(
 def detect_multi_roi_gpu(
     volume: np.ndarray,
     threshold: float | None = None,
-    padding: tuple[int, int, int] = (5, 20, 20),
+    padding: tuple[int, int, int] = (5, 8, 8),
     min_size: int = 5000,
     method: str = "robust",
     max_components: int = 4,
     multi_roi_open_radius: int = 1,
     roi_percentile_value: float = 95.0,
-    roi_skip_first_slice: bool = True,
-    roi_top_z_include_margin: int = 2
+    roi_top_z_include_margin: int = 2,
 ) -> list[tuple[int, int, int, int, int, int]]:
     """
     GPU-accelerated multi-ROI (multi-colony) detection.
@@ -1266,7 +1681,7 @@ def detect_multi_roi_gpu(
     threshold : float or None, optional
         Manual threshold (None = auto-calculate)
     padding : tuple of int, optional
-        Padding around objects (z,y,x) (default: (5,20,20))
+        Padding around objects (z,y,x) (default: (5,8,8))
     min_size : int, optional
         Minimum component size (default: 5000)
     method : str, optional
@@ -1278,8 +1693,6 @@ def detect_multi_roi_gpu(
         Morphological opening iterations (default: 1)
     roi_percentile_value : float, optional
         Percentile value when method="percentile" (default: 95.0)
-    roi_skip_first_slice : bool, optional
-        Force z_min >= 1 (default: True)
     roi_top_z_include_margin : int, optional
         Extend to top if within N slices (default: 2)
 
@@ -1323,9 +1736,7 @@ def detect_multi_roi_gpu(
 
         fg = vol > thr
         if not cp.any(fg):
-            return detect_multi_roi_connected_components(
-                volume, thr, padding, min_size, method, max_components
-            )
+            return detect_multi_roi_connected_components(volume, thr, padding, min_size, method, max_components)
 
         # Optionally break thin bridges between colonies with light morphology
         zmax = fg.max(axis=0)
@@ -1337,9 +1748,7 @@ def detect_multi_roi_gpu(
 
         lbl2, n2 = cp_nd.label(zmax)
         if n2 == 0:
-            return detect_multi_roi_connected_components(
-                volume, thr, padding, min_size, method, max_components
-            )
+            return detect_multi_roi_connected_components(volume, thr, padding, min_size, method, max_components)
 
         sizes2 = cp.bincount(lbl2.ravel().astype(cp.int64))[1:]
         order = cp.argsort(sizes2)[::-1]
@@ -1347,7 +1756,7 @@ def detect_multi_roi_gpu(
         rois = []
         for k in order[:max_components]:
             label_id = int(k) + 1
-            mask2 = (lbl2 == label_id)
+            mask2 = lbl2 == label_id
             if int(mask2.sum()) < min_size:
                 continue
 
@@ -1366,8 +1775,6 @@ def detect_multi_roi_gpu(
             z0, z1 = int(z_idx.min()), int(z_idx.max()) + 1
 
             z0 = max(0, z0 - padding[0])
-            if roi_skip_first_slice and z0 == 0:
-                z0 = 1
             if roi_top_z_include_margin > 0 and (volume.shape[0] - z1) <= roi_top_z_include_margin:
                 z1 = volume.shape[0]
 
@@ -1382,21 +1789,20 @@ def detect_multi_roi_gpu(
         return rois
 
     except Exception:
-        return detect_multi_roi_connected_components(
-            volume, threshold, padding, min_size, method, max_components
-        )
+        return detect_multi_roi_connected_components(volume, threshold, padding, min_size, method, max_components)
 
 
 def detect_roi_connected_components(
     volume: np.ndarray,
     threshold: float | None = None,
-    padding: tuple[int, int, int] = (5, 20, 20),
+    padding: tuple[int, int, int] = (5, 8, 8),
     min_size: int = 100,
     method: str = "robust",
     roi_percentile_value: float = 95.0,
-    roi_skip_first_slice: bool = True,
     roi_top_z_include_margin: int = 2,
-    min_component_pct: float = 0.5
+    min_component_pct: float = 0.5,
+    z_extra_volumes: list[np.ndarray] | None = None,
+    br_subtracted: bool = False,
 ) -> tuple[int, int, int, int, int, int] | None:
     """
     CPU-based single ROI detection using connected components analysis.
@@ -1408,7 +1814,7 @@ def detect_roi_connected_components(
     threshold : float or None, optional
         Manual threshold value (None = auto-calculate)
     padding : tuple of int, optional
-        Padding around detected objects (z, y, x) (default: (5,20,20))
+        Padding around detected objects (z, y, x) (default: (5,8,8))
     min_size : int, optional
         Minimum component size to consider (default: 100)
     method : str, optional
@@ -1416,8 +1822,6 @@ def detect_roi_connected_components(
         "robust" is recommended for sparse foreground volumes (<10% foreground)
     roi_percentile_value : float, optional
         Percentile value when method="percentile" (default: 95.0)
-    roi_skip_first_slice : bool, optional
-        Force z_min >= 1 (avoid out-of-focus) (default: True)
     roi_top_z_include_margin : int, optional
         Extend to top if within N slices of stack top (default: 2)
     min_component_pct : float, optional
@@ -1453,13 +1857,13 @@ def detect_roi_connected_components(
             if threshold is not None:
                 test_binary = volume > threshold
                 from skimage.measure import label
+
                 test_labeled = label(test_binary)
                 test_num_features = test_labeled.max()
 
                 if test_num_features > 100:  # Too many small components
                     logger.warning(
-                        f"Primary threshold gives {test_num_features} components (too many), "
-                        f"trying 95th percentile"
+                        f"Primary threshold gives {test_num_features} components (too many), trying 95th percentile"
                     )
                     threshold = xp_percentile(volume, 95)
                 elif test_num_features == 0:  # No components
@@ -1494,7 +1898,7 @@ def detect_roi_connected_components(
         fg_fraction = float(xp_sum(binary_mask)) / float(volume.size)
         if fg_fraction < 0.0001:  # Less than 0.01% foreground
             logger.warning(
-                f"ROI detection found very little foreground (fg_fraction={fg_fraction*100:.4f}%). "
+                f"ROI detection found very little foreground (fg_fraction={fg_fraction * 100:.4f}%). "
                 f"Consider: (1) Select a different ROI channel, (2) Lower the threshold percentile, "
                 f"(3) Use manual threshold based on histogram."
             )
@@ -1504,6 +1908,7 @@ def detect_roi_connected_components(
         # Connected components via scipy.ndimage; extract sizes and slices
         logger.debug("Finding connected components via scipy.ndimage...")
         from scipy import ndimage as ndi
+
         labeled_mask, num_features = ndi.label(binary_mask)
 
         if num_features == 0:
@@ -1517,13 +1922,13 @@ def detect_roi_connected_components(
         # Log component statistics for debugging
         n_components = len(sizes)
         sorted_sizes = sorted(enumerate(sizes), key=lambda x: x[1], reverse=True)
-        top_10 = sorted_sizes[:min(10, n_components)]
+        top_10 = sorted_sizes[: min(10, n_components)]
 
         # Log top 10 component sizes with their labels
         logger.info(f"CPU ROI: Found {n_components} 3D components")
         for rank, (idx, size) in enumerate(top_10):
             pct_of_largest = (size / top_10[0][1] * 100) if top_10[0][1] > 0 else 0
-            logger.info(f"  #{rank+1}: idx={idx}, size={size:,} voxels ({pct_of_largest:.1f}% of largest)")
+            logger.info(f"  #{rank + 1}: idx={idx}, size={size:,} voxels ({pct_of_largest:.1f}% of largest)")
 
         # Filter components using RELATIVE threshold (% of largest component)
         # This is more robust than % of total volume size
@@ -1534,8 +1939,10 @@ def detect_roi_connected_components(
         min_absolute_size = 1000  # At least 1000 voxels
         min_valid_size = max(min_relative_size, min_absolute_size)
 
-        logger.info(f"CPU ROI: Filter threshold = {min_valid_size:.0f} voxels "
-                    f"({min_component_pct:.1f}% of largest={largest_size:,})")
+        logger.info(
+            f"CPU ROI: Filter threshold = {min_valid_size:.0f} voxels "
+            f"({min_component_pct:.1f}% of largest={largest_size:,})"
+        )
 
         # Find valid components (above minimum size)
         valid_components = []
@@ -1587,29 +1994,62 @@ def detect_roi_connected_components(
         raw_z_min, raw_z_max = min(z_coords), max(z_coords)
         raw_y_min, raw_y_max = min(y_coords), max(y_coords)
         raw_x_min, raw_x_max = min(x_coords), max(x_coords)
-        logger.info(f"CPU ROI raw detected bounds: Z[{raw_z_min}:{raw_z_max}], Y[{raw_y_min}:{raw_y_max}], X[{raw_x_min}:{raw_x_max}]")
+        logger.info(
+            f"CPU ROI raw detected bounds: Z[{raw_z_min}:{raw_z_max}], Y[{raw_y_min}:{raw_y_max}], X[{raw_x_min}:{raw_x_max}]"
+
+        )
+
+        # Refine Z bounds with extra channels (mirrors GPU approach lines 1477-1530)
+        if z_extra_volumes:
+            xy_pixels = max((raw_y_max - raw_y_min) * (raw_x_max - raw_x_min), 1)
+
+            # Count primary channel signal per Z-slice within XY ROI
+            primary_fg = volume[:, raw_y_min:raw_y_max, raw_x_min:raw_x_max] > threshold
+            nz_per_slice = np.sum(primary_fg, axis=(1, 2)).astype(float)
+
+            # Combine with extra channels
+            for z_vol in z_extra_volumes:
+                z_thr = calculate_optimal_threshold(z_vol, method="robust")
+                if z_thr is not None:
+                    z_fg = z_vol[:, raw_y_min:raw_y_max, raw_x_min:raw_x_max] > z_thr
+                    nz_per_slice = np.maximum(nz_per_slice, np.sum(z_fg, axis=(1, 2)).astype(float))
+                    logger.info(f"CPU ROI: Extra Z-channel threshold: {z_thr:.1f}")
+            logger.info(f"CPU ROI: Combined {1 + len(z_extra_volumes)} channels for Z-extent")
+
+            # Recompute Z bounds from combined signal profile
+            nz_fracs = nz_per_slice / xy_pixels
+            if br_subtracted:
+                raw_z_min, raw_z_max = _find_z_bounds_from_signal_profile(nz_fracs, dropoff_fraction=0.15)
+            else:
+                adaptive_z_frac = _compute_adaptive_z_threshold(nz_fracs)
+                passing = nz_fracs > adaptive_z_frac
+                z_idx = np.where(passing)[0]
+                if len(z_idx) > 0:
+                    raw_z_min, raw_z_max = int(z_idx.min()), int(z_idx.max()) + 1
+            logger.info(f"CPU ROI Z-bounds after extra channels: Z[{raw_z_min}:{raw_z_max}]")
+
+        # Extend Z bounds to include dim boundary slices (skip for BR-subtracted)
+        if br_subtracted:
+            logger.info("CPU ROI: Skipping Z-edge extension (BR-subtracted: low thresholds invalid)")
+        else:
+            raw_z_min, raw_z_max = _extend_z_bounds_for_dim_slices(
+                volume, raw_z_min, raw_z_max, raw_y_min, raw_y_max, raw_x_min, raw_x_max
+            )
+
         logger.info(f"Applying ROI padding: (z={padding[0]}, y={padding[1]}, x={padding[2]})")
 
-        # Calculate bounding box with padding
-        z_min = max(0, min(z_coords) - padding[0])
-        z_max = min(volume.shape[0], max(z_coords) + padding[0])
+        # Calculate bounding box with padding (using extended z bounds)
+        z_min = max(0, raw_z_min - padding[0])
+        z_max = min(volume.shape[0], raw_z_max + padding[0])
         y_min = max(0, min(y_coords) - padding[1])
         y_max = min(volume.shape[1], max(y_coords) + padding[1])
         x_min = max(0, min(x_coords) - padding[2])
         x_max = min(volume.shape[2], max(x_coords) + padding[2])
 
-        # Optionally skip first slice if configured
-        if roi_skip_first_slice and z_min == 0:
-            z_min = 1
-            logger.info("ROI z_min adjusted to 1 per ROI_SKIP_FIRST_SLICE=True")
-
         # Include top-of-stack if within safety margin
         if roi_top_z_include_margin > 0 and (volume.shape[0] - z_max) <= roi_top_z_include_margin:
             z_max = volume.shape[0]
-            logger.info(
-                f"ROI z_max extended to top due to safety margin "
-                f"(margin={roi_top_z_include_margin})"
-            )
+            logger.info(f"ROI z_max extended to top due to safety margin (margin={roi_top_z_include_margin})")
 
         roi = (z_min, z_max, y_min, y_max, x_min, x_max)
         roi_shape = (z_max - z_min, y_max - y_min, x_max - x_min)
@@ -1624,8 +2064,7 @@ def detect_roi_connected_components(
 
         if volume_coverage > 0.8:
             logger.warning(
-                f"CPU ROI covers {volume_coverage:.1%} of volume - "
-                f"may be too large for effective optimization"
+                f"CPU ROI covers {volume_coverage:.1%} of volume - may be too large for effective optimization"
             )
 
         return roi
@@ -1633,6 +2072,7 @@ def detect_roi_connected_components(
     except Exception as e:
         logger.error(f"Error in ROI detection: {e}")
         import traceback
+
         logger.debug(f"ROI detection traceback: {traceback.format_exc()}")
         return None
 
@@ -1640,13 +2080,12 @@ def detect_roi_connected_components(
 def detect_multi_roi_connected_components(
     volume: np.ndarray,
     threshold: float | None = None,
-    padding: tuple[int, int, int] = (5, 20, 20),
+    padding: tuple[int, int, int] = (5, 8, 8),
     min_size: int = 100,
     method: str = "robust",
     max_components: int = 4,
     roi_percentile_value: float = 95.0,
-    roi_skip_first_slice: bool = True,
-    roi_top_z_include_margin: int = 2
+    roi_top_z_include_margin: int = 2,
 ) -> list[tuple[int, int, int, int, int, int]]:
     """
     CPU-based multi-ROI detection.
@@ -1660,7 +2099,7 @@ def detect_multi_roi_connected_components(
     threshold : float or None, optional
         Manual threshold (None = auto-calculate)
     padding : tuple of int, optional
-        Padding around objects (z, y, x) (default: (5,20,20))
+        Padding around objects (z, y, x) (default: (5,8,8))
     min_size : int, optional
         Minimum component size (default: 100)
     method : str, optional
@@ -1670,8 +2109,6 @@ def detect_multi_roi_connected_components(
         Maximum colonies to keep (default: 4)
     roi_percentile_value : float, optional
         Percentile value when method="percentile" (default: 95.0)
-    roi_skip_first_slice : bool, optional
-        Force z_min >= 1 (default: True)
     roi_top_z_include_margin : int, optional
         Extend to top if within N slices (default: 2)
 
@@ -1702,6 +2139,7 @@ def detect_multi_roi_connected_components(
             return []
 
         from scipy import ndimage as ndi
+
         labeled_mask, num_features = ndi.label(binary_mask)
 
         if num_features == 0:
@@ -1728,8 +2166,6 @@ def detect_multi_roi_connected_components(
             x_min = max(0, slc[2].start - padding[2])
             x_max = min(volume.shape[2], slc[2].stop + padding[2])
 
-            if roi_skip_first_slice and z_min == 0:
-                z_min = 1
             if roi_top_z_include_margin > 0 and (volume.shape[0] - z_max) <= roi_top_z_include_margin:
                 z_max = volume.shape[0]
 
@@ -1744,14 +2180,15 @@ def detect_multi_roi_connected_components(
 def detect_roi_smart(
     volume: np.ndarray,
     threshold: float | None = None,
-    padding: tuple[int, int, int] = (5, 20, 20),
+    padding: tuple[int, int, int] = (5, 8, 8),
     min_size: int = 100,
     method: str = "robust",
     gpu_roi_detection: bool = True,
     roi_percentile_value: float = 95.0,
-    roi_skip_first_slice: bool = True,
     roi_top_z_include_margin: int = 2,
-    roi_min_component_size: int = 5000
+    roi_min_component_size: int = 5000,
+    z_extra_volumes: list[np.ndarray] | None = None,
+    br_subtracted: bool = False,
 ) -> tuple[int, int, int, int, int, int] | None:
     """
     Smart ROI detection that automatically chooses between GPU and CPU.
@@ -1763,7 +2200,7 @@ def detect_roi_smart(
     threshold : float or None, optional
         Manual threshold (None = auto-calculate)
     padding : tuple of int, optional
-        Padding around objects (z, y, x) (default: (5,20,20))
+        Padding around objects (z, y, x) (default: (5,8,8))
     min_size : int, optional
         Minimum component size (default: 100)
     method : str, optional
@@ -1773,14 +2210,16 @@ def detect_roi_smart(
         Attempt GPU detection first (default: True)
     roi_percentile_value : float, optional
         Percentile value when method="percentile" (default: 95.0)
-    roi_skip_first_slice : bool, optional
-        Force z_min >= 1 (default: True)
     roi_top_z_include_margin : int, optional
         Extend to top if within N slices (default: 2)
     roi_min_component_size : int, optional
         Minimum 2D component size (in pixels) to include in ROI (default: 5000).
         Components smaller than this are excluded. This allows multiple spatially
         separated nuclei/objects to be included in the ROI.
+    z_extra_volumes : list of np.ndarray, optional
+        Additional 3D volumes (Z,Y,X) from other channels to combine for Z-extent
+        detection. XY bounds use primary volume; Z bounds use max signal across all
+        channels. Useful when signal decays differently across Z in different channels.
 
     Returns
     -------
@@ -1801,58 +2240,83 @@ def detect_roi_smart(
     if gpu_roi_detection:
         try:
             import cupy  # noqa: F401
+
             roi_gpu = detect_roi_gpu(
-                volume, threshold, padding, min_size, method,
-                roi_skip_first_slice=roi_skip_first_slice,
+                volume,
+                threshold,
+                padding,
+                min_size,
+                method,
                 roi_top_z_include_margin=roi_top_z_include_margin,
-                roi_min_component_size=roi_min_component_size
+                roi_min_component_size=roi_min_component_size,
+                z_extra_volumes=z_extra_volumes,
+                br_subtracted=br_subtracted,
             )
             if roi_gpu is None:
                 logger.info("GPU ROI returned None; falling back to CPU ROI detection")
                 return detect_roi_connected_components(
-                    volume, threshold, padding, min_size, method,
+                    volume,
+                    threshold,
+                    padding,
+                    min_size,
+                    method,
                     roi_percentile_value=roi_percentile_value,
-                    roi_skip_first_slice=roi_skip_first_slice,
-                    roi_top_z_include_margin=roi_top_z_include_margin
+                    roi_top_z_include_margin=roi_top_z_include_margin,
+                    z_extra_volumes=z_extra_volumes,
+                    br_subtracted=br_subtracted,
                 )
             return roi_gpu
         except ImportError:
             logger.info("CuPy not available, using CPU ROI detection")
             return detect_roi_connected_components(
-                volume, threshold, padding, min_size, method,
+                volume,
+                threshold,
+                padding,
+                min_size,
+                method,
                 roi_percentile_value=roi_percentile_value,
-                roi_skip_first_slice=roi_skip_first_slice,
-                roi_top_z_include_margin=roi_top_z_include_margin
+                roi_top_z_include_margin=roi_top_z_include_margin,
+                z_extra_volumes=z_extra_volumes,
+                br_subtracted=br_subtracted,
             )
         except Exception as e:
             logger.warning(f"GPU ROI detection failed: {e}, falling back to CPU")
             return detect_roi_connected_components(
-                volume, threshold, padding, min_size, method,
+                volume,
+                threshold,
+                padding,
+                min_size,
+                method,
                 roi_percentile_value=roi_percentile_value,
-                roi_skip_first_slice=roi_skip_first_slice,
-                roi_top_z_include_margin=roi_top_z_include_margin
+                roi_top_z_include_margin=roi_top_z_include_margin,
+                z_extra_volumes=z_extra_volumes,
+                br_subtracted=br_subtracted,
             )
     else:
         return detect_roi_connected_components(
-            volume, threshold, padding, min_size, method,
+            volume,
+            threshold,
+            padding,
+            min_size,
+            method,
             roi_percentile_value=roi_percentile_value,
-            roi_skip_first_slice=roi_skip_first_slice,
-            roi_top_z_include_margin=roi_top_z_include_margin
+            roi_top_z_include_margin=roi_top_z_include_margin,
+            z_extra_volumes=z_extra_volumes,
+            br_subtracted=br_subtracted,
         )
 
 
 def detect_multi_roi_smart(
     volume: np.ndarray,
     threshold: float | None = None,
-    padding: tuple[int, int, int] = (5, 20, 20),
+    padding: tuple[int, int, int] = (5, 8, 8),
     min_size: int = 100,
     method: str = "robust",
     max_components: int = 4,
     gpu_roi_detection: bool = True,
     multi_roi_open_radius: int = 1,
     roi_percentile_value: float = 95.0,
-    roi_skip_first_slice: bool = True,
-    roi_top_z_include_margin: int = 2
+    roi_top_z_include_margin: int = 2,
 ) -> list[tuple[int, int, int, int, int, int]]:
     """
     Smart multi-ROI detection (list of ROIs) using GPU when available.
@@ -1864,7 +2328,7 @@ def detect_multi_roi_smart(
     threshold : float or None, optional
         Manual threshold (None = auto-calculate)
     padding : tuple of int, optional
-        Padding around objects (z, y, x) (default: (5,20,20))
+        Padding around objects (z, y, x) (default: (5,8,8))
     min_size : int, optional
         Minimum component size (default: 100)
     method : str, optional
@@ -1878,8 +2342,6 @@ def detect_multi_roi_smart(
         Morphological opening iterations (default: 1)
     roi_percentile_value : float, optional
         Percentile value when method="percentile" (default: 95.0)
-    roi_skip_first_slice : bool, optional
-        Force z_min >= 1 (default: True)
     roi_top_z_include_margin : int, optional
         Extend to top if within N slices (default: 2)
 
@@ -1901,42 +2363,63 @@ def detect_multi_roi_smart(
     if gpu_roi_detection:
         try:
             import cupy  # noqa: F401
+
             rois = detect_multi_roi_gpu(
-                volume, threshold, padding, min_size, method, max_components,
+                volume,
+                threshold,
+                padding,
+                min_size,
+                method,
+                max_components,
                 multi_roi_open_radius=multi_roi_open_radius,
                 roi_percentile_value=roi_percentile_value,
-                roi_skip_first_slice=roi_skip_first_slice,
-                roi_top_z_include_margin=roi_top_z_include_margin
+                roi_top_z_include_margin=roi_top_z_include_margin,
             )
             if rois:
                 return rois
             return detect_multi_roi_connected_components(
-                volume, threshold, padding, min_size, method, max_components,
+                volume,
+                threshold,
+                padding,
+                min_size,
+                method,
+                max_components,
                 roi_percentile_value=roi_percentile_value,
-                roi_skip_first_slice=roi_skip_first_slice,
-                roi_top_z_include_margin=roi_top_z_include_margin
+                roi_top_z_include_margin=roi_top_z_include_margin,
             )
         except ImportError:
             return detect_multi_roi_connected_components(
-                volume, threshold, padding, min_size, method, max_components,
+                volume,
+                threshold,
+                padding,
+                min_size,
+                method,
+                max_components,
                 roi_percentile_value=roi_percentile_value,
-                roi_skip_first_slice=roi_skip_first_slice,
-                roi_top_z_include_margin=roi_top_z_include_margin
+                roi_top_z_include_margin=roi_top_z_include_margin,
             )
         except Exception as e:
             logger.warning(f"GPU multi-ROI detection failed: {e}, falling back to CPU")
             return detect_multi_roi_connected_components(
-                volume, threshold, padding, min_size, method, max_components,
+                volume,
+                threshold,
+                padding,
+                min_size,
+                method,
+                max_components,
                 roi_percentile_value=roi_percentile_value,
-                roi_skip_first_slice=roi_skip_first_slice,
-                roi_top_z_include_margin=roi_top_z_include_margin
+                roi_top_z_include_margin=roi_top_z_include_margin,
             )
     else:
         return detect_multi_roi_connected_components(
-            volume, threshold, padding, min_size, method, max_components,
+            volume,
+            threshold,
+            padding,
+            min_size,
+            method,
+            max_components,
             roi_percentile_value=roi_percentile_value,
-            roi_skip_first_slice=roi_skip_first_slice,
-            roi_top_z_include_margin=roi_top_z_include_margin
+            roi_top_z_include_margin=roi_top_z_include_margin,
         )
 
 
@@ -1946,7 +2429,6 @@ def refine_roi_z_edges(
     min_fg_fraction: float = 0.003,
     min_z_extent: int = 3,
     roi_threshold_method: str = "robust",
-    roi_skip_first_slice: bool = True
 ) -> tuple[int, int, int, int, int, int]:
     """
     Trim near-empty Z boundary slices inside ROI.
@@ -1968,8 +2450,6 @@ def refine_roi_z_edges(
     roi_threshold_method : str, optional
         Threshold method for local thresholding: "robust", "otsu", or "percentile"
         (default: "robust")
-    roi_skip_first_slice : bool, optional
-        Force z_min >= 1 after refinement (default: True)
 
     Returns
     -------
@@ -2007,7 +2487,7 @@ def refine_roi_z_edges(
             thr = float(xp_percentile(subvol, 95))
 
         # Compute per-slice foreground fractions
-        with np.errstate(invalid='ignore'):
+        with np.errstate(invalid="ignore"):
             fg = subvol > thr
         area = fg.shape[1] * fg.shape[2]
         if area <= 0:
@@ -2036,10 +2516,6 @@ def refine_roi_z_edges(
         new_z_min = z_min + new_z0_idx
         new_z_max = z_min + new_z1_idx
 
-        # Respect ROI_SKIP_FIRST_SLICE if requested
-        if roi_skip_first_slice and new_z_min == 0:
-            new_z_min = 1
-
         # Ensure valid ordering and at least 2 slices
         if new_z_max <= new_z_min + 1:
             new_z_max = min(z_max, new_z_min + 2)
@@ -2060,10 +2536,7 @@ def refine_roi_z_edges(
         return roi
 
 
-def crop_volume(
-    volume: np.ndarray,
-    roi: tuple[int, int, int, int, int, int]
-) -> np.ndarray:
+def crop_volume(volume: np.ndarray, roi: tuple[int, int, int, int, int, int]) -> np.ndarray:
     """
     Crop volume to ROI coordinates.
 

@@ -528,6 +528,55 @@ class TestParameterManagerDescriptions:
 # ============================================================================
 
 
+class TestParameterManagerSecurity:
+    """Security tests for parameter parsing."""
+
+    @pytest.mark.unit
+    def test_literal_eval_rejects_code_injection(self, tmp_path, capsys):
+        """Test that ast.literal_eval rejects malicious code injection.
+
+        The implementation uses ast.literal_eval() instead of eval() to prevent
+        arbitrary code execution when parsing list/tuple values from CSV.
+        The load_csv method catches the error and prints a warning, preserving
+        the default value instead of executing malicious code.
+        """
+        csv_path = tmp_path / "malicious.csv"
+
+        # Attempt code injection via list value
+        with open(csv_path, "w", newline="", encoding="utf-8") as f:
+            writer = csv.writer(f)
+            writer.writerow(["Parameter", "Value", "Stage", "Description"])
+            writer.writerow(["channels", "__import__('os').system('echo pwned')", "input", ""])
+
+        # load_csv catches the error and prints a warning (doesn't raise)
+        # The important thing is that the malicious code is NOT executed
+        loaded_config = ParameterManager.load_csv(str(csv_path))
+
+        # Verify a warning was printed about the parse failure
+        captured = capsys.readouterr()
+        assert "Cannot parse" in captured.out
+        assert "list/tuple" in captured.out
+
+        # Verify the default value was preserved (code was not executed)
+        # Default channels is [0] - the malicious string was not evaluated
+        assert loaded_config.input.channels == [0]
+
+    @pytest.mark.unit
+    def test_literal_eval_accepts_valid_literals(self, tmp_path):
+        """Test that ast.literal_eval accepts valid Python literals."""
+        csv_path = tmp_path / "valid_literals.csv"
+
+        with open(csv_path, "w", newline="", encoding="utf-8") as f:
+            writer = csv.writer(f)
+            writer.writerow(["Parameter", "Value", "Stage", "Description"])
+            # Python tuple syntax (not JSON)
+            writer.writerow(["channels", "(0, 1, 2)", "input", ""])
+
+        loaded_config = ParameterManager.load_csv(str(csv_path))
+        # ast.literal_eval parses tuples, result may be list or tuple
+        assert list(loaded_config.input.channels) == [0, 1, 2]
+
+
 class TestParameterManagerEdgeCases:
     """Tests for edge cases and error handling."""
 

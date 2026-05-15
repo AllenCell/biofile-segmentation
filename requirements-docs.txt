@@ -1,15 +1,16 @@
 # Documentation build dependencies
+# Version constraints match pyproject.toml [project.optional-dependencies.docs]
 
-# MkDocs with ReadTheDocs theme
-mkdocs>=1.5.0
-mkdocs-material>=9.0.0  # Alternative modern theme (optional)
-mkdocs-exclude>=1.0.2  # Exclude files/directories from docs
+# MkDocs with Material theme
+mkdocs>=1.6
+mkdocs-material>=9.7
+mkdocs-exclude>=1.0.2
 
 # PDF generation
 markdown>=3.4.0
-pymdown-extensions>=10.0  # Enhanced markdown extensions
-weasyprint>=59.0  # HTML to PDF converter
-mkdocs-with-pdf>=0.9.3  # MkDocs PDF plugin
+pymdown-extensions>=10.21
+weasyprint>=59.0
+mkdocs-with-pdf>=0.9
 
 # Optional: Better code highlighting
 Pygments>=2.15.0
