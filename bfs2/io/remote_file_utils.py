@@ -8,6 +8,7 @@ Includes RemoteND2Reader for streaming ND2 files from S3/HTTP without
 downloading the entire file - uses HTTP byte-range requests to fetch
 only the frames that are actually needed.
 """
+
 from __future__ import annotations
 
 import logging
@@ -34,6 +35,7 @@ _nd2_metadata_cache: dict[str, dict[str, Any]] = {}
 
 _http_session_pool: dict[str, requests.Session] = {}
 _http_session_lock = threading.Lock()
+
 
 def _get_http_session(url: str, max_connections: int = 64) -> requests.Session:
     """Get or create a shared HTTP session for the given URL's host.
@@ -68,10 +70,12 @@ def _get_http_session(url: str, max_connections: int = 64) -> requests.Session:
                 max_retries=retries,
                 pool_block=False,  # Don't block when pool is full
             )
-            session.mount('http://', adapter)
-            session.mount('https://', adapter)
+            session.mount("http://", adapter)
+            session.mount("https://", adapter)
             _http_session_pool[base_url] = session
-            logging.getLogger(__name__).info(f"Created shared HTTP session for {base_url} (pool_size={max_connections})")
+            logging.getLogger(__name__).info(
+                f"Created shared HTTP session for {base_url} (pool_size={max_connections})"
+            )
         return _http_session_pool[base_url]
 
 
@@ -88,24 +92,54 @@ def _read_and_decode_chunk_mp(args: tuple) -> tuple[int, np.ndarray]:
     """
     # Handle both old format (11 args) and new format with crop (12 args)
     if len(args) == 12:
-        (output_z_idx, file_path, offset, chunk_size, height, width, dtype_str,
-         component_count, channels_interleaved, channel_to_component, channel_idx, crop_yx) = args
+        (
+            output_z_idx,
+            file_path,
+            offset,
+            chunk_size,
+            height,
+            width,
+            dtype_str,
+            component_count,
+            channels_interleaved,
+            channel_to_component,
+            channel_idx,
+            crop_yx,
+        ) = args
     else:
-        (output_z_idx, file_path, offset, chunk_size, height, width, dtype_str,
-         component_count, channels_interleaved, channel_to_component, channel_idx) = args
+        (
+            output_z_idx,
+            file_path,
+            offset,
+            chunk_size,
+            height,
+            width,
+            dtype_str,
+            component_count,
+            channels_interleaved,
+            channel_to_component,
+            channel_idx,
+        ) = args
         crop_yx = None
 
     dtype = np.dtype(dtype_str)
 
     # Read chunk from file
-    with open(file_path, 'rb') as f:
+    with open(file_path, "rb") as f:
         f.seek(offset)
         chunk_bytes = f.read(chunk_size)
 
     # Parse and decode using shared helper
     z_idx, frame = _parse_and_decode_chunk(
-        output_z_idx, chunk_bytes, height, width, dtype,
-        component_count, channels_interleaved, channel_to_component, channel_idx
+        output_z_idx,
+        chunk_bytes,
+        height,
+        width,
+        dtype,
+        component_count,
+        channels_interleaved,
+        channel_to_component,
+        channel_idx,
     )
 
     # Apply Y/X cropping if specified
@@ -131,25 +165,55 @@ def _fetch_and_decode_chunk_mp(args: tuple) -> tuple[int, np.ndarray]:
     """
     # Handle both old format (11 args) and new format with crop (12 args)
     if len(args) == 12:
-        (output_z_idx, url, offset, chunk_size, height, width, dtype_str,
-         component_count, channels_interleaved, channel_to_component, channel_idx, crop_yx) = args
+        (
+            output_z_idx,
+            url,
+            offset,
+            chunk_size,
+            height,
+            width,
+            dtype_str,
+            component_count,
+            channels_interleaved,
+            channel_to_component,
+            channel_idx,
+            crop_yx,
+        ) = args
     else:
-        (output_z_idx, url, offset, chunk_size, height, width, dtype_str,
-         component_count, channels_interleaved, channel_to_component, channel_idx) = args
+        (
+            output_z_idx,
+            url,
+            offset,
+            chunk_size,
+            height,
+            width,
+            dtype_str,
+            component_count,
+            channels_interleaved,
+            channel_to_component,
+            channel_idx,
+        ) = args
         crop_yx = None
 
     dtype = np.dtype(dtype_str)
 
     # Fetch chunk via HTTP Range request (each process has own connection)
-    headers = {'Range': f'bytes={offset}-{offset + chunk_size - 1}'}
+    headers = {"Range": f"bytes={offset}-{offset + chunk_size - 1}"}
     resp = requests.get(url, headers=headers, timeout=60)
     resp.raise_for_status()
     chunk_bytes = resp.content
 
     # Parse and decode using shared helper
     z_idx, frame = _parse_and_decode_chunk(
-        output_z_idx, chunk_bytes, height, width, dtype,
-        component_count, channels_interleaved, channel_to_component, channel_idx
+        output_z_idx,
+        chunk_bytes,
+        height,
+        width,
+        dtype,
+        component_count,
+        channels_interleaved,
+        channel_to_component,
+        channel_idx,
     )
 
     # Apply Y/X cropping if specified
@@ -172,35 +236,57 @@ def _decode_chunk_only(args: tuple) -> tuple[int, np.ndarray]:
     Returns:
         Tuple of (z_idx, decoded_frame)
     """
-    (z_idx, chunk_bytes, height, width, dtype_str,
-     component_count, channels_interleaved, channel_to_component, channel_idx) = args
+    (
+        z_idx,
+        chunk_bytes,
+        height,
+        width,
+        dtype_str,
+        component_count,
+        channels_interleaved,
+        channel_to_component,
+        channel_idx,
+    ) = args
 
     dtype = np.dtype(dtype_str)
 
     return _parse_and_decode_chunk(
-        z_idx, chunk_bytes, height, width, dtype,
-        component_count, channels_interleaved, channel_to_component, channel_idx
+        z_idx,
+        chunk_bytes,
+        height,
+        width,
+        dtype,
+        component_count,
+        channels_interleaved,
+        channel_to_component,
+        channel_idx,
     )
 
 
 def _parse_and_decode_chunk(
-    z_idx: int, chunk_bytes: bytes, height: int, width: int, dtype: np.dtype,
-    component_count: int, channels_interleaved: bool,
-    channel_to_component: list, channel_idx: int
+    z_idx: int,
+    chunk_bytes: bytes,
+    height: int,
+    width: int,
+    dtype: np.dtype,
+    component_count: int,
+    channels_interleaved: bool,
+    channel_to_component: list,
+    channel_idx: int,
 ) -> tuple[int, np.ndarray]:
     """Shared helper for parsing and decoding ND2 chunk data."""
     # Parse ND2 chunk header
     if len(chunk_bytes) < 16:
         raise ValueError(f"Chunk too small: {len(chunk_bytes)} bytes")
 
-    signature = struct.unpack('<I', chunk_bytes[0:4])[0]
+    signature = struct.unpack("<I", chunk_bytes[0:4])[0]
     if signature != 0x0ABECEDA:
         raise ValueError(f"Invalid ND2 signature at Z={z_idx}: {hex(signature)}")
 
-    name_length = struct.unpack('<I', chunk_bytes[4:8])[0]
-    data_length = struct.unpack('<Q', chunk_bytes[8:16])[0]
+    name_length = struct.unpack("<I", chunk_bytes[4:8])[0]
+    data_length = struct.unpack("<Q", chunk_bytes[8:16])[0]
     data_start = 16 + name_length
-    raw_bytes = chunk_bytes[data_start:data_start + data_length]
+    raw_bytes = chunk_bytes[data_start : data_start + data_length]
 
     # Decode frame (skip 8-byte header, decompress if needed)
     frame_header_size = 8
@@ -210,12 +296,15 @@ def _parse_and_decode_chunk(
     # Check compression type
     if len(raw_bytes) >= 4:
         # LZ4 magic: 0x04 0x22 0x4D 0x18
-        if raw_bytes[0:4] == b'\x04\x22\x4D\x18':
+        if raw_bytes[0:4] == b"\x04\x22\x4d\x18":
             try:
                 import lz4.frame
+
                 raw_bytes = lz4.frame.decompress(raw_bytes)
             except ImportError:
-                raise ImportError("LZ4 compression detected but lz4 package not installed. Run: pip install lz4") from None
+                raise ImportError(
+                    "LZ4 compression detected but lz4 package not installed. Run: pip install lz4"
+                ) from None
         # zlib magic: 0x78 (0x9c, 0x01, 0x5e, 0xda)
         elif raw_bytes[0] == 0x78:
             try:
@@ -279,9 +368,9 @@ def get_file_extension(path: str) -> str:
         Lowercase file extension without the dot
     """
     # Remove query parameters if present
-    clean_path = path.split('?')[0]
+    clean_path = path.split("?")[0]
     # Get extension
-    return clean_path.lower().split('.')[-1]
+    return clean_path.lower().split(".")[-1]
 
 
 def get_remote_path_and_kwargs(path: str) -> tuple[str, dict[str, Any]]:
@@ -304,21 +393,21 @@ def get_remote_path_and_kwargs(path: str) -> tuple[str, dict[str, Any]]:
 
     ext = get_file_extension(path)
 
-    if ext == 'czi':
+    if ext == "czi":
         # CRITICAL: Must pass reader explicitly to bypass plugin discovery
         # Plugin discovery calls _is_supported_image() which checks BOTH backends
         # and fails when aicspylibczi tries to access remote files
         import bioio_czi
 
         kwargs: dict[str, Any] = {
-            'reader': bioio_czi.Reader,  # Bypass plugin discovery
-            'use_aicspylibczi': False,   # Use pylibczirw (HTTP-capable)
+            "reader": bioio_czi.Reader,  # Bypass plugin discovery
+            "use_aicspylibczi": False,  # Use pylibczirw (HTTP-capable)
         }
-        if path.startswith('s3://'):
-            kwargs['fs_kwargs'] = {'anon': True}
+        if path.startswith("s3://"):
+            kwargs["fs_kwargs"] = {"anon": True}
         return path, kwargs
 
-    elif ext == 'nd2':
+    elif ext == "nd2":
         # ND2 files can be read from remote URLs using fsspec's HTTP byte-range support.
         # The nd2 library accepts file-like objects, and fsspec provides seekable
         # HTTP files via byte-range requests. We bypass bioio-nd2's restriction
@@ -326,12 +415,12 @@ def get_remote_path_and_kwargs(path: str) -> tuple[str, dict[str, Any]]:
         #
         # NOTE: This requires the server to support HTTP Range requests (S3 does).
         # For metadata extraction, this streams only the needed bytes on-demand.
-        return path, {'_nd2_remote': True}  # Flag for special handling
+        return path, {"_nd2_remote": True}  # Flag for special handling
 
     else:
         # OME-Zarr and other formats - standard handling
-        if path.startswith('s3://'):
-            return path, {'fs_kwargs': {'anon': True}}
+        if path.startswith("s3://"):
+            return path, {"fs_kwargs": {"anon": True}}
         return path, {}
 
 
@@ -407,17 +496,17 @@ def get_nd2_metadata_remote(path: str) -> dict[str, Any]:
             return json_from_clx_lite_variant(data, strip_prefix=False)
 
     # Check if this is a URL or local file
-    is_url = path.startswith('http://') or path.startswith('https://') or path.startswith('s3://')
+    is_url = path.startswith("http://") or path.startswith("https://") or path.startswith("s3://")
 
     if is_url:
         # Open remote file with fsspec - provides seekable file via byte-range requests
-        open_kwargs: dict[str, Any] = {'mode': 'rb', 'block_size': 1024 * 1024}  # 1MB blocks
-        if path.startswith('s3://'):
-            open_kwargs['anon'] = True
+        open_kwargs: dict[str, Any] = {"mode": "rb", "block_size": 1024 * 1024}  # 1MB blocks
+        if path.startswith("s3://"):
+            open_kwargs["anon"] = True
         f = fsspec.open(path, **open_kwargs).open()
     else:
         # Open local file directly
-        f = open(path, 'rb')
+        f = open(path, "rb")
 
     # Wrap to add 'name' attribute (some nd2 functions check this)
     wrapped = _NamedFileWrapper(f, path)
@@ -430,116 +519,117 @@ def get_nd2_metadata_remote(path: str) -> dict[str, Any]:
         chunkmap = get_chunkmap(wrapped)
 
         metadata: dict[str, Any] = {
-            'nd2_version': version,
+            "nd2_version": version,
         }
 
         # Read attributes chunk (contains dimensions, pixel info)
-        if b'ImageAttributesLV!' in chunkmap:
-            offset, size = chunkmap[b'ImageAttributesLV!']
+        if b"ImageAttributesLV!" in chunkmap:
+            offset, size = chunkmap[b"ImageAttributesLV!"]
             attr_data = read_nd2_chunk(wrapped, offset)
             # Parse the binary data - extract directly from raw dict
             try:
                 raw_attrs = decode_chunk_data(attr_data)
                 # For v3+ files, attributes are nested under SLxImageAttributes
-                raw_attrs = raw_attrs.get('SLxImageAttributes', raw_attrs)
+                raw_attrs = raw_attrs.get("SLxImageAttributes", raw_attrs)
                 # Extract fields directly from raw dict
-                metadata['width_px'] = raw_attrs.get('uiWidth')
-                metadata['height_px'] = raw_attrs.get('uiHeight')
-                metadata['bits_per_component'] = raw_attrs.get('uiBpcSignificant')
-                metadata['component_count'] = raw_attrs.get('uiComp')
-                metadata['sequence_count'] = raw_attrs.get('uiSequenceCount')
+                metadata["width_px"] = raw_attrs.get("uiWidth")
+                metadata["height_px"] = raw_attrs.get("uiHeight")
+                metadata["bits_per_component"] = raw_attrs.get("uiBpcSignificant")
+                metadata["component_count"] = raw_attrs.get("uiComp")
+                metadata["sequence_count"] = raw_attrs.get("uiSequenceCount")
             except Exception:
                 pass
 
         # Read image metadata chunk (contains channel info, voxel sizes)
-        if b'ImageMetadataSeqLV|0!' in chunkmap:
-            offset, size = chunkmap[b'ImageMetadataSeqLV|0!']
+        if b"ImageMetadataSeqLV|0!" in chunkmap:
+            offset, size = chunkmap[b"ImageMetadataSeqLV|0!"]
             meta_data = read_nd2_chunk(wrapped, offset)
             try:
                 raw_meta = decode_chunk_data(meta_data)
                 # For v3+ files, metadata is nested under SLxPictureMetadata
-                raw_meta = raw_meta.get('SLxPictureMetadata', raw_meta)
+                raw_meta = raw_meta.get("SLxPictureMetadata", raw_meta)
 
                 # Extract XY voxel sizes from top-level dCalibration (same as nd2 library)
                 # The nd2 library uses raw_meta["dCalibration"] for both X and Y
-                xy_calibration = raw_meta.get('dCalibration')
+                xy_calibration = raw_meta.get("dCalibration")
                 if xy_calibration is not None:
-                    metadata['voxel_size_x_um'] = float(xy_calibration)
-                    metadata['voxel_size_y_um'] = float(xy_calibration)
+                    metadata["voxel_size_x_um"] = float(xy_calibration)
+                    metadata["voxel_size_y_um"] = float(xy_calibration)
 
                 # Extract channel names from sPicturePlanes
-                planes = raw_meta.get('sPicturePlanes', {})
-                plane_list = planes.get('sPlaneNew', planes.get('sPlane', {}))
+                planes = raw_meta.get("sPicturePlanes", {})
+                plane_list = planes.get("sPlaneNew", planes.get("sPlane", {}))
 
                 channel_names = []
                 if isinstance(plane_list, dict):
                     for key in sorted(plane_list.keys()):
                         plane = plane_list[key]
-                        name = plane.get('sDescription', f'Channel {key}')
+                        name = plane.get("sDescription", f"Channel {key}")
                         channel_names.append(name)
                 if channel_names:
-                    metadata['channels'] = channel_names
-                    metadata['num_channels'] = len(channel_names)
+                    metadata["channels"] = channel_names
+                    metadata["num_channels"] = len(channel_names)
             except Exception:
                 pass
 
         # Read text info chunk (contains experiment description)
-        if b'ImageTextInfoLV!' in chunkmap:
-            offset, size = chunkmap[b'ImageTextInfoLV!']
+        if b"ImageTextInfoLV!" in chunkmap:
+            offset, size = chunkmap[b"ImageTextInfoLV!"]
             try:
                 text_data = read_nd2_chunk(wrapped, offset)
                 raw_text = decode_chunk_data(text_data)
                 # For v3+ files, text info is nested under SLxImageTextInfo
-                raw_text = raw_text.get('SLxImageTextInfo', raw_text)
+                raw_text = raw_text.get("SLxImageTextInfo", raw_text)
                 # raw_text is a dict with keys like 'description', 'capturing', etc.
                 if isinstance(raw_text, dict):
-                    metadata['text_info'] = raw_text
+                    metadata["text_info"] = raw_text
             except Exception:
                 pass
 
         # Read experiment chunk (contains time/z/xy loop info and Z step size)
         # The nd2 library extracts Z step from ZStackLoop.parameters.stepUm
         # See nd2/_parse/_parse.py:load_global_metadata() lines 497-500
-        if b'ImageMetadataLV!' in chunkmap:
-            offset, size = chunkmap[b'ImageMetadataLV!']
+        if b"ImageMetadataLV!" in chunkmap:
+            offset, size = chunkmap[b"ImageMetadataLV!"]
             try:
                 exp_data = read_nd2_chunk(wrapped, offset)
                 raw_exp = decode_chunk_data(exp_data)
                 # For v3+ files, experiment is nested under SLxExperiment
-                exp = raw_exp.get('SLxExperiment', raw_exp)
+                exp = raw_exp.get("SLxExperiment", raw_exp)
 
                 def parse_loops_recursive(loop_dict: dict) -> None:
                     """Recursively parse loops to extract T, Z counts and Z step."""
                     if not isinstance(loop_dict, dict):
                         return
 
-                    loop_type = loop_dict.get('eType', loop_dict.get('Type', ''))
-                    loop_pars = loop_dict.get('uLoopPars', {})
+                    loop_type = loop_dict.get("eType", loop_dict.get("Type", ""))
+                    loop_pars = loop_dict.get("uLoopPars", {})
 
-                    # eType=1 is TimeLoop, eType=4 is ZStackLoop (from nd2 structures.LoopType)
-                    if str(loop_type) == '1' or 'TimeLoop' in str(loop_type):
-                        count = loop_pars.get('uiCount', 1)
+                    # ND2 LoopType: 1=TimeLoop, 4=ZStackLoop, 8=NETimeLoop, 9=ManTimeLoop, 10=ZStackAccurate
+                    lt = str(loop_type)
+                    if lt in ("1", "8", "9") or "TimeLoop" in lt:
+                        count = loop_pars.get("uiCount", 1)
                         if count > 1:
-                            metadata['num_timepoints'] = int(count)
-                    elif str(loop_type) == '4' or 'ZStack' in str(loop_type):
-                        count = loop_pars.get('uiCount', 1)
+                            metadata["num_timepoints"] = int(count)
+                    elif lt in ("4", "10") or "ZStack" in lt:
+                        count = loop_pars.get("uiCount", 1)
                         if count > 1:
-                            metadata['num_z'] = int(count)
+                            metadata["num_z"] = int(count)
                         # Extract Z step size from dZStep (same as nd2's _parse_z_stack_loop)
-                        z_step = loop_pars.get('dZStep')
+                        z_step = loop_pars.get("dZStep")
                         if z_step is not None and float(z_step) != 0:
-                            metadata['voxel_size_z_um'] = abs(float(z_step))
+                            metadata["voxel_size_z_um"] = abs(float(z_step))
                         else:
                             # Fallback: calculate from dZLow, dZHigh if step is 0
-                            z_low = loop_pars.get('dZLow', 0.0)
-                            z_high = loop_pars.get('dZHigh', 0.0)
-                            count = loop_pars.get('uiCount', 0)
+                            z_low = loop_pars.get("dZLow", 0.0)
+                            z_high = loop_pars.get("dZHigh", 0.0)
+                            count = loop_pars.get("uiCount", 0)
                             if count > 1 and z_high != z_low:
                                 calculated_step = abs(z_high - z_low) / (count - 1)
-                                metadata['voxel_size_z_um'] = calculated_step
+                                metadata["voxel_size_z_um"] = calculated_step
 
                     # Recurse into nested loops
-                    next_levels = loop_dict.get('ppNextLevelEx', {})
+                    next_levels = loop_dict.get("ppNextLevelEx", {})
                     if isinstance(next_levels, dict):
                         for level in next_levels.values():
                             parse_loops_recursive(level)
@@ -549,18 +639,16 @@ def get_nd2_metadata_remote(path: str) -> dict[str, Any]:
                     parse_loops_recursive(exp)
 
                 # Calculate anisotropy ratio if we have both XY and Z voxel sizes
-                if metadata.get('voxel_size_x_um') and metadata.get('voxel_size_z_um'):
-                    metadata['anisotropy_ratio'] = (
-                        metadata['voxel_size_z_um'] / metadata['voxel_size_x_um']
-                    )
+                if metadata.get("voxel_size_x_um") and metadata.get("voxel_size_z_um"):
+                    metadata["anisotropy_ratio"] = metadata["voxel_size_z_um"] / metadata["voxel_size_x_um"]
             except Exception:
                 pass
 
         # Calculate derived values
-        if 'width_px' in metadata:
-            metadata['size_x'] = metadata['width_px']
-        if 'height_px' in metadata:
-            metadata['size_y'] = metadata['height_px']
+        if "width_px" in metadata:
+            metadata["size_x"] = metadata["width_px"]
+        if "height_px" in metadata:
+            metadata["size_y"] = metadata["height_px"]
 
         return metadata
 
@@ -613,7 +701,7 @@ class RemoteND2Reader:
         self._block_size = block_size
 
         # Detect if this is a local/network path or remote URL
-        self._is_local = not (path.startswith('http://') or path.startswith('https://') or path.startswith('s3://'))
+        self._is_local = not (path.startswith("http://") or path.startswith("https://") or path.startswith("s3://"))
         self._file: Any = None
         self._chunkmap: dict[bytes, tuple[int, int]] = {}
         self._version: tuple[int, int] = (0, 0)
@@ -664,28 +752,28 @@ class RemoteND2Reader:
         if self.url in _nd2_metadata_cache:
             cached = _nd2_metadata_cache[self.url]
             # Load from cache
-            self._chunkmap = cached['chunkmap']
-            self._version = cached['version']
-            self.width = cached['width']
-            self.height = cached['height']
-            self.num_z = cached['num_z']
-            self.num_channels = cached['num_channels']
-            self.num_timepoints = cached['num_timepoints']
-            self.num_scenes = cached['num_scenes']
-            self.dtype = cached['dtype']
-            self.bits_per_component = cached['bits_per_component']
-            self.component_count = cached['component_count']
-            self.sequence_count = cached['sequence_count']
-            self.channels = cached['channels']
-            self.scene_names = cached['scene_names']
-            self.scene_positions = cached['scene_positions']
-            self.estimated_well_ids = cached['estimated_well_ids']
-            self.time_interval_ms = cached['time_interval_ms']
-            self._loop_order = cached['loop_order']
-            self._loop_counts = cached['loop_counts']
-            self._channels_interleaved = cached.get('channels_interleaved', False)
-            self._channel_to_component = cached.get('channel_to_component', [])
-            self.channel_stats = cached.get('channel_stats', [])
+            self._chunkmap = cached["chunkmap"]
+            self._version = cached["version"]
+            self.width = cached["width"]
+            self.height = cached["height"]
+            self.num_z = cached["num_z"]
+            self.num_channels = cached["num_channels"]
+            self.num_timepoints = cached["num_timepoints"]
+            self.num_scenes = cached["num_scenes"]
+            self.dtype = cached["dtype"]
+            self.bits_per_component = cached["bits_per_component"]
+            self.component_count = cached["component_count"]
+            self.sequence_count = cached["sequence_count"]
+            self.channels = cached["channels"]
+            self.scene_names = cached["scene_names"]
+            self.scene_positions = cached["scene_positions"]
+            self.estimated_well_ids = cached["estimated_well_ids"]
+            self.time_interval_ms = cached["time_interval_ms"]
+            self._loop_order = cached["loop_order"]
+            self._loop_counts = cached["loop_counts"]
+            self._channels_interleaved = cached.get("channels_interleaved", False)
+            self._channel_to_component = cached.get("channel_to_component", [])
+            self.channel_stats = cached.get("channel_stats", [])
 
             # File handle is lazy - only opened when read_frame is called
             # read_zstack uses direct HTTP and doesn't need fsspec file
@@ -708,11 +796,11 @@ class RemoteND2Reader:
         # Open file - fsspec for remote, direct open for local
         if self._is_local:
             logger.debug(f"Opening local ND2: {self.url}")
-            f = open(self.url, 'rb')
+            f = open(self.url, "rb")
             self._file = _NamedFileWrapper(f, self.url)
         else:
             logger.debug(f"Opening remote ND2: {self.url}")
-            f = fsspec.open(self.url, mode='rb', block_size=self._block_size).open()
+            f = fsspec.open(self.url, mode="rb", block_size=self._block_size).open()
             self._file = _NamedFileWrapper(f, self.url)
 
         # Verify ND2 format and get version
@@ -738,28 +826,28 @@ class RemoteND2Reader:
 
         # Cache the metadata
         _nd2_metadata_cache[self.url] = {
-            'chunkmap': self._chunkmap,
-            'version': self._version,
-            'width': self.width,
-            'height': self.height,
-            'num_z': self.num_z,
-            'num_channels': self.num_channels,
-            'num_timepoints': self.num_timepoints,
-            'num_scenes': self.num_scenes,
-            'dtype': self.dtype,
-            'bits_per_component': self.bits_per_component,
-            'component_count': self.component_count,
-            'sequence_count': self.sequence_count,
-            'channels': self.channels,
-            'scene_names': self.scene_names,
-            'scene_positions': self.scene_positions,
-            'estimated_well_ids': self.estimated_well_ids,
-            'time_interval_ms': self.time_interval_ms,
-            'loop_order': self._loop_order,
-            'loop_counts': self._loop_counts,
-            'channels_interleaved': self._channels_interleaved,
-            'channel_to_component': self._channel_to_component,
-            'channel_stats': self.channel_stats,
+            "chunkmap": self._chunkmap,
+            "version": self._version,
+            "width": self.width,
+            "height": self.height,
+            "num_z": self.num_z,
+            "num_channels": self.num_channels,
+            "num_timepoints": self.num_timepoints,
+            "num_scenes": self.num_scenes,
+            "dtype": self.dtype,
+            "bits_per_component": self.bits_per_component,
+            "component_count": self.component_count,
+            "sequence_count": self.sequence_count,
+            "channels": self.channels,
+            "scene_names": self.scene_names,
+            "scene_positions": self.scene_positions,
+            "estimated_well_ids": self.estimated_well_ids,
+            "time_interval_ms": self.time_interval_ms,
+            "loop_order": self._loop_order,
+            "loop_counts": self._loop_counts,
+            "channels_interleaved": self._channels_interleaved,
+            "channel_to_component": self._channel_to_component,
+            "channel_stats": self.channel_stats,
         }
 
         logger.info(
@@ -780,21 +868,21 @@ class RemoteND2Reader:
             return json_from_clx_lite_variant(data, strip_prefix=False)
 
         # Read ImageAttributesLV! chunk for dimensions
-        if b'ImageAttributesLV!' in self._chunkmap:
-            offset, _ = self._chunkmap[b'ImageAttributesLV!']
+        if b"ImageAttributesLV!" in self._chunkmap:
+            offset, _ = self._chunkmap[b"ImageAttributesLV!"]
             attr_data = read_nd2_chunk(self._file, offset)
             try:
                 raw = decode_chunk(attr_data)
-                raw = raw.get('SLxImageAttributes', raw)
+                raw = raw.get("SLxImageAttributes", raw)
 
-                self.width = raw.get('uiWidth', 0)
-                self.height = raw.get('uiHeight', 0)
-                self.bits_per_component = raw.get('uiBpcSignificant', 16)
-                self.component_count = raw.get('uiComp', 1)
-                self.sequence_count = raw.get('uiSequenceCount', 0)
+                self.width = raw.get("uiWidth", 0)
+                self.height = raw.get("uiHeight", 0)
+                self.bits_per_component = raw.get("uiBpcSignificant", 16)
+                self.component_count = raw.get("uiComp", 1)
+                self.sequence_count = raw.get("uiSequenceCount", 0)
 
                 # Check for stride/widthBytes info
-                width_bytes = raw.get('uiWidthBytes', 0)
+                width_bytes = raw.get("uiWidthBytes", 0)
                 if width_bytes > 0:
                     logger.debug(f"ND2 metadata: uiWidthBytes={width_bytes}")
                 # Log all raw attributes for debugging
@@ -812,18 +900,18 @@ class RemoteND2Reader:
 
         # Read ImageMetadataSeqLV|0! for channel info and component mapping
         self._channel_to_component: list[int] = []  # Maps channel index to component index
-        if b'ImageMetadataSeqLV|0!' in self._chunkmap:
-            offset, _ = self._chunkmap[b'ImageMetadataSeqLV|0!']
+        if b"ImageMetadataSeqLV|0!" in self._chunkmap:
+            offset, _ = self._chunkmap[b"ImageMetadataSeqLV|0!"]
             meta_data = read_nd2_chunk(self._file, offset)
             try:
                 raw = decode_chunk(meta_data)
-                raw = raw.get('SLxPictureMetadata', raw)
+                raw = raw.get("SLxPictureMetadata", raw)
 
-                planes = raw.get('sPicturePlanes', {})
-                plane_list = planes.get('sPlaneNew', planes.get('sPlane', {}))
+                planes = raw.get("sPicturePlanes", {})
+                plane_list = planes.get("sPlaneNew", planes.get("sPlane", {}))
 
                 # Also check for sPlaneID which may have the actual component ordering
-                plane_ids = planes.get('sPlaneID', {})
+                plane_ids = planes.get("sPlaneID", {})
 
                 if isinstance(plane_list, dict):
                     self.channels = []
@@ -835,13 +923,13 @@ class RemoteND2Reader:
 
                     for key in sorted(plane_list.keys()):
                         plane = plane_list[key]
-                        name = plane.get('sDescription', f'Channel {key}')
+                        name = plane.get("sDescription", f"Channel {key}")
                         self.channels.append(name)
 
                         # Get component index from the key - extract numeric suffix
                         # Keys can be '0', '1' or 'a0', 'a1' etc.
                         # The numeric part of the key IS the component index
-                        match = re.search(r'(\d+)$', key)
+                        match = re.search(r"(\d+)$", key)
                         if match:
                             comp_idx = int(match.group(1))
                         else:
@@ -862,8 +950,10 @@ class RemoteND2Reader:
                         logger.info(f"sPlaneID: {plane_ids}")
 
                     # Log the channel-to-component mapping
-                    mapping_str = ", ".join(f"C{i}({self.channels[i]})->comp{self._channel_to_component[i]}"
-                                           for i in range(len(self.channels)))
+                    mapping_str = ", ".join(
+                        f"C{i}({self.channels[i]})->comp{self._channel_to_component[i]}"
+                        for i in range(len(self.channels))
+                    )
                     logger.debug(f"Channel-to-component mapping: {mapping_str}")
             except Exception as e:
                 logger.warning(f"Failed to parse ImageMetadataSeqLV|0!: {e}")
@@ -911,101 +1001,133 @@ class RemoteND2Reader:
             self._estimate_well_ids()
 
         # Method 3: Fallback to ImageMetadataLV! for any missing dimensions
-        if b'ImageMetadataLV!' in self._chunkmap:
-            offset, _ = self._chunkmap[b'ImageMetadataLV!']
+        # Uses recursive parsing to handle nested ppNextLevelEx loop structures
+        if b"ImageMetadataLV!" in self._chunkmap:
+            offset, _ = self._chunkmap[b"ImageMetadataLV!"]
             exp_data = read_nd2_chunk(self._file, offset)
 
             try:
                 raw = decode_chunk(exp_data)
-                exp = raw.get('SLxExperiment', raw)
+                exp = raw.get("SLxExperiment", raw)
+
+                def parse_loops_recursive(loop_dict: dict) -> None:
+                    """Recursively parse loops to extract T, Z, XY counts.
+
+                    ND2 LoopType enum (from nd2.structures.LoopType):
+                      0=Unknown, 1=TimeLoop, 2=XYPosLoop, 3=XYDiscrLoop,
+                      4=ZStackLoop, 5=PolarLoop, 6=SpectLoop, 7=CustomLoop,
+                      8=NETimeLoop, 9=ManTimeLoop, 10=ZStackLoopAccurate
+                    """
+                    if not isinstance(loop_dict, dict):
+                        return
+
+                    # eType is numeric in v3+ files, Type is string in older files
+                    loop_type = loop_dict.get("eType", loop_dict.get("Type", ""))
+                    loop_pars = loop_dict.get("uLoopPars", {})
+                    count = int(loop_pars.get("uiCount", 1)) if isinstance(loop_pars, dict) else 1
+
+                    loop_type_str = str(loop_type)
+
+                    # ZStackLoop: eType=4 or 10(Accurate), or string match
+                    if loop_type_str in ("4", "10") or "ZStack" in loop_type_str or "ZSeries" in loop_type_str:
+                        self._loop_order.append("Z")
+                        self._loop_counts["Z"] = count
+                        if self.num_z == 1 and count > 1:
+                            self.num_z = count
+                            logger.debug(f"Z-slices from ImageMetadataLV!: {count}")
+                    # TimeLoop: eType=1,8(NE),9(Man), or string match
+                    elif (
+                        loop_type_str in ("1", "8", "9")
+                        or "TimeLoop" in loop_type_str
+                        or "NETimeLoop" in loop_type_str
+                        or "TimeSeries" in loop_type_str
+                    ):
+                        self._loop_order.append("T")
+                        self._loop_counts["T"] = count
+                        if count > 1 and count != self.num_timepoints:
+                            logger.debug(
+                                f"Updating timepoints from {self.num_timepoints} to {count} (from ImageMetadataLV!)"
+                            )
+                            self.num_timepoints = count
+                    # XYPosLoop: eType=2 or 3(Discr), or string match
+                    elif (
+                        loop_type_str in ("2", "3")
+                        or "XYPosLoop" in loop_type_str
+                        or "XYDiscr" in loop_type_str
+                        or "MultiPoint" in loop_type_str
+                    ):
+                        self._loop_order.append("P")
+                        self._loop_counts["P"] = count
+                        if count > 0 and count != self.num_scenes:
+                            logger.debug(f"Setting num_scenes from XYPosLoop: {count} (was {self.num_scenes})")
+                            self.num_scenes = count
+                    # SpectLoop: eType=6, or string match
+                    elif (
+                        loop_type_str == "6"
+                        or "WavelengthLoop" in loop_type_str
+                        or "Spect" in loop_type_str
+                        or "Lambda" in loop_type_str
+                    ):
+                        self._loop_order.append("W")
+                        self._loop_counts["W"] = count
+                        logger.info(f"Wavelength loop found: count={count}, type={loop_type_str}")
+                    elif loop_type_str and loop_type_str not in ("0", ""):
+                        logger.debug(f"Unknown loop type: {loop_type_str} with count {count}")
+
+                    # Recurse into nested loops (ppNextLevelEx)
+                    next_levels = loop_dict.get("ppNextLevelEx", {})
+                    if isinstance(next_levels, dict):
+                        for level in next_levels.values():
+                            parse_loops_recursive(level)
 
                 if isinstance(exp, dict):
-                    loops = exp.get('uLoopPars', {})
-
-                    if isinstance(loops, dict):
-                        for loop_key in sorted(loops.keys()):
-                            loop = loops[loop_key]
-                            if not isinstance(loop, dict):
-                                continue
-
-                            loop_type = str(loop.get('Type', ''))
-                            count = loop.get('uiCount', 1)
-
-                            # Convert count to native Python int to avoid np.int64 in JSON display
-                            count = int(count) if count is not None else 1
-                            if 'ZStackLoop' in loop_type or 'ZSeries' in loop_type:
-                                self._loop_order.append('Z')
-                                self._loop_counts['Z'] = count
-                                if self.num_z == 1:  # Only use if not set by position arrays
-                                    self.num_z = count
-                            elif 'TimeLoop' in loop_type or 'TimeSeries' in loop_type:
-                                self._loop_order.append('T')
-                                self._loop_counts['T'] = count
-                                # Always prefer ImageMetadataLV! TimeLoop count over frameLoops guess
-                                # because _parse_loop_info_json assumes loop '0' is time, which isn't always true
-                                if count > 1 and count != self.num_timepoints:
-                                    logger.debug(f"Updating timepoints from {self.num_timepoints} to {count} (from TimeLoop in ImageMetadataLV!)")
-                                    self.num_timepoints = count
-                            elif 'NETimeLoop' in loop_type:
-                                self._loop_order.append('T')
-                                self._loop_counts['T'] = count
-                                # Same logic for NETimeLoop
-                                if count > 1 and count != self.num_timepoints:
-                                    logger.debug(f"Updating timepoints from {self.num_timepoints} to {count} (from NETimeLoop in ImageMetadataLV!)")
-                                    self.num_timepoints = count
-                            elif 'XYPosLoop' in loop_type or 'MultiPoint' in loop_type:
-                                self._loop_order.append('P')
-                                self._loop_counts['P'] = count
-                                # XYPosLoop count is authoritative (from NIS-Elements config)
-                                # Always use this over position array clustering which can be wrong due to stage drift
-                                if count > 0 and count != self.num_scenes:
-                                    logger.debug(f"Setting num_scenes from XYPosLoop: {count} (was {self.num_scenes})")
-                                    self.num_scenes = count
-                            elif 'WavelengthLoop' in loop_type or 'Lambda' in loop_type:
-                                # Wavelength/channel loop - may indicate component order
-                                self._loop_order.append('W')
-                                self._loop_counts['W'] = count
-                                # Log wavelength loop details for debugging
-                                logger.info(f"Wavelength loop found: count={count}, type={loop_type}")
-                                # Check for wavelength order info
-                                if 'pPeriod' in loop:
-                                    logger.debug(f"  Wavelength period: {loop['pPeriod']}")
-                            else:
-                                # Log unknown loop types for debugging
-                                logger.debug(f"Unknown loop type: {loop_type} with count {count}")
+                    parse_loops_recursive(exp)
 
             except Exception as e:
                 logger.warning(f"Failed to parse ImageMetadataLV!: {e}")
 
+        # Whether scene count was set authoritatively by XYPosLoop in ImageMetadataLV!
+        scenes_from_loop = "P" in self._loop_counts
+
         # Verify dimensions make sense with total frame count
+        # sequence_count (uiSequenceCount) may or may not include channels:
+        # - Interleaved (component_count >= num_channels): sequence_count = T * Z * S
+        # - Separate frames (component_count == 1): sequence_count = T * C * Z * S
         if self.sequence_count > 0:
-            expected_frames = self.num_timepoints * self.num_z
-            if hasattr(self, 'num_scenes') and self.num_scenes > 1:
+            channels_are_separate = self.component_count < self.num_channels and self.num_channels > 1
+            channel_factor = self.num_channels if channels_are_separate else 1
+
+            expected_frames = self.num_timepoints * self.num_z * channel_factor
+            if hasattr(self, "num_scenes") and self.num_scenes > 1:
                 expected_frames *= self.num_scenes
 
             if expected_frames != self.sequence_count:
+                frames_per_tz = max(self.num_z, 1) * channel_factor
+                if hasattr(self, "num_scenes") and self.num_scenes > 1:
+                    frames_per_tz *= self.num_scenes
+
                 # Try to infer missing dimension
                 if self.num_timepoints > 1 and self.num_z == 1:
                     # Z might be missing, calculate it
-                    possible_z = self.sequence_count // self.num_timepoints
-                    if hasattr(self, 'num_scenes') and self.num_scenes > 1:
+                    possible_z = self.sequence_count // (self.num_timepoints * channel_factor)
+                    if hasattr(self, "num_scenes") and self.num_scenes > 1:
                         possible_z //= self.num_scenes
                     if possible_z > 1:
                         self.num_z = int(possible_z)  # Ensure native Python int
                         logger.debug(f"Inferred Z-slices: {self.num_z}")
-                elif self.num_z > 1 and self.num_timepoints == 1:
+                elif self.num_timepoints == 1:
                     # T might be missing, calculate it
-                    possible_t = self.sequence_count // self.num_z
-                    if hasattr(self, 'num_scenes') and self.num_scenes > 1:
-                        possible_t //= self.num_scenes
+                    possible_t = self.sequence_count // frames_per_tz
                     if possible_t > 1:
                         self.num_timepoints = int(possible_t)  # Ensure native Python int
                         logger.debug(f"Inferred timepoints: {self.num_timepoints}")
 
-            # Validate num_scenes against actual frame count - this is authoritative
-            # sequence_count = total frames in file, frames_per_scene = T * Z (for interleaved)
-            frames_per_scene = self.num_timepoints * self.num_z
-            if frames_per_scene > 0 and self.sequence_count > 0:
+            # Validate num_scenes against actual frame count — but only if num_scenes
+            # was NOT set by the authoritative XYPosLoop in ImageMetadataLV!.
+            # XYPosLoop count reflects NIS-Elements configuration and should be trusted
+            # even if sequence_count is lower (e.g., interrupted acquisition).
+            frames_per_scene = self.num_timepoints * self.num_z * channel_factor
+            if frames_per_scene > 0 and self.sequence_count > 0 and not scenes_from_loop:
                 actual_scenes = self.sequence_count // frames_per_scene
                 if actual_scenes > 0 and self.num_scenes > actual_scenes:
                     logger.warning(
@@ -1014,12 +1136,21 @@ class RemoteND2Reader:
                     )
                     self.num_scenes = actual_scenes
                     # Trim scene-related lists to match
-                    if hasattr(self, 'scene_names') and len(self.scene_names) > self.num_scenes:
-                        self.scene_names = self.scene_names[:self.num_scenes]
-                    if hasattr(self, 'scene_positions') and len(self.scene_positions) > self.num_scenes:
-                        self.scene_positions = self.scene_positions[:self.num_scenes]
-                    if hasattr(self, 'estimated_well_ids') and self.estimated_well_ids and len(self.estimated_well_ids) > self.num_scenes:
-                        self.estimated_well_ids = self.estimated_well_ids[:self.num_scenes]
+                    if hasattr(self, "scene_names") and len(self.scene_names) > self.num_scenes:
+                        self.scene_names = self.scene_names[: self.num_scenes]
+                    if hasattr(self, "scene_positions") and len(self.scene_positions) > self.num_scenes:
+                        self.scene_positions = self.scene_positions[: self.num_scenes]
+                    if (
+                        hasattr(self, "estimated_well_ids")
+                        and self.estimated_well_ids
+                        and len(self.estimated_well_ids) > self.num_scenes
+                    ):
+                        self.estimated_well_ids = self.estimated_well_ids[: self.num_scenes]
+
+        # If XYPosLoop gave a higher scene count than position clustering found,
+        # rebuild scene lists from position arrays using the known num_z chunk size
+        if scenes_from_loop and self.num_scenes > len(getattr(self, "scene_names", [])) and self.num_z > 0:
+            self._rebuild_scene_lists_from_positions()
 
         # Parse time interval after we have dimensions
         self._parse_time_interval()
@@ -1038,7 +1169,7 @@ class RemoteND2Reader:
         """
         import json
 
-        chunk_key = b'CustomData|JobrunFrameLoopInfoZJSON!'
+        chunk_key = b"CustomData|JobrunFrameLoopInfoZJSON!"
         if chunk_key not in self._chunkmap:
             return None
 
@@ -1052,17 +1183,17 @@ class RemoteND2Reader:
             if len(data) >= 2 and data[0] == 0x78:
                 data = zlib.decompress(data)
 
-            parsed = json.loads(data.decode('utf-8'))
+            parsed = json.loads(data.decode("utf-8"))
 
             # Extract timepoint count from frameLoops
-            frame_loops = parsed.get('frameLoops', [])
+            frame_loops = parsed.get("frameLoops", [])
             if frame_loops:
                 # Find max loop index for loop '0' (typically TimeLapse)
                 max_t = 0
                 for fl in frame_loops:
-                    loop_indexes = fl.get('loopIndexes', {})
+                    loop_indexes = fl.get("loopIndexes", {})
                     for loop_id, idx in loop_indexes.items():
-                        if loop_id == '0':  # Main loop (usually time)
+                        if loop_id == "0":  # Main loop (usually time)
                             max_t = max(max_t, idx)
                 return max_t + 1  # Convert 0-based to count
 
@@ -1090,33 +1221,33 @@ class RemoteND2Reader:
             return json_from_clx_lite_variant(data, strip_prefix=False)
 
         # Method 1: Try ImageMetadataLV! for loop period
-        if b'ImageMetadataLV!' in self._chunkmap:
+        if b"ImageMetadataLV!" in self._chunkmap:
             try:
-                offset, _ = self._chunkmap[b'ImageMetadataLV!']
+                offset, _ = self._chunkmap[b"ImageMetadataLV!"]
                 exp_data = read_nd2_chunk(self._file, offset)
                 raw = decode_chunk(exp_data)
-                exp = raw.get('SLxExperiment', raw)
+                exp = raw.get("SLxExperiment", raw)
 
                 if isinstance(exp, dict):
                     # Look for time loop period in uLoopPars
-                    loops = exp.get('uLoopPars', {})
+                    loops = exp.get("uLoopPars", {})
                     if isinstance(loops, dict):
                         # dPeriod is the loop interval in milliseconds
-                        period = loops.get('dPeriod')
+                        period = loops.get("dPeriod")
                         if period is not None and period > 0:
                             self.time_interval_ms = float(period)
                             logger.debug(f"Time interval from ImageMetadataLV! dPeriod: {self.time_interval_ms} ms")
                             return
 
                     # Also check ppNextLevelEx for nested loop structures
-                    next_levels = exp.get('ppNextLevelEx', {})
+                    next_levels = exp.get("ppNextLevelEx", {})
                     if isinstance(next_levels, dict):
                         for level in next_levels.values():
                             if isinstance(level, dict):
-                                level_type = str(level.get('eType', ''))
-                                if 'TimeLoop' in level_type or level_type == '4':
-                                    loop_pars = level.get('uLoopPars', {})
-                                    period = loop_pars.get('dPeriod')
+                                level_type = str(level.get("eType", ""))
+                                if "TimeLoop" in level_type or level_type in ("1", "8", "9"):
+                                    loop_pars = level.get("uLoopPars", {})
+                                    period = loop_pars.get("dPeriod")
                                     if period is not None and period > 0:
                                         self.time_interval_ms = float(period)
                                         logger.debug(f"Time interval from nested loop: {self.time_interval_ms} ms")
@@ -1126,9 +1257,9 @@ class RemoteND2Reader:
                 logger.debug(f"Failed to parse time interval from ImageMetadataLV!: {e}")
 
         # Method 2: Try AcqTimesCache for actual acquisition times
-        if b'CustomData|AcqTimesCache!' in self._chunkmap and self.num_timepoints > 1:
+        if b"CustomData|AcqTimesCache!" in self._chunkmap and self.num_timepoints > 1:
             try:
-                offset, _ = self._chunkmap[b'CustomData|AcqTimesCache!']
+                offset, _ = self._chunkmap[b"CustomData|AcqTimesCache!"]
                 data = read_nd2_chunk(self._file, offset)
 
                 # AcqTimesCache is a double array of acquisition times in ms
@@ -1168,7 +1299,7 @@ class RemoteND2Reader:
 
         try:
             frame_idx = 0
-            chunk_key = f'ImageDataSeq|{frame_idx}!'.encode()
+            chunk_key = f"ImageDataSeq|{frame_idx}!".encode()
 
             if chunk_key not in self._chunkmap:
                 logger.debug("Could not find first frame for channel verification")
@@ -1181,9 +1312,7 @@ class RemoteND2Reader:
             nd2_bytes = read_nd2_chunk(self._file, offset)
             expected_pixels = self.height * self.width * self.component_count
             expected_bytes = expected_pixels * self.dtype.itemsize
-            logger.debug(
-                f"nd2 library returned {len(nd2_bytes)} bytes (expected {expected_bytes} for pixels)"
-            )
+            logger.debug(f"nd2 library returned {len(nd2_bytes)} bytes (expected {expected_bytes} for pixels)")
 
             # read_nd2_chunk returns raw bytes including 8-byte frame header
             # _decode_frame will skip header and decompress if needed
@@ -1201,12 +1330,12 @@ class RemoteND2Reader:
 
             if self._is_local:
                 # Read from local file
-                with open(self.url, 'rb') as f:
+                with open(self.url, "rb") as f:
                     f.seek(offset)
                     chunk_bytes = f.read(chunk_size_estimate)
             else:
                 # Read via HTTP byte-range
-                headers = {'Range': f'bytes={offset}-{offset + chunk_size_estimate - 1}'}
+                headers = {"Range": f"bytes={offset}-{offset + chunk_size_estimate - 1}"}
                 resp = requests.get(self.url, headers=headers, timeout=60)
                 resp.raise_for_status()
                 chunk_bytes = resp.content
@@ -1221,15 +1350,15 @@ class RemoteND2Reader:
             # - 8 bytes: data_length
             # - name_length bytes: name
             # - data_length bytes: data
-            signature = struct.unpack('<I', chunk_bytes[0:4])[0]
+            signature = struct.unpack("<I", chunk_bytes[0:4])[0]
             if signature != 0x0ABECEDA:
                 logger.debug(f"Invalid ND2 signature: {hex(signature)}")
                 return
 
-            name_length = struct.unpack('<I', chunk_bytes[4:8])[0]
-            data_length = struct.unpack('<Q', chunk_bytes[8:16])[0]
+            name_length = struct.unpack("<I", chunk_bytes[4:8])[0]
+            data_length = struct.unpack("<Q", chunk_bytes[8:16])[0]
             data_start = 16 + name_length
-            raw_bytes = chunk_bytes[data_start:data_start + data_length]
+            raw_bytes = chunk_bytes[data_start : data_start + data_length]
             logger.debug(f"HTTP chunk: name_len={name_length}, data_len={data_length}, raw_bytes len={len(raw_bytes)}")
 
             # Use same decode logic as nd2 path (skips 8-byte header, decompresses)
@@ -1258,8 +1387,7 @@ class RemoteND2Reader:
                 raw_stats.append((comp, median_val, p99, p999))
                 ch_name = self.channels[comp] if comp < len(self.channels) else f"Ch{comp}"
                 logger.debug(
-                    f"Raw component {comp} ({ch_name}): mode≈{median_val:.1f}, "
-                    f"P99={p99:.1f}, P99.9={p999:.1f}"
+                    f"Raw component {comp} ({ch_name}): mode≈{median_val:.1f}, P99={p99:.1f}, P99.9={p999:.1f}"
                 )
 
             # Calculate statistics for each nd2 channel (correct order)
@@ -1280,11 +1408,7 @@ class RemoteND2Reader:
             # This ensures we match the most distinctive channels first
             p99_values = [s[2] for s in nd2_stats]
             p99_mean = np.mean(p99_values)
-            channel_order = sorted(
-                range(len(nd2_stats)),
-                key=lambda i: abs(nd2_stats[i][2] - p99_mean),
-                reverse=True
-            )
+            channel_order = sorted(range(len(nd2_stats)), key=lambda i: abs(nd2_stats[i][2] - p99_mean), reverse=True)
 
             temp_mapping: dict[int, int] = {}
             for ch_idx in channel_order:
@@ -1292,7 +1416,7 @@ class RemoteND2Reader:
                 ch_name = self.channels[ch_idx] if ch_idx < len(self.channels) else f"Ch{ch_idx}"
 
                 best_comp = -1
-                best_diff = float('inf')
+                best_diff = float("inf")
 
                 for comp, _, raw_p99, _ in raw_stats:
                     if comp in used_comps:
@@ -1343,20 +1467,93 @@ class RemoteND2Reader:
                 p999 = float(np.percentile(ch_data, 99.9))
                 ch_name = self.channels[ch_idx] if ch_idx < len(self.channels) else f"Ch{ch_idx}"
 
-                self.channel_stats.append({
-                    'component': self._channel_to_component[ch_idx],
-                    'name': ch_name,
-                    'mode': median_val,
-                    'p99': p99,
-                    'p99.9': p999,
-                })
+                self.channel_stats.append(
+                    {
+                        "component": self._channel_to_component[ch_idx],
+                        "name": ch_name,
+                        "mode": median_val,
+                        "p99": p99,
+                        "p99.9": p999,
+                    }
+                )
 
                 logger.debug(f"Channel {ch_idx} ({ch_name}): mode≈{median_val:.1f}, P99={p99:.1f}, P99.9={p999:.1f}")
 
         except Exception as e:
             logger.warning(f"Could not verify channel mapping: {e}")
             import traceback
+
             traceback.print_exc()
+
+    def _rebuild_scene_lists_from_positions(self) -> None:
+        """Rebuild scene_names/scene_positions when XYPosLoop count > clustered count.
+
+        Position array clustering can merge nearby scenes (within 100um grid).
+        When the authoritative XYPosLoop count is higher, re-derive scenes by
+        splitting the position arrays into chunks of num_z frames each.
+        """
+        from nd2._parse._chunk_decode import read_nd2_chunk
+
+        x_key = b"CustomData|X!"
+        y_key = b"CustomData|Y!"
+        if x_key not in self._chunkmap or y_key not in self._chunkmap:
+            return
+
+        try:
+            offset, _ = self._chunkmap[x_key]
+            x_arr = np.frombuffer(read_nd2_chunk(self._file, offset), dtype=np.float64)
+            offset, _ = self._chunkmap[y_key]
+            y_arr = np.frombuffer(read_nd2_chunk(self._file, offset), dtype=np.float64)
+
+            if len(x_arr) == 0:
+                return
+
+            # Each scene has num_z * num_timepoints frames per scene.
+            # For separate-channel files, multiply by channel count.
+            channels_are_separate = self.component_count < self.num_channels and self.num_channels > 1
+            channel_factor = self.num_channels if channels_are_separate else 1
+            frames_per_scene = self.num_z * self.num_timepoints * channel_factor
+            point_names = self._parse_multipoint_names()
+
+            self.scene_positions = []
+            self.scene_names = []
+            for s in range(self.num_scenes):
+                start = s * frames_per_scene
+                end = min(start + frames_per_scene, len(x_arr))
+                if start >= len(x_arr):
+                    # Pad with NaN positions so list length matches num_scenes
+                    self.scene_positions.append((float("nan"), float("nan")))
+                    self.scene_names.append(f"Scene_{s} (missing position)")
+                    continue
+                mean_x = float(np.mean(x_arr[start:end]))
+                mean_y = float(np.mean(y_arr[start:end]))
+                self.scene_positions.append((mean_x, mean_y))
+
+                # Match to a point name
+                best_name = None
+                best_dist = float("inf")
+                for (px, py), pname in point_names.items():
+                    dist = ((mean_x - px) ** 2 + (mean_y - py) ** 2) ** 0.5
+                    if dist <= best_dist:
+                        best_dist = dist
+                        best_name = pname
+
+                if best_name and best_dist < 500:
+                    self.scene_names.append(best_name)
+                else:
+                    self.scene_names.append(f"Scene_{s} (X={mean_x:.0f}, Y={mean_y:.0f})")
+
+            logger.info(
+                f"Rebuilt scene lists from position arrays: {len(self.scene_names)} scenes "
+                f"(XYPosLoop count={self.num_scenes})"
+            )
+
+            # Re-estimate well IDs with the new positions
+            if self.scene_positions:
+                self._estimate_well_ids()
+
+        except Exception as e:
+            logger.warning(f"Failed to rebuild scene lists: {e}")
 
     def _parse_multipoint_names(self) -> dict[tuple[float, float], str]:
         """Parse point names from ImageMetadataLV! XYPosLoop.
@@ -1375,41 +1572,43 @@ class RemoteND2Reader:
 
         point_names: dict[tuple[float, float], str] = {}
 
-        if b'ImageMetadataLV!' not in self._chunkmap:
+        if b"ImageMetadataLV!" not in self._chunkmap:
             return point_names
 
         try:
-            offset, _ = self._chunkmap[b'ImageMetadataLV!']
+            offset, _ = self._chunkmap[b"ImageMetadataLV!"]
             exp_data = read_nd2_chunk(self._file, offset)
             raw = decode_chunk(exp_data)
-            exp = raw.get('SLxExperiment', raw)
+            exp = raw.get("SLxExperiment", raw)
 
             if not isinstance(exp, dict):
                 return point_names
 
             # Look in ppNextLevelEx for XYPosLoop (eType=2)
-            next_levels = exp.get('ppNextLevelEx', {})
+            next_levels = exp.get("ppNextLevelEx", {})
             if isinstance(next_levels, dict):
                 for level in next_levels.values():
                     if isinstance(level, dict):
-                        level_type = level.get('eType', '')
+                        level_type = level.get("eType", "")
                         # eType=2 is XYPosLoop/Multipoint
-                        if str(level_type) == '2':
-                            loop_pars = level.get('uLoopPars', {})
+                        if str(level_type) == "2":
+                            loop_pars = level.get("uLoopPars", {})
                             # Get the actual count - only use that many points
-                            point_count = loop_pars.get('uiCount', 0)
-                            points = loop_pars.get('Points', {})
+                            point_count = loop_pars.get("uiCount", 0)
+                            points = loop_pars.get("Points", {})
                             if isinstance(points, dict) and point_count > 0:
                                 # Points dict may have stale entries - only use the last 'point_count' entries
                                 # Sort by key to get consistent order, then take last N
                                 sorted_keys = sorted(points.keys())
-                                active_keys = sorted_keys[-point_count:] if len(sorted_keys) > point_count else sorted_keys
+                                active_keys = (
+                                    sorted_keys[-point_count:] if len(sorted_keys) > point_count else sorted_keys
+                                )
                                 for key in active_keys:
                                     point_data = points[key]
                                     if isinstance(point_data, dict):
-                                        pos_name = point_data.get('dPosName', '')
-                                        pos_x = point_data.get('dPosX')
-                                        pos_y = point_data.get('dPosY')
+                                        pos_name = point_data.get("dPosName", "")
+                                        pos_x = point_data.get("dPosX")
+                                        pos_y = point_data.get("dPosY")
                                         if pos_name and pos_x is not None and pos_y is not None:
                                             # Filter out stale entries - they have rounded positions
                                             # Active entries have precise positions with many decimal places
@@ -1417,19 +1616,23 @@ class RemoteND2Reader:
                                             x_frac = abs(pos_x) % 1
                                             y_frac = abs(pos_y) % 1
                                             # Stale entries are rounded to ~0.1, active have precision like 0.871989
-                                            is_precise = (x_frac > 0.2 or x_frac < 0.001) or (y_frac > 0.2 or y_frac < 0.001)
+                                            is_precise = (x_frac > 0.2 or x_frac < 0.001) or (
+                                                y_frac > 0.2 or y_frac < 0.001
+                                            )
                                             # Actually simpler: check if the fractional part has more than 1 significant digit
                                             x_str = f"{pos_x:.6f}"
                                             y_str = f"{pos_y:.6f}"
-                                            x_decimals = x_str.split('.')[-1].rstrip('0')
-                                            y_decimals = y_str.split('.')[-1].rstrip('0')
+                                            x_decimals = x_str.split(".")[-1].rstrip("0")
+                                            y_decimals = y_str.split(".")[-1].rstrip("0")
                                             is_precise = len(x_decimals) > 1 or len(y_decimals) > 1
 
                                             if is_precise:
                                                 pkey = (float(pos_x), float(pos_y))
                                                 point_names[pkey] = pos_name
                                             else:
-                                                logger.debug(f"Skipping stale point {pos_name} at ({pos_x}, {pos_y}) - rounded position")
+                                                logger.debug(
+                                                    f"Skipping stale point {pos_name} at ({pos_x}, {pos_y}) - rounded position"
+                                                )
                             break  # Found XYPosLoop, no need to continue
 
             logger.info(f"Parsed {len(point_names)} multipoint names from metadata: {point_names}")
@@ -1468,7 +1671,7 @@ class RemoteND2Reader:
 
         # Row labels (A at top = row 0, H at bottom = row 7)
         # Note: In ND2, Y increases downward typically, and rows go A->H top to bottom
-        ROWS = ['H', 'G', 'F', 'E', 'D', 'C', 'B', 'A']  # Reversed for Y axis
+        ROWS = ["H", "G", "F", "E", "D", "C", "B", "A"]  # Reversed for Y axis
         COLS = [str(i) for i in range(1, 13)]  # 1-12
 
         # Calculate plate center (stage coordinates are typically centered)
@@ -1532,8 +1735,8 @@ class RemoteND2Reader:
         point_names = self._parse_multipoint_names()
 
         # Check if position arrays exist
-        x_key = b'CustomData|X!'
-        y_key = b'CustomData|Y!'
+        x_key = b"CustomData|X!"
+        y_key = b"CustomData|Y!"
 
         if x_key not in self._chunkmap or y_key not in self._chunkmap:
             return None, None
@@ -1553,10 +1756,7 @@ class RemoteND2Reader:
 
             # Round XY to nearest 100 um to cluster scenes (handles stage drift)
             # IMPORTANT: Preserve order of first occurrence (acquisition order), don't use np.unique which sorts
-            xy_rounded = [
-                (round(x_arr[i] / 100) * 100, round(y_arr[i] / 100) * 100)
-                for i in range(len(x_arr))
-            ]
+            xy_rounded = [(round(x_arr[i] / 100) * 100, round(y_arr[i] / 100) * 100) for i in range(len(x_arr))]
 
             # Get unique positions in order of first occurrence
             seen = set()
@@ -1606,7 +1806,7 @@ class RemoteND2Reader:
                     # Use <= so that later entries in dict (newer names) win ties
                     # This handles stale metadata where old names exist at same positions
                     best_name = None
-                    best_dist = float('inf')
+                    best_dist = float("inf")
                     for (px, py), pname in point_names.items():
                         dist = ((mean_x - px) ** 2 + (mean_y - py) ** 2) ** 0.5
                         if dist <= best_dist:
@@ -1614,12 +1814,16 @@ class RemoteND2Reader:
                             best_name = pname
 
                     if best_name and best_dist < 500:  # Within 500um tolerance
-                        logger.info(f"Scene {scene_idx}: pos=({mean_x:.1f}, {mean_y:.1f}) -> closest match: {best_name} (dist={best_dist:.0f}um)")
+                        logger.info(
+                            f"Scene {scene_idx}: pos=({mean_x:.1f}, {mean_y:.1f}) -> closest match: {best_name} (dist={best_dist:.0f}um)"
+                        )
                         self.scene_names.append(best_name)
                     else:
                         # Fallback to generic name with position
                         name = f"Scene_{scene_idx} (X={mean_x:.0f}, Y={mean_y:.0f})"
-                        logger.info(f"Scene {scene_idx}: pos=({mean_x:.1f}, {mean_y:.1f}) -> no close match, using {name}")
+                        logger.info(
+                            f"Scene {scene_idx}: pos=({mean_x:.1f}, {mean_y:.1f}) -> no close match, using {name}"
+                        )
                         self.scene_names.append(name)
                 else:
                     # Fallback to cluster center from ordered list
@@ -1627,7 +1831,7 @@ class RemoteND2Reader:
                     self.scene_positions.append((float(x_pos), float(y_pos)))
                     # Find closest point name by distance (use <= so later entries win ties)
                     best_name = None
-                    best_dist = float('inf')
+                    best_dist = float("inf")
                     for (px, py), pname in point_names.items():
                         dist = ((x_pos - px) ** 2 + (y_pos - py) ** 2) ** 0.5
                         if dist <= best_dist:
@@ -1715,13 +1919,16 @@ class RemoteND2Reader:
         # Check compression type
         if len(raw_bytes) >= 4:
             # LZ4 magic: 0x04 0x22 0x4D 0x18
-            if raw_bytes[0:4] == b'\x04\x22\x4D\x18':
+            if raw_bytes[0:4] == b"\x04\x22\x4d\x18":
                 compression_type = "lz4"
                 try:
                     import lz4.frame
+
                     raw_bytes = lz4.frame.decompress(raw_bytes)
                 except ImportError:
-                    raise ImportError("LZ4 compression detected but lz4 package not installed. Run: pip install lz4") from None
+                    raise ImportError(
+                        "LZ4 compression detected but lz4 package not installed. Run: pip install lz4"
+                    ) from None
             # zlib magic: 0x78 (0x9c, 0x01, 0x5e, 0xda)
             elif raw_bytes[0] == 0x78:
                 compression_type = "zlib"
@@ -1760,11 +1967,12 @@ class RemoteND2Reader:
         if self._file is None:
             if self._is_local:
                 logger.debug(f"Lazily opening local file for: {self.url}")
-                f = open(self.url, 'rb')
+                f = open(self.url, "rb")
             else:
                 import fsspec
+
                 logger.debug(f"Lazily opening fsspec file for: {self.url}")
-                f = fsspec.open(self.url, mode='rb', block_size=self._block_size).open()
+                f = fsspec.open(self.url, mode="rb", block_size=self._block_size).open()
             self._file = _NamedFileWrapper(f, self.url)
 
     def read_frame(self, t: int = 0, c: int = 0, z: int = 0, s: int = 0) -> np.ndarray:
@@ -1788,7 +1996,7 @@ class RemoteND2Reader:
         self._ensure_file_open()
 
         frame_idx = self._get_frame_index(t, c, z, s)
-        chunk_key = f'ImageDataSeq|{frame_idx}!'.encode()
+        chunk_key = f"ImageDataSeq|{frame_idx}!".encode()
 
         if chunk_key not in self._chunkmap:
             raise KeyError(
@@ -1825,11 +2033,11 @@ class RemoteND2Reader:
         if len(buffer) < buffer_offset + 12:
             raise ValueError(f"Buffer too small for chunk header at offset {buffer_offset}")
 
-        signature = struct.unpack('<I', buffer[buffer_offset:buffer_offset + 4])[0]
+        signature = struct.unpack("<I", buffer[buffer_offset : buffer_offset + 4])[0]
         if signature != 0x0ABECEDA:
             raise ValueError(f"Invalid ND2 chunk signature at buffer offset {buffer_offset}: {hex(signature)}")
 
-        data_length = struct.unpack('<Q', buffer[buffer_offset + 4:buffer_offset + 12])[0]
+        data_length = struct.unpack("<Q", buffer[buffer_offset + 4 : buffer_offset + 12])[0]
 
         data_start = buffer_offset + 12
         data_end = data_start + data_length
@@ -1840,10 +2048,16 @@ class RemoteND2Reader:
         return buffer[data_start:data_end], data_end
 
     def read_zstack(
-        self, t: int = 0, c: int = 0, s: int = 0, max_workers: int = 32,
-        use_multiprocessing: bool = False, use_pipeline: bool = False,
-        io_workers: int | None = None, decode_workers: int | None = None,
-        crop: tuple[int, int, int, int, int, int] | None = None
+        self,
+        t: int = 0,
+        c: int = 0,
+        s: int = 0,
+        max_workers: int = 32,
+        use_multiprocessing: bool = False,
+        use_pipeline: bool = False,
+        io_workers: int | None = None,
+        decode_workers: int | None = None,
+        crop: tuple[int, int, int, int, int, int] | None = None,
     ) -> np.ndarray:
         """Read a complete Z-stack (all Z slices for given T, C, S).
 
@@ -1884,9 +2098,12 @@ class RemoteND2Reader:
                 return self._read_zstack_remote_mp(t, c, s, max_workers, crop=crop)
             return self._read_zstack_remote(t, c, s, max_workers, crop=crop)
 
-
     def read_zstack_multichannel(
-        self, t: int, channels: list[int], s: int = 0, max_workers: int = 32,
+        self,
+        t: int,
+        channels: list[int],
+        s: int = 0,
+        max_workers: int = 32,
         crop: tuple[int, int, int, int, int, int] | None = None,
     ) -> dict[int, np.ndarray]:
         """Read a Z-stack and extract multiple channels in a single pass.
@@ -1925,7 +2142,11 @@ class RemoteND2Reader:
         return self._read_zstack_local_multichannel(t, channels, s, max_workers, crop=crop)
 
     def _read_zstack_local_multichannel(
-        self, t: int, channels: list[int], s: int, max_workers: int,
+        self,
+        t: int,
+        channels: list[int],
+        s: int,
+        max_workers: int,
         crop: tuple[int, int, int, int, int, int] | None = None,
     ) -> dict[int, np.ndarray]:
         """Read Z-stack from local file extracting multiple channels per frame read.
@@ -1984,7 +2205,7 @@ class RemoteND2Reader:
         chunk_info: list[tuple[int, int, int]] = []  # (output_z_idx, file_z_idx, file_offset)
         for output_z_idx, file_z_idx in enumerate(z_range):
             frame_idx = self._get_frame_index(t, 0, file_z_idx, s)
-            chunk_key = f'ImageDataSeq|{frame_idx}!'.encode()
+            chunk_key = f"ImageDataSeq|{frame_idx}!".encode()
             if chunk_key not in self._chunkmap:
                 raise KeyError(f"Frame not found: t={t}, z={file_z_idx}, s={s}")
             offset, _ = self._chunkmap[chunk_key]
@@ -2006,8 +2227,8 @@ class RemoteND2Reader:
         raw_bytes_total = [0]
 
         def get_file_handle():
-            if not hasattr(thread_local, 'file'):
-                thread_local.file = open(self.url, 'rb')
+            if not hasattr(thread_local, "file"):
+                thread_local.file = open(self.url, "rb")
             return thread_local.file
 
         def read_and_decode_chunk_multi(z_info: tuple[int, int, int]) -> tuple[int, dict[int, np.ndarray]]:
@@ -2022,14 +2243,14 @@ class RemoteND2Reader:
             if len(chunk_bytes) < 16:
                 raise ValueError(f"Chunk too small: {len(chunk_bytes)} bytes")
 
-            signature = struct.unpack('<I', chunk_bytes[0:4])[0]
+            signature = struct.unpack("<I", chunk_bytes[0:4])[0]
             if signature != 0x0ABECEDA:
                 raise ValueError(f"Invalid ND2 signature at Z={file_z_idx}: {hex(signature)}")
 
-            name_length = struct.unpack('<I', chunk_bytes[4:8])[0]
-            data_length = struct.unpack('<Q', chunk_bytes[8:16])[0]
+            name_length = struct.unpack("<I", chunk_bytes[4:8])[0]
+            data_length = struct.unpack("<Q", chunk_bytes[8:16])[0]
             data_start = 16 + name_length
-            raw_bytes = chunk_bytes[data_start:data_start + data_length]
+            raw_bytes = chunk_bytes[data_start : data_start + data_length]
 
             frame = self._decode_frame(raw_bytes)
 
@@ -2073,8 +2294,7 @@ class RemoteND2Reader:
         return outputs
 
     def _read_zstack_local(
-        self, t: int, c: int, s: int, max_workers: int,
-        crop: tuple[int, int, int, int, int, int] | None = None
+        self, t: int, c: int, s: int, max_workers: int, crop: tuple[int, int, int, int, int, int] | None = None
     ) -> np.ndarray:
         """Read Z-stack from local/network file using parallel file reads.
 
@@ -2123,7 +2343,7 @@ class RemoteND2Reader:
         chunk_info: list[tuple[int, int, int]] = []  # (output_z_idx, file_z_idx, file_offset)
         for output_z_idx, file_z_idx in enumerate(z_range):
             frame_idx = self._get_frame_index(t, c, file_z_idx, s)
-            chunk_key = f'ImageDataSeq|{frame_idx}!'.encode()
+            chunk_key = f"ImageDataSeq|{frame_idx}!".encode()
             if chunk_key not in self._chunkmap:
                 raise KeyError(f"Frame not found: t={t}, c={c}, z={file_z_idx}, s={s}")
             offset, _ = self._chunkmap[chunk_key]
@@ -2157,8 +2377,8 @@ class RemoteND2Reader:
 
         def get_file_handle():
             """Get thread-local file handle."""
-            if not hasattr(thread_local, 'file'):
-                thread_local.file = open(self.url, 'rb')
+            if not hasattr(thread_local, "file"):
+                thread_local.file = open(self.url, "rb")
             return thread_local.file
 
         def read_and_decode_chunk(z_info: tuple[int, int, int]) -> tuple[int, np.ndarray]:
@@ -2175,14 +2395,14 @@ class RemoteND2Reader:
             if len(chunk_bytes) < 16:
                 raise ValueError(f"Chunk too small: {len(chunk_bytes)} bytes")
 
-            signature = struct.unpack('<I', chunk_bytes[0:4])[0]
+            signature = struct.unpack("<I", chunk_bytes[0:4])[0]
             if signature != 0x0ABECEDA:
                 raise ValueError(f"Invalid ND2 signature at Z={file_z_idx}: {hex(signature)}")
 
-            name_length = struct.unpack('<I', chunk_bytes[4:8])[0]
-            data_length = struct.unpack('<Q', chunk_bytes[8:16])[0]
+            name_length = struct.unpack("<I", chunk_bytes[4:8])[0]
+            data_length = struct.unpack("<Q", chunk_bytes[8:16])[0]
             data_start = 16 + name_length
-            raw_bytes = chunk_bytes[data_start:data_start + data_length]
+            raw_bytes = chunk_bytes[data_start : data_start + data_length]
 
             # Decode frame
             frame = self._decode_frame(raw_bytes)
@@ -2233,8 +2453,7 @@ class RemoteND2Reader:
         return output
 
     def _read_zstack_local_mp(
-        self, t: int, c: int, s: int, max_workers: int,
-        crop: tuple[int, int, int, int, int, int] | None = None
+        self, t: int, c: int, s: int, max_workers: int, crop: tuple[int, int, int, int, int, int] | None = None
     ) -> np.ndarray:
         """Read Z-stack using ProcessPoolExecutor for true parallel decompression.
 
@@ -2283,7 +2502,7 @@ class RemoteND2Reader:
         chunk_info: list[tuple[int, int, int]] = []  # (output_z_idx, file_z_idx, file_offset)
         for output_z_idx, file_z_idx in enumerate(z_range):
             frame_idx = self._get_frame_index(t, c, file_z_idx, s)
-            chunk_key = f'ImageDataSeq|{frame_idx}!'.encode()
+            chunk_key = f"ImageDataSeq|{frame_idx}!".encode()
             if chunk_key not in self._chunkmap:
                 raise KeyError(f"Frame not found: t={t}, c={c}, z={file_z_idx}, s={s}")
             offset, _ = self._chunkmap[chunk_key]
@@ -2305,10 +2524,20 @@ class RemoteND2Reader:
 
         # Prepare args for module-level function (must be picklable)
         mp_args = [
-            (output_z_idx, self.url, offset, chunk_size_estimate,
-             self.height, self.width, str(self.dtype),
-             self.component_count, self._channels_interleaved,
-             self._channel_to_component, c, crop_yx)
+            (
+                output_z_idx,
+                self.url,
+                offset,
+                chunk_size_estimate,
+                self.height,
+                self.width,
+                str(self.dtype),
+                self.component_count,
+                self._channels_interleaved,
+                self._channel_to_component,
+                c,
+                crop_yx,
+            )
             for output_z_idx, file_z_idx, offset in chunk_info
         ]
 
@@ -2337,8 +2566,7 @@ class RemoteND2Reader:
         return output
 
     def _read_zstack_remote_mp(
-        self, t: int, c: int, s: int, max_workers: int,
-        crop: tuple[int, int, int, int, int, int] | None = None
+        self, t: int, c: int, s: int, max_workers: int, crop: tuple[int, int, int, int, int, int] | None = None
     ) -> np.ndarray:
         """Read Z-stack from remote URL using ProcessPoolExecutor.
 
@@ -2387,7 +2615,7 @@ class RemoteND2Reader:
         chunk_info: list[tuple[int, int, int]] = []  # (output_z_idx, file_z_idx, file_offset)
         for output_z_idx, file_z_idx in enumerate(z_range):
             frame_idx = self._get_frame_index(t, c, file_z_idx, s)
-            chunk_key = f'ImageDataSeq|{frame_idx}!'.encode()
+            chunk_key = f"ImageDataSeq|{frame_idx}!".encode()
             if chunk_key not in self._chunkmap:
                 raise KeyError(f"Frame not found: t={t}, c={c}, z={file_z_idx}, s={s}")
             offset, _ = self._chunkmap[chunk_key]
@@ -2410,10 +2638,20 @@ class RemoteND2Reader:
         # Prepare args for module-level function (must be picklable)
         # Each process will create its own HTTP connection
         mp_args = [
-            (output_z_idx, self.url, offset, chunk_size_estimate,
-             self.height, self.width, str(self.dtype),
-             self.component_count, self._channels_interleaved,
-             self._channel_to_component, c, crop_yx)
+            (
+                output_z_idx,
+                self.url,
+                offset,
+                chunk_size_estimate,
+                self.height,
+                self.width,
+                str(self.dtype),
+                self.component_count,
+                self._channels_interleaved,
+                self._channel_to_component,
+                c,
+                crop_yx,
+            )
             for output_z_idx, file_z_idx, offset in chunk_info
         ]
 
@@ -2441,8 +2679,7 @@ class RemoteND2Reader:
         return output
 
     def _read_zstack_pipeline(
-        self, t: int, c: int, s: int, max_workers: int,
-        io_workers: int | None = None, decode_workers: int | None = None
+        self, t: int, c: int, s: int, max_workers: int, io_workers: int | None = None, decode_workers: int | None = None
     ) -> np.ndarray:
         """Read Z-stack using decoupled I/O + decode pipeline.
 
@@ -2472,15 +2709,13 @@ class RemoteND2Reader:
             f"read_zstack (pipeline): T={t}, C={c}, S={s} "
             f"(file has {self.num_timepoints}T x {self.num_channels}C x {self.num_z}Z)"
         )
-        logger.info(
-            f"Pipeline config: {io_workers} I/O threads -> queue -> {decode_workers} decode processes"
-        )
+        logger.info(f"Pipeline config: {io_workers} I/O threads -> queue -> {decode_workers} decode processes")
 
         # Get all chunk offsets
         chunk_info: list[tuple[int, int]] = []
         for z in range(self.num_z):
             frame_idx = self._get_frame_index(t, c, z, s)
-            chunk_key = f'ImageDataSeq|{frame_idx}!'.encode()
+            chunk_key = f"ImageDataSeq|{frame_idx}!".encode()
             if chunk_key not in self._chunkmap:
                 raise KeyError(f"Frame not found: t={t}, c={c}, z={z}, s={s}")
             offset, _ = self._chunkmap[chunk_key]
@@ -2508,8 +2743,8 @@ class RemoteND2Reader:
             thread_local = threading.local()
 
             def get_file():
-                if not hasattr(thread_local, 'f'):
-                    thread_local.f = open(self.url, 'rb')
+                if not hasattr(thread_local, "f"):
+                    thread_local.f = open(self.url, "rb")
                 return thread_local.f
 
             def fetch_chunk(z_offset: tuple[int, int]) -> None:
@@ -2529,7 +2764,7 @@ class RemoteND2Reader:
             def fetch_chunk(z_offset: tuple[int, int]) -> None:
                 z_idx, offset = z_offset
                 try:
-                    headers = {'Range': f'bytes={offset}-{offset + chunk_size_estimate - 1}'}
+                    headers = {"Range": f"bytes={offset}-{offset + chunk_size_estimate - 1}"}
                     resp = session.get(self.url, headers=headers, timeout=60)
                     resp.raise_for_status()
                     chunk_bytes = resp.content
@@ -2543,9 +2778,13 @@ class RemoteND2Reader:
 
         # Decode params (must be picklable for ProcessPoolExecutor)
         decode_params = (
-            self.height, self.width, str(self.dtype),
-            self.component_count, self._channels_interleaved,
-            self._channel_to_component, c
+            self.height,
+            self.width,
+            str(self.dtype),
+            self.component_count,
+            self._channels_interleaved,
+            self._channel_to_component,
+            c,
         )
 
         def io_producer():
@@ -2632,8 +2871,7 @@ class RemoteND2Reader:
         return output
 
     def _read_zstack_remote(
-        self, t: int, c: int, s: int, max_workers: int,
-        crop: tuple[int, int, int, int, int, int] | None = None
+        self, t: int, c: int, s: int, max_workers: int, crop: tuple[int, int, int, int, int, int] | None = None
     ) -> np.ndarray:
         """Read Z-stack from remote URL using parallel HTTP byte-range requests.
 
@@ -2681,7 +2919,7 @@ class RemoteND2Reader:
         chunk_info: list[tuple[int, int, int]] = []  # (output_z_idx, file_z_idx, file_offset)
         for output_z_idx, file_z_idx in enumerate(z_range):
             frame_idx = self._get_frame_index(t, c, file_z_idx, s)
-            chunk_key = f'ImageDataSeq|{frame_idx}!'.encode()
+            chunk_key = f"ImageDataSeq|{frame_idx}!".encode()
             if chunk_key not in self._chunkmap:
                 raise KeyError(f"Frame not found: t={t}, c={c}, z={file_z_idx}, s={s}")
             offset, _ = self._chunkmap[chunk_key]
@@ -2724,7 +2962,7 @@ class RemoteND2Reader:
             output_z_idx, file_z_idx, offset = z_info
 
             # Fetch chunk bytes via HTTP Range request
-            headers = {'Range': f'bytes={offset}-{offset + chunk_size_estimate - 1}'}
+            headers = {"Range": f"bytes={offset}-{offset + chunk_size_estimate - 1}"}
             resp = session.get(self.url, headers=headers, timeout=60)
             resp.raise_for_status()
             chunk_bytes = resp.content
@@ -2739,14 +2977,14 @@ class RemoteND2Reader:
             if len(chunk_bytes) < 16:
                 raise ValueError(f"Chunk too small: {len(chunk_bytes)} bytes")
 
-            signature = struct.unpack('<I', chunk_bytes[0:4])[0]
+            signature = struct.unpack("<I", chunk_bytes[0:4])[0]
             if signature != 0x0ABECEDA:
                 raise ValueError(f"Invalid ND2 signature at Z={file_z_idx}: {hex(signature)}")
 
-            name_length = struct.unpack('<I', chunk_bytes[4:8])[0]
-            data_length = struct.unpack('<Q', chunk_bytes[8:16])[0]
+            name_length = struct.unpack("<I", chunk_bytes[4:8])[0]
+            data_length = struct.unpack("<Q", chunk_bytes[8:16])[0]
             data_start = 16 + name_length
-            raw_bytes = chunk_bytes[data_start:data_start + data_length]
+            raw_bytes = chunk_bytes[data_start : data_start + data_length]
 
             # Decode frame
             frame = self._decode_frame(raw_bytes)
@@ -2803,12 +3041,12 @@ class RemoteND2Reader:
 
     def _warn_channel_mismatch(self, ch_name: str, output_median: float) -> None:
         """Warn if median doesn't match expected pattern for channel type."""
-        if 'TL' in ch_name.upper() and output_median < 1000:
+        if "TL" in ch_name.upper() and output_median < 1000:
             logger.warning(
                 f"VERIFY: {ch_name} has low median ({output_median:.0f}), expected ~25000 for TL. "
                 f"Channel mapping may be incorrect!"
             )
-        elif 'TL' not in ch_name.upper() and output_median > 10000:
+        elif "TL" not in ch_name.upper() and output_median > 10000:
             logger.warning(
                 f"VERIFY: {ch_name} has high median ({output_median:.0f}), expected ~100 for fluorescence. "
                 f"Channel mapping may be incorrect!"
