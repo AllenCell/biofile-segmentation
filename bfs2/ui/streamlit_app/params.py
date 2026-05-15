@@ -974,7 +974,12 @@ DEFAULT_PARAMS = [
         "Description": "Explicit anisotropy ratio value when override enabled",
     },
     # Segmentation - Nuclei specific
-    {"Parameter": "seg_model_nuc", "Value": "", "Stage": "segment", "Description": "Nuclei Cellpose model path"},
+    {
+        "Parameter": "seg_model_nuc",
+        "Value": "",
+        "Stage": "segment",
+        "Description": "Absolute path to Cellpose nuclei weights file (empty = built-in 'nuclei')",
+    },
     {
         "Parameter": "seg_nuclei_method",
         "Value": "2d_stitched",
@@ -1018,7 +1023,12 @@ DEFAULT_PARAMS = [
         "Description": "Nuclei stitch threshold for 2D stitching",
     },
     # Segmentation - Cell specific
-    {"Parameter": "seg_model_cyto", "Value": "", "Stage": "segment", "Description": "Cell Cellpose model path"},
+    {
+        "Parameter": "seg_model_cyto",
+        "Value": "",
+        "Stage": "segment",
+        "Description": "Absolute path to Cellpose cell weights file (empty = built-in 'cpsam')",
+    },
     {
         "Parameter": "seg_cell_method",
         "Value": "2d_stitched",

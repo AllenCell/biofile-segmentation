@@ -81,6 +81,46 @@ def _looks_like_model_entry(entry: Path) -> bool:
     return False
 
 
+_WEIGHTS_SUFFIXES: frozenset[str] = frozenset({".pt", ".pth", ".bin", ".safetensors", ".ckpt", ""})
+
+
+def _resolve_model_weights_file(entry: Path) -> Path:
+    """Return the weights-file path for a discovered model entry.
+
+    Cellpose's custom-model layout nests the weights file inside a
+    wrapping folder (``<role>/<model_name>/<weights_file>``). Recording
+    the folder path in ``parameter.csv`` is ambiguous — a later folder
+    edit can silently change which file Cellpose loads.
+
+    Selection prefers, in order:
+
+    1. A file whose stem equals ``entry.name`` (the canonical Cellpose
+       layout — ``<folder>/<folder>``).
+    2. A file with a known weights-file extension (``.pt``, ``.pth``,
+       ``.bin``, ``.safetensors``, ``.ckpt``) or no extension at all
+       (matching Cellpose's extensionless default).
+    3. Fallback: the folder itself, so README/config sidecars never get
+       persisted to ``parameter.csv`` as a model weights path.
+    """
+    if entry.is_file():
+        return entry.resolve()
+    try:
+        children = [c for c in entry.iterdir() if c.is_file() and not c.name.startswith(".")]
+    except PermissionError:
+        return entry.resolve()
+    if not children:
+        return entry.resolve()
+    stem_matches = [c for c in children if c.stem == entry.name]
+    if stem_matches:
+        stem_matches.sort(key=lambda p: p.name.lower())
+        return stem_matches[0].resolve()
+    candidates = [c for c in children if c.suffix.lower() in _WEIGHTS_SUFFIXES]
+    if not candidates:
+        return entry.resolve()
+    candidates.sort(key=lambda p: p.name.lower())
+    return candidates[0].resolve()
+
+
 def discover_cellpose_variants(cellpose_model_dir: str | Path) -> list[str]:
     """Return sorted variant names under ``cellpose_model_dir``.
 
@@ -126,7 +166,7 @@ def list_cellpose_models(
 
     Hidden entries (``.ds_store`` etc.) are skipped.
     """
-    builtin_label = f"(built-in: {BUILTIN_DEFAULTS[role]})"
+    builtin_label = f"(built-in {role}: {BUILTIN_DEFAULTS[role]})"
     options: list[tuple[str, str]] = [(builtin_label, "")]
 
     base = _resolve_models_root(cellpose_model_dir)
@@ -137,7 +177,8 @@ def list_cellpose_models(
     for entry in sorted(role_dir.iterdir(), key=lambda p: p.name.lower()):
         if entry.name.startswith("."):
             continue
-        options.append((entry.name, str(entry.resolve())))
+        weights = _resolve_model_weights_file(entry)
+        options.append((f"{role}: {weights.name}", str(weights)))
 
     return options
 

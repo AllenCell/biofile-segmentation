@@ -849,7 +849,7 @@ def run_full_pipeline(params: dict, project_root: Path, continue_from: str, forc
                     input_path=Path(raw_path),
                     channel=get_param(params, f"ch{get_param(params, 'nuclei_channel_index', 0)}_name", "C0"),
                     output_dir=project_root,
-                    model_type=get_param(params, "seg_model_nuc", "cyto3"),
+                    model_type=get_param(params, "seg_model_nuc", ""),
                     flow_threshold=get_param(params, "seg_flow_threshold", 0.4),
                     cellprob_threshold=get_param(params, "seg_cellprob_threshold", 0.0),
                     min_size=get_param(params, "seg_min_size", 1000),
