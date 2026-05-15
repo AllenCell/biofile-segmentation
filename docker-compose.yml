@@ -20,6 +20,11 @@
 #   BFS_DATASET      - Path to dataset CSV (file list)
 #   BFS_STAGES       - Pipeline stages (default: preprocess,segment,features,track)
 #   BFS_IMAGE        - Docker image (default: bfs2-gpu:latest)
+#   BFS_MODELS_DIR   - Local path to Cellpose/labelfree/classification models
+#                      bundle (default: ./models). Mounted read-only at
+#                      /app/models so the slim image can run without baking
+#                      the >2GB bundle in. To rely on baked-in models,
+#                      remove this mount via a compose override file.
 # =============================================================================
 
 services:
@@ -37,6 +42,10 @@ services:
       - ${BFS_OUTPUT_DIR:-./project}:/output
       - ${BFS_PARAMS:-./processing_parameters.csv}:/config/params.csv:ro
       - ${BFS_DATASET:-./dataset.csv}:/config/dataset.csv:ro
+      # Models bundle (Cellpose/labelfree/classification). Override BFS_MODELS_DIR
+      # to mount a different folder. Use a compose override to remove this
+      # mount when you want to use baked-in /app/models.
+      - ${BFS_MODELS_DIR:-./models}:/app/models:ro
     environment:
       # AWS credentials for S3 access (pass-through from host)
       - AWS_ACCESS_KEY_ID

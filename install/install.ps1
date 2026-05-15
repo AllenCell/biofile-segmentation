@@ -27,6 +27,9 @@
     (required if group policy blocks uv-downloaded Python)
 .PARAMETER PythonPath
     Explicit path to Python executable (overrides PythonVersion)
+.PARAMETER ModelsPath
+    Path to a models folder (or .zip archive) to copy into <repo>/models/.
+    Optional; skipped if not provided.
 .EXAMPLE
     .\install.ps1
     .\install.ps1 -NoGpu
@@ -36,6 +39,7 @@
     .\install.ps1 -NoCp3
     .\install.ps1 -SystemPython
     .\install.ps1 -PythonPath "C:\Python314\python.exe"
+    .\install.ps1 -ModelsPath "C:\Users\me\Downloads\bfs2_models.zip"
 #>
 
 param(
@@ -45,7 +49,8 @@ param(
     [switch]$NoPrompt,
     [switch]$NoCp3,
     [switch]$SystemPython,
-    [string]$PythonPath = ""
+    [string]$PythonPath = "",
+    [string]$ModelsPath = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -169,6 +174,33 @@ function Show-Cp3Dialog {
     }
 }
 
+# -----------------------------------------------------------------------------
+# Function: Prompt for optional models folder/zip path
+# -----------------------------------------------------------------------------
+function Show-ModelsDialog {
+    Write-Host ""
+    Write-Host "  +--------------------------------------------------------------+" -ForegroundColor Cyan
+    Write-Host "  |              Cellpose / Label-Free Models                    |" -ForegroundColor Cyan
+    Write-Host "  +--------------------------------------------------------------+" -ForegroundColor Cyan
+    Write-Host "  |                                                              |" -ForegroundColor Cyan
+    Write-Host "  |  You can point this installer at a bundled 'models' folder   |" -ForegroundColor Cyan
+    Write-Host "  |  (or a .zip of one) and it will be copied into:              |" -ForegroundColor Cyan
+    Write-Host "  |    <repo>\models\cellpose\{nuclei,cell}\...                  |" -ForegroundColor Cyan
+    Write-Host "  |    <repo>\models\labelfree\...                               |" -ForegroundColor Cyan
+    Write-Host "  |  Leave blank to skip (falls back to built-in Cellpose).      |" -ForegroundColor Cyan
+    Write-Host "  |                                                              |" -ForegroundColor Cyan
+    Write-Host "  +--------------------------------------------------------------+" -ForegroundColor Cyan
+    Write-Host ""
+    $selection = Read-Host "  Path to models folder or .zip (blank to skip)"
+    if ([string]::IsNullOrWhiteSpace($selection)) {
+        Write-Host "  No models folder provided; skipping models copy" -ForegroundColor Cyan
+        return ""
+    } else {
+        Write-Host "  Selected: $selection" -ForegroundColor Green
+        return $selection
+    }
+}
+
 Write-Host ""
 Write-Host "  =============================================" -ForegroundColor Cyan
 Write-Host "    BFS2 Installation Script (Windows)" -ForegroundColor Cyan
@@ -257,6 +289,19 @@ if (-not $NoPrompt -and -not $NoCp3) {
     } else {
         Write-Host "  CP3 environment skipped" -ForegroundColor Cyan
     }
+}
+
+# -----------------------------------------------------------------------------
+# Step 4b: Models folder/zip (optional)
+# -----------------------------------------------------------------------------
+Write-Host "[4b] Models folder (optional)..." -ForegroundColor Yellow
+
+if ([string]::IsNullOrWhiteSpace($ModelsPath) -and -not $NoPrompt) {
+    $ModelsPath = Show-ModelsDialog
+} elseif (-not [string]::IsNullOrWhiteSpace($ModelsPath)) {
+    Write-Host "  Using specified models path: $ModelsPath" -ForegroundColor Cyan
+} else {
+    Write-Host "  No models path provided; skipping" -ForegroundColor Cyan
 }
 
 # -----------------------------------------------------------------------------
@@ -756,6 +801,73 @@ if ($extras.Count -gt 0) {
 $ErrorActionPreference = $oldErrorAction
 
 Write-Host "  BFS2 installed successfully" -ForegroundColor Green
+
+# -----------------------------------------------------------------------------
+# Step 7a: Copy models bundle (if provided)
+# -----------------------------------------------------------------------------
+if (-not [string]::IsNullOrWhiteSpace($ModelsPath)) {
+    Write-Host ""
+    Write-Host "  Copying models bundle from $ModelsPath..." -ForegroundColor Cyan
+
+    if (-not (Test-Path $ModelsPath)) {
+        Write-Host "  ERROR: Models path does not exist: $ModelsPath" -ForegroundColor Red
+        exit 1
+    }
+
+    $modelsStage = Join-Path ([System.IO.Path]::GetTempPath()) ("bfs2-models-" + [System.IO.Path]::GetRandomFileName())
+    New-Item -ItemType Directory -Force -Path $modelsStage | Out-Null
+
+    try {
+        if (Test-Path -PathType Leaf $ModelsPath) {
+            if ($ModelsPath -match '\.zip$') {
+                Expand-Archive -Path $ModelsPath -DestinationPath $modelsStage -Force
+                $scanRoot = $modelsStage
+            } else {
+                Write-Host "  ERROR: Unsupported archive format (only .zip is supported). Unpack manually and pass the folder." -ForegroundColor Red
+                exit 1
+            }
+        } else {
+            $scanRoot = $ModelsPath
+        }
+
+        # Locate models root: top-level first, then recursive fallback.
+        $modelsSrc = $null
+        foreach ($name in @("models", "Models")) {
+            $candidate = Join-Path $scanRoot $name
+            if (Test-Path -PathType Container $candidate) {
+                $modelsSrc = $candidate
+                break
+            }
+        }
+        if (-not $modelsSrc) {
+            $found = Get-ChildItem -Path $scanRoot -Directory -Recurse -ErrorAction SilentlyContinue |
+                Where-Object { $_.Name -ieq "models" } |
+                Select-Object -First 1
+            if ($found) { $modelsSrc = $found.FullName }
+        }
+        if (-not $modelsSrc) {
+            $modelsSrc = $scanRoot
+        }
+
+        $modelsDst = Join-Path $RepoRoot "models"
+        New-Item -ItemType Directory -Force -Path $modelsDst | Out-Null
+        Copy-Item -Path (Join-Path $modelsSrc "*") -Destination $modelsDst -Recurse -Force
+        Write-Host "  Models copied to $modelsDst" -ForegroundColor Green
+
+        foreach ($role in @("nuclei", "cell")) {
+            $roleDir = Join-Path $modelsDst "cellpose\$role"
+            if (Test-Path -PathType Container $roleDir) {
+                $count = (Get-ChildItem -Path $roleDir -Force | Where-Object { $_.Name -notlike ".*" }).Count
+                Write-Host "    Found $count $role cellpose model(s)" -ForegroundColor Cyan
+            }
+        }
+    }
+    finally {
+        if (Test-Path $modelsStage) {
+            Remove-Item -Recurse -Force $modelsStage -ErrorAction SilentlyContinue
+        }
+    }
+}
 
 # -----------------------------------------------------------------------------
 # Step 7b: Create CP3 environment for denoising (if requested)

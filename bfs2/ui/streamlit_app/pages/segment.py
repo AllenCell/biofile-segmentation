@@ -16,6 +16,11 @@ import streamlit as st
 
 from bfs2.utils.folder_naming import get_seg_folder_name
 
+from ..model_discovery import (
+    ensure_option_for_value,
+    list_cellpose_models,
+    list_cellpose_variant_options,
+)
 from ..params import get_param, get_params, set_param
 from ..state import add_completed_stage, get_state, restore_completed_stages_from_disk, set_state
 from ..state_manager import sm
@@ -481,6 +486,27 @@ def render_input_model_settings(params: dict):
     run_cyto_current = sm.get("seg_run_cyto")
     run_nuclei_current = sm.get("seg_run_nuclei")
 
+    # Cellpose model variant (shared across nuclei + cell selectors).
+    _cellpose_model_dir = get_param(params, "cellpose_model_dir", "models/cellpose")
+    if run_nuclei_current or run_cyto_current:
+        _variant_options = list_cellpose_variant_options(_cellpose_model_dir)
+        _variant_values = [value for _, value in _variant_options]
+        _current_variant = str(get_param(params, "cellpose_variant", "") or "")
+        if _current_variant not in _variant_values:
+            _current_variant = ""
+            _save_param_if_changed(params, "cellpose_variant", _current_variant)
+        if len(_variant_options) > 1:
+            _variant_labels = {value: label for label, value in _variant_options}
+            sm.selectbox(
+                "Cellpose Model Variant",
+                "cellpose_variant",
+                options=_variant_values,
+                default=_current_variant,
+                format_func=lambda v: _variant_labels.get(v, v),
+                help="Training run / microscope preset. Flat layout = legacy `models/cellpose/{nuclei,cell}/` location.",
+            )
+    _cellpose_variant = str(get_param(params, "cellpose_variant", "") or "")
+
     # Nuclei and Cell settings in columns
     if run_nuclei_current and run_cyto_current:
         col_nuc, col_cell = st.columns(2)
@@ -496,11 +522,18 @@ def render_input_model_settings(params: dict):
         with col_nuc:
             st.markdown("### Nuclei Segmentation")
 
-            sm.text_input(
-                "Nuclei Model Path",
+            _nuc_options = ensure_option_for_value(
+                list_cellpose_models("nuclei", _cellpose_model_dir, variant=_cellpose_variant),
+                str(get_param(params, "seg_model_nuc", "") or ""),
+            )
+            _nuc_labels = {value: label for label, value in _nuc_options}
+            sm.selectbox(
+                "Nuclei Model",
                 "seg_model_nuc",
+                options=[value for _, value in _nuc_options],
                 default="",
-                help="Path to custom nuclei model or leave empty for default",
+                format_func=lambda v: _nuc_labels.get(v, v),
+                help="Pick a bundled model from the installer's models folder, or keep built-in.",
             )
 
             seg_methods = ["2d_stitched", "3d_flows"]
@@ -621,11 +654,18 @@ def render_input_model_settings(params: dict):
         with col_cell:
             st.markdown("### Cell Segmentation")
 
-            sm.text_input(
-                "Cell Model Path",
+            _cell_options = ensure_option_for_value(
+                list_cellpose_models("cell", _cellpose_model_dir, variant=_cellpose_variant),
+                str(get_param(params, "seg_model_cyto", "") or ""),
+            )
+            _cell_labels = {value: label for label, value in _cell_options}
+            sm.selectbox(
+                "Cell Model",
                 "seg_model_cyto",
+                options=[value for _, value in _cell_options],
                 default="",
-                help="Path to custom cell/cyto model or leave empty for default",
+                format_func=lambda v: _cell_labels.get(v, v),
+                help="Pick a bundled model from the installer's models folder, or keep built-in.",
             )
 
             seg_methods = ["2d_stitched", "3d_flows"]

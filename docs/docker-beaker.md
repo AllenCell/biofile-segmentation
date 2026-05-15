@@ -199,6 +199,291 @@ The **cudnn** variants include NVIDIA cuDNN which is required by PyTorch and Cel
 | `/config` | Processing parameters + dataset CSV |
 | `/results` | Output directory (Beaker convention) |
 | `/input` | Alternative input mount |
+| `/app/models` | Cellpose / label-free / classification models bundle |
+
+### Models: bake into image vs. mount at runtime
+
+The models bundle (typically >2 GB: Cellpose variants, label-free
+checkpoints, classification `.pkl` files) is **not** included in the slim
+default image. Two supported options:
+
+**Mount at runtime (recommended for CI and most deploys).** The default
+`.dockerignore` excludes `models/` from the build context, and
+`docker-compose.yml` auto-mounts `./models` read-only at `/app/models`.
+Override the source path with `BFS_MODELS_DIR=./my-models`. On Beaker, pass
+`--models-source <dataset-id>` to `bfs beaker spec` and the generated spec
+will add the corresponding `DataMount` and export `BFS2_MODELS_DIR`.
+
+**Bake into the image (for fully self-contained deploys).** Edit your local
+`.dockerignore` to re-include `models/`, then:
+
+```bash
+docker build --build-arg MODELS_SRC=./models -t bfs2-gpu-full .
+```
+
+The builder stage will `COPY` whatever you point `MODELS_SRC` at into
+`/app/models`. If `MODELS_SRC` is unset the Dockerfile falls back to the
+`install/.empty-models/` sentinel directory so the build still succeeds
+with an empty `/app/models`.
+
+### Expected models folder layout
+
+Both paths (bake and mount) expect the bundle to follow the label-free
+convention so the runtime discovery helpers pick it up automatically:
+
+```text
+models/
+├── cellpose/
+│   ├── {variant}/                      ← e.g. Nikon_40x_WI, ZSD_20x_air
+│   │   ├── nuclei/<model_folder>/...
+│   │   └── cell/<model_folder>/...
+│   ├── nuclei/<model_folder>/...       ← flat fallback (single training run)
+│   └── cell/<model_folder>/...
+├── labelfree/
+│   └── {variant}/
+│       ├── nuclei/{config.yaml,model.ckpt}
+│       └── cell/{config.yaml,model.ckpt}
+└── classification/
+    ├── <name>.pkl
+    └── <name>/classifier.pkl
+```
+
+### Testing the models mount / bake end-to-end
+
+After building or mounting, run a quick sanity check to prove the container
+sees the bundle and that BFS2 discovery picks it up:
+
+```bash
+# 1. List what landed at /app/models (mount or bake — same command)
+docker run --rm -v ./models:/app/models:ro --entrypoint sh \
+    ghcr.io/allencell/bfs2-gpu:latest -c 'ls -R /app/models | head -40'
+
+# 2. Verify the runtime resolves discovery against the mount point.
+#    BFS2_MODELS_DIR is pre-set by the Dockerfile; override it if you
+#    mounted somewhere other than /app/models.
+docker run --rm -v ./models:/app/models:ro --entrypoint /app/.venv/bin/python \
+    ghcr.io/allencell/bfs2-gpu:latest -c "\
+from bfs2.ui.streamlit_app.model_discovery import discover_cellpose_variants, list_classification_models
+print('cellpose variants:', discover_cellpose_variants('models/cellpose'))
+print('classifiers:', [l for l, _ in list_classification_models('models/classification')])"
+
+# 3. Real batch run, models mounted
+docker run --rm --gpus all \
+    -v ./data:/data:ro \
+    -v ./project:/output \
+    -v ./processing_parameters.csv:/config/params.csv:ro \
+    -v ./dataset.csv:/config/dataset.csv:ro \
+    -v ./models:/app/models:ro \
+    ghcr.io/allencell/bfs2-gpu:latest \
+    batch /config/params.csv /config/dataset.csv \
+        --stages preprocess,segment --output-dir /output
+```
+
+Or with `docker-compose` (auto-mounts `./models` at `/app/models:ro`):
+
+```bash
+# Default: mount ./models read-only at /app/models
+docker compose run --rm bfs-batch
+
+# Point at a different models folder without editing the compose file
+BFS_MODELS_DIR=/mnt/nfs/bfs2_models docker compose run --rm bfs-batch
+
+# Use a self-contained image with baked-in models (remove the volume mount via override)
+BFS_IMAGE=bfs2-gpu-full:latest docker compose -f docker-compose.yml \
+    -f docker-compose.no-models-mount.yml run --rm bfs-batch
+```
+
+Note: `BFS_MODELS_DIR=` (empty) does **not** disable the volume mount — `${BFS_MODELS_DIR:-./models}` treats
+empty and unset identically, both resolving to `./models`. To rely on baked-in models, remove the mount
+via a `docker-compose.override.yml` that sets `volumes: []` for the `bfs-batch` service.
+
+### Baking models into an image (example)
+
+```bash
+# One-off build with your training bundle included
+docker build \
+    --build-arg MODELS_SRC=./models \
+    -t bfs2-gpu-full:$(date +%Y%m%d) \
+    .
+
+# Smoke-test the baked image (no mount needed)
+docker run --rm --entrypoint /app/.venv/bin/python \
+    bfs2-gpu-full:$(date +%Y%m%d) -c "\
+import os, pathlib
+root = pathlib.Path('/app/models')
+print('models root:', root, 'contents:', sorted(p.name for p in root.iterdir()))"
+
+# Push to your registry for reuse
+docker tag bfs2-gpu-full:$(date +%Y%m%d) ghcr.io/<you>/bfs2-gpu-full:$(date +%Y%m%d)
+docker push ghcr.io/<you>/bfs2-gpu-full:$(date +%Y%m%d)
+```
+
+### Baking models when CI builds the image (GitHub Actions)
+
+`MODELS_SRC=./models` only works if the path exists in the Docker build
+context. GitHub Actions runners don't have your local `models/` — they
+only see what `actions/checkout` produced plus the default
+`.dockerignore` (which excludes `models/` for slim builds). You have to
+put the bundle on the runner before `docker build` runs. Three options,
+in order of what we recommend:
+
+#### A — Separate models image on GHCR (recommended)
+
+Publish the bundle **once per retrain** as its own image, then `COPY
+--from=...` it in a multi-stage build. The slim `bfs2-gpu:latest` image
+keeps rebuilding on every commit; the `bfs2-models:vN` image only
+rebuilds when you actually retrain. Same registry and auth as the main
+image — no extra secrets.
+
+This repo already ships everything wired:
+
+- [`Dockerfile.models`](https://github.com/AllenCell/biofile-segmentation/blob/main/Dockerfile.models) — minimal `FROM scratch`
+  image that copies `models/` to `/models`.
+- [`Dockerfile.models.dockerignore`](https://github.com/AllenCell/biofile-segmentation/blob/main/Dockerfile.models.dockerignore)
+  — empty companion so BuildKit does NOT apply the repo-wide
+  `.dockerignore` (which excludes `models/` for slim builds).
+- [`Dockerfile.full`](https://github.com/AllenCell/biofile-segmentation/blob/main/Dockerfile.full) — composes
+  `bfs2-gpu:<bfs2_tag>` + `bfs2-models:<models_tag>` via
+  `COPY --from=models /models /app/models`.
+- [`.github/workflows/docker-full.yml`](https://github.com/AllenCell/biofile-segmentation/blob/main/.github/workflows/docker-full.yml)
+  — `workflow_dispatch` job that builds and pushes
+  `ghcr.io/<owner>/bfs2-gpu-full:<tag>` on demand.
+
+**Step 1 (one-time, from your dev machine where `models/` lives).**
+Publish the models image:
+
+```bash
+docker build -f Dockerfile.models \
+    --build-arg MODELS_SRC=./models \
+    -t ghcr.io/<owner>/bfs2-models:v1 .
+docker push ghcr.io/<owner>/bfs2-models:v1
+```
+
+Repeat with a bumped tag (`v2`, `v3`, …) whenever you retrain. Old tags
+stay available for reproducibility.
+
+**Step 2 (every retrain, via the Actions UI).** Run the "Docker Full
+Image (bfs2-gpu + baked models)" workflow, pass:
+
+| Input        | Example     | Purpose |
+|--------------|-------------|---------|
+| `models_tag` | `v1`        | Tag of `ghcr.io/<owner>/bfs2-models` to bake in |
+| `bfs2_tag`   | `latest`    | Tag of `ghcr.io/<owner>/bfs2-gpu` to base on |
+| `image_tag`  | *(blank)*   | Resulting `bfs2-gpu-full` tag (blank = use `models_tag`) |
+| `tag_latest` | `false`     | Also tag the result as `:latest` |
+
+The workflow pulls the two source images from GHCR, runs the
+`Dockerfile.full` compose (effectively a manifest merge — no heavy
+build), and pushes
+`ghcr.io/<owner>/bfs2-gpu-full:<image_tag>` (plus `:latest` if
+requested). Each commit still rebuilds the cheap slim image via
+`docker.yml`; the fat image rebuilds only when you trigger it.
+
+#### B — Download from cloud storage before `docker build`
+
+Good if you already have a canonical bucket (S3 / GCS / Weka) that
+other tooling reads from. Pay the >2 GB download on every full-image
+build.
+
+```yaml
+# Additional step in .github/workflows/docker.yml, before "Build and push"
+      - name: Fetch models bundle from S3
+        if: inputs.bake_models == 'true'
+        env:
+          AWS_ACCESS_KEY_ID:     ${{ secrets.MODELS_AWS_KEY }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.MODELS_AWS_SECRET }}
+        run: |
+          # Allow models/ into the build context for this run only.
+          sed -i '/^models\/$/d' .dockerignore
+          aws s3 sync s3://<your-bucket>/bfs2-models/ ./models/ --no-progress
+          test -d ./models/cellpose || { echo "ERR: models/cellpose missing"; exit 1; }
+
+      - name: Build and push (full)
+        if: inputs.bake_models == 'true'
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          push: true
+          build-args: |
+            PYTHON_VERSION=3.13
+            MODELS_SRC=./models
+          tags: ghcr.io/${{ github.repository_owner }}/bfs2-gpu-full:${{ github.sha }}
+```
+
+Add a matching `workflow_dispatch` input:
+
+```yaml
+on:
+  workflow_dispatch:
+    inputs:
+      bake_models:
+        description: "Bake models into bfs2-gpu-full image"
+        type: boolean
+        default: false
+```
+
+Gotcha: `.dockerignore` still excludes `models/` for normal commits, so
+the `sed` line is what lets the bundle into the CI build context. If you
+prefer not to mutate `.dockerignore`, download into `./.bake-models/`
+instead (not matched by `models/`) and use
+`MODELS_SRC=./.bake-models`.
+
+#### C — Build locally and push, skip CI for full images
+
+Fine when the full image rebuilds rarely. No workflow needed:
+
+```bash
+docker build --build-arg MODELS_SRC=./models \
+    -t ghcr.io/<you>/bfs2-gpu-full:v1 .
+docker login ghcr.io -u <you>
+docker push ghcr.io/<you>/bfs2-gpu-full:v1
+```
+
+Keeps CI bandwidth at zero for the full image. Loses reproducibility
+unless you pin the source state (tag the repo, record `git describe`).
+
+#### Which to pick
+
+| Situation | Recommended |
+|-----------|-------------|
+| Models evolve independently of code (typical) | **A — separate models image** |
+| You already have a models bucket + tooling | B — cloud storage sync |
+| Full image built once per quarter | C — build locally, push manually |
+| Running on Beaker and prefer not to bake at all | Mount via `bfs beaker spec --models-source …` (no bake needed) |
+
+### Passing models to a Beaker job
+
+Beaker runs use the same image as local Docker but pass models via a
+`DataMount` rather than a volume. Generate the spec with `--models-source`:
+
+```bash
+# From a Beaker dataset
+bfs beaker spec \
+    --cluster ai2/jupiter-cirrascale-2 \
+    --budget ai2/bfs2 \
+    --input-data 01HXYZ...raw-data \
+    --models-source 01HABC...bfs2-models \
+    --params-csv 01HDEF...params \
+    --dataset-csv 01HGHI...dataset \
+    --output beaker-spec.yaml
+
+# Or from Weka
+bfs beaker spec \
+    --cluster ai2/jupiter-cirrascale-2 \
+    --input-data weka://ai2/bfs2-raw \
+    --models-source weka://ai2/bfs2-models \
+    --params-csv weka://ai2/bfs2-config \
+    --dataset-csv weka://ai2/bfs2-dataset \
+    --output beaker-spec.yaml
+
+beaker experiment create beaker-spec.yaml
+```
+
+The generator emits a `datasets:` entry mounting `--models-source` at
+`--models-mount` (default `/app/models`) and exports
+`BFS2_MODELS_DIR=<mount-path>` so the in-container discovery picks up the
+mounted bundle without any CSV edits. If you omit `--models-source` the
+spec assumes models are baked into `--docker-image` (the full-image path).
 
 ---
 
@@ -640,6 +925,8 @@ Push to main → Release Please → Creates release PR
 | `--output` | beaker-spec.yaml | Output YAML path |
 | `--input-data` | (none) | Raw data source |
 | `--input-mount` | /input | Mount point for input data |
+| `--models-source` | (none) | Models bundle: Beaker dataset ID, Weka bucket (`weka://...`), or host path. Empty = rely on models baked into the image. |
+| `--models-mount` | /app/models | Mount point for the models bundle; also exported as `BFS2_MODELS_DIR` for runtime discovery. |
 | `--priority` | normal | Task priority |
 | `--preemptible` | false | Allow preemption |
 | `--max-retries` | 3 | Auto-retries on preemption |
@@ -662,7 +949,17 @@ Push to main → Release Please → Creates release PR
 | `AWS_ACCESS_KEY_ID` | S3 authentication |
 | `AWS_SECRET_ACCESS_KEY` | S3 authentication |
 | `BFS2_CP3_PYTHON` | Path to Cellpose 3 Python (set in Docker image) |
+| `BFS_MODELS_DIR` | **Host-side** override for `docker-compose.yml` — picks the directory bind-mounted into the container at `/app/models`. Defaults to `./models`. Read only on the host when launching Compose; **not** visible inside the container. |
+| `BFS2_MODELS_DIR` | **In-container** root of the mounted models bundle (set by the Dockerfile and by `bfs beaker spec` when `--models-source` is supplied). Overrides the relative CSV defaults for `cellpose_model_dir`, `label_free_model_dir`, and `classification_model_dir`. |
 | `BFS_LOG_LEVEL` | Logging level (DEBUG, INFO, WARNING, ERROR) |
+
+!!! note "`BFS_MODELS_DIR` vs `BFS2_MODELS_DIR`"
+    The two variables live on opposite sides of the container boundary. Set
+    `BFS_MODELS_DIR=/path/on/host` before `docker compose up` to change
+    **where the host mount points**; set `BFS2_MODELS_DIR=/path/in/container`
+    inside the container (or let Beaker/Dockerfile do it) to change **where
+    discovery looks**. They are not aliases — setting only the latter does
+    not change the Compose bind source.
 
 ---
 

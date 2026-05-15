@@ -169,6 +169,48 @@ class TestGenerateBeakerSpec:
         spec = generate_beaker_spec(config)
         assert spec["description"] == "Test experiment"
 
+    def test_generate_beaker_spec_no_modelsource_omits_mount_and_env(self):
+        """Ensure no models mount or env vars when no models_source provided."""
+        config = BeakerJobConfig(params_csv_source="01ABC")
+        spec = generate_beaker_spec(config)
+        task = spec["tasks"][0]
+        env_names = {e["name"] for e in task["env_vars"]}
+        assert "BFS2_MODELS_DIR" not in env_names
+        mounts = task.get("datasets") or []
+        assert not any(m.get("mount_path") == "/app/models" for m in mounts)
+
+    def test_generate_beaker_spec_beaker_modelsource_mounts_and_sets_env(self):
+        """Beaker dataset ID as models_source creates mount and sets BFS2_MODELS_DIR."""
+        config = BeakerJobConfig(params_csv_source="01ABC", models_source="01MODELS")
+        spec = generate_beaker_spec(config)
+        task = spec["tasks"][0]
+        models_mounts = [m for m in task["datasets"] if m["mount_path"] == "/app/models"]
+        assert len(models_mounts) == 1
+        assert models_mounts[0]["source"] == {"beaker": "01MODELS"}
+        env_map = {e["name"]: e["value"] for e in task["env_vars"]}
+        assert env_map["BFS2_MODELS_DIR"] == "/app/models"
+
+    def test_generate_beaker_spec_weka_modelsource_sets_weka_source(self):
+        """Weka URI as models_source sets weka mount source."""
+        config = BeakerJobConfig(models_source="weka://ai2/bfs2-models")
+        spec = generate_beaker_spec(config)
+        task = spec["tasks"][0]
+        models_mount = [m for m in task["datasets"] if m["mount_path"] == "/app/models"][0]
+        assert models_mount["source"] == {"weka": "ai2/bfs2-models"}
+
+    def test_generate_beaker_spec_hostpath_modelsource_custom_mount_and_env(self):
+        """Host path with custom mount point sets host_path source and custom BFS2_MODELS_DIR."""
+        config = BeakerJobConfig(
+            models_source="/mnt/nfs/bfs2_models",
+            models_mount="/opt/models",
+        )
+        spec = generate_beaker_spec(config)
+        task = spec["tasks"][0]
+        models_mount = [m for m in task["datasets"] if m["mount_path"] == "/opt/models"][0]
+        assert models_mount["source"] == {"host_path": "/mnt/nfs/bfs2_models"}
+        env_map = {e["name"]: e["value"] for e in task["env_vars"]}
+        assert env_map["BFS2_MODELS_DIR"] == "/opt/models"
+
 
 @pytest.mark.unit
 class TestGenerateBeakerYaml:
