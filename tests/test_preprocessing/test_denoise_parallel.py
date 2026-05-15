@@ -54,6 +54,59 @@ def test_denoise_cp3_parallel_keeps_gpu_slots_for_3d(tmp_path, monkeypatch):
 
 
 @pytest.mark.unit
+def test_denoise_cp3_parallel_preserves_gpu_slots_for_single_tp_multi_scene(tmp_path, monkeypatch):
+    """Single-timepoint multi-scene batches (manifest) must count scenes when
+    deciding whether to shrink gpu_slots. Without this, 2 channels x 1 tp x 13
+    scenes collapses to to_process_count=2 and gpu_slots drops from 4 to 1,
+    capping GPU utilization."""
+    input_dir = tmp_path / "sample_S0"
+    input_dir.mkdir(parents=True)
+    for ch in (0, 1):
+        (input_dir / f"sample_S0_C{ch}_T0001.tif").touch()
+
+    output_dir = tmp_path / "out"
+    captured: dict = {}
+
+    def fake_all_channels_task(**kwargs):
+        captured.update(kwargs)
+        return 0, "ok", 1
+
+    monkeypatch.setattr(denoise_parallel, "denoise_all_channels_task", fake_all_channels_task)
+    monkeypatch.setattr(denoise_parallel, "_resolve_conda_env_name", lambda env_name: (env_name, False))
+
+    params = {
+        "denoise_method": "constant",
+        "denoise_channels": "0,1",
+        "tp_range": "1",
+        "denoise_eval_mode": "3d",
+        "gpu_workers": 8,
+        "gpu_slots_per_device": 4,
+        "const_ch0_raw_max": 650,
+        "const_ch0_out_min": 0.055,
+        "const_ch0_out_max": 1.0,
+        "const_ch1_raw_max": 650,
+        "const_ch1_out_min": 0.055,
+        "const_ch1_out_max": 1.0,
+        "cp3_env_type": "conda",
+    }
+
+    scene_manifest = [{"raw": str(input_dir), "out": str(output_dir), "scene_idx": i} for i in range(13)]
+
+    exit_code, _ = denoise_parallel.denoise_cp3_parallel(
+        raw_path=str(input_dir),
+        output_dir=str(output_dir),
+        params=params,
+        scene_idx=0,
+        gpu_devices=[0],
+        scene_manifest=scene_manifest,
+    )
+
+    assert exit_code == 0
+    # 2 channels * 1 tp * 13 scenes = 26 effective tasks on 1 GPU → slots unchanged from 4.
+    assert captured["gpu_slots"] == 4, f"gpu_slots should stay at 4 for 13-scene batch, got {captured['gpu_slots']}"
+
+
+@pytest.mark.unit
 def test_denoise_cp3_parallel_keeps_gpu_slots_for_slice_mode(tmp_path, monkeypatch):
     """Test that denoise_cp3_parallel respects gpu_slots_per_device for slice mode when batches are large."""
     input_dir = tmp_path / "input"
@@ -251,6 +304,79 @@ def test_denoise_all_channels_task_merges_stderr_to_avoid_pipe_deadlock(tmp_path
 
     assert exit_code == 1
     assert captured_popen_kwargs["stderr"] is subprocess.STDOUT
+
+
+@pytest.mark.unit
+def test_denoise_all_channels_task_timeout_with_all_files_reports_success(tmp_path, monkeypatch):
+    """A subprocess that hangs during shutdown but wrote all files must report success,
+    not a false failure — see denoise_parallel.py timeout branch."""
+    import time as _time
+
+    input_dir = tmp_path / "sample_S0"
+    input_dir.mkdir(parents=True)
+    out_dir = tmp_path / "out"
+    out_dir.mkdir(parents=True)
+
+    channels = [0, 1]
+    tp = 1
+    for ch in channels:
+        expected = denoise_parallel.get_expected_output_filename(str(input_dir), ch, tp, scene_idx=None)
+        (out_dir / expected).touch()
+
+    killed: dict[str, bool] = {"called": False}
+
+    class _HangStdout:
+        def readline(self):
+            return ""
+
+        def close(self):
+            return None
+
+    class _HangProc:
+        def __init__(self, **_kwargs):
+            self.stdout = _HangStdout()
+            self.returncode = -9  # set once killed
+
+        def poll(self):
+            return None if not killed["called"] else self.returncode
+
+        def kill(self):
+            killed["called"] = True
+
+        def wait(self, timeout=None):
+            return self.returncode
+
+    monkeypatch.setattr(subprocess, "Popen", lambda **kwargs: _HangProc(**kwargs))
+
+    real_time = _time.time
+    t0 = real_time()
+    time_calls = {"n": 0}
+
+    def fake_time():
+        time_calls["n"] += 1
+        # First call establishes start_time; subsequent calls jump far past the timeout
+        return t0 if time_calls["n"] == 1 else t0 + 10_000
+
+    monkeypatch.setattr(_time, "time", fake_time)
+
+    exit_code, message, n_processed = denoise_parallel.denoise_all_channels_task(
+        raw_path=str(input_dir),
+        output_dir=str(out_dir),
+        channels=channels,
+        tp_start=tp,
+        tp_end=tp,
+        mode="constant",
+        norm="none",
+        p_low=1.0,
+        p_high=99.0,
+        channel_params={0: (1000, 0.0, 1.0), 1: (1000, 0.0, 1.0)},
+        cp3_python=sys.executable,
+    )
+
+    assert killed["called"], "subprocess.kill() must be invoked when timeout fires"
+    assert exit_code == 0, f"Timeout with all files on disk must report success; got {exit_code}: {message}"
+    assert n_processed == len(channels), f"Expected {len(channels)} files processed, got {n_processed}"
+    assert "hung on shutdown" in message
 
 
 @pytest.mark.unit

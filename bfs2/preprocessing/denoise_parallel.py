@@ -496,6 +496,7 @@ def denoise_all_channels_task(
         )
 
         assert proc.stdout is not None
+        timed_out = False
         try:
             # Stream stdout line by line for real-time progress
             start_time = _time.time()
@@ -516,7 +517,14 @@ def denoise_all_channels_task(
                 # Check timeout
                 if _time.time() - start_time > timeout_seconds:
                     proc.kill()
-                    return 1, f"[X] Timeout after {timeout_seconds}s", 0
+                    timed_out = True
+                    # Fall through to file verification below — the subprocess may
+                    # have finished all writes and only hung during shutdown.
+                    try:
+                        proc.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        pass
+                    break
 
             returncode = proc.returncode
         finally:
@@ -548,17 +556,30 @@ def denoise_all_channels_task(
             expected_total = len(channels) * len(timepoints_for_task)
 
         if returncode != 0:
+            # Subprocess hanging on shutdown (e.g. CUDA teardown) can trip the timeout
+            # after all files are already written. Treat that as success.
+            if timed_out and files_found == expected_total:
+                logger.warning(
+                    f"[{task_id}] Subprocess timed out after {timeout_seconds}s during shutdown, "
+                    f"but all {files_found} output files are on disk — treating as success"
+                )
+                return (
+                    0,
+                    f"[OK] Completed {files_found} files (subprocess hung on shutdown; killed after {timeout_seconds}s)",
+                    files_found,
+                )
+            fail_reason = f"Timeout after {timeout_seconds}s" if timed_out else f"exit code {returncode}"
             all_output = "\n".join(stdout_lines[-40:])
-            logger.error(f"[{task_id}] Subprocess failed with code {returncode}")
+            logger.error(f"[{task_id}] Subprocess failed ({fail_reason})")
             logger.error(f"[{task_id}] Last output: {all_output[-2000:]}")
             if files_found > 0:
                 logger.warning(f"[{task_id}] Despite failure, {files_found}/{expected_total} files created")
                 return (
                     1,
-                    f"[PARTIAL] Subprocess failed but {files_found}/{expected_total} files created",
+                    f"[PARTIAL] Subprocess failed ({fail_reason}) but {files_found}/{expected_total} files created",
                     files_found,
                 )
-            return 1, f"[X] Subprocess failed (exit code {returncode}): {all_output[-500:]}", 0
+            return 1, f"[X] Subprocess failed ({fail_reason}): {all_output[-500:]}", 0
 
         if files_found == expected_total:
             logger.info(f"[{task_id}] [OK] All {files_found} output files verified")
@@ -908,13 +929,22 @@ def denoise_cp3_parallel(
     n_gpus = len(gpu_devices) if gpu_devices else 1
 
     # Scale gpu_slots down for small batches — no point loading 4 models per
-    # GPU when there are only a handful of timepoints to process.
-    tp_per_gpu = max(1, to_process_count // n_gpus) if n_gpus else to_process_count
+    # GPU when there are only a handful of tasks to process.
+    # NOTE: to_process_count is per-scene (channels * timepoints). When
+    # scene_manifest batches multiple scenes into one subprocess, the real
+    # workload is per-scene count * scenes — otherwise a single-tp multi-scene
+    # run looks tiny (e.g. 2) and the heuristic caps GPU slots to 1.
+    n_scenes_in_batch = max(1, len(scene_manifest)) if scene_manifest else 1
+    effective_tasks = to_process_count * n_scenes_in_batch
+    tp_per_gpu = max(1, effective_tasks // n_gpus) if n_gpus else effective_tasks
     if gpu_slots > 1 and tp_per_gpu < gpu_slots * 2:
         old_slots = gpu_slots
         gpu_slots = max(1, (tp_per_gpu + 1) // 2)
         common_kwargs["gpu_slots"] = gpu_slots
-        logger.info(f"[Denoise] Reduced gpu_slots {old_slots} -> {gpu_slots} (only {tp_per_gpu} timepoints per GPU)")
+        logger.info(
+            f"[Denoise] Reduced gpu_slots {old_slots} -> {gpu_slots} "
+            f"(only {tp_per_gpu} tasks per GPU across {n_scenes_in_batch} scene(s))"
+        )
 
     force_device_sharding = str(params.get("denoise_force_device_sharding", "true")).lower() in ("true", "1", "yes")
     efficiency_msg = (

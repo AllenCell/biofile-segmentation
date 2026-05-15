@@ -1,6 +1,7 @@
 import argparse
 import contextlib
 import gc
+import os
 import re
 import sys
 import time
@@ -15,6 +16,37 @@ from typing import Any
 
 import numpy as np
 from tifffile import imread, imwrite
+
+
+def _fast_exit(code: int) -> None:
+    """Flush streams, drop CUDA state, and exit immediately.
+
+    Bypasses the Python/PyTorch destructor chain which can hang for 10+ minutes
+    during CUDA context teardown on some driver/PyTorch combinations
+    (observed on Blackwell + CUDA 13.0 + PyTorch 2.11).
+    """
+    try:
+        sys.stdout.flush()
+        sys.stderr.flush()
+    except Exception:
+        pass
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            for dev in range(torch.cuda.device_count()):
+                try:
+                    torch.cuda.synchronize(dev)
+                except Exception:
+                    pass
+            try:
+                torch.cuda.empty_cache()
+            except Exception:
+                pass
+    except Exception:
+        pass
+    os._exit(code)
+
 
 # ============================================================================
 # Local implementations of xp utilities (self-contained for cp3 environment)
@@ -1707,7 +1739,14 @@ def main():
         print("Denoise run failed:")
         print("Exception:", e)
         traceback.print_exc()
-        sys.exit(1)
+        _fast_exit(1)
+
+    # Success path: all work is on disk and shutdown completed.
+    # Force-exit to skip the PyTorch/CUDA destructor chain which can stall for
+    # 10+ minutes during context teardown on Blackwell + CUDA 13 + PyTorch 2.11,
+    # causing the parent to treat a clean run as a timeout failure.
+    print("[CP3 Runner] All work complete; exiting", flush=True)
+    _fast_exit(0)
 
 
 if __name__ == "__main__":
