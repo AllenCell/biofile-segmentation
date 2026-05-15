@@ -5263,10 +5263,14 @@ def render_csv_mode(params: dict):
                         df[bool_col] = df[bool_col].fillna(False).astype(bool)
                 if "valid" not in df.columns:
                     df["valid"] = df["path"].apply(lambda p: is_url_path(str(p)) or safe_path_exists(str(p)))
+                set_state("dataset_paths", df)
                 set_state(upload_key, True)
 
-                # Save the uploaded CSV to project directory, then load via shared helper
-                # (which handles cache clearing, dataset_paths, and param updates)
+                # Clear stale metadata caches from previous batch
+                clear_file_caches()
+                clear_dataset_state()
+
+                # Save the uploaded CSV to project directory and store path
                 paths_csv_dir.mkdir(parents=True, exist_ok=True)
                 timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
                 saved_csv_path = paths_csv_dir / f"file_list_{timestamp}.csv"
