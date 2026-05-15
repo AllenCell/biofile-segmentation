@@ -20,6 +20,7 @@ from bfs2.plugins.plugin_spheroid_thickness import (
     SpheroidThicknessPlugin,
     _auto_discover_cyto_channel,
     _auto_discover_labels_path,
+    _auto_discover_predictions_csv,
     _auto_discover_spacing,
     _build_classification_volume,
     _classify_cells_by_interface_contact,
@@ -27,7 +28,10 @@ from bfs2.plugins.plugin_spheroid_thickness import (
     _compute_metrics_for_label,
     _connected_component_labels,
     _ensure_labeled_volume,
+    _fill_small_holes_per_slice,
+    _find_lumen,
     _is_binary_mask,
+    _load_predictions,
     _process_file,
     _resolve_backend,
     _save_classification_volume,
@@ -458,7 +462,7 @@ class TestSurfaceNormalThickness:
             n_theta=91,
             n_phi=180,
             save_png_dir=None,
-            cells_meta=None,
+            cell_volumes=None,
         )
         assert result["thickness_method"] == "surface_normal"
         # Both metric families must be present.
@@ -489,7 +493,7 @@ class TestSurfaceNormalThickness:
             n_theta=61,
             n_phi=120,
             save_png_dir=str(tmp_path),
-            cells_meta=None,
+            cell_volumes=None,
             plot_opts=PlotOptions(
                 surface_normal_heatmap=True,
                 theta_profile=True,
@@ -523,7 +527,7 @@ class TestPlotOptionsToggles:
             n_theta=61,
             n_phi=120,
             save_png_dir=str(tmp_path),
-            cells_meta=None,
+            cell_volumes=None,
             plot_opts=opts,
         )
         return {p.name for p in tmp_path.iterdir()}
@@ -621,7 +625,7 @@ class TestClassificationVolume:
         labels = np.zeros(mask.shape, dtype=np.int32)
         labels[mask] = 1
 
-        vol = _build_classification_volume(labels)
+        vol = _build_classification_volume(labels, max_gap_area=0)
         uniq = sorted(int(v) for v in np.unique(vol))
         assert uniq == [1, 2, 3]
         assert int((vol == 1).sum()) > 0  # some exterior voxels
@@ -642,7 +646,7 @@ class TestClassificationVolume:
         labels[shell_a] = 1
         labels[shell_b] = 2
 
-        vol = _build_classification_volume(labels)
+        vol = _build_classification_volume(labels, max_gap_area=0)
         uniq = sorted(int(v) for v in np.unique(vol))
         # 1 exterior, 2 lumen (both lumens merge), 3 first shell, 4 second shell.
         assert uniq == [1, 2, 3, 4]
@@ -668,7 +672,7 @@ class TestClassificationVolume:
         labels = np.zeros(mask.shape, dtype=np.int32)
         labels[mask] = 7  # arbitrary non-1 label id
 
-        vol = _build_classification_volume(labels)
+        vol = _build_classification_volume(labels, max_gap_area=0)
         # Shell → 3 (first CC), two lumens both → 2, exterior → 1.
         assert int((vol == 2).sum()) == 16  # 8 + 8 cavity voxels
         assert int((vol == 3).sum()) == int(mask.sum())
@@ -680,7 +684,7 @@ class TestClassificationVolume:
         labels = np.zeros(mask.shape, dtype=np.int32)
         labels[mask] = 1
 
-        out = _save_classification_volume(labels, str(tmp_path), "sample")
+        out = _save_classification_volume(labels, str(tmp_path), "sample", max_gap_area=0)
         assert out.is_file()
         assert out.name == "sample_classification.tif"
 
@@ -1002,6 +1006,7 @@ class TestProcessFileMultilabelEndToEnd:
             time_regex=None,
             classify_cells_by_interface=True,
             min_cell_contact_voxels=1,
+            max_gap_area_um2=0.0,
         )
 
         # Main metrics CSV exists and has multilayering summary columns.
@@ -1171,3 +1176,174 @@ class TestCleanColonyMask:
         assert widgets["opening_radius"].advanced is True
         assert "fill_holes_2d" in widgets
         assert widgets["fill_holes_2d"].advanced is True
+
+
+def _make_hollow_sphere(shape, center, r_outer, r_inner):
+    """Create a binary hollow sphere mask."""
+    zz, yy, xx = np.mgrid[: shape[0], : shape[1], : shape[2]]
+    dist = np.sqrt((zz - center[0]) ** 2 + (yy - center[1]) ** 2 + (xx - center[2]) ** 2)
+    return (dist <= r_outer) & (dist > r_inner)
+
+
+class TestFillSmallHolesPerSlice:
+    """Tests for _fill_small_holes_per_slice (inter-cell gap filling)."""
+
+    @pytest.mark.unit
+    def test_fills_small_interior_holes(self):
+        """Small holes fully enclosed in the shell are filled."""
+        vol = np.ones((5, 20, 20), dtype=bool)
+        # Poke a 2x2 hole in slice 2 (area=4, interior)
+        vol[2, 9:11, 9:11] = False
+        filled = _fill_small_holes_per_slice(vol, max_hole_area=10)
+        assert filled[2, 9:11, 9:11].all(), "Small interior hole should be filled"
+
+    @pytest.mark.unit
+    def test_preserves_large_holes(self):
+        """Holes larger than max_hole_area are preserved (lumen)."""
+        shell = _make_hollow_sphere((30, 30, 30), (15, 15, 15), 12, 8)
+        filled = _fill_small_holes_per_slice(shell, max_hole_area=50)
+        # Lumen should still be open (not filled) — cross-section >> 50 px²
+        assert not filled[15, 15, 15], "Lumen center should NOT be filled"
+
+    @pytest.mark.unit
+    def test_preserves_border_touching_holes(self):
+        """Holes connected to the slice border (exterior) are never filled."""
+        vol = np.ones((5, 20, 20), dtype=bool)
+        # Clear a small strip touching the border (area=3, but touches edge)
+        vol[2, 0, 5:8] = False
+        filled = _fill_small_holes_per_slice(vol, max_hole_area=100)
+        assert not filled[2, 0, 5:8].any(), "Border-touching hole must not be filled"
+
+    @pytest.mark.unit
+    def test_zero_max_area_disables_filling(self):
+        """max_hole_area=0 should disable gap filling entirely."""
+        vol = np.ones((5, 10, 10), dtype=bool)
+        vol[2, 5, 5] = False
+        filled = _fill_small_holes_per_slice(vol, max_hole_area=0)
+        assert not filled[2, 5, 5], "No filling when max_hole_area=0"
+
+    @pytest.mark.unit
+    def test_slices_are_independent(self):
+        """Holes in different Z-slices are treated independently."""
+        vol = np.ones((5, 20, 20), dtype=bool)
+        # Small hole in slice 1
+        vol[1, 10, 10] = False
+        # Large hole in slice 3 (area > max)
+        vol[3, 8:13, 8:13] = False  # 5x5 = 25 px
+        filled = _fill_small_holes_per_slice(vol, max_hole_area=10)
+        assert filled[1, 10, 10], "Small hole in slice 1 should be filled"
+        assert not filled[3, 10, 10].all(), "Large hole in slice 3 should NOT be filled"
+
+    @pytest.mark.unit
+    def test_gap_filled_shell_enables_3d_lumen_detection(self):
+        """After gap-filling, binary_fill_holes should detect the lumen."""
+        from scipy.ndimage import binary_fill_holes
+
+        shell = _make_hollow_sphere((30, 30, 30), (15, 15, 15), 12, 8)
+        # Poke 1-voxel gaps throughout the shell (simulating inter-cell gaps)
+        rng = np.random.RandomState(42)
+        gap_mask = rng.random(shell.shape) < 0.02  # ~2% of shell voxels
+        shell_with_gaps = shell.copy()
+        shell_with_gaps[shell & gap_mask] = False
+
+        # With gap filling, 3D fill should reliably detect the lumen
+        filled = _fill_small_holes_per_slice(shell_with_gaps, max_hole_area=100)
+        solid_fixed = binary_fill_holes(filled)
+        lumen_fixed = solid_fixed & ~filled
+        assert lumen_fixed.any(), "Lumen should be detected after gap filling"
+        # Lumen should be mostly in the interior
+        assert lumen_fixed[15, 15, 15], "Lumen center should be detected"
+
+
+class TestFindLumenLargestCC:
+    """Tests for _find_lumen largest-CC safety filter."""
+
+    @pytest.mark.unit
+    def test_single_lumen_preserved(self):
+        """A clean hollow sphere should have its lumen fully detected."""
+        shell = _make_hollow_sphere((30, 30, 30), (15, 15, 15), 12, 8)
+        lumen = _find_lumen(shell)
+        assert lumen.any()
+        assert lumen[15, 15, 15], "Center of sphere should be lumen"
+
+    @pytest.mark.unit
+    def test_largest_cc_filter_discards_small_artefacts(self):
+        """If fill_holes detects extra small pockets, only the largest is kept."""
+        shell = _make_hollow_sphere((30, 30, 30), (15, 15, 15), 12, 8)
+        # Add a tiny enclosed pocket far from the lumen
+        pocket = np.zeros_like(shell)
+        pocket[2, 2, 2] = True
+        pocket[2, 2, 3] = True
+        # Create a shell that encloses this pocket
+        shell_with_pocket = shell.copy()
+        shell_with_pocket[1:4, 1:4, 1:5] = True  # enclose the pocket
+        shell_with_pocket[2, 2, 2] = False
+        shell_with_pocket[2, 2, 3] = False
+        lumen = _find_lumen(shell_with_pocket, min_lumen_voxels=5)
+        # The main lumen should be detected
+        assert lumen[15, 15, 15], "Main lumen should be detected"
+        # The 2-voxel pocket should be discarded (below min_lumen_voxels=5)
+        assert not lumen[2, 2, 2], "Small pocket should be discarded"
+
+    @pytest.mark.unit
+    def test_no_lumen_returns_empty(self):
+        """A solid volume (no interior) should return empty lumen."""
+        solid = np.ones((10, 10, 10), dtype=bool)
+        lumen = _find_lumen(solid)
+        assert not lumen.any()
+
+
+class TestMaxGapAreaWidget:
+    """Verify the max_gap_area widget is properly exposed."""
+
+    @pytest.mark.unit
+    def test_widget_exists_with_correct_defaults(self):
+        plugin = SpheroidThicknessPlugin()
+        widgets = {w.key: w for w in plugin.get_widgets()}
+        assert "max_gap_area_um2" in widgets
+        w = widgets["max_gap_area_um2"]
+        assert w.default == 10.0
+        assert w.advanced is True
+        assert w.widget_type == "number_input"
+
+
+class TestPredictions:
+    """Tests for classifier predictions loading and mitotic fraction."""
+
+    @pytest.mark.unit
+    def test_auto_discover_predictions_csv(self, tmp_path):
+        pred_dir = tmp_path / "classifier_predictions" / "rf_20260413_130516"
+        pred_dir.mkdir(parents=True)
+        csv_path = pred_dir / "predictions.csv"
+        csv_path.write_text("object_id,predicted_class\n1,interphase\n2,mitotic\n")
+        result = _auto_discover_predictions_csv(tmp_path)
+        assert result == str(csv_path)
+
+    @pytest.mark.unit
+    def test_auto_discover_picks_latest(self, tmp_path):
+        for name in ["rf_20260101", "rf_20260413"]:
+            d = tmp_path / "classifier_predictions" / name
+            d.mkdir(parents=True)
+            (d / "predictions.csv").write_text("object_id,predicted_class\n1,x\n")
+        result = _auto_discover_predictions_csv(tmp_path)
+        assert "rf_20260413" in result
+
+    @pytest.mark.unit
+    def test_load_predictions(self, tmp_path):
+        csv_path = tmp_path / "predictions.csv"
+        csv_path.write_text("object_id,predicted_class\n1,interphase\n2,mitotic\n3,prometaphase\n")
+        preds = _load_predictions(str(csv_path))
+        assert preds == {1: "interphase", 2: "mitotic", 3: "prometaphase"}
+
+    @pytest.mark.unit
+    def test_load_predictions_missing_file(self):
+        assert _load_predictions("/nonexistent/file.csv") == {}
+
+    @pytest.mark.unit
+    def test_mitotic_widget_exists(self):
+        plugin = SpheroidThicknessPlugin()
+        widgets = {w.key: w for w in plugin.get_widgets()}
+        assert "mitotic_classes" in widgets
+        w = widgets["mitotic_classes"]
+        assert w.advanced is True
+        assert w.widget_type == "text_input"

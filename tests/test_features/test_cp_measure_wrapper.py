@@ -910,8 +910,8 @@ class TestFinalCsvSortOrder:
 
         # Numeric sort: tp=1 < tp=2 < tp=10
         assert list(df["timepoint"]) == [1, 2, 2, 10]
-        # scene_id stays as string
-        assert df["scene_id"].dtype == object
+        # scene_id stays as string (object in older pandas, StringDtype in pandas 3+)
+        assert pd.api.types.is_string_dtype(df["scene_id"])
 
     def test_scene_id_stays_string_in_sort(self):
         """scene_id should remain string type (lexicographic sort), not be coerced to numeric."""
@@ -930,7 +930,7 @@ class TestFinalCsvSortOrder:
 
         # Lexicographic: S1 < S10 < S2
         assert list(df["scene_id"]) == ["S1", "S10", "S2"]
-        assert df["scene_id"].dtype == object
+        assert pd.api.types.is_string_dtype(df["scene_id"])
 
 
 # ============================================================================
@@ -1103,7 +1103,7 @@ class TestIncrementalMergeKeyHandling:
         )
         result = _coalesce_duplicate_rows_by_keys(df, ["scene_id", "timepoint", "object_id"])
         assert len(result) == 4
-        assert result["scene_id"].dtype == object  # stays string
+        assert pd.api.types.is_string_dtype(result["scene_id"])  # stays string
         assert pd.api.types.is_numeric_dtype(result["object_id"]), f"object_id dtype: {result['object_id'].dtype}"
 
     def test_merge_preserves_all_rows_no_duplicates(self):
