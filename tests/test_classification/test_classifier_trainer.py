@@ -9,8 +9,10 @@ from sklearn.datasets import make_classification
 
 from bfs2.classification.classifier_trainer import (
     AVAILABLE_CLASSIFIERS,
+    SUPPORTS_CLASS_WEIGHT,
     ClassifierTrainer,
     TrainingResult,
+    inject_balanced_class_weight,
 )
 
 
@@ -101,7 +103,8 @@ class TestClassifierTrainer:
         X, y = sample_data
         trainer = ClassifierTrainer(model_type=model_type)
         result = trainer.fit(
-            X, y,
+            X,
+            y,
             class_names=["class_0", "class_1", "class_2"],
             cv_folds=3,
         )
@@ -263,3 +266,78 @@ class TestClassifierTrainer:
         # Should reduce CV folds automatically
         result = trainer.fit(X, y, cv_folds=5)
         assert result.accuracy is not None
+
+
+class TestBalancedClassWeight:
+    """Tests for balanced class weight support."""
+
+    @pytest.mark.unit
+    def test_inject_balanced_class_weight_supported_model(self):
+        """Test inject_balanced_class_weight adds class_weight for supported models."""
+        params, msg = inject_balanced_class_weight("random_forest", None)
+        assert params["class_weight"] == "balanced"
+        assert msg is None
+
+    @pytest.mark.unit
+    def test_inject_balanced_class_weight_unsupported_model(self):
+        """Test inject_balanced_class_weight skips for unsupported models."""
+        params, msg = inject_balanced_class_weight("knn", None)
+        assert params is None
+        assert "does not support" in msg
+
+    @pytest.mark.unit
+    def test_inject_balanced_class_weight_preserves_existing_params(self):
+        """Test inject_balanced_class_weight preserves existing model params."""
+        existing = {"n_estimators": 200}
+        params, msg = inject_balanced_class_weight("random_forest", existing)
+        assert params["class_weight"] == "balanced"
+        assert params["n_estimators"] == 200
+        assert msg is None
+
+    @pytest.mark.unit
+    def test_supports_class_weight_known_models(self):
+        """Test that known models are in the support set."""
+        assert "random_forest" in SUPPORTS_CLASS_WEIGHT
+        assert "extra_trees" in SUPPORTS_CLASS_WEIGHT
+        assert "svm" in SUPPORTS_CLASS_WEIGHT
+        assert "logistic_regression" in SUPPORTS_CLASS_WEIGHT
+
+    @pytest.mark.unit
+    def test_supports_class_weight_excludes_unsupported(self):
+        """Test that unsupported models are NOT in the support set."""
+        assert "gradient_boosting" not in SUPPORTS_CLASS_WEIGHT
+        assert "adaboost" not in SUPPORTS_CLASS_WEIGHT
+        assert "knn" not in SUPPORTS_CLASS_WEIGHT
+
+    @pytest.mark.unit
+    def test_trainer_with_balanced_class_weight(self):
+        """Test ClassifierTrainer works with class_weight='balanced'."""
+        X, y = make_classification(n_samples=100, n_features=10, n_classes=3, n_informative=5, random_state=42)
+        trainer = ClassifierTrainer(
+            model_type="random_forest",
+            model_params={"class_weight": "balanced"},
+        )
+        result = trainer.fit(X, y, class_names=["c0", "c1", "c2"], cv_folds=3)
+        assert result.accuracy > 0
+        assert result.balanced_accuracy > 0
+
+
+class TestClassificationParameterDefaults:
+    """Tests for new classification parameter schema defaults."""
+
+    @pytest.mark.unit
+    def test_balanced_weights_default(self):
+        """Test cls_use_balanced_weights defaults to False."""
+        from bfs2.config.parameter_schema import ClassificationParameters
+
+        p = ClassificationParameters()
+        assert p.cls_use_balanced_weights is False
+
+    @pytest.mark.unit
+    def test_annotation_mode_default(self):
+        """Test cls_ann_file_mode defaults to 'New annotation file'."""
+        from bfs2.config.parameter_schema import ClassificationParameters
+
+        p = ClassificationParameters()
+        assert p.cls_ann_file_mode == "New annotation file"
+        assert p.cls_ann_existing_file == ""

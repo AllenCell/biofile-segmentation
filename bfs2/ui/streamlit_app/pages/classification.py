@@ -543,23 +543,54 @@ def render_launch_annotator_tab(params: dict, project_root: Path):  # pragma: no
 
     # Annotation file settings
     st.markdown("**Annotation Settings**")
-    col_ann1, col_ann2 = st.columns(2)
 
-    with col_ann1:
-        sm.text_input(
-            "Annotation File Name",
-            "cls_annotation_save_name",
-            default="annotations",
-            help="Base name for saving annotations",
-        )
+    annotations_dir = project_root / "annotations"
+    annotations_dir.mkdir(exist_ok=True)
 
-    with col_ann2:
-        sm.checkbox(
-            "Add timestamp to filename",
-            "cls_ann_add_timestamp",
-            default=True,
-            help="Append datetime to prevent overwriting existing files",
+    sm.radio(
+        "Annotation File Mode",
+        "cls_ann_file_mode",
+        options=["New annotation file", "Continue existing annotation file"],
+        default="New annotation file",
+        horizontal=True,
+        help="Create a new annotation file or continue adding to an existing one",
+    )
+
+    ann_file_mode = sm.get("cls_ann_file_mode")
+
+    if ann_file_mode == "Continue existing annotation file":
+        existing_ann_files = sorted(
+            annotations_dir.glob("*.json"),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
         )
+        if existing_ann_files:
+            ann_file_options = [f.name for f in existing_ann_files]
+            sm.selectbox(
+                "Existing Annotation File",
+                "cls_ann_existing_file",
+                options=ann_file_options,
+                default=ann_file_options[0],
+                help="Select an existing annotation file to continue adding annotations",
+            )
+        else:
+            st.warning("No existing annotation files found in annotations/ directory.")
+    else:
+        col_ann1, col_ann2 = st.columns(2)
+        with col_ann1:
+            sm.text_input(
+                "Annotation File Name",
+                "cls_annotation_save_name",
+                default="annotations",
+                help="Base name for saving annotations",
+            )
+        with col_ann2:
+            sm.checkbox(
+                "Add timestamp to filename",
+                "cls_ann_add_timestamp",
+                default=True,
+                help="Append datetime to prevent overwriting existing files",
+            )
 
     # Option to load predictions for viewing
     st.divider()
@@ -603,12 +634,20 @@ def render_launch_annotator_tab(params: dict, project_root: Path):  # pragma: no
                     annotations_dir = project_root / "annotations"
                     annotations_dir.mkdir(exist_ok=True)
 
-                    ann_save_name = sm.get("cls_annotation_save_name") or "annotations"
-                    if sm.get("cls_ann_add_timestamp"):
-                        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-                        annotations_file = annotations_dir / f"{ann_save_name}_{timestamp}.json"
+                    ann_file_mode = sm.get("cls_ann_file_mode")
+                    if ann_file_mode == "Continue existing annotation file":
+                        selected_existing = sm.get("cls_ann_existing_file")
+                        if not selected_existing:
+                            st.error("No existing annotation file selected")
+                            return
+                        annotations_file = annotations_dir / selected_existing
                     else:
-                        annotations_file = annotations_dir / f"{ann_save_name}.json"
+                        ann_save_name = sm.get("cls_annotation_save_name") or "annotations"
+                        if sm.get("cls_ann_add_timestamp"):
+                            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+                            annotations_file = annotations_dir / f"{ann_save_name}_{timestamp}.json"
+                        else:
+                            annotations_file = annotations_dir / f"{ann_save_name}.json"
 
                     # Launch annotator as a module (works in both dev and installed modes)
                     # Read voxel sizes from params; guard against None or blank string values
@@ -877,12 +916,22 @@ def render_train_model_tab(params: dict, project_root: Path, cuml_available: boo
             help="Compute CV accuracy vs number of features to find optimal feature count",
         )
 
+    # Class weight balancing
+    sm.checkbox(
+        "Use Balanced Class Weights",
+        "cls_use_balanced_weights",
+        default=False,
+        help="Apply class_weight='balanced' to handle imbalanced classes. "
+        "Recommended when some classes have far fewer samples than others.",
+    )
+
     # Show feature selection curve if requested
     model_type = sm.get("cls_model_type")
     cv_folds = sm.get("cls_cv_folds")
     normalize_method = sm.get("cls_normalize")
     use_top_features = sm.get("cls_use_top_features")
     n_top_features = sm.get("cls_n_top_features")
+    use_balanced_weights = sm.get("cls_use_balanced_weights")
 
     if compute_curve_button:
         compute_and_show_feature_curve(params, project_root, model_type, cv_folds, normalize_method)
@@ -932,6 +981,7 @@ def render_train_model_tab(params: dict, project_root: Path, cuml_available: boo
             cuml_available,
             use_top_features,
             n_top_features,
+            use_balanced_weights,
         )
 
     if evaluate_button:
@@ -1443,6 +1493,7 @@ def run_training(
     cuml_available,
     use_top_features=False,
     n_top_features=50,
+    use_balanced_weights=False,
 ):
     """Execute model training with optional feature selection."""
     features_path = get_state("cls_features_path")
@@ -1568,6 +1619,19 @@ def run_training(
                 # Use sklearn ClassifierTrainer
                 import numpy as np
 
+                # Build model_params with optional balanced class weights
+                model_params = None
+                if use_balanced_weights:
+                    from bfs2.classification.classifier_trainer import (
+                        inject_balanced_class_weight,
+                    )
+
+                    model_params, balanced_info = inject_balanced_class_weight(model_type, None)
+                    if balanced_info:
+                        st.info(balanced_info)
+                    else:
+                        st.info("Using balanced class weights to handle class imbalance")
+
                 feature_names_to_use = loader.feature_columns
                 X_train = X
 
@@ -1576,7 +1640,7 @@ def run_training(
                     st.info(f"Feature selection: Training initial model to determine top {n_top_features} features...")
 
                     # Train preliminary model to get feature importances
-                    preliminary_trainer = ClassifierTrainer(model_type=model_type)
+                    preliminary_trainer = ClassifierTrainer(model_type=model_type, model_params=model_params)
                     preliminary_trainer.fit(
                         X,
                         y,
@@ -1604,7 +1668,7 @@ def run_training(
                     st.info(f"Retraining with {len(feature_names_to_use)} selected features...")
 
                 # Train final model
-                trainer = ClassifierTrainer(model_type=model_type)
+                trainer = ClassifierTrainer(model_type=model_type, model_params=model_params)
                 result = trainer.fit(
                     X_train,
                     y,
