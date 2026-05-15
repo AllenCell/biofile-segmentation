@@ -1521,15 +1521,12 @@ class RemoteND2Reader:
                 start = s * frames_per_scene
                 end = min(start + frames_per_scene, len(x_arr))
                 if start >= len(x_arr):
-                    # No more position data — remaining scenes not acquired
+                    # Pad with NaN positions so list length matches num_scenes
+                    self.scene_positions.append((float("nan"), float("nan")))
+                    self.scene_names.append(f"Scene_{s} (missing position)")
                     continue
-                chunk_x = x_arr[start:end]
-                chunk_y = y_arr[start:end]
-                # Skip scenes where all positions are NaN (unchecked in NIS-Elements)
-                if np.all(np.isnan(chunk_x)) or np.all(np.isnan(chunk_y)):
-                    continue
-                mean_x = float(np.nanmean(chunk_x))
-                mean_y = float(np.nanmean(chunk_y))
+                mean_x = float(np.mean(x_arr[start:end]))
+                mean_y = float(np.mean(y_arr[start:end]))
                 self.scene_positions.append((mean_x, mean_y))
 
                 # Match to a point name
@@ -1546,15 +1543,10 @@ class RemoteND2Reader:
                 else:
                     self.scene_names.append(f"Scene_{s} (X={mean_x:.0f}, Y={mean_y:.0f})")
 
-            # Correct num_scenes to actual acquired count
-            acquired = len(self.scene_positions)
-            if acquired < self.num_scenes:
-                logger.info(
-                    f"Filtered phantom scenes: {acquired} acquired out of {self.num_scenes} planned (XYPosLoop count)"
-                )
-                self.num_scenes = acquired
-
-            logger.info(f"Rebuilt scene lists from position arrays: {self.num_scenes} scenes")
+            logger.info(
+                f"Rebuilt scene lists from position arrays: {len(self.scene_names)} scenes "
+                f"(XYPosLoop count={self.num_scenes})"
+            )
 
             # Re-estimate well IDs with the new positions
             if self.scene_positions:
