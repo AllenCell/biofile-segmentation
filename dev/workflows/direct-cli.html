@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Direct CLI (no CSV) — BFS2 workflow</title>
+<link rel="stylesheet" href="./_assets/workflow.css">
+</head>
+<body>
+
+<div class="page">
+  <main>
+    <div class="breadcrumb">
+      <a href="./home.html">Step-by-step Workflows</a>
+      <span>›</span>
+      <span>Direct CLI (no CSV)</span>
+      <span class="version">v2.10.0</span>
+    </div>
+
+    <div class="eyebrow">BFS2 · workflows</div>
+    <h1>Direct CLI (no CSV)</h1>
+
+    
+
+    <p>Script BFS2 with no GUI step and no <code>processing_parameters.csv</code>. Every parameter is a command-line flag, discoverable with <code>bfs params</code>. Useful for CI, notebooks, and one-off automation.</p>
+<blockquote>
+<p><strong>Use a different doc if…</strong> you want GUI parity without re-typing parameters (use <a href="single-file-pipeline.html">Single-File Pipeline</a>) or you are processing a whole dataset (use <a href="gui-to-batch.html">GUI to Headless Batch</a>).</p>
+</blockquote>
+<hr />
+<h2 id="when-to-use-this">When to use this</h2>
+<ul>
+<li>You are building a CI job or scheduled task and do not want to maintain a CSV.</li>
+<li>You are running a quick experiment from a notebook and want every parameter visible in the cell.</li>
+<li>You need to override one or two values vs. a baseline run and prefer flags over CSV editing.</li>
+<li>You are demonstrating BFS2 in a tutorial where readers should see exactly what is being passed.</li>
+</ul>
+<hr />
+<h2 id="inputs-at-a-glance">Inputs at a glance</h2>
+<table>
+<thead>
+<tr>
+<th>Input</th>
+<th>Required</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Single input file</td>
+<td>yes</td>
+<td>Path to ND2/CZI/OME-TIFF/TIFF (local or remote)</td>
+</tr>
+<tr>
+<td>Project output directory</td>
+<td>yes</td>
+<td>All stages write here</td>
+</tr>
+<tr>
+<td>Parameter flags</td>
+<td>as needed</td>
+<td>One CLI flag per CSV parameter; defaults apply otherwise</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="discover-the-parameter-surface">Discover the parameter surface</h2>
+<p>The CLI exposes every CSV parameter as a kebab-case flag. Use <code>bfs params</code> to list them:</p>
+<pre class="highlight"><code class="language-bash"># List all parameters
+bfs params
+
+# Filter by stage
+bfs params --stage segment
+
+# Search by keyword
+bfs params --search cellpose
+bfs params --search gpu</code></pre>
+<p>Mapping between CSV and CLI:</p>
+<table>
+<thead>
+<tr>
+<th>CSV (snake_case)</th>
+<th>CLI flag (kebab-case)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>seg_model_nuc</code></td>
+<td><code>--seg-model-nuc</code></td>
+</tr>
+<tr>
+<td><code>track_search_radius</code></td>
+<td><code>--track-search-radius</code></td>
+</tr>
+<tr>
+<td><code>cp_enable_intensity</code></td>
+<td><code>--cp-enable-intensity</code></td>
+</tr>
+<tr>
+<td><code>nuclei_channel_index</code></td>
+<td><code>--nuclei-channel-index</code></td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="walkthrough">Walkthrough</h2>
+<details open="open">
+<summary>GUI track</summary>
+<p>The GUI track does not apply to this workflow — the whole point is to skip the GUI. If you have already tuned in the GUI and want a CSV-free record of the run, see step 4 of the CLI track to capture parameters with <code>--save-params-csv</code>.</p>
+</details>
+<details open="open">
+<summary>CLI track</summary>
+<ol>
+<li>
+<p><strong>Preprocess one file.</strong></p>
+<pre class="highlight"><code class="language-bash">bfs preprocess /data/experiment_001.nd2 \
+  --output-dir /path/to/project \
+  --channels 0,1 \
+  --denoise true \
+  --black-reference true \
+  --z-attenuation true \
+  --gpu-device 0</code></pre>
+</li>
+<li>
+<p><strong>Segment a preprocessed folder.</strong></p>
+<pre class="highlight"><code class="language-bash">bfs segment \
+  --input-path /path/to/project/preprocessed/Raw_Crop/experiment_001_S0 \
+  --channel H2B \
+  --model /models/segmentation_models/Nikon_40x_WI/nuclei/H2B_3D_best/H2B_3D_best.pth \
+  --diameter 30 \
+  --flow-threshold 0.4 \
+  --cellprob-threshold 0.0 \
+  --min-size 100 \
+  --use-3d true \
+  --output-dir /path/to/project \
+  --gpu</code></pre>
+</li>
+<li>
+<p><strong>Run the full pipeline with explicit flags.</strong> No CSV; every value is on the command line:</p>
+<pre class="highlight"><code class="language-bash">bfs pipeline \
+  --input-path /data/experiment_001.nd2 \
+  --output-dir /path/to/project \
+  --channels H2B,Membrane,BF \
+  --nuclei-channel-index 0 \
+  --voxel-xy-um 0.27 \
+  --voxel-z-um 0.5 \
+  --seg-model-nuc /models/segmentation_models/Nikon_40x_WI/nuclei/H2B_3D_best/H2B_3D_best.pth \
+  --track-method hybrid \
+  --track-search-radius 50 \
+  --stages preprocess,segment,features,track \
+  --gpu</code></pre>
+</li>
+<li>
+<p><strong>Capture the run as a CSV for later replay.</strong> This produces a <code>processing_parameters.csv</code> that records exactly what you passed, ready to feed back into <a href="single-file-pipeline.html">Single-File Pipeline</a>:</p>
+<pre class="highlight"><code class="language-bash">bfs pipeline \
+  --input-path /data/experiment_001.nd2 \
+  --output-dir /path/to/project \
+  --channels H2B,Membrane,BF \
+  --seg-model-nuc /models/.../H2B_3D_best.pth \
+  --save-params-csv /path/to/project/configs/captured.csv \
+  --gpu</code></pre>
+</li>
+<li>
+<p><strong>Track from a mask folder.</strong> Standalone tracking with explicit flags:</p>
+<pre class="highlight"><code class="language-bash">bfs track \
+  --masks-dir /path/to/project/segmented/Raw_Crop_3d_flows \
+  --search-radius 50 \
+  --gap-frames 2 \
+  --min-track-length 3 \
+  --output-dir /path/to/project \
+  --gpu</code></pre>
+</li>
+<li>
+<p><strong>Postprocess to OME-Zarr.</strong></p>
+<pre class="highlight"><code class="language-bash">bfs postprocess \
+  --project-dir /path/to/project \
+  --zarr-format 2 \
+  --xy-chunk 256</code></pre>
+</li>
+</ol>
+</details>
+<hr />
+<h2 id="use-it-from-a-script-or-ci">Use it from a script or CI</h2>
+<p>Wrap the same commands in a bash script or invoke from <code>subprocess</code> in Python. A minimal CI fragment:</p>
+<pre class="highlight"><code class="language-bash">#!/usr/bin/env bash
+set -euo pipefail
+
+PROJECT=/tmp/bfs_ci_run
+INPUT=/data/ci/sample.nd2
+
+bfs pipeline \
+  --input-path "$INPUT" \
+  --output-dir "$PROJECT" \
+  --channels H2B \
+  --seg-model-nuc /models/H2B_3D_best.pth \
+  --stages preprocess,segment,features \
+  --gpu
+
+# Smoke test (handles zero, one, or many .parquet outputs).
+compgen -G "$PROJECT/features/*.parquet" &gt; /dev/null</code></pre>
+<hr />
+<h2 id="outputs">Outputs</h2>
+<p>Same layout as the other workflows. See <a href="gui-to-batch.html#outputs">GUI to Headless Batch</a>.</p>
+<hr />
+<h2 id="verify-it-worked">Verify it worked</h2>
+<ol>
+<li><strong>Exit code is 0.</strong> Check <code>$?</code> after each <code>bfs</code> command.</li>
+<li><strong>Capture file present</strong> if you used <code>--save-params-csv</code> — open it and confirm the values are what you intended to pass.</li>
+<li><strong>Manifest hash matches your captured CSV.</strong> This proves the run is reproducible from the captured CSV alone.</li>
+</ol>
+<hr />
+<h2 id="troubleshooting">Troubleshooting</h2>
+<dl>
+<dt><strong><code>bfs params</code> cannot find the flag I want</strong></dt>
+<dd>The parameter may be stage-scoped. Try <code>bfs params --stage &lt;stage&gt;</code> or <code>bfs params --search &lt;substring&gt;</code>. CLI flags are kebab-case versions of the CSV <code>snake_case</code> keys.</dd>
+<dt><strong>Boolean flags not behaving as expected</strong></dt>
+<dd>Use <code>--flag true</code> or <code>--flag false</code> (Python Fire convention) rather than bare <code>--flag</code> / <code>--no-flag</code>.</dd>
+<dt><strong>Long argument list is unreadable</strong></dt>
+<dd>Either capture to a CSV with <code>--save-params-csv</code> and switch to <a href="single-file-pipeline.html">Single-File Pipeline</a>, or split the arguments across lines with backslashes (as in the examples above) and check the script into version control.</dd>
+<dt><strong>Different result than the GUI run</strong></dt>
+<dd>You are missing a parameter that has a non-default value in the GUI. Use <code>--params-csv</code> plus selective overrides instead, or compare the captured CSV to the GUI-saved CSV to find the diff.</dd>
+</dl>
+<hr />
+<h2 id="try-it-with-sample-data">Try it with sample data</h2>
+<blockquote>
+<p><strong>Note:</strong> Replace <code>/data/bfs_sample/sample.nd2</code> with any small ND2/CZI/OME-TIFF/TIFF file you have on hand.</p>
+</blockquote>
+<pre class="highlight"><code class="language-bash">bfs pipeline \
+  --input-path /data/bfs_sample/sample.nd2 \
+  --output-dir /tmp/bfs_sample_direct \
+  --channels nuclei \
+  --stages preprocess,segment,features \
+  --save-params-csv /tmp/bfs_sample_direct/configs/captured.csv \
+  --gpu</code></pre>
+<hr />
+<h2 id="next-steps">Next steps</h2>
+<ul>
+<li>Round-trip the captured CSV: feed <code>/tmp/.../captured.csv</code> to <a href="single-file-pipeline.html">Single-File Pipeline</a> on a new file.</li>
+<li>Hook BFS2 into another Python program: <a href="python-api-and-service.html">Python API and FastAPI Service</a>.</li>
+<li>Full flag reference: <a href="../cli/">CLI Usage</a>.</li>
+</ul>
+
+    <section class="changelog">
+      <h2>Changelog for this page</h2>
+      
+      <table>
+        <thead>
+          <tr><th>SHA</th><th>When</th><th>Change</th></tr>
+        </thead>
+        <tbody>
+          
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/ce4018788a5b0c96bc7cbe9ac1593bb3cae62640">ce40187</a></td>
+            <td class="when">2026-05-10</td>
+            <td>fix(docs): switch rendered HTML links to GitHub Pages + fix mike alias-type (#234)</td>
+          </tr>
+          
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/1d51be67036f658e1cb116820d2322614d880436">1d51be6</a></td>
+            <td class="when">2026-05-10</td>
+            <td>fix(docs): use htmlpreview.github.io for HTML links + harden Pages deploy (#231)</td>
+          </tr>
+          
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/ad42f0a1a5cab414728de6a09b3abef7319090d8">ad42f0a</a></td>
+            <td class="when">2026-05-10</td>
+            <td>docs(workflows): add step-by-step example workflow guides (#230)</td>
+          </tr>
+          
+        </tbody>
+      </table>
+      
+    </section>
+
+    <section class="feedback">
+      <h2>Living document</h2>
+      <p>This page evolves with user feedback. The button below opens a structured GitHub Issue with the page URL and source-version hash pre-filled — readers don't edit the workflow Markdown directly; maintainers triage the issue and update the source.</p>
+      <div class="actions">
+        
+        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/direct-cli%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/direct-cli.html&commit=ce4018788a5b0c96bc7cbe9ac1593bb3cae62640" target="_blank" rel="noopener">Suggest changes</a>
+        
+      </div>
+      
+      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/ce4018788a5b0c96bc7cbe9ac1593bb3cae62640"><code>ce40187</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
+      
+    </section>
+
+    
+  </main>
+
+  
+</div>
+
+
+</body>
+</html>
