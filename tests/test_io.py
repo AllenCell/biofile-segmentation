@@ -761,11 +761,11 @@ class TestRebuildSceneListsFromPositions:
         assert reader.scene_positions[1] == (500.0, 600.0)
         assert len(reader.scene_names) == 2
 
-    def test_pads_missing_scenes_with_nan(self):
-        """Pads scene lists with NaN when x_arr shorter than num_scenes * frames_per_scene."""
+    def test_filters_phantom_scenes_beyond_position_data(self):
+        """Filters out planned-but-not-acquired scenes when position data is shorter."""
         from unittest.mock import MagicMock, patch
 
-        # 3 expected scenes but only data for 1
+        # 3 planned scenes (XYPosLoop) but only data for 1
         reader = self._make_reader(num_z=2, num_timepoints=1, num_scenes=3)
         reader._chunkmap = {b"CustomData|X!": (0, 100), b"CustomData|Y!": (100, 100)}
 
@@ -781,13 +781,94 @@ class TestRebuildSceneListsFromPositions:
         with patch("nd2._parse._chunk_decode.read_nd2_chunk", side_effect=mock_read_chunk):
             reader._rebuild_scene_lists_from_positions()
 
-        assert len(reader.scene_positions) == 3
-        assert len(reader.scene_names) == 3
-        # Last two scenes should be NaN padded
-        import math
+        # Only 1 acquired scene, phantom scenes filtered out
+        assert len(reader.scene_positions) == 1
+        assert len(reader.scene_names) == 1
+        assert reader.num_scenes == 1
+        assert reader.scene_positions[0] == (100.0, 200.0)
 
-        assert math.isnan(reader.scene_positions[1][0])
-        assert math.isnan(reader.scene_positions[2][0])
+    def test_filters_nan_position_scenes(self):
+        """Filters out scenes where position data is all NaN (unchecked in NIS-Elements)."""
+        from unittest.mock import MagicMock, patch
+
+        # 3 planned scenes, 2 with data, 1 with NaN positions
+        reader = self._make_reader(num_z=2, num_timepoints=1, num_scenes=3)
+        reader._chunkmap = {b"CustomData|X!": (0, 100), b"CustomData|Y!": (100, 100)}
+
+        x_data = np.array([100.0, 100.0, 500.0, 500.0, np.nan, np.nan], dtype=np.float64)
+        y_data = np.array([200.0, 200.0, 600.0, 600.0, np.nan, np.nan], dtype=np.float64)
+
+        def mock_read_chunk(file, offset):
+            return x_data.tobytes() if offset == 0 else y_data.tobytes()
+
+        reader._parse_multipoint_names = MagicMock(return_value={})
+        reader._estimate_well_ids = MagicMock()
+
+        with patch("nd2._parse._chunk_decode.read_nd2_chunk", side_effect=mock_read_chunk):
+            reader._rebuild_scene_lists_from_positions()
+
+        # Only 2 acquired scenes, NaN scene filtered out
+        assert len(reader.scene_positions) == 2
+        assert len(reader.scene_names) == 2
+        assert reader.num_scenes == 2
+
+    def test_handles_partial_nan_within_scene_chunk(self):
+        """Retains scenes with mixed valid/NaN positions and computes mean from valid values."""
+        from unittest.mock import MagicMock, patch
+
+        # 1 scene, 2 frames (num_z=2), but one frame has NaN position
+        reader = self._make_reader(num_z=2, num_timepoints=1, num_scenes=1)
+        reader._chunkmap = {b"CustomData|X!": (0, 100), b"CustomData|Y!": (100, 100)}
+
+        x_data = np.array([100.0, np.nan], dtype=np.float64)
+        y_data = np.array([200.0, np.nan], dtype=np.float64)
+
+        def mock_read_chunk(file, offset):
+            return x_data.tobytes() if offset == 0 else y_data.tobytes()
+
+        reader._parse_multipoint_names = MagicMock(return_value={})
+        reader._estimate_well_ids = MagicMock()
+
+        with patch("nd2._parse._chunk_decode.read_nd2_chunk", side_effect=mock_read_chunk):
+            reader._rebuild_scene_lists_from_positions()
+
+        # Scene should be retained with position computed from the valid frame only
+        assert len(reader.scene_positions) == 1
+        assert reader.scene_positions[0] == (100.0, 200.0)
+        assert reader.num_scenes == 1
+
+    def test_filters_nan_scenes_in_middle(self):
+        """Finds acquired scenes even when they are sandwiched between NaN scenes."""
+        from unittest.mock import MagicMock, patch
+
+        # 5 planned scenes: first 1 NaN, middle 2 acquired, last 2 NaN
+        reader = self._make_reader(num_z=2, num_timepoints=1, num_scenes=5)
+        reader._chunkmap = {b"CustomData|X!": (0, 100), b"CustomData|Y!": (100, 100)}
+
+        x_data = np.array(
+            [np.nan, np.nan, 300.0, 300.0, 700.0, 700.0, np.nan, np.nan, np.nan, np.nan],
+            dtype=np.float64,
+        )
+        y_data = np.array(
+            [np.nan, np.nan, 400.0, 400.0, 800.0, 800.0, np.nan, np.nan, np.nan, np.nan],
+            dtype=np.float64,
+        )
+
+        def mock_read_chunk(file, offset):
+            return x_data.tobytes() if offset == 0 else y_data.tobytes()
+
+        reader._parse_multipoint_names = MagicMock(return_value={})
+        reader._estimate_well_ids = MagicMock()
+
+        with patch("nd2._parse._chunk_decode.read_nd2_chunk", side_effect=mock_read_chunk):
+            reader._rebuild_scene_lists_from_positions()
+
+        # Only 2 acquired scenes, NaN scenes at start and end filtered out
+        assert len(reader.scene_positions) == 2
+        assert len(reader.scene_names) == 2
+        assert reader.num_scenes == 2
+        assert reader.scene_positions[0] == (300.0, 400.0)
+        assert reader.scene_positions[1] == (700.0, 800.0)
 
     def test_uses_channel_factor_for_separate_channels(self):
         """frames_per_scene accounts for separate-channel layout."""

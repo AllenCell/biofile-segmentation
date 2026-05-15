@@ -125,7 +125,7 @@ def build_spec(
 
     datas_str = repr(datas)
 
-    exe_name = "BFS2-Installer"
+    exe_name = f"BFS2-v{version}-Installer"
     if IS_WINDOWS:
         exe_name += ".exe"
 
@@ -293,7 +293,7 @@ def main():
         sys.exit(1)
 
     # Find the output
-    exe_name = "BFS2-Installer.exe" if IS_WINDOWS else "BFS2-Installer"
+    exe_name = f"BFS2-v{version}-Installer.exe" if IS_WINDOWS else f"BFS2-v{version}-Installer"
     exe_path = output_dir / exe_name
     if exe_path.exists():
         size_mb = exe_path.stat().st_size / (1024 * 1024)
