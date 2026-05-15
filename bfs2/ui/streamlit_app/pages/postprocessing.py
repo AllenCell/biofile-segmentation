@@ -556,31 +556,61 @@ def _apply_dataset_layout(package_items: list[PackageItem], dataset_name: str) -
     return laid_out
 
 
+def _resolve_tiff_targets(
+    tiff_targets: list[TiffTarget],
+    selected_labels: list[str],
+) -> list[TiffTarget]:
+    """Empty selection means every TIFF target visible after checkbox filtering.
+
+    `tiff_targets` is already filtered by the include-image / include-mask
+    checkboxes, so falling back to the full list respects those toggles.
+    """
+    if not selected_labels:
+        return list(tiff_targets)
+    return [t for t in tiff_targets if t["label"] in selected_labels]
+
+
 # =============================================================================
 # HELPER: Discover Zarr directories
 # =============================================================================
 
 
+@st.cache_data(ttl=30, show_spinner=False)
 def _discover_zarr_folders(project_root: Path) -> list[ZarrFolder]:
     """Scan project_root for directories containing .zarr files.
 
     Groups by parent directory (e.g., "FixedOffsetCorrected", "Raw"),
     not by individual .zarr file. Returns one entry per directory with
     a count of zarr files inside it.
+
+    Cached for 30s to keep widget interactions snappy. Callers that mutate
+    the project tree (e.g., after conversion completes) should invoke
+    ``_discover_zarr_folders.clear()`` to force a refresh.
     """
     from collections import defaultdict
 
     if not project_root.is_dir():
         return []
 
-    # Group zarr files by their immediate parent directory
+    # Walk only until we hit a `.zarr` directory — don't descend into the
+    # pyramid/chunk tree underneath. ``rglob("*.zarr")`` would otherwise scan
+    # every chunk directory inside each store, which is the slow path.
     dir_zarrs: dict[str, list[Path]] = defaultdict(list)
-    for zarr_path in sorted(project_root.rglob("*.zarr")):
-        if not zarr_path.is_dir():
-            continue
-        # The parent directory is the grouping key (e.g., ZarrOut/Raw)
-        parent = zarr_path.parent
-        dir_zarrs[str(parent)].append(zarr_path)
+
+    def _walk(directory: Path) -> None:
+        try:
+            entries = list(directory.iterdir())
+        except OSError:
+            return
+        for entry in entries:
+            if not entry.is_dir():
+                continue
+            if entry.suffix == ".zarr":
+                dir_zarrs[str(entry.parent)].append(entry)
+                continue  # don't descend into zarr internals
+            _walk(entry)
+
+    _walk(project_root)
 
     folders: list[ZarrFolder] = []
     for parent_str, zarr_paths in sorted(dir_zarrs.items()):
@@ -611,8 +641,14 @@ def _discover_zarr_folders(project_root: Path) -> list[ZarrFolder]:
     return folders
 
 
+@st.cache_data(ttl=30, show_spinner=False)
 def _discover_packaging_artifacts(project_root: Path) -> list[PackageItem]:
-    """Discover non-zarr outputs that should be packageable in postprocessing."""
+    """Discover non-zarr outputs that should be packageable in postprocessing.
+
+    Cached for 30s to keep widget interactions snappy. Callers that mutate
+    the project tree should invoke ``_discover_packaging_artifacts.clear()``
+    to force a refresh.
+    """
     artifacts: list[PackageItem] = []
     seen_paths: set[Path] = set()
 
@@ -652,7 +688,23 @@ def _discover_packaging_artifacts(project_root: Path) -> list[PackageItem]:
             if file_path.is_file():
                 add_file(file_path, group)
 
-    for file_path in sorted(project_root.rglob("*.csv")):
+    # Walk project tree for tracking CSVs but skip the zarr chunk forest. With
+    # pyramid OME-Zarr stores there are tens of thousands of chunk directories
+    # under every .zarr; rglob would scan them all.
+    def _walk_skipping_zarrs(root: Path):
+        try:
+            entries = list(root.iterdir())
+        except OSError:
+            return
+        for entry in entries:
+            if entry.is_dir():
+                if entry.suffix == ".zarr":
+                    continue
+                yield from _walk_skipping_zarrs(entry)
+            elif entry.is_file() and entry.suffix == ".csv":
+                yield entry
+
+    for file_path in sorted(_walk_skipping_zarrs(project_root)):
         lower_parts = {part.lower() for part in file_path.parts}
         # Skip files that belong to performance_reports or configs directories
         if "performance_reports" in lower_parts or "configs" in lower_parts:
@@ -744,11 +796,15 @@ def render_postprocessing_page():
             pruned = [label for label in current_selection if label in available_target_labels]
             st.session_state["post_selected_tiff_targets"] = pruned if pruned else default_labels
         st.multiselect(
-            "Select folders or subfolders to convert",
+            "Select folders or subfolders to convert (leave empty for all)",
             options=available_target_labels,
             key="post_selected_tiff_targets",
             on_change=_on_change_pipe_delimited("post_selected_tiff_targets", "post_selected_tiff_targets"),
-            help="Select an entire top-level folder (`*`) to include all first-level TIFF subfolders, or select any recursive subfolder branch/leaf containing TIFFs",
+            help=(
+                "Empty selection means every TIFF folder whose category (image/mask) is checked above. "
+                "Select an entire top-level folder (`*`) to include all first-level TIFF subfolders, "
+                "or select any recursive subfolder branch/leaf containing TIFFs."
+            ),
         )
 
         if tiff_targets:
@@ -928,7 +984,7 @@ def render_postprocessing_page():
 
         available_channels = _discover_channel_indices(
             params,
-            [t for t in tiff_targets if t["label"] in sm.get("post_selected_tiff_targets", [])],
+            _resolve_tiff_targets(tiff_targets, sm.get("post_selected_tiff_targets", [])),
         )
         selected_channel_indices: list[int] = []
         selected_channel_names: list[str] = []
@@ -1097,7 +1153,7 @@ def render_postprocessing_page():
             _run_zarr_conversion(
                 project_root=project_root,
                 all_targets=tiff_targets,
-                selected_targets=[t for t in tiff_targets if t["label"] in sm.get("post_selected_tiff_targets", [])],
+                selected_targets=_resolve_tiff_targets(tiff_targets, sm.get("post_selected_tiff_targets", [])),
                 output_dir_name=sm.get("post_output_dir_name", "ZarrOut"),
                 chunk_mode=chunk_mode,
                 xy_chunk=int(sm.get("post_xy_chunk", 1024)),
@@ -1175,10 +1231,11 @@ def render_postprocessing_page():
     if "post_selected_zarr_dirs" not in st.session_state:
         st.session_state["post_selected_zarr_dirs"] = default_zarrs
     st.multiselect(
-        "Select zarr directories to copy/manifest",
+        "Select zarr directories (leave empty for all in checked categories)",
         options=available_zarrs,
         key="post_selected_zarr_dirs",
         on_change=_on_change_zarr_dirs,
+        help="Empty selection means every zarr whose category (image/mask) is checked above.",
     )
 
     st.markdown("**Artifact Packaging**")
@@ -1195,7 +1252,9 @@ def render_postprocessing_page():
 
     artifact_c4, artifact_c5 = st.columns(2)
     with artifact_c4:
-        sm.checkbox("Include performance reports", "post_include_performance_report_artifacts", default=True)
+        # Off by default — performance_reports can have hundreds of files per
+        # project, drowning out the items users actually want to package.
+        sm.checkbox("Include performance reports", "post_include_performance_report_artifacts", default=False)
     with artifact_c5:
         sm.checkbox("Include configs", "post_include_config_artifacts", default=True)
 
@@ -1240,12 +1299,14 @@ def render_postprocessing_page():
                 if label in available_artifact_labels
             ]
         st.multiselect(
-            "Select artifact files to copy/manifest",
+            "Select artifact files (leave empty for all in checked categories)",
             options=available_artifact_labels,
             key="post_selected_artifact_items",
             on_change=_on_change_artifact_items,
+            help="Empty selection means every artifact whose category is checked above.",
         )
-        selected_artifact_labels = sm.get("post_selected_artifact_items", [])
+        # Empty selection = include every artifact whose category is checked.
+        selected_artifact_labels = sm.get("post_selected_artifact_items", []) or available_artifact_labels
         selected_artifact_items = [item for item in artifact_items if item["label"] in selected_artifact_labels]
     else:
         st.caption("No artifacts found yet. Checked artifact types will be included when they are produced.")
@@ -1313,11 +1374,16 @@ def render_postprocessing_page():
     )
 
     selected_zarr_items: list[PackageItem] = []
-    _selected_zarrs = sm.get("post_selected_zarr_dirs", [])
+    # Empty selection = include every zarr that matches the include checkboxes.
+    # Lets users skip the multiselect entirely and still get a sensible default.
+    _selected_zarrs = sm.get("post_selected_zarr_dirs", []) or available_zarrs
     _zarr_out_prefix = sm.get("post_output_dir_name", "ZarrOut")
     for zf in zarr_folders:
         if zf["name"] in _selected_zarrs:
-            items = scan_zarr_outputs(zf["path"], recursive=True)
+            # Skip per-chunk size walk on page render — pyramid OME-Zarr stores
+            # have tens of thousands of chunk files. Sizes are recomputed lazily
+            # only when generating CSV manifests (the only consumer of size_mb).
+            items = scan_zarr_outputs(zf["path"], recursive=True, compute_size=False)
             # Build the project-relative folder path without ZarrOut prefix
             zf_rel = str(zf["name"]).replace("\\", "/")
             if zf_rel.startswith(f"{_zarr_out_prefix}/"):
@@ -1398,7 +1464,7 @@ def render_postprocessing_page():
             _run_zarr_conversion(
                 project_root=project_root,
                 all_targets=tiff_targets,
-                selected_targets=[t for t in tiff_targets if t["label"] in sm.get("post_selected_tiff_targets", [])],
+                selected_targets=_resolve_tiff_targets(tiff_targets, sm.get("post_selected_tiff_targets", [])),
                 output_dir_name=sm.get("post_output_dir_name", "ZarrOut"),
                 chunk_mode=chunk_mode,
                 xy_chunk=int(sm.get("post_xy_chunk", 1024)),
@@ -1663,6 +1729,10 @@ def _run_zarr_conversion(
 
     overall_progress.progress(1.0, text="Conversion complete!")
     st.success(f"OME-Zarr conversion finished for {total} folder(s)")
+    # New zarrs were just written — invalidate cached discovery so the next
+    # render lists them.
+    _discover_zarr_folders.clear()
+    _discover_packaging_artifacts.clear()
 
 
 # =============================================================================

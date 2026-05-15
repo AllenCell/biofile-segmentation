@@ -155,8 +155,13 @@ def _has_zarr_children(path: Path) -> bool:
 _MASK_KEYWORDS = {"mask", "track", "segment", "tracked", "segmented"}
 
 
+@st.cache_data(ttl=10, show_spinner=False)
 def scan_mask_directories(project_root: Path) -> list[tuple[str, str]]:
-    """Scan project for available mask directories."""
+    """Scan project for available mask directories.
+
+    Cached for 10s so widget reruns don't re-walk the project tree (rglob
+    over many .tif files dominated page-toggle latency on large projects).
+    """
     available = []
 
     # Check for tracked masks in tracked/ folder
@@ -218,8 +223,12 @@ def scan_mask_directories(project_root: Path) -> list[tuple[str, str]]:
     return available
 
 
+@st.cache_data(ttl=10, show_spinner=False)
 def scan_image_directories(project_root: Path) -> list[tuple[str, str]]:
-    """Scan project for available image/raw directories."""
+    """Scan project for available image/raw directories.
+
+    Cached for 10s; see scan_mask_directories for rationale.
+    """
     available = []
 
     # Check preprocessed directory for image subdirs
@@ -270,6 +279,7 @@ def scan_image_directories(project_root: Path) -> list[tuple[str, str]]:
     return available
 
 
+@st.cache_data(ttl=10, show_spinner=False)
 def scan_prediction_files(project_root: Path) -> list[Path]:
     """Scan project for all available prediction CSV files.
 
@@ -278,6 +288,7 @@ def scan_prediction_files(project_root: Path) -> list[Path]:
     ``pos1_predictions.csv``).  Skips version-control and cache directories.
 
     Returns a deduplicated list sorted by modification time (newest first).
+    Cached for 10s; see scan_mask_directories for rationale.
     """
     skip_dirs = {".git", "__pycache__", ".mypy_cache", ".ruff_cache", "node_modules", ".tox", ".venv", "venv"}
     seen: set[Path] = set()
@@ -293,6 +304,49 @@ def scan_prediction_files(project_root: Path) -> list[Path]:
 
     prediction_files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
     return prediction_files
+
+
+def _file_mtime(path_str: str) -> int:
+    """Return the file's nanosecond mtime, or 0 if it doesn't exist.
+
+    Returns int (not float) so it can participate in `st.cache_data` keys
+    without underscore prefixing (Streamlit excludes ``_``-prefixed params
+    from cache hashing).
+    """
+    try:
+        return Path(path_str).stat().st_mtime_ns
+    except OSError:
+        return 0
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def _load_features_preview(path_str: str, mtime_ns: int) -> tuple[int, list[str], pd.DataFrame]:
+    """Load (row count, column list, 3-row head) for the features file.
+
+    Keyed on path + mtime_ns so edits invalidate the cache. ``mtime_ns``
+    must not start with ``_`` — Streamlit drops underscore-prefixed
+    parameters from the cache key, which would mask file edits until TTL
+    expiry. Cached so the Debug expander doesn't re-read large feature
+    files on every rerun.
+    """
+    del mtime_ns  # part of the cache key only
+    if path_str.endswith(".parquet"):
+        df = pd.read_parquet(path_str)
+    else:
+        df = pd.read_csv(path_str)
+    return len(df), list(df.columns), df.head(3).copy()
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def _read_model_bytes(path_str: str, mtime_ns: int) -> bytes:
+    """Read a trained-model file into memory, keyed on path + mtime_ns.
+
+    See ``_load_features_preview`` for the underscore-prefix caveat.
+    Avoids re-reading the (often large) pickle on every page rerun.
+    """
+    del mtime_ns  # part of the cache key only
+    with open(path_str, "rb") as f:
+        return f.read()
 
 
 def get_default_mitotic_classes():
@@ -905,15 +959,18 @@ def render_training_data_tab(params: dict, project_root: Path):
     annotations_path = get_state("cls_annotations_path")
 
     if features_path:
-        with st.expander("Debug: Sample Data"):
+        # Gated behind a button: previously the read ran on every rerun
+        # because Streamlit executes code inside `st.expander(...)` even
+        # when the expander is collapsed, making unrelated toggles on the
+        # page (e.g. Template Source) re-read the entire features file.
+        if st.button("Show / Hide Sample Data", key="cls_toggle_sample_data"):
+            set_state("cls_sample_data_visible", not bool(get_state("cls_sample_data_visible", False)))
+        if bool(get_state("cls_sample_data_visible", False)):
             try:
-                if features_path.endswith(".parquet"):
-                    df = pd.read_parquet(features_path)
-                else:
-                    df = pd.read_csv(features_path)
-                st.write(f"**Features:** {len(df)} rows, {len(df.columns)} columns")
-                st.write("**Sample columns:**", list(df.columns[:10]))
-                st.dataframe(df.head(3))
+                n_rows, columns, head_df = _load_features_preview(features_path, _file_mtime(features_path))
+                st.write(f"**Features:** {n_rows} rows, {len(columns)} columns")
+                st.write("**Sample columns:**", list(columns[:10]))
+                st.dataframe(head_df)
             except Exception as e:
                 st.error(f"Could not load features: {e}")
 
@@ -1342,8 +1399,10 @@ def render_model_management_tab(params: dict, project_root: Path):
 
             export_path = models_dir / model_to_export
             if export_path.exists():
-                with open(export_path, "rb") as f:
-                    model_bytes = f.read()
+                # Read once and cache by (path, mtime); previously the
+                # whole pickle was read into memory on every page rerun,
+                # which made unrelated widget toggles slow.
+                model_bytes = _read_model_bytes(str(export_path), _file_mtime(str(export_path)))
                 st.download_button(
                     label="Download Model File",
                     data=model_bytes,
