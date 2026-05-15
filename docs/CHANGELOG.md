@@ -5,6 +5,20 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.6.1](https://github.com/AllenCell/biofile-segmentation/compare/v2.6.0...v2.6.1) (2026-04-12)
+
+
+### Fixed
+
+* **docker:** use cache mode=min to prevent disk exhaustion on GHA runner ([#150](https://github.com/AllenCell/biofile-segmentation/pull/150), [c672480](https://github.com/AllenCell/biofile-segmentation/commit/c672480793ab47e021a770380429562d644f6091))
+* **install:** patch BFS2_BRANCH in installer build, add version-aware source reuse ([#151](https://github.com/AllenCell/biofile-segmentation/pull/151), [6f92d0c](https://github.com/AllenCell/biofile-segmentation/commit/6f92d0cc0bb02d16ed8069eb3a3b5aef4c11552e))
+* **plugins:** fix spheroid thickness auto-discovery to find *_cp_masks.tif ([#152](https://github.com/AllenCell/biofile-segmentation/pull/152), [73f65eb](https://github.com/AllenCell/biofile-segmentation/commit/73f65eb29aca3f1b917ae462b55c16c5f9a02c9b))
+* **plugins:** resolve CodeRabbit review issues ([#152](https://github.com/AllenCell/biofile-segmentation/pull/152), [6cbe31f](https://github.com/AllenCell/biofile-segmentation/commit/6cbe31fc7bb1995eb0cc899b03d5bd9d997504e7))
+* **plugins:** resolve second round of CodeRabbit review issues ([#152](https://github.com/AllenCell/biofile-segmentation/pull/152), [3d922a4](https://github.com/AllenCell/biofile-segmentation/commit/3d922a4af17238d22d678dfdd1ae7f5150727a41))
+* **plugins:** use source-specific globs and add explicit path overrides ([#152](https://github.com/AllenCell/biofile-segmentation/pull/152), [1ccfb2f](https://github.com/AllenCell/biofile-segmentation/commit/1ccfb2fae415d321867ffdec32558adc19096ae5))
+* **review:** resolve all CodeRabbit issues from PR [#151](https://github.com/AllenCell/biofile-segmentation/pull/151) ([d9c45b4](https://github.com/AllenCell/biofile-segmentation/commit/d9c45b4659eb48dcc95673235dbc462d59edd6da))
+* **review:** use tomllib for version parsing instead of fragile regex ([#151](https://github.com/AllenCell/biofile-segmentation/pull/151), [79435ea](https://github.com/AllenCell/biofile-segmentation/commit/79435eaaa69090e7e5946d3f924c128754be2bc9))
+
 ## [2.6.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.5.0...v2.6.0) (2026-04-11)
 
 
