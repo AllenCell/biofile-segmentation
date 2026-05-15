@@ -1,7 +1,7 @@
 # Single-File Pipeline
 
 <!-- bfs:md-only-banner-start -->
-> 🌐 **Prefer the styled version?** View it rendered: [interactive HTML page](https://htmlpreview.github.io/?https://github.com/AllenCell/biofile-segmentation/blob/main/docs/workflows/single-file-pipeline.html). The live [docs site](https://allencell.github.io/biofile-segmentation/workflows/single-file-pipeline/) deploys after each merge to `main`.
+> 🌐 **Prefer the styled version?** View it rendered: [interactive HTML page](https://allencell.github.io/biofile-segmentation/latest/workflows/single-file-pipeline.html). The live [docs site](https://allencell.github.io/biofile-segmentation/workflows/single-file-pipeline/) deploys after each merge to `main`.
 <!-- bfs:md-only-banner-end -->
 
 Run the full BFS2 pipeline on **one** input file using a previously saved `processing_parameters.csv`. Same configuration as your GUI session, just pointed at a different file.

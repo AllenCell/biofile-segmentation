@@ -1,7 +1,7 @@
 # Training recipes
 
 <!-- bfs:md-only-banner-start -->
-> 🌐 **Try the interactive board.** This page ships as both Markdown (here) and an interactive HTML page with a drag-and-drop progress board — view it rendered: [training board](https://htmlpreview.github.io/?https://github.com/AllenCell/biofile-segmentation/blob/main/docs/workflows/training/board.html).
+> 🌐 **Try the interactive board.** This page ships as both Markdown (here) and an interactive HTML page with a drag-and-drop progress board — view it rendered: [training board](https://allencell.github.io/biofile-segmentation/latest/workflows/training/board.html).
 <!-- bfs:md-only-banner-end -->
 
 Six modality-specific BFS2 recipes, each pinned to one acquisition setup and one analysis goal. An interactive [progress board](board.html) lives alongside this page — drag a recipe between columns as you complete training; the board persists in `localStorage` and exports a markdown record on demand.
