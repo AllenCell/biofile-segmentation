@@ -217,10 +217,15 @@ def compute_track_statistics_gpu(
 
         per_frame = []
         for i, nucleus in enumerate(sorted_nuclei):
+            centroid = nucleus.centroid if nucleus.centroid is not None else (0.0, 0.0, 0.0)
             frame_stats = {
                 "timepoint": nucleus.timepoint,
                 "object_id": nucleus.label_id,
                 "track_id": track_id,
+                # Centroid position (z, y, x order in Nucleus)
+                "centroid_z": float(centroid[0]),
+                "centroid_y": float(centroid[1]),
+                "centroid_x": float(centroid[2]),
                 # CellProfiler metrics
                 "lifetime": i + 1,
                 "integrated_distance": float(integrated_dists[i]),
@@ -365,6 +370,9 @@ def generate_statistics_dataframe(
         "timepoint",
         "object_id",
         "track_id",
+        "centroid_z",
+        "centroid_y",
+        "centroid_x",
         "lifetime",
         "final_age",
         "integrated_distance",

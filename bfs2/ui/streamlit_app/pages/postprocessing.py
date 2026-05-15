@@ -119,9 +119,10 @@ def _discover_tiff_targets(tiff_folders: list[dict[str, Any]]) -> list[dict[str,
         folder_path = Path(folder["path"])
         dir_infos: list[dict[str, Any]] = []
 
+        _skip_folders = {"sensorqc", "preprocesscrops", "roi_viz", "qc", "thumbnails", "preview", "__pycache__"}
         for dir_path in [folder_path, *sorted(p for p in folder_path.rglob("*") if p.is_dir())]:
             rel_path = dir_path.relative_to(folder_path)
-            if any(part.startswith(".") for part in rel_path.parts):
+            if any(part.startswith(".") or part.lower() in _skip_folders for part in rel_path.parts):
                 continue
             direct_tif_count = sum(
                 1 for f in dir_path.glob("*") if f.is_file() and f.suffix.lower() in (".tif", ".tiff")
@@ -500,15 +501,17 @@ def render_postprocessing_page():
         with col_img:
             include_images = st.checkbox(
                 "Include image folders",
-                value=True,
+                value=_param_as_bool(params, "post_include_image_folders", True),
                 key="post_include_image_folders",
             )
+            set_param("post_include_image_folders", str(include_images).lower(), save=False)
         with col_mask:
             include_masks = st.checkbox(
                 "Include mask folders",
-                value=True,
+                value=_param_as_bool(params, "post_include_mask_folders", True),
                 key="post_include_mask_folders",
             )
+            set_param("post_include_mask_folders", str(include_masks).lower(), save=False)
 
         # Filter folder list and expand into selectable subfolder targets
         filtered_folders = [
@@ -519,13 +522,21 @@ def render_postprocessing_page():
         tiff_targets = _discover_tiff_targets(filtered_folders)
         available_target_labels = [target["label"] for target in tiff_targets]
 
+        # Persist selection across page switches via session state
+        saved_selection = get_param(params, "post_selected_tiff_targets", "")
+        if saved_selection:
+            saved_labels = [s.strip() for s in str(saved_selection).split("|") if s.strip()]
+            default_labels = [label for label in saved_labels if label in available_target_labels]
+        else:
+            default_labels = available_target_labels
         selected_targets = st.multiselect(
             "Select folders or subfolders to convert",
             options=available_target_labels,
-            default=available_target_labels,
+            default=default_labels,
             key="post_selected_tiff_targets",
             help="Select an entire top-level folder (`*`) to include all first-level TIFF subfolders, or select any recursive subfolder branch/leaf containing TIFFs",
         )
+        set_param("post_selected_tiff_targets", "|".join(selected_targets), save=False)
 
         if tiff_targets:
             st.caption("Selecting `folder/*` expands to all first-level TIFF-bearing subfolders under that folder.")
@@ -535,14 +546,21 @@ def render_postprocessing_page():
 
         row1_c1, row1_c2, row1_c3 = st.columns(3)
         with row1_c1:
+            _chunk_mode_options = ["Auto", "Fixed", "NVMe"]
+            _saved_chunk_mode = str(get_param(params, "post_chunk_mode", "auto")).lower()
+            _chunk_mode_index = {"auto": 0, "fixed": 1, "nvme": 2}.get(_saved_chunk_mode, 0)
             chunk_mode_label = st.selectbox(
                 "Chunking Mode",
-                options=["Auto", "Fixed"],
-                index=0 if str(get_param(params, "post_chunk_mode", "auto")).lower() == "auto" else 1,
+                options=_chunk_mode_options,
+                index=_chunk_mode_index,
                 key="post_chunk_mode",
-                help="Auto picks chunk sizes from stack shape and dtype. Fixed uses the XY/Z values below.",
+                help=(
+                    "Auto picks chunk sizes from stack shape and dtype. "
+                    "Fixed uses the XY/Z values below. "
+                    "NVMe uses large chunks (2048 XY, full Z) optimized for NVMe SSD throughput."
+                ),
             )
-            chunk_mode = "auto" if chunk_mode_label == "Auto" else "fixed"
+            chunk_mode = {"Auto": "auto", "Fixed": "fixed", "NVMe": "nvme"}[chunk_mode_label]
             set_param("post_chunk_mode", chunk_mode, save=False)
 
         with row1_c2:
@@ -553,7 +571,7 @@ def render_postprocessing_page():
                 value=int(get_param(params, "post_xy_chunk", 1024)),
                 step=64,
                 key="post_xy_chunk",
-                disabled=chunk_mode == "auto",
+                disabled=chunk_mode in ("auto", "nvme"),
             )
             set_param("post_xy_chunk", str(xy_chunk), save=False)
 
@@ -573,9 +591,10 @@ def render_postprocessing_page():
             threads = st.number_input(
                 "Threads per Worker",
                 min_value=1,
-                max_value=32,
-                value=int(get_param(params, "post_threads", 8)),
+                max_value=256,
+                value=int(get_param(params, "post_threads", 16)),
                 key="post_threads",
+                help="Threads for parallel read+write I/O. 32-64 for NVMe with compression, 64-128 for uncompressed mmap.",
             )
             set_param("post_threads", str(threads), save=False)
 
@@ -587,7 +606,7 @@ def render_postprocessing_page():
                 value=int(get_param(params, "post_z_chunk", 64)),
                 step=1,
                 key="post_z_chunk",
-                disabled=chunk_mode == "auto",
+                disabled=chunk_mode in ("auto", "nvme"),
             )
             set_param("post_z_chunk", str(z_chunk), save=False)
 
@@ -601,7 +620,7 @@ def render_postprocessing_page():
             )
             set_param("post_workers", str(workers), save=False)
 
-        row3_c1, row3_c2, row3_c3 = st.columns(3)
+        row3_c1, row3_c2, row3_c3, row3_c4 = st.columns(4)
         with row3_c1:
             zarr_format_label = st.selectbox(
                 "Zarr Format",
@@ -619,7 +638,7 @@ def render_postprocessing_page():
                 value=_param_as_bool(params, "post_full_xy_chunk", False),
                 key="post_full_xy_chunk",
                 help="Uses the full Y/X dimensions of each stack as one chunk. Useful for small cropped stacks; often slower for large volumes.",
-                disabled=chunk_mode == "auto",
+                disabled=chunk_mode in ("auto", "nvme"),
             )
             set_param("post_full_xy_chunk", str(use_full_xy_chunk), save=False)
         with row3_c3:
@@ -628,9 +647,19 @@ def render_postprocessing_page():
                 value=_param_as_bool(params, "post_full_z_chunk", False),
                 key="post_full_z_chunk",
                 help="Uses the full Z depth of each stack as one chunk. Better for small crops; worse for large stacks because it reduces chunk parallelism.",
-                disabled=chunk_mode == "auto",
+                disabled=chunk_mode in ("auto", "nvme"),
             )
             set_param("post_full_z_chunk", str(use_full_z_chunk), save=False)
+        with row3_c4:
+            prefetch_readers = st.number_input(
+                "Prefetch I/O Readers",
+                min_value=1,
+                max_value=64,
+                value=int(get_param(params, "post_prefetch_readers", 4)),
+                key="post_prefetch_readers",
+                help="Background threads that pre-load TIF files into RAM so the GPU doesn't stall waiting for disk I/O. NVMe: 16-32, SATA SSD: 3-4, HDD: 2. Higher values (32-64) help saturate NVMe bandwidth.",
+            )
+            set_param("post_prefetch_readers", str(prefetch_readers), save=False)
 
         available_channels = _discover_channel_indices(
             params,
@@ -716,7 +745,9 @@ def render_postprocessing_page():
             )
         set_param("post_nvcomp_devices", nvcomp_devices, save=False)
 
-        st.caption("The writer currently emits resolution level 0 only. Downsampling/pyramid generation is separate from compression. Auto chunking targets practical chunk sizes from the actual volume shape.")
+        st.caption(
+            "The writer currently emits resolution level 0 only. Downsampling/pyramid generation is separate from compression. Auto chunking targets practical chunk sizes from the actual volume shape."
+        )
 
         # Voxel sizes (read-only from Load Data metadata)
         voxel_xy = get_param(params, "voxel_xy_um", None)
@@ -750,6 +781,30 @@ def render_postprocessing_page():
         )
         set_param("post_output_dir_name", output_dir_name, save=False)
 
+        # Layer name components for unique napari layer names
+        _layer_component_options = ["Folder", "Subfolder", "Position"]
+        _saved_layer_components = str(get_param(params, "post_layer_name_components", "Subfolder|Position"))
+        _default_components = [
+            c.strip() for c in _saved_layer_components.split("|") if c.strip() in _layer_component_options
+        ]
+        if not _default_components:
+            _default_components = ["Subfolder", "Position"]
+        layer_name_components = st.multiselect(
+            "Napari Layer Name Components",
+            options=_layer_component_options,
+            default=_default_components,
+            key="post_layer_name_components",
+            help=(
+                "Select which parts to include in napari layer names. "
+                "**Folder**: top-level folder (e.g. Preprocessed, Segmented). "
+                "**Subfolder**: the conversion target name (e.g. BROffsetCorrected_Denoised_Crop). "
+                "**Position**: scene/position name (e.g. S0). "
+                "Channel name is always appended. "
+                "Example: Folder+Subfolder+Position → Preprocessed_BROffsetCorrected_Crop_S0_488nm"
+            ),
+        )
+        set_param("post_layer_name_components", "|".join(layer_name_components), save=False)
+
         # --- Convert Button ---
         if st.button("Convert to OME-Zarr", type="primary", key="btn_convert_zarr"):
             save_params_csv_simple()
@@ -777,9 +832,11 @@ def render_postprocessing_page():
                 nvcomp_devices=nvcomp_devices,
                 threads=int(threads),
                 workers=int(workers),
+                prefetch_readers=int(prefetch_readers),
                 zarr_format=zarr_format_val,
                 voxel_xy=float(voxel_xy) if voxel_xy else None,
                 voxel_z=float(voxel_z) if voxel_z else None,
+                layer_name_components=layer_name_components,
             )
 
     st.divider()
@@ -803,15 +860,17 @@ def render_postprocessing_page():
     with col_img2:
         include_image_zarrs = st.checkbox(
             "Include image zarrs",
-            value=True,
+            value=_param_as_bool(params, "post_include_image_zarrs", True),
             key="post_include_image_zarrs",
         )
+        set_param("post_include_image_zarrs", str(include_image_zarrs).lower(), save=False)
     with col_mask2:
         include_mask_zarrs = st.checkbox(
             "Include mask zarrs",
-            value=True,
+            value=_param_as_bool(params, "post_include_mask_zarrs", True),
             key="post_include_mask_zarrs",
         )
+        set_param("post_include_mask_zarrs", str(include_mask_zarrs).lower(), save=False)
 
     available_zarrs = [
         zf["name"]
@@ -820,12 +879,20 @@ def render_postprocessing_page():
         or (zf["folder_type"] == "mask" and include_mask_zarrs)
     ]
 
+    saved_zarr_sel = get_param(params, "post_selected_zarr_dirs", "")
+    if saved_zarr_sel:
+        default_zarrs = [
+            s.strip() for s in str(saved_zarr_sel).split("|") if s.strip() and s.strip() in available_zarrs
+        ]
+    else:
+        default_zarrs = available_zarrs
     selected_zarrs = st.multiselect(
         "Select zarr directories to copy/manifest",
         options=available_zarrs,
-        default=available_zarrs,
+        default=default_zarrs,
         key="post_selected_zarr_dirs",
     )
+    set_param("post_selected_zarr_dirs", "|".join(selected_zarrs), save=False)
 
     st.markdown("**Artifact Packaging**")
     artifact_items = _discover_packaging_artifacts(project_root)
@@ -834,21 +901,24 @@ def render_postprocessing_page():
         with artifact_c1:
             include_features = st.checkbox(
                 "Include FEATURES",
-                value=True,
+                value=_param_as_bool(params, "post_include_feature_artifacts", True),
                 key="post_include_feature_artifacts",
             )
+            set_param("post_include_feature_artifacts", str(include_features).lower(), save=False)
         with artifact_c2:
             include_classification = st.checkbox(
                 "Include CLASSIFICATION",
-                value=True,
+                value=_param_as_bool(params, "post_include_classification_artifacts", True),
                 key="post_include_classification_artifacts",
             )
+            set_param("post_include_classification_artifacts", str(include_classification).lower(), save=False)
         with artifact_c3:
             include_tracking = st.checkbox(
                 "Include tracking CSVs",
-                value=True,
+                value=_param_as_bool(params, "post_include_tracking_artifacts", True),
                 key="post_include_tracking_artifacts",
             )
+            set_param("post_include_tracking_artifacts", str(include_tracking).lower(), save=False)
 
         enabled_groups = {
             group
@@ -862,15 +932,21 @@ def render_postprocessing_page():
         available_artifact_labels = [
             item["label"] for item in artifact_items if item["artifact_group"] in enabled_groups
         ]
+        saved_art_sel = get_param(params, "post_selected_artifact_items", "")
+        if saved_art_sel:
+            default_arts = [
+                s.strip() for s in str(saved_art_sel).split("|") if s.strip() and s.strip() in available_artifact_labels
+            ]
+        else:
+            default_arts = available_artifact_labels
         selected_artifact_labels = st.multiselect(
             "Select artifact files to copy/manifest",
             options=available_artifact_labels,
-            default=available_artifact_labels,
+            default=default_arts,
             key="post_selected_artifact_items",
         )
-        selected_artifact_items = [
-            item for item in artifact_items if item["label"] in selected_artifact_labels
-        ]
+        set_param("post_selected_artifact_items", "|".join(selected_artifact_labels), save=False)
+        selected_artifact_items = [item for item in artifact_items if item["label"] in selected_artifact_labels]
     else:
         st.caption("No FEATURES, CLASSIFICATION, or tracking CSV artifacts were found in the project.")
         selected_artifact_items = []
@@ -900,16 +976,17 @@ def render_postprocessing_page():
 
     overwrite = st.checkbox(
         "Overwrite existing files",
-        value=False,
+        value=_param_as_bool(params, "post_overwrite", False),
         key="post_overwrite",
     )
+    set_param("post_overwrite", str(overwrite).lower(), save=False)
 
     row_net3, row_net4 = st.columns(2)
     with row_net3:
         copy_workers = st.number_input(
             "Copy Workers (threads)",
             min_value=1,
-            max_value=32,
+            max_value=64,
             value=int(get_param(params, "post_copy_workers", 8)),
             key="post_copy_workers",
             help="Number of parallel threads for network copy",
@@ -949,7 +1026,7 @@ def render_postprocessing_page():
         manifest_name,
     )
 
-    btn_c1, btn_c2, btn_c3 = st.columns(3)
+    btn_c1, btn_c2 = st.columns(2)
 
     with btn_c1:
         if st.button(
@@ -984,7 +1061,15 @@ def render_postprocessing_page():
                 params=params,
             )
 
-    with btn_c3:
+    st.divider()
+    btn_s1, btn_s2 = st.columns(2)
+
+    with btn_s1:
+        if st.button("Save Parameters", key="save_params_postproc", use_container_width=True):
+            save_params_csv_simple()
+            st.success("Parameters saved to processing_parameters.csv")
+
+    with btn_s2:
         if st.button(
             "Run All Postprocessing",
             key="btn_run_all_postproc",
@@ -1037,12 +1122,17 @@ def _run_zarr_conversion(
     nvcomp_devices: str,
     threads: int,
     workers: int,
+    prefetch_readers: int,
     zarr_format: int,
     voxel_xy: float | None,
     voxel_z: float | None,
+    layer_name_components: list[str] | None = None,
 ) -> None:
     """Run OME-Zarr conversion for selected TIFF folders."""
     from bfs2.postprocessing.omezarr_converter import convert_folder
+
+    if layer_name_components is None:
+        layer_name_components = ["Subfolder", "Position"]
 
     if not selected_targets:
         st.warning("No folders or subfolders selected for conversion.")
@@ -1092,35 +1182,47 @@ def _run_zarr_conversion(
     total = len(filtered_targets)
     overall_progress = st.progress(0, text="Starting conversion...")
 
-    for idx, target in enumerate(filtered_targets):
+    # Process folders sequentially so each gets full GPU + SSD bandwidth.
+    # Parallel folder conversion causes PCIe contention and thread starvation
+    # (each store gets 2 threads instead of 16, dropping from GB/s to ~100 MB/s).
+    # Sequential is faster because each OME-Zarr writes timepoints in order,
+    # enabling optimal prefetch and sequential SSD writes.
+    for idx, target in enumerate(filtered_targets, start=1):
         folder_name = target["label"]
         input_dir = Path(target["target_path"])
         folder_output = output_base / target["output_rel_dir"]
 
-        with st.status(f"Converting {folder_name}...", expanded=True) as status:
+        with st.status(f"[{idx}/{total}] Converting {folder_name}...", expanded=(total == 1)) as status:
             log_container = st.empty()
             log_lines: list[str] = []
 
-            def make_output_cb(lines: list[str], container):
-                def _cb(msg: str):
-                    lines.append(msg)
-                    # Show last 20 lines
-                    container.code("\n".join(lines[-20:]), language=None)
+            def _output_cb(msg: str, _lines=log_lines, _container=log_container):
+                _lines.append(msg)
+                _container.code("\n".join(_lines[-20:]), language=None)
 
-                return _cb
+            def _progress_cb(
+                current: int,
+                total_positions: int,
+                msg: str,
+                _idx=idx,
+                _folder_name=folder_name,
+            ):
+                # Blend position progress within the overall folder progress
+                folder_pct = (_idx - 1) / total
+                position_pct = current / max(total_positions, 1) / total
+                overall_progress.progress(
+                    min(folder_pct + position_pct, 1.0),
+                    text=f"[{_idx}/{total}] {_folder_name}: {msg}",
+                )
 
-            def make_progress_cb(folder_idx: int, total_folders: int):
-                def _cb(current: int, total_files: int, msg: str):
-                    pct = (folder_idx / total_folders) + (current / max(total_files, 1)) / total_folders
-                    overall_progress.progress(
-                        min(pct, 1.0),
-                        text=f"[{folder_idx + 1}/{total_folders}] {msg}",
-                    )
-
-                return _cb
-
-            output_cb = make_output_cb(log_lines, log_container)
-            progress_cb = make_progress_cb(idx, total)
+            # Build layer name prefix from selected components
+            prefix_parts: list[str] = []
+            if "Folder" in layer_name_components:
+                prefix_parts.append(target["folder_name"])
+            if "Subfolder" in layer_name_components:
+                prefix_parts.append(input_dir.name)
+            built_prefix = "_".join(prefix_parts) if prefix_parts else ""
+            include_position = "Position" in layer_name_components
 
             try:
                 result = convert_folder(
@@ -1136,12 +1238,15 @@ def _run_zarr_conversion(
                     nvcomp_devices=nvcomp_devices,
                     threads=threads,
                     workers=workers,
+                    prefetch_readers=prefetch_readers,
                     zarr_format=zarr_format,
                     voxel_xy_um=voxel_xy,
                     voxel_z_um=voxel_z,
+                    layer_name_prefix=built_prefix,
+                    include_position_in_prefix=include_position,
                     overwrite=False,
-                    progress_callback=progress_cb,
-                    output_callback=output_cb,
+                    progress_callback=_progress_cb,
+                    output_callback=_output_cb,
                 )
                 n_converted = result.get("success", result.get("total", 0))
                 status.update(
@@ -1152,6 +1257,8 @@ def _run_zarr_conversion(
                 logger.exception(f"Conversion failed for {folder_name}")
                 status.update(label=f"{folder_name}: FAILED", state="error")
                 st.error(f"Error converting {folder_name}: {e}")
+
+        overall_progress.progress(idx / total, text=f"Completed {idx}/{total} folders")
 
     overall_progress.progress(1.0, text="Conversion complete!")
     st.success(f"OME-Zarr conversion finished for {total} folder(s)")
@@ -1246,7 +1353,7 @@ def _run_manifest_generation(
     manifest_format: str,
     manifest_name: str,
     network_base: str,
-    params: list[dict[str, Any]],
+    params: dict[str, str],
 ) -> None:
     """Generate manifest files for selected zarr directories and artifact files."""
     from bfs2.postprocessing.manifest_generator import generate_manifest
@@ -1257,11 +1364,6 @@ def _run_manifest_generation(
 
     output_path = Path(manifest_output)
     output_path.mkdir(parents=True, exist_ok=True)
-
-    # Build parameters dict from CSV params
-    param_dict: dict[str, Any] = {}
-    for item in params:
-        param_dict[item.get("Parameter", item.get("parameter", ""))] = item.get("Value", item.get("value", ""))
 
     # Build conversion parameters for manifest
     conversion_params = {
@@ -1275,6 +1377,7 @@ def _run_manifest_generation(
         "nvcomp_devices": str(get_param(params, "post_nvcomp_devices", "0,1")),
         "workers": int(get_param(params, "post_workers", 4)),
         "threads": int(get_param(params, "post_threads", 8)),
+        "prefetch_readers": int(get_param(params, "post_prefetch_readers", 4)),
     }
 
     # Build pixel metadata

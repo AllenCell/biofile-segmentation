@@ -254,8 +254,7 @@ def _borrow_model_from_pool(
             model = pool[key].get(timeout=wait)
             if attempt > 0:
                 logger.info(
-                    f"_borrow_model_from_pool: got {compartment} model for device {key} "
-                    f"after {attempt} retries"
+                    f"_borrow_model_from_pool: got {compartment} model for device {key} after {attempt} retries"
                 )
             else:
                 logger.debug(f"_borrow_model_from_pool: got {compartment} model for device {key}")
@@ -346,11 +345,17 @@ def save_preprocess_crop(volume: np.ndarray, output_dir: Path, base_name: str, s
             logger.warning(f"Unexpected ndim={vol_scaled.ndim}, shape={vol_scaled.shape}")
 
         # Use zlib compression for ImageJ compatibility (zstd is not supported by ImageJ)
-        # Open file handle ourselves — tifffile doesn't support \\?\ long-path prefix strings,
-        # but Python's open() does, so we pass a file handle instead.
+        # Write to path string directly when possible — tifffile's imagej=True mode
+        # needs seekable output to write correct metadata headers. File handles can
+        # corrupt ImageJ metadata for multi-channel (4D) TIFFs.
+        # Only fall back to file handle for Windows long paths (>250 chars).
         safe_path = _win_safe_path(output_path)
-        with open(safe_path, "wb") as fh:
-            tifffile.imwrite(fh, vol_scaled, imagej=True, metadata=metadata, compression="zlib")
+        if safe_path != str(output_path):
+            # Long path: must use file handle
+            with open(safe_path, "wb") as fh:
+                tifffile.imwrite(fh, vol_scaled, imagej=True, metadata=metadata, compression="zlib")
+        else:
+            tifffile.imwrite(str(output_path), vol_scaled, imagej=True, metadata=metadata, compression="zlib")
 
         file_size_mb = os.path.getsize(safe_path) / (1024**2)
         logger.info(f"Saved preprocessed crop: {output_path} ({file_size_mb:.2f} MB)")
@@ -1521,7 +1526,7 @@ def run_segmentation(
     roi_top_z_include_margin = int(params.get("seg_roi_top_z_include_margin", "2"))
 
     # Filtering parameters
-    enable_filtering = params.get("seg_obj_filtering", "True").lower() == "true"
+    enable_filtering = params.get("seg_obj_filtering", "False").lower() == "true"
     min_z_slices = int(params.get("seg_min_z_slices", "4"))
     min_volume = int(params.get("seg_min_object_volume", "5000"))
 
@@ -1618,7 +1623,7 @@ def run_segmentation(
     boundary_mode = params.get("seg_boundary_mode", "none")
     keep_unmatched = params.get("seg_keep_unmatched", "False").lower() == "true"
     ensure_sequential = params.get("seg_ensure_sequential", "True").lower() == "true"
-    filter_cyto_by_nuclei_enabled = params.get("seg_filter_cyto_by_nuclei", "True").lower() == "true"
+    filter_cyto_by_nuclei_enabled = params.get("seg_filter_cyto_by_nuclei", "False").lower() == "true"
 
     # Fragment fixing parameters (corrects Cellpose flow artifacts)
     fix_fragments_before = params.get("seg_fix_fragments_before", "False").lower() == "true"
@@ -1917,7 +1922,9 @@ def run_segmentation(
             nuclei_vol = np.squeeze(nuclei_vol)
 
             if nuclei_vol.ndim != 3:
-                raise ValueError(f"Expected 3D volume after squeeze, got shape {nuclei_vol.shape} (ndim={nuclei_vol.ndim})")
+                raise ValueError(
+                    f"Expected 3D volume after squeeze, got shape {nuclei_vol.shape} (ndim={nuclei_vol.ndim})"
+                )
 
             logger.info(f"Loaded nuclei volume: {nuclei_vol.shape} (Z, Y, X)")
         except Exception as e:
@@ -1960,7 +1967,9 @@ def run_segmentation(
                 cyto_vol = np.squeeze(cyto_vol)
 
                 if cyto_vol.ndim != 3:
-                    raise ValueError(f"Expected 3D volume after squeeze, got shape {cyto_vol.shape} (ndim={cyto_vol.ndim})")
+                    raise ValueError(
+                        f"Expected 3D volume after squeeze, got shape {cyto_vol.shape} (ndim={cyto_vol.ndim})"
+                    )
 
                 logger.info(f"Loaded cytoplasm volume: {cyto_vol.shape} (Z, Y, X)")
             except Exception as e:
@@ -1977,7 +1986,11 @@ def run_segmentation(
     try:
         from cellpose import models
     except ImportError as e:
-        raise ImportError("Cellpose not installed. Please install cellpose>=4.0") from e
+        if "cellpose" in str(e).lower():
+            raise ImportError("Cellpose not installed. Please install cellpose>=4.0") from e
+        raise ImportError(
+            f"Cellpose import failed due to a dependency error: {e}. Check Pillow/torchvision version compatibility."
+        ) from e
 
     # Enable verbose Cellpose logging (only once, not for each file in batch)
     from bfs2.segmentation.cellpose_wrapper import enable_cellpose_verbose_logging
@@ -2035,7 +2048,10 @@ def run_segmentation(
                         use_bfloat16=use_bfloat16,
                     )
                 nuclei_cp_model = _maybe_compile_model(
-                    nuclei_cp_model, params, device_id=gpu_device, cache_dir=_trt_cache_dir,
+                    nuclei_cp_model,
+                    params,
+                    device_id=gpu_device,
+                    cache_dir=_trt_cache_dir,
                     model_name=_extract_model_name(nuclei_model),
                 )
     elif run_nuclei and nuclei_cp_model is not None:
@@ -2062,7 +2078,10 @@ def run_segmentation(
                         use_bfloat16=use_bfloat16,
                     )
                 cyto_cp_model = _maybe_compile_model(
-                    cyto_cp_model, params, device_id=gpu_device, cache_dir=_trt_cache_dir,
+                    cyto_cp_model,
+                    params,
+                    device_id=gpu_device,
+                    cache_dir=_trt_cache_dir,
                     model_name=_extract_model_name(cyto_model),
                 )
     elif run_cyto and cyto_cp_model is not None:
@@ -2322,9 +2341,7 @@ def run_segmentation(
                     else:
                         cyto_roi_pix_low = float(np.percentile(cyto_roi_subvol, p_low))
                         cyto_roi_pix_high = float(np.percentile(cyto_roi_subvol, p_high))
-                        logger.info(
-                            f"Cyto ROI percentile values: [{cyto_roi_pix_low:.1f}, {cyto_roi_pix_high:.1f}]"
-                        )
+                        logger.info(f"Cyto ROI percentile values: [{cyto_roi_pix_low:.1f}, {cyto_roi_pix_high:.1f}]")
 
                     if seg_method == "2d_stitched":
                         if stitch_preprocess_enable:
@@ -3411,7 +3428,11 @@ def run_segmentation_batch(
     try:
         from cellpose import models
     except ImportError as e:
-        raise ImportError("Cellpose not installed. Please install cellpose>=4.0") from e
+        if "cellpose" in str(e).lower():
+            raise ImportError("Cellpose not installed. Please install cellpose>=4.0") from e
+        raise ImportError(
+            f"Cellpose import failed due to a dependency error: {e}. Check Pillow/torchvision version compatibility."
+        ) from e
 
     from bfs2.segmentation.cellpose_wrapper import enable_cellpose_verbose_logging
 
@@ -3503,15 +3524,21 @@ def run_segmentation_batch(
                     with bind_gpu_device(dev):
                         if Path(nuclei_model).exists():
                             m = models.CellposeModel(
-                                gpu=gpu, pretrained_model=nuclei_model, device=cp_device,
+                                gpu=gpu,
+                                pretrained_model=nuclei_model,
+                                device=cp_device,
                                 use_bfloat16=use_bfloat16,
                             )
                         else:
                             m = models.CellposeModel(
-                                gpu=gpu, model_type=nuclei_model, device=cp_device,
+                                gpu=gpu,
+                                model_type=nuclei_model,
+                                device=cp_device,
                                 use_bfloat16=use_bfloat16,
                             )
-                        m = _maybe_compile_model(m, params, device_id=dev, cache_dir=_trt_cache, model_name=_extract_model_name(nuclei_model))
+                        m = _maybe_compile_model(
+                            m, params, device_id=dev, cache_dir=_trt_cache, model_name=_extract_model_name(nuclei_model)
+                        )
                     q.put(m)
                 nuclei_model_pool[key] = q
             logger.info("Nuclei model pool loaded")
@@ -3536,15 +3563,25 @@ def run_segmentation_batch(
                     with bind_gpu_device(dev):
                         if Path(cyto_model).exists():
                             m = models.CellposeModel(
-                                gpu=gpu, pretrained_model=cyto_model, device=cp_device,
+                                gpu=gpu,
+                                pretrained_model=cyto_model,
+                                device=cp_device,
                                 use_bfloat16=use_bfloat16,
                             )
                         else:
                             m = models.CellposeModel(
-                                gpu=gpu, model_type=cyto_model, device=cp_device,
+                                gpu=gpu,
+                                model_type=cyto_model,
+                                device=cp_device,
                                 use_bfloat16=use_bfloat16,
                             )
-                        m = _maybe_compile_model(m, params, device_id=dev, cache_dir=_trt_cache_cyto, model_name=_extract_model_name(cyto_model))
+                        m = _maybe_compile_model(
+                            m,
+                            params,
+                            device_id=dev,
+                            cache_dir=_trt_cache_cyto,
+                            model_name=_extract_model_name(cyto_model),
+                        )
                     q.put(m)
                 cyto_model_pool[key] = q
             logger.info("Cytoplasm model pool loaded")
@@ -3885,17 +3922,13 @@ def segment_batch_from_csv(
         )
         shared_nuclei_pool = nuclei_pool
         shared_cyto_pool = cyto_pool
-        logger.info(
-            f"Shared model pool ready: {csv_slots_per_device} slot(s)/device, "
-            f"devices={csv_gpu_devices}"
-        )
+        logger.info(f"Shared model pool ready: {csv_slots_per_device} slot(s)/device, devices={csv_gpu_devices}")
     except Exception as pool_err:
         logger.warning(f"Model pool pre-load failed, will load per-batch: {pool_err}")
 
     if output_callback:
         output_callback(
-            f"[Batch Segment] Using {batch_workers} parallel workers, "
-            f"{csv_slots_per_device} model slot(s)/device"
+            f"[Batch Segment] Using {batch_workers} parallel workers, {csv_slots_per_device} model slot(s)/device"
         )
 
     # Helper function to process a single file
@@ -4192,7 +4225,14 @@ def preload_segmentation_models(
     """
     from queue import Queue
 
-    from cellpose import models
+    try:
+        from cellpose import models
+    except ImportError as e:
+        if "cellpose" in str(e).lower():
+            raise ImportError("Cellpose not installed. Please install cellpose>=4.0") from e
+        raise ImportError(
+            f"Cellpose import failed due to a dependency error: {e}. Check Pillow/torchvision version compatibility."
+        ) from e
 
     run_nuclei = str(params.get("seg_run_nuclei", "True")).lower() == "true"
     run_cyto = str(params.get("seg_run_cyto", "False")).lower() == "true"
@@ -4224,15 +4264,21 @@ def preload_segmentation_models(
                 with bind_gpu_device(dev):
                     if Path(nuclei_model).exists():
                         m = models.CellposeModel(
-                            gpu=use_gpu, pretrained_model=nuclei_model, device=cp_device,
+                            gpu=use_gpu,
+                            pretrained_model=nuclei_model,
+                            device=cp_device,
                             use_bfloat16=use_bfloat16,
                         )
                     else:
                         m = models.CellposeModel(
-                            gpu=use_gpu, model_type=nuclei_model, device=cp_device,
+                            gpu=use_gpu,
+                            model_type=nuclei_model,
+                            device=cp_device,
                             use_bfloat16=use_bfloat16,
                         )
-                    m = _maybe_compile_model(m, params, device_id=dev, cache_dir=_trt_cache, model_name=_extract_model_name(nuclei_model))
+                    m = _maybe_compile_model(
+                        m, params, device_id=dev, cache_dir=_trt_cache, model_name=_extract_model_name(nuclei_model)
+                    )
                 q.put(m)
             nuclei_pool[key] = q
         logger.info("Nuclei model pool loaded")
@@ -4247,15 +4293,21 @@ def preload_segmentation_models(
                 with bind_gpu_device(dev):
                     if Path(cyto_model).exists():
                         m = models.CellposeModel(
-                            gpu=use_gpu, pretrained_model=cyto_model, device=cp_device,
+                            gpu=use_gpu,
+                            pretrained_model=cyto_model,
+                            device=cp_device,
                             use_bfloat16=use_bfloat16,
                         )
                     else:
                         m = models.CellposeModel(
-                            gpu=use_gpu, model_type=cyto_model, device=cp_device,
+                            gpu=use_gpu,
+                            model_type=cyto_model,
+                            device=cp_device,
                             use_bfloat16=use_bfloat16,
                         )
-                    m = _maybe_compile_model(m, params, device_id=dev, cache_dir=_trt_cache, model_name=_extract_model_name(cyto_model))
+                    m = _maybe_compile_model(
+                        m, params, device_id=dev, cache_dir=_trt_cache, model_name=_extract_model_name(cyto_model)
+                    )
                 q.put(m)
             cyto_pool[key] = q
         logger.info("Cytoplasm model pool loaded")
@@ -4344,7 +4396,7 @@ def run_segmentation_pipeline(
         "seg_run_cyto": "False",
         "seg_downsample": "2",
         "seg_roi_enable": "True",
-        "seg_obj_filtering": "True",
+        "seg_obj_filtering": "False",
         "seg_min_z_slices": "4",
         "seg_min_object_volume": "5000",
         "seg_use_gpu": str(use_gpu),

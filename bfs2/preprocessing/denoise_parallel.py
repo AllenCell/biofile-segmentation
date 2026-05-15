@@ -171,7 +171,9 @@ def denoise_all_channels_task(
     if tp_stride < 1:
         tp_stride = 1
     tp_offset = int(tp_offset)
-    timepoints_for_task = [tp for tp in range(tp_start, tp_end + 1) if ((tp - 1 - tp_offset) % tp_stride == 0)]
+    timepoints_for_task = [
+        tp for tp in range(tp_start, tp_end + 1) if ((tp - 1 - tp_offset) % tp_stride == 0)
+    ]
     num_timepoints = len(timepoints_for_task) * len(channels)
     channels_str = ",".join(str(ch) for ch in channels)
 
@@ -340,7 +342,7 @@ def denoise_all_channels_task(
             del env["CUDA_VISIBLE_DEVICES"]
 
         # Workaround for Blackwell GPU + CUDA 13.0: force eager module loading.
-        # Lazy loading (default on CUDA 13.1+) can segfault on new architectures.
+        # Lazy loading (default on CUDA 12+) can segfault on new architectures.
         env["CUDA_MODULE_LOADING"] = "EAGER"
         # Disable CUDA cache to avoid stale PTX compilations for new SM
         env["CUDA_CACHE_DISABLE"] = "1"
@@ -781,7 +783,9 @@ def denoise_cp3_parallel(
                         "output_callback": output_callback,
                     }
                 )
-                futs.append(ex.submit(denoise_all_channels_task, **shard_kwargs))
+                futs.append(
+                    ex.submit(denoise_all_channels_task, **shard_kwargs)
+                )
             for fut in as_completed(futs):
                 results.append(fut.result())
 

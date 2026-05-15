@@ -12,7 +12,7 @@ torch>=2.10
 torchvision>=0.25
 
 # GPU Acceleration (CUDA 13.x)
-cupy-cuda13x>=14.0.1
+cupy-cuda13x>=14.0
 
 # Core Scientific
 numpy>=2.4

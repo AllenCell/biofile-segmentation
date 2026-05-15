@@ -13,17 +13,13 @@ Complete installation instructions for BFS2, including dual environment setup fo
 ### Recommended Requirements
 - **RAM:** 32GB (for large 3D datasets)
 - **GPU:** NVIDIA GPU with 6GB+ VRAM (for GPU acceleration)
-- **CUDA:** 13.1 drivers (for GPU support)
+- **CUDA:** 12.x drivers (for GPU support)
 - **Disk Space:** 50GB+ (for data and outputs)
 
 ### GPU Requirements (Optional but Recommended)
 - NVIDIA GPU with compute capability ≥ 6.0 (Pascal or newer)
-- NVIDIA driver **595.71+** required for CUDA 13.1 (Blackwell/Ada/Hopper recommended)
-  - Windows: [Download driver 595.71+](https://www.nvidia.com/en-us/drivers/details/265219/)
-- CUDA 13.1 drivers installed
+- CUDA 12.x drivers installed
 - At least 6GB VRAM (8GB+ recommended for large volumes)
-- **NVComp 5.1.0** (optional, for postprocessing compression):
-  - Windows: [Download NVComp 5.1.0](https://developer.nvidia.com/nvcomp-downloads?target_os=Windows&target_arch=x86_64&target_version=11&target_type=exe_local)
 
 To check GPU compatibility:
 ```bash
@@ -205,7 +201,7 @@ python -c "import cellpose; print(cellpose.__version__)"
 #### 1.2 Main Environment (GPU)
 
 ```bash
-# Ensure CUDA 13.1 drivers are installed
+# Ensure CUDA 12.x drivers are installed
 nvidia-smi
 
 # Create GPU environment
@@ -324,8 +320,7 @@ ruff check bfs2/
 
 **Prerequisites:**
 - Visual Studio Build Tools (for some dependencies)
-- CUDA 13.1 drivers (for GPU support) — [Download NVIDIA driver 595.71+](https://www.nvidia.com/en-us/drivers/details/265219/)
-- **NVComp 5.1.0** (optional, for postprocessing compression) — [Download for Windows](https://developer.nvidia.com/nvcomp-downloads?target_os=Windows&target_arch=x86_64&target_version=11&target_type=exe_local)
+- CUDA 12.x drivers (for GPU support)
 
 ```bash
 # Use Anaconda Prompt or PowerShell

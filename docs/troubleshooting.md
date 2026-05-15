@@ -237,12 +237,9 @@ print(torch.cuda.is_available())
 **Solution 1: Check NVIDIA Drivers**
 ```bash
 nvidia-smi
-# Should show GPU information and "CUDA Version: 13.1"
+# Should show GPU information
 # If not, install/update NVIDIA drivers
 ```
-
-For CUDA 13.1 (Blackwell/Ada/Hopper GPUs), driver **595.71+** is required:
-- Windows: [Download NVIDIA driver 595.71+](https://www.nvidia.com/en-us/drivers/details/265219/)
 
 **Solution 2: Check CUDA Installation**
 ```bash
@@ -280,21 +277,18 @@ Check CUDA compatibility:
 ```bash
 # Check driver CUDA version
 nvidia-smi
-# Look for "CUDA Version: 13.1"
+# Look for "CUDA Version: 13.x"
 
 # Install matching PyTorch
 pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu130
 ```
 
 **CUDA Compatibility Matrix:**
-
 | GPU Driver | CUDA Toolkit | PyTorch Install |
 |------------|--------------|-----------------|
-| ≥595.71 | 13.1 (recommended) | pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu130 |
+| ≥555.42.02 | 13.x | pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu130 |
 | ≥520.61.05 | 12.x | pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu121 |
 | ≥450.80.02 | 11.x | pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu118 |
-
-Download latest NVIDIA drivers: [Windows 595.71+](https://www.nvidia.com/en-us/drivers/details/265219/)
 
 ### CuPy Installation Issues
 
@@ -306,8 +300,8 @@ import cupy
 
 **Solution:**
 ```bash
-# Install CuPy for CUDA 13.1
-pip install cupy-cuda13x
+# Install CuPy for CUDA 12.x
+pip install cupy-cuda12x
 
 # Verify
 python -c "import cupy as cp; print(cp.cuda.runtime.getDeviceCount())"
@@ -800,6 +794,77 @@ pip install pyqt5
 pip uninstall napari
 pip install napari[all]
 ```
+
+### Multiple Reader Error Opening Zarr Files
+
+**Symptom:**
+```
+MultipleReaderError: Multiple plugins found capable of reading *.zarr.
+Select plugin from {'napari': 'napari builtins', 'napari-ome-zarr': 'napari-ome-zarr'}
+```
+
+**Cause:**
+Both napari builtins and `napari-ome-zarr` can read `.zarr` files. Napari doesn't know which to use.
+
+**Solution 1: Set Default Reader (Recommended)**
+
+Run once in the napari console (`Plugins → napari console`):
+```python
+from napari.settings import get_settings
+settings = get_settings()
+settings.plugins.extension2reader[".zarr"] = "napari-ome-zarr"
+settings.save()
+```
+This persists across sessions.
+
+**Solution 2: Upgrade napari-ome-zarr**
+```bash
+uv pip install --upgrade napari-ome-zarr
+```
+Newer versions handle the reader conflict more gracefully.
+
+### Napari Zarr Version Mismatch Warning
+
+**Symptom:**
+```
+WARNING: version mismatch: detected: FormatV04, requested: FormatV05
+```
+
+**Cause:**
+The zarr file uses OME-NGFF v0.4 metadata (Zarr v2 format) but `napari-ome-zarr` prefers v0.5. This is a **non-fatal warning** — the data loads and displays correctly. NGFF v0.5 requires Zarr v3 format which is a larger migration.
+
+**Solution:**
+This warning is safe to ignore. The data will load correctly. Upgrading `napari-ome-zarr` to the latest version may reduce or suppress the warning.
+
+### IndexError in Napari Volumetric (3D) Mode
+
+**Symptom:**
+```
+IndexError: too many indices for array: array is 2-dimensional, but 3 were indexed
+```
+Error occurs in `ScalarFieldBase._get_value_ray` when moving the mouse in volumetric/3D mode with OME-Zarr files that have `coordinateTransformations` (voxel scale metadata).
+
+**Cause:**
+This is a napari async slicing race condition. When switching to 3D mode with multi-timepoint data, napari's async slicer needs to reload the data as a 3D subvolume. If the mouse moves before loading completes, the ray-caster tries to index a stale 2D slice with 3D coordinates.
+
+Additionally, `napari-ome-zarr`'s `transform_scale` function uses `.pop()` which mutates the cached `coordinateTransformations` metadata in-place, potentially corrupting scale values for subsequent reads.
+
+**Solution:**
+Call the BFS2 monkey-patch after creating the napari viewer:
+```python
+import napari
+viewer = napari.Viewer()
+
+from bfs2.visualization.napari_viewer import patch_napari_3d_value_error
+patch_napari_3d_value_error(viewer)
+```
+
+This applies three fixes:
+1. **IndexError** — catches and returns `None` during async 2D→3D transitions
+2. **`.pop()` mutation** — deep-copies metadata before `transform_scale` modifies it
+3. **Additive blending** — hooks into layer insertion events to set `blending = "additive"` on all Image layers (napari-ome-zarr does not read blending from OMERO metadata)
+
+Layers created through BFS2's `add_image_layer` / `add_labels_layer` are already patched automatically for the IndexError.
 
 ---
 

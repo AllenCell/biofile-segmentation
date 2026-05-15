@@ -26,8 +26,8 @@ call conda activate bfs2
 
 REM Install PyTorch with CUDA
 echo.
-echo Installing PyTorch with CUDA 13.x...
-pip install torch torchvision --index-url https://download.pytorch.org/whl/cu130
+echo Installing PyTorch with CUDA 12.4...
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cu124
 
 REM Install CuPy for CUDA 13.x
 echo.

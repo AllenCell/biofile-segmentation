@@ -22,7 +22,7 @@ dependencies:
   # PyTorch with CUDA (from pytorch channel)
   - pytorch>=2.10
   - torchvision>=0.25
-  - pytorch-cuda=13.1
+  - pytorch-cuda=12.4
 
   # Core scientific packages
   - numpy>=2.4
@@ -69,7 +69,7 @@ dependencies:
       - cellpose>=4.0.8
 
       # CuPy for GPU (CUDA 13.x)
-      - cupy-cuda13x>=14.0.1
+      - cupy-cuda13x>=14.0
 
       # Image I/O (bioio ecosystem)
       - bioio>=3.2

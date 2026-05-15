@@ -54,7 +54,7 @@ dependencies:
   - pip
   - pip:
       # GPU acceleration
-      - cupy-cuda13x>=14.0.1
+      - cupy-cuda13x>=14.0
 
       # Cellpose 4 (for segmentation, will use GPU automatically)
       - cellpose>=4.0.8
@@ -110,7 +110,7 @@ dependencies:
 
 # GPU Requirements:
 # - NVIDIA GPU with compute capability >= 6.0 (Pascal or newer)
-# - CUDA 12.4+ drivers installed
+# - CUDA 12.x or 13.x drivers installed
 # - At least 6GB VRAM recommended for typical datasets
 # - For large 3D volumes, 8GB+ VRAM recommended
 

@@ -40,7 +40,7 @@ Raw Data -> Load Data -> [Crop] -> [Black Ref] -> [Z-Atten] -> [Denoise]
 1. **[Installation](installation.md)**: Clone the repository and install dependencies
 2. **[Quick Start](quickstart.md)**: Run your first analysis in 5 minutes
 3. **Configure parameters**: See the [Parameter Guide](BFS2_Parameter_Guide.md)
-4. **Run the pipeline**: Use GUI (`bfs-ui`) or [CLI](cli.md) (`bfs pipeline`)
+4. **Run the pipeline**: Use GUI (`bfs-ui`) or [CLI](cli.md) (`python BFS_cli.py`)
 5. **Analyze results**: Extract features, visualize tracks
 
 ## Documentation

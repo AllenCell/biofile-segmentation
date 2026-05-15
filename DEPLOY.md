@@ -4,7 +4,7 @@ Quick deployment instructions for installing BFS2 on a new workstation.
 
 ## Prerequisites
 
-- NVIDIA GPU with CUDA 13.1 drivers (for GPU acceleration)
+- NVIDIA GPU with CUDA 12.x drivers (for GPU acceleration)
 - Git (to clone/copy the repository)
 - Internet connection (uv will download Python automatically)
 
@@ -246,7 +246,7 @@ uv python install 3.14
 3. Reinstall CuPy for your CUDA version:
    ```bash
    uv pip uninstall cupy-cuda12x
-   uv pip install cupy-cuda13x  # for CUDA 13.1
+   uv pip install cupy-cuda11x  # for CUDA 11.x
    ```
 
 ### Import errors
