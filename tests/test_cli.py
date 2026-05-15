@@ -401,6 +401,75 @@ class TestCLIBatchLayout:
         assert (isinstance(result, dict) and result.get("success")) or result is True
         mock_run_segmentation.assert_not_called()
 
+    @pytest.mark.unit
+    @patch("bfs2.utils.stop_flag.is_stop_requested", return_value=False)
+    @patch("bfs2.utils.stop_flag.clear_stop")
+    @patch("bfs2.cli.load_params_csv")
+    @patch("bfs2.ui.streamlit_app.params.migrate_params_csv")
+    def test_batch_per_row_float_columns_normalized_to_int(
+        self,
+        _mock_migrate,
+        mock_load_params,
+        _mock_clear_stop,
+        _mock_is_stop_requested,
+        tmp_path,
+    ):
+        """Per-row integer columns stored as float by pandas must become int strings.
+
+        When a dataset CSV has ``tp_start`` / ``scene`` columns and some rows
+        contain NaN, pandas up-casts the column to float64. The batch method must
+        convert integer-valued floats like 1.0 → "1" so that downstream
+        _parse_scene_indices and int(tp_start) don't fail on "1.0".
+        """
+        import pandas as pd
+
+        from bfs2.cli import BFS2CLI
+
+        params_csv = tmp_path / "processing_parameters.csv"
+        params_csv.write_text("Parameter,Value,Stage,Description\n", encoding="utf-8")
+        dataset_csv = tmp_path / "dataset.csv"
+        # Mix of integer-valued floats and NaN in per-row columns (realistic pandas output)
+        pd.DataFrame(
+            {
+                "scene_path": [
+                    str(tmp_path / "fileA.nd2"),
+                    str(tmp_path / "fileB.nd2"),
+                ],
+                "tp_start": [1.0, float("nan")],
+                "scene": [2.0, 0.0],
+            }
+        ).to_csv(dataset_csv, index=False)
+
+        mock_load_params.return_value = {"input_mode": "Single Path", "raw": "stale.nd2"}
+
+        cli = BFS2CLI()
+        captured: list[dict] = []
+
+        def _fake_run(*, input_path, output_dir, stages, params, **kwargs):
+            captured.append(dict(params))
+            return True
+
+        cli._run_batch_pipeline = _fake_run  # type: ignore[method-assign]
+
+        result = cli.batch(
+            params_csv=str(params_csv),
+            dataset_csv=str(dataset_csv),
+            stages="preprocess",
+            output_dir=str(tmp_path / "project"),
+            gpu=False,
+            verbose=False,
+        )
+
+        assert result == 0
+        assert len(captured) == 2
+        # Integer-valued float 1.0 must be "1", not "1.0"
+        assert captured[0]["tp_start"] == "1", f"Expected '1', got {captured[0].get('tp_start')!r}"
+        assert captured[0]["scene"] == "2", f"Expected '2', got {captured[0].get('scene')!r}"
+        # NaN tp_start for row 1 should be absent (skipped)
+        assert "tp_start" not in captured[1], "NaN tp_start should be skipped"
+        # 0.0 scene for row 1 should be "0", not "0.0"
+        assert captured[1]["scene"] == "0", f"Expected '0', got {captured[1].get('scene')!r}"
+
     @patch("bfs2.utils.stop_flag.is_stop_requested", return_value=False)
     @patch("bfs2.utils.stop_flag.clear_stop")
     @patch("bfs2.cli.load_params_csv")
@@ -1265,3 +1334,65 @@ class TestResolvePredictionsPath:
 
         result = _resolve_predictions_path(tmp_path, {})
         assert result is None
+
+
+class TestParseGpuDevicesParamRaw:
+    """Unit tests for _parse_gpu_devices_param_raw."""
+
+    @pytest.mark.unit
+    def test_none_and_empty_return_none(self):
+        from bfs2.cli import _parse_gpu_devices_param_raw
+
+        assert _parse_gpu_devices_param_raw(None) is None
+        assert _parse_gpu_devices_param_raw("") is None
+        assert _parse_gpu_devices_param_raw("   ") is None
+
+    @pytest.mark.unit
+    def test_numeric_list(self):
+        from bfs2.cli import _parse_gpu_devices_param_raw
+
+        assert _parse_gpu_devices_param_raw("0") == [0]
+        assert _parse_gpu_devices_param_raw("0,1") == [0, 1]
+        assert _parse_gpu_devices_param_raw("0, 1, 2") == [0, 1, 2]
+
+    @pytest.mark.unit
+    def test_auto_expands_to_all_gpus(self):
+        from bfs2.cli import _parse_gpu_devices_param_raw
+
+        with patch("bfs2.utils.gpu_scheduler.detect_available_gpu_count", return_value=3):
+            assert _parse_gpu_devices_param_raw("auto") == [0, 1, 2]
+            assert _parse_gpu_devices_param_raw("AUTO") == [0, 1, 2]
+            assert _parse_gpu_devices_param_raw(" auto ") == [0, 1, 2]
+
+    @pytest.mark.unit
+    def test_auto_with_no_gpus_falls_back_to_zero(self):
+        from bfs2.cli import _parse_gpu_devices_param_raw
+
+        with patch("bfs2.utils.gpu_scheduler.detect_available_gpu_count", return_value=0):
+            assert _parse_gpu_devices_param_raw("auto") == [0]
+
+    @pytest.mark.unit
+    def test_invalid_string_raises_valueerror(self):
+        from bfs2.cli import _parse_gpu_devices_param_raw
+
+        with pytest.raises(ValueError, match="expected comma-separated integers or 'auto'"):
+            _parse_gpu_devices_param_raw("bogus")
+
+    @pytest.mark.unit
+    def test_negative_id_raises_valueerror(self):
+        from bfs2.cli import _parse_gpu_devices_param_raw
+
+        with pytest.raises(ValueError, match="device ids must be >= 0"):
+            _parse_gpu_devices_param_raw("-1")
+        with pytest.raises(ValueError, match="device ids must be >= 0"):
+            _parse_gpu_devices_param_raw("0, -1")
+        with pytest.raises(ValueError, match="device ids must be >= 0"):
+            _parse_gpu_devices_param_raw(" -2 ")
+
+    @pytest.mark.unit
+    def test_duplicate_ids_deduplicated_preserving_order(self):
+        from bfs2.cli import _parse_gpu_devices_param_raw
+
+        assert _parse_gpu_devices_param_raw("0,0") == [0]
+        assert _parse_gpu_devices_param_raw("0, 0, 1") == [0, 1]
+        assert _parse_gpu_devices_param_raw("1, 0, 1, 0") == [1, 0]

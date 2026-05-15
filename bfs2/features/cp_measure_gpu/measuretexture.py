@@ -67,8 +67,12 @@ if GPU_AVAILABLE:
         // Neighbor bounds check
         if (nx < 0 || nx >= width || ny < 0 || ny >= height) return;
 
-        int idx = y * width + x;
-        int nidx = ny * width + nx;
+        // 64-bit arithmetic: flat index `y * width + x` can exceed INT_MAX on
+        // large 2D images (H*W > 2^31 ≈ 2.15 G). Without the cast the product
+        // silently wraps and the kernel reads/writes garbage memory, which CUDA
+        // reports as cudaErrorIllegalAddress and poisons the whole context.
+        long long idx = (long long)y * width + x;
+        long long nidx = (long long)ny * width + nx;
 
         // Check mask - both pixels must be in the mask
         if (mask[idx] == 0 || mask[nidx] == 0) return;
@@ -179,8 +183,12 @@ if GPU_AVAILABLE:
         // Neighbor bounds check
         if (nx < 0 || nx >= width || ny < 0 || ny >= height || nz < 0 || nz >= depth) return;
 
-        int idx = z * height * width + y * width + x;
-        int nidx = nz * height * width + ny * width + nx;
+        // 64-bit flat index: `z * height * width` hits ~2.5 G on multi-channel
+        // 3D microscopy volumes and overflows signed int32, yielding negative
+        // offsets and cudaErrorIllegalAddress. Cast the leading factor to
+        // long long so the whole chain stays in 64-bit.
+        long long idx = (long long)z * height * width + (long long)y * width + x;
+        long long nidx = (long long)nz * height * width + (long long)ny * width + nx;
 
         // Check mask - both pixels must be in the mask and same label
         if (mask[idx] == 0 || mask[nidx] == 0) return;
@@ -225,8 +233,10 @@ if GPU_AVAILABLE:
 
         if (nx < 0 || nx >= width || ny < 0 || ny >= height) return;
 
-        int idx = y * width + x;
-        int nidx = ny * width + nx;
+        // See 2D non-batched kernel: 64-bit flat index to stay correct on
+        // H*W > 2^31.
+        long long idx = (long long)y * width + x;
+        long long nidx = (long long)ny * width + nx;
 
         int label1 = labels[idx];
         int label2 = labels[nidx];
@@ -243,6 +253,7 @@ if GPU_AVAILABLE:
 
         // Atomic add to this label's GLCM slice
         // Layout: glcm_batch[label_idx * levels * levels + val1 * levels + val2]
+        // Safe in int32: n_labels * 65536 is well under 2^31 for realistic n_labels (<32k).
         int glcm_offset = label_idx * levels * levels + val1 * levels + val2;
         atomicAdd(&glcm_batch[glcm_offset], 1);
     }
@@ -279,8 +290,10 @@ if GPU_AVAILABLE:
 
         if (nx < 0 || nx >= width || ny < 0 || ny >= height || nz < 0 || nz >= depth) return;
 
-        int idx = z * height * width + y * width + x;
-        int nidx = nz * height * width + ny * width + nx;
+        // See 3D non-batched kernel: 64-bit flat index — `z * H * W` overflows
+        // signed int32 at ~2.15 G voxels.
+        long long idx = (long long)z * height * width + (long long)y * width + x;
+        long long nidx = (long long)nz * height * width + (long long)ny * width + nx;
 
         int label1 = labels[idx];
         int label2 = labels[nidx];

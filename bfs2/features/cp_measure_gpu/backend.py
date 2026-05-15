@@ -538,33 +538,41 @@ if GPU_AVAILABLE:
     void fused_label_stats(
         const float* values,
         const int* labels,
-        const int n_elements,
+        const long long n_elements,
         const int n_labels,
         float* sums,
-        int* counts,
+        unsigned long long* counts,
         float* mins,
         float* maxs
     ) {
-        // Shared memory for per-block reduction
+        // Shared memory for per-block reduction.
+        // Layout (per thread): sum(4B), count(8B), min(4B), max(4B) = 20B.
+        // counts are 64-bit unsigned so a single label spanning more than
+        // INT_MAX voxels on a huge 3D stack doesn't silently wrap — mirrors
+        // the n_elements widening so the count path can't overflow either.
         extern __shared__ float shared[];
         float* s_sum = shared;
-        int* s_count = (int*)(shared + blockDim.x);
+        unsigned long long* s_count = (unsigned long long*)(shared + blockDim.x);
         float* s_min = (float*)(s_count + blockDim.x);
         float* s_max = s_min + blockDim.x;
 
         int tid = threadIdx.x;
-        int gid = blockIdx.x * blockDim.x + threadIdx.x;
+        long long gid = (long long)blockIdx.x * blockDim.x + threadIdx.x;
 
         // Initialize shared memory
         s_sum[tid] = 0.0f;
-        s_count[tid] = 0;
+        s_count[tid] = 0ULL;
         s_min[tid] = 1e38f;
         s_max[tid] = -1e38f;
 
         // Process elements assigned to this thread
         int label_id = blockIdx.y + 1;  // Labels are 1-indexed
 
-        for (int i = gid; i < n_elements; i += gridDim.x * blockDim.x) {
+        // 64-bit loop counter: on a 2.5 G-voxel volume, `i` exceeds INT_MAX and
+        // wraps to a negative value, causing `labels[i]` to read out-of-bounds
+        // and raise cudaErrorIllegalAddress.
+        long long stride = (long long)gridDim.x * blockDim.x;
+        for (long long i = gid; i < n_elements; i += stride) {
             if (labels[i] == label_id) {
                 float val = values[i];
                 s_sum[tid] += val;
@@ -636,8 +644,11 @@ if GPU_AVAILABLE:
         if (x >= 0 && x < width && y >= 0 && y < height &&
             nx >= 0 && nx < width && ny >= 0 && ny < height) {
 
-            int val1 = image[y * width + x];
-            int val2 = image[ny * width + nx];
+            // 64-bit flat index for very large 2D images (H*W > 2^31).
+            long long idx = (long long)y * width + x;
+            long long nidx = (long long)ny * width + nx;
+            int val1 = image[idx];
+            int val2 = image[nidx];
 
             if (val1 > 0 && val2 > 0 && val1 < levels && val2 < levels) {
                 atomicAdd(&s_glcm[val1 * levels + val2], 1);
@@ -726,9 +737,12 @@ def compute_fused_label_stats(
     if not GPU_AVAILABLE:
         raise RuntimeError("GPU not available")
 
-    # Allocate output arrays
+    # Allocate output arrays. `counts` is 64-bit so a single label that spans
+    # more than INT_MAX voxels — possible on multi-G-voxel 3D stacks — can't
+    # silently overflow. See the matching `unsigned long long* counts` in the
+    # kernel signature.
     sums = cp.zeros(num_labels, dtype=cp.float32)
-    counts = cp.zeros(num_labels, dtype=cp.int32)
+    counts = cp.zeros(num_labels, dtype=cp.uint64)
     mins = cp.full(num_labels, cp.inf, dtype=cp.float32)
     maxs = cp.full(num_labels, -cp.inf, dtype=cp.float32)
 
@@ -739,15 +753,28 @@ def compute_fused_label_stats(
     # Launch kernel
     block_size = 256
     num_blocks_x = min(256, (n_elements + block_size - 1) // block_size)
-    shared_mem_size = block_size * (4 + 4 + 4 + 4)  # float + int + float + float
+    # Shared memory per thread: sum(4) + count(8) + min(4) + max(4) = 20 bytes.
+    shared_mem_size = block_size * (4 + 8 + 4 + 4)
 
     grid = (num_blocks_x, num_labels)
     block = (block_size,)
 
+    # Pass n_elements as explicit int64 to match the kernel's `long long`
+    # signature; CuPy's default int promotion for Python scalars is int32,
+    # which would truncate at ~2.15 G elements.
     _fused_stats_kernel(
         grid,
         block,
-        (values_flat, labels_flat, n_elements, num_labels, sums, counts, mins, maxs),
+        (
+            values_flat,
+            labels_flat,
+            np.int64(n_elements),
+            num_labels,
+            sums,
+            counts,
+            mins,
+            maxs,
+        ),
         shared_mem=shared_mem_size,
     )
 
@@ -819,6 +846,9 @@ def binary_dilation_gpu(
 # =============================================================================
 
 
+_GLCM_OPTIMIZED_SHARED_MEM_CAP = 48 * 1024  # 48 KiB — the CUDA dynamic-shared limit we target
+
+
 def compute_glcm_gpu(image: "cp.ndarray", dx: int, dy: int, levels: int = 256) -> "cp.ndarray":
     """
     Compute Gray-Level Co-occurrence Matrix on GPU with optimized shared memory.
@@ -833,13 +863,29 @@ def compute_glcm_gpu(image: "cp.ndarray", dx: int, dy: int, levels: int = 256) -
     block = (16, 16)
     grid = ((width + block[0] - 1) // block[0], (height + block[1] - 1) // block[1])
 
-    shared_mem_size = levels * levels * 4  # int32
+    # The optimized kernel's shared-memory layout walks `levels * levels` int32
+    # entries. Silently clamping `shared_mem` to 48 KiB (as the old code did)
+    # leaves the kernel writing past the allocation boundary at common defaults
+    # like levels=256 — 256 KiB needed vs 48 KiB allocated — and raises
+    # cudaErrorIllegalAddress, which poisons the CUDA context. Refuse the call
+    # rather than silently corrupt memory; callers that need large `levels`
+    # should use the non-shared-memory GLCM path instead.
+    itemsize = cp.dtype(cp.int32).itemsize
+    shared_mem_size = levels * levels * itemsize
+    if shared_mem_size > _GLCM_OPTIMIZED_SHARED_MEM_CAP:
+        max_levels = int((_GLCM_OPTIMIZED_SHARED_MEM_CAP // itemsize) ** 0.5)
+        raise ValueError(
+            f"levels={levels} needs {shared_mem_size} B of shared memory, "
+            f"but the optimized GLCM kernel is capped at "
+            f"{_GLCM_OPTIMIZED_SHARED_MEM_CAP} B. Use levels<={max_levels} or "
+            f"route to a non-shared-memory GLCM implementation."
+        )
 
     _glcm_kernel_optimized(
         grid,
         block,
         (image.ravel(), glcm, width, height, dx, dy, levels),
-        shared_mem=min(shared_mem_size, 48 * 1024),  # Max 48KB shared mem
+        shared_mem=shared_mem_size,
     )
 
     return glcm
