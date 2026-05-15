@@ -2697,22 +2697,4 @@ DEFAULT_PARAMS = [
         "Stage": "classification",
         "Description": "Mask sources for annotation (comma-separated)",
     },
-    {
-        "Parameter": "analytics_catalog_dir",
-        "Value": "",
-        "Stage": "analytics",
-        "Description": "Override location for the global feature catalog (default: ~/.bfs2/catalog)",
-    },
-    {
-        "Parameter": "analytics_auto_register",
-        "Value": "True",
-        "Stage": "analytics",
-        "Description": "Auto-register feature runs to the catalog after run_features() completes",
-    },
-    {
-        "Parameter": "analytics_default_union_mode",
-        "Value": "by_name",
-        "Stage": "analytics",
-        "Description": "DuckDB union mode for cross-run aggregation: all | by_name | intersect",
-    },
 ]

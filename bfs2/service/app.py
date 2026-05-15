@@ -35,7 +35,6 @@ try:
     from fastapi import BackgroundTasks, FastAPI, HTTPException, Query
     from fastapi.middleware.cors import CORSMiddleware
     from pydantic import BaseModel, Field
-
     HAS_FASTAPI = True
 except ImportError:
     HAS_FASTAPI = False
@@ -54,7 +53,6 @@ class JobStatus(StrEnum):
 
 class JobInfo(BaseModel):
     """Information about a running or completed job."""
-
     job_id: str
     job_type: str
     status: JobStatus
@@ -70,7 +68,6 @@ class JobInfo(BaseModel):
 # Request models (Pydantic versions of our dataclasses)
 class SegmentationRequestModel(BaseModel):
     """API request for segmentation."""
-
     input_path: str
     output_dir: str | None = None
     channel: str = ""
@@ -89,7 +86,6 @@ class SegmentationRequestModel(BaseModel):
 
 class TrackingRequestModel(BaseModel):
     """API request for tracking."""
-
     masks_dir: str
     output_dir: str | None = None
     channel: str = ""
@@ -105,12 +101,13 @@ class TrackingRequestModel(BaseModel):
 
 class FeatureRequestModel(BaseModel):
     """API request for feature extraction."""
-
     masks_dir: str
     raw_dir: str
     output_dir: str | None = None
     channels: list[str] = Field(default_factory=list)
-    measurements: list[str] = Field(default_factory=lambda: ["intensity", "shape", "texture"])
+    measurements: list[str] = Field(
+        default_factory=lambda: ["intensity", "shape", "texture"]
+    )
     use_gpu: bool = True
     gpu_device: int = 0
     gpu_devices: list[int] | None = None
@@ -121,7 +118,6 @@ class FeatureRequestModel(BaseModel):
 
 class PipelineRequestModel(BaseModel):
     """API request for full pipeline."""
-
     input_path: str
     output_dir: str | None = None
     channels: list[str] = Field(default_factory=list)
@@ -135,41 +131,11 @@ class PipelineRequestModel(BaseModel):
 
 class FeatureQueryModel(BaseModel):
     """API request for feature query."""
-
     sql: str | None = None
     where: str | None = None
     columns: list[str] | None = None
     order_by: str | None = None
     limit: int = 1000
-
-
-class TagRunModel(BaseModel):
-    """Tag(s) to apply or remove from a registered run."""
-
-    tags: list[str]
-    replace: bool = False
-
-
-class RegisterRunModel(BaseModel):
-    """Register a feature directory with the global catalog."""
-
-    run_id: str
-    features_path: str
-    tags: list[str] | None = None
-    force: bool = False
-    metadata: dict[str, Any] | None = None
-
-
-class ExportTrainingSetModel(BaseModel):
-    """Export pooled features to a single file."""
-
-    output_path: str
-    run_ids: list[str] | None = None
-    tag: str | None = None
-    columns: list[str] | None = None
-    union_mode: str = "by_name"
-    format: str = "parquet"
-    drop_na: bool = False
 
 
 # In-memory job storage (replace with Redis/DB for production)
@@ -233,7 +199,10 @@ async def _run_segmentation_job(job_id: str, request: SegmentationRequestModel):
 
         # Run in thread pool
         loop = asyncio.get_event_loop()
-        result = await loop.run_in_executor(None, lambda: run_segmentation(seg_request, progress_callback=on_progress))
+        result = await loop.run_in_executor(
+            None,
+            lambda: run_segmentation(seg_request, progress_callback=on_progress)
+        )
 
         job.status = JobStatus.COMPLETED
         job.completed_at = datetime.now()
@@ -276,7 +245,10 @@ async def _run_tracking_job(job_id: str, request: TrackingRequestModel):
                 job.message = f"{stage}: {message}"
 
         loop = asyncio.get_event_loop()
-        result = await loop.run_in_executor(None, lambda: run_tracking(track_request, progress_callback=on_progress))
+        result = await loop.run_in_executor(
+            None,
+            lambda: run_tracking(track_request, progress_callback=on_progress)
+        )
 
         job.status = JobStatus.COMPLETED
         job.completed_at = datetime.now()
@@ -319,7 +291,10 @@ async def _run_features_job(job_id: str, request: FeatureRequestModel):
                 job.message = f"{stage}: {message}"
 
         loop = asyncio.get_event_loop()
-        result = await loop.run_in_executor(None, lambda: run_features(feat_request, progress_callback=on_progress))
+        result = await loop.run_in_executor(
+            None,
+            lambda: run_features(feat_request, progress_callback=on_progress)
+        )
 
         job.status = JobStatus.COMPLETED
         job.completed_at = datetime.now()
@@ -363,13 +338,19 @@ async def _run_pipeline_job(job_id: str, request: PipelineRequestModel):
                     "tracking": 0.2,
                     "features": 0.2,
                 }
-                base = sum(w for s, w in stage_weights.items() if stage_weights.get(stage, 0) > w)
+                base = sum(
+                    w for s, w in stage_weights.items()
+                    if stage_weights.get(stage, 0) > w
+                )
                 weight = stage_weights.get(stage, 0.1)
                 job.progress = base + (current / total) * weight
                 job.message = f"{stage}: {message}"
 
         loop = asyncio.get_event_loop()
-        result = await loop.run_in_executor(None, lambda: run_pipeline(pipe_request, progress_callback=on_progress))
+        result = await loop.run_in_executor(
+            None,
+            lambda: run_pipeline(pipe_request, progress_callback=on_progress)
+        )
 
         job.status = JobStatus.COMPLETED
         job.completed_at = datetime.now()
@@ -394,7 +375,10 @@ async def lifespan(app: FastAPI):
 def create_app() -> FastAPI:
     """Create and configure the FastAPI application."""
     if not HAS_FASTAPI:
-        raise ImportError("FastAPI required for service. Install with: pip install bfs2[fastapi]")
+        raise ImportError(
+            "FastAPI required for service. "
+            "Install with: pip install bfs2[fastapi]"
+        )
 
     from bfs2.utils.console_guard import install_console_guards
 
@@ -499,12 +483,12 @@ def create_app() -> FastAPI:
         """List all analysis runs in a project."""
         try:
             from bfs2.analytics import FeatureCatalog
-
             catalog = FeatureCatalog(project_dir)
             return catalog.get_summary()
         except ImportError:
             raise HTTPException(
-                status_code=501, detail="DuckDB not installed. Install with: pip install duckdb"
+                status_code=501,
+                detail="DuckDB not installed. Install with: pip install duckdb"
             ) from None
 
     @app.get("/api/v1/runs/{run_id}/features")
@@ -541,7 +525,8 @@ def create_app() -> FastAPI:
 
         except ImportError:
             raise HTTPException(
-                status_code=501, detail="DuckDB not installed. Install with: pip install duckdb"
+                status_code=501,
+                detail="DuckDB not installed. Install with: pip install duckdb"
             ) from None
         except Exception as e:
             raise HTTPException(status_code=400, detail=str(e)) from None
@@ -562,129 +547,11 @@ def create_app() -> FastAPI:
 
         except ImportError:
             raise HTTPException(
-                status_code=501, detail="DuckDB not installed. Install with: pip install duckdb"
+                status_code=501,
+                detail="DuckDB not installed"
             ) from None
         except Exception as e:
             raise HTTPException(status_code=400, detail=str(e)) from None
-
-    # ------------------------------------------------------------------
-    # Global catalog endpoints (cross-project)
-    # ------------------------------------------------------------------
-
-    def _open_global(catalog_dir: str | None):
-        try:
-            from bfs2.analytics.catalog import HAS_DUCKDB, FeatureCatalog
-        except ImportError:
-            raise HTTPException(
-                status_code=501, detail="DuckDB not installed. Install with: pip install duckdb"
-            ) from None
-        if not HAS_DUCKDB:
-            raise HTTPException(status_code=501, detail="DuckDB not installed. Install with: pip install duckdb")
-        return FeatureCatalog.from_global(catalog_dir or None)
-
-    @app.get("/api/v1/catalog/runs")
-    async def catalog_list_runs(
-        tag: str | None = None,
-        catalog_dir: str | None = Query(None),
-    ):
-        """List runs in the global catalog, optionally filtered by tag."""
-        catalog = _open_global(catalog_dir)
-        return {"runs": [r.to_dict() for r in catalog.list_runs(tag=tag)]}
-
-    @app.get("/api/v1/catalog/runs/{run_id}")
-    async def catalog_get_run(run_id: str, catalog_dir: str | None = Query(None)):
-        """Return metadata + summary statistics for one run."""
-        catalog = _open_global(catalog_dir)
-        info = catalog.get_run(run_id)
-        if info is None:
-            raise HTTPException(status_code=404, detail=f"run_id not found: {run_id}")
-        from bfs2.analytics.query import FeatureQuery
-
-        summary: dict[str, Any] = {}
-        try:
-            summary = FeatureQuery(catalog).summary_statistics(run_id)
-        except Exception:
-            pass
-        return {"info": info.to_dict(), "summary": summary}
-
-    @app.post("/api/v1/catalog/runs")
-    async def catalog_register_run(body: RegisterRunModel, catalog_dir: str | None = Query(None)):
-        """Register a feature directory with the global catalog."""
-        catalog = _open_global(catalog_dir)
-        try:
-            info = catalog.register_run(
-                run_id=body.run_id,
-                features_path=body.features_path,
-                metadata=body.metadata,
-                tags=body.tags,
-                force=body.force,
-            )
-        except FileNotFoundError as e:
-            raise HTTPException(status_code=404, detail=str(e)) from None
-        except ValueError as e:
-            raise HTTPException(status_code=400, detail=str(e)) from None
-        return info.to_dict()
-
-    @app.post("/api/v1/catalog/runs/{run_id}/tags")
-    async def catalog_tag_run(run_id: str, body: TagRunModel, catalog_dir: str | None = Query(None)):
-        """Apply tags to a registered run (union by default; replace if requested)."""
-        catalog = _open_global(catalog_dir)
-        try:
-            info = catalog.tag_run(run_id, body.tags, replace=body.replace)
-        except KeyError as e:
-            raise HTTPException(status_code=404, detail=str(e)) from None
-        except ValueError as e:
-            raise HTTPException(status_code=400, detail=str(e)) from None
-        return info.to_dict()
-
-    @app.delete("/api/v1/catalog/runs/{run_id}/tags")
-    async def catalog_untag_run(run_id: str, body: TagRunModel, catalog_dir: str | None = Query(None)):
-        """Remove tags from a registered run."""
-        catalog = _open_global(catalog_dir)
-        try:
-            info = catalog.untag_run(run_id, body.tags)
-        except KeyError as e:
-            raise HTTPException(status_code=404, detail=str(e)) from None
-        except ValueError as e:
-            raise HTTPException(status_code=400, detail=str(e)) from None
-        return info.to_dict()
-
-    @app.get("/api/v1/catalog/tags")
-    async def catalog_list_tags(catalog_dir: str | None = Query(None)):
-        """List all tags and their associated run_ids."""
-        catalog = _open_global(catalog_dir)
-        return catalog.list_tags()
-
-    @app.post("/api/v1/catalog/training-sets/export")
-    async def catalog_export_training_set(body: ExportTrainingSetModel, catalog_dir: str | None = Query(None)):
-        """Materialize a pooled training set to a single Parquet/CSV file."""
-        catalog = _open_global(catalog_dir)
-        # Path-traversal guard: only allow writing under the catalog directory
-        out = Path(body.output_path).expanduser().resolve()
-        catalog_root = catalog.project_dir.resolve()
-        try:
-            out.relative_to(catalog_root)
-        except ValueError:
-            raise HTTPException(
-                status_code=403,
-                detail=f"output_path must be inside the catalog directory: {catalog_root}",
-            ) from None
-
-        from bfs2.analytics.query import FeatureQuery
-
-        try:
-            result = FeatureQuery(catalog).export_training_set(
-                output_path=out,
-                run_ids=body.run_ids,
-                tag=body.tag,
-                columns=body.columns,
-                union_mode=body.union_mode,  # type: ignore[arg-type]
-                format=body.format,  # type: ignore[arg-type]
-                drop_na=body.drop_na,
-            )
-        except ValueError as e:
-            raise HTTPException(status_code=400, detail=str(e)) from None
-        return result.to_dict()
 
     return app
 
