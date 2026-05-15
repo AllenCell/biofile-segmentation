@@ -22,6 +22,7 @@ import pandas as pd
 from .annotation_manager import AnnotationManager
 from .classifier_trainer import ClassifierTrainer
 from .feature_loader import FeatureLoader
+from .model_paths import resolve_classification_model
 
 logger = logging.getLogger(__name__)
 
@@ -70,6 +71,7 @@ class BatchClassifier:
     def from_model_file(
         cls,
         model_path: str | Path,
+        classification_model_dir: str | Path | None = None,
     ) -> BatchClassifier:
         """
         Create batch classifier from saved model file.
@@ -77,14 +79,16 @@ class BatchClassifier:
         Parameters
         ----------
         model_path : str or Path
-            Path to saved model file
-
-        Returns
-        -------
-        BatchClassifier
-            Initialized batch classifier
+            Absolute path to a .pkl file, or a bare classifier name that will
+            be resolved against ``classification_model_dir``.
+        classification_model_dir : str or Path, optional
+            Bundle root used when ``model_path`` is a bare name. Defaults to
+            ``models/classification`` relative to the current working directory.
         """
-        trainer = ClassifierTrainer.load(model_path)
+        if classification_model_dir is None:
+            classification_model_dir = "models/classification"
+        resolved = resolve_classification_model(str(model_path), classification_model_dir)
+        trainer = ClassifierTrainer.load(resolved)
         return cls(trainer)
 
     def predict(

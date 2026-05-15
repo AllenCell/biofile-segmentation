@@ -23,9 +23,11 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import tkinter as tk
+import zipfile
 from pathlib import Path
 from tkinter import filedialog, messagebox, scrolledtext, ttk
 
@@ -141,6 +143,7 @@ class BFS2Installer:
         gpu: bool = True,
         install_cp3: bool = True,
         dev: bool = False,
+        models_path: str | Path | None = None,
         log_fn=None,
     ):
         self.install_dir = Path(install_dir).resolve()
@@ -149,6 +152,7 @@ class BFS2Installer:
         self.gpu = gpu
         self.install_cp3 = install_cp3
         self.dev = dev
+        self.models_path = Path(models_path).expanduser() if models_path else None
         self.log = log_fn or print
         self._uv: str | None = None
         self._using_bundled_source = False
@@ -165,6 +169,8 @@ class BFS2Installer:
             ("Creating main environment", self._step_create_main_env),
             ("Installing BFS2", self._step_install_bfs2),
         ]
+        if self.models_path is not None:
+            steps.append(("Copying models folder", self._step_copy_models))
         if self.install_cp3:
             steps.append(("Creating CP3 environment", self._step_create_cp3_env))
         steps.append(("Creating launch scripts", self._step_create_launchers))
@@ -298,11 +304,16 @@ class BFS2Installer:
         copies raw bytes into freshly created files so the destination inherits
         normal permissions from the chosen install directory.
         """
-        if dst.exists():
-            self.log(f"  Resetting staged source tree at {dst}")
+        self._copy_tree_fresh(src, dst, reset_dst=True)
+        self._verify_source_tree(dst)
+
+    def _copy_tree_fresh(self, src: Path, dst: Path, *, reset_dst: bool = False):
+        """Walk ``src`` and copy every file into ``dst`` with fresh ACLs."""
+        if reset_dst and dst.exists():
+            self.log(f"  Resetting tree at {dst}")
             shutil.rmtree(dst)
 
-        for dirpath, dirnames, filenames in os.walk(src):
+        for dirpath, _dirnames, filenames in os.walk(src):
             rel = Path(dirpath).relative_to(src)
             dst_dir = dst / rel
             dst_dir.mkdir(parents=True, exist_ok=True)
@@ -311,8 +322,6 @@ class BFS2Installer:
                 src_file = Path(dirpath) / fname
                 dst_file = dst_dir / fname
                 self._copy_file_fresh(src_file, dst_file)
-
-        self._verify_source_tree(dst)
 
     def _copy_file_fresh(self, src: Path, dst: Path):
         """Copy file contents without carrying over source ACLs or metadata."""
@@ -371,6 +380,87 @@ class BFS2Installer:
             if src_file.exists() and dst_file.exists():
                 if self._sha256(src_file) != self._sha256(dst_file):
                     raise RuntimeError(f"Bundled source file was copied incorrectly: {dst_file}")
+
+    def _step_copy_models(self):
+        """Copy the user-supplied models folder (or zip) into <install>/BFS/models/.
+
+        Accepts either a directory or a ``.zip`` archive. When a zip is given,
+        it's extracted to a temp dir and then the extracted tree is scanned for
+        a ``models`` subfolder; if one is present, that subfolder becomes the
+        copy source, otherwise the extraction root itself is the source. Same
+        rule applies to directory inputs, so users can point at either their
+        ``models/`` folder or its parent.
+        """
+        src = self.models_path
+        if src is None:
+            return
+
+        if not src.exists():
+            raise RuntimeError(
+                f"Models path does not exist: {src}. Pass a directory or .zip archive, "
+                f"or re-run without --models-path to skip."
+            )
+
+        bfs_dir = self.install_dir / "BFS"
+        if not bfs_dir.exists():
+            raise RuntimeError(f"BFS source tree missing at {bfs_dir}; cannot place models.")
+
+        with tempfile.TemporaryDirectory(prefix="bfs2-models-") as tmp_str:
+            tmp_dir = Path(tmp_str)
+
+            if src.is_file():
+                if src.suffix.lower() != ".zip":
+                    raise RuntimeError(
+                        f"Unsupported archive format: {src.suffix}. Only .zip is supported; "
+                        f"unpack manually and pass the folder instead."
+                    )
+                self.log(f"  Extracting {src.name}...")
+                with zipfile.ZipFile(src) as zf:
+                    tmp_root = tmp_dir.resolve()
+                    for member in zf.namelist():
+                        member_path = (tmp_root / member).resolve()
+                        try:
+                            member_path.relative_to(tmp_root)
+                        except ValueError:
+                            raise RuntimeError(
+                                f"Zip archive contains unsafe path: {member}. "
+                                "Unpack manually and pass the folder instead."
+                            )
+                    zf.extractall(tmp_dir)
+                scan_root = tmp_dir
+            else:
+                scan_root = src
+
+            models_root = self._locate_models_root(scan_root)
+            dst = bfs_dir / "models"
+            self.log(f"  Copying models from {models_root} to {dst}")
+            self._copy_tree_fresh(models_root, dst, reset_dst=False)
+
+        # Report what was discovered so the user can sanity-check the copy.
+        for role in ("nuclei", "cell"):
+            role_dir = bfs_dir / "models" / "cellpose" / role
+            if role_dir.is_dir():
+                count = sum(1 for p in role_dir.iterdir() if not p.name.startswith("."))
+                self.log(f"  Found {count} {role} model(s) at {role_dir}")
+
+    @staticmethod
+    def _locate_models_root(scan_root: Path) -> Path:
+        """Return the ``models/`` folder if it exists under ``scan_root``, else ``scan_root``.
+
+        Handles both "zipped the models folder" and "zipped the contents" layouts,
+        including nested wrappers like ``BFS/models/...``.  Matching is case-insensitive.
+        """
+        if not scan_root.is_dir():
+            return scan_root
+        # Top-level check first (fast path).
+        for child in scan_root.iterdir():
+            if child.is_dir() and child.name.lower() == "models":
+                return child
+        # Recursive fallback for wrapped archives (e.g. repo-root zip).
+        for match in scan_root.rglob("*"):
+            if match.is_dir() and match.name.lower() == "models":
+                return match
+        return scan_root
 
     def _read_file_bytes(self, path: Path) -> bytes:
         """Read a file, retrying on transient Windows sharing violations."""
@@ -1049,6 +1139,15 @@ class InstallerGUI:
         ttk.Entry(dir_frame, textvariable=self.dir_var, width=45).pack(side="left", padx=5)
         ttk.Button(dir_frame, text="Browse...", command=self._browse_dir).pack(side="left")
 
+        # Models folder / zip (optional)
+        models_frame = ttk.Frame(opts)
+        models_frame.pack(fill="x", pady=3)
+        ttk.Label(models_frame, text="Models (folder or .zip, optional):").pack(side="left")
+        self.models_var = tk.StringVar(value="")
+        ttk.Entry(models_frame, textvariable=self.models_var, width=35).pack(side="left", padx=5)
+        ttk.Button(models_frame, text="Folder...", command=self._browse_models_dir).pack(side="left")
+        ttk.Button(models_frame, text="Zip...", command=self._browse_models_zip).pack(side="left", padx=(4, 0))
+
         # Python version
         py_frame = ttk.Frame(opts)
         py_frame.pack(fill="x", pady=3)
@@ -1096,6 +1195,19 @@ class InstallerGUI:
         if d:
             self.dir_var.set(d)
 
+    def _browse_models_dir(self):
+        d = filedialog.askdirectory(title="Select Models Folder (contains models/cellpose/, models/labelfree/, ...)")
+        if d:
+            self.models_var.set(d)
+
+    def _browse_models_zip(self):
+        f = filedialog.askopenfilename(
+            title="Select Models Archive",
+            filetypes=[("Zip archive", "*.zip"), ("All files", "*.*")],
+        )
+        if f:
+            self.models_var.set(f)
+
     def _log(self, msg: str):
         self.log_text.insert("end", msg + "\n")
         self.log_text.see("end")
@@ -1118,6 +1230,7 @@ class InstallerGUI:
             gpu=self.gpu_var.get(),
             install_cp3=self.cp3_var.get(),
             dev=self.dev_var.get(),
+            models_path=self.models_var.get().strip() or None,
             log_fn=self._log_threadsafe,
         )
 
@@ -1165,6 +1278,12 @@ def cli_main():
     parser.add_argument("--no-gpu", action="store_true", help="Skip GPU/CUDA dependencies")
     parser.add_argument("--no-cp3", action="store_true", help="Skip CP3 denoising environment")
     parser.add_argument("--dev", action="store_true", help="Include development tools")
+    parser.add_argument(
+        "--models-path",
+        default=None,
+        help="Path to a models folder or .zip archive to copy into <install_dir>/BFS/models/ "
+        "(optional; skipped if not provided)",
+    )
     parser.add_argument("--no-gui", action="store_true", help="Run in CLI mode (no GUI)")
 
     args = parser.parse_args()
@@ -1175,6 +1294,7 @@ def cli_main():
         gpu=not args.no_gpu,
         install_cp3=not args.no_cp3,
         dev=args.dev,
+        models_path=args.models_path,
     )
     success = installer.run_all()
     sys.exit(0 if success else 1)

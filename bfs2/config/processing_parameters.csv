@@ -30,8 +30,12 @@ seg_structure_enable,False,segment,Enable structure segmentation (Nellie)
 seg_nellie_label_level,organelle,segment,Nellie label level: organelle|branch
 seg_use_denoised,False,segment,Use denoised output as input
 seg_use_raw,True,segment,Use raw output directory as input
-seg_model_nuc,D:\CAAX_488_H2B_640\CAAX_488_H2B_640_BF_1Timepoint\NucSeg_H2B_640\NewZNormH2B640Model\Images\models\cpsam_20250926_160202,segment,Cellpose nuclei model path
-seg_model_cyto,D:\CAAX_488_H2B_640\CAAX_488_H2B_640_BF_1Timepoint\CellSeg\zboost_3dMasks\images\models\cpsam_20250930_083829,segment,Cellpose cytoplasm model path
+seg_model_nuc,,segment,Cellpose nuclei model path (absolute path or empty for built-in)
+seg_model_cyto,,segment,Cellpose cytoplasm model path (absolute path or empty for built-in)
+cellpose_model_dir,models/cellpose,segment,Root folder for bundled Cellpose models (relative to repo root)
+cellpose_variant,,segment,Selected Cellpose model variant folder under cellpose_model_dir (empty = flat layout)
+classification_model_dir,models/classification,classify,Root folder for bundled classification .pkl models (relative to repo root)
+classification_model,,classify,Selected classifier: bare name resolved via classification_model_dir or absolute .pkl path
 seg_workers,1,segment,Max workers
 seg_downsample,2,segment,Downsample factor
 seg_method,3d_flows,segment,2d_stitched|3d_flows|both

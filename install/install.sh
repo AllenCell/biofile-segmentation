@@ -30,6 +30,7 @@ INSTALL_DEV=false
 INSTALL_CP3=true
 PYTHON_VERSION=""
 NO_PROMPT=false
+MODELS_PATH=""
 
 # Parse arguments
 while [[ $# -gt 0 ]]; do
@@ -53,6 +54,14 @@ while [[ $# -gt 0 ]]; do
         --no-cp3)
             INSTALL_CP3=false
             shift
+            ;;
+        --models-path)
+            if [ $# -lt 2 ] || [ -z "$2" ] || [[ "$2" == --* ]]; then
+                echo -e "${RED}ERROR: --models-path requires a non-empty folder or .zip argument${NC}"
+                exit 1
+            fi
+            MODELS_PATH="$2"
+            shift 2
             ;;
         --help)
             head -20 "$0" | tail -15
@@ -195,6 +204,32 @@ show_cp3_dialog() {
     echo ""
 }
 
+# -----------------------------------------------------------------------------
+# Function: Prompt for optional models folder/zip path
+# -----------------------------------------------------------------------------
+show_models_dialog() {
+    echo ""
+    echo -e "${CYAN}╔══════════════════════════════════════════════════════════════╗${NC}"
+    echo -e "${CYAN}║${NC}              ${BOLD}Cellpose / Label-Free Models${NC}                     ${CYAN}║${NC}"
+    echo -e "${CYAN}╠══════════════════════════════════════════════════════════════╣${NC}"
+    echo -e "${CYAN}║${NC}                                                              ${CYAN}║${NC}"
+    echo -e "${CYAN}║${NC}  You can point this installer at a bundled 'models' folder   ${CYAN}║${NC}"
+    echo -e "${CYAN}║${NC}  (or a .zip of one) and it will be copied into:              ${CYAN}║${NC}"
+    echo -e "${CYAN}║${NC}    <repo>/models/cellpose/{nuclei,cell}/...                  ${CYAN}║${NC}"
+    echo -e "${CYAN}║${NC}    <repo>/models/labelfree/...                               ${CYAN}║${NC}"
+    echo -e "${CYAN}║${NC}  Leave blank to skip (falls back to built-in Cellpose).      ${CYAN}║${NC}"
+    echo -e "${CYAN}║${NC}                                                              ${CYAN}║${NC}"
+    echo -e "${CYAN}╚══════════════════════════════════════════════════════════════╝${NC}"
+    echo ""
+    read -rp "Path to models folder or .zip (blank to skip): " MODELS_PATH
+    if [ -n "$MODELS_PATH" ]; then
+        echo -e "${GREEN}Selected: ${MODELS_PATH}${NC}"
+    else
+        echo -e "${BLUE}  No models folder provided; skipping models copy${NC}"
+    fi
+    echo ""
+}
+
 echo -e "${BLUE}=============================================${NC}"
 echo -e "${BLUE}  BFS2 Installation Script (Linux/WSL)${NC}"
 echo -e "${BLUE}=============================================${NC}"
@@ -272,6 +307,24 @@ else
     else
         echo -e "${BLUE}  CP3 environment skipped${NC}"
     fi
+fi
+
+# -----------------------------------------------------------------------------
+# Step 4b: Models folder/zip (optional)
+# -----------------------------------------------------------------------------
+echo -e "${YELLOW}[4b] Models folder (optional)...${NC}"
+
+if [ -z "$MODELS_PATH" ] && [ "$NO_PROMPT" = false ]; then
+    show_models_dialog
+elif [ -n "$MODELS_PATH" ]; then
+    echo -e "${BLUE}  Using specified models path: ${MODELS_PATH}${NC}"
+else
+    echo -e "${BLUE}  No models path provided; skipping${NC}"
+fi
+
+# Resolve MODELS_PATH to an absolute path now, before cd-ing away from cwd.
+if [ -n "$MODELS_PATH" ] && [[ "$MODELS_PATH" != /* ]]; then
+    MODELS_PATH="$(pwd)/$MODELS_PATH"
 fi
 
 # -----------------------------------------------------------------------------
@@ -460,6 +513,87 @@ else
 fi
 
 echo -e "${GREEN}  BFS2 installed successfully${NC}"
+
+# -----------------------------------------------------------------------------
+# Step 7a: Copy models bundle (if provided)
+# -----------------------------------------------------------------------------
+if [ -n "$MODELS_PATH" ]; then
+    echo ""
+    echo -e "${BLUE}  Copying models bundle from ${MODELS_PATH}...${NC}"
+
+    if [ ! -e "$MODELS_PATH" ]; then
+        echo -e "${RED}  ERROR: Models path does not exist: ${MODELS_PATH}${NC}"
+        exit 1
+    fi
+
+    MODELS_STAGE="$(mktemp -d -t bfs2-models-XXXXXX)"
+    cleanup_models_stage() { rm -rf "$MODELS_STAGE"; }
+    trap cleanup_models_stage EXIT
+
+    if [ -f "$MODELS_PATH" ]; then
+        case "${MODELS_PATH,,}" in
+            *.zip)
+                if ! command -v unzip &> /dev/null; then
+                    echo -e "${RED}  ERROR: unzip is required to extract zip archives. Install it or pass a folder.${NC}"
+                    exit 1
+                fi
+                # Validate zip members to prevent path traversal (zip-slip).
+                while IFS= read -r member; do
+                    case "$member" in
+                        /*|*..*)
+                            echo -e "${RED}  ERROR: Zip archive contains unsafe path: ${member}${NC}"
+                            exit 1
+                            ;;
+                    esac
+                done < <(unzip -Z1 "$MODELS_PATH" 2>/dev/null)
+                unzip -q "$MODELS_PATH" -d "$MODELS_STAGE"
+                SCAN_ROOT="$MODELS_STAGE"
+                ;;
+            *)
+                echo -e "${RED}  ERROR: Unsupported archive format (only .zip is supported). Unpack manually and pass the folder.${NC}"
+                exit 1
+                ;;
+        esac
+    else
+        SCAN_ROOT="$MODELS_PATH"
+    fi
+
+    # Locate the models/ subfolder — top-level first, then recursive fallback
+    # for wrapped archives like BFS/models/... or bundle/models/...
+    if [ -d "$SCAN_ROOT/models" ]; then
+        MODELS_SRC="$SCAN_ROOT/models"
+    elif [ -d "$SCAN_ROOT/Models" ]; then
+        MODELS_SRC="$SCAN_ROOT/Models"
+    else
+        MODELS_SRC=$(find "$SCAN_ROOT" -maxdepth 3 -type d -iname "models" 2>/dev/null | head -1)
+        MODELS_SRC="${MODELS_SRC:-$SCAN_ROOT}"
+    fi
+
+    MODELS_DST="${REPO_ROOT}/models"
+    mkdir -p "$MODELS_DST"
+    # Skip the cp when the user points MODELS_PATH at the repo's own models/
+    # tree — `cp -R src/. src/` errors out with "cannot copy a directory into
+    # itself", masking the fact that the bundle is already in place.
+    src_real="$(cd "$MODELS_SRC" && pwd -P)"
+    dst_real="$(cd "$MODELS_DST" && pwd -P)"
+    if [ "$src_real" = "$dst_real" ]; then
+        echo -e "${BLUE}  Models already at ${MODELS_DST}; skipping copy${NC}"
+    else
+        cp -R "$MODELS_SRC"/. "$MODELS_DST"/
+        echo -e "${GREEN}  Models copied to ${MODELS_DST}${NC}"
+    fi
+
+    for role in nuclei cell; do
+        role_dir="$MODELS_DST/cellpose/$role"
+        if [ -d "$role_dir" ]; then
+            count=$(find "$role_dir" -mindepth 1 -maxdepth 1 ! -name '.*' | wc -l)
+            echo -e "${BLUE}    Found ${count} ${role} cellpose model(s)${NC}"
+        fi
+    done
+
+    cleanup_models_stage
+    trap - EXIT
+fi
 
 # -----------------------------------------------------------------------------
 # Step 7b: Create CP3 environment for denoising (if requested)

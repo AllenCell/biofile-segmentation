@@ -19,6 +19,7 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
+from ..model_discovery import ensure_option_for_value, list_classification_models
 from ..params import get_param, get_params, set_param
 from ..state import add_completed_stage, get_state, is_stage_completed, restore_completed_stages_from_disk, set_state
 from ..state_manager import sm
@@ -1255,17 +1256,38 @@ def render_predict_tab(params: dict, project_root: Path):
     models_dir = project_root / "models"
     models_dir.mkdir(exist_ok=True)
 
-    model_files = list(models_dir.glob("*.pkl")) + list(models_dir.glob("*.joblib"))
+    # Project-local trained models + bundled classifiers from classification_model_dir.
+    local_files = list(models_dir.glob("*.pkl")) + list(models_dir.glob("*.joblib"))
+    bundled_dir = get_param(params, "classification_model_dir", "models/classification")
+    bundled_options = list_classification_models(bundled_dir)
+    # Drop the leading "(no bundled classifier)" sentinel here — we only surface real options.
+    bundled_real = [(label, path) for label, path in bundled_options if path]
 
-    if model_files:
-        model_file_options = [f.name for f in model_files]
+    option_values: list[str] = [str(f) for f in local_files]
+    option_labels: dict[str, str] = {str(f): f.name for f in local_files}
+    for label, abs_path in bundled_real:
+        option_values.append(abs_path)
+        option_labels[abs_path] = f"[bundled] {label}"
+
+    # Preserve stale absolute paths (e.g. from pre-installer CSV) as a custom entry
+    # rather than silently dropping them, so the user's saved selection survives.
+    current_cls = str(get_param(params, "cls_model_file", "") or "")
+    raw_options = ensure_option_for_value([(option_labels[v], v) for v in option_values], current_cls)
+    option_values = [v for _, v in raw_options]
+    option_labels = {v: lbl for lbl, v in raw_options}
+
+    if "cls_model_file" in st.session_state and st.session_state["cls_model_file"] not in option_values:
+        del st.session_state["cls_model_file"]
+
+    if option_values:
         selected_model = st.selectbox(
             "Trained Model",
-            options=model_file_options,
+            options=option_values,
+            format_func=lambda v: option_labels.get(v, v),
             key="cls_model_file",
-            help="Select a trained model for prediction",
+            help="Select a project-trained model or a bundled classifier from classification_model_dir.",
         )
-        model_path = models_dir / selected_model
+        model_path = Path(selected_model)
         set_param("cls_model_file", selected_model, save=True)
     else:
         st.info("No trained models found. Train a classifier first or import an existing model.")

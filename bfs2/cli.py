@@ -3075,6 +3075,8 @@ class BeakerCommands:
         description: str = "",
         timeout_hours: float = 0,
         max_retries: int = 3,
+        models_source: str = "",
+        models_mount: str = "/app/models",
     ) -> None:
         """Generate a Beaker experiment YAML spec.
 
@@ -3099,6 +3101,8 @@ class BeakerCommands:
             description: Experiment description.
             timeout_hours: Max runtime per node in hours (0 = no limit).
             max_retries: Auto-retries on preemption/failure (0-10, default 3).
+            models_source: Beaker dataset ID, Weka URI (weka://...), or host path for models bundle.
+            models_mount: Container path where models_source is mounted (default: /app/models).
         """
         from .beaker import BeakerJobConfig, generate_beaker_yaml
 
@@ -3122,6 +3126,8 @@ class BeakerCommands:
             description=description,
             timeout_hours=timeout_hours,
             max_retries=max_retries if preemptible else 0,
+            models_source=models_source,
+            models_mount=models_mount,
         )
 
         out = generate_beaker_yaml(config, Path(output))

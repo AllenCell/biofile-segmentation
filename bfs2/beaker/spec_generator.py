@@ -39,6 +39,11 @@ class BeakerJobConfig:
         dataset_csv_source: Beaker dataset ID or local path for dataset CSV.
         input_data_source: Beaker dataset ID, Weka bucket, or host path for raw data.
         input_data_mount: Mount point for input data inside container.
+        models_source: Beaker dataset ID, Weka bucket, or host path for the
+            bundled Cellpose/labelfree/classification models (>2GB). Empty
+            means the container relies on models baked into the image.
+        models_mount: Mount point for models inside container; also exported
+            as the ``BFS2_MODELS_DIR`` env var so runtime code picks it up.
         stages: Pipeline stages to run.
         output_dir: Output directory inside container (default: /results for Beaker).
         extra_batch_args: Additional arguments passed to ``bfs batch``.
@@ -74,6 +79,11 @@ class BeakerJobConfig:
     dataset_csv_source: str = ""
     input_data_source: str = ""
     input_data_mount: str = "/input"
+    # Optional models bundle (Cellpose/labelfree/classification). Beaker dataset
+    # ID, Weka bucket, or host path — same semantics as input_data_source.
+    # When empty, the container relies on models baked into the Docker image.
+    models_source: str = ""
+    models_mount: str = "/app/models"
 
     # BFS2 pipeline config
     stages: str = "preprocess,segment,features,track"
@@ -154,11 +164,16 @@ def generate_beaker_spec(config: BeakerJobConfig) -> dict[str, Any]:
     if config.input_data_source:
         datasets.append(_make_data_mount(config.input_data_source, config.input_data_mount))
 
+    if config.models_source:
+        datasets.append(_make_data_mount(config.models_source, config.models_mount))
+
     # Environment variables
     env_vars: list[dict[str, str]] = [
         {"name": "NVIDIA_VISIBLE_DEVICES", "value": "all"},
         {"name": "BFS_LOG_LEVEL", "value": "INFO"},
     ]
+    if config.models_source:
+        env_vars.append({"name": "BFS2_MODELS_DIR", "value": config.models_mount})
     for name, value in config.env_vars.items():
         env_vars.append({"name": name, "value": value})
 

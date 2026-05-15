@@ -61,6 +61,11 @@ Makefile
 data/
 project/
 
+# Models bundle (>2GB) — excluded by default so slim builds stay fast.
+# To bake models into the image, remove this line locally and run:
+#   docker build --build-arg MODELS_SRC=./models -t bfs2-gpu-full .
+models/
+
 # Config templates (user mounts their own)
 configs/
 processing_parameters.csv

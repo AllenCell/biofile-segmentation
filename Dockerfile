@@ -23,6 +23,15 @@ FROM nvidia/cuda:13.2.0-cudnn-devel-ubuntu24.04 AS builder
 ARG PYTHON_VERSION=3.13
 ARG DEBIAN_FRONTEND=noninteractive
 
+# Path (relative to the build context) to a models folder that will be baked
+# into the image under /app/models/. Defaults to install/.empty-models which
+# ships an empty sentinel so the COPY always succeeds. Override to bake a real
+# bundle into the image:
+#   docker build --build-arg MODELS_SRC=./models -t bfs2-gpu-full .
+# Leave the default for slim CI images; mount models at runtime instead
+# (docker-compose volume or Beaker DataMount — see docs/docker-beaker.md).
+ARG MODELS_SRC=install/.empty-models
+
 # System dependencies for building native extensions
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
@@ -47,6 +56,10 @@ WORKDIR /app
 COPY pyproject.toml .
 COPY bfs2/ bfs2/
 COPY install/ install/
+
+# Optional: bake models into the image when MODELS_SRC points at a real bundle.
+# The default sentinel (install/.empty-models) keeps the slim image tiny.
+COPY ${MODELS_SRC} /app/models/
 
 # Create main BFS2 virtual environment with GPU deps
 #
@@ -138,6 +151,9 @@ COPY --from=builder /app/.venv-cp3 /app/.venv-cp3
 COPY --from=builder /app/bfs2 /app/bfs2
 COPY --from=builder /app/pyproject.toml /app/pyproject.toml
 
+# Copy models bundle (real or empty sentinel) from builder stage
+COPY --from=builder /app/models /app/models
+
 # Verify BOTH venvs survived the COPY correctly.
 # Main venv must have Cellpose 4 (for segmentation with cpsam model).
 # CP3 venv must have Cellpose 3 (for denoising subprocess).
@@ -188,6 +204,10 @@ ENV BFS2_CP3_PYTHON="/app/.venv-cp3/bin/python"
 
 # Default results directory (Beaker convention)
 ENV BFS2_DEFAULT_OUTPUT="/results"
+
+# Root for bundled Cellpose/label-free/classification models. Runtime code
+# (and Beaker specs) can override with a volume mount + BFS2_MODELS_DIR env.
+ENV BFS2_MODELS_DIR="/app/models"
 
 # Create standard mount points
 RUN mkdir -p /data /config /results /input

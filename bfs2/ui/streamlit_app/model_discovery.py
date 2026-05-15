@@ -1,0 +1,209 @@
+"""Discovery helpers for bundled Cellpose and classification models.
+
+Mirrors the label-free convention (``models/labelfree/{variant}/{nuclei|cell}/``)
+so multiple training runs can coexist in one bundle. Two Cellpose layouts are
+supported and auto-detected:
+
+* **Variant layout** (recommended for >1 training run):
+  ``<cellpose_model_dir>/{variant}/{nuclei|cell}/{model_name}/...``
+* **Flat layout** (what the first PR on this branch shipped):
+  ``<cellpose_model_dir>/{nuclei|cell}/{model_name}/...``
+
+Classification models live as ``.pkl`` files directly under
+``<classification_model_dir>/``, or nested one level deep as
+``<classification_model_dir>/{name}/classifier.pkl`` (how
+``ClassifierTrainer.save`` currently writes them).
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Literal
+
+from bfs2.classification.model_paths import resolve_classification_model as _resolve_classification_model
+
+Role = Literal["nuclei", "cell"]
+
+BUILTIN_DEFAULTS: dict[Role, str] = {
+    "nuclei": "nuclei",
+    "cell": "cpsam",
+}
+
+#: Sentinel option value shown when the user hasn't picked a variant (and used
+#: by flat-layout fallback so the selectbox always has a consistent value).
+FLAT_VARIANT = ""
+FLAT_VARIANT_LABEL = "(flat / no variant)"
+
+
+def _resolve_models_root(models_dir: str | Path) -> Path:
+    """Resolve a configured model dir to an absolute path.
+
+    Relative paths resolve from the current working directory, matching how
+    ``label_free_model_dir`` is consumed in ``label_free_prediction.py``.
+    When ``BFS2_MODELS_DIR`` is set (Docker/Beaker mount), a relative path
+    starting with ``models/`` is rebased onto that root so the container
+    picks up the mounted bundle without needing every config to be rewritten.
+    """
+    raw = str(models_dir) if models_dir else ""
+    # CSV configs round-trip through Windows and can arrive as ``models\cellpose``.
+    # Normalize to forward slashes so the ``models/`` rebase and Path resolution
+    # behave consistently on Linux/macOS (Path already accepts either on Windows).
+    normalized = raw.replace("\\", "/")
+    path = Path(normalized) if normalized else Path()
+
+    env_root = os.environ.get("BFS2_MODELS_DIR", "").strip()
+    if env_root and not path.is_absolute() and normalized.lower().startswith("models/"):
+        remainder = normalized[len("models/") :]
+        return Path(env_root) / remainder if remainder else Path(env_root)
+
+    if not path.is_absolute():
+        path = Path.cwd() / path
+    return path
+
+
+def _looks_like_model_entry(entry: Path) -> bool:
+    """Return True if ``entry`` resembles a Cellpose model folder or file."""
+    if entry.name.startswith("."):
+        return False
+    if entry.is_file():
+        return True
+    # A model folder either contains a weights file directly or has one
+    # nested — Cellpose stores models as a dir with a same-named inner file.
+    if not entry.is_dir():
+        return False
+    try:
+        for child in entry.iterdir():
+            if child.is_file() and not child.name.startswith("."):
+                return True
+    except PermissionError:
+        return False
+    return False
+
+
+def discover_cellpose_variants(cellpose_model_dir: str | Path) -> list[str]:
+    """Return sorted variant names under ``cellpose_model_dir``.
+
+    A variant is any subdirectory of ``cellpose_model_dir`` that itself contains
+    a ``nuclei/`` or ``cell/`` child with at least one model-shaped entry. The
+    top-level ``nuclei/`` and ``cell/`` directories are *not* variants — those
+    indicate the flat layout.
+    """
+    root = _resolve_models_root(cellpose_model_dir)
+    if not root.is_dir():
+        return []
+
+    variants: list[str] = []
+    for candidate in sorted(root.iterdir(), key=lambda p: p.name.lower()):
+        if not candidate.is_dir() or candidate.name.startswith("."):
+            continue
+        if candidate.name.lower() in {"nuclei", "cell"}:
+            continue
+        for role in ("nuclei", "cell"):
+            role_dir = candidate / role
+            if not role_dir.is_dir():
+                continue
+            if any(_looks_like_model_entry(e) for e in role_dir.iterdir()):
+                variants.append(candidate.name)
+                break
+    return variants
+
+
+def list_cellpose_models(
+    role: Role,
+    cellpose_model_dir: str | Path,
+    variant: str = "",
+) -> list[tuple[str, str]]:
+    """Return ``(display_label, stored_value)`` pairs for selectbox options.
+
+    The first entry is always the built-in default mapped to ``""`` so the
+    orchestrator falls back to Cellpose's bundled model. Remaining entries
+    enumerate each model folder or file under the resolved role directory,
+    which depends on ``variant``:
+
+    * Non-empty variant → ``<dir>/<variant>/<role>/``
+    * Empty variant → ``<dir>/<role>/`` (flat layout)
+
+    Hidden entries (``.ds_store`` etc.) are skipped.
+    """
+    builtin_label = f"(built-in: {BUILTIN_DEFAULTS[role]})"
+    options: list[tuple[str, str]] = [(builtin_label, "")]
+
+    base = _resolve_models_root(cellpose_model_dir)
+    role_dir = (base / variant / role) if variant else (base / role)
+    if not role_dir.is_dir():
+        return options
+
+    for entry in sorted(role_dir.iterdir(), key=lambda p: p.name.lower()):
+        if entry.name.startswith("."):
+            continue
+        options.append((entry.name, str(entry.resolve())))
+
+    return options
+
+
+def list_cellpose_variant_options(cellpose_model_dir: str | Path) -> list[tuple[str, str]]:
+    """Return variant-selector options including the flat-layout sentinel.
+
+    Always prepends ``(FLAT_VARIANT_LABEL, "")`` so the UI has a consistent
+    default when no variant folders exist.
+    """
+    options: list[tuple[str, str]] = [(FLAT_VARIANT_LABEL, FLAT_VARIANT)]
+    for name in discover_cellpose_variants(cellpose_model_dir):
+        options.append((name, name))
+    return options
+
+
+def list_classification_models(
+    classification_model_dir: str | Path,
+) -> list[tuple[str, str]]:
+    """Return ``(display_label, stored_value)`` pairs for classification models.
+
+    Scans top-level ``*.pkl`` files and one-level-deep ``<name>/classifier.pkl``
+    folders (the layout ``ClassifierTrainer.save`` writes today). Always
+    includes a leading ``"(no bundled classifier)"`` mapped to ``""`` so the
+    selector has a safe default; headless runs with no classifier selected
+    fall through to whatever absolute path the caller specified.
+    """
+    options: list[tuple[str, str]] = [("(no bundled classifier)", "")]
+
+    root = _resolve_models_root(classification_model_dir)
+    if not root.is_dir():
+        return options
+
+    for entry in sorted(root.iterdir(), key=lambda p: p.name.lower()):
+        if entry.name.startswith("."):
+            continue
+        if entry.is_file() and entry.suffix.lower() == ".pkl":
+            options.append((entry.stem, str(entry.resolve())))
+            continue
+        if entry.is_dir():
+            nested = entry / "classifier.pkl"
+            if nested.is_file():
+                options.append((entry.name, str(nested.resolve())))
+    return options
+
+
+def resolve_classification_model(
+    name_or_path: str,
+    classification_model_dir: str | Path,
+) -> Path:
+    """Re-export for UI callers; single implementation lives in classification.model_paths."""
+    return _resolve_classification_model(name_or_path, classification_model_dir)
+
+
+def ensure_option_for_value(
+    options: list[tuple[str, str]],
+    current_value: str,
+) -> list[tuple[str, str]]:
+    """Append a ``(legacy custom, current_value)`` option if needed.
+
+    Prevents selectbox crashes when the CSV still holds an old absolute path
+    (e.g. from a pre-installer install) that is not under the bundled models
+    folder. Matches the CLAUDE.md guidance on stale Streamlit widget state.
+    """
+    if not current_value:
+        return options
+    if any(value == current_value for _, value in options):
+        return options
+    return [*options, (f"custom: {current_value}", current_value)]
