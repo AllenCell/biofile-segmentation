@@ -67,7 +67,7 @@ except ImportError:
 HAS_ORTOOLS = importlib.util.find_spec("ortools") is not None
 
 # Import our tracking modules
-from . import cost_functions, gap_closing, iou_matching, plausibility_gates
+from . import cost_functions, gap_closing, iou_matching, mitosis_detection, plausibility_gates
 
 
 class Nucleus:
@@ -90,6 +90,8 @@ class Nucleus:
         (z, y, x) centroid coordinates.
     area : int
         Number of voxels in the nucleus.
+    volume_um3 : float
+        Volume in cubic micrometers (area * voxel_z * voxel_y * voxel_x).
     track_id : Optional[int]
         Assigned track ID (None if not yet tracked).
     parent_id : Optional[int]
@@ -142,6 +144,7 @@ class Nucleus:
             else:
                 area = 0
         self.area = area
+        self.volume_um3: float = 0.0  # Set by extract_nuclei_from_mask with voxel_size
 
         self.bbox = bbox
 
@@ -236,6 +239,11 @@ class NucleusTracker:
         min_overlap_fraction: float = 0.05,
         size_weight: float = 0.0,
         motion_weight: float = 0.0,
+        mitosis_cost_threshold: float = 0.7,
+        mitosis_volume_percentile: float = 25.0,
+        daughter_max_distance_factor: float = 2.0,
+        daughter_volume_ratio_max: float = 3.0,
+        min_track_length_for_mitosis: int = 3,
     ):
         """Initialize NucleusTracker.
 
@@ -298,6 +306,13 @@ class NucleusTracker:
         self.min_overlap_fraction = float(min_overlap_fraction)
         self.size_weight = float(size_weight)
         self.motion_weight = float(motion_weight)
+
+        # Mitosis detection parameters
+        self.mitosis_cost_threshold = float(mitosis_cost_threshold)
+        self.mitosis_volume_percentile = float(mitosis_volume_percentile)
+        self.daughter_max_distance_factor = float(daughter_max_distance_factor)
+        self.daughter_volume_ratio_max = float(daughter_volume_ratio_max)
+        self.min_track_length_for_mitosis = int(min_track_length_for_mitosis)
 
         logger.info(
             f"Initialized NucleusTracker with search_radius={self.search_radius}, "
@@ -615,7 +630,7 @@ class NucleusTracker:
             if (n_prev * n_curr) >= 4096:
                 try:
                     next_id_container = [self.next_track_id]
-                    matched_prev, matched_curr = iou_matching.gpu_overlap_hungarian(
+                    matched_prev, matched_curr, cost_mat_np, row_to_curr = iou_matching.gpu_overlap_hungarian(
                         prev_mask,
                         curr_mask,
                         prev_nuclei,
@@ -635,6 +650,49 @@ class NucleusTracker:
                     )
                     self.next_track_id = next_id_container[0]
 
+                    # Swap-if-better + mitosis detection (same as CPU path)
+                    if cost_mat_np is not None:
+                        cost_functions.swap_if_better(
+                            cost_mat_np,
+                            prev_nuclei,
+                            curr_nuclei,
+                            matched_prev,
+                            matched_curr,
+                            row_to_curr,
+                            plausibility_fn,
+                            self.tracks,
+                            self.track_history,
+                            next_id_container,
+                            mitosis_cost_threshold=self.mitosis_cost_threshold,
+                            max_daughter_parent_ratio=0.80,
+                            min_daughter_volume_um3=0.0,
+                        )
+                        self.next_track_id = next_id_container[0]
+
+                    # Distance rescue for unmatched nuclei
+                    if self.avg_diameter is not None:
+                        proximity_gate = 0.6 * self.avg_diameter
+                    else:
+                        proximity_gate = 0.6 * self.search_radius
+
+                    min_volume_threshold = plausibility_gates.estimate_volume_threshold(prev_nuclei + curr_nuclei)
+
+                    cost_functions.distance_rescue(
+                        prev_nuclei,
+                        curr_nuclei,
+                        matched_prev,
+                        matched_curr,
+                        proximity_gate,
+                        min_volume_threshold,
+                        plausibility_fn,
+                        self.tracks,
+                        self.track_history,
+                        next_id_container,
+                        max_volume_ratio=5.0,
+                        z_scale=self.z_scale,
+                    )
+                    self.next_track_id = next_id_container[0]
+
                     # Assign new tracks for unmatched
                     for curr_idx in set(range(n_curr)) - matched_curr:
                         curr_n = curr_nuclei[curr_idx]
@@ -643,18 +701,31 @@ class NucleusTracker:
                         self.track_history[self.next_track_id] = [curr_n.timepoint]
                         self.next_track_id += 1
 
+                    # Volume-based mitosis detection
+                    if self.enable_mitosis and self.avg_diameter is not None:
+                        next_id_container = [self.next_track_id]
+                        mitosis_detection.detect_mitosis_by_volume(
+                            prev_nuclei,
+                            curr_nuclei,
+                            self.tracks,
+                            self.track_history,
+                            next_id_container,
+                            self.avg_diameter,
+                            z_scale=self.z_scale,
+                            volume_percentile=self.mitosis_volume_percentile,
+                            daughter_max_distance_factor=self.daughter_max_distance_factor,
+                            daughter_volume_ratio_max=self.daughter_volume_ratio_max,
+                            min_track_length=self.min_track_length_for_mitosis,
+                        )
+                        self.next_track_id = next_id_container[0]
+
                     logger.info(
                         f"Timepoint {curr_timepoint}: {len(matched_curr)} matched, "
                         f"{n_curr - len(matched_curr)} new tracks (GPU path)"
                     )
                     return
                 except Exception as e:
-                    import traceback
-
-                    logger.warning(
-                        f"GPU overlap/Hungarian failed, falling back to CPU: "
-                        f"{type(e).__name__}: {e}\n{traceback.format_exc()}"
-                    )
+                    logger.warning(f"GPU overlap/Hungarian failed, falling back to CPU: {type(e).__name__}: {e}")
 
         # CPU path: build cost matrix and solve
         areas_prev = iou_matching.compute_areas_gpu(prev_mask)
@@ -717,7 +788,9 @@ class NucleusTracker:
             self.tracks,
             self.track_history,
             next_id_container,
-            mitosis_cost_threshold=0.7,
+            mitosis_cost_threshold=self.mitosis_cost_threshold,
+            max_daughter_parent_ratio=0.80,
+            min_daughter_volume_um3=0.0,
         )
         self.next_track_id = next_id_container[0]
 
@@ -753,6 +826,24 @@ class NucleusTracker:
             self.track_history[self.next_track_id] = [curr_n.timepoint]
             self.next_track_id += 1
 
+        # Volume-based mitosis detection
+        if self.enable_mitosis and self.avg_diameter is not None:
+            next_id_container = [self.next_track_id]
+            mitosis_detection.detect_mitosis_by_volume(
+                prev_nuclei,
+                curr_nuclei,
+                self.tracks,
+                self.track_history,
+                next_id_container,
+                self.avg_diameter,
+                z_scale=self.z_scale,
+                volume_percentile=self.mitosis_volume_percentile,
+                daughter_max_distance_factor=self.daughter_max_distance_factor,
+                daughter_volume_ratio_max=self.daughter_volume_ratio_max,
+                min_track_length=self.min_track_length_for_mitosis,
+            )
+            self.next_track_id = next_id_container[0]
+
         # Calculate statistics about matches and losses
         n_matched = len(matched_curr)
         n_new = n_curr - n_matched
@@ -780,7 +871,7 @@ class NucleusTracker:
                 for prev_n in prev_nuclei:
                     dist = np.sqrt(sum((c - p) ** 2 for c, p in zip(curr_n.centroid, prev_n.centroid)))
                     min_dist = min(min_dist, dist)
-                unmatched_curr_info.append((curr_n.label_id, min_dist, curr_n.area))
+                unmatched_curr_info.append((curr_n.label_id, min_dist, curr_n.volume_um3))
 
             unmatched_prev_info = []
             for prev_idx in set(range(n_prev)) - matched_prev:
@@ -790,7 +881,7 @@ class NucleusTracker:
                 for curr_n in curr_nuclei:
                     dist = np.sqrt(sum((c - p) ** 2 for c, p in zip(curr_n.centroid, prev_n.centroid)))
                     min_dist = min(min_dist, dist)
-                unmatched_prev_info.append((prev_n.label_id, min_dist, prev_n.area))
+                unmatched_prev_info.append((prev_n.label_id, min_dist, prev_n.volume_um3))
 
             logger.info(
                 f"Timepoint {curr_timepoint}: {n_matched} matched, {n_new} new tracks, {n_lost} lost | "
@@ -804,13 +895,13 @@ class NucleusTracker:
 
             if unmatched_curr_info:
                 logger.info(f"  New tracks (no match found): {len(unmatched_curr_info)}")
-                for label_id, min_dist, area in sorted(unmatched_curr_info, key=lambda x: x[1])[:3]:
-                    logger.info(f"    label={label_id}, closest_prev_dist={min_dist:.1f}px, area={area}")
+                for label_id, min_dist, vol in sorted(unmatched_curr_info, key=lambda x: x[1])[:3]:
+                    logger.info(f"    label={label_id}, closest_prev_dist={min_dist:.1f}px, volume={vol:.0f}µm³")
 
             if unmatched_prev_info:
                 logger.info(f"  Lost tracks (prev not matched): {len(unmatched_prev_info)}")
-                for label_id, min_dist, area in sorted(unmatched_prev_info, key=lambda x: x[1])[:3]:
-                    logger.info(f"    label={label_id}, closest_curr_dist={min_dist:.1f}px, area={area}")
+                for label_id, min_dist, vol in sorted(unmatched_prev_info, key=lambda x: x[1])[:3]:
+                    logger.info(f"    label={label_id}, closest_curr_dist={min_dist:.1f}px, volume={vol:.0f}µm³")
         else:
             logger.info(f"Timepoint {curr_timepoint}: {n_matched} matched, {n_new} new tracks, {n_lost} lost")
 
@@ -908,17 +999,18 @@ class NucleusTracker:
                     "label_id": n.label_id,  # Keep for backwards compatibility
                     "centroid": n.centroid,
                     "area": n.area,
+                    "volume_um3": n.volume_um3,
                     "track_id": n.track_id,
                     "parent_id": n.parent_id,
                     "children_ids": n.children_ids,
-                    # Frame-to-frame parent linkage (CellProfiler compatible)
-                    "parent_object_number": n.parent_object_number,
-                    "parent_image_number": n.parent_image_number,
-                    # Trajectory (computed by GPU batch)
-                    "trajectory_x": n.trajectory_x,
-                    "trajectory_y": n.trajectory_y,
-                    "trajectory_z": n.trajectory_z,
-                    "distance_traveled": n.distance_traveled,
+                    # Parent linkage (only for daughter nuclei from mitosis)
+                    "parent_object_number": n.parent_object_number if n.parent_id is not None else None,
+                    "parent_image_number": n.parent_image_number if n.parent_id is not None else None,
+                    # Trajectory (computed by GPU batch; 0.0 for first frame)
+                    "trajectory_x": n.trajectory_x if n.trajectory_x is not None else 0.0,
+                    "trajectory_y": n.trajectory_y if n.trajectory_y is not None else 0.0,
+                    "trajectory_z": n.trajectory_z if n.trajectory_z is not None else 0.0,
+                    "distance_traveled": n.distance_traveled if n.distance_traveled is not None else 0.0,
                 }
                 for n in nuclei_list
             ]
@@ -1074,11 +1166,16 @@ class NucleusTracker:
         return num_splits
 
 
-def extract_nuclei_from_mask(mask: np.ndarray, timepoint: int) -> list[Nucleus]:
+def extract_nuclei_from_mask(
+    mask: np.ndarray,
+    timepoint: int,
+    voxel_size: tuple[float, float, float] = (1.0, 1.0, 1.0),
+    min_volume_um3: float = 0.0,
+) -> list[Nucleus]:
     """Extract nuclei from labeled mask using GPU/CPU bincount.
 
-    Single-pass extraction that computes area and centroid without creating
-    per-nucleus boolean masks.
+    Single-pass extraction that computes area, centroid, and volume in µm³
+    without creating per-nucleus boolean masks.
 
     Original lines: 2204-2270
 
@@ -1088,12 +1185,19 @@ def extract_nuclei_from_mask(mask: np.ndarray, timepoint: int) -> list[Nucleus]:
         Labeled mask (uint16).
     timepoint : int
         Time index.
+    voxel_size : tuple[float, float, float]
+        Voxel dimensions (Z, Y, X) in microns. Used to compute volume_um3.
+    min_volume_um3 : float
+        Minimum volume in µm³. Nuclei below this threshold are skipped.
+        Default 0.0 means no filtering (backward compatible).
 
     Returns
     -------
     List[Nucleus]
-        List of extracted Nucleus objects.
+        List of extracted Nucleus objects with volume_um3 set.
     """
+    voxel_vol = voxel_size[0] * voxel_size[1] * voxel_size[2]
+
     if USE_GPU:
         mask_gpu = cp.asarray(mask)
 
@@ -1112,17 +1216,26 @@ def extract_nuclei_from_mask(mask: np.ndarray, timepoint: int) -> list[Nucleus]:
         sum_x_gpu = cp.bincount(labels_gpu, weights=x_idx.astype(cp.float32), minlength=max_label + 1)
 
         nuclei = []
+        skipped = 0
         for lbl in range(1, max_label + 1):
             area = int(areas_gpu[lbl].get())
             if area == 0:
+                continue
+            vol_um3 = area * voxel_vol
+            if min_volume_um3 > 0 and vol_um3 < min_volume_um3:
+                skipped += 1
                 continue
             centroid = (
                 float(sum_z_gpu[lbl] / area),
                 float(sum_y_gpu[lbl] / area),
                 float(sum_x_gpu[lbl] / area),
             )
-            nuclei.append(Nucleus(lbl, None, timepoint, centroid, area))
+            n = Nucleus(lbl, None, timepoint, centroid, area)
+            n.volume_um3 = vol_um3
+            nuclei.append(n)
 
+        if skipped:
+            logger.debug(f"Timepoint {timepoint}: skipped {skipped} nuclei below {min_volume_um3:.0f} µm³")
         logger.debug(f"Extracted {len(nuclei)} nuclei from timepoint {timepoint} (GPU)")
         return nuclei
 
@@ -1141,16 +1254,25 @@ def extract_nuclei_from_mask(mask: np.ndarray, timepoint: int) -> list[Nucleus]:
     sum_x = np.bincount(labels_np, weights=x_idx.astype(np.float32), minlength=max_label + 1)
 
     nuclei = []
+    skipped = 0
     for lbl in range(1, max_label + 1):
         area = int(areas[lbl])
         if area == 0:
+            continue
+        vol_um3 = area * voxel_vol
+        if min_volume_um3 > 0 and vol_um3 < min_volume_um3:
+            skipped += 1
             continue
         centroid = (
             float(sum_z[lbl] / area),
             float(sum_y[lbl] / area),
             float(sum_x[lbl] / area),
         )
-        nuclei.append(Nucleus(lbl, None, timepoint, centroid, area))
+        n = Nucleus(lbl, None, timepoint, centroid, area)
+        n.volume_um3 = vol_um3
+        nuclei.append(n)
 
+    if skipped:
+        logger.debug(f"Timepoint {timepoint}: skipped {skipped} nuclei below {min_volume_um3:.0f} µm³")
     logger.debug(f"Extracted {len(nuclei)} nuclei from timepoint {timepoint} (CPU)")
     return nuclei

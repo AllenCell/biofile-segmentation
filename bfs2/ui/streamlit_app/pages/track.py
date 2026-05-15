@@ -185,6 +185,13 @@ def _scan_tracking_mask_options(project_root: Path, params: dict) -> list[tuple[
 
         if preferred_options:
             mask_options.extend(preferred_options)
+            # Also add channels not already covered by a preferred label
+            covered_channels = {ch for _, _, ch in preferred_options}
+            for ch_idx in sorted(channel_masks):
+                if ch_idx not in covered_channels:
+                    ch_name = get_param(params, f"ch{ch_idx}_name", f"Channel {ch_idx}")
+                    prefix = "Label-Free" if is_label_free else "Segmentation"
+                    mask_options.append((f"{prefix} {ch_name} - {display_root}", relative_path, ch_idx))
             continue
 
         for ch_idx in sorted(channel_masks):
@@ -706,6 +713,14 @@ def render_mask_folder_selection(params: dict, project_root: Path):
             if folder_path == csv_selection and channel_idx == csv_channel:
                 current_index = idx
                 break
+    else:
+        # No CSV selection yet — default to nuclei channel option
+        nuclei_ch = _parse_optional_int(get_param(params, "nuclei_channel_index", None))
+        if nuclei_ch is not None:
+            for idx, (name, channel_idx) in enumerate(zip(display_names, channel_indices)):
+                if channel_idx == nuclei_ch and "Nuclei" in name:
+                    current_index = idx
+                    break
 
     # No widget key — Streamlit cannot cache the value, so `index`
     # (computed from the CSV) always controls the initial display.
@@ -1696,13 +1711,24 @@ def render_cost_weights_tab(params: dict):
         )
 
         sm.number_input(
-            "Max Z Step",
+            "Max Z Step (µm)",
             "track_max_z_step",
-            default=5,
-            min_value=1,
-            max_value=50,
-            help="Maximum Z-slice change per frame. Prevents matching across large Z jumps.",
+            default=10.0,
+            min_value=0.1,
+            max_value=500.0,
+            help="Maximum Z movement per frame in micrometers. Converted to voxels using voxel_z_um.",
         )
+        voxel_z_val = get_param(params, "voxel_z_um", None)
+        try:
+            voxel_z_um = float(voxel_z_val) if voxel_z_val not in (None, "") else None
+        except (TypeError, ValueError):
+            voxel_z_um = None
+        if voxel_z_um is not None and voxel_z_um > 0:
+            z_step_um = float(sm.get("track_max_z_step"))
+            z_step_voxels = z_step_um / voxel_z_um
+            st.caption(f"= {z_step_voxels:.1f} Z-slices (at {voxel_z_um} µm/slice)")
+        else:
+            st.caption("Set voxel_z_um for µm→voxel conversion (falls back to voxels).")
 
         # Z-Scale is derived from anisotropy ratio (metadata), not user-configurable
         aniso_val = get_param(params, "anisotropy_ratio", None)
@@ -1924,6 +1950,26 @@ def render_performance_tab(params: dict):
         "track_output_format",
         options=_fmt_options,
         default="csv",
+    )
+
+    st.divider()
+    st.markdown("### Debug Mask Export")
+    st.caption("Save isolated masks for napari inspection of detection events.")
+
+    sm.checkbox(
+        "Save Merged Object Masks",
+        "track_save_merged_masks",
+        default=False,
+        help="Write a subfolder of TIFF masks containing only nuclei flagged as merged "
+        "(volume >= 2x population median). Load in napari to inspect merge detections.",
+    )
+
+    sm.checkbox(
+        "Save Mitosis Detection Masks",
+        "track_save_mitosis_masks",
+        default=False,
+        help="Write a subfolder of TIFF masks containing mitotic parent and daughter nuclei. "
+        "Load in napari to inspect mitosis detections.",
     )
 
 
@@ -2264,6 +2310,9 @@ def run_tracking_action(params: dict):
                 num_workers=get_param(params, "track_workers", 8),
                 # Output options
                 output_format=get_param(params, "track_output_format", "csv"),
+                # Debug mask export
+                save_merged_masks=get_param(params, "track_save_merged_masks", False),
+                save_mitosis_masks=get_param(params, "track_save_mitosis_masks", False),
             )
 
             result = run_tracking(request)

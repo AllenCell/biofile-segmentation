@@ -156,9 +156,12 @@ try:
     from bioio import BioImage
 
     BIOIO_AVAILABLE = True
-except ImportError:
+except Exception as exc:
     BIOIO_AVAILABLE = False
-    logger.warning("bioio not available - 'all' channels mode will not work correctly")
+    logger.warning(
+        "bioio import failed (%s). Install/repair bioio to use denoise_channels='all'.",
+        type(exc).__name__,
+    )
 
 
 def get_expected_output_filename(raw_path: str, channel: int, timepoint: int, scene_idx: int | None) -> str:
@@ -299,29 +302,31 @@ def denoise_all_channels_task(
     else:
         base_args = ["--raw", str(raw_path), "--out", str(output_dir)]
 
-    base_args.extend([
-        "--channels",
-        channels_str,
-        "--max_workers",
-        str(threaded_workers),
-        "--file_workers",
-        str(file_workers),
-        "--black_offset",
-        str(black_offset),
-        "--eval_mode",
-        eval_mode,
-        "--tp_start",
-        str(tp_start),
-        "--tp_end",
-        str(tp_end),
-        "--tp_stride",
-        str(tp_stride),
-        "--tp_offset",
-        str(tp_offset),
-        "--threaded",
-        "--compression",
-        str(compression),
-    ])
+    base_args.extend(
+        [
+            "--channels",
+            channels_str,
+            "--max_workers",
+            str(threaded_workers),
+            "--file_workers",
+            str(file_workers),
+            "--black_offset",
+            str(black_offset),
+            "--eval_mode",
+            eval_mode,
+            "--tp_start",
+            str(tp_start),
+            "--tp_end",
+            str(tp_end),
+            "--tp_stride",
+            str(tp_stride),
+            "--tp_offset",
+            str(tp_offset),
+            "--threaded",
+            "--compression",
+            str(compression),
+        ]
+    )
 
     # Pass GPU device IDs to the runner for multi-GPU model loading.
     # Each GPU gets gpu_slots model instances for concurrent inference.
@@ -524,18 +529,10 @@ def denoise_all_channels_task(
             except Exception:
                 pass
 
-        if returncode != 0:
-            all_output = "\n".join(stdout_lines[-40:])
-            logger.error(f"[{task_id}] Subprocess failed with code {returncode}")
-            logger.error(f"[{task_id}] Last output: {all_output[-2000:]}")
-            return 1, f"[X] Subprocess failed (exit code {returncode}): {all_output[-500:]}", 0
-
-        # Verify output files (check all scenes if batched)
+        # Always verify output files, regardless of subprocess exit code.
+        # The subprocess may crash during shutdown even after writing most files.
         files_found = 0
         if scene_manifest and len(scene_manifest) > 1:
-            # Batched mode: check each scene's output dir for .tif files.
-            # Exact filename prediction is unreliable across timepoint naming
-            # conventions (0-based vs 1-based), so just verify files exist.
             for entry in scene_manifest:
                 scene_out = Path(entry["out"])
                 scene_tifs = list(scene_out.glob("*.tif"))
@@ -549,6 +546,19 @@ def denoise_all_channels_task(
                     if (output_dir_path / expected_filename).exists():
                         files_found += 1
             expected_total = len(channels) * len(timepoints_for_task)
+
+        if returncode != 0:
+            all_output = "\n".join(stdout_lines[-40:])
+            logger.error(f"[{task_id}] Subprocess failed with code {returncode}")
+            logger.error(f"[{task_id}] Last output: {all_output[-2000:]}")
+            if files_found > 0:
+                logger.warning(f"[{task_id}] Despite failure, {files_found}/{expected_total} files created")
+                return (
+                    1,
+                    f"[PARTIAL] Subprocess failed but {files_found}/{expected_total} files created",
+                    files_found,
+                )
+            return 1, f"[X] Subprocess failed (exit code {returncode}): {all_output[-500:]}", 0
 
         if files_found == expected_total:
             logger.info(f"[{task_id}] [OK] All {files_found} output files verified")
@@ -913,6 +923,16 @@ def denoise_cp3_parallel(
     }
 
     n_gpus = len(gpu_devices) if gpu_devices else 1
+
+    # Scale gpu_slots down for small batches — no point loading 4 models per
+    # GPU when there are only a handful of timepoints to process.
+    tp_per_gpu = max(1, to_process_count // n_gpus) if n_gpus else to_process_count
+    if gpu_slots > 1 and tp_per_gpu < gpu_slots * 2:
+        old_slots = gpu_slots
+        gpu_slots = max(1, (tp_per_gpu + 1) // 2)
+        common_kwargs["gpu_slots"] = gpu_slots
+        logger.info(f"[Denoise] Reduced gpu_slots {old_slots} -> {gpu_slots} (only {tp_per_gpu} timepoints per GPU)")
+
     force_device_sharding = str(params.get("denoise_force_device_sharding", "true")).lower() in ("true", "1", "yes")
     efficiency_msg = (
         f"[Denoise] {n_gpus} GPU(s) x {gpu_slots} slot(s), "
@@ -923,7 +943,15 @@ def denoise_cp3_parallel(
     if output_callback:
         output_callback(efficiency_msg)
 
-    if n_gpus > 1 and force_device_sharding:
+    # For small batches, skip per-GPU sharding and use a single subprocess
+    # with all GPUs. The startup cost of multiple subprocesses (conda env,
+    # CUDA init, model loading) outweighs the benefit for few timepoints.
+    # Threshold: shard only when each GPU gets enough work to justify its
+    # own subprocess startup (~30-60s).
+    shard_min_tp_per_gpu = int(params.get("denoise_shard_min_tp", 16))
+    use_sharding = n_gpus > 1 and force_device_sharding and tp_per_gpu >= shard_min_tp_per_gpu
+
+    if use_sharding:
         from concurrent.futures import ThreadPoolExecutor, as_completed
 
         shard_msg = (
@@ -968,7 +996,17 @@ def denoise_cp3_parallel(
         completed_timepoints = sum(r[2] for r in results)
         message = " | ".join(r[1] for r in results if r[1])
     else:
-        # Build GPU device string for the subprocess (e.g. "0,1")
+        # Single subprocess with all GPUs — either single GPU, sharding disabled,
+        # or small batch where startup overhead > sharding benefit.
+        if n_gpus > 1 and tp_per_gpu < shard_min_tp_per_gpu:
+            skip_msg = (
+                f"[Denoise] Using single subprocess for {to_process_count} timepoints "
+                f"(< {shard_min_tp_per_gpu}/GPU threshold) — avoids duplicate startup"
+            )
+            logger.info(skip_msg)
+            if output_callback:
+                output_callback(skip_msg)
+
         gpu_device_str = None
         if gpu_devices:
             gpu_device_str = ",".join(str(d) for d in gpu_devices)

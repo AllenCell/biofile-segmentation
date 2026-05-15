@@ -413,6 +413,17 @@ class TrackingParameters:
     # ===== Mitosis Detection =====
     enable_mitosis: bool = True
     mitosis_cost_threshold: float = 0.7  # Max cost for mitosis link
+    mitosis_volume_percentile: float = 25.0  # Volume percentile threshold for condensation
+    daughter_max_distance_factor: float = 2.0  # Max daughter distance (× avg diameter)
+    daughter_volume_ratio_max: float = 2.5  # Max volume ratio between daughters
+    min_track_length_for_mitosis: int = 5  # Min track frames before mitosis can be detected
+
+    # ===== Pre-tracking Volume Filter =====
+    min_volume_um3: float = 0.0  # Min nucleus volume in µm³ (0 = no filter)
+
+    # ===== Mitosis Validation =====
+    max_daughter_parent_ratio: float = 0.80  # Max daughter/parent volume ratio
+    min_daughter_track_length: int = 2  # Min frames for daughter track to survive cleanup
 
     # ===== Post-processing: Outlier Step Splitting =====
     split_on_outlier_step: bool = False

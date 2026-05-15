@@ -66,6 +66,154 @@ except ImportError:
         return iterable
 
 
+def _save_debug_masks(
+    position_output_dir: Path,
+    tracker,
+    frame_stats: dict,
+    save_merged: bool = False,
+    save_mitosis: bool = False,
+    debug_mode: bool = False,
+) -> None:
+    """Save isolated masks for merged objects and/or mitosis detections.
+
+    Loads the already-saved tracked mask TIFFs from disk and writes subfolders
+    containing only the flagged labels, suitable for napari inspection.
+    """
+    import re
+
+    logger.info(f"Generating debug masks in {position_output_dir}")
+
+    # Build timepoint -> tracked mask path lookup (match .tif and .tiff)
+    tp_to_tracked: dict[int, Path] = {}
+    for tracked_path in sorted(position_output_dir.glob("*_tracked.tif*")):
+        m = re.search(r"_T(\d+)", tracked_path.stem)
+        if m:
+            tp_to_tracked[int(m.group(1))] = tracked_path
+
+    if not tp_to_tracked:
+        logger.warning(
+            f"No tracked mask files found in {position_output_dir} "
+            f"(files present: {[f.name for f in position_output_dir.iterdir() if f.suffix in ('.tif', '.tiff')][:5]})"
+        )
+        return
+
+    logger.info(f"Found {len(tp_to_tracked)} tracked mask files for debug mask generation")
+
+    # Build label_id -> track_id mapping per timepoint (tracked masks use track IDs)
+    def _label_to_track_ids(tp: int, label_ids: set[int]) -> set[int]:
+        nuclei = tracker.timepoint_nuclei.get(tp, [])
+        result = set()
+        for n in nuclei:
+            if n.track_id is None:
+                continue
+            lid = n.label_id
+            if lid is not None and int(lid) in label_ids:
+                result.add(n.track_id)
+        return result
+
+    # --- Merged object masks ---
+    if save_merged:
+        merged_dir = position_output_dir / "merged_masks"
+        merged_dir.mkdir(exist_ok=True)
+        merged_count = 0
+        skipped_no_ids = 0
+        skipped_no_track = 0
+
+        if not frame_stats:
+            logger.warning(
+                "frame_stats is empty — merged mask export requires frame statistics. "
+                "This may indicate that tracking statistics computation failed earlier."
+            )
+        else:
+            total_merged_tps = sum(1 for s in frame_stats.values() if s.get("merged_object_ids", ""))
+            logger.info(
+                f"Merged mask export: {total_merged_tps} timepoints with merged objects "
+                f"out of {len(frame_stats)} total frames"
+            )
+
+            for tp, stats in sorted(frame_stats.items()):
+                merged_ids_str = stats.get("merged_object_ids", "")
+                if not merged_ids_str:
+                    continue
+                merged_labels = {int(x) for x in merged_ids_str.split(";") if x.strip()}
+                if not merged_labels:
+                    continue
+
+                tracked_path = tp_to_tracked.get(tp)
+                if tracked_path is None:
+                    skipped_no_ids += 1
+                    continue
+
+                track_ids = _label_to_track_ids(tp, merged_labels)
+                if not track_ids:
+                    skipped_no_track += 1
+                    logger.debug(f"T{tp}: merged labels {merged_labels} could not be mapped to track IDs")
+                    continue
+
+                try:
+                    mask = tifffile.imread(str(tracked_path))
+                    merged_mask = np.where(np.isin(mask, list(track_ids)), mask, 0).astype(np.uint16)
+                    out_path = merged_dir / f"T{tp:03d}_merged.tif"
+                    tifffile.imwrite(str(out_path), merged_mask, compression="lzw")
+                    merged_count += 1
+                except Exception as e:
+                    logger.warning(f"Failed to write merged mask for T{tp}: {e}")
+
+        if skipped_no_track > 0:
+            logger.warning(
+                f"Merged masks: {skipped_no_track} timepoints skipped — label IDs could not be mapped to track IDs"
+            )
+        logger.info(f"Saved {merged_count} merged object masks to {merged_dir}")
+
+    # --- Mitosis detection masks ---
+    if save_mitosis:
+        mitosis_dir = position_output_dir / "mitosis_masks"
+        mitosis_dir.mkdir(exist_ok=True)
+        mitosis_count = 0
+
+        # Collect mitosis track IDs per timepoint (tracked masks use track IDs):
+        #   Parent: nucleus with children_ids set (in the frame before division)
+        #   Daughters: nuclei with parent_id set (in the frame of division)
+        mitosis_track_ids_by_tp: dict[int, set[int]] = {}
+
+        for _track_id, nuclei_list in tracker.tracks.items():
+            for n in nuclei_list:
+                if n.track_id is None:
+                    continue
+                if n.parent_id is not None:
+                    mitosis_track_ids_by_tp.setdefault(n.timepoint, set()).add(n.track_id)
+                if n.children_ids:
+                    mitosis_track_ids_by_tp.setdefault(n.timepoint, set()).add(n.track_id)
+
+        if not mitosis_track_ids_by_tp:
+            logger.info(
+                f"Mitosis masks: no division events detected in tracking data ({len(tracker.tracks)} tracks examined)"
+            )
+        else:
+            logger.info(
+                f"Mitosis mask export: {len(mitosis_track_ids_by_tp)} timepoints with "
+                f"division events, {sum(len(v) for v in mitosis_track_ids_by_tp.values())} "
+                f"total mitotic track IDs"
+            )
+
+        for tp in sorted(mitosis_track_ids_by_tp.keys()):
+            track_ids = mitosis_track_ids_by_tp[tp]
+            tracked_path = tp_to_tracked.get(tp)
+            if tracked_path is None:
+                continue
+
+            try:
+                mask = tifffile.imread(str(tracked_path))
+                mitosis_mask = np.where(np.isin(mask, list(track_ids)), mask, 0).astype(np.uint16)
+                out_path = mitosis_dir / f"T{tp:03d}_mitosis.tif"
+                tifffile.imwrite(str(out_path), mitosis_mask, compression="lzw")
+                mitosis_count += 1
+            except Exception as e:
+                logger.warning(f"Failed to write mitosis mask for T{tp}: {e}")
+
+        logger.info(f"Saved {mitosis_count} mitosis detection masks to {mitosis_dir}")
+
+
 def _resolve_search_radius(
     search_radius: float | str | None,
     mask_files: list[str | Path],
@@ -131,13 +279,55 @@ def process_position_group(
     max_gap_length = int(params.get("max_gap_length", params.get("gap_frames", 3)))
     global_window = int(params.get("global_window", 0))
     max_jump_factor = params.get("max_jump_factor", 1.8)
-    max_z_step = params.get("max_z_step", None)
+    max_z_step_raw = params.get("max_z_step", None)
     z_scale = params.get("z_scale", 3.125)
+
+    # Convert max_z_step from micrometers to voxels if voxel_z_um is available
+    max_z_step = None
+    if max_z_step_raw not in (None, ""):
+        try:
+            max_z_step_um = float(str(max_z_step_raw).strip())
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"Invalid max_z_step={max_z_step_raw!r}. Set track_max_z_step to a numeric value in µm."
+            ) from exc
+
+        voxel_z_um_raw = params.get("voxel_z_um", None)
+        try:
+            voxel_z_um = float(str(voxel_z_um_raw).strip()) if voxel_z_um_raw not in (None, "") else None
+        except (TypeError, ValueError):
+            voxel_z_um = None
+
+        logger.info(f"max_z_step conversion: raw={max_z_step_raw}, voxel_z_um={voxel_z_um_raw!r}")
+        if voxel_z_um is not None and voxel_z_um > 0:
+            max_z_step = max_z_step_um / voxel_z_um
+            logger.info(f"max_z_step: {max_z_step_raw}µm / {voxel_z_um}µm/voxel = {max_z_step:.1f} voxels")
+        else:
+            # Fallback: treat as voxels (legacy behavior)
+            max_z_step = max_z_step_um
+            logger.warning(
+                f"max_z_step={max_z_step_raw} used as voxels (voxel_z_um not set or invalid). "
+                "Set voxel_z_um for physical-units consistency."
+            )
     dist_weight_in_cost = params.get("dist_weight_in_cost", 0.03)
     min_overlap_fraction = params.get("min_overlap_fraction", 0.05)
-    size_weight = float(params.get("size_weight", 0.0))
+    size_weight = float(params.get("size_weight", 0.2))
     motion_weight = float(params.get("motion_weight", 0.0))
     enable_mitosis = params.get("enable_mitosis", True)
+    mitosis_cost_threshold = float(params.get("mitosis_cost_threshold", 0.7))
+    mitosis_volume_percentile = float(params.get("mitosis_volume_percentile", 25.0))
+    daughter_max_distance_factor = float(params.get("daughter_max_distance_factor", 2.0))
+    daughter_volume_ratio_max = float(params.get("daughter_volume_ratio_max", 3.0))
+    min_track_length_for_mitosis = int(params.get("min_track_length_for_mitosis", 3))
+    min_volume_um3 = float(params.get("min_volume_um3", 0.0))
+
+    # Build voxel_size tuple for volume conversion
+    voxel_xy_raw = params.get("voxel_xy_um", None)
+    voxel_z_raw_for_vol = params.get("voxel_z_um", None)
+    if voxel_xy_raw is not None and voxel_z_raw_for_vol is not None:
+        tracking_voxel_size = (float(voxel_z_raw_for_vol), float(voxel_xy_raw), float(voxel_xy_raw))
+    else:
+        tracking_voxel_size = (1.0, 1.0, 1.0)
 
     # Post-processing options
     split_on_outlier = params.get("split_on_outlier_step", False)
@@ -184,6 +374,11 @@ def process_position_group(
             min_overlap_fraction=min_overlap_fraction,
             size_weight=size_weight,
             motion_weight=motion_weight,
+            mitosis_cost_threshold=mitosis_cost_threshold,
+            mitosis_volume_percentile=mitosis_volume_percentile,
+            daughter_max_distance_factor=daughter_max_distance_factor,
+            daughter_volume_ratio_max=daughter_volume_ratio_max,
+            min_track_length_for_mitosis=min_track_length_for_mitosis,
         )
 
     # Determine output directory structure
@@ -228,7 +423,9 @@ def process_position_group(
                 continue
 
             # Extract nuclei, then run tracker operations on the assigned GPU.
-            nuclei = extract_nuclei_from_mask(mask, timepoint)
+            nuclei = extract_nuclei_from_mask(
+                mask, timepoint, voxel_size=tracking_voxel_size, min_volume_um3=min_volume_um3
+            )
             with bind_gpu_device(gpu_device):
                 tracker.add_timepoint(timepoint, nuclei, mask)
                 committed_tps = tracker.track_timepoint(timepoint)
@@ -333,18 +530,8 @@ def process_position_group(
             if debug_mode:
                 logger.debug(traceback.format_exc())
 
-    # Save tracking data (JSON, pickle, CSV)
-    # Use the same directory logic as position_output_dir for consistency
-    if write_outputs:
-        try:
-            if position_output_dir == output_dir:
-                # has_scene_id case - save directly to output_dir
-                tracker.save_tracking_data(str(output_dir.parent), output_dir.name)
-            else:
-                # Use position_output_dir.name to match mask output location
-                tracker.save_tracking_data(str(output_dir), position_output_dir.name)
-        except Exception as e:
-            logger.warning(f"Failed to save tracking data: {e}")
+    # NOTE: tracking data (JSON/pickle) is saved AFTER statistics computation
+    # so that trajectory fields are populated (not null)
 
     # Optional post-processing: split on outlier steps
     if write_outputs and split_on_outlier:
@@ -352,11 +539,6 @@ def process_position_group(
             num_splits = tracker.split_on_outlier_step(k_sigma=outlier_k_sigma)
             if num_splits > 0:
                 logger.info(f"Split {num_splits} tracks on outlier steps")
-                # Re-save tracking data after splitting (use same directory logic)
-                if position_output_dir == output_dir:
-                    tracker.save_tracking_data(str(output_dir.parent), output_dir.name)
-                else:
-                    tracker.save_tracking_data(str(output_dir), position_output_dir.name)
         except Exception as e:
             logger.warning(f"Outlier splitting failed: {e}")
             if debug_mode:
@@ -384,10 +566,6 @@ def process_position_group(
                 )
                 if num_splits > 0:
                     logger.info(f"Phenotype split {num_splits} tracks")
-                    if position_output_dir == output_dir:
-                        tracker.save_tracking_data(str(output_dir.parent), output_dir.name)
-                    else:
-                        tracker.save_tracking_data(str(output_dir), position_output_dir.name)
             else:
                 logger.warning("phenotype_split enabled but no predictions path provided")
         except Exception as e:
@@ -395,19 +573,21 @@ def process_position_group(
             if debug_mode:
                 logger.debug(traceback.format_exc())
 
-    # Optional post-filtering
-    if write_outputs and post_filter:
+    # Post-tracking mitosis cleanup
+    if enable_mitosis:
         try:
-            json_path = position_output_dir / "tracking_data.json"
-            if json_path.exists():
-                filtered_path = position_output_dir / "tracking_data_filtered.json"
-                with bind_gpu_device(gpu_device):
-                    run_post_filter(
-                        input_path=str(json_path), output_path=str(filtered_path), use_gpu=True, **post_filter_params
-                    )
-                logger.info(f"Post-filtered tracking JSON written to {filtered_path}")
+            from .track_postprocessing import clean_mitotic_lineages
+
+            cleanup_stats = clean_mitotic_lineages(
+                tracks_dict=tracker.tracks,
+                min_daughter_track_length=int(params.get("min_daughter_track_length", 2)),
+                max_daughters_per_parent=2,
+                min_daughter_volume_um3=min_volume_um3,
+            )
+            if any(v > 0 for v in cleanup_stats.values()):
+                logger.info(f"Mitosis cleanup: {cleanup_stats}")
         except Exception as e:
-            logger.warning(f"Post-filter step failed: {e}")
+            logger.warning(f"Mitosis cleanup failed: {e}")
             if debug_mode:
                 logger.debug(traceback.format_exc())
 
@@ -415,6 +595,7 @@ def process_position_group(
     stats = tracker.get_tracking_statistics()
 
     # Compute and save CellProfiler-compatible tracking statistics (GPU-optimized)
+    frame_stats: dict = {}
     if write_outputs:
         try:
             import pandas as pd
@@ -461,7 +642,12 @@ def process_position_group(
 
             # Frame statistics
             if frame_stats:
-                frame_rows = [{**v, "position": position_key_str} for v in frame_stats.values()]
+                # Strip internal-only fields before writing CSV
+                frame_rows = []
+                for v in frame_stats.values():
+                    row = {k: val for k, val in v.items() if k != "merged_object_ratios"}
+                    row["position"] = position_key_str
+                    frame_rows.append(row)
                 frame_df = pd.DataFrame(frame_rows)
                 frame_path = position_output_dir / "frame_statistics.csv"
                 frame_df.to_csv(frame_path, index=False)
@@ -469,6 +655,58 @@ def process_position_group(
 
         except Exception as e:
             logger.warning(f"Failed to compute tracking statistics: {e}")
+            logger.debug(traceback.format_exc())
+
+    # Optional: save debug masks for merged objects and mitosis detections
+    save_merged_masks = params.get("save_merged_masks", False)
+    save_mitosis_masks = params.get("save_mitosis_masks", False)
+    logger.info(
+        f"Debug masks: save_merged={save_merged_masks}, save_mitosis={save_mitosis_masks}, "
+        f"write_outputs={write_outputs}, frame_stats_keys={len(frame_stats)}, "
+        f"tifffile={'yes' if tifffile is not None else 'no'}"
+    )
+    if write_outputs and (save_merged_masks or save_mitosis_masks) and tifffile is not None:
+        try:
+            _save_debug_masks(
+                position_output_dir=position_output_dir,
+                tracker=tracker,
+                frame_stats=frame_stats,
+                save_merged=save_merged_masks,
+                save_mitosis=save_mitosis_masks,
+                debug_mode=debug_mode,
+            )
+        except Exception as e:
+            logger.warning(f"Failed to save debug masks: {e}")
+            logger.debug(traceback.format_exc())
+    elif save_merged_masks or save_mitosis_masks:
+        logger.warning(
+            f"Debug mask saving skipped: write_outputs={write_outputs}, "
+            f"tifffile={'available' if tifffile is not None else 'MISSING'}"
+        )
+
+    # Save tracking data (JSON, pickle) AFTER statistics so trajectories are populated
+    if write_outputs:
+        try:
+            if position_output_dir == output_dir:
+                tracker.save_tracking_data(str(output_dir.parent), output_dir.name)
+            else:
+                tracker.save_tracking_data(str(output_dir), position_output_dir.name)
+        except Exception as e:
+            logger.warning(f"Failed to save tracking data: {e}")
+
+    # Optional post-filtering (reads from saved JSON)
+    if write_outputs and post_filter:
+        try:
+            json_path = position_output_dir / "tracking_data.json"
+            if json_path.exists():
+                filtered_path = position_output_dir / "tracking_data_filtered.json"
+                with bind_gpu_device(gpu_device):
+                    run_post_filter(
+                        input_path=str(json_path), output_path=str(filtered_path), use_gpu=True, **post_filter_params
+                    )
+                logger.info(f"Post-filtered tracking JSON written to {filtered_path}")
+        except Exception as e:
+            logger.warning(f"Post-filter step failed: {e}")
             if debug_mode:
                 logger.debug(traceback.format_exc())
 
@@ -663,9 +901,11 @@ def run_tracking(
         logger.info(f"After filtering: {len(grouped_files)} groups")
 
     # Skip-if-exists pre-filtering: remove position groups that already have tracking output
-    skip_if_exists = str(
-        params.get("track_skip_existing", params.get("track_skip_if_exists", "False"))
-    ).lower() in ("true", "1", "yes")
+    skip_if_exists = str(params.get("track_skip_existing", params.get("track_skip_if_exists", "False"))).lower() in (
+        "true",
+        "1",
+        "yes",
+    )
     single_channel = params.get("single_channel", False)
     if skip_if_exists:
         original_count = len(grouped_files)

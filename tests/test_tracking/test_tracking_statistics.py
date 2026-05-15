@@ -19,7 +19,7 @@ import pandas as pd
 import pytest
 
 # Add parent directory to path
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '../..')))
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
 
 # Import the module under test
 from bfs2.tracking.nucleus_tracker import Nucleus
@@ -139,7 +139,7 @@ class TestComputeTrajectoriesBatchGpu:
         # Add nuclei out of order
         n1 = create_mock_nucleus(1, 0, (0.0, 0.0, 0.0))
         n2 = create_mock_nucleus(2, 2, (10.0, 0.0, 0.0))  # timepoint 2
-        n3 = create_mock_nucleus(3, 1, (5.0, 0.0, 0.0))   # timepoint 1
+        n3 = create_mock_nucleus(3, 1, (5.0, 0.0, 0.0))  # timepoint 1
 
         tracks = {1: [n1, n2, n3]}  # Out of order
         compute_trajectories_batch_gpu(tracks, use_gpu=False)
@@ -188,22 +188,22 @@ class TestComputeTrackStatisticsGpu:
         stats = result[1]
 
         # Check per_frame
-        assert len(stats['per_frame']) == 1
-        frame = stats['per_frame'][0]
-        assert frame['timepoint'] == 0
-        assert frame['track_id'] == 1
-        assert frame['lifetime'] == 1
-        assert frame['integrated_distance'] == 0.0
-        assert frame['displacement'] == 0.0
-        assert frame['linearity'] == pytest.approx(1.0, abs=1e-5)
-        assert frame['final_age'] == 1  # Only frame, so final_age is set
+        assert len(stats["per_frame"]) == 1
+        frame = stats["per_frame"][0]
+        assert frame["timepoint"] == 0
+        assert frame["track_id"] == 1
+        assert frame["lifetime"] == 1
+        assert frame["integrated_distance"] == 0.0
+        assert frame["displacement"] == 0.0
+        assert frame["linearity"] == pytest.approx(1.0, abs=1e-5)
+        assert frame["final_age"] == 1  # Only frame, so final_age is set
 
         # Check track_summary
-        summary = stats['track_summary']
-        assert summary['total_lifetime'] == 1
-        assert summary['total_distance'] == 0.0
-        assert summary['final_displacement'] == 0.0
-        assert summary['final_linearity'] == pytest.approx(1.0, abs=1e-5)
+        summary = stats["track_summary"]
+        assert summary["total_lifetime"] == 1
+        assert summary["total_distance"] == 0.0
+        assert summary["final_displacement"] == 0.0
+        assert summary["final_linearity"] == pytest.approx(1.0, abs=1e-5)
 
     @pytest.mark.unit
     def test_multi_frame_track_straight_line(self):
@@ -220,22 +220,22 @@ class TestComputeTrackStatisticsGpu:
         stats = result[1]
 
         # Check lifetime progression
-        lifetimes = [f['lifetime'] for f in stats['per_frame']]
+        lifetimes = [f["lifetime"] for f in stats["per_frame"]]
         assert lifetimes == [1, 2, 3, 4]
 
         # Check integrated distance (cumulative)
-        int_dists = [f['integrated_distance'] for f in stats['per_frame']]
+        int_dists = [f["integrated_distance"] for f in stats["per_frame"]]
         assert int_dists[0] == pytest.approx(0.0, abs=1e-5)
         assert int_dists[1] == pytest.approx(5.0, abs=1e-5)
         assert int_dists[2] == pytest.approx(10.0, abs=1e-5)
         assert int_dists[3] == pytest.approx(15.0, abs=1e-5)
 
         # Check displacement (from start)
-        displacements = [f['displacement'] for f in stats['per_frame']]
+        displacements = [f["displacement"] for f in stats["per_frame"]]
         assert displacements == int_dists  # Same for straight line
 
         # Check linearity (should be 1.0 for straight line)
-        linearities = [f['linearity'] for f in stats['per_frame']]
+        linearities = [f["linearity"] for f in stats["per_frame"]]
         # First frame linearity is 1.0 (no movement yet)
         assert linearities[0] == pytest.approx(1.0, abs=1e-5)
         # All other frames should also be 1.0 for straight line
@@ -243,16 +243,16 @@ class TestComputeTrackStatisticsGpu:
             assert lin == pytest.approx(1.0, abs=1e-5)
 
         # Check final_age (only set on last frame)
-        final_ages = [f['final_age'] for f in stats['per_frame']]
+        final_ages = [f["final_age"] for f in stats["per_frame"]]
         assert final_ages[:-1] == [None, None, None]
         assert final_ages[-1] == 4
 
         # Check track summary
-        summary = stats['track_summary']
-        assert summary['total_lifetime'] == 4
-        assert summary['total_distance'] == pytest.approx(15.0, abs=1e-5)
-        assert summary['final_displacement'] == pytest.approx(15.0, abs=1e-5)
-        assert summary['final_linearity'] == pytest.approx(1.0, abs=1e-5)
+        summary = stats["track_summary"]
+        assert summary["total_lifetime"] == 4
+        assert summary["total_distance"] == pytest.approx(15.0, abs=1e-5)
+        assert summary["final_displacement"] == pytest.approx(15.0, abs=1e-5)
+        assert summary["final_linearity"] == pytest.approx(1.0, abs=1e-5)
 
     @pytest.mark.unit
     def test_track_with_curved_path(self):
@@ -268,15 +268,15 @@ class TestComputeTrackStatisticsGpu:
         stats = result[1]
 
         # Integrated distance = 10 + 10 = 20
-        assert stats['track_summary']['total_distance'] == pytest.approx(20.0, abs=1e-5)
+        assert stats["track_summary"]["total_distance"] == pytest.approx(20.0, abs=1e-5)
 
         # Final displacement = sqrt(10^2 + 10^2) ≈ 14.14
         expected_displacement = np.sqrt(10**2 + 10**2)
-        assert stats['track_summary']['final_displacement'] == pytest.approx(expected_displacement, abs=1e-5)
+        assert stats["track_summary"]["final_displacement"] == pytest.approx(expected_displacement, abs=1e-5)
 
         # Linearity = displacement / integrated = 14.14 / 20 ≈ 0.707
         expected_linearity = expected_displacement / 20.0
-        assert stats['track_summary']['final_linearity'] == pytest.approx(expected_linearity, abs=1e-2)
+        assert stats["track_summary"]["final_linearity"] == pytest.approx(expected_linearity, abs=1e-2)
 
     @pytest.mark.unit
     def test_multiple_tracks(self):
@@ -298,12 +298,12 @@ class TestComputeTrackStatisticsGpu:
         assert 2 in result
 
         # Track 1 summary
-        assert result[1]['track_summary']['total_lifetime'] == 2
-        assert result[1]['track_summary']['total_distance'] == pytest.approx(5.0, abs=1e-5)
+        assert result[1]["track_summary"]["total_lifetime"] == 2
+        assert result[1]["track_summary"]["total_distance"] == pytest.approx(5.0, abs=1e-5)
 
         # Track 2 summary
-        assert result[2]['track_summary']['total_lifetime'] == 3
-        assert result[2]['track_summary']['total_distance'] == pytest.approx(20.0, abs=1e-5)
+        assert result[2]["track_summary"]["total_lifetime"] == 3
+        assert result[2]["track_summary"]["total_distance"] == pytest.approx(20.0, abs=1e-5)
 
 
 class TestComputeFrameStatisticsGpu:
@@ -329,11 +329,11 @@ class TestComputeFrameStatisticsGpu:
 
         assert 0 in result
         stats = result[0]
-        assert stats['timepoint'] == 0
-        assert stats['total_objects'] == 2
-        assert stats['new_object_count'] == 2  # All new
-        assert stats['lost_object_count'] == 0
-        assert stats['split_object_count'] == 0
+        assert stats["timepoint"] == 0
+        assert stats["total_objects"] == 2
+        assert stats["new_object_count"] == 2  # All new
+        assert stats["lost_object_count"] == 0
+        assert stats["split_object_count"] == 0
 
     @pytest.mark.unit
     def test_two_timepoints_with_linkage(self):
@@ -343,14 +343,8 @@ class TestComputeFrameStatisticsGpu:
         n2 = create_mock_nucleus(2, 0, (10.0, 10.0, 10.0))
 
         # Frame 1 - n3 linked to n1, n4 linked to n2
-        n3 = create_mock_nucleus(
-            1, 1, (1.0, 0.0, 0.0),
-            parent_object_number=1, parent_image_number=0
-        )
-        n4 = create_mock_nucleus(
-            2, 1, (11.0, 10.0, 10.0),
-            parent_object_number=2, parent_image_number=0
-        )
+        n3 = create_mock_nucleus(1, 1, (1.0, 0.0, 0.0), parent_object_number=1, parent_image_number=0)
+        n4 = create_mock_nucleus(2, 1, (11.0, 10.0, 10.0), parent_object_number=2, parent_image_number=0)
 
         tracks = {1: [n1, n3], 2: [n2, n4]}
         timepoint_nuclei = {0: [n1, n2], 1: [n3, n4]}
@@ -358,12 +352,12 @@ class TestComputeFrameStatisticsGpu:
         result = compute_frame_statistics_gpu(tracks, timepoint_nuclei, use_gpu=False)
 
         # Frame 0
-        assert result[0]['new_object_count'] == 2
-        assert result[0]['lost_object_count'] == 0
+        assert result[0]["new_object_count"] == 2
+        assert result[0]["lost_object_count"] == 0
 
         # Frame 1
-        assert result[1]['new_object_count'] == 0  # Both linked
-        assert result[1]['lost_object_count'] == 0  # Both previous objects linked
+        assert result[1]["new_object_count"] == 0  # Both linked
+        assert result[1]["lost_object_count"] == 0  # Both previous objects linked
 
     @pytest.mark.unit
     def test_lost_object_detection(self):
@@ -373,10 +367,7 @@ class TestComputeFrameStatisticsGpu:
         n2 = create_mock_nucleus(2, 0, (10.0, 10.0, 10.0))
 
         # Frame 1: only n1 linked, n2 is lost
-        n3 = create_mock_nucleus(
-            1, 1, (1.0, 0.0, 0.0),
-            parent_object_number=1, parent_image_number=0
-        )
+        n3 = create_mock_nucleus(1, 1, (1.0, 0.0, 0.0), parent_object_number=1, parent_image_number=0)
 
         tracks = {1: [n1, n3], 2: [n2]}
         timepoint_nuclei = {0: [n1, n2], 1: [n3]}
@@ -384,8 +375,8 @@ class TestComputeFrameStatisticsGpu:
         result = compute_frame_statistics_gpu(tracks, timepoint_nuclei, use_gpu=False)
 
         # Frame 1 should show 1 lost object (n2)
-        assert result[1]['lost_object_count'] == 1
-        assert result[1]['total_objects'] == 1
+        assert result[1]["lost_object_count"] == 1
+        assert result[1]["total_objects"] == 1
 
     @pytest.mark.unit
     def test_split_detection(self):
@@ -395,14 +386,20 @@ class TestComputeFrameStatisticsGpu:
 
         # Frame 1: 2 daughters (mitosis)
         daughter1 = create_mock_nucleus(
-            1, 1, (4.0, 5.0, 5.0),
+            1,
+            1,
+            (4.0, 5.0, 5.0),
             parent_id=1,  # Mitosis parent track ID
-            parent_object_number=1, parent_image_number=0
+            parent_object_number=1,
+            parent_image_number=0,
         )
         daughter2 = create_mock_nucleus(
-            2, 1, (6.0, 5.0, 5.0),
+            2,
+            1,
+            (6.0, 5.0, 5.0),
             parent_id=1,  # Mitosis parent track ID
-            parent_object_number=1, parent_image_number=0
+            parent_object_number=1,
+            parent_image_number=0,
         )
 
         tracks = {1: [parent], 2: [daughter1], 3: [daughter2]}
@@ -411,7 +408,7 @@ class TestComputeFrameStatisticsGpu:
         result = compute_frame_statistics_gpu(tracks, timepoint_nuclei, use_gpu=False)
 
         # Frame 1 should show 2 split objects
-        assert result[1]['split_object_count'] == 2
+        assert result[1]["split_object_count"] == 2
 
 
 class TestGenerateStatisticsDataframe:
@@ -440,17 +437,23 @@ class TestGenerateStatisticsDataframe:
 
         # Check columns exist
         expected_cols = [
-            'position', 'timepoint', 'object_id', 'track_id',
-            'lifetime', 'integrated_distance', 'displacement', 'linearity',
+            "position",
+            "timepoint",
+            "object_id",
+            "track_id",
+            "lifetime",
+            "integrated_distance",
+            "displacement",
+            "linearity",
         ]
         for col in expected_cols:
             assert col in df.columns
 
         # Check position is set
-        assert all(df['position'] == "scene_01")
+        assert all(df["position"] == "scene_01")
 
         # Check track_id is consistent
-        assert all(df['track_id'] == 1)
+        assert all(df["track_id"] == 1)
 
     @pytest.mark.unit
     def test_multiple_tracks_dataframe(self):
@@ -468,7 +471,7 @@ class TestGenerateStatisticsDataframe:
         df = generate_statistics_dataframe(track_stats)
 
         assert len(df) == 3  # 2 + 1 frames
-        assert set(df['track_id'].unique()) == {1, 2}
+        assert set(df["track_id"].unique()) == {1, 2}
 
     @pytest.mark.unit
     def test_column_order(self):
@@ -481,7 +484,7 @@ class TestGenerateStatisticsDataframe:
 
         # First columns should be position, timepoint, object_id, track_id
         first_cols = list(df.columns[:4])
-        assert first_cols == ['position', 'timepoint', 'object_id', 'track_id']
+        assert first_cols == ["position", "timepoint", "object_id", "track_id"]
 
 
 class TestGenerateTrackSummaryDataframe:
@@ -507,10 +510,10 @@ class TestGenerateTrackSummaryDataframe:
         df = generate_track_summary_dataframe(track_stats, position_id="exp_001")
 
         assert len(df) == 1
-        assert df.iloc[0]['track_id'] == 1
-        assert df.iloc[0]['position'] == "exp_001"
-        assert df.iloc[0]['total_lifetime'] == 3
-        assert df.iloc[0]['total_distance'] == pytest.approx(10.0, abs=1e-5)
+        assert df.iloc[0]["track_id"] == 1
+        assert df.iloc[0]["position"] == "exp_001"
+        assert df.iloc[0]["total_lifetime"] == 3
+        assert df.iloc[0]["total_distance"] == pytest.approx(10.0, abs=1e-5)
 
 
 class TestParentLinkage:
@@ -518,36 +521,30 @@ class TestParentLinkage:
 
     @pytest.mark.unit
     def test_parent_linkage_included_in_stats(self):
-        """Test that parent_object_number and parent_image_number are in stats."""
+        """Test that parent_object_number and parent_image_number are in stats for daughters."""
         n1 = create_mock_nucleus(1, 0, (0.0, 0.0, 0.0))
-        n2 = create_mock_nucleus(
-            2, 1, (5.0, 0.0, 0.0),
-            parent_object_number=1, parent_image_number=0
-        )
+        n2 = create_mock_nucleus(2, 1, (5.0, 0.0, 0.0), parent_id=1, parent_object_number=1, parent_image_number=0)
 
         tracks = {1: [n1, n2]}
         track_stats = compute_track_statistics_gpu(tracks, use_gpu=False)
 
-        # Check per_frame stats include parent linkage
-        frame1 = track_stats[1]['per_frame'][1]  # Second frame
-        assert frame1['parent_object_number'] == 1
-        assert frame1['parent_image_number'] == 0
+        # Check per_frame stats include parent linkage for daughter nuclei
+        frame1 = track_stats[1]["per_frame"][1]  # Second frame
+        assert frame1["parent_object_number"] == 1
+        assert frame1["parent_image_number"] == 0
 
     @pytest.mark.unit
     def test_parent_linkage_in_dataframe(self):
         """Test that parent linkage columns are in DataFrame output."""
         n1 = create_mock_nucleus(1, 0, (0.0, 0.0, 0.0))
-        n2 = create_mock_nucleus(
-            2, 1, (5.0, 0.0, 0.0),
-            parent_object_number=1, parent_image_number=0
-        )
+        n2 = create_mock_nucleus(2, 1, (5.0, 0.0, 0.0), parent_id=1, parent_object_number=1, parent_image_number=0)
 
         tracks = {1: [n1, n2]}
         track_stats = compute_track_statistics_gpu(tracks, use_gpu=False)
         df = generate_statistics_dataframe(track_stats)
 
-        assert 'parent_object_number' in df.columns
-        assert 'parent_image_number' in df.columns
+        assert "parent_object_number" in df.columns
+        assert "parent_image_number" in df.columns
 
 
 class TestLinearityCalculation:
@@ -564,7 +561,7 @@ class TestLinearityCalculation:
         tracks = {1: [n1, n2, n3]}
         track_stats = compute_track_statistics_gpu(tracks, use_gpu=False)
 
-        linearities = [f['linearity'] for f in track_stats[1]['per_frame']]
+        linearities = [f["linearity"] for f in track_stats[1]["per_frame"]]
         for lin in linearities:
             assert 0.0 <= lin <= 1.0
 
@@ -579,11 +576,11 @@ class TestLinearityCalculation:
         track_stats = compute_track_statistics_gpu(tracks, use_gpu=False)
 
         # Final frame: displacement = 0, integrated_distance = 20
-        final = track_stats[1]['per_frame'][-1]
-        assert final['displacement'] == pytest.approx(0.0, abs=1e-5)
-        assert final['integrated_distance'] == pytest.approx(20.0, abs=1e-5)
+        final = track_stats[1]["per_frame"][-1]
+        assert final["displacement"] == pytest.approx(0.0, abs=1e-5)
+        assert final["integrated_distance"] == pytest.approx(20.0, abs=1e-5)
         # Linearity should be 0 when displacement is 0 but distance is not
-        assert final['linearity'] == pytest.approx(0.0, abs=1e-5)
+        assert final["linearity"] == pytest.approx(0.0, abs=1e-5)
 
 
 class TestCpuGpuEquivalence:
@@ -613,6 +610,7 @@ class TestCpuGpuEquivalence:
     @pytest.mark.unit
     def test_statistics_cpu_gpu_equivalent(self):
         """Test that CPU and GPU produce same statistics."""
+
         # Create test track
         def make_tracks():
             n1 = create_mock_nucleus(1, 0, (0.0, 0.0, 0.0))
@@ -624,9 +622,116 @@ class TestCpuGpuEquivalence:
         gpu_stats = compute_track_statistics_gpu(make_tracks(), use_gpu=True)
 
         # Compare final linearity
-        cpu_lin = cpu_stats[1]['track_summary']['final_linearity']
-        gpu_lin = gpu_stats[1]['track_summary']['final_linearity']
+        cpu_lin = cpu_stats[1]["track_summary"]["final_linearity"]
+        gpu_lin = gpu_stats[1]["track_summary"]["final_linearity"]
         assert cpu_lin == pytest.approx(gpu_lin, abs=1e-5)
+
+
+class TestMergeDetection:
+    """Tests for merged object detection in frame statistics."""
+
+    @pytest.mark.unit
+    def test_merge_detected_when_lost_nucleus_near_matched(self):
+        """Lost nucleus close to a matched current nucleus -> merge detected.
+
+        The absorber must have volume >= 2x the frame median to be flagged.
+        We include several normal-sized nuclei so the median stays ~1000,
+        making the absorber (area=2500) clearly above the 2x threshold.
+        """
+        # Frame 0: several nuclei, n2 is close to n1
+        n1 = create_mock_nucleus(1, 0, (5.0, 5.0, 5.0), area=1000)
+        n2 = create_mock_nucleus(2, 0, (5.0, 8.0, 5.0), area=1000)  # 3px away from n1
+        n_extra0a = create_mock_nucleus(3, 0, (50.0, 50.0, 50.0), area=1000)
+        n_extra0b = create_mock_nucleus(4, 0, (60.0, 60.0, 60.0), area=1000)
+
+        # Frame 1: n2 was "absorbed" into n3 (matched to n1), plus normal bystanders
+        # Absorber volume 2500 > 2.0 * median(~1000) = 2000
+        n3 = create_mock_nucleus(1, 1, (5.0, 6.0, 5.0), area=2500, parent_object_number=1, parent_image_number=0)
+        n_extra1a = create_mock_nucleus(
+            3, 1, (50.0, 51.0, 50.0), area=1000, parent_object_number=3, parent_image_number=0
+        )
+        n_extra1b = create_mock_nucleus(
+            4, 1, (60.0, 61.0, 60.0), area=1000, parent_object_number=4, parent_image_number=0
+        )
+
+        tracks = {1: [n1, n3], 2: [n2], 3: [n_extra0a, n_extra1a], 4: [n_extra0b, n_extra1b]}
+        timepoint_nuclei = {0: [n1, n2, n_extra0a, n_extra0b], 1: [n3, n_extra1a, n_extra1b]}
+
+        result = compute_frame_statistics_gpu(tracks, timepoint_nuclei, use_gpu=False)
+
+        assert result[1]["merged_object_count"] >= 1
+        assert "1" in result[1]["merged_object_ids"]
+
+    @pytest.mark.unit
+    def test_no_merge_when_lost_far_away(self):
+        """Lost nucleus far from all current nuclei -> no merge."""
+        # Frame 0: 2 nuclei far apart
+        n1 = create_mock_nucleus(1, 0, (5.0, 5.0, 5.0), area=1000)
+        n2 = create_mock_nucleus(2, 0, (500.0, 500.0, 500.0), area=1000)
+
+        # Frame 1: only n1's successor
+        n3 = create_mock_nucleus(1, 1, (5.0, 6.0, 5.0), area=1000, parent_object_number=1, parent_image_number=0)
+
+        tracks = {1: [n1, n3], 2: [n2]}
+        timepoint_nuclei = {0: [n1, n2], 1: [n3]}
+
+        result = compute_frame_statistics_gpu(tracks, timepoint_nuclei, use_gpu=False)
+
+        assert result[1]["merged_object_count"] == 0
+        assert result[1]["merged_object_ids"] == ""
+
+    @pytest.mark.unit
+    def test_no_merge_on_first_timepoint_normal_volumes(self):
+        """First timepoint with normal-sized nuclei -> 0 merges."""
+        n1 = create_mock_nucleus(1, 0, (5.0, 5.0, 5.0), area=1000)
+        n2 = create_mock_nucleus(2, 0, (15.0, 5.0, 5.0), area=1100)
+        n3 = create_mock_nucleus(3, 0, (25.0, 5.0, 5.0), area=900)
+        tracks = {1: [n1], 2: [n2], 3: [n3]}
+        timepoint_nuclei = {0: [n1, n2, n3]}
+
+        result = compute_frame_statistics_gpu(tracks, timepoint_nuclei, use_gpu=False)
+        assert result[0]["merged_object_count"] == 0
+
+    @pytest.mark.unit
+    def test_merge_detected_on_first_timepoint_by_volume(self):
+        """First timepoint: anomalously large nucleus detected as merge."""
+        n1 = create_mock_nucleus(1, 0, (5.0, 5.0, 5.0), area=1000)
+        n2 = create_mock_nucleus(2, 0, (15.0, 5.0, 5.0), area=1000)
+        n3 = create_mock_nucleus(3, 0, (25.0, 5.0, 5.0), area=2500)  # 2.5x median
+        tracks = {1: [n1], 2: [n2], 3: [n3]}
+        timepoint_nuclei = {0: [n1, n2, n3]}
+
+        result = compute_frame_statistics_gpu(tracks, timepoint_nuclei, use_gpu=False)
+        assert result[0]["merged_object_count"] >= 1
+        assert "3" in result[0]["merged_object_ids"]
+
+
+class TestVolumeRatioToMedian:
+    """Tests for volume_ratio_to_median in tracking statistics."""
+
+    @pytest.mark.unit
+    def test_volume_ratio_in_stats(self):
+        """volume_ratio_to_median should appear in per-frame stats."""
+        n1 = create_mock_nucleus(1, 0, (0.0, 0.0, 0.0), area=200)
+        n2 = create_mock_nucleus(2, 0, (10.0, 0.0, 0.0), area=100)
+
+        tracks = {1: [n1], 2: [n2]}
+        track_stats = compute_track_statistics_gpu(tracks, use_gpu=False)
+
+        # Median area at t=0 = 150. n1 ratio = 200/150 ≈ 1.333, n2 = 100/150 ≈ 0.667
+        ratio1 = track_stats[1]["per_frame"][0]["volume_ratio_to_median"]
+        ratio2 = track_stats[2]["per_frame"][0]["volume_ratio_to_median"]
+        assert ratio1 == pytest.approx(1.333, abs=0.01)
+        assert ratio2 == pytest.approx(0.667, abs=0.01)
+
+    @pytest.mark.unit
+    def test_volume_ratio_in_dataframe(self):
+        """volume_ratio_to_median column should be in DataFrame output."""
+        n1 = create_mock_nucleus(1, 0, (0.0, 0.0, 0.0), area=100)
+        tracks = {1: [n1]}
+        track_stats = compute_track_statistics_gpu(tracks, use_gpu=False)
+        df = generate_statistics_dataframe(track_stats)
+        assert "volume_ratio_to_median" in df.columns
 
 
 if __name__ == "__main__":

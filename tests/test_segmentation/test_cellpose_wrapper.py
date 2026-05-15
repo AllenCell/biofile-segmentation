@@ -131,5 +131,127 @@ class TestEvalFunctionSignatures:
         assert "list" in annotation_str.lower() or "float" in annotation_str.lower()
 
 
+@pytest.mark.unit
+class TestEnableCellposeVerboseLogging:
+    """Tests for enable_cellpose_verbose_logging thread-safe singleton setup."""
+
+    def setup_method(self):
+        """Reset global logging state before each test."""
+        import bfs2.segmentation.cellpose_wrapper as mod
+
+        mod._cellpose_logging_done = False
+
+    def test_sets_done_flag_on_success(self):
+        """Test that _cellpose_logging_done is True after successful setup."""
+        from unittest.mock import MagicMock, patch
+
+        import bfs2.segmentation.cellpose_wrapper as mod
+
+        mock_io = MagicMock()
+        with patch.dict("sys.modules", {"cellpose": MagicMock(), "cellpose.io": mock_io}):
+            with patch("bfs2.segmentation.cellpose_wrapper._cellpose_logging_done", False):
+                # Reset via the module directly
+                mod._cellpose_logging_done = False
+                # Patch the import inside the function
+                import sys
+
+                fake_cellpose = MagicMock()
+                fake_io = MagicMock()
+                fake_cellpose.io = fake_io
+                sys.modules["cellpose"] = fake_cellpose
+                sys.modules["cellpose.io"] = fake_io
+                try:
+                    mod._cellpose_logging_done = False
+                    mod.enable_cellpose_verbose_logging()
+                    assert mod._cellpose_logging_done is True
+                finally:
+                    del sys.modules["cellpose"]
+                    del sys.modules["cellpose.io"]
+
+    def test_does_not_set_done_flag_on_failure(self):
+        """Test that _cellpose_logging_done stays False when setup raises."""
+        import sys
+        from unittest.mock import MagicMock
+
+        import bfs2.segmentation.cellpose_wrapper as mod
+
+        mod._cellpose_logging_done = False
+
+        fake_cellpose = MagicMock()
+        fake_io = MagicMock()
+        fake_io.logger_setup.side_effect = RuntimeError("no cellpose")
+        fake_cellpose.io = fake_io
+        sys.modules["cellpose"] = fake_cellpose
+        sys.modules["cellpose.io"] = fake_io
+        try:
+            mod.enable_cellpose_verbose_logging()
+            assert mod._cellpose_logging_done is False
+        finally:
+            del sys.modules["cellpose"]
+            del sys.modules["cellpose.io"]
+
+    def test_idempotent_when_already_done(self):
+        """Test that enable_cellpose_verbose_logging is a no-op when already done."""
+        from unittest.mock import MagicMock, patch
+
+        import bfs2.segmentation.cellpose_wrapper as mod
+
+        mod._cellpose_logging_done = True
+        call_count = []
+
+        import sys
+
+        fake_cellpose = MagicMock()
+        fake_io = MagicMock()
+
+        def counting_setup():
+            call_count.append(1)
+
+        fake_io.logger_setup = counting_setup
+        fake_cellpose.io = fake_io
+        sys.modules["cellpose"] = fake_cellpose
+        sys.modules["cellpose.io"] = fake_io
+        try:
+            mod.enable_cellpose_verbose_logging()
+            assert len(call_count) == 0  # Should never enter the lock
+        finally:
+            del sys.modules["cellpose"]
+            del sys.modules["cellpose.io"]
+
+    def test_concurrent_calls_invoke_setup_once(self):
+        """Test that concurrent callers only invoke io.logger_setup once."""
+        import sys
+        import threading
+        from unittest.mock import MagicMock
+
+        import bfs2.segmentation.cellpose_wrapper as mod
+
+        mod._cellpose_logging_done = False
+        setup_calls = []
+        lock = threading.Lock()
+
+        fake_cellpose = MagicMock()
+        fake_io = MagicMock()
+
+        def counting_setup():
+            with lock:
+                setup_calls.append(1)
+
+        fake_io.logger_setup = counting_setup
+        fake_cellpose.io = fake_io
+        sys.modules["cellpose"] = fake_cellpose
+        sys.modules["cellpose.io"] = fake_io
+        try:
+            threads = [threading.Thread(target=mod.enable_cellpose_verbose_logging) for _ in range(10)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            assert len(setup_calls) == 1
+        finally:
+            del sys.modules["cellpose"]
+            del sys.modules["cellpose.io"]
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

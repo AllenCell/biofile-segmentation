@@ -51,6 +51,8 @@ _LAZY_IMPORTS = {
     "sort_files_by_timepoint": (".file_utils", "sort_files_by_timepoint"),
     # Interval optimization
     "evaluate_time_intervals": (".interval_optimization", "evaluate_time_intervals"),
+    # Mitosis detection
+    "detect_mitosis_by_volume": (".mitosis_detection", "detect_mitosis_by_volume"),
     # Nucleus tracker
     "Nucleus": (".nucleus_tracker", "Nucleus"),
     "NucleusTracker": (".nucleus_tracker", "NucleusTracker"),
@@ -71,29 +73,30 @@ _LAZY_IMPORTS = {
 }
 
 __all__ = [
-    'Nucleus',
-    'NucleusTracker',
-    'extract_nuclei_from_mask',
-    'TrackFilter',
-    'run_post_filter',
-    'split_tracks_on_outlier_steps',
-    'add_outlier_splitter_method',
-    'split_tracks_on_phenotype_transition',
-    'analyze_track_phenotypes',
-    'MITOTIC_SPLIT_TRANSITIONS',
-    'evaluate_time_intervals',
-    'parse_filename',
-    'extract_timepoint_from_filename',
-    'sort_files_by_timepoint',
-    'group_files_by_position_and_channel',
-    'load_single_mask',
-    'estimate_search_radius',
-    'find_mask_files',
-    'process_position_group',
-    'run_tracking',
+    "Nucleus",
+    "NucleusTracker",
+    "extract_nuclei_from_mask",
+    "TrackFilter",
+    "run_post_filter",
+    "split_tracks_on_outlier_steps",
+    "add_outlier_splitter_method",
+    "split_tracks_on_phenotype_transition",
+    "analyze_track_phenotypes",
+    "MITOTIC_SPLIT_TRANSITIONS",
+    "detect_mitosis_by_volume",
+    "evaluate_time_intervals",
+    "parse_filename",
+    "extract_timepoint_from_filename",
+    "sort_files_by_timepoint",
+    "group_files_by_position_and_channel",
+    "load_single_mask",
+    "estimate_search_radius",
+    "find_mask_files",
+    "process_position_group",
+    "run_tracking",
 ]
 
-__version__ = '2.0.0'
+__version__ = "2.0.0"
 
 
 def __getattr__(name: str):
@@ -101,6 +104,7 @@ def __getattr__(name: str):
     if name in _LAZY_IMPORTS:
         module_path, attr_name = _LAZY_IMPORTS[name]
         import importlib
+
         module = importlib.import_module(module_path, __package__)
         return getattr(module, attr_name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
@@ -108,7 +112,7 @@ def __getattr__(name: str):
 
 def __dir__():
     """Return list of available attributes for autocompletion."""
-    return __all__ + ['__version__']
+    return __all__ + ["__version__"]
 
 
 # Type checking imports for IDE support
@@ -123,6 +127,7 @@ if TYPE_CHECKING:
         sort_files_by_timepoint,
     )
     from .interval_optimization import evaluate_time_intervals
+    from .mitosis_detection import detect_mitosis_by_volume
     from .nucleus_tracker import Nucleus, NucleusTracker, extract_nuclei_from_mask
     from .orchestrator import process_position_group, run_tracking
     from .outlier_splitter import add_outlier_splitter_method, split_tracks_on_outlier_steps

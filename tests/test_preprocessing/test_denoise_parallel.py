@@ -10,10 +10,12 @@ from bfs2.preprocessing import denoise_parallel
 
 @pytest.mark.unit
 def test_denoise_cp3_parallel_keeps_gpu_slots_for_3d(tmp_path, monkeypatch):
-    """3D denoise should pass through requested gpu_slots_per_device."""
+    """Test that denoise_cp3_parallel keeps gpu_slots for 3D inputs when batches are large enough."""
     input_dir = tmp_path / "input"
     input_dir.mkdir(parents=True)
-    (input_dir / "sample_C0_T0001.tif").touch()
+    # Create enough timepoints so gpu_slots are preserved (>= gpu_slots * 2 per GPU)
+    for t in range(1, 33):
+        (input_dir / f"sample_C0_T{t:04d}.tif").touch()
 
     output_dir = tmp_path / "out"
     captured: dict = {}
@@ -28,7 +30,7 @@ def test_denoise_cp3_parallel_keeps_gpu_slots_for_3d(tmp_path, monkeypatch):
     params = {
         "denoise_method": "constant",
         "denoise_channels": "0",
-        "tp_range": "1-1",
+        "tp_range": "1-32",
         "denoise_eval_mode": "3d",
         "gpu_workers": 16,
         "gpu_slots_per_device": 8,
@@ -51,10 +53,12 @@ def test_denoise_cp3_parallel_keeps_gpu_slots_for_3d(tmp_path, monkeypatch):
 
 @pytest.mark.unit
 def test_denoise_cp3_parallel_keeps_gpu_slots_for_slice_mode(tmp_path, monkeypatch):
-    """Slice mode should respect requested gpu_slots_per_device."""
+    """Test that denoise_cp3_parallel respects gpu_slots_per_device for slice mode when batches are large."""
     input_dir = tmp_path / "input"
     input_dir.mkdir(parents=True)
-    (input_dir / "sample_C0_T0001.tif").touch()
+    # Create enough timepoints so gpu_slots are preserved (>= gpu_slots * 2 per GPU)
+    for t in range(1, 13):
+        (input_dir / f"sample_C0_T{t:04d}.tif").touch()
 
     output_dir = tmp_path / "out"
     captured: dict = {}
@@ -69,7 +73,7 @@ def test_denoise_cp3_parallel_keeps_gpu_slots_for_slice_mode(tmp_path, monkeypat
     params = {
         "denoise_method": "constant",
         "denoise_channels": "0",
-        "tp_range": "1-1",
+        "tp_range": "1-12",
         "denoise_eval_mode": "slice",
         "gpu_workers": 8,
         "gpu_slots_per_device": 3,

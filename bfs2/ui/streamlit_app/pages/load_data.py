@@ -272,14 +272,14 @@ try:
     from bioio import BioImage
 
     BIOIO_AVAILABLE = True
-except ImportError:
+except Exception:
     BIOIO_AVAILABLE = False
 
 try:
     from PIL import Image
 
     PIL_AVAILABLE = True
-except ImportError:
+except Exception:
     PIL_AVAILABLE = False
 
 # Check for CuPy availability for GPU max projection
@@ -287,7 +287,7 @@ try:
     import cupy as cp
 
     HAS_CUPY = True
-except ImportError:
+except Exception:
     cp = None
     HAS_CUPY = False
 
@@ -456,12 +456,24 @@ def get_cached_metadata(
 
             # Parse dimension sizes from first scene
             d = dims_shape[0] if dims_shape else {}
-            num_scenes = len(dims_shape)
             num_t = d.get("T", [0, 1])[1] - d.get("T", [0, 1])[0] if "T" in d else 1
             num_c = d.get("C", [0, 1])[1] - d.get("C", [0, 1])[0] if "C" in d else 1
             num_z = d.get("Z", [0, 1])[1] - d.get("Z", [0, 1])[0] if "Z" in d else 1
             num_y = d.get("Y", [0, 1])[1] - d.get("Y", [0, 1])[0] if "Y" in d else 0
             num_x = d.get("X", [0, 1])[1] - d.get("X", [0, 1])[0] if "X" in d else 0
+
+            # Determine actual scene count and CZI scene indices.
+            # get_dims_shape() returns ONE dict with S:(0,N) when shapes are consistent
+            # across scenes, or N dicts with S:(i,i+1) when they differ.
+            if len(dims_shape) > 1:
+                # Inconsistent shapes: one entry per scene
+                czi_scene_indices = [ds["S"][0] if "S" in ds else i for i, ds in enumerate(dims_shape)]
+            elif dims_shape and "S" in dims_shape[0]:
+                s_start, s_end = dims_shape[0]["S"]
+                czi_scene_indices = list(range(s_start, s_end))
+            else:
+                czi_scene_indices = [0]
+            num_scenes = len(czi_scene_indices)
 
             scene_names = [f"Scene {i}" for i in range(num_scenes)]
             channels = []
@@ -500,15 +512,47 @@ def get_cached_metadata(
                                 voxel_y = val_um
                             elif dist_id == "Z":
                                 voxel_z = val_um
-                # Scene names from Scenes block
-                for scene_el in root.iter():
-                    if scene_el.tag.endswith("}Scene") or scene_el.tag == "Scene":
-                        idx = scene_el.get("Index")
+                # Scene names: match bioio-czi logic (Scene.Name + Shape.Name)
+                # czi_scene_indices computed above holds the actual CZI scene indices
+                # (not 0-based sequential), so split files like (66).czi resolve correctly.
+
+                # Use specific XPath (not root.iter) to avoid matching Scene elements
+                # from experiment templates or display settings elsewhere in the XML
+                scenes_container = root.find("./Metadata/Information/Image/Dimensions/S/Scenes")
+                if scenes_container is None:
+                    # Try with namespace wildcard
+                    for el in root.iter():
+                        tag = el.tag.split("}")[-1] if "}" in el.tag else el.tag
+                        if tag == "Scenes":
+                            # Verify it's under Dimensions/S path
+                            scenes_container = el
+                            break
+
+                if scenes_container is not None:
+                    for list_idx, czi_idx in enumerate(czi_scene_indices):
+                        # Find Scene element matching this CZI scene index
+                        scene_el = None
+                        for candidate in scenes_container:
+                            if candidate.get("Index") == str(czi_idx):
+                                scene_el = candidate
+                                break
+                        if scene_el is None:
+                            continue
                         name = scene_el.get("Name")
-                        if idx is not None and name:
-                            i = int(idx)
-                            if i < len(scene_names):
-                                scene_names[i] = name
+                        if not name:
+                            continue
+                        # Append Shape.Name if present (e.g. well ID "D3")
+                        shape_el = (
+                            scene_el.find("{*}Shape")
+                            if scene_el.find("{*}Shape") is not None
+                            else scene_el.find("Shape")
+                        )
+                        if shape_el is not None:
+                            shape_name = shape_el.get("Name")
+                            if shape_name:
+                                name = f"{name}-{shape_name}"
+                        if list_idx < len(scene_names):
+                            scene_names[list_idx] = name
             except Exception as xml_err:
                 print(f"CZI XML parse warning: {xml_err}")
 
@@ -750,6 +794,15 @@ def _run_lf_prediction_cached(
                 f"[CROP LF] Loading models from {model_path} (variant={variant}, backend={backend}, GPUs={gpu_devices})"
             )
             configs = discover_models(model_path, variant=variant)
+            if not configs and not variant:
+                # Auto-detect variant when none is set (e.g., models/labelfree/Nikon_40x_WI_case0/nuclei/)
+                from bfs2.preprocessing.label_free_prediction import discover_model_variants
+
+                detected = discover_model_variants(model_path)
+                if detected:
+                    variant = detected[0]
+                    print(f"[CROP LF] Auto-detected variant: {variant}")
+                    configs = discover_models(model_path, variant=variant)
             if not configs:
                 print(f"[CROP LF] No models found in {model_path}")
                 return None
@@ -3058,31 +3111,47 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
     current_roi_ch = int(get_param(params, "crop_roi_channel", get_state("nuclei_ch_idx", 0)))
     if current_roi_ch not in channel_options:
         current_roi_ch = channel_options[0] if channel_options else 0
-    # Clear stale widget state if it references channels not in current options
+
+    # Resolve effective ROI selection: prefer widget session_state (user's
+    # interactive choice), then fall back to CSV params value.  Delete the
+    # key before creating the widget to avoid Streamlit's key/default
+    # conflict (same pattern as sm.checkbox / sm.multiselect).
+    _roi_sel = [current_roi_ch]
     if "crop_roi_channel" in st.session_state:
-        _widget_val = st.session_state["crop_roi_channel"]
-        if any(v not in channel_options for v in _widget_val):
+        _ss_val = st.session_state["crop_roi_channel"]
+        if isinstance(_ss_val, list):
+            _valid = [v for v in _ss_val if v in channel_options]
+            if _valid:
+                _roi_sel = _valid
+        try:
             del st.session_state["crop_roi_channel"]
+        except Exception:
+            pass
+
+    # When LF crop is enabled, always use the LF channel from params
+    if crop_use_lf:
+        _param_roi = int(get_param(params, "crop_roi_channel", 0))
+        if _param_roi >= num_channels and _param_roi not in _roi_sel:
+            _roi_sel = [_param_roi]
+
+    def _on_roi_channel_change():
+        _sel = st.session_state.get("crop_roi_channel", [])
+        _ch = _sel[0] if _sel else current_roi_ch
+        if _ch != int(get_param(get_params(), "crop_roi_channel", 0)):
+            set_param("crop_roi_channel", str(_ch))
+            set_state("crop_histogram_data", None)
+
     roi_channel_sel = st.multiselect(
         "ROI Detection Channel",
         options=channel_options,
-        default=[current_roi_ch],
+        default=_roi_sel,
         max_selections=1,
         format_func=lambda x: channel_names.get(x, f"Channel {x}"),
         key="crop_roi_channel",
+        on_change=_on_roi_channel_change,
         help="Channel to use for XY bounding box detection (fluorescent or label-free channels)",
     )
     roi_channel = roi_channel_sel[0] if roi_channel_sel else current_roi_ch
-    # When LF crop is enabled, always use the LF channel from params
-    # (widget may have stale value from before the toggle)
-    if crop_use_lf:
-        _param_roi = int(get_param(params, "crop_roi_channel", 0))
-        if _param_roi >= num_channels and _param_roi != roi_channel:
-            roi_channel = _param_roi
-    if roi_channel != int(get_param(params, "crop_roi_channel", 0)):
-        set_param("crop_roi_channel", str(roi_channel))
-        # Clear histogram cache when channel changes
-        set_state("crop_histogram_data", None)
 
     # Z Detection Channels — combine multiple channels for Z-extent detection
     # Load saved selection from CSV
@@ -3098,28 +3167,45 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
     if not saved_z_chs:
         saved_z_chs = [roi_channel] if roi_channel in channel_options else channel_options[:1]
 
-    # Clear stale widget state if it references channels not in current options
+    # Resolve effective Z selection: prefer widget session_state, then CSV
+    _z_sel = saved_z_chs
     if "crop_z_channels" in st.session_state:
-        _widget_val = st.session_state["crop_z_channels"]
-        if any(v not in channel_options for v in _widget_val):
+        _ss_val = st.session_state["crop_z_channels"]
+        if isinstance(_ss_val, list):
+            _valid = [v for v in _ss_val if v in channel_options]
+            if _valid:
+                _z_sel = _valid
+        try:
             del st.session_state["crop_z_channels"]
+        except Exception:
+            pass
+
+    def _on_z_channels_change():
+        _sel = st.session_state.get("crop_z_channels", [])
+        if not _sel:
+            _sel = [roi_channel] if roi_channel in channel_options else channel_options[:1]
+        _sel = sorted(dict.fromkeys(_sel))
+        _new_str = ",".join(str(c) for c in _sel)
+        st.session_state["crop_z_detect_channels"] = _new_str
+        _saved = str(get_param(get_params(), "crop_z_detect_channels", ""))
+        if _new_str != _saved:
+            set_param("crop_z_detect_channels", _new_str)
 
     z_detect_channels = st.multiselect(
         "Z Detection Channels",
         options=channel_options,
-        default=saved_z_chs,
+        default=_z_sel,
         format_func=lambda x: channel_names.get(x, f"Channel {x}"),
         key="crop_z_channels",
+        on_change=_on_z_channels_change,
         help="Channels to combine for Z-extent detection. Use multiple channels if signal decays differently across Z. Label-free channels can be used.",
     )
     if not z_detect_channels:
         z_detect_channels = [roi_channel] if roi_channel in channel_options else channel_options[:1]
     z_detect_channels = sorted(dict.fromkeys(z_detect_channels))
-    # Save to params when changed
+    # Keep string mirror in sync for collectors
     new_z_str = ",".join(str(c) for c in sorted(z_detect_channels))
     st.session_state["crop_z_detect_channels"] = new_z_str
-    if new_z_str != str(saved_z_chs_str):
-        set_param("crop_z_detect_channels", new_z_str)
 
     # =========================================================================
     # Threshold Settings Section
@@ -3443,27 +3529,6 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
                     scene_name = (
                         scene_names_list[scene_idx] if scene_idx < len(scene_names_list) else f"Scene {scene_idx}"
                     )
-                    mask = (dataset_df["path"] == file_path) & (
-                        dataset_df["scene_index"].astype("Int64") == int(scene_idx)
-                    )
-                    if calc_all and mask.any():
-                        row = dataset_df.loc[mask].iloc[0]
-                        has_crop = all(
-                            pd.notna(row.get(col))
-                            for col in [
-                                "crop_z_min",
-                                "crop_z_max",
-                                "crop_y_min",
-                                "crop_y_max",
-                                "crop_x_min",
-                                "crop_x_max",
-                            ]
-                        )
-                        if has_crop:
-                            results_msgs.append(f"{scene_name}: Already calculated (skipped)")
-                            completed_count += 1
-                            progress_bar.progress(completed_count / len(scenes_to_process))
-                            continue
                     scenes_pending.append((scene_idx, scene_name))
 
                 with ThreadPoolExecutor(max_workers=max_workers) as executor:
@@ -3810,33 +3875,44 @@ def render_crop_settings_csv(file_path: str, params: dict, meta: dict, selected_
     current_roi_ch = int(get_param(params, "crop_roi_channel", get_state("nuclei_ch_idx", 0)))
     if current_roi_ch not in channel_options:
         current_roi_ch = channel_options[0] if channel_options else 0
-    # Clear stale widget state if it references channels not in current options
+
+    # Resolve effective ROI selection: prefer widget session_state, then CSV
+    _roi_sel = [current_roi_ch]
     if "csv_crop_roi_channel_sel" in st.session_state:
-        _widget_val = st.session_state["csv_crop_roi_channel_sel"]
-        if any(v not in channel_options for v in _widget_val):
+        _ss_val = st.session_state["csv_crop_roi_channel_sel"]
+        if isinstance(_ss_val, list):
+            _valid = [v for v in _ss_val if v in channel_options]
+            if _valid:
+                _roi_sel = _valid
+        try:
             del st.session_state["csv_crop_roi_channel_sel"]
-    roi_channel_sel = st.multiselect(
-        "ROI Detection Channel",
-        options=channel_options,
-        default=[current_roi_ch],
-        max_selections=1,
-        format_func=lambda x: channel_names[x] if x < len(channel_names) else f"Channel {x}",
-        key="csv_crop_roi_channel_sel",
-        help="Channel to use for XY bounding box detection (fluorescent or label-free channels)",
-    )
-    roi_channel = roi_channel_sel[0] if roi_channel_sel else current_roi_ch
+        except Exception:
+            pass
+
     # When LF crop is enabled, always use the LF channel from params
     if crop_use_lf:
         _param_roi = int(get_param(params, "crop_roi_channel", 0))
-        if _param_roi >= num_channels and _param_roi != roi_channel:
-            roi_channel = _param_roi
-    if roi_channel != int(get_param(params, "crop_roi_channel", 0)):
-        print(
-            f"[HIST-CLEAR] roi_channel={roi_channel} != param={get_param(params, 'crop_roi_channel', 0)}, clearing histogram"
-        )
-        set_param("crop_roi_channel", str(roi_channel))
-        # Clear histogram cache when channel changes
-        set_state("csv_crop_histogram_data", None)
+        if _param_roi >= num_channels and _param_roi not in _roi_sel:
+            _roi_sel = [_param_roi]
+
+    def _on_csv_roi_channel_change():
+        _sel = st.session_state.get("csv_crop_roi_channel_sel", [])
+        _ch = _sel[0] if _sel else current_roi_ch
+        if _ch != int(get_param(get_params(), "crop_roi_channel", 0)):
+            set_param("crop_roi_channel", str(_ch))
+            set_state("csv_crop_histogram_data", None)
+
+    roi_channel_sel = st.multiselect(
+        "ROI Detection Channel",
+        options=channel_options,
+        default=_roi_sel,
+        max_selections=1,
+        format_func=lambda x: channel_names[x] if x < len(channel_names) else f"Channel {x}",
+        key="csv_crop_roi_channel_sel",
+        on_change=_on_csv_roi_channel_change,
+        help="Channel to use for XY bounding box detection (fluorescent or label-free channels)",
+    )
+    roi_channel = roi_channel_sel[0] if roi_channel_sel else current_roi_ch
 
     # Z Detection Channels — combine multiple channels for Z-extent detection
     # Load saved selection from CSV
@@ -3852,28 +3928,45 @@ def render_crop_settings_csv(file_path: str, params: dict, meta: dict, selected_
     if not csv_saved_z_chs:
         csv_saved_z_chs = [roi_channel] if roi_channel in channel_options else channel_options[:1]
 
-    # Clear stale widget state if it references channels not in current options
+    # Resolve effective Z selection: prefer widget session_state, then CSV
+    _z_sel = csv_saved_z_chs
     if "csv_crop_z_channels" in st.session_state:
-        _widget_val = st.session_state["csv_crop_z_channels"]
-        if any(v not in channel_options for v in _widget_val):
+        _ss_val = st.session_state["csv_crop_z_channels"]
+        if isinstance(_ss_val, list):
+            _valid = [v for v in _ss_val if v in channel_options]
+            if _valid:
+                _z_sel = _valid
+        try:
             del st.session_state["csv_crop_z_channels"]
+        except Exception:
+            pass
+
+    def _on_csv_z_channels_change():
+        _sel = st.session_state.get("csv_crop_z_channels", [])
+        if not _sel:
+            _sel = [roi_channel] if roi_channel in channel_options else channel_options[:1]
+        _sel = sorted(dict.fromkeys(_sel))
+        _new_str = ",".join(str(c) for c in _sel)
+        st.session_state["crop_z_detect_channels"] = _new_str
+        _saved = str(get_param(get_params(), "crop_z_detect_channels", ""))
+        if _new_str != _saved:
+            set_param("crop_z_detect_channels", _new_str)
 
     z_detect_channels = st.multiselect(
         "Z Detection Channels",
         options=channel_options,
-        default=csv_saved_z_chs,
+        default=_z_sel,
         format_func=lambda x: channel_names[x] if x < len(channel_names) else f"Channel {x}",
         key="csv_crop_z_channels",
+        on_change=_on_csv_z_channels_change,
         help="Channels to combine for Z-extent detection. Use multiple channels if signal decays differently across Z (e.g., 488 + 640/H2B).",
     )
     if not z_detect_channels:
         z_detect_channels = [roi_channel] if roi_channel in channel_options else channel_options[:1]
     z_detect_channels = sorted(dict.fromkeys(z_detect_channels))
-    # Save to params when changed
+    # Keep string mirror in sync for collectors
     csv_new_z_str = ",".join(str(c) for c in sorted(z_detect_channels))
     st.session_state["crop_z_detect_channels"] = csv_new_z_str
-    if csv_new_z_str != str(csv_saved_z_chs_str):
-        set_param("crop_z_detect_channels", csv_new_z_str)
 
     # =========================================================================
     # Threshold Settings Section

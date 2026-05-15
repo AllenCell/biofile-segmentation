@@ -20,9 +20,7 @@ from pathlib import Path
 import streamlit as st
 
 
-def _resolve_channel_checkboxes(
-    values: dict[str, str], param_key: str, prefix: str
-) -> dict[str, str]:
+def _resolve_channel_checkboxes(values: dict[str, str], param_key: str, prefix: str) -> dict[str, str]:
     """Resolve a channel selection param from live checkbox widgets.
 
     The session_state mirror (e.g. "denoise_channels") can become stale when
@@ -778,50 +776,65 @@ def collect_load_data_widgets() -> dict[str, str]:
     values = _collect_from_session(keys)
 
     # Crop widgets use alias keys that differ from the canonical param names.
-    # Those aliases are the source of truth for what the user actually selected,
-    # so they must override any stale canonical values in session_state.
-    if "csv_crop_roi_channel_sel" in st.session_state:
-        values["crop_roi_channel"] = _serialize_session_value(st.session_state["csv_crop_roi_channel_sel"])
+    # In CSV input mode, the csv_* prefixed keys are the rendered widgets and
+    # should override canonical values.  In Single Path mode, the canonical
+    # keys are the rendered widgets — csv_* keys are stale snapshots from
+    # sync_widget_state_from_params and must NOT override them.
+    _is_csv_mode = st.session_state.get("params", {}).get("input_mode") == "CSV File of Paths"
+
+    if _is_csv_mode:
+        if "csv_crop_roi_channel_sel" in st.session_state:
+            values["crop_roi_channel"] = _serialize_session_value(st.session_state["csv_crop_roi_channel_sel"])
+        elif "crop_roi_channel" in st.session_state:
+            values["crop_roi_channel"] = _serialize_session_value(st.session_state["crop_roi_channel"])
     elif "crop_roi_channel" in st.session_state:
         values["crop_roi_channel"] = _serialize_session_value(st.session_state["crop_roi_channel"])
 
-    if "csv_crop_z_channels" in st.session_state:
-        values["crop_z_detect_channels"] = _serialize_session_value(st.session_state["csv_crop_z_channels"])
-    elif "crop_z_channels" in st.session_state:
-        values["crop_z_detect_channels"] = _serialize_session_value(st.session_state["crop_z_channels"])
-    elif "crop_z_detect_channels" in st.session_state:
-        values["crop_z_detect_channels"] = _serialize_session_value(st.session_state["crop_z_detect_channels"])
+    if _is_csv_mode:
+        if "csv_crop_z_channels" in st.session_state:
+            values["crop_z_detect_channels"] = _serialize_session_value(st.session_state["csv_crop_z_channels"])
+        elif "crop_z_channels" in st.session_state:
+            values["crop_z_detect_channels"] = _serialize_session_value(st.session_state["crop_z_channels"])
+        elif "crop_z_detect_channels" in st.session_state:
+            values["crop_z_detect_channels"] = _serialize_session_value(st.session_state["crop_z_detect_channels"])
+    else:
+        if "crop_z_channels" in st.session_state:
+            values["crop_z_detect_channels"] = _serialize_session_value(st.session_state["crop_z_channels"])
+        elif "crop_z_detect_channels" in st.session_state:
+            values["crop_z_detect_channels"] = _serialize_session_value(st.session_state["crop_z_detect_channels"])
 
-    if "csv_crop_min_component_pct" in st.session_state:
+    if _is_csv_mode and "csv_crop_min_component_pct" in st.session_state:
         values["crop_min_component_pct"] = _serialize_session_value(st.session_state["csv_crop_min_component_pct"])
+    if _is_csv_mode and "load_data_csv_crop_min_component_pct_slider" in st.session_state:
+        values["crop_min_component_pct"] = _serialize_session_value(
+            st.session_state["load_data_csv_crop_min_component_pct_slider"]
+        )
     if "load_data_crop_min_component_pct_slider" in st.session_state:
         values["crop_min_component_pct"] = _serialize_session_value(
             st.session_state["load_data_crop_min_component_pct_slider"]
         )
-    if "load_data_csv_crop_min_component_pct_slider" in st.session_state:
-        values["crop_min_component_pct"] = _serialize_session_value(
-            st.session_state["load_data_csv_crop_min_component_pct_slider"]
-        )
-    if "csv_crop_pct" in st.session_state:
-        values["crop_percentage"] = _serialize_session_value(st.session_state["csv_crop_pct"])
-    if "csv_crop_xy_only_cb" in st.session_state:
-        values["crop_xy_only"] = _serialize_session_value(st.session_state["csv_crop_xy_only_cb"])
-    if "csv_crop_use_gpu_cb" in st.session_state:
-        values["crop_use_gpu"] = _serialize_session_value(st.session_state["csv_crop_use_gpu_cb"])
-    if "csv_crop_remove_zero_padding_cb" in st.session_state:
-        values["crop_remove_zero_padding"] = _serialize_session_value(
-            st.session_state["csv_crop_remove_zero_padding_cb"]
-        )
-    if "csv_crop_apply_br_cb" in st.session_state:
-        values["crop_apply_br"] = _serialize_session_value(st.session_state["csv_crop_apply_br_cb"])
-    if "csv_crop_enabled_cb" in st.session_state:
-        values["crop_enabled"] = _serialize_session_value(st.session_state["csv_crop_enabled_cb"])
-    if "csv_crop_use_specific_tp_cb" in st.session_state:
-        values["crop_use_specific_timepoint"] = _serialize_session_value(
-            st.session_state["csv_crop_use_specific_tp_cb"]
-        )
-    if "csv_crop_tp" in st.session_state:
-        values["crop_timepoint"] = _serialize_session_value(int(st.session_state["csv_crop_tp"]) - 1)
+
+    if _is_csv_mode:
+        if "csv_crop_pct" in st.session_state:
+            values["crop_percentage"] = _serialize_session_value(st.session_state["csv_crop_pct"])
+        if "csv_crop_xy_only_cb" in st.session_state:
+            values["crop_xy_only"] = _serialize_session_value(st.session_state["csv_crop_xy_only_cb"])
+        if "csv_crop_use_gpu_cb" in st.session_state:
+            values["crop_use_gpu"] = _serialize_session_value(st.session_state["csv_crop_use_gpu_cb"])
+        if "csv_crop_remove_zero_padding_cb" in st.session_state:
+            values["crop_remove_zero_padding"] = _serialize_session_value(
+                st.session_state["csv_crop_remove_zero_padding_cb"]
+            )
+        if "csv_crop_apply_br_cb" in st.session_state:
+            values["crop_apply_br"] = _serialize_session_value(st.session_state["csv_crop_apply_br_cb"])
+        if "csv_crop_enabled_cb" in st.session_state:
+            values["crop_enabled"] = _serialize_session_value(st.session_state["csv_crop_enabled_cb"])
+        if "csv_crop_use_specific_tp_cb" in st.session_state:
+            values["crop_use_specific_timepoint"] = _serialize_session_value(
+                st.session_state["csv_crop_use_specific_tp_cb"]
+            )
+        if "csv_crop_tp" in st.session_state:
+            values["crop_timepoint"] = _serialize_session_value(int(st.session_state["csv_crop_tp"]) - 1)
 
     return values
 
@@ -839,6 +852,7 @@ def collect_postprocessing_widgets() -> dict[str, str]:
         "post_clevel",
         "post_threads",
         "post_workers",
+        "post_gpu_batch_size",
         "post_zarr_format",
         "post_output_dir_name",
         # Network copy

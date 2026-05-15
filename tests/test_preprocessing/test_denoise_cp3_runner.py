@@ -31,7 +31,7 @@ def test_pipelined_saver_enforces_max_pending(monkeypatch):
 
 @pytest.mark.unit
 def test_pipelined_saver_surfaces_async_write_errors(monkeypatch):
-    """Write failures from worker threads should propagate on wait_all()."""
+    """Write failures should be counted by wait_all() without raising."""
 
     def broken_imwrite(*args, **kwargs):
         raise RuntimeError("write failed")
@@ -43,8 +43,8 @@ def test_pipelined_saver_surfaces_async_write_errors(monkeypatch):
 
     try:
         saver.save_async("broken.tif", arr)
-        with pytest.raises(RuntimeError, match="write failed"):
-            saver.wait_all()
+        errors = saver.wait_all()
+        assert errors == 1
     finally:
         saver.executor.shutdown(wait=True)
 
@@ -99,3 +99,35 @@ def test_threaded_denoiser_lazy_loads_tiff_from_input_path(tmp_path, monkeypatch
         assert result == 1
     finally:
         denoiser.shutdown()
+
+
+@pytest.mark.unit
+def test_pipelined_saver_shutdown_returns_failure_count(monkeypatch):
+    """Test that PipelinedSaver.shutdown() returns the number of failed writes."""
+
+    def broken_imwrite(*args, **kwargs):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(runner, "imwrite", broken_imwrite)
+
+    saver = runner.PipelinedSaver(max_pending=2)
+    import numpy as np
+
+    arr = np.zeros((4, 4), dtype=np.uint16)
+    saver.save_async("a.tif", arr)
+    errors = saver.shutdown()
+    assert errors == 1
+
+
+@pytest.mark.unit
+def test_pipelined_saver_shutdown_returns_zero_on_success(monkeypatch):
+    """Test that PipelinedSaver.shutdown() returns 0 when all writes succeed."""
+    monkeypatch.setattr(runner, "imwrite", lambda *a, **kw: None)
+
+    saver = runner.PipelinedSaver(max_pending=2)
+    import numpy as np
+
+    arr = np.zeros((4, 4), dtype=np.uint16)
+    saver.save_async("good.tif", arr)
+    errors = saver.shutdown()
+    assert errors == 0

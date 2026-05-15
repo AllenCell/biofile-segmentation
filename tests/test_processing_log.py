@@ -329,8 +329,11 @@ class TestWriteProcessingLog:
         log_path = write_processing_log(request, "segmentation", tmp_path)
 
         assert log_path is not None
+        assert log_path.exists()
         assert "ProcessingLogs" in str(log_path)
-        assert (tmp_path / "ProcessingLogs").is_dir()
+        assert (tmp_path / "performance_reports" / "ProcessingLogs").is_dir()
+        # Verify path is directly under ProcessingLogs (no scene) or one level deeper (with scene)
+        assert log_path.parent.name == "ProcessingLogs" or log_path.parent.parent.name == "ProcessingLogs"
 
     @pytest.mark.unit
     def test_log_contains_stage_name(self, tmp_path):

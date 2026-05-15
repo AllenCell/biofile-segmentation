@@ -84,6 +84,8 @@ def _make_on_change(param_name: str, widget_key: str | None = None) -> Callable[
     wk = widget_key or param_name
 
     def _callback() -> None:
+        if wk not in st.session_state:
+            return
         new_value = st.session_state[wk]
         # Convert to CSV-compatible string representation
         if isinstance(new_value, bool):

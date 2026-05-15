@@ -2002,7 +2002,12 @@ DEFAULT_PARAMS = [
         "Stage": "track",
         "Description": "Max jump multiplier for search radius",
     },
-    {"Parameter": "track_max_z_step", "Value": "5", "Stage": "track", "Description": "Max Z slice jump per frame"},
+    {
+        "Parameter": "track_max_z_step",
+        "Value": "10",
+        "Stage": "track",
+        "Description": "Max Z movement per frame (µm). Converted to voxels using voxel_z_um.",
+    },
     {
         "Parameter": "track_dist_weight_in_cost",
         "Value": "0.03",
@@ -2455,6 +2460,12 @@ DEFAULT_PARAMS = [
     },
     {"Parameter": "post_threads", "Value": "8", "Stage": "postprocess", "Description": "Threads per worker"},
     {"Parameter": "post_workers", "Value": "4", "Stage": "postprocess", "Description": "Parallel workers"},
+    {
+        "Parameter": "post_gpu_batch_size",
+        "Value": "8",
+        "Stage": "postprocess",
+        "Description": "Volumes per GPU batch encode (nvCOMP). Higher=faster but more VRAM. 4=safe, 8=balanced, 12=aggressive.",
+    },
     {
         "Parameter": "post_prefetch_readers",
         "Value": "2",

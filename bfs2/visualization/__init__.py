@@ -102,6 +102,8 @@ _LAZY_IMPORTS = {
     "get_label_layer_colors": (".track_coloring", "get_label_layer_colors"),
     "sync_track_colors_direct": (".track_coloring", "sync_track_colors_direct"),
     "sync_track_colors_via_colormap": (".track_coloring", "sync_track_colors_via_colormap"),
+    # Lineage tree
+    "LineageTreeWidget": (".lineage_tree", "LineageTreeWidget"),
     # Widgets
     "VisualizationState": (".widgets", "VisualizationState"),
     "create_position_selector_widget": (".widgets", "create_position_selector_widget"),

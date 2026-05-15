@@ -40,7 +40,7 @@ import threading
 import time
 import traceback
 from collections.abc import Callable
-from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -57,6 +57,7 @@ from .nvcomp_codec import (
     MultiThreadZstdCodec,
     NvcompZstdCompat,
     encode_batch_on_gpu,
+    encode_on_gpu,
 )
 
 if TYPE_CHECKING:
@@ -469,28 +470,31 @@ def _direct_store_compressed(
     nvcomp_device_ids: list[int] | None = None,
     batch_size: int = 0,
 ) -> None:
-    """Batched GPU compression with parallel read and write stages.
+    """Streaming read → batch-compress → write pipeline.
 
-    Uses the nvcomp **batch API** (``codec.encode([arr1, arr2, ...])``)
-    to compress multiple volumes in a single GPU kernel launch, amortizing
-    PCIe transfer latency across the batch.
+    Three concurrent stages connected by bounded queues:
 
-    Pipeline (3 overlapping stages):
-    1. **Read** — ``threads`` workers read TIFs from NVMe in parallel.
-    2. **Batch compress** — one batch per GPU, submitted concurrently
-       across GPUs.  Each batch does one bulk CPU→GPU upload, one GPU
-       kernel, one bulk GPU→CPU download.
-    3. **Write** — ``threads`` workers write compressed chunk files in
-       parallel directly to disk, bypassing zarr's codec pipeline.
+    1. **Reader threads** — ``threads`` workers read TIFs in parallel,
+       pushing to a bounded queue that applies backpressure when
+       ``read_ahead`` volumes are in flight (prevents OOM).
+    2. **GPU batcher** — collects ``batch_size`` volumes, round-robins
+       batches across GPUs via nvcomp batch API, frees numpy arrays
+       immediately after GPU upload.
+    3. **Writer threads** — ``threads`` workers write compressed chunk
+       files directly to disk, bypassing zarr's codec pipeline.
 
-    Falls back to per-chunk sequential encoding if batch API fails.
-    Falls back to ``zarr_array[t, c] = vol`` if direct path unavailable.
+    All three stages overlap: readers fill the queue while the GPU
+    compresses the previous batch and writers flush the batch before that.
+
+    Falls back to per-thread CPU zstd when nvcomp is unavailable.
+    Falls back to ``zarr_array[t, c] = vol`` if direct write path fails.
     """
+    import queue as _queue
+
     import tifffile
 
     n_t, n_c, z_size, y_size, x_size = shape_5d
     total_files = len(organized)
-    total_bytes = 0
     t0 = time.perf_counter()
 
     # Resolve device list and batch size
@@ -498,10 +502,9 @@ def _direct_store_compressed(
     n_gpus = len(device_ids)
     use_nvcomp = HAVE_NVCOMP and n_gpus > 0
     if batch_size <= 0:
-        # Auto: batch enough to keep GPU busy but not exhaust GPU memory.
-        # Each volume is ~shape Z*Y*X*dtype bytes.  With 48GB GPU, we can
-        # fit many; cap at 8 per GPU for manageable PCIe transfer.
-        batch_size = 8
+        # 4 volumes per batch × 1.81 GB = ~7.2 GB GPU memory per batch.
+        # Fits comfortably in 48 GB even with model caches still loaded.
+        batch_size = 4
 
     # Resolve store path for direct chunk file writes
     store_path = _resolve_store_path(zarr_array)
@@ -515,7 +518,6 @@ def _direct_store_compressed(
             clevel = comp.level
     except Exception:
         pass
-    # For zarr v3, compression level is in the codecs pipeline
     if v3_fmt and clevel == 1:
         try:
             for codec in zarr_array.metadata.codecs:
@@ -525,13 +527,18 @@ def _direct_store_compressed(
         except Exception:
             pass
 
+    # Writer thread count: enough to keep NVMe busy during write phase
+    n_writers = max(4, threads // 2)
+
     logger.info(
-        "direct_store_compressed: %d files, shape=%s, dtype=%s, threads=%d, "
-        "%d GPUs, batch_size=%d, chunk=%s, direct_write=%s, backend=%s",
+        "direct_store_compressed: %d files, shape=%s, dtype=%s, "
+        "readers=%d, writers=%d, %d GPUs, batch_size=%d, "
+        "chunk=%s, direct_write=%s, backend=%s, streaming=True",
         total_files,
         shape_5d,
         dtype,
         threads,
+        n_writers,
         n_gpus,
         batch_size,
         zarr_array.chunks,
@@ -541,110 +548,177 @@ def _direct_store_compressed(
 
     items = list(organized.items())
 
-    # ---- PHASE 1: Read all TIF files in parallel ----
-    rt0 = time.perf_counter()
-    volumes: list[tuple[tuple[int, int], np.ndarray]] = [None] * len(items)  # type: ignore[list-item]
+    # ---- CPU-only path: inline read-compress-write per thread ----
+    if not use_nvcomp:
+        total_bytes = 0
 
-    def _read_one(idx_item: tuple[int, tuple[tuple[int, int], str]]) -> None:
-        idx, ((chan_idx, time_idx), file_path) = idx_item
-        vol = tifffile.imread(file_path)
-        vol = _normalize_tiff_volume(vol)
-        if vol.dtype != dtype:
-            vol = vol.astype(dtype)
-        volumes[idx] = ((chan_idx, time_idx), vol)
+        def _cpu_read_compress_write(idx_item: tuple[int, tuple[tuple[int, int], str]]) -> int:
+            _idx, ((chan_idx, time_idx), file_path) = idx_item
+            vol = tifffile.imread(file_path)
+            vol = _normalize_tiff_volume(vol)
+            if vol.dtype != dtype:
+                vol = vol.astype(dtype)
+            nbytes = vol.nbytes
 
-    with ThreadPoolExecutor(max_workers=max(1, threads)) as pool:
-        list(pool.map(_read_one, enumerate(items)))
-
-    read_elapsed = time.perf_counter() - rt0
-    total_read_mb = sum(v[1].nbytes for v in volumes) / (1024 * 1024)
-    logger.info(
-        "direct_store_compressed read phase: %.0f MB in %.1fs (%.0f MB/s)",
-        total_read_mb,
-        read_elapsed,
-        total_read_mb / max(0.001, read_elapsed),
-    )
-
-    # ---- PHASE 2: Batch compress on GPUs ----
-    ct0 = time.perf_counter()
-    # Stripe volumes across GPUs in round-robin batches
-    gpu_batches: dict[int, list[tuple[int, tuple[int, int]]]] = {gid: [] for gid in device_ids}
-    for vol_idx, ((chan_idx, time_idx), _vol) in enumerate(volumes):
-        gpu_id = device_ids[vol_idx % n_gpus]
-        gpu_batches[gpu_id].append((vol_idx, (chan_idx, time_idx)))
-
-    # For each GPU, process its assigned volumes in sub-batches
-    compressed_results: dict[int, bytes] = {}
-
-    def _compress_gpu_batch(gpu_id: int) -> None:
-        """Compress all volumes assigned to this GPU in sub-batches."""
-        assigned = gpu_batches[gpu_id]
-        for sub_start in range(0, len(assigned), batch_size):
-            sub = assigned[sub_start : sub_start + batch_size]
-            vol_indices = [s[0] for s in sub]
-            bufs = [np.ascontiguousarray(volumes[vi][1]) for vi in vol_indices]
-
-            if use_nvcomp:
-                comp_list = encode_batch_on_gpu(bufs, device_id=gpu_id, level=clevel)
-            elif HAVE_ZSTANDARD:
+            # Compress with CPU zstd
+            raw = np.ascontiguousarray(vol).tobytes()
+            del vol
+            if HAVE_ZSTANDARD:
                 import zstandard as _zstd_mod
 
-                zcomp = _zstd_mod.ZstdCompressor(level=clevel)
-                comp_list = [zcomp.compress(b.tobytes()) for b in bufs]
+                compressed = _zstd_mod.ZstdCompressor(level=clevel).compress(raw)
             else:
-                zcodec = numcodecs.Zstd(level=clevel)
-                comp_list = [zcodec.encode(b) for b in bufs]
+                compressed = numcodecs.Zstd(level=clevel).encode(raw)
+            del raw
 
-            for vi, cb in zip(vol_indices, comp_list):
-                compressed_results[vi] = cb
+            # Write directly to chunk file
+            wrote = False
+            if store_path is not None:
+                chunk_file = _chunk_key_path(store_path, (time_idx, chan_idx, 0, 0, 0), v3_fmt)
+                chunk_file.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    chunk_file.write_bytes(compressed)
+                    wrote = True
+                except Exception:
+                    pass
 
-    # Run GPU batches concurrently (one thread per GPU)
-    with ThreadPoolExecutor(max_workers=n_gpus) as pool:
-        futures = {pool.submit(_compress_gpu_batch, gid): gid for gid in device_ids}
-        for f in as_completed(futures):
-            f.result()  # raise on error
+            if not wrote:
+                vol_reload = tifffile.imread(file_path)
+                vol_reload = _normalize_tiff_volume(vol_reload)
+                if vol_reload.dtype != dtype:
+                    vol_reload = vol_reload.astype(dtype)
+                zarr_array[time_idx, chan_idx] = vol_reload
+                del vol_reload
 
-    compress_elapsed = time.perf_counter() - ct0
-    total_comp_mb = sum(len(v) for v in compressed_results.values()) / (1024 * 1024)
-    logger.info(
-        "direct_store_compressed compress phase: %.0f MB -> %.0f MB in %.1fs (%.0f MB/s input throughput)",
-        total_read_mb,
-        total_comp_mb,
-        compress_elapsed,
-        total_read_mb / max(0.001, compress_elapsed),
-    )
+            return nbytes
 
-    # Free uncompressed volumes — we only need compressed bytes now
-    for i in range(len(volumes)):
-        total_bytes += volumes[i][1].nbytes
-        volumes[i] = (volumes[i][0], np.empty(0, dtype=dtype))  # release memory
+        with ThreadPoolExecutor(max_workers=max(1, threads)) as pool:
+            for nbytes in pool.map(_cpu_read_compress_write, enumerate(items)):
+                total_bytes += nbytes
+
+        elapsed = time.perf_counter() - t0
+        logger.info(
+            "direct_store_compressed (cpu): %.1f GB in %.1fs = %.0f MB/s",
+            total_bytes / (1024**3),
+            elapsed,
+            total_bytes / (1024**2) / max(0.001, elapsed),
+        )
+        return
+
+    # ---- GPU streaming pipeline: read → batch-compress → write ----
+
+    # Free stale GPU memory from previous pipeline stages (segmentation TRT
+    # engines, CuPy pools, torch caches) so nvcomp has room for batch uploads.
+    for dev in device_ids:
+        try:
+            import cupy as _cp_cleanup
+
+            with _cp_cleanup.cuda.Device(dev):
+                _cp_cleanup.get_default_memory_pool().free_all_blocks()
+                _cp_cleanup.get_default_pinned_memory_pool().free_all_blocks()
+        except Exception:
+            pass
+        try:
+            import torch as _torch_cleanup
+
+            if _torch_cleanup.cuda.is_available():
+                _torch_cleanup.cuda.set_device(dev)
+                _torch_cleanup.cuda.empty_cache()
+        except Exception:
+            pass
     gc.collect()
+    logger.info("Freed GPU memory on devices %s before OME-Zarr compression", device_ids)
 
-    # ---- PHASE 3: Write compressed chunk files in parallel ----
-    wt0 = time.perf_counter()
+    _SENTINEL = object()
+    read_ahead = batch_size * n_gpus  # bounded: prevents OOM
+    read_q: _queue.Queue = _queue.Queue(maxsize=read_ahead)
+    write_q: _queue.Queue = _queue.Queue(maxsize=read_ahead)
 
-    def _write_one(vol_idx: int) -> None:
-        (chan_idx, time_idx) = items[vol_idx][0]
-        compressed = compressed_results[vol_idx]
+    total_read_bytes = 0
+    total_comp_bytes = 0
+    read_errors: list[str] = []
+    _stats_lock = threading.Lock()
 
-        wrote_direct = False
+    # --- Stage 1: Reader threads ---
+    def _reader_stage() -> None:
+        nonlocal total_read_bytes
+
+        def _read_one(idx_item: tuple[int, tuple[tuple[int, int], str]]) -> None:
+            nonlocal total_read_bytes
+            idx, ((chan_idx, time_idx), file_path) = idx_item
+            try:
+                vol = tifffile.imread(file_path)
+                vol = _normalize_tiff_volume(vol)
+                if vol.dtype != dtype:
+                    vol = vol.astype(dtype)
+                with _stats_lock:
+                    total_read_bytes += vol.nbytes
+                read_q.put((idx, (chan_idx, time_idx), vol))  # blocks when full
+            except Exception as exc:
+                with _stats_lock:
+                    read_errors.append(f"{file_path}: {exc}")
+
+        with ThreadPoolExecutor(max_workers=max(1, threads)) as pool:
+            list(pool.map(_read_one, enumerate(items)))
+
+        read_q.put(_SENTINEL)
+
+    # --- Stage 2: GPU batch compressor ---
+    def _compressor_stage() -> None:
+        nonlocal total_comp_bytes
+        batch_idx = 0
+        pending: list[tuple[int, tuple[int, int], np.ndarray]] = []
+
+        def _flush_batch(batch: list, b_idx: int) -> None:
+            nonlocal total_comp_bytes
+            gpu_id = device_ids[b_idx % n_gpus]
+            bufs = [np.ascontiguousarray(vol).tobytes() for _, _, vol in batch]
+
+            try:
+                comp_list = encode_batch_on_gpu(bufs, device_id=gpu_id, level=clevel)
+            except Exception:
+                logger.warning("nvCOMP batch encode failed (device=%d), falling back to sequential.", gpu_id)
+                comp_list = [encode_on_gpu(b, device_id=gpu_id, level=clevel) for b in bufs]
+
+            for (idx, key, _vol), compressed in zip(batch, comp_list):
+                total_comp_bytes += len(compressed)
+                write_q.put((idx, key, compressed))
+
+            del bufs
+
+        while True:
+            item = read_q.get()
+            if item is _SENTINEL:
+                if pending:
+                    _flush_batch(pending, batch_idx)
+                write_q.put(_SENTINEL)
+                break
+
+            pending.append(item)
+            if len(pending) >= batch_size:
+                _flush_batch(pending, batch_idx)
+                pending = []
+                batch_idx += 1
+
+    # --- Stage 3: Parallel writer threads ---
+    # Multiple writers drain the write queue concurrently to saturate NVMe
+    # write bandwidth.  Each compressed chunk is ~2.7 GB and writes are
+    # independent (different chunk files), so parallel writes overlap.
+
+    def _write_one(item: tuple) -> None:
+        idx, (chan_idx, time_idx), compressed = item
+        wrote = False
         if store_path is not None:
             chunk_file = _chunk_key_path(store_path, (time_idx, chan_idx, 0, 0, 0), v3_fmt)
             chunk_file.parent.mkdir(parents=True, exist_ok=True)
             try:
                 chunk_file.write_bytes(compressed)
-                wrote_direct = True
+                wrote = True
             except Exception as exc:
-                logger.debug(
-                    "direct write failed t=%d c=%d: %s",
-                    time_idx,
-                    chan_idx,
-                    exc,
-                )
+                logger.debug("direct write failed t=%d c=%d: %s", time_idx, chan_idx, exc)
 
-        if not wrote_direct:
-            # Fallback: re-read and let zarr handle it
-            file_path = items[vol_idx][1]
+        if not wrote:
+            file_path = items[idx][1]
             vol_reload = tifffile.imread(file_path)
             vol_reload = _normalize_tiff_volume(vol_reload)
             if vol_reload.dtype != dtype:
@@ -652,31 +726,81 @@ def _direct_store_compressed(
             zarr_array[time_idx, chan_idx] = vol_reload
             del vol_reload
 
-    with ThreadPoolExecutor(max_workers=max(1, threads)) as pool:
-        list(pool.map(_write_one, range(len(items))))
+    def _writer_stage() -> None:
+        write_pool = ThreadPoolExecutor(max_workers=n_writers, thread_name_prefix="zarr-writer")
+        write_futures: list = []
+        try:
+            while True:
+                item = write_q.get()
+                if item is _SENTINEL:
+                    break
+                write_futures.append(write_pool.submit(_write_one, item))
+        finally:
+            # Wait for all writes to finish
+            for f in write_futures:
+                try:
+                    f.result()
+                except Exception as exc:
+                    logger.error("Write failed: %s", exc)
+            write_pool.shutdown(wait=True)
 
-    write_elapsed = time.perf_counter() - wt0
-    logger.info(
-        "direct_store_compressed write phase: %.0f MB in %.1fs (%.0f MB/s)",
-        total_comp_mb,
-        write_elapsed,
-        total_comp_mb / max(0.001, write_elapsed),
+    # --- Launch all three stages concurrently ---
+    _thread_errors: list[Exception] = []
+    _thread_errors_lock = threading.Lock()
+
+    def _wrap_stage(fn, downstream_q=None):
+        def wrapper():
+            try:
+                fn()
+            except Exception as exc:
+                with _thread_errors_lock:
+                    _thread_errors.append(exc)
+                # Signal downstream to unblock so pipeline doesn't hang
+                if downstream_q is not None:
+                    try:
+                        downstream_q.put(_SENTINEL)
+                    except Exception:
+                        pass
+
+        return wrapper
+
+    reader_thread = threading.Thread(
+        target=_wrap_stage(_reader_stage, read_q), name="zarr-reader", daemon=True
+    )
+    compressor_thread = threading.Thread(
+        target=_wrap_stage(_compressor_stage, write_q), name="zarr-compressor", daemon=True
+    )
+    writer_thread = threading.Thread(
+        target=_wrap_stage(_writer_stage), name="zarr-writer-mgr", daemon=True
     )
 
-    # Clear compressed data
-    compressed_results.clear()
+    reader_thread.start()
+    compressor_thread.start()
+    writer_thread.start()
+
+    reader_thread.join()
+    compressor_thread.join()
+    writer_thread.join()
+
+    if _thread_errors:
+        raise _thread_errors[0]
 
     elapsed = time.perf_counter() - t0
-    total_gb = total_bytes / (1024**3)
+    total_gb = total_read_bytes / (1024**3)
+    comp_mb = total_comp_bytes / (1024**2)
     logger.info(
-        "direct_store_compressed complete: %.1f GB in %.1f s = %.1f MB/s (read=%.1fs compress=%.1fs write=%.1fs)",
+        "direct_store_compressed complete: %.1f GB -> %.0f MB in %.1fs = %.0f MB/s (read_ahead=%d, batch=%d, gpus=%d)",
         total_gb,
+        comp_mb,
         elapsed,
         (total_gb * 1024) / max(0.001, elapsed),
-        read_elapsed,
-        compress_elapsed,
-        write_elapsed,
+        read_ahead,
+        batch_size,
+        n_gpus,
     )
+
+    if read_errors:
+        logger.warning("Read errors during conversion: %s", read_errors)
 
 
 def _align_down(value: int, step: int, minimum: int = 1) -> int:
@@ -1676,6 +1800,7 @@ def convert_folder(
     threads: int = 8,
     workers: int = 1,
     prefetch_readers: int = 4,
+    gpu_batch_size: int = 0,
     combine_time: bool = True,
     time_regex: str = r"_T(\d+)",
     dtype: str | None = None,
@@ -1802,6 +1927,7 @@ def convert_folder(
             threads=threads,
             workers=workers,
             prefetch_readers=prefetch_readers,
+            gpu_batch_size=gpu_batch_size,
             channel_regex=channel_regex,
             time_regex=time_regex,
             dtype=dtype,
@@ -1915,7 +2041,7 @@ def convert_folder(
             zarr_format=zarr_format,
         )
 
-        with ProcessPoolExecutor(max_workers=workers) as executor:
+        with ThreadPoolExecutor(max_workers=workers) as executor:
             futures = {}
             for idx, f in enumerate(files):
                 device_id = None
@@ -2035,6 +2161,7 @@ def _convert_position_folders(
     zarr_format: int | None,
     channel_name_map: dict[int, str] | None,
     voxel_size_um: tuple[float, float, float] | None,
+    gpu_batch_size: int = 0,
     progress_callback: Callable | None = None,
     output_callback: Callable | None = None,
     layer_name_prefix: str | None = None,
@@ -2081,6 +2208,7 @@ def _convert_position_folders(
                 voxel_size_um=voxel_size_um,
                 # Pass all GPUs so batched store stripes across both
                 nvcomp_device_ids=nvcomp_devices if compression_backend == "nvcomp" else None,
+                gpu_batch_size=gpu_batch_size,
                 layer_name_prefix=layer_name_prefix,
                 include_position_in_prefix=include_position_in_prefix,
             )
@@ -2115,11 +2243,14 @@ def _convert_position_folders(
             zarr_format=zarr_format,
             channel_name_map=channel_name_map,
             voxel_size_um=voxel_size_um,
+            # Pass all GPUs so each position's streaming pipeline round-robins
+            nvcomp_device_ids=nvcomp_devices if compression_backend == "nvcomp" else None,
+            gpu_batch_size=gpu_batch_size,
             layer_name_prefix=layer_name_prefix,
             include_position_in_prefix=include_position_in_prefix,
         )
 
-        with ProcessPoolExecutor(max_workers=workers) as executor:
+        with ThreadPoolExecutor(max_workers=workers) as executor:
             futures = {}
             for idx, pos_dir in enumerate(position_dirs):
                 device_id = None
@@ -2191,6 +2322,7 @@ def _convert_position_worker(
     channel_name_map: dict[int, str] | None = None,
     voxel_size_um: tuple[float, float, float] | None = None,
     nvcomp_device_ids: list[int] | None = None,
+    gpu_batch_size: int = 0,
     layer_name_prefix: str | None = None,
     include_position_in_prefix: bool = True,
 ) -> tuple[str, bool, str]:
@@ -2241,6 +2373,7 @@ def _convert_position_worker(
             dtype=dtype,
             zarr_format=zarr_format,
             nvcomp_device_ids=nvcomp_device_ids,
+            gpu_batch_size=gpu_batch_size,
             output_callback=None,
             channel_labels=resolved_channel_labels,
             voxel_size_um=voxel_size_um,
@@ -2330,6 +2463,7 @@ def _convert_position_to_zarr(
     dtype: str | None = None,
     zarr_format: int | None = None,
     nvcomp_device_ids: list[int] | None = None,
+    gpu_batch_size: int = 0,
     output_callback: Callable | None = None,
     channel_labels: list[str | int] | None = None,
     voxel_size_um: tuple[float, float, float] | None = None,
@@ -2506,6 +2640,7 @@ def _convert_position_to_zarr(
             threads=threads,
             gpu_concurrency=gpu_conc,
             nvcomp_device_ids=nvcomp_device_ids,
+            batch_size=gpu_batch_size,
         )
 
     # Build OME-NGFF metadata following bioio spec
@@ -2755,7 +2890,7 @@ def _convert_with_time_combine(
             zarr_format=zarr_format,
         )
 
-        with ProcessPoolExecutor(max_workers=workers) as executor:
+        with ThreadPoolExecutor(max_workers=workers) as executor:
             futures = {}
             for idx, f in enumerate(files):
                 device_id = None

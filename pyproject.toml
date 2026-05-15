@@ -66,7 +66,7 @@ dependencies = [
     "zarr>=3.1",
 
     # Segmentation (Cellpose 4)
-    "cellpose>=4.1.0",
+    "cellpose>=4.1.1",
 
     # Organelle segmentation (Nellie)
     "nellie>=1.0.3",
@@ -81,6 +81,7 @@ dependencies = [
     # Visualization
     "napari>=0.7.0",
     "napari-ome-zarr>=0.6",
+    "napari-arboretum>=0.2.0",
     "magicgui>=0.10",
     "vispy>=0.16",
 

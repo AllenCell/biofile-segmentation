@@ -17,6 +17,7 @@ logger = logging.getLogger(__name__)
 # Try to import GPU libraries
 try:
     import cupy as cp
+
     USE_GPU = True
 except ImportError:
     USE_GPU = False
@@ -31,7 +32,7 @@ def close_gaps_across_skip(
     plausibility_check_gap_fn,
     avg_diameter: float | None,
     search_radius: float,
-    max_volume_ratio: float = 5.0
+    max_volume_ratio: float = 5.0,
 ) -> None:
     """Close gaps across a single missing frame.
 
@@ -84,14 +85,8 @@ def close_gaps_across_skip(
             prev_areas[n.track_id] = float(max(n.area, 1))
 
     # Build arrays for next frame
-    next_centroids = np.array(
-        [n.centroid for n in next_nuclei],
-        dtype=np.float32
-    )
-    next_areas = np.array(
-        [max(n.area, 1) for n in next_nuclei],
-        dtype=np.float32
-    )
+    next_centroids = np.array([n.centroid for n in next_nuclei], dtype=np.float32)
+    next_areas = np.array([max(n.area, 1) for n in next_nuclei], dtype=np.float32)
 
     # Proximity gate: same as single-frame distance rescue
     if avg_diameter is not None:
@@ -107,12 +102,7 @@ def close_gaps_across_skip(
         # Compute distances (GPU if available)
         try:
             if USE_GPU:
-                dists = cp.asnumpy(
-                    cp.linalg.norm(
-                        cp.asarray(next_centroids) - cp.asarray(p_cent),
-                        axis=1
-                    )
-                )
+                dists = cp.asnumpy(cp.linalg.norm(cp.asarray(next_centroids) - cp.asarray(p_cent), axis=1))
             else:
                 dists = np.linalg.norm(next_centroids - p_cent, axis=1)
         except Exception:
@@ -150,4 +140,8 @@ def close_gaps_across_skip(
             n_next.track_id = track_id
             last_len = tracks_dict[track_id][-1].track_length if tracks_dict[track_id] else 1
             n_next.track_length = last_len + 1
+            # Record parent linkage from the last nucleus in the track
+            last_nucleus = tracks_dict[track_id][-1]
+            n_next.parent_object_number = last_nucleus.label_id
+            n_next.parent_image_number = last_nucleus.timepoint
             tracks_dict[track_id].append(n_next)

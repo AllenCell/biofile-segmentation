@@ -163,3 +163,59 @@ class TestPerformanceTracker:
 
         # Check file was created
         assert summary_path.exists()
+
+
+@pytest.mark.unit
+class TestPerformanceTimerFailurePath:
+    """Tests for performance_timer exception and success/failure logging."""
+
+    def test_timer_records_failure_on_exception(self):
+        """Test that performance_timer records success=False when body raises."""
+        from bfs2.utils.performance_tracker import PerformanceTracker
+        from bfs2.utils.timer import performance_timer
+
+        tracker = PerformanceTracker()
+        tracker.clear()
+
+        with pytest.raises(ValueError):
+            with performance_timer("failing_op"):
+                raise ValueError("intentional")
+
+        events = tracker.get_events()
+        failing = [e for e in events if e.operation == "failing_op"]
+        assert len(failing) == 1
+        assert failing[0].success is False
+
+    def test_timer_records_success_on_normal_exit(self):
+        """Test that performance_timer records success=True when body exits normally."""
+        from bfs2.utils.performance_tracker import PerformanceTracker
+        from bfs2.utils.timer import performance_timer
+
+        tracker = PerformanceTracker()
+        tracker.clear()
+
+        with performance_timer("ok_op"):
+            pass
+
+        events = tracker.get_events()
+        ok = [e for e in events if e.operation == "ok_op"]
+        assert len(ok) == 1
+        assert ok[0].success is True
+
+    def test_timer_result_object_populated(self):
+        """Test that the yielded TimingResult gets duration populated."""
+        from bfs2.utils.timer import performance_timer
+
+        with performance_timer("measured_op") as result:
+            pass
+
+        assert result.duration_s >= 0
+        assert result.end_time != ""
+
+    def test_timer_failure_reraises_exception(self):
+        """Test that performance_timer does not swallow the exception."""
+        from bfs2.utils.timer import performance_timer
+
+        with pytest.raises(RuntimeError, match="boom"):
+            with performance_timer("crash_op"):
+                raise RuntimeError("boom")

@@ -417,7 +417,7 @@ class TrackingRequest(BaseRequest):
 
     # Plausibility gates (used by overlap matcher)
     max_jump_factor: float = 1.8  # Max displacement as factor of search_radius
-    max_z_step: int | None = None  # Max Z-slice change per frame (None = disabled)
+    max_z_step: float | None = 10.0  # Max Z movement per frame in µm (converted to voxels using voxel_z_um)
     z_scale: float = 1.0  # Mirrors anisotropy_ratio; populated from metadata
     dist_weight_in_cost: float = 0.03  # Distance weight in overlap cost function
     min_overlap_fraction: float = 0.05  # Minimum overlap to consider a match
@@ -486,6 +486,10 @@ class TrackingRequest(BaseRequest):
     save_cost_matrix: bool = False
     skip_existing: bool = False
 
+    # Debug mask export
+    save_merged_masks: bool = False  # Write isolated merged-object masks to subfolder
+    save_mitosis_masks: bool = False  # Write isolated mitosis-detection masks to subfolder
+
     def __post_init__(self):
         super().__post_init__()
         if isinstance(self.masks_dir, str):
@@ -522,6 +526,9 @@ class FeatureRequest(BaseRequest):
             "granularity",
         ]
     )
+
+    # GPU basic measurements toggle
+    gpu_basic_enabled: bool = True
 
     # Detailed measurement categories
     basic_metrics: str = "voxels,int_mean,int_std"

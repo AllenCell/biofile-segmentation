@@ -2,12 +2,11 @@
 Run Logger for BFS2 Pipeline.
 
 Tracks execution times per step and per file for progress estimation
-and performance analysis. Saves logs to manifest_logs subfolder.
+and performance analysis. Saves logs to performance_reports/timing_run/ subfolder.
 """
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import re
@@ -19,6 +18,31 @@ from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
+
+
+def _find_project_root(output_dir: Path) -> Path:
+    """Walk up from output_dir to find the project root.
+
+    Checks for ``configs/`` subdir first (definitive marker), then for
+    stage directories (``segmented/``, ``tracked/``, ``preprocessed/``)
+    as siblings (heuristic).
+    """
+    _STAGE_DIRS = {"segmented", "tracked", "preprocessed", "features"}
+
+    d = output_dir
+    for _ in range(5):
+        if (d / "configs").is_dir():
+            return d
+        children = {c.name for c in d.iterdir() if c.is_dir()} if d.is_dir() else set()
+        if children & _STAGE_DIRS:
+            return d
+        parent = d.parent
+        if parent == d:
+            break
+        d = parent
+    if output_dir.parent.name in _STAGE_DIRS:
+        return output_dir.parent.parent
+    return output_dir
 
 
 @dataclass
@@ -226,6 +250,7 @@ class RunLogger:
         self._initialized = True
         self._current_run: RunLog | None = None
         self._log_dir: Path | None = None
+        self._op_lock = threading.Lock()
 
     def start_run(
         self,
@@ -236,30 +261,52 @@ class RunLogger:
         config_hash: str | None = None,
         config_csv_path: str | None = None,
     ) -> RunLog:
-        """Start a new run log."""
-        # Create per-input subfolder within manifest_logs to avoid overwrites.
-        # Use a hash suffix to prevent collisions when files share the same basename.
-        log_base = output_dir / "manifest_logs"
-        if input_file:
-            input_stem = Path(input_file).stem
-            # Sanitize for Windows: remove characters invalid in directory names
-            input_stem = re.sub(r'[<>:"|?*\\]', "_", input_stem)
-            _path_hash = hashlib.sha256(str(input_file).encode()).hexdigest()[:8]
-            self._log_dir = log_base / f"{input_stem}-{_path_hash}"
-        else:
-            self._log_dir = log_base
-        self._log_dir.mkdir(parents=True, exist_ok=True)
+        """Start a new run log.
 
-        self._current_run = RunLog(
-            run_id=run_id,
-            analysis_id=analysis_id,
-            start_time=datetime.now().isoformat(),
-            input_file=input_file,
-            output_dir=str(output_dir),
-            config_hash=config_hash,
-            config_csv_path=config_csv_path,
-        )
-        return self._current_run
+        Timing logs are written under
+        ``{project_root}/performance_reports/timing_run/{scene_name}/``.
+        Falls back to ``{output_dir}/performance_reports/...`` if
+        config_csv_path is not available.
+        """
+        with self._op_lock:
+            # Derive scene name from input_file (e.g. "filename_S0")
+            scene_name = ""
+            _tp_tag = ""
+            if input_file:
+                stem = Path(input_file).stem
+                # Sanitize for Windows
+                stem = re.sub(r'[<>:"|?*\\]', "_", stem)
+                scene_match = re.match(r"(.+_S\d+)", stem)
+                scene_name = scene_match.group(1) if scene_match else stem
+                tp_match = re.search(r"_T(\d+)", stem)
+                if tp_match:
+                    _tp_tag = f"_T{tp_match.group(1)}"
+
+            # Place performance_reports at the project root.
+            if config_csv_path:
+                csv_parent = Path(config_csv_path).parent
+                project_root = csv_parent.parent if csv_parent.name == "configs" else csv_parent
+                base = project_root / "performance_reports"
+            else:
+                base = _find_project_root(Path(output_dir)) / "performance_reports"
+            self._log_dir = base / "timing_run"
+            if scene_name:
+                self._log_dir = self._log_dir / scene_name
+            self._log_dir.mkdir(parents=True, exist_ok=True)
+
+            # Store timepoint tag for use in _save_log filename
+            self._tp_tag = _tp_tag
+
+            self._current_run = RunLog(
+                run_id=run_id,
+                analysis_id=analysis_id,
+                start_time=datetime.now().isoformat(),
+                input_file=input_file,
+                output_dir=str(output_dir),
+                config_hash=config_hash,
+                config_csv_path=config_csv_path,
+            )
+            return self._current_run
 
     def get_current_run(self) -> RunLog | None:
         """Get the current run log."""
@@ -271,88 +318,97 @@ class RunLogger:
 
     def start_step(self, step_name: str) -> StepRunInfo | None:
         """Start tracking a new step."""
-        if self._current_run is None:
-            return None
-        step = self._current_run.add_step(step_name)
-        step.start()
-        self._save_log()  # Save progress
-        return step
+        with self._op_lock:
+            if self._current_run is None:
+                return None
+            step = self._current_run.add_step(step_name)
+            step.start()
+            self._save_log()  # Save progress
+            return step
 
     def complete_step(self, step_name: str, metadata: dict | None = None):
         """Mark a step as completed."""
-        if self._current_run is None:
-            return
-        step = self._current_run.get_step(step_name)
-        if step:
-            step.complete(metadata)
-            self._save_log()
+        with self._op_lock:
+            if self._current_run is None:
+                return
+            step = self._current_run.get_step(step_name)
+            if step:
+                step.complete(metadata)
+                self._save_log()
 
     def fail_step(self, step_name: str, error: str):
         """Mark a step as failed."""
-        if self._current_run is None:
-            return
-        step = self._current_run.get_step(step_name)
-        if step:
-            step.fail(error)
-            self._save_log()
+        with self._op_lock:
+            if self._current_run is None:
+                return
+            step = self._current_run.get_step(step_name)
+            if step:
+                step.fail(error)
+                self._save_log()
 
     def start_file(self, step_name: str, filename: str) -> FileRunInfo | None:
         """Start tracking a file in a step."""
-        if self._current_run is None:
-            return None
-        step = self._current_run.get_step(step_name)
-        if step is None:
-            return None
-        file_run = step.add_file_run(filename)
-        file_run.start()
-        return file_run
+        with self._op_lock:
+            if self._current_run is None:
+                return None
+            step = self._current_run.get_step(step_name)
+            if step is None:
+                return None
+            file_run = step.add_file_run(filename)
+            file_run.start()
+            return file_run
 
     def complete_file(self, step_name: str, filename: str, metadata: dict | None = None):
         """Mark a file as completed."""
-        if self._current_run is None:
-            return
-        step = self._current_run.get_step(step_name)
-        if step is None:
-            return
-        for file_run in step.file_runs:
-            if file_run.filename == filename:
-                file_run.complete(metadata)
-                break
-        self._save_log()  # Save after each file
+        with self._op_lock:
+            if self._current_run is None:
+                return
+            step = self._current_run.get_step(step_name)
+            if step is None:
+                return
+            for file_run in step.file_runs:
+                if file_run.filename == filename:
+                    file_run.complete(metadata)
+                    break
+            self._save_log()  # Save after each file
 
     def fail_file(self, step_name: str, filename: str, error: str):
         """Mark a file as failed."""
-        if self._current_run is None:
-            return
-        step = self._current_run.get_step(step_name)
-        if step is None:
-            return
-        for file_run in step.file_runs:
-            if file_run.filename == filename:
-                file_run.fail(error)
-                break
-        self._save_log()
+        with self._op_lock:
+            if self._current_run is None:
+                return
+            step = self._current_run.get_step(step_name)
+            if step is None:
+                return
+            for file_run in step.file_runs:
+                if file_run.filename == filename:
+                    file_run.fail(error)
+                    break
+            self._save_log()
 
     def complete_run(self):
         """Mark the run as completed and save final log."""
-        if self._current_run is None:
-            return
-        self._current_run.complete()
-        self._save_log()
+        with self._op_lock:
+            if self._current_run is None:
+                return
+            self._current_run.complete()
+            self._save_log()
 
     def fail_run(self, error: str):
         """Mark the run as failed and save final log."""
-        if self._current_run is None:
-            return
-        self._current_run.fail(error)
-        self._save_log()
+        with self._op_lock:
+            if self._current_run is None:
+                return
+            self._current_run.fail(error)
+            self._save_log()
 
     def _save_log(self):
         """Save the current log to disk."""
         if self._current_run is None or self._log_dir is None:
             return
 
-        log_file = self._log_dir / f"timing_{self._current_run.run_id}.json"
+        tp_tag = getattr(self, "_tp_tag", "")
+        log_file = self._log_dir / f"timing{tp_tag}_{self._current_run.run_id}.json"
         try:
             self._log_dir.mkdir(parents=True, exist_ok=True)
             with open(log_file, "w") as f:

@@ -1514,21 +1514,37 @@ def render_performance_settings(params: dict):
             if not default_labels:
                 default_labels = list(gpu_labels)  # Select all GPUs by default
 
-            selected = st.multiselect(
+            # Delete key before create to avoid key/default conflict
+            _seg_gpu_sel = default_labels
+            if "seg_gpu_devices_select" in st.session_state:
+                _ss_val = st.session_state["seg_gpu_devices_select"]
+                if isinstance(_ss_val, list):
+                    _valid = [v for v in _ss_val if v in gpu_labels]
+                    if _valid:
+                        _seg_gpu_sel = _valid
+                try:
+                    del st.session_state["seg_gpu_devices_select"]
+                except Exception:
+                    pass
+
+            def _on_seg_gpu_change():
+                _sel = st.session_state.get("seg_gpu_devices_select", [])
+                _ids = sorted(gpu_id_by_label[lbl] for lbl in _sel) if _sel else [gpus[0][0]]
+                _new_str = ",".join(str(i) for i in _ids)
+                _saved = str(get_param(get_params(), "seg_gpu_devices", ""))
+                if _new_str != _saved:
+                    set_param("seg_gpu_devices", _new_str, save=True)
+                if _ids[0] != int(get_param(get_params(), "seg_gpu_device", 0)):
+                    set_param("seg_gpu_device", _ids[0], save=True)
+
+            st.multiselect(
                 "GPU Devices",
                 options=gpu_labels,
-                default=default_labels,
+                default=_seg_gpu_sel,
                 key="seg_gpu_devices_select",
+                on_change=_on_seg_gpu_change,
                 help="Select one or more GPUs for segmentation",
             )
-            selected_ids = sorted(gpu_id_by_label[lbl] for lbl in selected) if selected else [gpus[0][0]]
-            gpu_devices_str = ",".join(str(i) for i in selected_ids)
-            if gpu_devices_str != saved_ids_str:
-                set_param("seg_gpu_devices", gpu_devices_str, save=True)
-
-            primary_device = selected_ids[0]
-            if primary_device != int(get_param(params, "seg_gpu_device", 0)):
-                set_param("seg_gpu_device", primary_device, save=True)
         else:
             st.info("No GPU detected. Segmentation will use CPU.")
 
@@ -2316,6 +2332,12 @@ def run_segmentation_action(params: dict):
     _has_lf_only = _using_label_free and _all_enabled_are_lf
 
     if input_path is None and not _has_lf_only:
+        import logging as _early_log
+
+        _early_log.getLogger(__name__).error(
+            f"No input images found for segmentation. "
+            f"folder={folder_name}, tried={tried_paths}, preprocessed_dir={preprocessed_dir}"
+        )
         st.error("No input images found for segmentation")
         st.warning(f"Looking for folder: {folder_name} (or {folder_name}_Crop)")
         st.info(f"Searched in: {preprocessed_dir}")
@@ -2534,6 +2556,15 @@ def run_segmentation_action(params: dict):
         fallback=0,
         use_gpu=use_gpu,
     )
+
+    # Auto-scale workers to GPU count when left at default (1)
+    if batch_workers == 1 and use_gpu and len(gpu_devices_resolved) > 1:
+        batch_workers = len(gpu_devices_resolved)
+        import logging as _logging
+
+        _logging.getLogger(__name__).info(
+            f"Auto-scaled batch_workers to {batch_workers} (matching {len(gpu_devices_resolved)} GPUs)"
+        )
     requested_slots = int(get_param(params, "seg_gpu_slots_per_device", 1))
     auto_tune = bool(get_param(params, "seg_gpu_auto_tune", True))
 
@@ -2775,6 +2806,14 @@ def run_segmentation_action(params: dict):
     # --- Phase 1: Discover all work items across all scenes (fast, sequential) ---
     all_work_items = []  # (scene_name, file_idx, nuclei_file, cyto_file, structure_file, proc_path, scene_output_dir)
 
+    import logging as _disc_logging
+
+    _disc_log = _disc_logging.getLogger(__name__)
+    _disc_log.info(
+        f"Work item discovery: {len(paths_to_process)} path(s) to process, "
+        f"skip_existing={skip_existing}, nuclei_channel_pattern='{nuclei_channel_pattern}'"
+    )
+
     for proc_path in paths_to_process:
         scene_name = proc_path.name if scene_folders else "main"
 
@@ -2881,14 +2920,17 @@ def run_segmentation_action(params: dict):
         else:
             scene_output_dir = seg_output_dir
 
-        # Per-scene skip if output already exists
-        if skip_existing and scene_output_dir.exists() and any(scene_output_dir.glob("*.tif*")):
-            st.caption(f"  {scene_name}: Output exists, skipping")
-            continue
+        # Collect existing mask output files for per-file skip.
+        # Segmentation outputs are named {input_stem}_cp_masks.tif, so check
+        # for that specific pattern rather than matching raw stems.
+        existing_mask_stems: set[str] = set()
+        if skip_existing and scene_output_dir.exists():
+            existing_mask_stems = {f.stem.removesuffix("_cp_masks") for f in scene_output_dir.glob("*_cp_masks.tif*")}
 
         scene_output_dir.mkdir(parents=True, exist_ok=True)
 
         # Build file pairs and add to flattened work item list
+        _skipped_count = 0
         for file_idx, nuclei_input_file in enumerate(channel_files):
             cyto_input_file = None
             if run_cyto and cyto_files:
@@ -2918,6 +2960,11 @@ def run_segmentation_action(params: dict):
                 elif len(structure_files) > 0:
                     structure_input_file = structure_files[0]
 
+            # Per-file skip: check if mask output for this file already exists
+            if existing_mask_stems and nuclei_input_file.stem in existing_mask_stems:
+                _skipped_count += 1
+                continue
+
             all_work_items.append(
                 (
                     scene_name,
@@ -2930,7 +2977,13 @@ def run_segmentation_action(params: dict):
                 )
             )
 
+        if _skipped_count > 0:
+            _disc_log.info(f"Scene '{scene_name}': skipped {_skipped_count}/{len(channel_files)} files (output exists)")
+            st.caption(f"  {scene_name}: Skipped {_skipped_count} file(s) with existing output")
+
     # --- Phase 2: Process all work items (parallel across scenes + GPUs) ---
+    _disc_log.info(f"Work item discovery complete: {len(all_work_items)} item(s) from {len(paths_to_process)} path(s)")
+
     # Cap workers to total GPU slots: each worker needs a model from the
     # pool, so more workers than slots just blocks on _borrow_model_from_pool.
     n_gpus = len(gpu_devices_resolved) if use_gpu else 1
@@ -3035,12 +3088,14 @@ def run_segmentation_action(params: dict):
                         metadata={
                             "num_scenes": len(paths_to_process),
                             "num_files": len(all_work_items),
+                            "num_succeeded": processed_files,
+                            "num_failed": len(failed_scenes),
                             "total_objects": total_objects,
                         },
                     )
                 )
 
-            report_dir = seg_output_dir / "performance_reports"
+            report_dir = project_root / "performance_reports"
             report_path = tracker.save_summary(report_dir)
             _logging.getLogger(__name__).info(f"Aggregate performance report saved: {report_path}")
             st.caption(f"Performance report: {report_path}")

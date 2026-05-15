@@ -44,6 +44,7 @@ class PerformanceEvent:
     end_time: str = ""
     scene: str = ""
     timepoint: str = ""
+    success: bool = True
     memory_mb: float | None = None
     gpu_memory_mb: float | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
@@ -55,6 +56,7 @@ class PerformanceEvent:
             "scene": self.scene,
             "timepoint": self.timepoint,
             "operation": self.operation,
+            "success": self.success,
             "duration_s": round(self.duration_s, 4),
             "start_time": self.start_time,
             "end_time": self.end_time,
@@ -206,6 +208,7 @@ class PerformanceTracker:
                         "scene",
                         "timepoint",
                         "operation",
+                        "success",
                         "duration_s",
                         "start_time",
                         "end_time",

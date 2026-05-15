@@ -95,15 +95,19 @@ def _get_config_csv_path(request: BaseRequest) -> str | None:
         if csv_path and Path(str(csv_path)).exists():
             return str(csv_path)
 
-    # Try standard location relative to output_dir
+    # Try standard location relative to output_dir — walk up to 3 levels
+    # (e.g. tracked/{scene}_tracked → tracked → project_root)
     output_dir = getattr(request, "output_dir", None)
     if output_dir:
-        for candidate in [
-            Path(str(output_dir)) / "configs" / "processing_parameters.csv",
-            Path(str(output_dir)).parent / "configs" / "processing_parameters.csv",
-        ]:
+        d = Path(str(output_dir))
+        for _ in range(4):
+            candidate = d / "configs" / "processing_parameters.csv"
             if candidate.exists():
                 return str(candidate)
+            parent = d.parent
+            if parent == d:
+                break
+            d = parent
 
     return None
 
@@ -928,7 +932,7 @@ def run_tracking(
                     "gpu_slots_per_device": slots_per_device,
                     "gpu_auto_tune": auto_tune,
                     "use_features": getattr(request, "use_features", False),
-                    "num_workers": getattr(request, "num_workers", 8),
+                    "max_workers": getattr(request, "num_workers", 8),
                     "chunk_frames": getattr(request, "chunk_frames", 100),
                     "prefetch": getattr(request, "prefetch", 2),
                     # Output options
@@ -939,6 +943,9 @@ def run_tracking(
                     # Physical calibration (for statistics)
                     "voxel_xy_um": getattr(request, "voxel_xy_um", None),
                     "voxel_z_um": getattr(request, "voxel_z_um", None),
+                    # Debug mask export
+                    "save_merged_masks": getattr(request, "save_merged_masks", False),
+                    "save_mitosis_masks": getattr(request, "save_mitosis_masks", False),
                 }
 
                 def _run_group(
@@ -1031,9 +1038,7 @@ def run_tracking(
 
                 if failed_groups:
                     if len(failed_groups) == total_groups:
-                        raise RuntimeError(
-                            "All tracking groups failed:\n" + "\n".join(failed_groups)
-                        )
+                        raise RuntimeError("All tracking groups failed:\n" + "\n".join(failed_groups))
                     raise RuntimeError(
                         f"{len(failed_groups)}/{total_groups} tracking groups failed:\n" + "\n".join(failed_groups)
                     )
@@ -1273,6 +1278,8 @@ def run_features(
                     "voxel_xy_um": getattr(request, "voxel_xy_um", None),
                     "voxel_z_um": getattr(request, "voxel_z_um", None),
                     "physical_units": getattr(request, "physical_units", True),
+                    # GPU basic measurements toggle
+                    "feat_gpu_basic_enabled": getattr(request, "gpu_basic_enabled", True),
                     # Processing options
                     "use_gpu": request.use_gpu,
                     "gpu_device": getattr(request, "gpu_device", 0),

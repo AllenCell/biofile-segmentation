@@ -1033,7 +1033,7 @@ def _run_gpu_features_flat(
     task_idx = 0
     task_meta: dict = {}  # future -> (scene_idx, comp_label, scene_id, voxel_um3, source_suffix)
 
-    pbar = tqdm(total=total_tasks, desc="Features (flat)", unit="task", smoothing=0.1)
+    pbar = tqdm(total=total_tasks, desc="Features (flat)", unit="task", smoothing=0.1, file=sys.stderr, position=0)
 
     with ProcessPoolExecutor(max_workers=effective_workers, mp_context=ctx) as pool:
         pending: set = set()
@@ -1378,6 +1378,13 @@ def _process_timepoint_cp_unified(
     results: list[pd.DataFrame] = []
 
     try:
+        # Pin CuPy + PyTorch to the assigned device for this worker thread
+        # so ALL GPU operations target the correct device.
+        if gpu_device is not None:
+            from bfs2.utils.gpu_scheduler import set_gpu_device
+
+            set_gpu_device(gpu_device)
+
         # --- I/O phase: load all images (outside semaphore) ---
         masks: dict[str, np.ndarray] = {}
         neighbor_masks: dict[str, np.ndarray | None] = {}
@@ -1479,6 +1486,7 @@ def _process_timepoint_cp_unified(
                         second_image=None,
                         second_mask=run_second_mask,
                         timing_context=run_timing_context,
+                        gpu_device=gpu_device,
                     )
 
             return run_cp_measurements(
@@ -1488,6 +1496,7 @@ def _process_timepoint_cp_unified(
                 second_image=None,
                 second_mask=run_second_mask,
                 timing_context=run_timing_context,
+                gpu_device=gpu_device,
             )
 
         for comp in compartment_specs:
@@ -2606,6 +2615,19 @@ def run_feature_extraction_pipeline(
                 if slots_per_device > 0
                 else {}
             )
+
+            # Free stale GPU memory from the flat-features phase so CP workers
+            # start with a clean memory pool on each device.
+            if cp_config.use_gpu:
+                try:
+                    import cupy as _cp_gc_pre
+
+                    for dev in cp_gpu_devices:
+                        with _cp_gc_pre.cuda.Device(dev):
+                            _cp_gc_pre.get_default_memory_pool().free_all_blocks()
+                    sys.stderr.write(f"[info] Freed GPU memory pools on devices {cp_gpu_devices} before CP phase\n")
+                except Exception:
+                    pass
 
             # Cap workers to total GPU slots — more threads just queue on the
             # semaphore while holding large host arrays, causing OOM on the GPU

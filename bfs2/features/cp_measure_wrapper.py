@@ -776,6 +776,7 @@ def run_cp_measurements(
     second_image: np.ndarray | None = None,
     second_mask: np.ndarray | None = None,
     timing_context: str | None = None,
+    gpu_device: int | None = None,
 ) -> dict[str, Any]:
     """
     Run CellProfiler measurements on a single timepoint.
@@ -808,6 +809,12 @@ def run_cp_measurements(
     """
     if not HAS_CP_MEASURE:
         raise ImportError("cp_measure package not installed. Install with: pip install cp_measure")
+
+    # Pin CuPy to the assigned device before any GPU allocations
+    if gpu_device is not None:
+        from bfs2.utils.gpu_scheduler import set_gpu_device
+
+        set_gpu_device(gpu_device)
 
     from skimage.segmentation import relabel_sequential
 
