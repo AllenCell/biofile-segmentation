@@ -506,6 +506,33 @@ def test_get_zernike_gpu_full3d_requires_gpu():
 
 
 @pytest.mark.unit
+def test_get_zernike_gpu_projection_mode_preserves_occluded_labels():
+    """3D projection mode must keep objects even when max-projected label IDs hide them."""
+    from unittest.mock import patch
+
+    from bfs2.features.cp_measure_gpu.measureobjectsizeshape import get_zernike_gpu
+
+    # Label 1 at (1,1,1) is occluded by label 2 in every max projection:
+    # masks[0,1,1], masks[1,0,1], and masks[1,1,0] cover the XY/YZ/XZ views.
+    masks = np.zeros((3, 3, 3), dtype=np.int32)
+    masks[1, 1, 1] = 1
+    masks[0, 1, 1] = 2
+    masks[1, 0, 1] = 2
+    masks[1, 1, 0] = 2
+    pixels = np.random.default_rng(42).random((3, 3, 3)).astype(np.float32)
+
+    with patch(
+        "bfs2.features.cp_measure_gpu.measureobjectsizeshape.GPU_AVAILABLE",
+        False,
+    ):
+        result = get_zernike_gpu(masks, pixels, zernike_numbers=2, use_gpu=False)
+
+    assert result, "Expected projection-mode Zernike features"
+    for values in result.values():
+        assert len(values) == 2
+
+
+@pytest.mark.unit
 def test_zernike_3d_mode_config_round_trip():
     """zernike_3d_mode should survive config serialization round-trip."""
     from bfs2.features.cp_measure_wrapper import CPMeasureConfig
