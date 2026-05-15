@@ -95,7 +95,7 @@ class AppState:
     # init_state() to write "Single Path" into session_state before the CSV
     # was loaded, and that stale value won the race against the sync.
     input_path: Path | None = None
-    output_dir: Path = field(default_factory=lambda: Path("project"))
+    output_dir: Path | None = None
     csv_filepath: str | None = None
     dataset_paths: Any | None = None  # pd.DataFrame
     scanned_directory: str | None = None

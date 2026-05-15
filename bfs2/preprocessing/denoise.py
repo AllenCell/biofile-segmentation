@@ -900,6 +900,37 @@ def denoise_cp3(
     ValueError
         If invalid parameters
     """
+    if not output_dir.is_absolute():
+        raise ValueError(
+            f"denoise_cp3 received relative output_dir={output_dir!r}. "
+            f"Callers must pass an absolute path (resolve against project_root before dispatch)."
+        )
+
+    # EARLY EXIT: Check skip-if-exists before any I/O, logging, or metadata reads.
+    # Uses only CSV-provided channel_count (no BioImage read). If CSV doesn't provide it
+    # and channels_spec is "all", falls through to the full flow where BioImage metadata
+    # can be read for a strict check.
+    # Coerce to str so non-string params (e.g. bool True from the typed pipeline)
+    # don't crash the .lower() calls below.
+    channels_spec = str(params.get("denoise_channels", "0")).strip()
+    skip_if_exists = str(params.get("denoise_skip_if_exists", "False")).strip().lower() in ("true", "1", "yes")
+    tp_range = parse_timepoint_range(params.get("tp_range", ""))
+    expected_channel_count: int | None = None
+    try:
+        cc = int(params.get("channel_count", 0) or 0)
+        if cc > 0:
+            expected_channel_count = cc
+    except (TypeError, ValueError):
+        expected_channel_count = None
+    if skip_if_exists and (expected_channel_count is not None or channels_spec.lower() != "all"):
+        if check_denoise_output_exists(
+            output_dir, channels_spec, tp_range, expected_channel_count=expected_channel_count
+        ):
+            logger.info("Denoised output already exists and skip_if_exists is enabled - skipping denoising")
+            if output_callback:
+                output_callback("[Denoise] Output already exists - skipping (skip_if_exists enabled)")
+            return 0, output_dir
+
     log_step("Starting CP3 denoising", debug_mode)
     # Ensure output directory exists
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -919,24 +950,11 @@ def denoise_cp3(
         raw_file_str = str(raw_file)
         logger.info(f"Processing local file: {raw_file_str}")
 
-    channels_spec = params.get("denoise_channels", "0")
     max_workers = int(params.get("gpu_workers", 2))
-    skip_if_exists = params.get("denoise_skip_if_exists", "False").lower() in ("true", "1", "yes")
 
-    # Parse timepoint range for smart skip checking
-    tp_range = parse_timepoint_range(params.get("tp_range", ""))
-
-    # Resolve concrete expected channel count so "all" triggers the strict per-channel
-    # skip check instead of the legacy non-strict fallback. Prefer the CSV-provided
-    # channel_count; fall back to reading source metadata for local files.
-    expected_channel_count: int | None = None
-    try:
-        cc = int(params.get("channel_count", 0) or 0)
-        if cc > 0:
-            expected_channel_count = cc
-    except (TypeError, ValueError):
-        expected_channel_count = None
-    if expected_channel_count is None and channels_spec.lower() == "all" and not is_url:
+    # Second-chance skip check for channels_spec="all" when CSV channel_count wasn't set:
+    # read it from BioImage metadata so the strict per-channel check can fire.
+    if skip_if_exists and expected_channel_count is None and channels_spec.lower() == "all" and not is_url:
         try:
             from bioio import BioImage
 
@@ -946,16 +964,13 @@ def denoise_cp3(
                 expected_channel_count = int(dims.C)
         except Exception as e:
             logger.warning(f"[denoise] Could not resolve channel count from {raw_file_str} for skip-if-exists: {e}")
-
-    # Check if output already exists and skip is enabled
-    # Note: Output directory is now the final destination (e.g., Raw_Denoised/, BlackRefSubtracted_Denoised/)
-    if skip_if_exists and check_denoise_output_exists(
-        output_dir, channels_spec, tp_range, expected_channel_count=expected_channel_count
-    ):
-        logger.info("Denoised output already exists and skip_if_exists is enabled - skipping denoising")
-        if output_callback:
-            output_callback("[Denoise] Output already exists - skipping (skip_if_exists enabled)")
-        return 0, output_dir
+        if expected_channel_count is not None and check_denoise_output_exists(
+            output_dir, channels_spec, tp_range, expected_channel_count=expected_channel_count
+        ):
+            logger.info("Denoised output already exists and skip_if_exists is enabled - skipping denoising")
+            if output_callback:
+                output_callback("[Denoise] Output already exists - skipping (skip_if_exists enabled)")
+            return 0, output_dir
 
     # Determine if we have multiple tasks (multiple channels OR multiple timepoints)
     has_multiple_channels = "," in channels_spec or channels_spec.lower() == "all"

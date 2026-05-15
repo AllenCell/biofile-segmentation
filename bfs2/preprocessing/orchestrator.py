@@ -570,6 +570,11 @@ def _run_z_attenuation_or_passthrough(  # pragma: no cover — requires full pre
             logger.info(f"[{stage}] Pass-through copy for 2D data: {scene_dir.name}")
         else:
             logger.info(f"[{stage}] Processing: {scene_dir.name}")
+            # Pin inner scheduler to the single GPU already assigned by the outer
+            # orchestrator. Without this, every concurrent scene spawns an inner
+            # multi-GPU pool across all devices, causing cross-scene races on both
+            # GPUs' memory pools and cudaErrorIllegalAddress under contention.
+            inner_gpu_devices: list[int] | str = [int(gpu_device)] if gpu_device is not None else "auto"
             with bind_gpu_device(gpu_device):
                 run_z_attenuation_correction(
                     input_dir=str(scene_dir),
@@ -585,6 +590,7 @@ def _run_z_attenuation_or_passthrough(  # pragma: no cover — requires full pre
                     params_dict=file_params,
                     regenerate_plots_only=str(file_params.get("zatt_regenerate_plots_only", "False")).lower()
                     in ("true", "1", "yes"),
+                    gpu_devices=inner_gpu_devices,
                 )
 
 
@@ -976,6 +982,12 @@ def _process_single_stage(
     """
     from .crop import get_crop_suffix, get_output_folder_name_with_crop
     from .raw_extraction import extract_scenes_to_tiff, get_path_stem, is_url_path
+
+    if not Path(output_dir).is_absolute():
+        raise ValueError(
+            f"_process_single_stage received relative output_dir={output_dir!r}. "
+            f"Request construction must resolve output_dir against project_root before dispatch."
+        )
 
     file_path = row[path_col]
 
