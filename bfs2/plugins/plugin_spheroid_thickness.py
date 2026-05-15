@@ -29,17 +29,91 @@ import math
 import os
 import re
 import warnings
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import numpy as np
-from scipy import ndimage as ndi
-from scipy.ndimage import binary_fill_holes
-from skimage import morphology
 
 from bfs2.plugins.base import BFS2Plugin, PluginResult, PluginWidget
+from bfs2.utils.xp import (
+    HAS_CUPY,
+    asnumpy,
+    get_array_module,
+    get_array_module_from_array,
+    get_scipy_ndimage,
+)
 
 logger = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# Array backend resolution (numpy ↔ cupy)
+# ---------------------------------------------------------------------------
+#
+# The plugin is backend-agnostic: helper functions inspect their input array
+# via ``get_array_module_from_array`` / ``get_scipy_ndimage`` and dispatch to
+# numpy+scipy.ndimage or cupy+cupyx.scipy.ndimage accordingly. The entry point
+# (``_process_file``) resolves the user's ``use_gpu`` preference into a
+# concrete module and converts the freshly-loaded numpy array from tifffile
+# onto that backend — every downstream helper then runs on the chosen device.
+#
+# I/O (tifffile, matplotlib, CSV writers) is CPU-only, so arrays are converted
+# back to numpy with ``asnumpy`` at the save boundaries.
+
+
+def _resolve_backend(use_gpu: str | bool) -> tuple[Any, Any, str]:
+    """Resolve the ``use_gpu`` widget value into ``(xp, xndi, label)``.
+
+    Accepted values:
+        - "auto" (default) → GPU if CuPy is installed, else CPU.
+        - "on" / "gpu" / "cupy" / True → GPU; falls back to CPU with a
+          warning if CuPy is unavailable.
+        - "off" / "cpu" / "numpy" / False → CPU.
+
+    Returns:
+        ``(xp, xndi, backend_label)`` where ``xp`` is numpy or cupy, ``xndi``
+        is the matching ``scipy.ndimage`` or ``cupyx.scipy.ndimage`` module,
+        and ``backend_label`` is ``"numpy"`` or ``"cupy"``.
+    """
+    if isinstance(use_gpu, bool):
+        mode = "on" if use_gpu else "off"
+    else:
+        mode = str(use_gpu).strip().lower() or "auto"
+
+    if mode in ("auto", ""):
+        mode = "on" if HAS_CUPY else "off"
+
+    if mode in ("on", "gpu", "cupy", "true", "1", "yes"):
+        try:
+            xp = get_array_module("gpu")
+            # get_scipy_ndimage dispatches on a sample cupy scalar.
+            xndi = get_scipy_ndimage(xp.zeros(1, dtype=xp.uint8))
+            return xp, xndi, "cupy"
+        except ImportError as exc:
+            logger.warning("Requested GPU backend but CuPy unavailable (%s); using numpy", exc)
+
+    from scipy import ndimage as _scipy_ndimage
+
+    return np, _scipy_ndimage, "numpy"
+
+
+@dataclass(frozen=True)
+class PlotOptions:
+    """Per-plot toggles so each figure can be enabled independently.
+
+    The CSV metrics table is written regardless of these toggles — only the
+    per-label PNG figures and raw numpy array exports are gated here.
+    """
+
+    surface_normal_heatmap: bool = True
+    theta_profile: bool = True
+    radial_heatmap: bool = False
+    npy_arrays: bool = False
+
+    @property
+    def any_enabled(self) -> bool:
+        return self.surface_normal_heatmap or self.theta_profile or self.radial_heatmap or self.npy_arrays
 
 
 class SpheroidThicknessPlugin(BFS2Plugin):
@@ -64,29 +138,35 @@ class SpheroidThicknessPlugin(BFS2Plugin):
         return [
             PluginWidget(
                 key="labels_path",
-                label="Labels TIFF (or directory for batch)",
+                label="Labels TIFF (or directory for batch) — leave empty to auto-detect",
                 widget_type="file_path",
                 default="",
                 help=(
                     "Path to a single 3D labeled TIFF or a directory for batch mode. "
-                    "Label 0 = background; each spheroid has a unique positive integer."
+                    "Label 0 = background; each spheroid has a unique positive integer. "
+                    "Leave empty to auto-discover from the project's segmented/tracked "
+                    "output directory."
                 ),
             ),
             PluginWidget(
                 key="spacing",
-                label="Voxel Spacing (z,y,x µm)",
+                label="Voxel Spacing (z,y,x µm) — leave empty to auto-detect",
                 widget_type="text_input",
-                default="1.0,1.0,1.0",
-                help="Comma-separated voxel spacing in µm: z,y,x. Leave empty for OME metadata.",
+                default="",
+                help=(
+                    "Comma-separated voxel spacing in µm: z,y,x. Leave empty to "
+                    "auto-detect from processing_parameters.csv (voxel_z_um, "
+                    "voxel_xy_um) or OME metadata."
+                ),
             ),
             PluginWidget(
                 key="theta_bins",
                 label="Theta Bins",
                 widget_type="number_input",
                 default=181,
-                min_value=10.0,
-                max_value=1000.0,
-                step=1.0,
+                min_value=10,
+                max_value=1000,
+                step=1,
                 help="Number of θ bins for spherical thickness map (pole-to-pole)",
             ),
             PluginWidget(
@@ -94,9 +174,9 @@ class SpheroidThicknessPlugin(BFS2Plugin):
                 label="Phi Bins",
                 widget_type="number_input",
                 default=360,
-                min_value=10.0,
-                max_value=1000.0,
-                step=1.0,
+                min_value=10,
+                max_value=1000,
+                step=1,
                 help="Number of φ bins for spherical thickness map (azimuthal)",
             ),
             PluginWidget(
@@ -104,9 +184,9 @@ class SpheroidThicknessPlugin(BFS2Plugin):
                 label="Min Label ID",
                 widget_type="number_input",
                 default=1,
-                min_value=0.0,
-                max_value=100000.0,
-                step=1.0,
+                min_value=0,
+                max_value=100000,
+                step=1,
                 help="Minimum label ID to process (0 is always background)",
             ),
             PluginWidget(
@@ -114,17 +194,93 @@ class SpheroidThicknessPlugin(BFS2Plugin):
                 label="Max Label ID (0 = no limit)",
                 widget_type="number_input",
                 default=0,
-                min_value=0.0,
-                max_value=100000.0,
-                step=1.0,
+                min_value=0,
+                max_value=100000,
+                step=1,
                 help="Maximum label ID to process (0 = process all)",
             ),
             PluginWidget(
-                key="save_png",
-                label="Save Thickness Map PNGs",
+                key="plot_surface_normal_heatmap",
+                label="Plot: surface-normal thickness heatmap",
                 widget_type="checkbox",
                 default=True,
-                help="Generate per-label thickness heatmap and θ-profile PNGs",
+                help="Save per-label equirectangular heatmap of surface-normal thickness (µm)",
+            ),
+            PluginWidget(
+                key="plot_theta_profile",
+                label="Plot: θ-profile line plot",
+                widget_type="checkbox",
+                default=True,
+                help="Save per-label pole-to-pole θ-profile line plot",
+            ),
+            PluginWidget(
+                key="plot_radial_heatmap",
+                label="Plot: radial (centroid-ray) thickness heatmap",
+                widget_type="checkbox",
+                default=False,
+                help=(
+                    "Save per-label heatmap of the deprecated centroid-ray radial "
+                    "thickness for comparison. Off by default."
+                ),
+            ),
+            PluginWidget(
+                key="save_npy_arrays",
+                label="Save raw .npy arrays (R_inner, R_outer, thickness)",
+                widget_type="checkbox",
+                default=False,
+                help="Save raw numpy arrays alongside PNGs for downstream analysis.",
+            ),
+            PluginWidget(
+                key="save_classification_tif",
+                label="Save classification TIFF (1=exterior, 2=lumen, 3..n=shell CCs)",
+                widget_type="checkbox",
+                default=True,
+                help=(
+                    "Write a per-file classification volume labelling exterior (1), "
+                    "all lumen voxels (2), and each disconnected shell CC starting at 3."
+                ),
+            ),
+            PluginWidget(
+                key="classify_cells_by_interface",
+                label="Classify cells by basal / apical surface contact (requires multi-label input)",
+                widget_type="checkbox",
+                default=True,
+                help=(
+                    "When the input is a multi-label Cellpose instance mask, classify "
+                    "each cell as touching 'both', 'basal_only', 'apical_only' or "
+                    "'neither' of the colony surfaces. Produces "
+                    "<stem>_cell_interface_classification.csv and adds per-colony "
+                    "multilayering summary columns (frac_both, frac_neither, "
+                    "stratification_index, multilayering_index) to the main metrics CSV."
+                ),
+            ),
+            PluginWidget(
+                key="use_gpu",
+                label="Array backend",
+                widget_type="selectbox",
+                default="auto",
+                options=["auto", "on", "off"],
+                help=(
+                    "Which array backend to use for distance transforms, CC labeling, "
+                    "binary dilation and bincount. 'auto' uses GPU (cupy + "
+                    "cupyx.scipy.ndimage) when available, otherwise CPU (numpy + "
+                    "scipy.ndimage). 'on' forces GPU (falls back with a warning if "
+                    "CuPy isn't installed). 'off' forces CPU."
+                ),
+            ),
+            PluginWidget(
+                key="min_cell_contact_voxels",
+                label="Min voxels of contact to count as 'touching' a surface",
+                widget_type="number_input",
+                default=3,
+                min_value=1,
+                max_value=1000,
+                step=1,
+                help=(
+                    "A cell must have at least this many voxels in the basal/apical "
+                    "contact band to count as touching that surface. Raise to ignore "
+                    "single-voxel grazing contacts from segmentation noise."
+                ),
             ),
             PluginWidget(
                 key="cells_csv",
@@ -155,9 +311,9 @@ class SpheroidThicknessPlugin(BFS2Plugin):
                 label="Batch Workers",
                 widget_type="number_input",
                 default=0,
-                min_value=0.0,
-                max_value=32.0,
-                step=1.0,
+                min_value=0,
+                max_value=32,
+                step=1,
                 help="Number of parallel workers for batch mode (0 = sequential)",
             ),
         ]
@@ -167,8 +323,15 @@ class SpheroidThicknessPlugin(BFS2Plugin):
         params: dict[str, Any],
         input_images: dict[str, Path],
     ) -> str | None:
+        # Auto-discover labels path from project inputs when the user left it blank.
         if not params.get("labels_path", "").strip():
-            return "Labels TIFF path (or directory) is required"
+            batch_glob = params.get("batch_glob", "*_colony_mask_3d.tif").strip() or "*_colony_mask_3d.tif"
+            if _auto_discover_labels_path(input_images, batch_glob) is None:
+                return (
+                    "Labels TIFF path (or directory) is required — could not "
+                    "auto-discover from project (looked in segmented/tracked/features "
+                    f"for {batch_glob})."
+                )
         return None
 
     def run(
@@ -177,19 +340,50 @@ class SpheroidThicknessPlugin(BFS2Plugin):
         project_root: Path,
         input_images: dict[str, Path],
     ) -> PluginResult:
-        labels_path = _resolve_path(params["labels_path"], project_root)
-        spacing_str = params.get("spacing", "1.0,1.0,1.0").strip() or None
+        batch_glob = params.get("batch_glob", "*_colony_mask_3d.tif").strip() or "*_colony_mask_3d.tif"
+
+        labels_path_str = params.get("labels_path", "").strip()
+        if labels_path_str:
+            labels_path = _resolve_path(labels_path_str, project_root)
+        else:
+            auto_labels = _auto_discover_labels_path(input_images, batch_glob)
+            if auto_labels is None:
+                return PluginResult(
+                    success=False,
+                    error_message=(
+                        "Labels path not provided and could not be auto-discovered. "
+                        f"Looked for {batch_glob} under segmented/tracked/features."
+                    ),
+                )
+            labels_path = auto_labels
+            logger.info("Auto-discovered labels path: %s", labels_path)
+
+        spacing_str = params.get("spacing", "").strip() or None
+        if spacing_str is None:
+            auto_spacing = _auto_discover_spacing(project_root)
+            if auto_spacing is not None:
+                spacing_str = auto_spacing
+                logger.info("Auto-detected voxel spacing from CSV: %s", spacing_str)
+
         theta = int(params.get("theta_bins", 181))
         phi = int(params.get("phi_bins", 360))
         labels_min = int(params.get("labels_min", 1))
         labels_max_val = int(params.get("labels_max", 0))
         labels_max = labels_max_val if labels_max_val > 0 else None
-        save_png = bool(params.get("save_png", True))
+        plot_opts = PlotOptions(
+            surface_normal_heatmap=bool(params.get("plot_surface_normal_heatmap", True)),
+            theta_profile=bool(params.get("plot_theta_profile", True)),
+            radial_heatmap=bool(params.get("plot_radial_heatmap", False)),
+            npy_arrays=bool(params.get("save_npy_arrays", False)),
+        )
+        save_classification_tif = bool(params.get("save_classification_tif", True))
+        classify_cells_by_interface = bool(params.get("classify_cells_by_interface", True))
+        min_cell_contact_voxels = int(params.get("min_cell_contact_voxels", 3))
+        use_gpu_value = str(params.get("use_gpu", "auto")).strip().lower() or "auto"
         cells_csv = params.get("cells_csv", "").strip() or None
         if cells_csv:
             cells_csv = str(_resolve_path(cells_csv, project_root))
         time_regex = params.get("time_regex", r"_T(\d+)").strip() or None
-        batch_glob = params.get("batch_glob", "*_colony_mask_3d.tif").strip()
         workers = int(params.get("workers", 0))
 
         output_dir = project_root / "plugin_output" / "spheroid_thickness"
@@ -207,10 +401,14 @@ class SpheroidThicknessPlugin(BFS2Plugin):
                     phi=phi,
                     labels_min=labels_min,
                     labels_max=labels_max,
-                    save_png=save_png,
+                    plot_opts=plot_opts,
+                    save_classification_tif=save_classification_tif,
                     cells_csv=cells_csv,
                     time_regex=time_regex,
                     workers=workers,
+                    classify_cells_by_interface=classify_cells_by_interface,
+                    min_cell_contact_voxels=min_cell_contact_voxels,
+                    use_gpu=use_gpu_value,
                 )
             else:
                 # Single file mode
@@ -222,10 +420,14 @@ class SpheroidThicknessPlugin(BFS2Plugin):
                     phi=phi,
                     labels_min=labels_min,
                     labels_max=labels_max,
-                    save_png=save_png,
+                    plot_opts=plot_opts,
+                    save_classification_tif=save_classification_tif,
                     prefer_ome_spacing=True,
                     cells_csv=cells_csv,
                     time_regex=time_regex,
+                    classify_cells_by_interface=classify_cells_by_interface,
+                    min_cell_contact_voxels=min_cell_contact_voxels,
+                    use_gpu=use_gpu_value,
                 )
         except Exception as exc:
             logger.exception("Spheroid thickness analysis failed")
@@ -255,6 +457,92 @@ def _resolve_path(path_str: str, project_root: Path) -> Path:
     if not p.is_absolute():
         p = project_root / p
     return p
+
+
+def _auto_discover_spacing(project_root: Path) -> str | None:
+    """Read voxel_z_um and voxel_xy_um from processing_parameters.csv.
+
+    Returns a ``"z,y,x"`` µm string suitable for ``_parse_spacing`` when both
+    values are present and parseable. Returns ``None`` otherwise so the
+    caller can fall back to OME metadata or the built-in default.
+    """
+    csv_path = project_root / "configs" / "processing_parameters.csv"
+    if not csv_path.is_file():
+        return None
+
+    voxel_z: str | None = None
+    voxel_xy: str | None = None
+    try:
+        with open(csv_path, newline="", encoding="utf-8") as f:
+            reader = csv.DictReader(f)
+            for row in reader:
+                name = (row.get("Parameter") or "").strip()
+                value = (row.get("Value") or "").strip()
+                if not value:
+                    continue
+                if name == "voxel_z_um":
+                    voxel_z = value
+                elif name in ("voxel_xy_um", "pixel_size_xy"):
+                    # pixel_size_xy is documented as an alias for voxel_xy_um
+                    if voxel_xy is None:
+                        voxel_xy = value
+    except Exception as exc:
+        logger.warning("Failed to read voxel spacing from %s: %s", csv_path, exc)
+        return None
+
+    if voxel_z is None or voxel_xy is None:
+        return None
+
+    try:
+        z = float(voxel_z)
+        xy = float(voxel_xy)
+    except ValueError:
+        return None
+
+    if z <= 0 or xy <= 0:
+        return None
+
+    return f"{z},{xy},{xy}"
+
+
+def _auto_discover_labels_path(
+    input_images: dict[str, Path],
+    batch_glob: str,
+) -> Path | None:
+    """Find a labels directory or single file for spheroid thickness analysis.
+
+    Searches known pipeline output directories (``segmented``, ``tracked``,
+    ``features``) for files matching ``batch_glob``. If matches are found in a
+    single directory it returns that directory (batch mode). If a directory
+    exists but contains no matching files the directory is still returned so
+    the caller can produce a clear error.
+    """
+    candidate_keys = ("segmented", "tracked", "features")
+    for key in candidate_keys:
+        directory = input_images.get(key)
+        if directory is None or not directory.is_dir():
+            continue
+        # Prefer directories that actually contain matching files.
+        try:
+            matches = list(directory.rglob(batch_glob))
+        except OSError:
+            matches = []
+        if matches:
+            # If all matches live in one subdirectory, return that directory
+            # so batch mode operates on the smallest useful scope.
+            parents = {m.parent for m in matches}
+            if len(parents) == 1:
+                return next(iter(parents))
+            return directory
+
+    # Fall back to the first existing candidate directory even if empty so the
+    # downstream code can produce a precise error message.
+    for key in candidate_keys:
+        directory = input_images.get(key)
+        if directory is not None and directory.is_dir():
+            return directory
+
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -303,10 +591,379 @@ def _load_labels(path: str) -> np.ndarray:
     arr = tiff.imread(path)
     if arr.ndim != 3:
         raise ValueError(f"Expected a 3D labeled volume (Z,Y,X), got shape {arr.shape}")
-    if not np.issubdtype(arr.dtype, np.integer):
+    if arr.dtype == bool:
+        arr = arr.astype(np.uint8, copy=False)
+    elif not np.issubdtype(arr.dtype, np.integer):
         warnings.warn(f"Labels are not integer dtype (got {arr.dtype}). Casting to int32.", stacklevel=2)
         arr = arr.astype(np.int32, copy=False)
     return arr
+
+
+def _is_binary_mask(arr: np.ndarray) -> bool:
+    """Return True if ``arr`` has at most one non-zero value (i.e. binary).
+
+    A Cellpose/thresholded cell mask typically has exactly one non-zero value
+    (``1`` or ``255``), while a properly-labeled volume has many distinct
+    positive integers. Uses ``xp.unique`` with an early-exit to avoid scanning
+    entire large volumes when it's clearly already labeled. Works on both
+    numpy and cupy inputs.
+    """
+    xp = get_array_module_from_array(arr)
+    # Fast path: peek at a flat slice first to catch already-labeled volumes.
+    sample = arr.reshape(-1)[:: max(1, int(arr.size // 10000)) or 1]
+    sample_unique = xp.unique(sample)
+    if int(sample_unique.size) > 2:
+        return False
+
+    # Confirm on the full array (cheap when the sample already looks binary).
+    unique = xp.unique(arr)
+    # Drop background (0) for the count.
+    nonzero = unique[unique != 0]
+    return int(nonzero.size) <= 1
+
+
+def _connected_component_labels(
+    mask: np.ndarray,
+    *,
+    connectivity: int = 1,
+) -> tuple[np.ndarray, int]:
+    """Run 3D connected-components labeling on a binary mask.
+
+    Args:
+        mask: Binary (or near-binary) 3D volume.
+        connectivity: ``1`` for 6-connectivity (face neighbours), ``3`` for
+            26-connectivity (face + edge + corner). Default 6-connectivity is
+            the conservative choice and matches ``scipy.ndimage.label`` defaults.
+
+    Returns:
+        (labels, n_components) — labels is an int32 volume with background 0.
+    """
+    xp = get_array_module_from_array(mask)
+    xndi = get_scipy_ndimage(mask)
+    binary = mask != 0
+    if connectivity == 3:
+        structure = xp.ones((3, 3, 3), dtype=bool)
+    else:
+        structure = xndi.generate_binary_structure(3, 1)  # 6-connectivity
+    labels, n = xndi.label(binary, structure=structure)
+    return labels.astype(xp.int32, copy=False), int(n)
+
+
+def _build_classification_volume(labels: np.ndarray) -> np.ndarray:
+    """Build a per-file classification label volume.
+
+    Label scheme:
+        0 — unused (reserved background)
+        1 — exterior: voxels outside every colony
+        2 — lumen:    interior cavities of every colony, merged to a single label
+        3..n — one unique label per colony shell (each input CC) starting at 3
+
+    Multiple lumen connected components are all labelled 2 (so a multi-cavity
+    colony still shows as "lumen"), while each disconnected spheroid shell
+    keeps its own identity. This is a visualisation/debugging artefact —
+    nothing downstream in this plugin depends on its values.
+    """
+    xp = get_array_module_from_array(labels)
+    xndi = get_scipy_ndimage(labels)
+    out = xp.full(labels.shape, 1, dtype=xp.int32)  # exterior everywhere by default
+
+    shell_ids = sorted(int(v) for v in asnumpy(xp.unique(labels)) if int(v) != 0)
+    for idx, lid in enumerate(shell_ids):
+        colony = labels == lid
+        solid = xndi.binary_fill_holes(colony)
+        lumen = solid & ~colony
+        out[colony] = 3 + idx  # shell CCs: 3, 4, 5, ...
+        out[lumen] = 2  # all lumen voxels collapse to label 2
+
+    return out
+
+
+def _save_classification_volume(labels: np.ndarray, outdir: str, base: str) -> Path:
+    """Write the classification volume as a compressed TIFF stack.
+
+    Returns the output path.
+    """
+    import tifffile as tiff
+
+    volume = _build_classification_volume(labels)
+    # tifffile is CPU-only, so convert cupy arrays back to numpy at the
+    # save boundary.
+    volume_np = asnumpy(volume)
+    out_path = Path(outdir) / f"{base}_classification.tif"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    tiff.imwrite(str(out_path), volume_np, compression="zlib")
+    logger.info("Saved classification TIFF to %s", out_path)
+    return out_path
+
+
+def _ensure_labeled_volume(
+    arr: np.ndarray,
+    *,
+    source_path: str,
+    outdir: str,
+    connectivity: int = 1,
+    save_labels_tif: bool = True,
+) -> np.ndarray:
+    """Return a connected-component-labeled volume, running CC if needed.
+
+    If ``arr`` is already a multi-label volume it is returned unchanged.
+    If it looks binary, 3D connected-components labeling is applied so each
+    connected region (colony/spheroid) gets a unique positive integer, and
+    the labeled stack is saved alongside the plugin output as
+    ``<stem>_cc_labels.tif`` for debugging/inspection.
+    """
+    if not _is_binary_mask(arr):
+        return arr
+
+    labels, n = _connected_component_labels(arr, connectivity=connectivity)
+    logger.info(
+        "Binary mask detected in %s — ran connected-components labeling (connectivity=%d, %d components)",
+        source_path,
+        6 if connectivity == 1 else 26,
+        n,
+    )
+
+    if save_labels_tif and n > 0:
+        try:
+            import tifffile as tiff
+
+            stem = Path(source_path).stem
+            out_path = Path(outdir) / f"{stem}_cc_labels.tif"
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            tiff.imwrite(str(out_path), asnumpy(labels), compression="zlib")
+            logger.info("Saved connected-component labels to %s", out_path)
+        except Exception as exc:
+            logger.warning("Failed to save cc labels tif: %s", exc)
+
+    return labels
+
+
+def _split_cells_and_colonies(
+    arr: np.ndarray,
+    *,
+    source_path: str,
+    outdir: str,
+    connectivity: int = 1,
+    save_labels_tif: bool = True,
+) -> tuple[np.ndarray, np.ndarray | None]:
+    """Return (colony_labels, cell_mask) for a loaded input volume.
+
+    * If ``arr`` looks binary, it is treated as a colony silhouette and
+      connected-components labelling produces ``colony_labels``; there is no
+      per-cell information so ``cell_mask`` is ``None``.
+    * If ``arr`` is already multi-label (e.g. the Cellpose instance mask
+      where every cell has a unique positive integer), ``cell_mask`` is the
+      raw array and ``colony_labels`` is derived from the connected
+      components of ``arr > 0`` — i.e. each disconnected colony / spheroid
+      becomes one colony label, while the individual cell identities are
+      preserved for the per-cell interface-contact classification.
+
+    The binary branch still writes ``<stem>_cc_labels.tif`` via
+    ``_ensure_labeled_volume``. The multi-label branch writes the derived
+    colony labels to the same filename so downstream tooling can always
+    find the colony-level CC volume.
+    """
+    if _is_binary_mask(arr):
+        colony_labels = _ensure_labeled_volume(
+            arr,
+            source_path=source_path,
+            outdir=outdir,
+            connectivity=connectivity,
+            save_labels_tif=save_labels_tif,
+        )
+        return colony_labels, None
+
+    # Multi-label: preserve cell identities, derive colony CCs from the union.
+    xp = get_array_module_from_array(arr)
+    cell_mask = arr.astype(xp.int32, copy=False)
+    binary_union = cell_mask > 0
+    colony_labels, n = _connected_component_labels(binary_union, connectivity=connectivity)
+    n_cells = int(xp.unique(cell_mask).size - 1)
+    logger.info(
+        "Multi-label input %s (%d unique cell IDs) → %d colony CC(s) from binary union",
+        source_path,
+        n_cells,
+        n,
+    )
+
+    if save_labels_tif and n > 0:
+        try:
+            import tifffile as tiff
+
+            stem = Path(source_path).stem
+            out_path = Path(outdir) / f"{stem}_cc_labels.tif"
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            tiff.imwrite(str(out_path), asnumpy(colony_labels), compression="zlib")
+            logger.info("Saved colony CC labels (derived from cell mask) to %s", out_path)
+        except Exception as exc:
+            logger.warning("Failed to save cc labels tif: %s", exc)
+
+    return colony_labels, cell_mask
+
+
+# ---------------------------------------------------------------------------
+# Per-cell basal / apical interface classification (multilayering metric)
+# ---------------------------------------------------------------------------
+
+
+_INTERFACE_CLASSES = ("both", "basal_only", "apical_only", "neither")
+
+
+def _classify_cells_by_interface_contact(
+    cell_mask: np.ndarray,
+    colony_mask: np.ndarray,
+    spacing: tuple[float, float, float],
+    *,
+    dilation_iters: int = 1,
+    min_contact_voxels: int = 1,
+) -> list[dict[str, Any]]:
+    """For each unique cell ID in ``cell_mask``, classify whether it touches
+    the colony's basal (exterior) and/or apical (lumen) surfaces.
+
+    Used as the per-cell multilayering metric: cells that touch both
+    surfaces are simple-columnar; cells that have pulled off one surface
+    are partially stratified; cells touching neither surface are fully
+    interior (the unambiguous multilayering signal).
+
+    Args:
+        cell_mask: 3D volume of Cellpose-style instance labels restricted
+            to a single colony (voxels not belonging to the colony should
+            be zero). Background voxels are ``0``.
+        colony_mask: 3D boolean volume marking shell voxels for the same
+            colony (same shape as ``cell_mask``).
+        spacing: ``(z, y, x)`` voxel size in µm, used for volume conversion.
+        dilation_iters: how many voxels of dilation to use when building the
+            basal/apical "contact bands". ``1`` = strictly-adjacent voxels.
+        min_contact_voxels: a cell must have at least this many voxels in
+            a contact band to be counted as "touching" that surface. Raise
+            to ignore single-voxel grazing contacts from segmentation noise.
+
+    Returns:
+        One dict per cell with keys ``cell_id``, ``interface_class``,
+        ``touches_basal``, ``touches_apical``, ``n_basal_contact_voxels``,
+        ``n_apical_contact_voxels``, ``cell_volume_um3``.
+    """
+    if not bool(colony_mask.any()):
+        return []
+    if not bool((cell_mask > 0).any()):
+        return []
+
+    xp = get_array_module_from_array(cell_mask)
+    xndi = get_scipy_ndimage(cell_mask)
+
+    solid = xndi.binary_fill_holes(colony_mask)
+    lumen = solid & ~colony_mask
+    outer = ~solid
+
+    selem = xndi.generate_binary_structure(3, 1)  # 6-connectivity
+    # Shell voxels within ``dilation_iters`` of each interface. A cell
+    # touching the basal interface must have at least one voxel in
+    # ``basal_band`` (same for apical).
+    basal_band = colony_mask & xndi.binary_dilation(outer, structure=selem, iterations=dilation_iters)
+    apical_band = colony_mask & xndi.binary_dilation(lumen, structure=selem, iterations=dilation_iters)
+
+    max_id = int(cell_mask.max())
+    if max_id < 1:
+        return []
+
+    # Vectorised per-cell voxel counts via xp.bincount (cupy also has it).
+    cell_voxel_counts_dev = xp.bincount(cell_mask.ravel(), minlength=max_id + 1)
+
+    basal_ids = cell_mask[basal_band]
+    apical_ids = cell_mask[apical_band]
+    basal_counts_dev = (
+        xp.bincount(basal_ids.ravel(), minlength=max_id + 1)
+        if int(basal_ids.size) > 0
+        else xp.zeros(max_id + 1, dtype=xp.int64)
+    )
+    apical_counts_dev = (
+        xp.bincount(apical_ids.ravel(), minlength=max_id + 1)
+        if int(apical_ids.size) > 0
+        else xp.zeros(max_id + 1, dtype=xp.int64)
+    )
+
+    # Pull the tiny per-cell count arrays (length = max_id + 1) back to
+    # host before the Python loop that builds the per-cell rows. Cost is
+    # O(max_id) bytes, well under any reasonable copy threshold.
+    cell_voxel_counts = asnumpy(cell_voxel_counts_dev)
+    basal_counts = asnumpy(basal_counts_dev)
+    apical_counts = asnumpy(apical_counts_dev)
+
+    vox_um3 = float(spacing[0] * spacing[1] * spacing[2])
+
+    rows: list[dict[str, Any]] = []
+    for cid in range(1, max_id + 1):
+        n_voxels = int(cell_voxel_counts[cid])
+        if n_voxels == 0:
+            continue
+        n_basal = int(basal_counts[cid])
+        n_apical = int(apical_counts[cid])
+        touches_basal = n_basal >= min_contact_voxels
+        touches_apical = n_apical >= min_contact_voxels
+        if touches_basal and touches_apical:
+            cls = "both"
+        elif touches_basal:
+            cls = "basal_only"
+        elif touches_apical:
+            cls = "apical_only"
+        else:
+            cls = "neither"
+        rows.append(
+            {
+                "cell_id": cid,
+                "interface_class": cls,
+                "touches_basal": touches_basal,
+                "touches_apical": touches_apical,
+                "n_basal_contact_voxels": n_basal,
+                "n_apical_contact_voxels": n_apical,
+                "cell_volume_um3": float(n_voxels) * vox_um3,
+            }
+        )
+    return rows
+
+
+def _summarize_multilayering(cell_rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Aggregate per-cell classifications into per-colony summary metrics.
+
+    Returned fields:
+        n_cells              — count of classified cells
+        frac_both            — simple-columnar fraction (starts near 1)
+        frac_basal_only      — stratified on the apical side only
+        frac_apical_only     — stratified on the basal side only
+        frac_neither         — fully-interior (multilayering index)
+        stratification_index — ``1 − frac_both``
+        multilayering_index  — ``frac_neither`` (true multilayering signal)
+    """
+    n = len(cell_rows)
+    if n == 0:
+        return {
+            "n_cells": 0,
+            "frac_both": float("nan"),
+            "frac_basal_only": float("nan"),
+            "frac_apical_only": float("nan"),
+            "frac_neither": float("nan"),
+            "stratification_index": float("nan"),
+            "multilayering_index": float("nan"),
+        }
+
+    counts = dict.fromkeys(_INTERFACE_CLASSES, 0)
+    for r in cell_rows:
+        counts[r["interface_class"]] += 1
+
+    frac_both = counts["both"] / n
+    frac_basal = counts["basal_only"] / n
+    frac_apical = counts["apical_only"] / n
+    frac_neither = counts["neither"] / n
+
+    return {
+        "n_cells": int(n),
+        "frac_both": float(frac_both),
+        "frac_basal_only": float(frac_basal),
+        "frac_apical_only": float(frac_apical),
+        "frac_neither": float(frac_neither),
+        "stratification_index": float(1.0 - frac_both),
+        "multilayering_index": float(frac_neither),
+    }
 
 
 def _load_cells_csv(path: str | None) -> dict[int, dict[str, float]]:
@@ -402,17 +1059,35 @@ def _equivalent_diameter_from_volume(volume_um3: float) -> float:
 
 
 def _find_lumen(mask: np.ndarray) -> np.ndarray:
-    bg = ~mask
-    filled = binary_fill_holes(bg)
-    holes = filled & (~bg)
-    return holes
+    """Return the interior cavity (lumen) of a hollow shell.
+
+    A lumen voxel is one that is not part of ``mask`` but is enclosed by
+    ``mask`` — i.e. it sits inside the filled version of ``mask`` but not
+    in ``mask`` itself. The previous implementation ran fill-holes on the
+    *inverted* mask and intersected with the mask, which for a simple shell
+    returned the shell itself (because a hollow shell in the middle of the
+    volume has no "holes" in its exterior that aren't already bg). That made
+    every downstream user of ``lumen`` treat all shell voxels as inner
+    boundary voxels, silently halving the measured thickness.
+    """
+    xndi = get_scipy_ndimage(mask)
+    solid = xndi.binary_fill_holes(mask)
+    return solid & ~mask
 
 
 def _boundary_voxels(mask: np.ndarray, lumen: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    selem = morphology.ball(1)
+    """Return the (inner, outer) boundary voxel masks of a shell.
+
+    Uses 6-connectivity (face neighbours). Dispatches to
+    ``scipy.ndimage.binary_dilation`` on numpy or
+    ``cupyx.scipy.ndimage.binary_dilation`` on cupy, replacing the previous
+    skimage-based implementation that's deprecated in skimage 0.26+.
+    """
+    xndi = get_scipy_ndimage(mask)
+    selem = xndi.generate_binary_structure(3, 1)
     outside_bg = (~mask) & (~lumen)
-    inner = mask & morphology.binary_dilation(lumen, footprint=selem)
-    outer = mask & morphology.binary_dilation(outside_bg, footprint=selem)
+    inner = mask & xndi.binary_dilation(lumen, structure=selem)
+    outer = mask & xndi.binary_dilation(outside_bg, structure=selem)
     return inner, outer
 
 
@@ -441,21 +1116,37 @@ def _spherical_thickness_map(
     n_theta: int = 181,
     n_phi: int = 360,
 ) -> dict[str, Any]:
+    xndi = get_scipy_ndimage(mask)
     lumen = _find_lumen(mask)
     inner_b, outer_b = _boundary_voxels(mask, lumen)
 
-    if lumen.any():
-        center_zyx = ndi.center_of_mass(lumen)
+    if bool(lumen.any()):
+        center_zyx_raw = xndi.center_of_mass(lumen)
     else:
-        center_zyx = ndi.center_of_mass(mask)
-    if any(np.isnan(c) for c in center_zyx):
-        center_zyx = tuple(s / 2.0 for s in mask.shape)
+        center_zyx_raw = xndi.center_of_mass(mask)
+    # ``center_of_mass`` can return cupy scalars; coerce to a plain Python
+    # tuple of floats for the downstream physical-coord maths which stays
+    # on numpy (a tiny post-reduction step that isn't worth GPU-ing).
+    center_zyx: tuple[float, float, float] = tuple(float(asnumpy(c)) for c in center_zyx_raw)  # type: ignore[assignment]
+    if any(math.isnan(c) for c in center_zyx):
+        center_zyx = tuple(float(s) / 2.0 for s in mask.shape)  # type: ignore[assignment]
 
-    iz, iy, ix = np.nonzero(inner_b)
-    oz, oy, ox = np.nonzero(outer_b)
+    # Boundary voxel coordinates. We do the subsequent trig / binning on
+    # numpy because (a) the boundary voxel count is small (O(N^{2/3}) for
+    # a bulk shell), (b) ``_bin_stat_min`` uses ``np.minimum.at`` which has
+    # no direct cupy equivalent, and (c) keeping the angular binning on
+    # numpy lets us return numpy heatmaps to the save path directly.
+    iz_x, iy_x, ix_x = inner_b.nonzero()
+    oz_x, oy_x, ox_x = outer_b.nonzero()
+    iz_np = asnumpy(iz_x)
+    iy_np = asnumpy(iy_x)
+    ix_np = asnumpy(ix_x)
+    oz_np = asnumpy(oz_x)
+    oy_np = asnumpy(oy_x)
+    ox_np = asnumpy(ox_x)
 
-    iX, iY, iZ = _coords_to_physical(iz, iy, ix, spacing, center_zyx)  # type: ignore[arg-type]
-    oX, oY, oZ = _coords_to_physical(oz, oy, ox, spacing, center_zyx)  # type: ignore[arg-type]
+    iX, iY, iZ = _coords_to_physical(iz_np, iy_np, ix_np, spacing, center_zyx)
+    oX, oY, oZ = _coords_to_physical(oz_np, oy_np, ox_np, spacing, center_zyx)
 
     iR = np.sqrt(iX**2 + iY**2 + iZ**2)
     oR = np.sqrt(oX**2 + oY**2 + oZ**2)
@@ -476,15 +1167,51 @@ def _spherical_thickness_map(
     R_inner = _bin_stat_min(iR, ii_th, ii_ph, (n_theta, n_phi))
     R_outer = _bin_stat_max(oR, oi_th, oi_ph, (n_theta, n_phi))
 
-    thickness = R_outer - R_inner
-    thickness[~np.isfinite(R_inner) | ~np.isfinite(R_outer)] = np.nan
+    radial_thickness = R_outer - R_inner
+    radial_thickness[~np.isfinite(R_inner) | ~np.isfinite(R_outer)] = np.nan
+
+    # --- Surface-normal thickness via Euclidean distance transform ---
+    #
+    # For each voxel inside the filled colony (shell + lumen), the Euclidean
+    # distance transform gives the shortest distance to any voxel OUTSIDE the
+    # colony. Evaluated at an inner-surface (lumen wall) voxel, that distance
+    # is the length of the shortest chord through the shell to the outer
+    # boundary — i.e. the surface-normal thickness at that inner-surface
+    # point. This is independent of the centroid and handles non-spherical
+    # shells correctly, unlike R_outer − R_inner which only measures a ray
+    # cast from the geometric centre. On GPU this is the single biggest win
+    # for large volumes — cupyx.scipy.ndimage.distance_transform_edt is
+    # fully GPU-accelerated.
+    solid = xndi.binary_fill_holes(mask)
+    dt_from_exterior = xndi.distance_transform_edt(solid, sampling=spacing)
+
+    normal_thickness = np.full((n_theta, n_phi), np.nan, dtype=np.float64)
+    normal_inner_samples = np.asarray([], dtype=np.float64)
+    if iz_np.size > 0:
+        # Pull the inner-boundary DT samples back to numpy for the binning.
+        samples_dev = dt_from_exterior[inner_b]
+        normal_inner_samples = asnumpy(samples_dev).astype(np.float64, copy=False)
+        # Bin the per-voxel thickness into the same (θ, φ) grid as the radial
+        # heatmap using a mean so multiple inner-surface voxels in the same
+        # angular bin are averaged.
+        sum_map = np.zeros((n_theta, n_phi), dtype=np.float64)
+        cnt_map = np.zeros((n_theta, n_phi), dtype=np.int64)
+        np.add.at(sum_map, (ii_th, ii_ph), normal_inner_samples)
+        np.add.at(cnt_map, (ii_th, ii_ph), 1)
+        with np.errstate(invalid="ignore"):
+            normal_thickness = np.where(cnt_map > 0, sum_map / np.maximum(cnt_map, 1), np.nan)
 
     return {
         "theta_edges": theta_edges,
         "phi_edges": phi_edges,
         "R_inner": R_inner,
         "R_outer": R_outer,
-        "thickness": thickness,
+        # Primary thickness metric — true surface-normal chord through the shell.
+        "thickness": normal_thickness,
+        "thickness_method": "surface_normal",
+        "normal_inner_samples": normal_inner_samples,
+        # Kept for traceability / comparison — old centroid-ray metric.
+        "radial_thickness": radial_thickness,
         "center_zyx": np.array(center_zyx, dtype=np.float64),
         "has_lumen": bool(lumen.any()),
     }
@@ -503,18 +1230,31 @@ def _compute_metrics_for_label(
     n_phi: int,
     save_png_dir: str | None = None,
     cells_meta: dict[int, dict[str, float]] | None = None,
+    plot_opts: PlotOptions | None = None,
+    cell_mask: np.ndarray | None = None,
+    min_cell_contact_voxels: int = 1,
 ) -> dict[str, Any]:
+    xp = get_array_module_from_array(labels)
+    xndi = get_scipy_ndimage(labels)
     mask_all = labels == label_id
-    if not mask_all.any():
+    if not bool(mask_all.any()):
         return {}
 
     slz, sly, slx = _label_bbox(mask_all, pad=2)
     mask = mask_all[slz, sly, slx]
+    # Restrict cell instance labels to this colony's bounding box and zero
+    # out any voxels not belonging to the colony shell. This lets one call
+    # to _classify_cells_by_interface_contact handle only cells in THIS
+    # colony even when the full-volume cell mask spans many colonies.
+    cell_mask_local: np.ndarray | None = None
+    if cell_mask is not None:
+        cell_mask_local = cell_mask[slz, sly, slx].astype(xp.int32, copy=True)
+        cell_mask_local[~mask] = 0
 
     vox_um3 = _voxel_volume_um3(spacing)
     shell_vol = float(mask.sum()) * vox_um3
 
-    solid = binary_fill_holes(mask)
+    solid = xndi.binary_fill_holes(mask)
     outer_vol = float(solid.sum()) * vox_um3
 
     lumen = _find_lumen(mask)
@@ -531,26 +1271,43 @@ def _compute_metrics_for_label(
         else np.nan
     )
 
-    # Principal axes
-    oz, oy, ox = np.nonzero(solid)
-    iz, iy, ix = np.nonzero(lumen)
+    # Principal axes — the PCA-on-coordinates step is cheap and numeric, so
+    # pull the coordinate arrays to host. For large shells this is still a
+    # small fraction of total work because we only visit boundary voxels.
+    oz, oy, ox = (asnumpy(a) for a in solid.nonzero())
+    iz, iy, ix = (asnumpy(a) for a in lumen.nonzero())
     oX, oY, oZ = _coords_to_physical(oz, oy, ox, spacing, (0, 0, 0))
     iX, iY, iZ = _coords_to_physical(iz, iy, ix, spacing, (0, 0, 0))
     outer_axes = _principal_axis_diameters(np.c_[oX, oY, oZ])
     inner_axes = _principal_axis_diameters(np.c_[iX, iY, iZ]) if iz.size else (np.nan, np.nan, np.nan)
 
-    # Spherical thickness
+    # Spherical thickness — both the centroid-ray (radial) map and the true
+    # surface-normal thickness computed from the 3D distance transform.
     sph = _spherical_thickness_map(mask, spacing, n_theta=n_theta, n_phi=n_phi)
-    thickness = sph["thickness"]
+    thickness = sph["thickness"]  # surface-normal, primary metric
+    radial_thickness = sph["radial_thickness"]
     R_in = sph["R_inner"]
     R_out = sph["R_outer"]
+    normal_inner_samples = sph["normal_inner_samples"]
 
-    thick_vals = thickness[np.isfinite(thickness)]
-    mean_thick = float(np.nanmean(thick_vals)) if thick_vals.size else np.nan
-    std_thick = float(np.nanstd(thick_vals)) if thick_vals.size else np.nan
-    min_thick = float(np.nanmin(thick_vals)) if thick_vals.size else np.nan
-    max_thick = float(np.nanmax(thick_vals)) if thick_vals.size else np.nan
-    cv_thick = float(std_thick / mean_thick) if np.isfinite(std_thick) and mean_thick > 0 else np.nan
+    # Surface-normal thickness stats computed from the per-voxel samples
+    # (not the binned heatmap) so bin averaging doesn't bias the stats.
+    if normal_inner_samples.size > 0:
+        ns = normal_inner_samples[np.isfinite(normal_inner_samples)]
+        mean_thick = float(np.mean(ns)) if ns.size else np.nan
+        std_thick = float(np.std(ns)) if ns.size else np.nan
+        min_thick = float(np.min(ns)) if ns.size else np.nan
+        max_thick = float(np.max(ns)) if ns.size else np.nan
+        cv_thick = float(std_thick / mean_thick) if np.isfinite(std_thick) and mean_thick > 0 else np.nan
+    else:
+        mean_thick = std_thick = min_thick = max_thick = cv_thick = np.nan
+
+    # Radial (centroid-ray) thickness stats — kept for comparison.
+    rad_vals = radial_thickness[np.isfinite(radial_thickness)]
+    radial_mean = float(np.nanmean(rad_vals)) if rad_vals.size else np.nan
+    radial_std = float(np.nanstd(rad_vals)) if rad_vals.size else np.nan
+    radial_min = float(np.nanmin(rad_vals)) if rad_vals.size else np.nan
+    radial_max = float(np.nanmax(rad_vals)) if rad_vals.size else np.nan
 
     mean_R_in = float(np.nanmean(R_in)) if np.isfinite(R_in).any() else np.nan
     mean_R_out = float(np.nanmean(R_out)) if np.isfinite(R_out).any() else np.nan
@@ -560,11 +1317,12 @@ def _compute_metrics_for_label(
         else np.nan
     )
 
-    # Top vs bottom asymmetry
+    # Top vs bottom asymmetry — computed on the surface-normal heatmap.
     theta_edges = sph["theta_edges"]
     mid = int(np.searchsorted(theta_edges, np.pi / 2.0))
-    top_mean = float(np.nanmean(thickness[:mid, :])) if thick_vals.size else np.nan
-    bot_mean = float(np.nanmean(thickness[mid:, :])) if thick_vals.size else np.nan
+    has_thick = np.isfinite(thickness).any()
+    top_mean = float(np.nanmean(thickness[:mid, :])) if has_thick else np.nan
+    bot_mean = float(np.nanmean(thickness[mid:, :])) if has_thick else np.nan
     top_bottom_delta = float(top_mean - bot_mean) if np.isfinite(top_mean) and np.isfinite(bot_mean) else np.nan
     top_bottom_ratio = (
         float(top_mean / bot_mean) if np.isfinite(top_mean) and np.isfinite(bot_mean) and bot_mean != 0 else np.nan
@@ -591,9 +1349,37 @@ def _compute_metrics_for_label(
                 else np.nan
             )
 
-    # Save PNGs
-    if save_png_dir is not None:
-        _save_thickness_pngs(label_id, thickness, theta_edges, R_in, R_out, save_png_dir)
+    # Save per-plot figures and arrays (each toggle is independent).
+    opts = plot_opts if plot_opts is not None else PlotOptions()
+    if save_png_dir is not None and opts.any_enabled:
+        _save_thickness_pngs(
+            label_id,
+            thickness,
+            theta_edges,
+            R_in,
+            R_out,
+            save_png_dir,
+            radial_thickness=radial_thickness,
+            plot_opts=opts,
+        )
+
+    # ---- Per-cell interface-contact classification ----------------------
+    # Only runs when the plugin was given a multi-label cell mask. The
+    # classification is restricted to cells present in this colony (we've
+    # already zeroed voxels outside ``mask`` above). The per-cell rows are
+    # carried back to the caller under the internal ``_cell_rows`` key so
+    # they can be aggregated into a single per-file CSV without breaking
+    # the flat metrics schema expected by DictWriter.
+    cell_rows: list[dict[str, Any]] = []
+    if cell_mask_local is not None and cell_mask_local.max() > 0:
+        cell_rows = _classify_cells_by_interface_contact(
+            cell_mask_local,
+            mask,
+            spacing,
+            dilation_iters=1,
+            min_contact_voxels=int(min_cell_contact_voxels),
+        )
+    multilayering_summary = _summarize_multilayering(cell_rows)
 
     return {
         "label": int(label_id),
@@ -612,11 +1398,19 @@ def _compute_metrics_for_label(
         "inner_axis1_um": float(inner_axes[0]) if np.isfinite(inner_axes[0]) else np.nan,
         "inner_axis2_um": float(inner_axes[1]) if np.isfinite(inner_axes[1]) else np.nan,
         "inner_axis3_um": float(inner_axes[2]) if np.isfinite(inner_axes[2]) else np.nan,
+        # Primary thickness metric — true surface-normal chord through the shell.
+        "thickness_method": "surface_normal",
         "thickness_mean_um": float(mean_thick),
         "thickness_std_um": float(std_thick),
         "thickness_min_um": float(min_thick),
         "thickness_max_um": float(max_thick),
         "thickness_cv": float(cv_thick),
+        "thickness_n_inner_samples": int(normal_inner_samples.size),
+        # Secondary — old centroid-ray ("radial") thickness kept for comparison.
+        "radial_thickness_mean_um": float(radial_mean),
+        "radial_thickness_std_um": float(radial_std),
+        "radial_thickness_min_um": float(radial_min),
+        "radial_thickness_max_um": float(radial_max),
         "top_mean_thickness_um": float(top_mean),
         "bottom_mean_thickness_um": float(bot_mean),
         "top_minus_bottom_um": float(top_bottom_delta),
@@ -625,6 +1419,16 @@ def _compute_metrics_for_label(
         "cells_csv_mean_cell_vol_um3": float(mean_cell_vol_um3),
         "pred_inner_diam_um_from_cells": float(inner_diam_pred_um),
         "pred_vs_meas_inner_diam_resid_um": float(inner_diam_pred_resid_um),
+        # Per-cell multilayering summary (NaN when no cell mask was provided).
+        "n_cells": multilayering_summary["n_cells"],
+        "frac_both": multilayering_summary["frac_both"],
+        "frac_basal_only": multilayering_summary["frac_basal_only"],
+        "frac_apical_only": multilayering_summary["frac_apical_only"],
+        "frac_neither": multilayering_summary["frac_neither"],
+        "stratification_index": multilayering_summary["stratification_index"],
+        "multilayering_index": multilayering_summary["multilayering_index"],
+        # Internal carrier for per-cell rows (stripped before main CSV write).
+        "_cell_rows": cell_rows,
     }
 
 
@@ -635,7 +1439,22 @@ def _save_thickness_pngs(
     R_in: np.ndarray,
     R_out: np.ndarray,
     save_png_dir: str,
+    *,
+    radial_thickness: np.ndarray | None = None,
+    plot_opts: PlotOptions | None = None,
 ) -> None:
+    opts = plot_opts if plot_opts is not None else PlotOptions()
+    if not opts.any_enabled:
+        return
+    # matplotlib / numpy.save are CPU-only, so convert any cupy inputs back
+    # to numpy at this save boundary. The heatmaps are small (<=1M entries
+    # for reasonable bin counts) so the copy is cheap.
+    thickness = asnumpy(thickness)
+    theta_edges = asnumpy(theta_edges)
+    R_in = asnumpy(R_in)
+    R_out = asnumpy(R_out)
+    if radial_thickness is not None:
+        radial_thickness = asnumpy(radial_thickness)
     try:
         import matplotlib
 
@@ -646,30 +1465,54 @@ def _save_thickness_pngs(
 
     os.makedirs(save_png_dir, exist_ok=True)
 
-    plt.figure(figsize=(8, 4))
-    plt.imshow(thickness, origin="lower", aspect="auto")
-    plt.colorbar(label="Thickness (µm)")
-    plt.xlabel("φ bins (−π → π)")
-    plt.ylabel("θ bins (0=top → π=bottom)")
-    plt.title(f"Label {label_id}: Spherical Thickness Map")
-    plt.tight_layout()
-    plt.savefig(os.path.join(save_png_dir, f"label_{label_id:04d}_thickness_map.png"), dpi=200)
-    plt.close()
+    # Primary heatmap: surface-normal thickness (equirectangular projection).
+    if opts.surface_normal_heatmap:
+        plt.figure(figsize=(8, 4))
+        plt.imshow(thickness, origin="lower", aspect="auto")
+        plt.colorbar(label="Surface-normal thickness (µm)")
+        plt.xlabel("φ bins (−π → π)")
+        plt.ylabel("θ bins (0=top → π=bottom)")
+        plt.title(f"Label {label_id}: Surface-Normal Thickness Map")
+        plt.tight_layout()
+        plt.savefig(os.path.join(save_png_dir, f"label_{label_id:04d}_thickness_map.png"), dpi=200)
+        plt.close()
 
-    theta_centers = 0.5 * (theta_edges[:-1] + theta_edges[1:])
-    theta_profile = np.nanmean(thickness, axis=1)
-    plt.figure(figsize=(6, 4))
-    plt.plot(theta_centers, theta_profile)
-    plt.xlabel("θ (rad)  [0=top, π=bottom]")
-    plt.ylabel("Mean thickness (µm)")
-    plt.title(f"Label {label_id}: θ-profile")
-    plt.tight_layout()
-    plt.savefig(os.path.join(save_png_dir, f"label_{label_id:04d}_theta_profile.png"), dpi=200)
-    plt.close()
+    if opts.theta_profile:
+        theta_centers = 0.5 * (theta_edges[:-1] + theta_edges[1:])
+        theta_profile = np.nanmean(thickness, axis=1)
+        plt.figure(figsize=(6, 4))
+        plt.plot(theta_centers, theta_profile)
+        plt.xlabel("θ (rad)  [0=top, π=bottom]")
+        plt.ylabel("Mean surface-normal thickness (µm)")
+        plt.title(f"Label {label_id}: θ-profile")
+        plt.tight_layout()
+        plt.savefig(os.path.join(save_png_dir, f"label_{label_id:04d}_theta_profile.png"), dpi=200)
+        plt.close()
 
-    np.save(os.path.join(save_png_dir, f"label_{label_id:04d}_thickness.npy"), thickness)
-    np.save(os.path.join(save_png_dir, f"label_{label_id:04d}_R_inner.npy"), R_in)
-    np.save(os.path.join(save_png_dir, f"label_{label_id:04d}_R_outer.npy"), R_out)
+    # Secondary heatmap: centroid-ray (radial) thickness for comparison.
+    if opts.radial_heatmap and radial_thickness is not None:
+        plt.figure(figsize=(8, 4))
+        plt.imshow(radial_thickness, origin="lower", aspect="auto")
+        plt.colorbar(label="Radial thickness (µm)")
+        plt.xlabel("φ bins (−π → π)")
+        plt.ylabel("θ bins (0=top → π=bottom)")
+        plt.title(f"Label {label_id}: Radial (centroid-ray) Thickness Map")
+        plt.tight_layout()
+        plt.savefig(
+            os.path.join(save_png_dir, f"label_{label_id:04d}_radial_thickness_map.png"),
+            dpi=200,
+        )
+        plt.close()
+
+    if opts.npy_arrays:
+        np.save(os.path.join(save_png_dir, f"label_{label_id:04d}_thickness.npy"), thickness)
+        np.save(os.path.join(save_png_dir, f"label_{label_id:04d}_R_inner.npy"), R_in)
+        np.save(os.path.join(save_png_dir, f"label_{label_id:04d}_R_outer.npy"), R_out)
+        if radial_thickness is not None:
+            np.save(
+                os.path.join(save_png_dir, f"label_{label_id:04d}_radial_thickness.npy"),
+                radial_thickness,
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -724,10 +1567,14 @@ def _process_file(
     phi: int,
     labels_min: int,
     labels_max: int | None,
-    save_png: bool,
+    plot_opts: PlotOptions,
+    save_classification_tif: bool,
     prefer_ome_spacing: bool,
     cells_csv: str | None,
     time_regex: str | None,
+    classify_cells_by_interface: bool = True,
+    min_cell_contact_voxels: int = 1,
+    use_gpu: str | bool = "auto",
 ) -> tuple[str, list[dict[str, Any]]]:
     if spacing is not None:
         sp = _parse_spacing(spacing)
@@ -740,27 +1587,67 @@ def _process_file(
 
     cells_meta = _load_cells_csv(cells_csv) if cells_csv else {}
 
-    lab = _load_labels(labels_path)
-    label_ids = np.unique(lab)
-    label_ids = label_ids[label_ids >= labels_min]
+    # Resolve the array backend ONCE per file. tifffile always returns a
+    # numpy array so we upload to GPU (if requested) right after loading.
+    xp, _xndi, backend_label = _resolve_backend(use_gpu)
+    if backend_label == "cupy":
+        logger.info("Spheroid thickness running on GPU (cupy) for %s", labels_path)
+    else:
+        logger.debug("Spheroid thickness running on CPU (numpy) for %s", labels_path)
+
+    raw_np = _load_labels(labels_path)
+    raw = xp.asarray(raw_np)
+
+    # Split the input into (colony CCs, optional per-cell instance mask).
+    # Binary inputs yield colony labels only; multi-label Cellpose inputs
+    # preserve the cell instance IDs for the multilayering classification.
+    colony_labels, cell_mask = _split_cells_and_colonies(raw, source_path=labels_path, outdir=outdir)
+    if cell_mask is not None and not classify_cells_by_interface:
+        logger.info(
+            "Multi-label input provided but classify_cells_by_interface=False; skipping per-cell classification for %s",
+            labels_path,
+        )
+        cell_mask = None
+
+    # Bring the tiny label-id list back to host for the Python for-loop.
+    label_ids_host = asnumpy(xp.unique(colony_labels))
+    label_ids_host = label_ids_host[label_ids_host >= labels_min]
     if labels_max is not None:
-        label_ids = label_ids[label_ids <= labels_max]
-    label_ids = [int(x) for x in label_ids if x != 0]
-    logger.info("%s: %d labels (excluding 0)", labels_path, len(label_ids))
+        label_ids_host = label_ids_host[label_ids_host <= labels_max]
+    label_ids = [int(x) for x in label_ids_host if int(x) != 0]
+    logger.info("%s: %d colony labels (excluding 0)", labels_path, len(label_ids))
 
     rows: list[dict[str, Any]] = []
     os.makedirs(outdir, exist_ok=True)
     base = _safe_basename(labels_path)
-    png_dir = os.path.join(outdir, "per_label", base) if save_png else None
+    png_dir = os.path.join(outdir, "per_label", base) if plot_opts.any_enabled else None
     if png_dir is not None:
         os.makedirs(png_dir, exist_ok=True)
+
+    # Per-cell rows across all colonies in this file (only populated when
+    # cell_mask is not None). Each row carries the owning colony_id so the
+    # CSV lets you regroup cells by their colony easily.
+    all_cell_rows: list[dict[str, Any]] = []
 
     for lid in label_ids:
         try:
             m = _compute_metrics_for_label(
-                lid, lab, sp, n_theta=theta, n_phi=phi, save_png_dir=png_dir, cells_meta=cells_meta
+                lid,
+                colony_labels,
+                sp,
+                n_theta=theta,
+                n_phi=phi,
+                save_png_dir=png_dir,
+                cells_meta=cells_meta,
+                plot_opts=plot_opts,
+                cell_mask=cell_mask,
+                min_cell_contact_voxels=min_cell_contact_voxels,
             )
             if m:
+                cell_rows = m.pop("_cell_rows", [])
+                for cr in cell_rows:
+                    cr_with_colony = {"colony_id": int(lid), **cr}
+                    all_cell_rows.append(cr_with_colony)
                 rows.append(_row_with_context(m, labels_path, sp, time_regex=time_regex))
         except Exception as e:
             warnings.warn(f"{labels_path} label {lid} failed: {e}", stacklevel=2)
@@ -775,6 +1662,28 @@ def _process_file(
         writer.writeheader()
         writer.writerows(rows)
 
+    # Per-cell classification CSV is written only when a multi-label input
+    # supplied cell instance labels (otherwise there is nothing to write).
+    cell_csv_path: str | None = None
+    if all_cell_rows:
+        cell_csv_path = os.path.join(outdir, f"{base}_cell_interface_classification.csv")
+        cell_keys = sorted(all_cell_rows[0].keys())
+        with open(cell_csv_path, "w", newline="") as f:
+            writer = csv.DictWriter(f, fieldnames=cell_keys)
+            writer.writeheader()
+            writer.writerows(all_cell_rows)
+        logger.info(
+            "Wrote per-cell interface classification for %d cells to %s",
+            len(all_cell_rows),
+            cell_csv_path,
+        )
+
+    if save_classification_tif:
+        try:
+            _save_classification_volume(colony_labels, outdir, base)
+        except Exception as exc:
+            logger.warning("Failed to save classification TIFF for %s: %s", labels_path, exc)
+
     with open(os.path.join(outdir, f"{base}_meta.json"), "w") as f:
         json.dump(
             {
@@ -785,6 +1694,21 @@ def _process_file(
                 "n_labels": len(rows),
                 "cells_csv": cells_csv,
                 "time_regex": time_regex,
+                "thickness_method": "surface_normal",
+                "plot_options": {
+                    "surface_normal_heatmap": plot_opts.surface_normal_heatmap,
+                    "theta_profile": plot_opts.theta_profile,
+                    "radial_heatmap": plot_opts.radial_heatmap,
+                    "npy_arrays": plot_opts.npy_arrays,
+                },
+                "classification_tif_saved": bool(save_classification_tif),
+                "per_cell_classification": {
+                    "enabled": bool(cell_mask is not None),
+                    "n_cells_classified": len(all_cell_rows),
+                    "csv": cell_csv_path,
+                    "min_contact_voxels": int(min_cell_contact_voxels),
+                },
+                "array_backend": backend_label,
             },
             f,
             indent=2,
@@ -812,10 +1736,14 @@ def _batch_process(
     phi: int,
     labels_min: int,
     labels_max: int | None,
-    save_png: bool,
+    plot_opts: PlotOptions,
+    save_classification_tif: bool,
     cells_csv: str | None,
     time_regex: str | None,
     workers: int,
+    classify_cells_by_interface: bool = True,
+    min_cell_contact_voxels: int = 1,
+    use_gpu: str | bool = "auto",
 ) -> tuple[str, list[dict[str, Any]]]:
     import glob as _glob
 
@@ -824,26 +1752,67 @@ def _batch_process(
     if not paths:
         raise FileNotFoundError(f"No files matched {glob_pattern} in {in_dir}")
 
-    logger.info("Found %d files. Writing to: %s", len(paths), outdir)
+    # Resolve the backend once at batch level so the log message is printed
+    # once and we can pick the right executor (thread pool on GPU to share
+    # the CUDA context across workers, process pool on CPU for parallelism).
+    _, _, backend_label = _resolve_backend(use_gpu)
+    on_gpu = backend_label == "cupy"
+
+    logger.info("Found %d files. Writing to: %s (backend=%s)", len(paths), outdir, backend_label)
     args_list = [
-        (p, outdir, spacing, theta, phi, labels_min, labels_max, save_png, True, cells_csv, time_regex) for p in paths
+        (
+            p,
+            outdir,
+            spacing,
+            theta,
+            phi,
+            labels_min,
+            labels_max,
+            plot_opts,
+            save_classification_tif,
+            True,
+            cells_csv,
+            time_regex,
+            classify_cells_by_interface,
+            min_cell_contact_voxels,
+            use_gpu,
+        )
+        for p in paths
     ]
 
     all_rows: list[dict[str, Any]] = []
 
     if workers and workers > 1:
-        from concurrent.futures import ProcessPoolExecutor, as_completed
+        if on_gpu:
+            # ProcessPoolExecutor would fork new CUDA contexts per worker
+            # and fight for memory on a single GPU. Use threads so one CUDA
+            # context is shared across workers; GIL is released by cupy
+            # kernels, so we still get useful overlap on I/O and small ops.
+            from concurrent.futures import ThreadPoolExecutor, as_completed
 
-        logger.info("Using multiprocessing with %d workers", workers)
-        with ProcessPoolExecutor(max_workers=workers) as ex:
-            futs = [ex.submit(_process_file_mp, a) for a in args_list]
-            for i, fut in enumerate(as_completed(futs), 1):
-                try:
-                    csv_path, rows = fut.result()
-                    logger.info("[%d/%d] Done: %s", i, len(paths), csv_path)
-                    all_rows.extend(rows)
-                except Exception as e:
-                    warnings.warn(f"One file failed in pool: {e}", stacklevel=2)
+            logger.info("Using %d GPU worker threads (shared CUDA context)", workers)
+            with ThreadPoolExecutor(max_workers=workers) as ex:
+                futs = [ex.submit(_process_file_mp, a) for a in args_list]
+                for i, fut in enumerate(as_completed(futs), 1):
+                    try:
+                        csv_path, rows = fut.result()
+                        logger.info("[%d/%d] Done: %s", i, len(paths), csv_path)
+                        all_rows.extend(rows)
+                    except Exception as e:
+                        warnings.warn(f"One file failed in pool: {e}", stacklevel=2)
+        else:
+            from concurrent.futures import ProcessPoolExecutor, as_completed
+
+            logger.info("Using multiprocessing with %d workers", workers)
+            with ProcessPoolExecutor(max_workers=workers) as ex:
+                futs = [ex.submit(_process_file_mp, a) for a in args_list]
+                for i, fut in enumerate(as_completed(futs), 1):
+                    try:
+                        csv_path, rows = fut.result()
+                        logger.info("[%d/%d] Done: %s", i, len(paths), csv_path)
+                        all_rows.extend(rows)
+                    except Exception as e:
+                        warnings.warn(f"One file failed in pool: {e}", stacklevel=2)
     else:
         for i, a in enumerate(args_list, 1):
             csv_path, rows = _process_file(*a)

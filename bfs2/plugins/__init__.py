@@ -10,16 +10,25 @@ Public API:
     PluginWidget - Declarative widget definition dataclass
     PluginResult - Plugin execution result dataclass
     discover_plugins - Scan a directory for valid plugins
+    discover_all_plugins - Scan multiple directories, project plugins override built-ins
+    builtin_plugins_dir - Return the path to the installed bfs2/plugins/ package dir
     validate_plugin - Validate a plugin class
 """
 
 from .base import BFS2Plugin, PluginResult, PluginWidget
-from .discovery import discover_plugins, validate_plugin
+from .discovery import (
+    builtin_plugins_dir,
+    discover_all_plugins,
+    discover_plugins,
+    validate_plugin,
+)
 
 __all__ = [
     "BFS2Plugin",
     "PluginResult",
     "PluginWidget",
+    "builtin_plugins_dir",
+    "discover_all_plugins",
     "discover_plugins",
     "validate_plugin",
 ]

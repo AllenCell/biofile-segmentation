@@ -2908,49 +2908,66 @@ class BFS2CLI:
                 print("  Postprocessing finished with errors")
                 return False
 
-        # Run plugins if in stages
+        # Run plugins if in stages. ``plugin_selected`` is stored as a
+        # comma-separated list of plugin names (a single name still works),
+        # and discovery scans BOTH the project's plugins/ directory and the
+        # installed bfs2/plugins/ package directory — the latter makes
+        # headless runs work even when the project output path was just
+        # created and has no plugins/ subfolder.
         if "plugins" in stages:
-            selected_name = optional_param("plugin_selected", default=None)
-            if not selected_name:
+            raw_selected = optional_param("plugin_selected", default=None)
+            selected_names = [n.strip() for n in str(raw_selected).split(",") if n.strip()] if raw_selected else []
+            if not selected_names:
                 print("  Skipping plugins: no plugin_selected in CSV")
             else:
-                print(f"  Running plugin: {selected_name}")
-                from bfs2.plugins import discover_plugins
+                from bfs2.plugins import builtin_plugins_dir, discover_all_plugins
 
-                plugins_dir = output_path / "plugins"
-                plugins = discover_plugins(plugins_dir)
-
-                if selected_name not in plugins:
-                    print(
-                        f"  Error: Plugin '{selected_name}' not found in {plugins_dir}. "
-                        f"Available: {list(plugins.keys()) or 'none'}"
-                    )
+                project_plugins_dir = output_path / "plugins"
+                builtin_dir = builtin_plugins_dir()
+                plugins = discover_all_plugins(project_plugins_dir, builtin_dir)
+                if not plugins:
+                    print(f"  Error: no plugins discoverable in either {project_plugins_dir} or {builtin_dir}")
                     return False
 
-                plugin = plugins[selected_name]
-
-                # Extract widget params from CSV values, converting types
-                widget_params = _extract_plugin_params(plugin, params)
-
-                # Collect input image directories (mirrors GUI logic)
+                print(f"  Running {len(selected_names)} plugin(s): {', '.join(selected_names)}")
+                # Collect input image directories (mirrors GUI logic) once.
                 input_images = _collect_input_images_headless(output_path)
+                any_failure = False
+                for selected_name in selected_names:
+                    if selected_name not in plugins:
+                        print(f"  Error: Plugin '{selected_name}' not found. Available: {list(plugins.keys())}")
+                        any_failure = True
+                        continue
 
-                validation_error = plugin.validate_inputs(widget_params, input_images)
-                if validation_error:
-                    print(f"  Plugin validation failed: {validation_error}")
-                    return False
+                    plugin = plugins[selected_name]
+                    widget_params = _extract_plugin_params(plugin, params)
+                    validation_error = plugin.validate_inputs(widget_params, input_images)
+                    if validation_error:
+                        print(f"  Plugin '{selected_name}' validation failed: {validation_error}")
+                        any_failure = True
+                        continue
 
-                result = plugin.run(widget_params, output_path, input_images)
-                if result.success:
-                    print(f"  Plugin '{selected_name}' complete")
-                    if result.output_paths:
-                        for label, path in result.output_paths.items():
-                            print(f"    {label}: {path}")
-                    if result.summary:
-                        for k, v in result.summary.items():
-                            print(f"    {k}: {v}")
-                else:
-                    print(f"  Plugin '{selected_name}' failed: {result.error_message}")
+                    print(f"  Running plugin: {selected_name}")
+                    try:
+                        result = plugin.run(widget_params, output_path, input_images)
+                    except Exception as exc:
+                        print(f"  Plugin '{selected_name}' raised: {exc}")
+                        any_failure = True
+                        continue
+
+                    if result.success:
+                        print(f"  Plugin '{selected_name}' complete")
+                        if result.output_paths:
+                            for label, path in result.output_paths.items():
+                                print(f"    {label}: {path}")
+                        if result.summary:
+                            for k, v in result.summary.items():
+                                print(f"    {k}: {v}")
+                    else:
+                        print(f"  Plugin '{selected_name}' failed: {result.error_message}")
+                        any_failure = True
+
+                if any_failure:
                     return False
 
         return {

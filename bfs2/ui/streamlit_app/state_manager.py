@@ -70,6 +70,44 @@ def _find_matching_option(value: Any, options: list) -> Any | None:
     return None
 
 
+def _coerce_number_args(
+    value: Any,
+    min_value: Any,
+    max_value: Any,
+    step: Any,
+) -> tuple[Any, Any, Any, Any]:
+    """Normalize numeric widget args to a single type.
+
+    Streamlit's ``number_input`` and ``slider`` raise
+    ``StreamlitMixedNumericTypesError`` if ``value``/``min_value``/``max_value``/
+    ``step`` are a mix of ``int`` and ``float``. This happens in practice when a
+    widget was previously persisted to session_state or CSV with one numeric
+    type but the caller now passes bounds of the other type (e.g. an int
+    ``value`` together with ``min_value=10.0``).
+
+    If any argument is a ``float`` the rest are cast to ``float``; otherwise
+    everything is cast to ``int``. ``None`` values are preserved. Booleans are
+    left untouched — treating them as numbers would silently convert ``True``
+    to ``1.0``.
+    """
+
+    def is_number(v: Any) -> bool:
+        return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+    numbers = [v for v in (value, min_value, max_value, step) if is_number(v)]
+    if not numbers:
+        return value, min_value, max_value, step
+
+    has_float = any(isinstance(v, float) for v in numbers)
+
+    def cast(v: Any) -> Any:
+        if v is None or not is_number(v):
+            return v
+        return float(v) if has_float else int(v)
+
+    return cast(value), cast(min_value), cast(max_value), cast(step)
+
+
 def _make_on_change(param_name: str, widget_key: str | None = None) -> Callable[[], None]:
     """Create an on_change callback that syncs widget value to CSV.
 
@@ -224,6 +262,12 @@ class StateManager:
         if max_value is not None and current > max_value:
             current = max_value
 
+        # Coerce all numeric arguments to a single type. Streamlit's
+        # number_input rejects mixed int/float for value/min/max/step, and the
+        # value we read from session_state may not match the float/int of the
+        # declared bounds if it was persisted under a different default type.
+        current, min_value, max_value, step = _coerce_number_args(current, min_value, max_value, step)
+
         cb = on_change or _make_on_change(csv_name, key)
         # Delete key before using value= with key= to avoid conflict
         if key in st.session_state:
@@ -275,6 +319,11 @@ class StateManager:
             current = min_value
         if max_value is not None and current > max_value:
             current = max_value
+
+        # Coerce to a single numeric type to avoid
+        # StreamlitMixedNumericTypesError when session_state holds a value
+        # whose type disagrees with the declared bounds.
+        current, min_value, max_value, step = _coerce_number_args(current, min_value, max_value, step)
 
         cb = on_change or _make_on_change(csv_name, key)
         if key in st.session_state:

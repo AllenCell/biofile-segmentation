@@ -105,9 +105,9 @@ class CellSortingKineticsPlugin(BFS2Plugin):
                 label="Permutations for H_random",
                 widget_type="number_input",
                 default=100,
-                min_value=10.0,
-                max_value=10000.0,
-                step=10.0,
+                min_value=10,
+                max_value=10000,
+                step=10,
                 help="Random label permutations for estimating H_random in sorting index",
             ),
             PluginWidget(
