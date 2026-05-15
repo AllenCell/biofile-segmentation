@@ -45,7 +45,7 @@ graph TB
 
 | Metric | Value |
 |--------|-------|
-| **Total Tests** | 151 |
+| **Total Tests** | 1,400+ |
 | **Coverage** | 92% |
 | **CI/CD Time** | ~5-8 minutes |
 | **Supported Python** | 3.12 |
@@ -55,11 +55,10 @@ graph TB
 
 | Type | Count | Purpose | Speed |
 |------|-------|---------|-------|
-| Unit | 83 | Fast, isolated function tests |  2.5s |
-| Integration | 43 | Multi-component workflows |  15s |
-| GUI (AppTest) | 12 | Streamlit widget logic |  5s |
-| GUI (Selenium) | 8 | Full browser automation |  45s |
-| GPU | 5 | GPU-accelerated functions |  3s |
+| Unit | 1,200+ | Fast, isolated function tests |  2.5s |
+| Integration | 28 | Multi-component workflows |  15s |
+| GPU | 1 | GPU-accelerated functions |  3s |
+| Unmarked | 220+ | Tests pending marker assignment |  Varies |
 
 ## Documentation Structure
 

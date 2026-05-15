@@ -53,12 +53,98 @@ original_col = predictions_df.attrs.get("id_column_source", "object_id")
 ```
 
 ### Added
+
+#### Pipeline & GPU
+- TensorRT optimization, multi-GPU scheduling, and performance tracking (#52)
+- Refactored GPU detection with improved exception handling and dual-GPU support (#105)
 - GPU memory cleanup helpers: `cleanup_gpu_resources()` and `get_memory_usage()` in `bfs2.features.cp_measure_gpu.backend`
+
+#### Tracking
+- Mitosis linkage with volume gates, merge detection thresholds, and debug mask output
+- `volume_um3` field on Nucleus dataclass with `min_volume_um3` pre-tracking filter
+- Centroid columns (`centroid_x`, `centroid_y`, `centroid_z`) in tracking CSV output
+- GPU solver fallback when OR-Tools CUDA solver is unavailable
+
+#### Visualization
+- Lineage tree widget for napari with track filter improvements and arboretum integration
+- Unique napari layer names for multi-scene workflows
+
+#### Preprocessing
+- Label-free prediction pipeline (brightfield-to-fluorescence) using CytoDL DynUNet models (#85)
+- Per-scene black reference QC outputs with parallel_scenes slider
+- Early exit checks for `skip_if_exists` and increased `max_gain` limit
+
+#### OME-Zarr Postprocessing
+- Configurable GPU batch size widget with full parameter passthrough
+- Streaming read-compress-write pipeline to prevent OOM on large volumes
+- Parallel writer threads to saturate NVMe write bandwidth
+- Per-FOV manifests and recursive OME-Zarr conversion (#77)
+- Zarr v3 chunk key paths and ZstdCodec compatibility
+
+#### CLI
+- Complete headless mode with postprocessing and classification support (#76)
+
+#### Installer
+- Standalone PyInstaller-based installer builder for Windows and Linux (#80)
+- Group policy fallback for uv-managed Python installations (#106)
+- Dependency sync script (`scripts/sync_deps.py`) for auto-generating environment files from `pyproject.toml`
+
+#### Classification & Features
 - Comprehensive validation in `load_predictions()` for phenotype splitter (empty DataFrame checks, data type validation, NaN warnings)
 
 ### Fixed
-- Removed duplicate `preproc_base_dir` logic block in `batch_features.py`
+
+#### Tracking
+- GPU solver fallback with `max_z_step` in physical µm units and plausibility gate fix
+- Volume printed in µm³ units in console logs
+- Debug mask generation and orchestrator logging improvements
+- Nuclei assignment to primary cell in `nuclei_by_cell_expand` mode
+
+#### Segmentation
+- Dual-GPU parallel processing with thread safety and restructured logging
+- Filters disabled by default; fixed composite TIF corruption
+
+#### OME-Zarr
+- GPU memory freed before compression to prevent OOM
+- Switched ProcessPoolExecutor to ThreadPoolExecutor for GPU device passthrough
+- All GPU device IDs correctly passed to multi-worker position converter
+- NVComp batch encode failure now logs actual error message
+
+#### UI
+- Multiselect widgets no longer revert user selections on param sync
+- CZI scene index resolution and scene naming corrected
+- Replaced `st.multiselect` with `st.selectbox` for channel selectors (#100)
+- Black reference path persistence and CSV state management
+
+#### Postprocessing
+- NGFF version reverted to 0.4 (v0.5 requires Zarr v3 which broke downstream)
+- Widget state fully persisted to CSV; NVMe chunk reshape fix
+- Duplicate `preproc_base_dir` logic block removed in `batch_features.py`
 - Silent measurement failures in `cp_measure_wrapper.py` now log warnings
+
+#### Installer & CI
+- Install root detection for pip-installed packages in venv (#99)
+- Codecov integration and coverage badge (#95)
+- Environment file sync with `pyproject.toml` in CI
+
+### Changed
+- Reorganized install files into `install/environments/` and `install/requirements/` (#102)
+- Simplified I/O worker threading model for Z-stack extraction (#101)
+- Removed ~5,500 lines of dead code across 10+ modules
+
+### Performance
+- Parallel writer threads for OME-Zarr to saturate NVMe write bandwidth
+- Skip metadata load when outputs already exist
+- Streaming pipeline prevents OOM on large volumes
+
+### Documentation
+- Fixed broken API examples, added missing parameter sections (#103)
+- Simplified README install section, promoted standalone installer (#92)
+- Fixed broken documentation links throughout (#83, #96)
+
+### Testing
+- Expanded test suite from 700 to 1,400+ tests
+- Added coverage for hash helpers, compartment labels, IOU matching, run_logger, timer, cellpose_wrapper, measurement_pipeline
 
 ## [2.0.0] - 2025-12-02
 
@@ -189,7 +275,7 @@ https://github.com/AllenCell/EMT_image_analysis/tree/instance_segmentation_workf
 
 ## Version History Summary
 
-- **2.0.0-alpha** (Current) - Complete refactor with modern architecture
+- **2.0.0** (Current) - Complete refactor with modern architecture
 - **1.0.0** (Legacy) - Original BFS implementation
 
 ## Migration Guide

@@ -35,6 +35,14 @@ graph LR
 ### Current Performance
 
 **Unit Tests:**
+**Overall (current):**
+- Total Tests: 1,400+
+- Run `pytest --collect-only -q` for exact current counts by category
+- Use `pytest -n auto` for parallel execution
+
+> **Note:** The per-category timing benchmarks below are from v2.0.0 (151 tests).
+> Average times per test remain representative; total counts have grown significantly.
+
 | Category | Count | Total Time | Avg Time/Test |
 |----------|-------|------------|---------------|
 | Crop | 11 | 2.8s | 255ms |
@@ -56,12 +64,6 @@ graph LR
 | AppTest | 12 | 18s | 1.5s |
 | Selenium | 8 | 96s | 12s |
 | **Total GUI** | **20** | **114s** | **5.7s** |
-
-**Overall:**
-- Total Tests: 151
-- Total Time (Serial): ~225s (3m 45s)
-- Total Time (Parallel -n auto): ~58s (< 1 min)
-- **Speedup: 3.9x**
 
 ---
 

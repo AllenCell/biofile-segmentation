@@ -23,7 +23,7 @@
 - **Multi-Format Support**: ND2, CZI, OME-TIFF, and standard TIFF files
 - **Scalable Batch Processing**: CSV-driven file lists with per-file scene/timepoint overrides, automatic timepoint clamping for heterogeneous datasets
 - **Well-Documented**: 190+ parameters with detailed guides and examples
-- **Thoroughly Tested**: 700+ tests across unit, integration, and GUI test suites
+- **Thoroughly Tested**: 1,400+ tests across unit, integration, and GUI test suites
 
 ---
 
@@ -491,7 +491,7 @@ BFS/
 │   ├── ui/streamlit_app/     # Streamlit GUI (multi-page app)
 │   ├── utils/                # GPU scheduler, logging, folder naming
 │   └── visualization/        # Napari integration
-├── tests/                     # Test suite (700+ tests)
+├── tests/                     # Test suite (1,400+ tests)
 ├── docs/                      # MkDocs documentation
 ├── models/                    # Label-free model checkpoints
 ├── .github/workflows/         # CI/CD pipelines
@@ -537,140 +537,6 @@ pytest tests/ -v
 
 ---
 
-## Claude Code Development Setup
-
-This project uses **Claude Code CLI** for AI-assisted development with custom slash commands that ensure consistent quality across all machines and contributors.
-
-### What's Version Controlled
-
-All Claude Code configuration is checked into git:
-
-```
-.claude/
-├── commands/               # Slash commands (version controlled)
-│   ├── verify.md          # /verify - tests, linting, type checking
-│   ├── verify-app.md      # /verify-app - runtime app testing
-│   ├── simplify.md        # /simplify - code cleanup
-│   ├── commit-push-pr.md  # /commit-push-pr - git workflow
-│   ├── audit-deadcode.md  # /audit-deadcode - find unused code
-│   └── repo-hygiene.md    # /repo-hygiene - codebase sweep
-├── hooks/                  # Auto-formatting hooks
-│   └── auto_format.py     # Runs ruff format after edits
-├── settings.json          # Team settings (permissions, hooks)
-├── settings.local.json    # Personal overrides (gitignored)
-└── WORKFLOW.md            # Detailed workflow documentation
-```
-
-### Installing Claude Code CLI
-
-**Step 1: Install Claude Code**
-```bash
-# npm (recommended)
-npm install -g @anthropic-ai/claude-code
-
-# or yarn
-yarn global add @anthropic-ai/claude-code
-
-# or pnpm
-pnpm add -g @anthropic-ai/claude-code
-```
-
-**Step 2: Authenticate**
-```bash
-claude login
-```
-
-**Step 3: Clone the repository (if not already done)**
-```bash
-git clone https://github.com/AllenCell/biofile-segmentation.git
-cd BFS
-```
-
-**Step 4: Verify setup**
-```bash
-# Start Claude Code in the project directory
-claude
-
-# Test that slash commands work
-/verify
-```
-
-That's it! All slash commands, permissions, and hooks are automatically loaded from `.claude/` in the repository.
-
-### Available Slash Commands
-
-| Command | Purpose | When to Use |
-|---------|---------|-------------|
-| `/verify` | Run tests, linting, type checking | Before every commit |
-| `/verify-app` | Actually use the Streamlit app | After UI/state changes |
-| `/simplify` | Clean up and refactor code | After feature complete |
-| `/commit-push-pr` | Commit and create/update PR | When ready to submit |
-| `/audit-deadcode` | Find unused code (4-phase workflow) | Before refactors, quarterly |
-| `/repo-hygiene` | Sweep for redundant code | Quarterly maintenance |
-
-### Standard Development Workflow
-
-Every commit and PR should go through the same process:
-
-```bash
-# 1. Make your changes
-# 2. Verify everything works
-/verify
-
-# 3. If you changed UI/Streamlit code
-/verify-app
-
-# 4. Clean up if needed
-/simplify
-/verify  # Re-verify after simplification
-
-# 5. Commit and create PR
-/commit-push-pr
-```
-
-### Syncing Between Machines
-
-Since all configuration is in git, syncing is automatic:
-
-```bash
-# On your other machine
-cd BFS
-git pull origin main  # or your feature branch
-
-# Start Claude Code - commands are ready
-claude
-```
-
-**Personal settings** (in `.claude/settings.local.json`) are gitignored and won't sync. This is intentional - use this file for machine-specific paths or personal preferences.
-
-### Workflow Documentation
-
-See **[.claude/WORKFLOW.md](.claude/WORKFLOW.md)** for:
-- Detailed command descriptions
-- Recommended workflows for different scenarios
-- Decision tree for which command to use
-- Command dependency diagrams
-- Common mistakes to avoid
-
-### Pre-Configured Permissions
-
-Team-shared permissions in `.claude/settings.json` allow common safe commands without prompts:
-- `pytest`, `ruff`, `mypy` - Testing and linting
-- `git add/commit/push` - Version control
-- `streamlit run` - App testing
-- All slash commands
-
-You won't be prompted for these operations, ensuring consistent workflow across all machines.
-
-### Auto-Formatting Hook
-
-A PostToolUse hook automatically runs `ruff format` after Claude edits Python files. This ensures:
-- Consistent formatting without manual intervention
-- No CI failures due to formatting issues
-- Team consistency across all contributors
-
----
-
 ## Testing
 
 BFS2 has comprehensive test coverage:
@@ -689,7 +555,7 @@ pytest -m gui           # GUI tests
 ```
 
 **Test Statistics:**
-- **Total Tests**: 700+
+- **Total Tests**: 1,400+
 - **Test Types**: Unit, Integration, GUI
 - **CI/CD**: Multi-OS (Ubuntu, Windows), Python 3.12-3.14
 - **Covers**: CLI batch pipeline, state persistence, ROI detection, postprocessing, manifest generation
@@ -781,7 +647,7 @@ If you experience issues viewing OME-Zarr files in napari with the `napari-ome-z
 - ROI detection with configurable channel selection (including label-free channels)
 - Project root persistence across app restarts
 - Plugin system for custom postprocessing analyses
-- 700+ tests with CI on Linux and Windows
+- 1,400+ tests with CI on Linux and Windows
 - Improved preprocessing pipeline (apply before ROI crop to avoid edge artifacts)
 - Faster raw extraction with zstd compression and ProcessPoolExecutor
 - ROI minimum component size filtering

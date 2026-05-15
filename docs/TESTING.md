@@ -56,13 +56,12 @@ graph TB
 
 | Category | Count | Purpose | Speed | GPU Required |
 |----------|-------|---------|-------|--------------|
-| **Unit** | 83 | Isolated function testing |  Fast (~2.5s) |  No |
-| **Integration** | 43 | Multi-component workflows |  Medium (~15s) |  No |
-| **GUI (AppTest)** | 12 | Streamlit widget logic |  Fast (~5s) |  No |
-| **GUI (Selenium)** | 8 | Full browser automation |  Slow (~45s) |  No |
-| **GPU** | 5 | GPU-accelerated functions |  Fast (~3s) |  Yes |
+| **Unit** | 1,200+ | Isolated function testing |  Fast (~2.5s) |  No |
+| **Integration** | 28 | Multi-component workflows |  Medium (~15s) |  No |
+| **GPU** | 1 | GPU-accelerated functions |  Fast (~3s) |  Yes |
+| **Unmarked** | 220+ | Tests pending marker assignment |  Varies |  No |
 
-**Total:** 151 tests | **Coverage:** 80%+ overall
+**Total:** 1,400+ tests | **Coverage:** 80%+ overall
 
 ---
 
@@ -892,6 +891,6 @@ gh run download <run-id>
 ---
 
 **Last Updated:** 2025-01-XX
-**Test Count:** 151 tests
+**Test Count:** 1,400+ tests
 **Coverage:** 92%
 **CI/CD:** GitHub Actions

@@ -216,7 +216,7 @@ bfs2-ui = "bfs2.ui.streamlit_launcher:main"
 Homepage = "https://github.com/AllenCell/biofile-segmentation"
 Documentation = "https://allencell.github.io/biofile-segmentation/"
 Repository = "https://github.com/AllenCell/biofile-segmentation"
-Changelog = "https://github.com/AllenCell/biofile-segmentation/blob/main/CHANGELOG.md"
+Changelog = "https://github.com/AllenCell/biofile-segmentation/blob/main/docs/CHANGELOG.md"
 "Bug Tracker" = "https://github.com/AllenCell/biofile-segmentation/issues"
 Discussions = "https://github.com/AllenCell/biofile-segmentation/discussions"
 
