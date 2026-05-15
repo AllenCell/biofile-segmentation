@@ -4771,7 +4771,7 @@ def render_image_preview(file_path: str, params: dict, meta: dict):
             if crop_coords_for_z:
                 z_min, z_max = crop_coords_for_z[0], crop_coords_for_z[1]
                 default_z = (z_min + z_max) // 2
-                # Update session state to reflect crop-based Z
+                # Only auto-set when crop coords change (not on every rerun)
                 if "preview_z" not in st.session_state or st.session_state.get("preview_z_auto_updated") != (
                     z_min,
                     z_max,
@@ -4779,12 +4779,24 @@ def render_image_preview(file_path: str, params: dict, meta: dict):
                     st.session_state["preview_z"] = default_z
                     st.session_state["preview_z_auto_updated"] = (z_min, z_max)
 
+            # Initialize session state if not set, then let the widget use it.
+            # Don't pass value= to number_input — a changing default_z causes
+            # Streamlit to reset the widget on every rerun, discarding user edits.
+            if "preview_z" not in st.session_state:
+                st.session_state["preview_z"] = default_z
+            # Clamp to valid range in case num_z changed (e.g., switched file/scene)
+            max_z = max(0, num_z - 1)
+            try:
+                current_preview_z = int(st.session_state["preview_z"])
+            except (TypeError, ValueError):
+                current_preview_z = default_z
+            st.session_state["preview_z"] = min(max(0, current_preview_z), max_z)
+
             preview_z = int(
                 st.number_input(
                     "Z Slice",
-                    0,
-                    max(0, num_z - 1),
-                    default_z,
+                    min_value=0,
+                    max_value=max_z,
                     key="preview_z",
                     help=f"Mid-Z from crop: {default_z}" if crop_coords_for_z else None,
                 )
