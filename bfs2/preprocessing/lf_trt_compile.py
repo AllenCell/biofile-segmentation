@@ -319,6 +319,15 @@ class LFTRTEngineModule(nn.Module):
 
         self._context = self._engine.create_execution_context()
         self._stream = torch.cuda.Stream(device=device)
+        # TRT execution contexts are NOT thread-safe (NVIDIA docs). Multiple
+        # threads sharing this LFTRTEngineModule (e.g. ThreadPoolExecutor across
+        # scenes during 3D crop) all mutate set_input_shape / set_tensor_address
+        # on the shared context and call execute_async_v3 on the shared stream.
+        # The calls collide, producing wrong outputs at best and silent hangs at
+        # worst. Per-instance lock serializes inference within one engine while
+        # leaving different engines (cell on cuda:0, nuclei on cuda:1) free to
+        # run in parallel.
+        self._inference_lock = threading.Lock()
 
         # Build dtype map
         global _TRT_DTYPE_MAP
@@ -363,7 +372,6 @@ class LFTRTEngineModule(nn.Module):
         # Ensure correct CUDA device context for this engine (critical in
         # multi-GPU ThreadPoolExecutor workers).
         torch.cuda.set_device(self._device)
-        ctx = self._context
 
         # Cast input to engine's expected dtype (critical: if engine was compiled
         # with BF16/FP16 flag, the input binding may expect that dtype. Passing
@@ -371,20 +379,25 @@ class LFTRTEngineModule(nn.Module):
         if x.dtype != self._input_dtype:
             x = x.to(dtype=self._input_dtype)
 
-        # Set input shape and bind memory
-        ctx.set_input_shape(self._input_name, tuple(x.shape))
-        ctx.set_tensor_address(self._input_name, x.data_ptr())
+        # Serialize the context-mutation + execute + synchronize sequence.
+        # See _inference_lock comment in __init__.
+        with self._inference_lock:
+            ctx = self._context
 
-        # Allocate output tensor
-        out_shape = tuple(ctx.get_tensor_shape(self._output_name))
-        output = torch.empty(out_shape, dtype=self._output_dtype, device=self._device)
-        ctx.set_tensor_address(self._output_name, output.data_ptr())
+            # Set input shape and bind memory
+            ctx.set_input_shape(self._input_name, tuple(x.shape))
+            ctx.set_tensor_address(self._input_name, x.data_ptr())
 
-        # Execute on dedicated CUDA stream
-        self._stream.wait_stream(torch.cuda.current_stream(self._device))
-        if not ctx.execute_async_v3(self._stream.cuda_stream):
-            raise RuntimeError("TRT execute_async_v3 failed")
-        self._stream.synchronize()
+            # Allocate output tensor
+            out_shape = tuple(ctx.get_tensor_shape(self._output_name))
+            output = torch.empty(out_shape, dtype=self._output_dtype, device=self._device)
+            ctx.set_tensor_address(self._output_name, output.data_ptr())
+
+            # Execute on dedicated CUDA stream
+            self._stream.wait_stream(torch.cuda.current_stream(self._device))
+            if not ctx.execute_async_v3(self._stream.cuda_stream):
+                raise RuntimeError("TRT execute_async_v3 failed")
+            self._stream.synchronize()
 
         # Cast output back to float32 for downstream processing
         if output.dtype != torch.float32:
