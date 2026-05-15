@@ -29,8 +29,18 @@ logger = logging.getLogger(__name__)
 #              j=anaphase, k=telophase, c=cytokinesis, n=apoptosis, u=artifact
 DEFAULT_MITOTIC_STAGES = [
     {"name": "interphase", "shortcut": "q", "color": "#808080", "description": "Normal non-dividing cell"},
-    {"name": "prophase", "shortcut": "w", "color": "#FFD700", "description": "Chromatin condensing, nuclear envelope intact"},
-    {"name": "prometaphase", "shortcut": "g", "color": "#FFA500", "description": "Nuclear envelope breakdown, chromosomes attaching"},
+    {
+        "name": "prophase",
+        "shortcut": "w",
+        "color": "#FFD700",
+        "description": "Chromatin condensing, nuclear envelope intact",
+    },
+    {
+        "name": "prometaphase",
+        "shortcut": "g",
+        "color": "#FFA500",
+        "description": "Nuclear envelope breakdown, chromosomes attaching",
+    },
     {"name": "metaphase", "shortcut": "h", "color": "#FF4500", "description": "Chromosomes aligned at metaphase plate"},
     {"name": "anaphase", "shortcut": "j", "color": "#FF0000", "description": "Sister chromatids separating"},
     {"name": "telophase", "shortcut": "k", "color": "#DC143C", "description": "Nuclear envelope reforming"},
@@ -43,6 +53,7 @@ DEFAULT_MITOTIC_STAGES = [
 @dataclass
 class AnnotationClass:
     """A single annotation class definition."""
+
     name: str
     shortcut: str = ""
     color: str = "#808080"
@@ -69,6 +80,7 @@ class AnnotationTemplate:
     Customizable template for different annotation workflows
     (mitotic stages, cell types, quality labels, etc.)
     """
+
     name: str = "mitotic_stages"
     description: str = "Mitotic cell stage classification"
     classes: list[AnnotationClass] = field(default_factory=list)
@@ -78,9 +90,7 @@ class AnnotationTemplate:
 
     def __post_init__(self):
         if not self.classes:
-            self.classes = [
-                AnnotationClass(**c) for c in DEFAULT_MITOTIC_STAGES
-            ]
+            self.classes = [AnnotationClass(**c) for c in DEFAULT_MITOTIC_STAGES]
 
     @property
     def class_names(self) -> list[str]:
@@ -100,22 +110,18 @@ class AnnotationTemplate:
                 return c
         return None
 
-    def add_class(
-        self,
-        name: str,
-        shortcut: str = "",
-        color: str = "#808080",
-        description: str = ""
-    ) -> None:
+    def add_class(self, name: str, shortcut: str = "", color: str = "#808080", description: str = "") -> None:
         """Add a new annotation class."""
         if name in self.class_names:
             raise ValueError(f"Class '{name}' already exists")
-        self.classes.append(AnnotationClass(
-            name=name,
-            shortcut=shortcut,
-            color=color,
-            description=description,
-        ))
+        self.classes.append(
+            AnnotationClass(
+                name=name,
+                shortcut=shortcut,
+                color=color,
+                description=description,
+            )
+        )
 
     def remove_class(self, name: str) -> None:
         """Remove an annotation class."""
@@ -135,7 +141,7 @@ class AnnotationTemplate:
         """Save template to JSON file."""
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        with open(path, 'w') as f:
+        with open(path, "w") as f:
             json.dump(self.to_dict(), f, indent=2)
         logger.info(f"Saved annotation template to {path}")
 
@@ -174,6 +180,7 @@ class AnnotationTemplate:
 @dataclass
 class Annotation:
     """A single annotation instance."""
+
     object_id: int
     timepoint: int
     label: str
@@ -244,8 +251,24 @@ class AnnotationManager:
     ):
         self.template = template or AnnotationTemplate()
         self.save_path = Path(save_path) if save_path else None
-        self._annotations: dict[tuple[int, int], Annotation] = {}
+        # Annotations are keyed by (scene_id, object_id, timepoint) so that
+        # the same (object_id, timepoint) pair across different scenes does
+        # not collide. scene_id is normalized to str ("" for legacy data).
+        self._annotations: dict[tuple[str, int, int], Annotation] = {}
         self._history: list[dict[str, Any]] = []
+
+    @staticmethod
+    def _make_key(scene_id: Any, object_id: int, timepoint: int) -> tuple[str, int, int]:
+        """Normalize a key tuple (scene_id, object_id, timepoint).
+
+        Only ``None`` collapses to "". Falsey-but-not-None values like
+        ``0`` or ``False`` would silently collide with the empty / legacy
+        bucket under the previous ``str(scene_id or "")`` form, which
+        caused cross-scene key collisions in datasets with integer scene
+        IDs (CodeRabbit feedback on PR #161).
+        """
+        normalized_scene = "" if scene_id is None else str(scene_id)
+        return (normalized_scene, int(object_id), int(timepoint))
 
     @property
     def class_names(self) -> list[str]:
@@ -300,12 +323,9 @@ class AnnotationManager:
             track_id = None  # Clear track_id since it was used as object_id alias
 
         if label not in self.class_names:
-            raise ValueError(
-                f"Invalid label '{label}'. "
-                f"Valid labels: {self.class_names}"
-            )
+            raise ValueError(f"Invalid label '{label}'. Valid labels: {self.class_names}")
 
-        key = (object_id, timepoint)
+        key = self._make_key(scene_id, object_id, timepoint)
         annotation = Annotation(
             object_id=object_id,
             timepoint=timepoint,
@@ -319,16 +339,20 @@ class AnnotationManager:
 
         # Track history
         if key in self._annotations:
-            self._history.append({
-                "action": "update",
-                "old": self._annotations[key].to_dict(),
-                "new": annotation.to_dict(),
-            })
+            self._history.append(
+                {
+                    "action": "update",
+                    "old": self._annotations[key].to_dict(),
+                    "new": annotation.to_dict(),
+                }
+            )
         else:
-            self._history.append({
-                "action": "add",
-                "annotation": annotation.to_dict(),
-            })
+            self._history.append(
+                {
+                    "action": "add",
+                    "annotation": annotation.to_dict(),
+                }
+            )
 
         self._annotations[key] = annotation
 
@@ -336,17 +360,54 @@ class AnnotationManager:
         if self.save_path:
             self.save(self.save_path)
 
-    def remove_annotation(self, object_id: int = None, timepoint: int = None, track_id: int = None) -> None:
-        """Remove an annotation."""
+    def _resolve_key(
+        self,
+        object_id: int,
+        timepoint: int,
+        scene_id: str | None,
+    ) -> tuple[str, int, int] | None:
+        """Resolve a lookup key.
+
+        If ``scene_id`` is provided, return the exact ``(scene_id, object_id,
+        timepoint)`` tuple. Otherwise, find the unique matching entry ignoring
+        scene_id (for backwards compatibility with single-scene callers). If
+        multiple scenes contain the same (object_id, timepoint), we pick the
+        first match — callers who care about disambiguation should pass
+        scene_id explicitly.
+        """
+        if scene_id is not None:
+            return self._make_key(scene_id, object_id, timepoint)
+        oid = int(object_id)
+        tp = int(timepoint)
+        for key in self._annotations:
+            if key[1] == oid and key[2] == tp:
+                return key
+        return None
+
+    def remove_annotation(
+        self,
+        object_id: int = None,
+        timepoint: int = None,
+        track_id: int = None,
+        scene_id: str | None = None,
+    ) -> None:
+        """Remove an annotation.
+
+        When ``scene_id`` is provided, only the annotation belonging to that
+        scene is removed. Without it, the first matching (object_id, timepoint)
+        across any scene is removed for backwards compatibility.
+        """
         # Backwards compatibility
         if object_id is None and track_id is not None:
             object_id = track_id
-        key = (object_id, timepoint)
-        if key in self._annotations:
-            self._history.append({
-                "action": "remove",
-                "annotation": self._annotations[key].to_dict(),
-            })
+        key = self._resolve_key(object_id, timepoint, scene_id)
+        if key is not None and key in self._annotations:
+            self._history.append(
+                {
+                    "action": "remove",
+                    "annotation": self._annotations[key].to_dict(),
+                }
+            )
             del self._annotations[key]
 
             if self.save_path:
@@ -357,13 +418,14 @@ class AnnotationManager:
         object_id: int = None,
         timepoint: int = None,
         track_id: int = None,
+        scene_id: str | None = None,
     ) -> str | None:
         """Get annotation label for a specific object."""
         # Backwards compatibility
         if object_id is None and track_id is not None:
             object_id = track_id
-        key = (object_id, timepoint)
-        if key in self._annotations:
+        key = self._resolve_key(object_id, timepoint, scene_id)
+        if key is not None and key in self._annotations:
             return self._annotations[key].label
         return None
 
@@ -372,21 +434,26 @@ class AnnotationManager:
         object_id: int = None,
         timepoint: int = None,
         track_id: int = None,
+        scene_id: str | None = None,
     ) -> Annotation | None:
         """Get full annotation object."""
         # Backwards compatibility
         if object_id is None and track_id is not None:
             object_id = track_id
-        key = (object_id, timepoint)
+        key = self._resolve_key(object_id, timepoint, scene_id)
+        if key is None:
+            return None
         return self._annotations.get(key)
 
     def get_annotations_for_object(self, object_id: int) -> dict[int, str]:
-        """Get all annotations for an object across timepoints."""
-        return {
-            tp: ann.label
-            for (oid, tp), ann in self._annotations.items()
-            if oid == object_id
-        }
+        """Get all annotations for an object across timepoints.
+
+        Note: if the same object_id exists in multiple scenes, later scenes
+        overwrite earlier ones in the returned dict. Pass scene_id-aware
+        lookups via ``get_annotation(..., scene_id=...)`` for unambiguous
+        retrieval.
+        """
+        return {tp: ann.label for (_sid, oid, tp), ann in self._annotations.items() if oid == object_id}
 
     def get_annotations_for_track(self, track_id: int) -> dict[int, str]:
         """Deprecated: Use get_annotations_for_object instead."""
@@ -394,11 +461,7 @@ class AnnotationManager:
 
     def get_annotations_for_timepoint(self, timepoint: int) -> dict[int, str]:
         """Get all annotations for a timepoint."""
-        return {
-            oid: ann.label
-            for (oid, tp), ann in self._annotations.items()
-            if tp == timepoint
-        }
+        return {oid: ann.label for (_sid, oid, tp), ann in self._annotations.items() if tp == timepoint}
 
     def get_all_annotations(self) -> list[dict[str, Any]]:
         """Get all annotations as list of dicts."""
@@ -417,16 +480,25 @@ class AnnotationManager:
             Annotations with columns: track_id, timepoint, label, ...
         """
         import pandas as pd
+
         return pd.DataFrame(self.get_all_annotations())
 
     def merge_with_features(self, features_df, label_column: str = "annotation"):
         """
         Merge annotations with features DataFrame.
 
+        The join key is (scene_id, timepoint, object_id) when both the
+        annotation and the features DataFrame carry a ``scene_id`` column;
+        otherwise it falls back to (timepoint, object_id). Including scene_id
+        prevents cross-scene collisions where different scenes contain cells
+        with identical (object_id, timepoint) pairs — e.g. object 5 at t=1 in
+        Pos0 is a different cell than object 5 at t=1 in Pos1.
+
         Parameters
         ----------
         features_df : DataFrame
-            Features DataFrame with object_id and timepoint columns
+            Features DataFrame with object_id and timepoint columns (and
+            optionally scene_id).
         label_column : str
             Column name for annotation labels
 
@@ -440,10 +512,31 @@ class AnnotationManager:
         df[label_column] = None
 
         # Determine which column to use for object ID (support both object_id and track_id)
-        id_col = 'object_id' if 'object_id' in df.columns else 'track_id'
+        id_col = "object_id" if "object_id" in df.columns else "track_id"
 
-        for (object_id, timepoint), ann in self._annotations.items():
-            mask = (df[id_col] == object_id) & (df['timepoint'] == timepoint)
+        features_has_scene = "scene_id" in df.columns
+        # Normalize to string for reliable comparison across int/str scene IDs
+        # (e.g. "Pos0" vs 0). fillna("") handles CSV-loaded NaNs that would
+        # otherwise compare unequal to ""/None ann_scene values. A missing
+        # scene_id on either side is coerced to "" and compared as "" — the
+        # previous behavior skipped scene filtering whenever *either* side
+        # was empty, which meant an annotation saved with scene_id="" would
+        # label every feature row with the same (object_id, timepoint)
+        # across every scene — the exact cross-scene leak this module is
+        # supposed to prevent. Always filter on scene_id when the features
+        # DataFrame has the column.
+        features_scene_series = df["scene_id"].fillna("").astype(str) if features_has_scene else None
+
+        for ann in self._annotations.values():
+            object_id = ann.object_id
+            timepoint = ann.timepoint
+            mask = (df[id_col] == object_id) & (df["timepoint"] == timepoint)
+            # Only None collapses to ""; preserve falsey values like 0/False
+            # so they don't cross-collide with the legacy/empty-scene bucket.
+            ann_scene_raw = getattr(ann, "scene_id", None)
+            ann_scene = "" if ann_scene_raw is None else str(ann_scene_raw)
+            if features_has_scene and features_scene_series is not None:
+                mask &= features_scene_series == ann_scene
             df.loc[mask, label_column] = ann.label
 
         return df
@@ -451,6 +544,7 @@ class AnnotationManager:
     def get_class_distribution(self) -> dict[str, int]:
         """Get count of annotations per class."""
         from collections import Counter
+
         labels = [ann.label for ann in self._annotations.values()]
         return dict(Counter(labels))
 
@@ -472,10 +566,10 @@ class AnnotationManager:
             "metadata": {
                 "saved_at": datetime.now().isoformat(),
                 "n_annotations": len(self._annotations),
-            }
+            },
         }
 
-        with open(path, 'w') as f:
+        with open(path, "w") as f:
             json.dump(data, f, indent=2)
 
         logger.info(f"Saved {len(self._annotations)} annotations to {path}")
@@ -504,7 +598,7 @@ class AnnotationManager:
 
         for ann_dict in data.get("annotations", []):
             ann = Annotation.from_dict(ann_dict)
-            manager._annotations[(ann.object_id, ann.timepoint)] = ann
+            manager._annotations[cls._make_key(ann.scene_id, ann.object_id, ann.timepoint)] = ann
 
         logger.info(f"Loaded {len(manager._annotations)} annotations from {path}")
 
@@ -533,7 +627,7 @@ class AnnotationManager:
         df = self.merge_with_features(features_df)
 
         # Filter to annotated only
-        annotated = df[df['annotation'].notna()]
+        annotated = df[df["annotation"].notna()]
 
         if output_path:
             annotated.to_csv(output_path, index=False)

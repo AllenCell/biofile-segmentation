@@ -18,15 +18,21 @@ from bfs2.plugins.plugin_spheroid_thickness import (
     _KNOWN_MASK_GLOBS,
     PlotOptions,
     SpheroidThicknessPlugin,
+    _auto_discover_cyto_channel,
     _auto_discover_labels_path,
+    _auto_discover_predictions_csv,
     _auto_discover_spacing,
     _build_classification_volume,
+    _cap_open_z_faces,
     _classify_cells_by_interface_contact,
     _clean_colony_mask,
     _compute_metrics_for_label,
     _connected_component_labels,
     _ensure_labeled_volume,
+    _fill_small_holes_per_slice,
+    _find_lumen,
     _is_binary_mask,
+    _load_predictions,
     _process_file,
     _resolve_backend,
     _save_classification_volume,
@@ -105,6 +111,20 @@ class TestAutoDiscoverSpacing:
 
 
 @pytest.mark.unit
+class TestAutoDiscoverCytoChannel:
+    def test_reads_cyto_channel_index(self, tmp_path):
+        _write_params_csv(tmp_path, [("cyto_channel_index", "0")])
+        assert _auto_discover_cyto_channel(tmp_path) == "_C0_"
+
+    def test_returns_none_when_missing(self, tmp_path):
+        _write_params_csv(tmp_path, [("voxel_z_um", "0.5")])
+        assert _auto_discover_cyto_channel(tmp_path) is None
+
+    def test_returns_none_when_no_csv(self, tmp_path):
+        assert _auto_discover_cyto_channel(tmp_path) is None
+
+
+@pytest.mark.unit
 class TestAutoDiscoverLabelsPath:
     def test_finds_matching_files_under_segmented(self, tmp_path):
         segmented = tmp_path / "segmented"
@@ -152,6 +172,22 @@ class TestAutoDiscoverLabelsPath:
             "*_cp_masks.tif",
         )
         assert result == features
+
+    def test_multi_scene_subfolders_returns_top_level_dir(self, tmp_path):
+        """When files are spread across multiple scene subfolders, return the
+        top-level directory so batch processing can search recursively."""
+        segmented = tmp_path / "segmented"
+        for scene_id in ("S0", "S1", "S2"):
+            sub = segmented / f"some_prefix_{scene_id}"
+            sub.mkdir(parents=True)
+            (sub / f"sample_{scene_id}_cp_masks.tif").touch()
+
+        result = _auto_discover_labels_path(
+            {"segmented": segmented},
+            "*_cp_masks.tif",
+        )
+        # Multiple parents → returns the top-level segmented directory
+        assert result == segmented
 
     def test_returns_none_when_nothing_available(self, tmp_path):
         result = _auto_discover_labels_path({}, "*_cp_masks.tif")
@@ -224,18 +260,13 @@ class TestPluginValidateInputs:
         widgets = {w.key: w for w in plugin.get_widgets()}
         assert widgets["labels_path"].default == ""
         assert widgets["spacing"].default == ""
-        assert widgets["batch_glob"].default == ""
 
-    def test_advanced_widgets_marked(self):
-        """batch_glob, time_regex, and cells_csv should be marked as advanced."""
+    def test_removed_widgets_not_exposed(self):
+        """batch_glob, time_regex, cells_csv, channel_filter are auto-detected."""
         plugin = SpheroidThicknessPlugin()
         widgets = {w.key: w for w in plugin.get_widgets()}
-        assert widgets["batch_glob"].advanced is True
-        assert widgets["time_regex"].advanced is True
-        assert widgets["cells_csv"].advanced is True
-        # Core widgets should NOT be advanced.
-        assert widgets["labels_path"].advanced is False
-        assert widgets["spacing"].advanced is False
+        for key in ("batch_glob", "time_regex", "cells_csv", "channel_filter"):
+            assert key not in widgets, f"{key} should not be a user-facing widget"
 
 
 @pytest.mark.unit
@@ -432,7 +463,7 @@ class TestSurfaceNormalThickness:
             n_theta=91,
             n_phi=180,
             save_png_dir=None,
-            cells_meta=None,
+            cell_volumes=None,
         )
         assert result["thickness_method"] == "surface_normal"
         # Both metric families must be present.
@@ -463,7 +494,7 @@ class TestSurfaceNormalThickness:
             n_theta=61,
             n_phi=120,
             save_png_dir=str(tmp_path),
-            cells_meta=None,
+            cell_volumes=None,
             plot_opts=PlotOptions(
                 surface_normal_heatmap=True,
                 theta_profile=True,
@@ -497,7 +528,7 @@ class TestPlotOptionsToggles:
             n_theta=61,
             n_phi=120,
             save_png_dir=str(tmp_path),
-            cells_meta=None,
+            cell_volumes=None,
             plot_opts=opts,
         )
         return {p.name for p in tmp_path.iterdir()}
@@ -595,7 +626,7 @@ class TestClassificationVolume:
         labels = np.zeros(mask.shape, dtype=np.int32)
         labels[mask] = 1
 
-        vol = _build_classification_volume(labels)
+        vol = _build_classification_volume(labels, max_gap_area=0)
         uniq = sorted(int(v) for v in np.unique(vol))
         assert uniq == [1, 2, 3]
         assert int((vol == 1).sum()) > 0  # some exterior voxels
@@ -616,7 +647,7 @@ class TestClassificationVolume:
         labels[shell_a] = 1
         labels[shell_b] = 2
 
-        vol = _build_classification_volume(labels)
+        vol = _build_classification_volume(labels, max_gap_area=0)
         uniq = sorted(int(v) for v in np.unique(vol))
         # 1 exterior, 2 lumen (both lumens merge), 3 first shell, 4 second shell.
         assert uniq == [1, 2, 3, 4]
@@ -642,7 +673,7 @@ class TestClassificationVolume:
         labels = np.zeros(mask.shape, dtype=np.int32)
         labels[mask] = 7  # arbitrary non-1 label id
 
-        vol = _build_classification_volume(labels)
+        vol = _build_classification_volume(labels, max_gap_area=0)
         # Shell → 3 (first CC), two lumens both → 2, exterior → 1.
         assert int((vol == 2).sum()) == 16  # 8 + 8 cavity voxels
         assert int((vol == 3).sum()) == int(mask.sum())
@@ -654,7 +685,7 @@ class TestClassificationVolume:
         labels = np.zeros(mask.shape, dtype=np.int32)
         labels[mask] = 1
 
-        out = _save_classification_volume(labels, str(tmp_path), "sample")
+        out = _save_classification_volume(labels, str(tmp_path), "sample", max_gap_area=0)
         assert out.is_file()
         assert out.name == "sample_classification.tif"
 
@@ -863,10 +894,11 @@ class TestSplitCellsAndColonies:
     def test_binary_input_returns_cc_labels_and_none_cell_mask(self, tmp_path):
         shell = _make_slab_shell(thickness=4, width=6, pad=2)
         arr = shell.astype(np.uint8)
-        colony_labels, cell_mask = _split_cells_and_colonies(
+        colony_labels, cell_mask, lumen_ref = _split_cells_and_colonies(
             arr, source_path=str(tmp_path / "binary.tif"), outdir=str(tmp_path), save_labels_tif=False
         )
         assert cell_mask is None
+        assert lumen_ref is None
         assert colony_labels.dtype == np.uint8
         # Single-cuboid shell → exactly one colony CC.
         assert int(colony_labels.max()) == 1
@@ -880,10 +912,12 @@ class TestSplitCellsAndColonies:
         vol[2, 2, 4:6] = 2  # cell 2 voxels at x=4,5 (face-adjacent to cell 1 at x=3↔4)
         vol[2, 2, 6:9] = 3  # cell 3 voxels at x=6,7,8 (face-adjacent to cell 2 at x=5↔6)
 
-        colony_labels, cell_mask = _split_cells_and_colonies(
+        colony_labels, cell_mask, lumen_ref = _split_cells_and_colonies(
             vol, source_path=str(tmp_path / "multi.tif"), outdir=str(tmp_path), save_labels_tif=False
         )
         assert cell_mask is not None
+        # No apoptotic exclusion → no pre-exclusion reference needed.
+        assert lumen_ref is None
         assert set(np.unique(cell_mask).tolist()) == {0, 1, 2, 3}
         # All three cells share face neighbours along the x axis so the
         # binary union is a single connected component.
@@ -897,7 +931,7 @@ class TestSplitCellsAndColonies:
         vol[5:10, 5:10, 5:10] = 1  # colony 1 (cell id 1)
         vol[20:25, 20:25, 20:25] = 2  # colony 2 (cell id 2)
 
-        colony_labels, cell_mask = _split_cells_and_colonies(
+        colony_labels, cell_mask, _ = _split_cells_and_colonies(
             vol, source_path=str(tmp_path / "two.tif"), outdir=str(tmp_path), save_labels_tif=False
         )
         assert cell_mask is not None
@@ -976,6 +1010,7 @@ class TestProcessFileMultilabelEndToEnd:
             time_regex=None,
             classify_cells_by_interface=True,
             min_cell_contact_voxels=1,
+            max_gap_area_um2=0.0,
         )
 
         # Main metrics CSV exists and has multilayering summary columns.
@@ -1116,19 +1151,27 @@ class TestCleanColonyMask:
         assert cleaned[7, 7, 7]  # Colony preserved
         assert not cleaned[17, 7, 7]  # Barnacle removed
 
-    def test_fill_holes_2d_fills_enclosed_interior(self):
-        vol = np.zeros((5, 20, 20), dtype=bool)
-        # Solid ring (wall) with enclosed hollow center per slice.
+    def test_fill_holes_2d_fills_small_gaps_preserves_lumen(self):
+        """fill_holes_2d fills small inter-cell gaps but preserves the lumen."""
+        vol = np.zeros((5, 40, 40), dtype=bool)
+        # Thick-walled ring with enclosed hollow center (lumen) per slice.
         for z in range(5):
-            vol[z, 5:15, 5:15] = True
-            vol[z, 7:13, 7:13] = False  # hollow center (enclosed by wall)
+            vol[z, 5:35, 5:35] = True
+            vol[z, 12:28, 12:28] = False  # large lumen (16x16 = 256 px²)
+        # Poke a small 2x2 gap fully inside the wall (inter-cell gap).
+        # Wall spans y=[5..12) and y=[28..35) on x=[5..35).
+        # Place gap at y=7,8 x=20,21 — safely inside the wall, not touching
+        # lumen or image border.
+        vol[2, 7:9, 20:22] = False
 
-        # Before cleanup, interior is empty.
-        assert not vol[2, 10, 10]
+        # Before cleanup, both lumen and gap are empty.
+        assert not vol[2, 20, 20]  # lumen center
+        assert not vol[2, 8, 21]  # gap
 
-        cleaned = _clean_colony_mask(vol, fill_holes_2d=True)
-        # 2D fill_holes fills the enclosed interior per slice.
-        assert cleaned[2, 10, 10]
+        # max_hole_area=10 fills the 4px gap but preserves the 256px lumen.
+        cleaned = _clean_colony_mask(vol, fill_holes_2d=True, max_hole_area=10)
+        assert cleaned[2, 8, 21], "Small gap should be filled"
+        assert not cleaned[2, 20, 20], "Lumen should NOT be filled"
         # Wall is preserved.
         assert cleaned[2, 6, 6]
 
@@ -1140,9 +1183,657 @@ class TestCleanColonyMask:
     def test_cleanup_widgets_exist(self):
         plugin = SpheroidThicknessPlugin()
         widgets = {w.key: w for w in plugin.get_widgets()}
-        assert "min_colony_voxels" in widgets
-        assert widgets["min_colony_voxels"].advanced is True
+        assert "min_colony_volume_um3" in widgets
         assert "opening_radius" in widgets
         assert widgets["opening_radius"].advanced is True
         assert "fill_holes_2d" in widgets
         assert widgets["fill_holes_2d"].advanced is True
+
+
+def _make_hollow_sphere(shape, center, r_outer, r_inner):
+    """Create a binary hollow sphere mask."""
+    zz, yy, xx = np.mgrid[: shape[0], : shape[1], : shape[2]]
+    dist = np.sqrt((zz - center[0]) ** 2 + (yy - center[1]) ** 2 + (xx - center[2]) ** 2)
+    return (dist <= r_outer) & (dist > r_inner)
+
+
+class TestFillSmallHolesPerSlice:
+    """Tests for _fill_small_holes_per_slice (inter-cell gap filling)."""
+
+    @pytest.mark.unit
+    def test_fills_small_interior_holes(self):
+        """Small holes fully enclosed in the shell are filled."""
+        vol = np.ones((5, 20, 20), dtype=bool)
+        # Poke a 2x2 hole in slice 2 (area=4, interior)
+        vol[2, 9:11, 9:11] = False
+        filled = _fill_small_holes_per_slice(vol, max_hole_area=10)
+        assert filled[2, 9:11, 9:11].all(), "Small interior hole should be filled"
+
+    @pytest.mark.unit
+    def test_preserves_large_holes(self):
+        """Holes larger than max_hole_area are preserved (lumen)."""
+        shell = _make_hollow_sphere((30, 30, 30), (15, 15, 15), 12, 8)
+        filled = _fill_small_holes_per_slice(shell, max_hole_area=50)
+        # Lumen should still be open (not filled) — cross-section >> 50 px²
+        assert not filled[15, 15, 15], "Lumen center should NOT be filled"
+
+    @pytest.mark.unit
+    def test_preserves_border_touching_holes(self):
+        """Holes connected to the slice border (exterior) are never filled."""
+        vol = np.ones((5, 20, 20), dtype=bool)
+        # Clear a small strip touching the border (area=3, but touches edge)
+        vol[2, 0, 5:8] = False
+        filled = _fill_small_holes_per_slice(vol, max_hole_area=100)
+        assert not filled[2, 0, 5:8].any(), "Border-touching hole must not be filled"
+
+    @pytest.mark.unit
+    def test_zero_max_area_disables_filling(self):
+        """max_hole_area=0 should disable gap filling entirely."""
+        vol = np.ones((5, 10, 10), dtype=bool)
+        vol[2, 5, 5] = False
+        filled = _fill_small_holes_per_slice(vol, max_hole_area=0)
+        assert not filled[2, 5, 5], "No filling when max_hole_area=0"
+
+    @pytest.mark.unit
+    def test_slices_are_independent(self):
+        """Holes in different Z-slices are treated independently."""
+        vol = np.ones((5, 20, 20), dtype=bool)
+        # Small hole in slice 1
+        vol[1, 10, 10] = False
+        # Large hole in slice 3 (area > max)
+        vol[3, 8:13, 8:13] = False  # 5x5 = 25 px
+        filled = _fill_small_holes_per_slice(vol, max_hole_area=10)
+        assert filled[1, 10, 10], "Small hole in slice 1 should be filled"
+        assert not filled[3, 10, 10].all(), "Large hole in slice 3 should NOT be filled"
+
+    @pytest.mark.unit
+    def test_gap_filled_shell_enables_3d_lumen_detection(self):
+        """After gap-filling, binary_fill_holes should detect the lumen."""
+        from scipy.ndimage import binary_fill_holes
+
+        shell = _make_hollow_sphere((30, 30, 30), (15, 15, 15), 12, 8)
+        # Poke 1-voxel gaps throughout the shell (simulating inter-cell gaps)
+        rng = np.random.RandomState(42)
+        gap_mask = rng.random(shell.shape) < 0.02  # ~2% of shell voxels
+        shell_with_gaps = shell.copy()
+        shell_with_gaps[shell & gap_mask] = False
+
+        # With gap filling, 3D fill should reliably detect the lumen
+        filled = _fill_small_holes_per_slice(shell_with_gaps, max_hole_area=100)
+        solid_fixed = binary_fill_holes(filled)
+        lumen_fixed = solid_fixed & ~filled
+        assert lumen_fixed.any(), "Lumen should be detected after gap filling"
+        # Lumen should be mostly in the interior
+        assert lumen_fixed[15, 15, 15], "Lumen center should be detected"
+
+
+class TestCapOpenZFaces:
+    """Tests for _cap_open_z_faces (half-spheroid topology closure)."""
+
+    @pytest.mark.unit
+    def test_closed_mask_is_unchanged(self):
+        """Closed spheroid (properly bbox'd with padding) gets no cap."""
+        shell = _make_hollow_sphere((30, 30, 30), (15, 15, 15), 12, 8)
+        # Padding means z=0 and z=-1 slices are empty.
+        assert not shell[0].any() and not shell[-1].any()
+        capped = _cap_open_z_faces(shell)
+        assert np.array_equal(capped, shell), "No cap should be added to closed mask"
+
+    @pytest.mark.unit
+    def test_open_top_face_gets_capped_over_footprint(self):
+        """Half-spheroid clipped at Z=0 has a cap added over its XY footprint."""
+        # 20×20×20 volume; hemisphere lives in z>=8, so z=0..7 are empty, z=8
+        # has the clipped rim. Move the hemisphere so its clipped face IS at z=0.
+        mask = np.zeros((15, 20, 20), dtype=bool)
+        # Build a hemisphere centered in XY with dome extending from z=0 (cap
+        # plane) to z=10. Voxels INSIDE radius 8 from (0, 10, 10) = dome.
+        z, y, x = np.ogrid[:15, :20, :20]
+        r2 = (y - 10) ** 2 + (x - 10) ** 2 + (z * 1.0) ** 2
+        shell = (r2 <= 8**2) & (r2 >= 6**2) & (z <= 8)
+        mask |= shell
+        # Colony touches z=0 → that face is open.
+        assert mask[0].any()
+        assert not mask[-1].any(), "Bottom should be closed (empty padding)"
+
+        capped = _cap_open_z_faces(mask)
+        # The Z=0 slice now covers the XY footprint of the hemisphere.
+        footprint = mask.any(axis=0)
+        assert np.array_equal(capped[0], mask[0] | footprint)
+        # The Z=-1 face is unchanged (wasn't open).
+        assert np.array_equal(capped[-1], mask[-1])
+        # Interior slices untouched.
+        assert np.array_equal(capped[1:-1], mask[1:-1])
+
+    @pytest.mark.unit
+    def test_cap_enables_lumen_detection_on_half_spheroid(self):
+        """End-to-end: _find_lumen is empty without cap, non-empty with."""
+        # Hemisphere with lumen (hollow dome) clipped at z=0.
+        grid = 20
+        z, y, x = np.ogrid[:grid, :grid, :grid]
+        r2 = (y - 10) ** 2 + (x - 10) ** 2 + (z * 1.0) ** 2
+        mask = (r2 <= 8**2) & (r2 >= 6**2) & (z <= 8)
+        # Without cap: binary_fill_holes escapes through z=0 → zero lumen.
+        assert int(_find_lumen(mask).sum()) == 0
+        # With cap: the dome closes and lumen is recovered.
+        capped = _cap_open_z_faces(mask)
+        assert int(_find_lumen(capped).sum()) > 0
+
+    @pytest.mark.unit
+    def test_cap_does_not_touch_3d_mask_when_neither_face_open(self):
+        """Mask with both z=0 and z=-1 empty is returned unchanged."""
+        mask = np.zeros((5, 8, 8), dtype=bool)
+        mask[2, 3:5, 3:5] = True
+        result = _cap_open_z_faces(mask)
+        assert np.array_equal(result, mask)
+
+
+class TestFindLumenLargestCC:
+    """Tests for _find_lumen largest-CC safety filter."""
+
+    @pytest.mark.unit
+    def test_single_lumen_preserved(self):
+        """A clean hollow sphere should have its lumen fully detected."""
+        shell = _make_hollow_sphere((30, 30, 30), (15, 15, 15), 12, 8)
+        lumen = _find_lumen(shell)
+        assert lumen.any()
+        assert lumen[15, 15, 15], "Center of sphere should be lumen"
+
+    @pytest.mark.unit
+    def test_largest_cc_filter_discards_small_artefacts(self):
+        """If fill_holes detects extra small pockets, only the largest is kept."""
+        shell = _make_hollow_sphere((30, 30, 30), (15, 15, 15), 12, 8)
+        # Add a tiny enclosed pocket far from the lumen
+        pocket = np.zeros_like(shell)
+        pocket[2, 2, 2] = True
+        pocket[2, 2, 3] = True
+        # Create a shell that encloses this pocket
+        shell_with_pocket = shell.copy()
+        shell_with_pocket[1:4, 1:4, 1:5] = True  # enclose the pocket
+        shell_with_pocket[2, 2, 2] = False
+        shell_with_pocket[2, 2, 3] = False
+        lumen = _find_lumen(shell_with_pocket, min_lumen_voxels=5)
+        # The main lumen should be detected
+        assert lumen[15, 15, 15], "Main lumen should be detected"
+        # The 2-voxel pocket should be discarded (below min_lumen_voxels=5)
+        assert not lumen[2, 2, 2], "Small pocket should be discarded"
+
+    @pytest.mark.unit
+    def test_no_lumen_returns_empty(self):
+        """A solid volume (no interior) should return empty lumen."""
+        solid = np.ones((10, 10, 10), dtype=bool)
+        lumen = _find_lumen(solid)
+        assert not lumen.any()
+
+
+class TestMaxGapAreaWidget:
+    """Verify the max_gap_area widget is properly exposed."""
+
+    @pytest.mark.unit
+    def test_widget_exists_with_correct_defaults(self):
+        plugin = SpheroidThicknessPlugin()
+        widgets = {w.key: w for w in plugin.get_widgets()}
+        assert "max_gap_area_um2" in widgets
+        w = widgets["max_gap_area_um2"]
+        assert w.default == 10.0
+        assert w.advanced is True
+        assert w.widget_type == "number_input"
+
+
+class TestPredictions:
+    """Tests for classifier predictions loading and mitotic fraction."""
+
+    @pytest.mark.unit
+    def test_auto_discover_predictions_csv(self, tmp_path):
+        pred_dir = tmp_path / "classifier_predictions" / "rf_20260413_130516"
+        pred_dir.mkdir(parents=True)
+        csv_path = pred_dir / "predictions.csv"
+        csv_path.write_text("object_id,predicted_class\n1,interphase\n2,mitotic\n")
+        result = _auto_discover_predictions_csv(tmp_path)
+        assert result == str(csv_path)
+
+    @pytest.mark.unit
+    def test_auto_discover_picks_latest(self, tmp_path):
+        for name in ["rf_20260101", "rf_20260413"]:
+            d = tmp_path / "classifier_predictions" / name
+            d.mkdir(parents=True)
+            (d / "predictions.csv").write_text("object_id,predicted_class\n1,x\n")
+        result = _auto_discover_predictions_csv(tmp_path)
+        assert "rf_20260413" in result
+
+    @pytest.mark.unit
+    def test_load_predictions_legacy_object_id_only(self, tmp_path):
+        """Backwards compat: CSV without scene_id/timepoint still loads."""
+        csv_path = tmp_path / "predictions.csv"
+        csv_path.write_text("object_id,predicted_class\n1,interphase\n2,mitotic\n3,prometaphase\n")
+        preds = _load_predictions(str(csv_path))
+        # Keys are (scene_id="", timepoint=None, object_id) for legacy files.
+        assert preds == {
+            ("", None, 1): "interphase",
+            ("", None, 2): "mitotic",
+            ("", None, 3): "prometaphase",
+        }
+
+    @pytest.mark.unit
+    def test_load_predictions_scene_and_timepoint(self, tmp_path):
+        """Full-schema CSV keys predictions by (scene, timepoint, object_id)."""
+        csv_path = tmp_path / "predictions.csv"
+        csv_path.write_text(
+            "scene_id,object_id,timepoint,predicted_class\n"
+            "0,1,5,interphase\n"
+            "0,1,6,mitotic\n"
+            "1,1,5,apoptotic\n"  # object_id=1 repeats in a different scene
+        )
+        preds = _load_predictions(str(csv_path))
+        assert preds[("0", 5, 1)] == "interphase"
+        assert preds[("0", 6, 1)] == "mitotic"
+        assert preds[("1", 5, 1)] == "apoptotic"
+
+    @pytest.mark.unit
+    def test_load_predictions_missing_file(self):
+        assert _load_predictions("/nonexistent/file.csv") == {}
+
+    @pytest.mark.unit
+    def test_parse_scene_and_timepoint(self):
+        from bfs2.plugins.plugin_spheroid_thickness import _parse_scene_and_timepoint
+
+        assert _parse_scene_and_timepoint("exp_S0_T5_C0_cp_masks.tif") == ("0", 5)
+        assert _parse_scene_and_timepoint("exp_S12_T003.tif") == ("12", 3)
+        assert _parse_scene_and_timepoint("no_markers.tif") == ("", None)
+        assert _parse_scene_and_timepoint("exp_T7_only.tif") == ("", 7)
+
+    @pytest.mark.unit
+    def test_filter_predictions_for_file(self):
+        from bfs2.plugins.plugin_spheroid_thickness import _filter_predictions_for_file
+
+        preds = {
+            ("0", 5, 1): "interphase",
+            ("0", 5, 2): "mitotic",
+            ("0", 6, 1): "apoptotic",
+            ("1", 5, 1): "mitotic",
+        }
+        # Scene 0, timepoint 5 → only the two matching rows.
+        assert _filter_predictions_for_file(preds, "0", 5) == {1: "interphase", 2: "mitotic"}
+        # Scene 1, timepoint 5 → just the one row; object_id=1 does NOT
+        # accidentally pick up scene 0's interphase entry.
+        assert _filter_predictions_for_file(preds, "1", 5) == {1: "mitotic"}
+
+    @pytest.mark.unit
+    def test_filter_predictions_wildcard_dims(self):
+        """When either side lacks a scene or timepoint, treat as wildcard."""
+        from bfs2.plugins.plugin_spheroid_thickness import _filter_predictions_for_file
+
+        # CSV has no scene_id — every row keyed with "".
+        preds = {("", 5, 1): "interphase", ("", 5, 2): "mitotic"}
+        # File has scene id "0"; since preds have none, scene dimension is
+        # wildcarded and both rows match.
+        assert _filter_predictions_for_file(preds, "0", 5) == {1: "interphase", 2: "mitotic"}
+        # File has no timepoint either; same result.
+        assert _filter_predictions_for_file(preds, "", None) == {1: "interphase", 2: "mitotic"}
+
+    @pytest.mark.unit
+    def test_normalize_scene_id(self):
+        from bfs2.plugins.plugin_spheroid_thickness import _normalize_scene_id
+
+        assert _normalize_scene_id("0") == "0"
+        assert _normalize_scene_id("S0") == "0"
+        assert _normalize_scene_id("s12") == "12"
+        assert _normalize_scene_id(3) == "3"
+        assert _normalize_scene_id(3.0) == "3"
+        assert _normalize_scene_id("") == ""
+        assert _normalize_scene_id(None) == ""
+        # Folder-name scene_id (as written to predictions.csv) with numeric
+        # tokens elsewhere in the name must still collapse to the "_S<i>_"
+        # digit, not a concatenation of every digit in the name.
+        assert _normalize_scene_id("3500008161_20251118_Nikon1_25.23_40.6_S0") == "0"
+        assert _normalize_scene_id("exp_25.23_S01") == "1"
+
+    @pytest.mark.unit
+    def test_mitotic_widget_exists(self):
+        plugin = SpheroidThicknessPlugin()
+        widgets = {w.key: w for w in plugin.get_widgets()}
+        assert "mitotic_classes" in widgets
+        w = widgets["mitotic_classes"]
+        assert w.advanced is True
+        assert w.widget_type == "multiselect"
+        assert w.default == []
+
+    @pytest.mark.unit
+    def test_apoptotic_widget_exists(self):
+        plugin = SpheroidThicknessPlugin()
+        widgets = {w.key: w for w in plugin.get_widgets()}
+        assert "apoptotic_classes" in widgets
+        w = widgets["apoptotic_classes"]
+        assert w.advanced is True
+        assert w.widget_type == "multiselect"
+        assert w.default == []
+
+    @pytest.mark.unit
+    def test_get_widgets_for_render_populates_class_options(self, tmp_path):
+        """Context-aware widgets should discover classes from predictions.csv."""
+        pred_dir = tmp_path / "classifier_predictions" / "rf_20260414"
+        pred_dir.mkdir(parents=True)
+        (pred_dir / "predictions.csv").write_text("object_id,predicted_class\n1,interphase\n2,mitotic\n3,apoptotic\n")
+        plugin = SpheroidThicknessPlugin()
+        widgets = {w.key: w for w in plugin.get_widgets_for_render(tmp_path)}
+        assert widgets["mitotic_classes"].options == ["apoptotic", "interphase", "mitotic"]
+        assert widgets["apoptotic_classes"].options == ["apoptotic", "interphase", "mitotic"]
+
+    @pytest.mark.unit
+    def test_get_widgets_for_render_no_predictions_yields_empty_options(self, tmp_path):
+        """Missing predictions.csv leaves choices empty — no crash."""
+        plugin = SpheroidThicknessPlugin()
+        widgets = {w.key: w for w in plugin.get_widgets_for_render(tmp_path)}
+        assert widgets["mitotic_classes"].options == []
+        assert widgets["apoptotic_classes"].options == []
+
+
+class TestParseClassSelection:
+    """Widget values can arrive as a list (in-session) or a comma-string (CSV)."""
+
+    @pytest.mark.unit
+    def test_list_input(self):
+        from bfs2.plugins.plugin_spheroid_thickness import _parse_class_selection
+
+        assert _parse_class_selection(["mitotic", "prometaphase"]) == {"mitotic", "prometaphase"}
+
+    @pytest.mark.unit
+    def test_comma_separated_string(self):
+        from bfs2.plugins.plugin_spheroid_thickness import _parse_class_selection
+
+        assert _parse_class_selection("mitotic, prometaphase ,  ") == {"mitotic", "prometaphase"}
+
+    @pytest.mark.unit
+    def test_empty_and_none(self):
+        from bfs2.plugins.plugin_spheroid_thickness import _parse_class_selection
+
+        assert _parse_class_selection(None) == set()
+        assert _parse_class_selection("") == set()
+        assert _parse_class_selection([]) == set()
+
+
+class TestApoptoticExclusion:
+    """Apoptotic cells must be dropped BEFORE colony CC labelling so they
+    can't contribute 'barnacle' voxels to the colony shell."""
+
+    @pytest.mark.unit
+    def test_excluded_cells_removed_from_colony_mask(self, tmp_path):
+        """A cell listed in excluded_cell_ids should not appear in cell_mask."""
+        # Build a volume with two cells: cell 1 is part of the main shell,
+        # cell 2 is an isolated "barnacle" that should be excluded.
+        arr = np.zeros((5, 10, 10), dtype=np.uint16)
+        arr[1:4, 1:4, 1:4] = 1  # main shell cell
+        arr[1:2, 8:9, 8:9] = 2  # single-voxel barnacle cell
+
+        colony_labels, cell_mask, lumen_ref = _split_cells_and_colonies(
+            arr,
+            source_path=str(tmp_path / "fake.tif"),
+            outdir=str(tmp_path),
+            save_labels_tif=False,
+            excluded_cell_ids={2},
+        )
+        assert cell_mask is not None
+        # Exclusion was applied so the pre-exclusion lumen reference must be
+        # returned so downstream lumen detection sees a watertight shell.
+        assert lumen_ref is not None
+        assert bool(lumen_ref[arr == 2].all())
+        # Cell 2 should be completely gone from the cell mask
+        assert int((cell_mask == 2).sum()) == 0
+        # Cell 1 is untouched
+        assert int((cell_mask == 1).sum()) == int((arr == 1).sum())
+        # Only one colony remains (the barnacle was the second CC).
+        assert int(colony_labels.max()) == 1
+
+    @pytest.mark.unit
+    def test_no_exclusion_keeps_all_cells(self, tmp_path):
+        arr = np.zeros((5, 10, 10), dtype=np.uint16)
+        arr[1:4, 1:4, 1:4] = 1
+        arr[1:2, 8:9, 8:9] = 2
+
+        _, cell_mask, lumen_ref = _split_cells_and_colonies(
+            arr,
+            source_path=str(tmp_path / "fake.tif"),
+            outdir=str(tmp_path),
+            save_labels_tif=False,
+            excluded_cell_ids=None,
+        )
+        assert cell_mask is not None
+        # No exclusion → no lumen reference needed (caller uses cell_mask).
+        assert lumen_ref is None
+        assert int((cell_mask == 2).sum()) == 1
+        assert int((cell_mask == 1).sum()) == int((arr == 1).sum())
+
+    @pytest.mark.unit
+    def test_excluded_ids_outside_range_are_ignored(self, tmp_path):
+        """IDs that don't exist in the mask must not crash or mutate it."""
+        arr = np.zeros((4, 6, 6), dtype=np.uint16)
+        arr[1:3, 1:3, 1:3] = 1
+        arr[1:2, 4:5, 4:5] = 2  # keep input multi-label (max>1)
+
+        _, cell_mask, _ = _split_cells_and_colonies(
+            arr,
+            source_path=str(tmp_path / "fake.tif"),
+            outdir=str(tmp_path),
+            save_labels_tif=False,
+            excluded_cell_ids={42, 99},
+        )
+        assert cell_mask is not None
+        assert int((cell_mask == 1).sum()) == int((arr == 1).sum())
+        assert int((cell_mask == 2).sum()) == int((arr == 2).sum())
+
+
+class TestOmeTiffMetadata:
+    """Output mask TIFFs must carry voxel spacing so napari aligns them
+    with raw/segmented layers in the same project."""
+
+    @pytest.mark.unit
+    def test_write_labels_tif_has_physical_size(self, tmp_path):
+        import tifffile
+
+        from bfs2.plugins.plugin_spheroid_thickness import _write_labels_tif
+
+        vol = np.zeros((4, 6, 6), dtype=np.uint8)
+        vol[1:3, 1:3, 1:3] = 1
+        out = tmp_path / "out.tif"
+        _write_labels_tif(out, vol, spacing=(2.5, 0.325, 0.325))
+
+        with tifffile.TiffFile(str(out)) as tf:
+            assert tf.is_ome
+            ome_xml = tf.ome_metadata or ""
+        assert 'PhysicalSizeZ="2.5"' in ome_xml
+        assert 'PhysicalSizeX="0.325"' in ome_xml
+        assert 'PhysicalSizeY="0.325"' in ome_xml
+
+    @pytest.mark.unit
+    def test_write_labels_tif_round_trip_without_spacing(self, tmp_path):
+        """No spacing still produces a valid OME-TIFF (just no PhysicalSize)."""
+        import tifffile
+
+        from bfs2.plugins.plugin_spheroid_thickness import _write_labels_tif
+
+        vol = np.zeros((3, 4, 5), dtype=np.uint8)
+        out = tmp_path / "out.tif"
+        _write_labels_tif(out, vol, spacing=None)
+
+        with tifffile.TiffFile(str(out)) as tf:
+            assert tf.is_ome
+            read_back = tf.asarray()
+        assert read_back.shape == vol.shape
+
+    @pytest.mark.unit
+    def test_split_cells_writes_cc_labels_with_spacing(self, tmp_path):
+        import tifffile
+
+        arr = np.zeros((4, 6, 6), dtype=np.uint16)
+        arr[1:3, 1:3, 1:3] = 1
+        arr[1:2, 4:5, 4:5] = 2
+        _split_cells_and_colonies(
+            arr,
+            source_path=str(tmp_path / "exp_S0_T5.tif"),
+            outdir=str(tmp_path),
+            save_labels_tif=True,
+            spacing=(1.5, 0.5, 0.5),
+        )
+        out = tmp_path / "exp_S0_T5_cc_labels.tif"
+        assert out.exists()
+        with tifffile.TiffFile(str(out)) as tf:
+            assert tf.is_ome
+            ome_xml = tf.ome_metadata or ""
+        assert 'PhysicalSizeZ="1.5"' in ome_xml
+        assert 'PhysicalSizeX="0.5"' in ome_xml
+
+
+class TestClassifierVersionSelector:
+    """User picks which classifier_predictions/<version> subfolder to use;
+    plugin resolves to that version's predictions.csv."""
+
+    @pytest.mark.unit
+    def test_list_versions_newest_first(self, tmp_path):
+        from bfs2.plugins.plugin_spheroid_thickness import _list_classifier_versions
+
+        for name in ("rf_20260101_120000", "rf_20260414_133003", "rf_20260301_090000"):
+            d = tmp_path / "classifier_predictions" / name
+            d.mkdir(parents=True)
+            (d / "predictions.csv").write_text("object_id,predicted_class\n1,x\n")
+        # A directory without predictions.csv must be ignored.
+        (tmp_path / "classifier_predictions" / "partial_run").mkdir()
+
+        versions = _list_classifier_versions(tmp_path)
+        assert versions == ["rf_20260414_133003", "rf_20260301_090000", "rf_20260101_120000"]
+
+    @pytest.mark.unit
+    def test_list_versions_no_folder(self, tmp_path):
+        from bfs2.plugins.plugin_spheroid_thickness import _list_classifier_versions
+
+        assert _list_classifier_versions(tmp_path) == []
+
+    @pytest.mark.unit
+    def test_resolve_predictions_csv_specific_version(self, tmp_path):
+        from bfs2.plugins.plugin_spheroid_thickness import _resolve_predictions_csv
+
+        old = tmp_path / "classifier_predictions" / "rf_20260101"
+        new = tmp_path / "classifier_predictions" / "rf_20260414"
+        for d in (old, new):
+            d.mkdir(parents=True)
+            (d / "predictions.csv").write_text("object_id,predicted_class\n1,x\n")
+
+        resolved = _resolve_predictions_csv(tmp_path, "rf_20260101")
+        assert resolved is not None
+        assert "rf_20260101" in resolved
+
+    @pytest.mark.unit
+    def test_resolve_predictions_csv_latest_sentinel(self, tmp_path):
+        from bfs2.plugins.plugin_spheroid_thickness import (
+            CLASSIFIER_VERSION_LATEST,
+            _resolve_predictions_csv,
+        )
+
+        old = tmp_path / "classifier_predictions" / "rf_20260101"
+        new = tmp_path / "classifier_predictions" / "rf_20260414"
+        for d in (old, new):
+            d.mkdir(parents=True)
+            (d / "predictions.csv").write_text("object_id,predicted_class\n1,x\n")
+
+        for sentinel in (None, "", CLASSIFIER_VERSION_LATEST):
+            resolved = _resolve_predictions_csv(tmp_path, sentinel)
+            assert resolved is not None
+            assert "rf_20260414" in resolved
+
+    @pytest.mark.unit
+    def test_resolve_predictions_csv_unknown_version_returns_none(self, tmp_path):
+        from bfs2.plugins.plugin_spheroid_thickness import _resolve_predictions_csv
+
+        d = tmp_path / "classifier_predictions" / "rf_20260101"
+        d.mkdir(parents=True)
+        (d / "predictions.csv").write_text("object_id,predicted_class\n1,x\n")
+
+        # Unknown version → None rather than silently falling back to latest,
+        # so a bad config shows up instead of running against the wrong model.
+        assert _resolve_predictions_csv(tmp_path, "rf_doesnotexist") is None
+
+    @pytest.mark.unit
+    def test_classifier_version_widget_exists(self):
+        plugin = SpheroidThicknessPlugin()
+        widgets = {w.key: w for w in plugin.get_widgets()}
+        assert "classifier_version" in widgets
+        w = widgets["classifier_version"]
+        assert w.widget_type == "selectbox"
+        # Default must be the "latest" sentinel so first-time runs pick up
+        # the most recent classifier without user intervention.
+        from bfs2.plugins.plugin_spheroid_thickness import CLASSIFIER_VERSION_LATEST
+
+        assert w.default == CLASSIFIER_VERSION_LATEST
+
+    @pytest.mark.unit
+    def test_widgets_for_render_lists_all_versions(self, tmp_path):
+        from bfs2.plugins.plugin_spheroid_thickness import CLASSIFIER_VERSION_LATEST
+
+        for name in ("rf_20260101", "rf_20260414"):
+            d = tmp_path / "classifier_predictions" / name
+            d.mkdir(parents=True)
+            (d / "predictions.csv").write_text("scene_id,object_id,timepoint,predicted_class\n0,1,0,interphase\n")
+        plugin = SpheroidThicknessPlugin()
+        widgets = {w.key: w for w in plugin.get_widgets_for_render(tmp_path)}
+        assert widgets["classifier_version"].options == [
+            CLASSIFIER_VERSION_LATEST,
+            "rf_20260414",
+            "rf_20260101",
+        ]
+
+    @pytest.mark.unit
+    def test_widgets_for_render_tracks_saved_version(self, tmp_path):
+        """Class options should follow the saved classifier_version so
+        switching versions updates the mitotic/apoptotic dropdowns."""
+        old = tmp_path / "classifier_predictions" / "rf_20260101"
+        new = tmp_path / "classifier_predictions" / "rf_20260414"
+        old.mkdir(parents=True)
+        new.mkdir(parents=True)
+        (old / "predictions.csv").write_text("scene_id,object_id,timepoint,predicted_class\n0,1,0,old_only_class\n")
+        (new / "predictions.csv").write_text("scene_id,object_id,timepoint,predicted_class\n0,1,0,new_only_class\n")
+        # Save user preference: pick the old version.
+        configs = tmp_path / "configs"
+        configs.mkdir()
+        plugin = SpheroidThicknessPlugin()
+        (configs / "processing_parameters.csv").write_text(
+            "Parameter,Value,Stage,Description\n"
+            f"{plugin.csv_key('classifier_version')},rf_20260101,postprocessing,test\n"
+        )
+        widgets = {w.key: w for w in plugin.get_widgets_for_render(tmp_path)}
+        # Class options should reflect the SAVED version, not latest.
+        assert widgets["mitotic_classes"].options == ["old_only_class"]
+        assert widgets["apoptotic_classes"].options == ["old_only_class"]
+
+
+class TestPluginOutputDiscovery:
+    """napari viewer + postprocessing must auto-discover plugin outputs
+    so they can be inspected alongside raw/mask channels and converted
+    to OME-Zarr in the same sweep as pipeline outputs."""
+
+    @pytest.mark.unit
+    def test_scan_mask_directories_includes_plugin_output(self, tmp_path):
+        from bfs2.ui.streamlit_app.pages.visualize import scan_mask_directories
+
+        plugin_dir = tmp_path / "plugin_output" / "spheroid_thickness"
+        plugin_dir.mkdir(parents=True)
+        (plugin_dir / "sample_classification.tif").write_bytes(b"stub")
+        found = scan_mask_directories(tmp_path)
+        assert any(rel == "plugin_output/spheroid_thickness" for _, rel in found)
+
+    @pytest.mark.unit
+    def test_discover_tiff_folders_expands_plugin_output(self, tmp_path):
+        from bfs2.ui.streamlit_app.pages.postprocessing import _discover_tiff_folders
+
+        plugin_dir = tmp_path / "plugin_output" / "spheroid_thickness"
+        plugin_dir.mkdir(parents=True)
+        (plugin_dir / "a_classification.tif").write_bytes(b"stub")
+        other_plugin = tmp_path / "plugin_output" / "intensity_stats"
+        other_plugin.mkdir(parents=True)  # no TIFFs — must be skipped
+
+        folders = _discover_tiff_folders(tmp_path)
+        names = {f["name"] for f in folders}
+        # Plugin output is expanded per-plugin — not listed as a single
+        # top-level folder — and plugins with no TIFFs are skipped.
+        assert "plugin_output/spheroid_thickness" in names
+        assert "plugin_output/intensity_stats" not in names
+        assert "plugin_output" not in names
+        spheroid = next(f for f in folders if f["name"] == "plugin_output/spheroid_thickness")
+        assert spheroid["folder_type"] == "mask"
