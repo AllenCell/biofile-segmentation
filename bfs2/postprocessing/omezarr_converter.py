@@ -677,8 +677,14 @@ def _direct_store_compressed(
 
             try:
                 comp_list = encode_batch_on_gpu(bufs, device_id=gpu_id, level=clevel)
-            except Exception:
-                logger.warning("nvCOMP batch encode failed (device=%d), falling back to sequential.", gpu_id)
+            except Exception as batch_err:
+                logger.warning(
+                    "nvCOMP batch encode failed (device=%d, %d bufs, %.0f MB): %s — falling back to sequential.",
+                    gpu_id,
+                    len(bufs),
+                    sum(len(b) for b in bufs) / (1024 * 1024),
+                    batch_err,
+                )
                 comp_list = [encode_on_gpu(b, device_id=gpu_id, level=clevel) for b in bufs]
 
             for (idx, key, _vol), compressed in zip(batch, comp_list):

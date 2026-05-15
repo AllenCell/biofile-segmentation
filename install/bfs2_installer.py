@@ -254,8 +254,17 @@ class BFS2Installer:
                 except RuntimeError as e:
                     self.log(f"  Existing staged source is unusable: {e}")
                 else:
-                    self.log(f"  Reusing existing staged source at {bfs_dir}")
-                    refresh_needed = False
+                    installed_version = self._read_installed_version(bfs_dir)
+                    expected_version = BFS2_VERSION if BFS2_VERSION != "__VERSION__" else None
+                    if expected_version and installed_version != expected_version:
+                        found = f"v{installed_version}" if installed_version else "an unknown version"
+                        self.log(
+                            f"  Existing staged source is {found}, "
+                            f"but installer expects v{expected_version}. Refreshing..."
+                        )
+                    else:
+                        self.log(f"  Reusing existing staged source at {bfs_dir}")
+                        refresh_needed = False
 
             if refresh_needed:
                 self._copy_source_tree(bundled, bfs_dir)
@@ -272,7 +281,14 @@ class BFS2Installer:
                 raise RuntimeError(f"git clone failed (exit {result.returncode})")
         else:
             self._verify_source_tree(bfs_dir)
-            self.log(f"  BFS2 source already exists at {bfs_dir}")
+            installed_version = self._read_installed_version(bfs_dir)
+            expected_version = BFS2_VERSION if BFS2_VERSION != "__VERSION__" else None
+            if expected_version and installed_version != expected_version:
+                found = f"v{installed_version}" if installed_version else "an unknown version"
+                self.log(f"  Existing source is {found}, but installer expects v{expected_version}. Updating...")
+                self._update_existing_clone(bfs_dir)
+            else:
+                self.log(f"  BFS2 source already exists at {bfs_dir} (v{installed_version})")
 
     def _copy_source_tree(self, src: Path, dst: Path):
         """Copy source tree without preserving any permissions or ACLs.
@@ -424,6 +440,51 @@ class BFS2Installer:
             if matches:
                 return matches[-1]
         return None
+
+    def _read_installed_version(self, bfs_dir: Path) -> str | None:
+        """Read the version from an existing BFS2 source tree's pyproject.toml."""
+        pyproject = bfs_dir / "pyproject.toml"
+        if not pyproject.exists():
+            return None
+        try:
+            import tomllib
+
+            with open(pyproject, "rb") as f:
+                data = tomllib.load(f)
+            return data.get("project", {}).get("version")
+        except (OSError, tomllib.TOMLDecodeError):
+            return None
+
+    def _update_existing_clone(self, bfs_dir: Path):
+        """Update an existing git clone to match BFS2_BRANCH."""
+        try:
+            result = _run(
+                ["git", "fetch", "--depth", "1", "origin", BFS2_BRANCH],
+                cwd=bfs_dir,
+                log_fn=self.log,
+            )
+            if result.returncode == 0:
+                result = _run(
+                    ["git", "checkout", "FETCH_HEAD"],
+                    cwd=bfs_dir,
+                    log_fn=self.log,
+                )
+                if result.returncode == 0:
+                    self._verify_source_tree(bfs_dir)
+                    self.log(f"  Updated to {BFS2_BRANCH}")
+                    return
+        except RuntimeError as e:
+            self.log(f"  Updated checkout failed verification: {e}")
+
+        # Fallback: remove and re-clone
+        self.log(f"  Git update failed; re-cloning from {BFS2_BRANCH}...")
+        shutil.rmtree(bfs_dir)
+        result = _run(
+            ["git", "clone", "--depth", "1", "--branch", BFS2_BRANCH, BFS2_REPO_URL, str(bfs_dir)],
+            log_fn=self.log,
+        )
+        if result.returncode != 0:
+            raise RuntimeError(f"git clone failed (exit {result.returncode})")
 
     def _find_system_python(self) -> str | None:
         """Find a system-installed Python >= 3.12, preferring the requested version."""

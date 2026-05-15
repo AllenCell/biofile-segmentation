@@ -57,7 +57,7 @@ jobs:
         run: pip install pyinstaller
 
       - name: Build installer
-        run: python install/build_installer.py --bundle-source
+        run: python install/build_installer.py --bundle-source --tag "${{ inputs.tag_name }}"
 
       - name: Verify output exists
         shell: bash
