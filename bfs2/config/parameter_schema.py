@@ -439,12 +439,6 @@ class TrackingParameters:
     post_filter_max_area_cv: float = 0.5  # Max area coefficient of variation
     post_filter_max_disp_cv: float = 2.5  # Max displacement CV
 
-    # ===== Post-processing: Phenotype-Based Track Splitting =====
-    phenotype_split: bool = False  # Enable phenotype-based track splitting
-    phenotype_split_predictions: str = ""  # Path to predictions CSV (auto-detected from classify stage)
-    phenotype_split_transitions: str = ""  # Transitions that trigger splits (e.g. "mitotic:interphase")
-    phenotype_split_confidence: float = 0.5  # Minimum prediction confidence for splitting
-
     # ===== Performance =====
     max_workers: int = 4  # Parallel position processing
     async_io: bool = True
@@ -786,12 +780,6 @@ class BFS2Configuration:
 
         if self.segmentation.seg_method not in ["3d", "2d_stitch"]:
             messages.append(f"ERROR: Invalid seg_method: {self.segmentation.seg_method}")
-
-        if not 0.0 <= self.tracking.phenotype_split_confidence <= 1.0:
-            messages.append(
-                f"ERROR: tracking.phenotype_split_confidence={self.tracking.phenotype_split_confidence} is out of range. "
-                "Set a value between 0.0 and 1.0 inclusive."
-            )
 
         return messages
 

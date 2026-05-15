@@ -29,13 +29,3 @@ jobs:
       tag_name: ${{ needs.release-please.outputs.tag_name }}
     permissions:
       contents: write
-
-  build-docker:
-    needs: release-please
-    if: ${{ needs.release-please.outputs.releases_created == 'true' }}
-    uses: ./.github/workflows/docker.yml
-    with:
-      tag_name: ${{ needs.release-please.outputs.tag_name }}
-    permissions:
-      contents: read
-      packages: write

@@ -11,7 +11,7 @@ exclude = ["tests*", "configs*", "scripts*", "install*"]
 
 [project]
 name = "bfs2"
-version = "2.2.0"
+version = "2.1.5"
 description = "BFS2: Bioimage Feature Suite 2 - 3D nuclei segmentation and tracking pipeline"
 authors = [
     {name = "BFS2 Development Team"}
@@ -112,7 +112,6 @@ dependencies = [
 # GPU acceleration (CUDA 13.x)
 gpu = [
     "cupy-cuda13x>=14.0",
-    "cuda-pathfinder>=1.5",
     "torch>=2.11",
     "torchvision>=0.26",
     "nvidia-nvcomp-cu13>=5.1",
@@ -121,21 +120,9 @@ gpu = [
 # Alternative: GPU acceleration (CUDA 12.x)
 gpu-cuda12 = [
     "cupy-cuda12x>=14.0",
-    "cuda-pathfinder>=1.5",
     "torch>=2.11",
     "torchvision>=0.26",
     "nvidia-nvcomp-cu12>=5.1",
-]
-
-# Headless mode (Docker/Beaker - no GUI dependencies)
-headless = [
-    "bfs2[gpu,logging,features,analytics]",
-]
-
-# Beaker integration
-beaker = [
-    "beaker-py>=2.5",
-    "beaker-gantry>=1.9",
 ]
 
 # Structured logging
@@ -217,7 +204,7 @@ installer = [
 
 # All optional dependencies
 all = [
-    "bfs2[gpu,dev,docs,gui,logging,pydantic,fastapi,analytics,features,label-free,beaker]",
+    "bfs2[gpu,dev,docs,gui,logging,pydantic,fastapi,analytics,features,label-free]",
 ]
 
 [project.scripts]
