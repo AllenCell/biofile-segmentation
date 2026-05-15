@@ -1,5 +1,6 @@
 """Tests for bfs2.features.batch_processor module."""
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -8,6 +9,7 @@ from bfs2.features.batch_processor import (
     _derive_compartment_label,
     _estimate_cp_job_bytes_from_mask,
     _normalize_gpu_devices,
+    _postprocess_gpu_df,
     _sanitize_metric_list,
     parse_channels,
     parse_gpu_metrics,
@@ -375,3 +377,114 @@ class TestProcessTimepointCpUnifiedGpuDevice:
                 gpu_device=None,
             )
         mock_pin.assert_not_called()
+
+
+class TestPostprocessGpuDf:
+    """Tests for _postprocess_gpu_df unit conversion."""
+
+    @pytest.mark.unit
+    def test_centroid_columns_converted_to_um(self):
+        """Centroid columns should be multiplied by voxel spacing and renamed."""
+        df = pd.DataFrame(
+            {
+                "timepoint": [1, 1],
+                "object_id": [1, 2],
+                "gpu_centroid_z_C0_nuclei": [100.0, 200.0],
+                "gpu_centroid_y_C0_nuclei": [50.0, 60.0],
+                "gpu_centroid_x_C0_nuclei": [30.0, 40.0],
+                "gpu_voxels_C0_nuclei": [1000, 2000],
+            }
+        )
+        result = _postprocess_gpu_df(
+            df, scene_id=None, voxel_um3=0.125, voxel_xy_um=0.5, voxel_z_um=0.5, source_suffix=""
+        )
+        # Old columns removed
+        assert "gpu_centroid_z_C0_nuclei" not in result.columns
+        # New columns present with correct values
+        assert "gpu_centroid_z_um_C0_nuclei" in result.columns
+        assert "gpu_centroid_y_um_C0_nuclei" in result.columns
+        assert "gpu_centroid_x_um_C0_nuclei" in result.columns
+        np.testing.assert_allclose(result["gpu_centroid_z_um_C0_nuclei"], [50.0, 100.0])
+        np.testing.assert_allclose(result["gpu_centroid_y_um_C0_nuclei"], [25.0, 30.0])
+        np.testing.assert_allclose(result["gpu_centroid_x_um_C0_nuclei"], [15.0, 20.0])
+
+    @pytest.mark.unit
+    def test_centroid_identity_with_unit_spacing(self):
+        """With spacing=1.0, centroid values should be unchanged (just renamed)."""
+        df = pd.DataFrame(
+            {
+                "timepoint": [1],
+                "object_id": [1],
+                "gpu_centroid_z_C0_nuclei": [100.0],
+                "gpu_centroid_y_C0_nuclei": [50.0],
+                "gpu_centroid_x_C0_nuclei": [30.0],
+            }
+        )
+        result = _postprocess_gpu_df(
+            df, scene_id=None, voxel_um3=1.0, voxel_xy_um=1.0, voxel_z_um=1.0, source_suffix=""
+        )
+        np.testing.assert_allclose(result["gpu_centroid_z_um_C0_nuclei"], [100.0])
+        np.testing.assert_allclose(result["gpu_centroid_y_um_C0_nuclei"], [50.0])
+        np.testing.assert_allclose(result["gpu_centroid_x_um_C0_nuclei"], [30.0])
+
+    @pytest.mark.unit
+    def test_bbox_columns_converted_to_um(self):
+        """BBox columns should be multiplied by voxel spacing and renamed."""
+        df = pd.DataFrame(
+            {
+                "timepoint": [1],
+                "object_id": [1],
+                "gpu_bbox_zmin_C0_nuclei": [10.0],
+                "gpu_bbox_zmax_C0_nuclei": [20.0],
+                "gpu_bbox_ymin_C0_nuclei": [5.0],
+                "gpu_bbox_ymax_C0_nuclei": [15.0],
+                "gpu_bbox_xmin_C0_nuclei": [2.0],
+                "gpu_bbox_xmax_C0_nuclei": [12.0],
+            }
+        )
+        result = _postprocess_gpu_df(
+            df, scene_id=None, voxel_um3=0.125, voxel_xy_um=0.5, voxel_z_um=0.5, source_suffix=""
+        )
+        assert "gpu_bbox_zmin_C0_nuclei" not in result.columns
+        assert "gpu_bbox_zmin_um_C0_nuclei" in result.columns
+        np.testing.assert_allclose(result["gpu_bbox_zmin_um_C0_nuclei"], [5.0])
+        np.testing.assert_allclose(result["gpu_bbox_zmax_um_C0_nuclei"], [10.0])
+        np.testing.assert_allclose(result["gpu_bbox_ymin_um_C0_nuclei"], [2.5])
+        np.testing.assert_allclose(result["gpu_bbox_ymax_um_C0_nuclei"], [7.5])
+        np.testing.assert_allclose(result["gpu_bbox_xmin_um_C0_nuclei"], [1.0])
+        np.testing.assert_allclose(result["gpu_bbox_xmax_um_C0_nuclei"], [6.0])
+
+    @pytest.mark.unit
+    def test_volume_conversion_still_works(self):
+        """Volume conversion should not be broken by the signature change."""
+        df = pd.DataFrame(
+            {
+                "timepoint": [1],
+                "object_id": [1],
+                "gpu_voxels_C0_nuclei": [1000],
+            }
+        )
+        result = _postprocess_gpu_df(
+            df, scene_id=None, voxel_um3=0.125, voxel_xy_um=0.5, voxel_z_um=0.5, source_suffix=""
+        )
+        assert "gpu_volume_um3_C0_nuclei" in result.columns
+        np.testing.assert_allclose(result["gpu_volume_um3_C0_nuclei"], [125.0])
+
+    @pytest.mark.unit
+    def test_source_suffix_applied_after_conversion(self):
+        """Source suffix should be applied to converted column names."""
+        df = pd.DataFrame(
+            {
+                "timepoint": [1],
+                "object_id": [1],
+                "gpu_centroid_z_C0_nuclei": [100.0],
+                "gpu_centroid_y_C0_nuclei": [50.0],
+                "gpu_centroid_x_C0_nuclei": [30.0],
+            }
+        )
+        result = _postprocess_gpu_df(
+            df, scene_id=None, voxel_um3=1.0, voxel_xy_um=1.0, voxel_z_um=1.0, source_suffix="_FixedOffset"
+        )
+        assert "gpu_centroid_z_um_C0_nuclei_FixedOffset" in result.columns
+        assert "gpu_centroid_y_um_C0_nuclei_FixedOffset" in result.columns
+        assert "gpu_centroid_x_um_C0_nuclei_FixedOffset" in result.columns

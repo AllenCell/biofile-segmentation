@@ -384,19 +384,22 @@ def _load_and_merge(
     else:
         feat_df = pd.read_csv(features_path)
 
-    # Detect centroid columns (gpu_centroid_* preferred, fallback to centroid_*)
+    # Detect centroid columns (gpu_centroid_*_um preferred, then gpu_centroid_*, fallback to centroid_*)
     centroid_map = {}
     for axis in ("z", "y", "x"):
+        gpu_um_col = f"gpu_centroid_{axis}_um"
         gpu_col = f"gpu_centroid_{axis}"
         std_col = f"centroid_{axis}"
-        if gpu_col in feat_df.columns:
+        if gpu_um_col in feat_df.columns:
+            centroid_map[gpu_um_col] = f"c{axis}"
+        elif gpu_col in feat_df.columns:
             centroid_map[gpu_col] = f"c{axis}"
         elif std_col in feat_df.columns:
             centroid_map[std_col] = f"c{axis}"
         else:
             raise ValueError(
                 f"Features file missing centroid column for {axis}. "
-                f"Expected '{gpu_col}' or '{std_col}'. "
+                f"Expected '{gpu_um_col}', '{gpu_col}', or '{std_col}'. "
                 f"Found columns: {list(feat_df.columns)[:20]}"
             )
 

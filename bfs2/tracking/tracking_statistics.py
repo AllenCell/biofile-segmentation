@@ -267,10 +267,10 @@ def compute_track_statistics_gpu(
                 "timepoint": nucleus.timepoint,
                 "object_id": nucleus.label_id,
                 "track_id": track_id,
-                # Centroid position (z, y, x order in Nucleus)
-                "centroid_z": float(centroid[0]),
-                "centroid_y": float(centroid[1]),
-                "centroid_x": float(centroid[2]),
+                # Centroid position (z, y, x order in Nucleus), scaled to physical units
+                "centroid_z": round(float(centroid[0]) * float(spacing_zyx[0]), 3),
+                "centroid_y": round(float(centroid[1]) * float(spacing_zyx[1]), 3),
+                "centroid_x": round(float(centroid[2]) * float(spacing_zyx[2]), 3),
                 "area": nucleus.area,
                 "volume_ratio_to_median": (
                     round(nucleus.area / timepoint_median_area[nucleus.timepoint], 3)

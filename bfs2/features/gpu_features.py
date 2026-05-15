@@ -89,6 +89,8 @@ def compute_gpu_metrics(
     image: np.ndarray,
     metrics: list[str],
     voxel_volume_um3: float = 1.0,
+    voxel_xy_um: float = 1.0,
+    voxel_z_um: float = 1.0,
 ) -> dict[int, dict[str, Any]]:
     """
     Compute GPU-accelerated metrics for labeled objects.
@@ -165,23 +167,29 @@ def compute_gpu_metrics(
                 total_intensity = cp.sum(intensities)
 
                 if total_intensity > 0:
-                    obj_metrics["gpu_centroid_z"] = float((cp.sum(z_coords * intensities) / total_intensity).get())
-                    obj_metrics["gpu_centroid_y"] = float((cp.sum(y_coords * intensities) / total_intensity).get())
-                    obj_metrics["gpu_centroid_x"] = float((cp.sum(x_coords * intensities) / total_intensity).get())
+                    obj_metrics["gpu_centroid_z_um"] = round(
+                        float((cp.sum(z_coords * intensities) / total_intensity).get()) * voxel_z_um, 3
+                    )
+                    obj_metrics["gpu_centroid_y_um"] = round(
+                        float((cp.sum(y_coords * intensities) / total_intensity).get()) * voxel_xy_um, 3
+                    )
+                    obj_metrics["gpu_centroid_x_um"] = round(
+                        float((cp.sum(x_coords * intensities) / total_intensity).get()) * voxel_xy_um, 3
+                    )
                 else:
-                    obj_metrics["gpu_centroid_z"] = float(cp.mean(z_coords).get())
-                    obj_metrics["gpu_centroid_y"] = float(cp.mean(y_coords).get())
-                    obj_metrics["gpu_centroid_x"] = float(cp.mean(x_coords).get())
+                    obj_metrics["gpu_centroid_z_um"] = round(float(cp.mean(z_coords).get()) * voxel_z_um, 3)
+                    obj_metrics["gpu_centroid_y_um"] = round(float(cp.mean(y_coords).get()) * voxel_xy_um, 3)
+                    obj_metrics["gpu_centroid_x_um"] = round(float(cp.mean(x_coords).get()) * voxel_xy_um, 3)
 
             # Bounding box
             if "bbox" in metrics:
                 z_coords, y_coords, x_coords = cp.where(label_mask)
-                obj_metrics["gpu_bbox_z_min"] = int(cp.min(z_coords).get())
-                obj_metrics["gpu_bbox_z_max"] = int(cp.max(z_coords).get())
-                obj_metrics["gpu_bbox_y_min"] = int(cp.min(y_coords).get())
-                obj_metrics["gpu_bbox_y_max"] = int(cp.max(y_coords).get())
-                obj_metrics["gpu_bbox_x_min"] = int(cp.min(x_coords).get())
-                obj_metrics["gpu_bbox_x_max"] = int(cp.max(x_coords).get())
+                obj_metrics["gpu_bbox_z_min_um"] = round(int(cp.min(z_coords).get()) * voxel_z_um, 3)
+                obj_metrics["gpu_bbox_z_max_um"] = round(int(cp.max(z_coords).get()) * voxel_z_um, 3)
+                obj_metrics["gpu_bbox_y_min_um"] = round(int(cp.min(y_coords).get()) * voxel_xy_um, 3)
+                obj_metrics["gpu_bbox_y_max_um"] = round(int(cp.max(y_coords).get()) * voxel_xy_um, 3)
+                obj_metrics["gpu_bbox_x_min_um"] = round(int(cp.min(x_coords).get()) * voxel_xy_um, 3)
+                obj_metrics["gpu_bbox_x_max_um"] = round(int(cp.max(x_coords).get()) * voxel_xy_um, 3)
 
             results[label_int] = obj_metrics
 
@@ -229,23 +237,29 @@ def compute_gpu_metrics(
                 total_intensity = xp_sum(intensities)
 
                 if total_intensity > 0:
-                    obj_metrics["gpu_centroid_z"] = float(xp_sum(z_coords * intensities) / total_intensity)
-                    obj_metrics["gpu_centroid_y"] = float(xp_sum(y_coords * intensities) / total_intensity)
-                    obj_metrics["gpu_centroid_x"] = float(xp_sum(x_coords * intensities) / total_intensity)
+                    obj_metrics["gpu_centroid_z_um"] = round(
+                        float(xp_sum(z_coords * intensities) / total_intensity) * voxel_z_um, 3
+                    )
+                    obj_metrics["gpu_centroid_y_um"] = round(
+                        float(xp_sum(y_coords * intensities) / total_intensity) * voxel_xy_um, 3
+                    )
+                    obj_metrics["gpu_centroid_x_um"] = round(
+                        float(xp_sum(x_coords * intensities) / total_intensity) * voxel_xy_um, 3
+                    )
                 else:
-                    obj_metrics["gpu_centroid_z"] = float(xp_mean(z_coords))
-                    obj_metrics["gpu_centroid_y"] = float(xp_mean(y_coords))
-                    obj_metrics["gpu_centroid_x"] = float(xp_mean(x_coords))
+                    obj_metrics["gpu_centroid_z_um"] = round(float(xp_mean(z_coords)) * voxel_z_um, 3)
+                    obj_metrics["gpu_centroid_y_um"] = round(float(xp_mean(y_coords)) * voxel_xy_um, 3)
+                    obj_metrics["gpu_centroid_x_um"] = round(float(xp_mean(x_coords)) * voxel_xy_um, 3)
 
             if "bbox" in metrics:
                 xp = get_array_module_from_array(label_mask)
                 z_coords, y_coords, x_coords = xp.where(label_mask)
-                obj_metrics["gpu_bbox_z_min"] = int(xp_min(z_coords))
-                obj_metrics["gpu_bbox_z_max"] = int(xp_max(z_coords))
-                obj_metrics["gpu_bbox_y_min"] = int(xp_min(y_coords))
-                obj_metrics["gpu_bbox_y_max"] = int(xp_max(y_coords))
-                obj_metrics["gpu_bbox_x_min"] = int(xp_min(x_coords))
-                obj_metrics["gpu_bbox_x_max"] = int(xp_max(x_coords))
+                obj_metrics["gpu_bbox_z_min_um"] = round(int(xp_min(z_coords)) * voxel_z_um, 3)
+                obj_metrics["gpu_bbox_z_max_um"] = round(int(xp_max(z_coords)) * voxel_z_um, 3)
+                obj_metrics["gpu_bbox_y_min_um"] = round(int(xp_min(y_coords)) * voxel_xy_um, 3)
+                obj_metrics["gpu_bbox_y_max_um"] = round(int(xp_max(y_coords)) * voxel_xy_um, 3)
+                obj_metrics["gpu_bbox_x_min_um"] = round(int(xp_min(x_coords)) * voxel_xy_um, 3)
+                obj_metrics["gpu_bbox_x_max_um"] = round(int(xp_max(x_coords)) * voxel_xy_um, 3)
 
             results[label_int] = obj_metrics
 
@@ -322,10 +336,17 @@ def run_feature_extraction(args) -> str | None:
     if "int_max" in metrics or "max" in metrics:
         fieldnames.append("gpu_int_max")
     if "centroid" in metrics:
-        fieldnames.extend(["gpu_centroid_z", "gpu_centroid_y", "gpu_centroid_x"])
+        fieldnames.extend(["gpu_centroid_z_um", "gpu_centroid_y_um", "gpu_centroid_x_um"])
     if "bbox" in metrics:
         fieldnames.extend(
-            ["gpu_bbox_z_min", "gpu_bbox_z_max", "gpu_bbox_y_min", "gpu_bbox_y_max", "gpu_bbox_x_min", "gpu_bbox_x_max"]
+            [
+                "gpu_bbox_z_min_um",
+                "gpu_bbox_z_max_um",
+                "gpu_bbox_y_min_um",
+                "gpu_bbox_y_max_um",
+                "gpu_bbox_x_min_um",
+                "gpu_bbox_x_max_um",
+            ]
         )
 
     # Add channel suffix for multi-channel
@@ -415,7 +436,7 @@ def run_feature_extraction(args) -> str | None:
                     continue
 
                 # Compute metrics
-                obj_metrics = compute_gpu_metrics(mask, image, metrics, voxel_volume)
+                obj_metrics = compute_gpu_metrics(mask, image, metrics, voxel_volume, xy, z)
 
                 # Store with channel suffix if multi-channel
                 for label, mets in obj_metrics.items():

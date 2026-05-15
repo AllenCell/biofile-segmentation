@@ -5226,6 +5226,13 @@ def render_file_table(df: pd.DataFrame, params: dict):
             help="Calculate crop coordinates for all selected files (enable crop first)",
         ):
             action_params = _sync_load_data_widget_params(save=True)
+            # Re-assert CSV mode after batch sync (mirror keys may be stale)
+            set_param("input_mode", "CSV File of Paths")
+            _csv_fp = get_state("csv_filepath", "")
+            if _csv_fp:
+                set_param("raw", _csv_fp)
+                set_param("file_list_csv", _csv_fp)
+            action_params = get_params()
             calculate_crop_for_all_files(action_params)
             st.rerun()
     with btn_cols[4]:
@@ -5411,17 +5418,20 @@ def render_file_table(df: pd.DataFrame, params: dict):
         project_root = get_state("project_root", "project")
         set_param("project_root", str(project_root))
 
-        # Ensure input_mode is saved
-        input_mode = st.session_state.get("input_mode", get_param(params, "input_mode", "CSV File of Paths"))
-        set_param("input_mode", input_mode)
+        # Batch-sync all widget values first (may collect stale mirrors for
+        # input_mode / raw / file_list_csv since those widgets don't render
+        # in CSV mode under those canonical keys).
+        final_params = _sync_load_data_widget_params(save=True, backup=True)
 
-        # Always update raw and file_list_csv to current CSV path
+        # Override input_mode / raw / file_list_csv AFTER the batch update
+        # so these authoritative values aren't clobbered by stale session
+        # state mirrors that _collect_from_session may have picked up.
+        set_param("input_mode", "CSV File of Paths")
         csv_filepath = get_state("csv_filepath", "")
         if csv_filepath:
             set_param("raw", csv_filepath)
             set_param("file_list_csv", csv_filepath)
-
-        final_params = _sync_load_data_widget_params(save=True, backup=True)
+        final_params = get_params()
 
         # Auto-calculate crop for all files if crop is enabled
         crop_enabled = str(get_param(final_params, "crop_enabled", "false")).lower() == "true"

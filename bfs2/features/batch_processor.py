@@ -367,9 +367,11 @@ def _postprocess_gpu_df(
     df: pd.DataFrame,
     scene_id: str | None,
     voxel_um3: float,
+    voxel_xy_um: float,
+    voxel_z_um: float,
     source_suffix: str,
 ) -> pd.DataFrame:
-    """Post-process a GPU feature DataFrame: scene_id, voxel→µm³, suffix, rounding."""
+    """Post-process a GPU feature DataFrame: scene_id, voxel→µm³, centroid/bbox→µm, suffix, rounding."""
     if scene_id:
         df.insert(0, "scene_id", scene_id)
 
@@ -381,6 +383,33 @@ def _postprocess_gpu_df(
         df[new_col] = df[c].astype(np.float64) * voxel_um3
         df.drop(columns=[c], inplace=True)
 
+    # Convert centroids: voxel → µm
+    for prefix, scale in [
+        ("gpu_centroid_z", voxel_z_um),
+        ("gpu_centroid_y", voxel_xy_um),
+        ("gpu_centroid_x", voxel_xy_um),
+    ]:
+        cols = [c for c in df.columns if c.startswith(prefix)]
+        for c in cols:
+            new_col = c.replace(prefix, f"{prefix}_um", 1)
+            df[new_col] = df[c].astype(np.float64) * scale
+            df.drop(columns=[c], inplace=True)
+
+    # Convert bounding box: voxel → µm
+    for prefix, scale in [
+        ("gpu_bbox_zmin", voxel_z_um),
+        ("gpu_bbox_zmax", voxel_z_um),
+        ("gpu_bbox_ymin", voxel_xy_um),
+        ("gpu_bbox_ymax", voxel_xy_um),
+        ("gpu_bbox_xmin", voxel_xy_um),
+        ("gpu_bbox_xmax", voxel_xy_um),
+    ]:
+        cols = [c for c in df.columns if c.startswith(prefix)]
+        for c in cols:
+            new_col = c.replace(prefix, f"{prefix}_um", 1)
+            df[new_col] = df[c].astype(np.float64) * scale
+            df.drop(columns=[c], inplace=True)
+
     # Add source suffix to gpu_* columns
     if source_suffix:
         rename_map = {}
@@ -390,8 +419,12 @@ def _postprocess_gpu_df(
         if rename_map:
             df.rename(columns=rename_map, inplace=True)
 
-    # Round volume and mean columns
-    round_cols = [c for c in df.columns if "gpu_volume_um3_C" in c or "gpu_int_mean_C" in c]
+    # Round spatial and mean columns
+    round_cols = [
+        c
+        for c in df.columns
+        if "gpu_volume_um3_C" in c or "gpu_int_mean_C" in c or "gpu_centroid_" in c or "gpu_bbox_" in c
+    ]
     for c in round_cols:
         df[c] = pd.to_numeric(df[c], errors="coerce").round(3)
 
@@ -926,7 +959,7 @@ def run_feature_extraction(args) -> None:
                 if df is None:
                     continue
 
-                df = _postprocess_gpu_df(df, scene_id, voxel_um3, source_suffix)
+                df = _postprocess_gpu_df(df, scene_id, voxel_um3, xy, z, source_suffix)
 
                 tp = int(df["timepoint"].iloc[0])
                 pending_by_tp[tp] = df
@@ -1031,7 +1064,7 @@ def _run_gpu_features_flat(
     ctx = mp.get_context("spawn")
     submit_counter = 0
     task_idx = 0
-    task_meta: dict = {}  # future -> (scene_idx, comp_label, scene_id, voxel_um3, source_suffix)
+    task_meta: dict = {}  # future -> (scene_idx, comp_label, scene_id, voxel_um3, voxel_xy_um, voxel_z_um, source_suffix)
 
     pbar = tqdm(total=total_tasks, desc="Features (flat)", unit="task", smoothing=0.1, file=sys.stderr, position=0)
 
@@ -1058,6 +1091,8 @@ def _run_gpu_features_flat(
                 free_gpu_between_tp,
                 mask_type,
                 voxel_um3,
+                voxel_xy_um,
+                voxel_z_um,
                 source_suffix,
             ) = t
             device = gpu_devices[submit_counter % len(gpu_devices)] if gpu else None
@@ -1077,7 +1112,7 @@ def _run_gpu_features_flat(
                 mask_type,
                 device,
             )
-            task_meta[fut] = (scene_idx, comp_label, scene_id, voxel_um3, source_suffix)
+            task_meta[fut] = (scene_idx, comp_label, scene_id, voxel_um3, voxel_xy_um, voxel_z_um, source_suffix)
             pending.add(fut)
             return True
 
@@ -1096,7 +1131,7 @@ def _run_gpu_features_flat(
 
             done, pending = wait(pending, return_when=FIRST_COMPLETED)
             for fut in done:
-                scene_idx, comp_label, scene_id, voxel_um3, source_suffix = task_meta.pop(fut)
+                scene_idx, comp_label, scene_id, voxel_um3, voxel_xy_um, voxel_z_um, source_suffix = task_meta.pop(fut)
                 try:
                     df = fut.result()
                 except Exception as e:
@@ -1104,7 +1139,7 @@ def _run_gpu_features_flat(
                     df = None
                 pbar.update(1)
                 if df is not None:
-                    df = _postprocess_gpu_df(df, scene_id, voxel_um3, source_suffix)
+                    df = _postprocess_gpu_df(df, scene_id, voxel_um3, voxel_xy_um, voxel_z_um, source_suffix)
                     key = (scene_idx, comp_label)
                     results.setdefault(key, []).append(df)
 
@@ -2463,6 +2498,8 @@ def run_feature_extraction_pipeline(
                         _free_gpu_between_tp,  # free_gpu_between_tp
                         compartment["label"],  # mask_type
                         _voxel_um3,  # voxel_um3
+                        xy,  # voxel_xy_um
+                        z,  # voxel_z_um
                         _source_suffix,  # source_suffix
                     )
                 )
