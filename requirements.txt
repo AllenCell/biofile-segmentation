@@ -15,8 +15,8 @@ attrs==25.1.0
 babel==2.17.0
 backrefs==5.9
 beautifulsoup4==4.14.2
-bioio==3.1.0
-bioio-base==3.1.0
+bioio==3.0.0
+bioio-base==3.0.0
 bioio-czi==2.4.2
 bioio-nd2==1.5.0
 bioio-ome-zarr==1.1.0
@@ -38,7 +38,7 @@ colorama==0.4.6
 comm==0.2.2
 contourpy==1.3.1
 cssselect2==0.8.0
-cupy-cuda13x>=13.0.0; sys_platform != 'darwin'
+cupy-cuda13x==13.3.0; sys_platform != 'darwin'
 cvxopt==1.3.2
 cycler==0.12.1
 dask==2025.2.0
@@ -186,7 +186,6 @@ roman-numerals-py==3.1.0
 rpds-py==0.23.1
 s3fs==2025.2.0
 scikit-image==0.22.0
-scikit-learn==1.6.1
 scipy==1.15.2
 segment-anything==1.0
 semver==3.0.4

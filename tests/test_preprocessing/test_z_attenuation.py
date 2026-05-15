@@ -6,12 +6,11 @@ Tests the z-attenuation and photobleaching correction wrapper including:
 - Batch processing
 """
 
-from pathlib import Path
-from unittest.mock import MagicMock, Mock, patch
-
-import numpy as np
-import pandas as pd
 import pytest
+import numpy as np
+from pathlib import Path
+from unittest.mock import Mock, patch, MagicMock
+import pandas as pd
 
 
 @pytest.mark.unit

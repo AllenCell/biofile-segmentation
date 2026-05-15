@@ -3,12 +3,11 @@
 These tests validate core tracking functionality using synthetic data.
 """
 
-import os
-import sys
-from unittest.mock import patch
-
 import numpy as np
 import pytest
+import sys
+import os
+from unittest.mock import patch
 
 # Skip all tests in this module if scipy is not available (required for tracking)
 scipy = pytest.importorskip("scipy", reason="scipy not installed")
@@ -18,7 +17,6 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '../.
 
 # Force CPU mode for tests to avoid CUDA driver issues in CI
 import bfs2.tracking.nucleus_tracker as tracker_module
-
 tracker_module.USE_GPU = False
 
 from bfs2.tracking import Nucleus, NucleusTracker, extract_nuclei_from_mask
@@ -88,7 +86,7 @@ def test_first_timepoint_tracking():
     tracker = NucleusTracker(search_radius=50.0)
 
     tracker.add_timepoint(1, nuclei, mask)
-    tracker.track_timepoint(1)
+    committed = tracker.track_timepoint(1)
 
     assert len(tracker.tracks) == 1
     assert tracker.next_track_id == 2

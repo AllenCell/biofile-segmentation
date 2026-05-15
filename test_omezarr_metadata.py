@@ -12,6 +12,7 @@ Requirements (install first if needed):
 """
 
 import sys
+from pathlib import Path
 
 
 def test_omezarr_metadata(url: str) -> dict:
@@ -52,7 +53,7 @@ def test_omezarr_metadata(url: str) -> dict:
             # For s3:// URLs, would need fs_kwargs=dict(anon=True)
             if url.startswith('s3://'):
                 print("Opening with S3 filesystem (anonymous access)...")
-                img = BioImage(url, fs_kwargs={"anon": True})
+                img = BioImage(url, fs_kwargs=dict(anon=True))
             else:
                 print("Opening with HTTP filesystem (public URL)...")
                 img = BioImage(url)
@@ -84,7 +85,7 @@ def test_omezarr_metadata(url: str) -> dict:
         print("\nMETADATA FOUND:")
         print(f"  Shape: {img.shape}")
         print(f"  Dimensions: {img.dims.order}")
-        print("  Pixel sizes (µm):")
+        print(f"  Pixel sizes (µm):")
         print(f"    X: {img.physical_pixel_sizes.X}")
         print(f"    Y: {img.physical_pixel_sizes.Y}")
         print(f"    Z: {img.physical_pixel_sizes.Z}")

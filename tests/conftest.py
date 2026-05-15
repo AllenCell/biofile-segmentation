@@ -4,13 +4,13 @@ This module provides reusable fixtures for generating synthetic data,
 managing temporary directories, and providing common test parameters.
 """
 
+import pytest
+import numpy as np
 import tempfile
 from pathlib import Path
-from typing import Any
-
-import numpy as np
-import pytest
+from typing import Dict, Any, Tuple
 import tifffile
+
 
 # ============================================================================
 # Synthetic Data Fixtures
@@ -104,7 +104,7 @@ def synthetic_time_series() -> np.ndarray:
 
 
 @pytest.fixture
-def synthetic_nuclei_series() -> tuple[np.ndarray, np.ndarray]:
+def synthetic_nuclei_series() -> Tuple[np.ndarray, np.ndarray]:
     """Generate synthetic time series with moving nuclei.
 
     Returns
@@ -223,7 +223,7 @@ def test_data_dir():
 # ============================================================================
 
 @pytest.fixture
-def sample_parameters() -> dict[str, Any]:
+def sample_parameters() -> Dict[str, Any]:
     """Provide default test parameters for BFS2 pipeline.
 
     Returns
@@ -261,7 +261,7 @@ def sample_parameters() -> dict[str, Any]:
 
 
 @pytest.fixture
-def minimal_parameters() -> dict[str, str]:
+def minimal_parameters() -> Dict[str, str]:
     """Provide minimal parameters for quick testing.
 
     Returns

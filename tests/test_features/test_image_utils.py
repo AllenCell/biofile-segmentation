@@ -4,19 +4,19 @@ Unit tests for bfs2.features.image_utils module.
 Tests normalization, array conversion, and file path utilities.
 """
 
-import numpy as np
 import pytest
+import numpy as np
 
 # Skip all tests in this module if required dependencies are not available
 pytest.importorskip("scipy", reason="scipy not installed")
 
 from bfs2.features.image_utils import (
-    _extract_timepoint_from_filename,
+    normalize,
     as_zyx_from_any,
-    format_dir_path,
     is_ome_tiff,
     is_plain_tiff,
-    normalize,
+    format_dir_path,
+    _extract_timepoint_from_filename,
 )
 
 

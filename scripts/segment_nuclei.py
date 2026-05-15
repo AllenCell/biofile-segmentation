@@ -23,19 +23,43 @@ Examples:
 
 import argparse
 import logging
+import os
 import sys
 import time
 from pathlib import Path
+from typing import Optional, List, Tuple
 
 # Add parent directory to path for imports
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+from bfs2.segmentation import (
+    eval_3d_flows,
+    eval_2d_stitched,
+    detect_roi_smart,
+    detect_multi_roi_smart,
+    preprocess_flow_volume,
+    preprocess_stitched_volume,
+    detect_merged_nuclei_gpu,
+    create_merged_nucleus_crop_gpu,
+    preprocess_merged_nucleus_crop,
+    eval_3d_flows_for_resegmentation,
+    integrate_resegmented_results_gpu,
+    filter_single_slice_objects,
+    save_merged_analysis,
+    save_merged_nucleus_crops,
+    standardize_to_zcyx,
+    crop_volume,
+)
 
-import glob as glob_module
-
-import tifffile
 from cellpose import models
+import tifffile
+import numpy as np
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from tqdm import tqdm
+import glob as glob_module
+import gc
+import torch
+
 
 logger = logging.getLogger(__name__)
 
@@ -339,7 +363,7 @@ def parse_arguments() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def validate_timepoint_arguments(args: argparse.Namespace, total_files: int) -> tuple[bool, str | None]:
+def validate_timepoint_arguments(args: argparse.Namespace, total_files: int) -> Tuple[bool, Optional[str]]:
     """
     Validate timepoint selection arguments.
 
@@ -389,7 +413,7 @@ def validate_timepoint_arguments(args: argparse.Namespace, total_files: int) -> 
     return True, None
 
 
-def filter_files_by_timepoints(tiff_files: list[str], args: argparse.Namespace) -> list[str]:
+def filter_files_by_timepoints(tiff_files: List[str], args: argparse.Namespace) -> List[str]:
     """
     Filter TIFF files based on timepoint selection arguments.
 
@@ -408,7 +432,7 @@ def filter_files_by_timepoints(tiff_files: list[str], args: argparse.Namespace) 
 
     elif args.specific_timepoints is not None:
         timepoints = [int(tp.strip()) for tp in args.specific_timepoints.split(',')]
-        timepoints = sorted(set(timepoints))
+        timepoints = sorted(list(set(timepoints)))
 
         filtered_files = []
         for tp in timepoints:
@@ -443,7 +467,7 @@ def setup_logging(verbose: bool = True, debug: bool = False) -> None:
     )
 
 
-def parse_tuple(s: str) -> tuple[int, ...]:
+def parse_tuple(s: str) -> Tuple[int, ...]:
     """Parse comma-separated string into tuple of integers."""
     return tuple(int(x.strip()) for x in s.split(','))
 
@@ -469,7 +493,7 @@ def main():
     # Load Cellpose model
     logger.info(f"Loading Cellpose model from: {args.model}")
     try:
-        models.CellposeModel(gpu=True, pretrained_model=args.model)
+        model = models.CellposeModel(gpu=True, pretrained_model=args.model)
         logger.info("Model loaded successfully")
     except Exception as e:
         logger.error(f"Failed to load model: {e}")
@@ -503,8 +527,8 @@ def main():
     logger.info(f"Processing {len(tiff_files)} file(s)")
 
     # Parse tuple arguments
-    parse_tuple(args.roi_padding)
-    parse_tuple(args.merged_padding)
+    roi_padding = parse_tuple(args.roi_padding)
+    merged_padding = parse_tuple(args.merged_padding)
 
     # Process files
     logger.info("Starting segmentation pipeline...")
@@ -525,7 +549,7 @@ def main():
             # For now, this is a simplified version showing the structure
 
             # Save output
-            output_path / f"{base_name}_cp_mask.tif"
+            output_file = output_path / f"{base_name}_cp_mask.tif"
             # tifffile.imwrite(output_file, masks, compression='zlib')
 
             success_count += 1
