@@ -507,6 +507,7 @@ def generate_manifest_from_project(
     manifest_name: str | None = None,
     include_raw: bool = True,
     include_masks: bool = True,
+    include_plugin_outputs: bool = True,
     parameters: dict[str, Any] | None = None,
     output_callback: Callable[[str], None] | None = None,
 ) -> dict[str, Path]:
@@ -613,4 +614,116 @@ def generate_manifest_from_project(
             if output_callback:
                 output_callback(f"Generated mask manifest: {actual_mask_path}")
 
+    # Scan for plugin outputs (both converted zarrs and non-raster file
+    # artifacts). Tables, plots, arrays, and metadata are emitted as
+    # item_type="file" entries so the combined plugin manifest lists
+    # every artifact a plugin produced, not just the TIFFs that went
+    # through OME-Zarr conversion.
+    if include_plugin_outputs:
+        plugin_items = _collect_plugin_output_items(project_root, output_callback)
+        if plugin_items:
+            plugin_manifest_path = output_path.parent / f"{output_path.stem}_plugin{ext}"
+            network_plugin_path = network_base_path
+            actual_plugin_path = generate_manifest(
+                zarr_items=plugin_items,
+                output_path=plugin_manifest_path,
+                format=format,
+                network_base_path=network_plugin_path,
+                manifest_name=f"{manifest_name}_plugin_outputs",
+                workflow_name="BFS2 Pipeline",
+                parameters=parameters,
+            )
+            manifests["plugin"] = actual_plugin_path
+            if output_callback:
+                output_callback(f"Generated plugin manifest: {actual_plugin_path}")
+
     return manifests
+
+
+def _collect_plugin_output_items(
+    project_root: Path,
+    output_callback: Callable[[str], None] | None = None,
+) -> list[dict[str, Any]]:
+    """Inventory plugin outputs: converted zarrs + non-raster artifact files."""
+    from bfs2.postprocessing.plugin_manifest import discover_plugin_outputs
+
+    items: list[dict[str, Any]] = []
+
+    # Zarrs already produced from plugin images/ and labels/ folders by
+    # the OME-Zarr pass. These live under ZarrOut/plugin_output/<slug>/...
+    zarr_plugin_root = project_root / "ZarrOut" / "plugin_output"
+    if zarr_plugin_root.is_dir():
+        for plugin_zarr_dir in sorted(zarr_plugin_root.iterdir()):
+            if not plugin_zarr_dir.is_dir():
+                continue
+            plugin_id = plugin_zarr_dir.name
+            for zarr_item in scan_zarr_outputs(plugin_zarr_dir, recursive=True):
+                zarr_item["artifact_group"] = plugin_id
+                zarr_item["manifest_location_name"] = f"{plugin_id}/{zarr_item['relative_path']}"
+                # Re-base relative_path to project_root so copy_to_network puts
+                # these under ZarrOut/plugin_output/... at the destination too.
+                zarr_path = Path(zarr_item["path"])
+                try:
+                    zarr_item["relative_path"] = zarr_path.relative_to(project_root).as_posix()
+                except ValueError:
+                    pass
+                items.append(zarr_item)
+
+    # Non-raster artifacts: tables, plots, arrays, metadata. Include any
+    # per-plugin manifest.json too so a downstream tool can reconstruct
+    # the full inventory even if it only consumes this combined manifest.
+    entries = discover_plugin_outputs(project_root)
+    for entry in entries:
+        if entry["kind"] in ("images", "labels"):
+            continue  # handled by the zarr pass above
+        plugin_id = entry["plugin_id"]
+        for file_path in entry["files"]:
+            try:
+                rel_path = file_path.relative_to(project_root).as_posix()
+            except ValueError:
+                rel_path = file_path.name
+            try:
+                size_bytes = file_path.stat().st_size
+            except OSError:
+                size_bytes = 0
+            items.append(
+                {
+                    "name": file_path.stem,
+                    "path": str(file_path),
+                    "relative_path": rel_path,
+                    "size_mb": round(size_bytes / (1024 * 1024), 4),
+                    "item_type": "file",
+                    "artifact_group": plugin_id,
+                    "manifest_location_name": f"{plugin_id}/{entry['kind']}/{file_path.name}",
+                }
+            )
+
+    # Include per-plugin manifest.json files if present.
+    plugin_output_root = project_root / "plugin_output"
+    if plugin_output_root.is_dir():
+        for plugin_dir in sorted(plugin_output_root.iterdir()):
+            if not plugin_dir.is_dir():
+                continue
+            mf = plugin_dir / "manifest.json"
+            if not mf.is_file():
+                continue
+            try:
+                rel_path = mf.relative_to(project_root).as_posix()
+            except ValueError:
+                rel_path = mf.name
+            size_bytes = mf.stat().st_size
+            items.append(
+                {
+                    "name": f"{plugin_dir.name}_manifest",
+                    "path": str(mf),
+                    "relative_path": rel_path,
+                    "size_mb": round(size_bytes / (1024 * 1024), 4),
+                    "item_type": "file",
+                    "artifact_group": plugin_dir.name,
+                    "manifest_location_name": f"{plugin_dir.name}/manifest.json",
+                }
+            )
+
+    if output_callback and items:
+        output_callback(f"Found {len(items)} plugin artifact(s) across ZarrOut + plugin_output")
+    return items

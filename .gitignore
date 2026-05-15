@@ -172,6 +172,7 @@ benchmark_results_*.txt
 # Output directories
 output/
 results/
+bench_results/
 project/
 project2/
 projectemt/

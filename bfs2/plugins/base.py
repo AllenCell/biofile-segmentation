@@ -6,8 +6,8 @@ Plugin authors subclass BFS2Plugin, declare GUI widgets via PluginWidget
 dataclasses, and implement a run() method.
 
 Naming Convention:
-    - File names: ``plugin_<snake_case_name>.py`` (e.g. ``plugin_intensity_stats.py``)
-    - Class names: ``<PascalCase>Plugin`` (e.g. ``IntensityStatsPlugin``)
+    - File names: ``plugin_<snake_case_name>.py`` (e.g. ``plugin_threshold_filter.py``)
+    - Class names: ``<PascalCase>Plugin`` (e.g. ``ThresholdFilterPlugin``)
     - Plugin name: Human-readable (e.g. ``"Intensity Statistics"``)
     - Widget keys: ``snake_case`` (e.g. ``"percentile_low"``)
     - CSV param keys: auto-generated as ``plugin_<id>_<widget_key>``
@@ -34,6 +34,8 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
+
+from .output_layout import ArtifactKind, PluginOutputLayout
 
 
 def _slugify(name: str) -> str:
@@ -89,6 +91,23 @@ class PluginWidget:
 
 
 @dataclass
+class PluginArtifact:
+    """A single artifact produced by a plugin run.
+
+    Attributes:
+        path: Absolute path to the file or directory.
+        kind: Semantic category; one of ``images``, ``labels``, ``tables``,
+            ``plots``, ``arrays``, ``metadata``. Determines how
+            postprocessing handles the artifact.
+        description: Optional short description for the manifest.
+    """
+
+    path: Path
+    kind: ArtifactKind
+    description: str = ""
+
+
+@dataclass
 class PluginResult:
     """Result returned by a plugin execution.
 
@@ -96,12 +115,16 @@ class PluginResult:
         success: Whether the plugin ran successfully.
         error_message: Error description if success is False.
         output_paths: Map of output name to file path (e.g. {"csv": Path(...)}).
+            Kept for UI display; prefer ``artifacts`` for structured iteration.
+        artifacts: Full inventory of files/dirs produced, tagged by kind.
+            Used by the plugin manifest writer and postprocessing discovery.
         summary: Arbitrary metrics or messages for display in the UI.
     """
 
     success: bool = True
     error_message: str | None = None
     output_paths: dict[str, Path] = field(default_factory=dict)
+    artifacts: list[PluginArtifact] = field(default_factory=list)
     summary: dict[str, Any] = field(default_factory=dict)
 
 
@@ -113,8 +136,8 @@ class BFS2Plugin(ABC):
     the analysis logic.
 
     Naming Convention:
-        - File: ``plugin_<snake_name>.py`` (e.g. ``plugin_intensity_stats.py``)
-        - Class: ``<PascalName>Plugin`` (e.g. ``IntensityStatsPlugin``)
+        - File: ``plugin_<snake_name>.py`` (e.g. ``plugin_threshold_filter.py``)
+        - Class: ``<PascalName>Plugin`` (e.g. ``ThresholdFilterPlugin``)
         - name: Human-readable string (e.g. ``"Intensity Statistics"``)
 
     Class Attributes:
@@ -128,6 +151,7 @@ class BFS2Plugin(ABC):
     description: str = ""
     version: str = "0.1.0"
     author: str = ""
+    output_slug: str | None = None
 
     @property
     def plugin_id(self) -> str:
@@ -139,6 +163,27 @@ class BFS2Plugin(ABC):
         Example: "Intensity Statistics" -> "intensity_statistics"
         """
         return _slugify(self.name)
+
+    @property
+    def output_dir_name(self) -> str:
+        """Name of this plugin's directory under ``plugin_output/``.
+
+        Defaults to :attr:`plugin_id`. Plugins can override by setting
+        the ``output_slug`` class attribute to preserve a legacy path
+        (e.g. ``"spheroid_thickness"`` vs auto-derived
+        ``"spheroid_thickness_metrics"``).
+        """
+        return self.output_slug or self.plugin_id
+
+    def output_layout(self, project_root: Path) -> PluginOutputLayout:
+        """Return the canonical output layout for this plugin.
+
+        Plugins should write artifacts through the returned layout's
+        subfolder properties (``.images``, ``.labels``, ``.tables``,
+        ``.plots``, ``.arrays``, ``.metadata``) and call ``.ensure(...)``
+        for the subfolders they actually use.
+        """
+        return PluginOutputLayout.for_plugin(project_root, self.output_dir_name)
 
     def csv_key(self, widget_key: str) -> str:
         """Return the CSV parameter key for a widget.

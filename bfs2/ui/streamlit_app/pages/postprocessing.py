@@ -107,30 +107,26 @@ def _discover_tiff_folders(project_root: Path) -> list[dict[str, Any]]:
         ):
             continue
 
-        # plugin_output holds one subfolder per plugin (colony masks,
-        # classification labels, etc.) — surface each as its own target
-        # so the conversion UI can pick them individually and the outputs
-        # flow through OME-Zarr conversion like any other pipeline stage.
+        # plugin_output holds one subfolder per plugin, each containing
+        # canonical type-based subfolders (images/, labels/, tables/, ...).
+        # Only the raster subfolders (images/, labels/) are surfaced here
+        # for OME-Zarr conversion; non-raster artifacts are emitted through
+        # the combined project manifest instead.
         if child.name == "plugin_output":
-            for plugin_child in sorted(child.iterdir()):
-                if not plugin_child.is_dir():
-                    continue
-                plugin_tif_count = sum(
-                    1 for f in plugin_child.rglob("*") if f.is_file() and f.suffix.lower() in (".tif", ".tiff")
-                )
-                if plugin_tif_count == 0:
-                    continue
+            from bfs2.postprocessing.plugin_manifest import (
+                discover_plugin_outputs,
+                filter_raster_entries,
+            )
+
+            raster_entries = filter_raster_entries(discover_plugin_outputs(project_root))
+            for entry in raster_entries:
+                sub_path = entry["path"]
                 folders.append(
                     {
-                        # Prefix keeps the path unambiguous vs top-level folders.
-                        "name": f"plugin_output/{plugin_child.name}",
-                        "path": str(plugin_child),
-                        "file_count": plugin_tif_count,
-                        # Plugin outputs are overwhelmingly label/mask TIFFs
-                        # (colony CC, classification, cell interface), so
-                        # default them to the mask type for downstream
-                        # Zarr writers.
-                        "folder_type": "mask",
+                        "name": f"plugin_output/{entry['plugin_id']}/{entry['kind']}",
+                        "path": str(sub_path),
+                        "file_count": entry["file_count"],
+                        "folder_type": "mask" if entry["kind"] == "labels" else "image",
                     }
                 )
             continue
@@ -2098,6 +2094,24 @@ def _render_plugins_tab() -> None:
             with st.spinner(f"Running {selected_name}..."):
                 try:
                     result = plugin.run(widget_params, project_root, input_images)
+                    if result.success:
+                        try:
+                            from bfs2.postprocessing.plugin_manifest import (
+                                write_plugin_manifest,
+                            )
+
+                            write_plugin_manifest(
+                                plugin.output_layout(project_root),
+                                plugin,
+                                result,
+                                widget_params,
+                            )
+                        except Exception as manifest_exc:
+                            logger.warning(
+                                "Plugin %s manifest write failed: %s",
+                                selected_name,
+                                manifest_exc,
+                            )
                     results.append(
                         {
                             "plugin_name": selected_name,

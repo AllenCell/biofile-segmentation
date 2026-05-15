@@ -927,6 +927,9 @@ class BFS2CLI:
             "performance_reports",
             "classification",
             "plugins",
+            # plugin_output has canonical <slug>/{images,labels,...}/ substructure;
+            # it is handled below rather than by the generic top-level scanner.
+            "plugin_output",
         }
         _CONTAINER_DIRS = {"preprocessed", "segmented", "tracked"}
 
@@ -1100,6 +1103,27 @@ class BFS2CLI:
                         print(f"{indent}    {rel_name} ({kind})")
                     else:
                         print(f"{indent}    {rel_name} ({kind}) — skipped")
+
+            # Plugin outputs use a canonical type-based layout
+            # (plugin_output/<slug>/{images,labels,...}). Descend two levels
+            # so labels/ → mask zarr and images/ → image zarr, matching
+            # the UI's plugin-output discovery path.
+            from bfs2.postprocessing.plugin_manifest import (
+                discover_plugin_outputs,
+                filter_raster_entries,
+            )
+
+            for entry in filter_raster_entries(discover_plugin_outputs(project_path)):
+                sub = entry["path"]
+                rel_name = str(sub.relative_to(project_path)).replace("\\", "/")
+                is_mask = entry["kind"] == "labels"
+                included = (is_mask and include_mask_folders) or (not is_mask and include_image_folders)
+                kind = "mask" if is_mask else "image"
+                if included:
+                    conversion_targets.append((sub, zarr_output_base / rel_name, rel_name))
+                    print(f"{indent}    {rel_name} ({kind})")
+                else:
+                    print(f"{indent}    {rel_name} ({kind}) — skipped")
 
         deduped_targets: list[tuple[Path, Path, str]] = []
         seen_labels: set[str] = set()
@@ -1315,7 +1339,15 @@ class BFS2CLI:
 
     @staticmethod
     def _discover_project_artifacts(project_path: Path) -> list[dict]:
-        """Discover non-zarr artifacts (features, classification, tracking CSVs) for manifest."""
+        """Discover non-zarr artifacts for manifest + network copy.
+
+        Covers ``FEATURES/``, ``features/``, ``CLASSIFICATION/``,
+        ``classifier_predictions/``, tracking CSVs, ``performance_reports/``,
+        ``configs/``, and every non-raster file under
+        ``plugin_output/<slug>/`` (tables, plots, metadata, arrays). Raster
+        plugin outputs (``images``, ``labels``) are handled by the zarr
+        conversion pass and are intentionally excluded here.
+        """
         artifacts: list[dict] = []
         seen_paths: set[Path] = set()
 
@@ -1373,6 +1405,22 @@ class BFS2CLI:
             for file_path in sorted(config_root.rglob("*")):
                 if file_path.is_file():
                     _add_file(file_path, "config")
+
+        # Plugin outputs (non-raster kinds only — images/labels are routed to
+        # the zarr conversion pass separately). This uses the same
+        # ``discover_plugin_outputs`` helper that manifest_generator consumes,
+        # so manifest and network copy stay in sync with plugin artifacts.
+        try:
+            from .postprocessing.plugin_manifest import discover_plugin_outputs
+
+            for entry in discover_plugin_outputs(project_path):
+                if entry["kind"] in ("images", "labels"):
+                    continue
+                group = f"plugin:{entry['plugin_id']}:{entry['kind']}"
+                for file_path in entry["files"]:
+                    _add_file(file_path, group)
+        except Exception as plugin_exc:
+            print(f"Warning: failed to discover plugin artifacts: {plugin_exc}")
 
         return artifacts
 
@@ -1948,6 +1996,7 @@ class BFS2CLI:
                     "Black Ref Subtracted Denoised": "BROffsetCorrected_Denoised",
                     "Black Ref + Attenuation Corrected": "BROffsetCorrected_AttenuationCorrected",
                     "Black Ref + Attenuation + Denoised": "BROffsetCorrected_AttenuationCorrected_Denoised",
+                    "Label Free": "LabelFree",  # legacy alias: older CSVs use the space variant
                     "Label-Free": "LabelFree",
                 }
                 input_source = require_param("seg_nuclei_input_source")
@@ -2000,7 +2049,11 @@ class BFS2CLI:
                         f"Expected a preprocessed folder matching '{target_folder}{crop_suffix}' under {preproc_dir}."
                     )
 
-            using_lf_nuclei = input_source == "Label-Free"
+            # Accept both canonical "Label-Free" and legacy "Label Free" (space)
+            # the same way the Streamlit segment page does — older saved CSVs
+            # still carry the space variant and must route through LF logic,
+            # not silently fall through to fluorescent channel routing.
+            using_lf_nuclei = str(input_source).strip().lower() in {"label-free", "label free"}
             if using_lf_nuclei:
                 nuclei_idx_raw = optional_param("lf_nuclei_channel_index")
             else:
@@ -3020,6 +3073,25 @@ class BFS2CLI:
                         if result.summary:
                             for k, v in result.summary.items():
                                 print(f"    {k}: {v}")
+                        # Emit per-plugin manifest inventorying artifacts so
+                        # reviewers have a machine-readable list of what
+                        # each plugin produced. The project-level
+                        # postprocessing pass walks ``plugin_output/`` via
+                        # ``discover_plugin_outputs`` — the manifests are
+                        # informational, not the consumption mechanism.
+                        try:
+                            from bfs2.postprocessing.plugin_manifest import (
+                                write_plugin_manifest,
+                            )
+
+                            write_plugin_manifest(
+                                plugin.output_layout(output_path),
+                                plugin,
+                                result,
+                                widget_params,
+                            )
+                        except Exception as manifest_exc:
+                            print(f"  Warning: failed to write plugin manifest for '{selected_name}': {manifest_exc}")
                     else:
                         print(f"  Plugin '{selected_name}' failed: {result.error_message}")
                         any_failure = True

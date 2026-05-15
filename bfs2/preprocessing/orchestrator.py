@@ -32,6 +32,43 @@ from bfs2.utils.gpu_scheduler import (
 logger = logging.getLogger(__name__)
 
 
+def _commit_atomic_outputs(partials: list[tuple[Path, Path]]) -> None:
+    """Atomically move each (partial_path, final_path) pair to its final name.
+
+    Called only after every output in a batch has been written successfully.
+    Uses ``Path.replace`` so the rename is atomic on POSIX and Windows and
+    overwrites any stale final-named file left by a previous failed run.
+    On failure, rolls back any files already committed so no half-paired
+    outputs remain at their final paths.
+    """
+    committed: list[Path] = []
+    try:
+        for partial_path, final_path in partials:
+            partial_path.replace(final_path)
+            committed.append(final_path)
+    except Exception:
+        for final_path in committed:
+            try:
+                final_path.unlink(missing_ok=True)
+            except Exception as rollback_err:  # pragma: no cover - best-effort
+                logger.warning(f"Failed to roll back committed LF output {final_path}: {rollback_err}")
+        raise
+
+
+def _cleanup_partial_outputs(partials: list[tuple[Path, Path]]) -> None:
+    """Best-effort removal of partial files left behind by a failed batch.
+
+    Silently tolerates files that never made it to disk. Warnings are logged
+    if an unlink raises — the caller is already on an exception path, so the
+    top-level error is what matters.
+    """
+    for partial_path, _final_path in partials:
+        try:
+            partial_path.unlink(missing_ok=True)
+        except Exception as cleanup_err:  # pragma: no cover - best-effort
+            logger.warning(f"Failed to clean up partial LF output {partial_path}: {cleanup_err}")
+
+
 def _release_label_free_resources(lf_model_pool: Any | None, lf_scheduler: GPUDeviceScheduler | None) -> None:
     """Close label-free predictors and flush CUDA state before downstream stages."""
     import gc
@@ -2144,6 +2181,14 @@ def _process_csv_batch(
                         )
 
                 def _process_lf_file_batch(scene_dir: Path, scene_out: Path, bf_tiff: Path) -> tuple[str, bool, str]:
+                    # Collect (partial_path, final_path) pairs so we can commit
+                    # them atomically after every model succeeds, or delete
+                    # them if any model fails. This guarantees the on-disk
+                    # invariant that downstream segmentation relies on: for
+                    # any timepoint, either every LF model output exists or
+                    # none do — never a half-written pair that would desync
+                    # the nuclei/cyto file lists.
+                    partials: list[tuple[Path, Path]] = []
                     try:
                         # Skip if all expected outputs already exist
                         tp_match_pre = _lf_re.search(r"_T(\d+)", bf_tiff.name)
@@ -2170,8 +2215,7 @@ def _process_csv_batch(
                             for model_name in lf_models:
                                 predictor = borrow_lf_model(lf_model_pool, model_name, dev)
                                 if predictor is None:
-                                    logger.error(f"Could not borrow '{model_name}' for device {dev}")
-                                    continue
+                                    raise RuntimeError(f"Could not borrow '{model_name}' predictor for device {dev}")
                                 try:
                                     volume = predictor.predict(bf_stack, return_float=use_float)
                                 finally:
@@ -2188,19 +2232,31 @@ def _process_csv_batch(
 
                                 virtual_ch = n_real_channels + lf_offset
                                 out_name = f"{scene_dir.name}_C{virtual_ch}{tp_str}.tif"
-                                out_path = scene_out / out_name
+                                final_path = scene_out / out_name
+                                partial_path = final_path.with_suffix(".partial.tif")
                                 tifffile.imwrite(
-                                    str(out_path),
+                                    str(partial_path),
                                     volume,
                                     bigtiff=True,
                                     compression="zstd",
                                     compressionargs={"level": 3},
                                     metadata={"axes": "ZYX"},
                                 )
-                                logger.info(f"Saved synthetic {model_name} (C{virtual_ch}): {out_path}")
+                                partials.append((partial_path, final_path))
+                                logger.info(
+                                    f"Wrote partial synthetic {model_name} (C{virtual_ch}): {partial_path.name}"
+                                )
 
+                        # All models succeeded — commit atomically.
+                        _commit_atomic_outputs(partials)
+                        for _, final_path in partials:
+                            logger.info(f"Committed synthetic output: {final_path}")
                         return (bf_tiff.name, True, "")
                     except Exception as e:
+                        # Any partial writes made before the failure are orphans;
+                        # remove them so the scene directory never contains a
+                        # half-written timepoint.
+                        _cleanup_partial_outputs(partials)
                         logger.error(f"Label-free prediction failed for {bf_tiff.name}: {e}")
                         return (bf_tiff.name, False, str(e))
 

@@ -78,6 +78,7 @@ class ThresholdFilterPlugin(BFS2Plugin):
     """
 
     name = "Threshold Filter"
+    output_slug = "threshold_filter"
     description = (
         "Apply intensity thresholding to images and save binary masks. "
         "Supports global threshold or Otsu's adaptive method."
@@ -188,8 +189,8 @@ class ThresholdFilterPlugin(BFS2Plugin):
                 error_message=f"No .tif files found in {image_dir}",
             )
 
-        output_dir = project_root / "plugin_output" / "threshold_filter"
-        output_dir.mkdir(parents=True, exist_ok=True)
+        layout = self.output_layout(project_root)
+        layout.ensure("labels")
 
         files_processed = 0
         total_foreground_pixels = 0
@@ -215,19 +216,19 @@ class ThresholdFilterPlugin(BFS2Plugin):
 
             total_foreground_pixels += int(np.sum(binary > 0))
 
-            out_path = output_dir / f"{img_path.stem}_threshold.tif"
+            out_path = layout.labels / f"{img_path.stem}_threshold.tif"
             imwrite(str(out_path), (binary * 255).astype(np.uint8))
             files_processed += 1
 
         return PluginResult(
             success=True,
-            output_paths={"masks": output_dir},
+            output_paths={"masks": layout.labels},
             summary={
                 "files_processed": files_processed,
                 "method": method,
                 "threshold": threshold_value if method == "global" else "otsu (auto)",
                 "total_foreground_pixels": total_foreground_pixels,
-                "output_dir": str(output_dir),
+                "output_dir": str(layout.root),
             },
         )
 

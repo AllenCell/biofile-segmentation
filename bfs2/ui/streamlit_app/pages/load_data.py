@@ -2474,6 +2474,44 @@ def render_crop_dimensions_table(file_path: str, meta: dict):
         st.success(f"Saved to {csv_path.name}")
 
 
+def _resolve_crop_histogram_channels(
+    roi_channel: int,
+    params: dict,
+    crop_use_lf: bool,
+) -> tuple[int, int | None]:
+    """Resolve primary (nuclei) and secondary (cell) channels for the crop ROI preview.
+
+    The user's ROI Detection Channel selection (``roi_channel``) is authoritative
+    for the primary display — the histogram preview must match the channel the
+    crop calculation actually uses. The secondary overlay shows the *other* LF
+    virtual channel (when LF crop is on) or the cyto channel (FL mode), if and
+    only if it differs from ``roi_channel``.
+
+    Returns
+    -------
+    (primary_ch, secondary_ch_or_None)
+    """
+    secondary: int | None = None
+    if crop_use_lf:
+        try:
+            lf_cell = int(get_param(params, "lf_cell_channel_index", -1))
+        except (TypeError, ValueError):
+            lf_cell = -1
+        try:
+            lf_nuc = int(get_param(params, "lf_nuclei_channel_index", -1))
+        except (TypeError, ValueError):
+            lf_nuc = -1
+        if lf_cell >= 0 and lf_cell != roi_channel:
+            secondary = lf_cell
+        elif lf_nuc >= 0 and lf_nuc != roi_channel:
+            secondary = lf_nuc
+    else:
+        cyto_idx = int(get_param(params, "cyto_channel_index", -1))
+        if cyto_idx > -1 and cyto_idx != roi_channel:
+            secondary = cyto_idx
+    return roi_channel, secondary
+
+
 def _generate_single_channel_histogram(
     file_path: str,
     crop_tp: int,
@@ -3512,15 +3550,7 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
     _max_ch = max(channel_names.keys()) + 1 if channel_names else num_channels
     channel_names_list = [channel_names.get(i, f"Channel {i}") for i in range(_max_ch)]
 
-    # Determine nuclei and cell channels for histogram
-    if crop_use_lf:
-        _hist_nuclei_ch = int(get_param(params, "lf_nuclei_channel_index", roi_channel))
-        _lf_cell_idx = get_param(params, "lf_cell_channel_index", None)
-        _hist_cell_ch = int(_lf_cell_idx) if _lf_cell_idx is not None else None
-    else:
-        _hist_nuclei_ch = int(get_param(params, "nuclei_channel_index", roi_channel))
-        _cyto_idx = int(get_param(params, "cyto_channel_index", -1))
-        _hist_cell_ch = _cyto_idx if _cyto_idx > -1 else None
+    _hist_nuclei_ch, _hist_cell_ch = _resolve_crop_histogram_channels(roi_channel, params, bool(crop_use_lf))
 
     if show_histogram or scene_changed or hist_data is not None:
         if show_histogram or scene_changed:
@@ -4267,15 +4297,7 @@ def render_crop_settings_csv(file_path: str, params: dict, meta: dict, selected_
             help="Generate intensity histogram for the selected channel",
         )
 
-    # Determine nuclei and cell channels for histogram
-    if crop_use_lf:
-        _csv_hist_nuclei_ch = int(get_param(params, "lf_nuclei_channel_index", roi_channel))
-        _csv_lf_cell_idx = get_param(params, "lf_cell_channel_index", None)
-        _csv_hist_cell_ch = int(_csv_lf_cell_idx) if _csv_lf_cell_idx is not None else None
-    else:
-        _csv_hist_nuclei_ch = int(get_param(params, "nuclei_channel_index", roi_channel))
-        _csv_cyto_idx = int(get_param(params, "cyto_channel_index", -1))
-        _csv_hist_cell_ch = _csv_cyto_idx if _csv_cyto_idx > -1 else None
+    _csv_hist_nuclei_ch, _csv_hist_cell_ch = _resolve_crop_histogram_channels(roi_channel, params, bool(crop_use_lf))
 
     # Auto-regenerate when scene changes so ROI image stays in sync
     csv_hist_data = get_state("csv_crop_histogram_data")

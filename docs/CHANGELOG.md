@@ -5,6 +5,26 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.8.5](https://github.com/AllenCell/biofile-segmentation/compare/v2.8.4...v2.8.5) (2026-04-21)
+
+
+### Fixed
+
+* **features:** avoid redundant full-volume GPU copies in CP measurements ([8932c1a](https://github.com/AllenCell/biofile-segmentation/commit/8932c1a647bf637e7dcf2ac3ee4d4637f46f491c))
+* **features:** avoid redundant full-volume GPU copies in CP measurements ([365f1b5](https://github.com/AllenCell/biofile-segmentation/commit/365f1b5f32de69de990d2b3c4ecb0153f547308f))
+* **features:** chunk intensity bincounts to eliminate 10GB transients ([#195](https://github.com/AllenCell/biofile-segmentation/issues/195)) ([65074fc](https://github.com/AllenCell/biofile-segmentation/commit/65074fca27f16639908072ecf25f6afdc56a5be7))
+* **features:** fail fast on fatal CUDA errors instead of silently cascading ([#197](https://github.com/AllenCell/biofile-segmentation/issues/197)) ([187ce85](https://github.com/AllenCell/biofile-segmentation/commit/187ce85ff9c4460dc6bd7318dd415edd7538bddf))
+* **features:** use int64 indices in CUDA kernels to prevent overflow OOB ([#198](https://github.com/AllenCell/biofile-segmentation/issues/198)) ([b2a416e](https://github.com/AllenCell/biofile-segmentation/commit/b2a416e599004e8c7c9d6f173d38278d85adc0bc))
+* **features:** fix CP neighbor OOM, preserve Zernike rows, and widen self-exclusion ([#199](https://github.com/AllenCell/biofile-segmentation/issues/199)) ([d7ec557](https://github.com/AllenCell/biofile-segmentation/commit/d7ec557))
+* **features:** fix CP physical unit exports from params ([#201](https://github.com/AllenCell/biofile-segmentation/issues/201)) ([e40541a](https://github.com/AllenCell/biofile-segmentation/commit/e40541a))
+* **segmentation:** honor multi-GPU scheduler in percentile stretch ([#202](https://github.com/AllenCell/biofile-segmentation/issues/202)) ([f519033](https://github.com/AllenCell/biofile-segmentation/commit/f519033))
+* **plugins:** resolve spheroid thickness dual-GPU hang on large colonies ([#203](https://github.com/AllenCell/biofile-segmentation/issues/203)) ([1dae0fb](https://github.com/AllenCell/biofile-segmentation/commit/1dae0fb5f46eaebeef88aa03ff25929a6ad8b5f0))
+
+
+### Testing
+
+* check actual buffer allocation, not astype invocation ([68dc7ef](https://github.com/AllenCell/biofile-segmentation/commit/68dc7efb26f3d31835d928be87418ac1a461b2cb))
+
 ## [2.8.4](https://github.com/AllenCell/biofile-segmentation/compare/v2.8.3...v2.8.4) (2026-04-19)
 
 

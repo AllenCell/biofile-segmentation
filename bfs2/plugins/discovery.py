@@ -103,12 +103,21 @@ def discover_all_plugins(*plugins_dirs: Path | str | None) -> dict[str, BFS2Plug
     return merged
 
 
+_NON_PLUGIN_MODULES = frozenset({"base.py", "discovery.py", "output_layout.py"})
+
+
 def discover_plugins(plugins_dir: Path) -> dict[str, BFS2Plugin]:
     """Scan a directory for Python files containing BFS2Plugin subclasses.
 
-    Each .py file (excluding _-prefixed files) is imported and inspected
-    for BFS2Plugin subclasses. Valid plugins are instantiated and returned.
-    Invalid plugins are logged as warnings and skipped.
+    Only files matching the documented ``plugin_<snake_case_name>.py``
+    convention are imported. Infrastructure modules (``base.py``,
+    ``discovery.py``, ``output_layout.py``) that live next to plugins in
+    the built-in ``bfs2/plugins/`` directory are skipped explicitly — they
+    use relative imports that would fail when loaded as standalone
+    modules and they don't define plugins anyway.
+
+    User-provided plugin directories (``<project>/plugins/``) are free to
+    use any ``plugin_*.py`` filename.
 
     Args:
         plugins_dir: Directory to scan (e.g. project_root / "plugins").
@@ -121,8 +130,8 @@ def discover_plugins(plugins_dir: Path) -> dict[str, BFS2Plugin]:
     if not plugins_dir.is_dir():
         return discovered
 
-    for py_file in sorted(plugins_dir.glob("*.py")):
-        if py_file.name.startswith("_"):
+    for py_file in sorted(plugins_dir.glob("plugin_*.py")):
+        if py_file.name.startswith("_") or py_file.name in _NON_PLUGIN_MODULES:
             continue
 
         module_name = f"bfs2_plugin_{py_file.stem}"

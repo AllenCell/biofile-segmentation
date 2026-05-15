@@ -26,6 +26,21 @@ from ..state import add_completed_stage, get_state, restore_completed_stages_fro
 from ..state_manager import sm
 
 
+def _is_label_free_source(value: object) -> bool:
+    """Return True when ``value`` names the Label-Free input source.
+
+    Accepts both the canonical ``"Label-Free"`` (hyphen) and the legacy
+    ``"Label Free"`` (space) that persisted params may still carry from
+    older sessions. Case- and whitespace-insensitive so ``sync_widget_state_
+    from_params`` round-trips don't quietly demote a legacy value to FL
+    routing.
+    """
+    if value is None:
+        return False
+    v = str(value).strip().lower()
+    return v in {"label-free", "label free"}
+
+
 def _parse_gpu_ids(value: str | int | None) -> list[int]:
     """Parse comma-separated GPU IDs."""
     if value is None:
@@ -358,7 +373,6 @@ def render_input_model_settings(params: dict):
     input_sources = [
         "Raw (no preprocessing)",
         "Raw Denoised",
-        "Label Free",
         "Fixed Offset Corrected",
         "Fixed Offset Corrected Denoised",
         "Fixed Offset + Attenuation Corrected",
@@ -645,7 +659,7 @@ def render_input_model_settings(params: dict):
                 "seg_nuclei_input_source",
                 get_param(params, "seg_nuclei_input_source", ""),
             )
-            if _nuc_source == "Label-Free":
+            if _is_label_free_source(_nuc_source):
                 _lf_nuc_idx = get_param(params, "lf_nuclei_channel_index", None)
                 if _lf_nuc_idx is not None:
                     st.text_input("Nuclei Channel", value=f"Label-Free nuclei (idx: {_lf_nuc_idx})", disabled=True)
@@ -788,7 +802,7 @@ def render_input_model_settings(params: dict):
                 "seg_cell_input_source",
                 get_param(params, "seg_cell_input_source", ""),
             )
-            if _cell_source == "Label-Free":
+            if _is_label_free_source(_cell_source):
                 _lf_cell_idx = get_param(params, "lf_cell_channel_index", None)
                 if _lf_cell_idx is not None:
                     st.text_input("Cell Channel", value=f"Label-Free cell (idx: {_lf_cell_idx})", disabled=True)
@@ -1745,7 +1759,6 @@ def render_structure_segmentation_settings(params: dict):
     input_sources = [
         "Raw (no preprocessing)",
         "Raw Denoised",
-        "Label Free",
         "Fixed Offset Corrected",
         "Fixed Offset Corrected Denoised",
         "Fixed Offset + Attenuation Corrected",
@@ -2051,12 +2064,12 @@ def run_structure_segmentation_action(params: dict):
     folder_map = {
         "Raw (no preprocessing)": "Raw",
         "Raw Denoised": "Raw_Denoised",
-        "Label Free": "LabelFree",
+        "Label Free": "LabelFree",  # legacy: older CSVs may use space variant
+        "Label-Free": "LabelFree",
         "Fixed Offset Corrected": "FixedOffsetCorrected",
         "Fixed Offset Corrected Denoised": "FixedOffsetCorrected_Denoised",
         "Black Ref Subtracted": "BROffsetCorrected",
         "Black Ref Subtracted Denoised": "BROffsetCorrected_Denoised",
-        "Label-Free": "LabelFree",
     }
     structure_folder = folder_map.get(structure_source, "Raw")
 
@@ -2232,7 +2245,8 @@ def run_segmentation_action(params: dict):
     folder_map = {
         "Raw (no preprocessing)": "Raw",
         "Raw Denoised": "Raw_Denoised",
-        "Label Free": "LabelFree",
+        "Label Free": "LabelFree",  # legacy: older CSVs may use space variant
+        "Label-Free": "LabelFree",
         "Fixed Offset Corrected": "FixedOffsetCorrected",
         "Fixed Offset Corrected Denoised": "FixedOffsetCorrected_Denoised",
         "Fixed Offset + Attenuation Corrected": "FixedOffsetCorrected_AttenuationCorrected",
@@ -2241,7 +2255,6 @@ def run_segmentation_action(params: dict):
         "Black Ref Subtracted Denoised": "BROffsetCorrected_Denoised",
         "Black Ref + Attenuation Corrected": "BROffsetCorrected_AttenuationCorrected",
         "Black Ref + Attenuation + Denoised": "BROffsetCorrected_AttenuationCorrected_Denoised",
-        "Label-Free": "LabelFree",
     }
 
     nuclei_folder_name = folder_map.get(nuclei_input_source, "Raw_Denoised")
@@ -2371,8 +2384,8 @@ def run_segmentation_action(params: dict):
             st.caption(f"Tried paths: {cell_tried_paths}")
 
     # Detect Label-Free per compartment (nuclei and/or cell can independently use LF)
-    _using_lf_nuclei = nuclei_input_source == "Label-Free"
-    _using_lf_cell = cell_input_source == "Label-Free"
+    _using_lf_nuclei = _is_label_free_source(nuclei_input_source)
+    _using_lf_cell = _is_label_free_source(cell_input_source)
     _using_label_free = _using_lf_nuclei or _using_lf_cell
 
     # Auto-populate LF channel indices whenever either is missing
