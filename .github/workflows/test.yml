@@ -1,17 +1,8 @@
 name: Tests
 
 on:
-  push:
-    branches: [ main ]  # Only main - feature branches must use PRs
-    paths:
-      - 'bfs2/**'
-      - 'tests/**'
-      - 'install/requirements/**'
-      - 'pyproject.toml'
-      - 'setup.py'
-      - '.github/workflows/test.yml'
   pull_request:
-    branches: [ main, develop ]  # PRs to main or develop trigger CI
+    branches: [ main, develop ]  # Tests run on PRs only — no redundant re-run on merge
     paths:
       - 'bfs2/**'
       - 'tests/**'

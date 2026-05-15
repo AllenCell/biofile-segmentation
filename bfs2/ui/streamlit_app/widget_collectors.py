@@ -643,6 +643,7 @@ def collect_features_widgets() -> dict[str, str]:
         "cp_granularity_element_size",
         "cp_granularity_spectrum_length",
         "cp_zernike_degree",
+        "cp_zernike_3d_mode",
         "cp_radial_bin_count",
         "cp_radial_scaled",
         "cp_sizeshape_advanced",

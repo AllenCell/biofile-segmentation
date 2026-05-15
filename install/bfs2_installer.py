@@ -642,7 +642,10 @@ class BFS2Installer:
     def _ensure_pip(self, venv_dir: Path):
         """Seed pip into the venv so local wheel installs do not depend on uv parsing."""
         python = self._venv_python(venv_dir)
-        result = _run([python, "-m", "ensurepip", "--upgrade"], log_fn=self.log)
+        result = _run(
+            [self._uv, "pip", "install", "--python", python, "pip"],
+            log_fn=self.log,
+        )
         if result.returncode != 0:
             raise RuntimeError(f"Failed to install pip into virtualenv: {result.stderr}")
 

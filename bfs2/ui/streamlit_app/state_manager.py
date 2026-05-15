@@ -98,7 +98,7 @@ def _make_on_change(param_name: str, widget_key: str | None = None) -> Callable[
             str_value = str(new_value)
         import logging as _log_mod
 
-        _log_mod.getLogger("bfs2.widget_sync").debug(
+        _log_mod.getLogger("bfs2.widget_sync").info(
             "ON_CHANGE: %s widget=%r -> writing '%s' to CSV", param_name, new_value, str_value
         )
         set_param(param_name, str_value, save=True)

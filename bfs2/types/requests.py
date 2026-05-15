@@ -490,6 +490,12 @@ class TrackingRequest(BaseRequest):
     save_merged_masks: bool = False  # Write isolated merged-object masks to subfolder
     save_mitosis_masks: bool = False  # Write isolated mitosis-detection masks to subfolder
 
+    # Phenotype-based track splitting (uses classification predictions)
+    phenotype_split: bool = False
+    phenotype_split_predictions: str | None = None  # Auto-detected from classify stage output
+    phenotype_split_transitions: str = ""  # e.g. "mitotic:interphase"
+    phenotype_split_confidence: float = 0.5
+
     def __post_init__(self):
         super().__post_init__()
         if isinstance(self.masks_dir, str):
@@ -572,6 +578,7 @@ class FeatureRequest(BaseRequest):
     cp_sizeshape_advanced: bool = True
     cp_sizeshape_new_features: bool = True
     cp_zernike_degree: int = 9
+    cp_zernike_3d_mode: str = "projections"  # "projections" or "full3d"
     # Radial distribution parameters
     cp_radial_scaled: bool = True
     cp_radial_bin_count: int = 4

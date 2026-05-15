@@ -266,6 +266,13 @@ $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RepoRoot = Split-Path -Parent $ScriptDir
 Set-Location $RepoRoot
 
+# Redirect uv's Python installs and cache into the install directory
+# to avoid AppData, which may be blocked by group policy (OS error 1260)
+$env:UV_PYTHON_INSTALL_DIR = Join-Path $RepoRoot ".uv-python"
+$env:UV_CACHE_DIR = Join-Path $RepoRoot ".uv-cache"
+Write-Host "  uv Python dir: $env:UV_PYTHON_INSTALL_DIR" -ForegroundColor Gray
+Write-Host "  uv cache dir:  $env:UV_CACHE_DIR" -ForegroundColor Gray
+
 Write-Host "[5/8] Working directory: $RepoRoot" -ForegroundColor Yellow
 
 # -----------------------------------------------------------------------------
@@ -882,6 +889,15 @@ print('Installation complete!')
 "@
 
 & python -c $verifyScript
+
+# Clean up temporary uv Python/cache directories
+foreach ($tmpDir in @(".uv-python", ".uv-cache")) {
+    $tmpPath = Join-Path $RepoRoot $tmpDir
+    if (Test-Path $tmpPath) {
+        Write-Host "  Cleaning up $tmpDir..." -ForegroundColor Gray
+        Remove-Item -Recurse -Force $tmpPath -ErrorAction SilentlyContinue
+    }
+}
 
 Write-Host ""
 Write-Host "  =============================================" -ForegroundColor Green

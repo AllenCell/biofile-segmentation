@@ -253,36 +253,38 @@ def _compute_radius_stats_gpu(
     return result_max, result_mean, result_median
 
 
-def _compute_zernike_gpu(
-    masks: "cp.ndarray",
+def _compute_zernike_for_projection(
+    masks_2d: "cp.ndarray",
     unique_labels: "cp.ndarray",
     zernike_n: int = ZERNIKE_N,
-) -> dict:
-    """Compute Zernike shape features on GPU.
+) -> "cp.ndarray":
+    """Compute Zernike shape features for a single 2D projection on GPU.
 
-    Optimized: precomputes radial polynomial coefficients on CPU,
-    uses bounding-box extraction to avoid full-mask scans, and batches
-    all per-object results into a single GPU→CPU transfer.
+    Vectorized: processes all objects in parallel using scatter-based
+    centroid/radius computation. Only the per-object polynomial evaluation
+    loops (unavoidable due to variable pixel counts per object), but uses
+    precomputed rho powers and batched GPU→CPU transfer.
+
+    Memory-safe: never materializes (nobjects × npixels) matrices. Works
+    on flat foreground coordinate arrays with label-based grouping.
 
     Parameters
     ----------
-    masks : cupy.ndarray
-        Label mask (2D only)
+    masks_2d : cupy.ndarray
+        2D label mask
     unique_labels : cupy.ndarray
-        Array of unique labels (no background)
+        Array of unique foreground labels
     zernike_n : int
         Maximum Zernike order
 
     Returns
     -------
-    dict
-        Dictionary of Zernike features
+    cupy.ndarray
+        Result matrix of shape (nobjects, n_polys)
     """
     nobjects = len(unique_labels)
 
-    # Generate unique Zernike polynomial indices (n, m) where m >= 0 and (n-m) is even.
-    # Iterate m from 0 (or 1 for odd n) up to n step 2 to avoid duplicates that
-    # arise from the symmetric -n..n loop with abs(m).
+    # Generate Zernike polynomial indices (n, m) where m >= 0 and (n-m) even
     zernike_indices: list[tuple[int, int]] = []
     for n in range(zernike_n + 1):
         for m in range(n % 2, n + 1, 2):
@@ -290,7 +292,7 @@ def _compute_zernike_gpu(
 
     n_polys = len(zernike_indices)
 
-    # Precompute radial polynomial coefficients on CPU (small, no GPU needed)
+    # Precompute radial polynomial coefficients on CPU (small factorial math)
     poly_coeffs: list[list[tuple[float, int]]] = []
     for n, m in zernike_indices:
         coeffs = []
@@ -300,74 +302,319 @@ def _compute_zernike_gpu(
                 * factorial(n - k)
                 / (factorial(k) * factorial((n + m) // 2 - k) * factorial((n - m) // 2 - k))
             )
-            power = n - 2 * k
-            coeffs.append((float(coef), power))
+            coeffs.append((float(coef), n - 2 * k))
         poly_coeffs.append(coeffs)
 
-    # Allocate result matrix on GPU: (nobjects, n_polys)
     result_matrix = cp.zeros((nobjects, n_polys), dtype=cp.float64)
 
-    # Precompute per-object bounding boxes on GPU to avoid full-mask scans.
-    # Use cp.where once on full mask to get all foreground coords, then split.
-    all_ys, all_xs = cp.where(masks > 0)
-    all_labels_at_fg = masks[all_ys, all_xs]
+    # Build label → object index map on GPU for O(1) lookup.
+    # +1 because labels are 1-based; index 0 is unused.
+    max_label = int(unique_labels.max()) + 1
+    label_to_idx = cp.full(max_label, -1, dtype=cp.int32)
+    label_to_idx[unique_labels] = cp.arange(nobjects, dtype=cp.int32)
 
-    for obj_idx in range(nobjects):
-        label = unique_labels[obj_idx]
-        obj_sel = all_labels_at_fg == label
-        y_coords = all_ys[obj_sel].astype(cp.float64)
-        x_coords = all_xs[obj_sel].astype(cp.float64)
+    # Extract all foreground coordinates once
+    all_ys, all_xs = cp.where(masks_2d > 0)
+    if len(all_ys) == 0:
+        return result_matrix
 
-        if len(y_coords) == 0:
-            continue
+    all_labels = masks_2d[all_ys, all_xs]
+    all_obj_idx = label_to_idx[all_labels]
 
-        # Centroid and normalization
-        centroid_y = cp.mean(y_coords)
-        centroid_x = cp.mean(x_coords)
-        dy = y_coords - centroid_y
-        dx = x_coords - centroid_x
-        max_radius = cp.max(cp.sqrt(dy * dy + dx * dx))
-        if max_radius == 0:
-            max_radius = cp.float64(1.0)
-        y_norm = dy / max_radius
-        x_norm = dx / max_radius
+    # Vectorized centroid computation via scatter-add
+    all_ys_f = all_ys.astype(cp.float64)
+    all_xs_f = all_xs.astype(cp.float64)
+    counts = cp.zeros(nobjects, dtype=cp.float64)
+    sum_y = cp.zeros(nobjects, dtype=cp.float64)
+    sum_x = cp.zeros(nobjects, dtype=cp.float64)
+    cp.add.at(counts, all_obj_idx, 1.0)
+    cp.add.at(sum_y, all_obj_idx, all_ys_f)
+    cp.add.at(sum_x, all_obj_idx, all_xs_f)
 
-        rho = cp.sqrt(x_norm * x_norm + y_norm * y_norm)
-        theta = cp.arctan2(y_norm, x_norm)
-        inside = rho <= 1.0
-        n_inside = int(cp.sum(inside))
-        if n_inside == 0:
-            continue
+    # Avoid division by zero for empty objects
+    safe_counts = cp.where(counts > 0, counts, 1.0)
+    centroid_y = sum_y / safe_counts
+    centroid_x = sum_x / safe_counts
 
-        rho_inside = rho[inside]
-        theta_inside = theta[inside]
+    # Vectorized: compute normalized coords for all pixels at once
+    dy = all_ys_f - centroid_y[all_obj_idx]
+    dx = all_xs_f - centroid_x[all_obj_idx]
+    dist = cp.sqrt(dy * dy + dx * dx)
 
-        # Precompute rho powers needed (avoid redundant exponentiation)
-        max_power = zernike_n
-        rho_powers = {0: cp.ones_like(rho_inside), 1: rho_inside}
-        for p in range(2, max_power + 1):
-            rho_powers[p] = rho_powers[p - 1] * rho_inside
+    # Per-object max radius via scatter-max
+    max_radius = cp.zeros(nobjects, dtype=cp.float64)
+    cp.maximum.at(max_radius, all_obj_idx, dist)
+    max_radius = cp.where(max_radius > 0, max_radius, 1.0)
 
-        # Evaluate all polynomials for this object
-        for poly_idx, (_n, m) in enumerate(zernike_indices):
-            # Radial polynomial from precomputed coefficients
-            R = cp.zeros_like(rho_inside)
-            for coef, power in poly_coeffs[poly_idx]:
-                R += coef * rho_powers[power]
+    # Normalize all pixels to unit circle
+    inv_radius = 1.0 / max_radius[all_obj_idx]
+    y_norm = dy * inv_radius
+    x_norm = dx * inv_radius
+    rho = cp.sqrt(x_norm * x_norm + y_norm * y_norm)
+    theta = cp.arctan2(y_norm, x_norm)
 
-            # Angular component (m is always >= 0 in our index list)
-            Z = R * cp.cos(m * theta_inside)
+    # Filter to pixels inside unit circle (should be all, but guard)
+    inside = rho <= 1.0
+    if not cp.all(inside):
+        rho = rho[inside]
+        theta = theta[inside]
+        all_obj_idx = all_obj_idx[inside]
+        # Recompute counts for inside-only pixels
+        counts = cp.zeros(nobjects, dtype=cp.float64)
+        cp.add.at(counts, all_obj_idx, 1.0)
+        safe_counts = cp.where(counts > 0, counts, 1.0)
 
-            result_matrix[obj_idx, poly_idx] = cp.sum(Z) / n_inside
+    # Precompute rho powers (reused across all polynomials)
+    rho_powers: dict[int, cp.ndarray] = {0: cp.ones_like(rho), 1: rho}
+    for p in range(2, zernike_n + 1):
+        rho_powers[p] = rho_powers[p - 1] * rho
 
-    # Single GPU→CPU transfer for all results
-    result_cpu = result_matrix.get()
+    # Evaluate all polynomials — vectorized across all pixels, scatter-sum per object
+    for poly_idx, (_n, m) in enumerate(zernike_indices):
+        R = cp.zeros_like(rho)
+        for coef, power in poly_coeffs[poly_idx]:
+            R += coef * rho_powers[power]
 
-    results = {}
-    for poly_idx, (n, m) in enumerate(zernike_indices):
-        results[f"Zernike_{n}_{m}"] = result_cpu[:, poly_idx]
+        Z = R * cp.cos(m * theta)
 
-    return results
+        # Scatter-sum Z values per object, then divide by count
+        poly_sum = cp.zeros(nobjects, dtype=cp.float64)
+        cp.add.at(poly_sum, all_obj_idx, Z)
+        result_matrix[:, poly_idx] = poly_sum / safe_counts
+
+    return result_matrix
+
+
+def _radial_poly_3d_coeffs(n: int, l_val: int) -> list[tuple[float, int]]:
+    """Precompute 3D radial polynomial coefficients on CPU.
+
+    Canterakis (1999) 3D radial polynomial, without the sqrt(2n+3) normalization
+    (that factor is applied separately in the moment evaluation):
+
+        R_nl(r) = sum_{s=0}^{(n-l)/2} c_s * r^{n-2s}
+
+        c_s = (-1)^s * (n-s)! / (s! * ((n-l)/2-s)! * ((n+l)/2+1-s)!)
+              * (2(n-s)+1) / (n+1)
+
+    This is equivalent to the Novotni & Klein (2003) Eq. 5 formulation.
+    """
+    half = (n - l_val) // 2
+    coeffs: list[tuple[float, int]] = []
+    for s in range(half + 1):
+        numer = (-1) ** s * factorial(n - s) * (2 * (n - s) + 1)
+        denom = factorial(s) * factorial(half - s) * factorial((n + l_val) // 2 + 1 - s) * (n + 1)
+        if denom != 0:
+            coeffs.append((float(numer / denom), n - 2 * s))
+    return coeffs
+
+
+def _compute_zernike_3d_gpu(
+    masks_3d: "cp.ndarray",
+    unique_labels: "cp.ndarray",
+    zernike_n: int = ZERNIKE_N,
+) -> tuple["cp.ndarray", list[tuple[int, int, int]]]:
+    """Compute 3D Zernike moments on GPU using spherical Zernike basis functions.
+
+    Uses Canterakis (1999) 3D Zernike descriptors: Z_nl^m(r, θ, φ) = R_nl(r) * Y_l^m(θ, φ)
+    where R_nl is a 3D radial polynomial on the unit ball and Y_l^m are real
+    spherical harmonics.
+
+    Vectorized: same scatter-based approach as the 2D version. All foreground
+    voxels processed in flat arrays, no (nobjects × nvoxels) materialization.
+
+    Parameters
+    ----------
+    masks_3d : cupy.ndarray
+        3D label mask
+    unique_labels : cupy.ndarray
+        Array of unique foreground labels
+    zernike_n : int
+        Maximum Zernike order
+
+    Returns
+    -------
+    tuple[cupy.ndarray, list[tuple[int, int, int]]]
+        Result matrix (nobjects, n_moments) and list of (n, l, m) indices
+    """
+    nobjects = len(unique_labels)
+    _F = cp.float32  # float32 halves GPU memory vs float64
+
+    # Generate 3D Zernike indices: (n, l, m) where 0 <= l <= n, (n-l) even, 0 <= m <= l
+    # Use m >= 0 only (real spherical harmonics combine ±m)
+    zernike_indices: list[tuple[int, int, int]] = []
+    for n in range(zernike_n + 1):
+        for l_val in range(n % 2, n + 1, 2):  # (n-l) must be even
+            for m in range(l_val + 1):
+                zernike_indices.append((n, l_val, m))
+
+    n_moments = len(zernike_indices)
+    result_matrix = cp.zeros((nobjects, n_moments), dtype=_F)
+
+    if nobjects == 0:
+        return result_matrix, zernike_indices
+
+    n_voxels = int((masks_3d > 0).sum())
+    # 5 persistent arrays (rho, phi, cos_theta, sin_theta, obj_idx) × 4 bytes
+    # + ~4 temporary arrays per moment × 4 bytes
+    mem_estimate_gb = n_voxels * 4 * 9 / (1024**3)
+    sys.stderr.write(
+        f"[gpu-mem] zernike3d: {nobjects} objects, {n_voxels} voxels, est. peak ~{mem_estimate_gb:.1f}GB\n"
+    )
+
+    # Build label → index map
+    max_label = int(unique_labels.max()) + 1
+    label_to_idx = cp.full(max_label, -1, dtype=cp.int32)
+    label_to_idx[unique_labels] = cp.arange(nobjects, dtype=cp.int32)
+
+    # Extract all foreground voxel coordinates once
+    all_zs, all_ys, all_xs = cp.where(masks_3d > 0)
+    if len(all_zs) == 0:
+        return result_matrix, zernike_indices
+
+    all_labels = masks_3d[all_zs, all_ys, all_xs]
+    all_obj_idx = label_to_idx[all_labels]
+    del all_labels
+
+    # Vectorized centroid via scatter-add (float32)
+    all_zs_f = all_zs.astype(_F)
+    all_ys_f = all_ys.astype(_F)
+    all_xs_f = all_xs.astype(_F)
+    del all_zs, all_ys, all_xs  # free int64 originals
+
+    counts = cp.zeros(nobjects, dtype=_F)
+    sum_z = cp.zeros(nobjects, dtype=_F)
+    sum_y = cp.zeros(nobjects, dtype=_F)
+    sum_x = cp.zeros(nobjects, dtype=_F)
+    cp.add.at(counts, all_obj_idx, 1.0)
+    cp.add.at(sum_z, all_obj_idx, all_zs_f)
+    cp.add.at(sum_y, all_obj_idx, all_ys_f)
+    cp.add.at(sum_x, all_obj_idx, all_xs_f)
+
+    safe_counts = cp.where(counts > 0, counts, cp.float32(1.0))
+    centroid_z = sum_z / safe_counts
+    centroid_y = sum_y / safe_counts
+    centroid_x = sum_x / safe_counts
+    del sum_z, sum_y, sum_x
+
+    # Normalized coordinates relative to centroid — compute spherical coords
+    # in-place to minimize peak memory
+    dz = all_zs_f - centroid_z[all_obj_idx]
+    del all_zs_f
+    dy = all_ys_f - centroid_y[all_obj_idx]
+    del all_ys_f
+    dx = all_xs_f - centroid_x[all_obj_idx]
+    del all_xs_f, centroid_z, centroid_y, centroid_x
+
+    dist = cp.sqrt(dz * dz + dy * dy + dx * dx)
+
+    # Per-object max radius
+    max_radius = cp.zeros(nobjects, dtype=_F)
+    cp.maximum.at(max_radius, all_obj_idx, dist)
+    max_radius = cp.where(max_radius > 0, max_radius, cp.float32(1.0))
+    del dist
+
+    inv_radius = 1.0 / max_radius[all_obj_idx]
+    del max_radius
+    dz *= inv_radius  # reuse dz/dy/dx as normalized coords
+    dy *= inv_radius
+    dx *= inv_radius
+    del inv_radius
+
+    # Spherical coordinates on unit ball
+    rho = cp.sqrt(dx * dx + dy * dy + dz * dz)
+    xy_dist = cp.sqrt(dx * dx + dy * dy)
+    theta = cp.arctan2(xy_dist, dz)  # polar angle from z-axis [0, pi]
+    phi = cp.arctan2(dy, dx)  # azimuthal angle [-pi, pi]
+    del dz, dy, dx, xy_dist  # free normalized coords
+
+    # Filter to voxels inside unit ball
+    inside = rho <= 1.0
+    if not cp.all(inside):
+        rho = rho[inside]
+        theta = theta[inside]
+        phi = phi[inside]
+        all_obj_idx = all_obj_idx[inside]
+        counts = cp.zeros(nobjects, dtype=_F)
+        cp.add.at(counts, all_obj_idx, 1.0)
+        safe_counts = cp.where(counts > 0, counts, cp.float32(1.0))
+    del inside
+
+    cos_theta = cp.cos(theta)
+    sin_theta = cp.sin(theta)
+    del theta  # keep cos/sin, free theta
+
+    # Precompute radial polynomial coefficients on CPU (small, no GPU memory)
+    radial_coeffs_cache: dict[tuple[int, int], list[tuple[float, int]]] = {}
+    for n, l_val, _m in zernike_indices:
+        if (n, l_val) not in radial_coeffs_cache:
+            radial_coeffs_cache[(n, l_val)] = _radial_poly_3d_coeffs(n, l_val)
+
+    def _compute_plm_inline(l_v: int, m_v: int, _ct: "cp.ndarray", _st: "cp.ndarray") -> "cp.ndarray":
+        """Compute P_l^m(cos_theta) via recurrence WITHOUT caching.
+
+        Recomputes from scratch each call to avoid storing ~55 GPU arrays
+        (24+ GB for large masks). The recurrence is O(l) cheap multiplications
+        per voxel — negligible vs. the I/O and scatter-add costs.
+        """
+        # Base case: P_m^m
+        p_mm = cp.ones_like(_ct)
+        for i in range(1, m_v + 1):
+            p_mm = p_mm * (-(2 * i - 1)) * _st
+        if l_v == m_v:
+            return p_mm
+        # P_{m+1}^m
+        p_prev = _ct * (2 * m_v + 1) * p_mm
+        del p_mm
+        if l_v == m_v + 1:
+            return p_prev
+        # Recur upward: P_l^m from P_{l-1}^m and P_{l-2}^m
+        p_prev2 = None  # will be set in first iteration
+        for l_cur in range(m_v + 2, l_v + 1):
+            if p_prev2 is None:
+                # First iteration: p_prev2 = P_m^m (recompute cheaply)
+                p_prev2 = cp.ones_like(_ct)
+                for i in range(1, m_v + 1):
+                    p_prev2 = p_prev2 * (-(2 * i - 1)) * _st
+            p_next = ((2 * l_cur - 1) * _ct * p_prev - (l_cur + m_v - 1) * p_prev2) / (l_cur - m_v)
+            p_prev2 = p_prev
+            p_prev = p_next
+        return p_prev
+
+    # Evaluate all 3D Zernike moments — no rho_powers or plm caching.
+    # Only 5 persistent GPU arrays: rho, phi, cos_theta, sin_theta, all_obj_idx.
+    # Temporaries (R, plm, Y, Z) are reused per moment.
+    for moment_idx, (n, l_val, m) in enumerate(zernike_indices):
+        # 3D radial polynomial R_nl(rho) — compute rho^power inline
+        R = cp.zeros_like(rho)
+        for coef, power in radial_coeffs_cache[(n, l_val)]:
+            if power == 0:
+                R += _F(coef)
+            elif power == 1:
+                R += _F(coef) * rho
+            else:
+                R += _F(coef) * (rho**power)
+
+        # Real spherical harmonic Y_l^m(theta, phi)
+        plm = _compute_plm_inline(l_val, m, cos_theta, sin_theta)
+        norm = _F(np.sqrt((2 * l_val + 1) * factorial(l_val - m) / (factorial(l_val + m) + 1e-300)))
+        if m == 0:
+            basis = norm * plm * R
+        else:
+            basis = _F(norm * np.sqrt(2.0)) * plm * cp.cos(m * phi) * R
+        del plm, R
+
+        # Overall normalization: sqrt(2n+3) for 3D Zernike, fused with scatter-sum
+        scale = _F(np.sqrt(2 * n + 3))
+        poly_sum = cp.zeros(nobjects, dtype=_F)
+        cp.add.at(poly_sum, all_obj_idx, scale * basis)
+        del basis
+        result_matrix[:, moment_idx] = poly_sum / safe_counts
+
+    # Free persistent GPU arrays
+    del all_obj_idx, label_to_idx, rho, phi, cos_theta, sin_theta
+    cp.get_default_memory_pool().free_all_blocks()
+
+    return result_matrix, zernike_indices
 
 
 def _normalize_spacing_3d(spacing: tuple | None) -> tuple[float, float, float]:
@@ -583,6 +830,15 @@ def _compute_sizeshape_3d_gpu(
         F_SURFACE_AREA: surface_area,
         F_SPHERICITY: sphericity,
     }
+
+    # Add µm centroids only when real calibration is available
+    # (_normalize_spacing_3d returns (1,1,1) when spacing is missing/invalid)
+    sz, sy, sx = spacing_zyx
+    _has_calibration = not (sz == 1.0 and sy == 1.0 and sx == 1.0)
+    if _has_calibration:
+        results["Center_X_um"] = centroid_x * sx
+        results["Center_Y_um"] = centroid_y * sy
+        results["Center_Z_um"] = centroid_z * sz
 
     _log("total_gpu_3d", t_total, f"objects={nobjects}")
     return results
@@ -819,44 +1075,139 @@ def get_sizeshape_gpu(
 
 
 def get_zernike_gpu(
-    masks: np.ndarray, pixels: np.ndarray, zernike_numbers: int = ZERNIKE_N, use_gpu: bool | None = None
+    masks: np.ndarray,
+    pixels: np.ndarray,
+    zernike_numbers: int = ZERNIKE_N,
+    use_gpu: bool | None = None,
+    zernike_3d_mode: str = "projections",
 ) -> dict:
     """
-    GPU-accelerated Zernike shape features.
+    GPU-accelerated Zernike shape features with 3D support.
+
+    For 3D masks, two modes are available:
+    - "projections" (default): projects to XY/YZ/XZ planes and computes 2D
+      Zernike on each (fast, matches ferret approach)
+    - "full3d": computes true 3D Zernike moments using spherical Zernike
+      basis functions (Canterakis 1999). More descriptive for 3D shape but
+      computationally heavier.
+
+    For 2D masks, the mode parameter is ignored (standard 2D Zernike).
 
     Parameters
     ----------
     masks : numpy.ndarray
-        Labeled mask array (2D only)
+        Labeled mask array (2D or 3D)
     pixels : numpy.ndarray
-        Grayscale image
+        Grayscale image (same shape as masks)
     zernike_numbers : int
         Maximum Zernike order
     use_gpu : bool, optional
         Force GPU (True) or CPU (False) mode
+    zernike_3d_mode : str
+        "projections" for 2D projections, "full3d" for true 3D Zernike moments.
+        Only applies to 3D masks. Default: "projections".
 
     Returns
     -------
     dict
-        Dictionary of Zernike features
+        Dictionary of Zernike features.
+        2D: Zernike_{n}_{m} keys
+        3D projections: Zernike_{n}_{m}_XY/YZ/XZ keys
+        3D full: Zernike3D_{n}_{l}_{m} keys
     """
     if use_gpu is None:
         use_gpu = GPU_AVAILABLE
     elif use_gpu and not GPU_AVAILABLE:
         raise RuntimeError("GPU requested but not available")
 
+    is_3d = masks.ndim == 3
+
+    # Full 3D Zernike path (GPU only — no CPU fallback for 3D moments)
+    if is_3d and zernike_3d_mode == "full3d":
+        if not use_gpu:
+            raise ValueError("full3d Zernike mode requires GPU (use_gpu=True or GPU available)")
+        masks_gpu = to_gpu(masks)
+        unique_labels = cp.unique(masks_gpu)
+        unique_labels = unique_labels[unique_labels > 0]
+        if len(unique_labels) == 0:
+            return {}
+        result_matrix, zernike_indices = _compute_zernike_3d_gpu(masks_gpu, unique_labels, zernike_numbers)
+        result_cpu = result_matrix.get()
+        del masks_gpu, result_matrix, unique_labels
+        cp.get_default_memory_pool().free_all_blocks()
+        results: dict = {}
+        for idx, (n, l_val, m) in enumerate(zernike_indices):
+            results[f"Zernike3D_{n}_{l_val}_{m}"] = result_cpu[:, idx]
+        return results
+
+    # 2D projection path (default for 3D, only path for 2D)
+    if is_3d and use_gpu:
+        masks_gpu = to_gpu(masks)
+        projections = [
+            ("XY", to_cpu(cp.max(masks_gpu, axis=0))),
+            ("YZ", to_cpu(cp.max(masks_gpu, axis=2))),
+            ("XZ", to_cpu(cp.max(masks_gpu, axis=1))),
+        ]
+        del masks_gpu
+    elif is_3d:
+        projections = [
+            ("XY", np.max(masks, axis=0)),
+            ("YZ", np.max(masks, axis=2)),
+            ("XZ", np.max(masks, axis=1)),
+        ]
+    else:
+        masks_2d = masks if isinstance(masks, np.ndarray) else to_cpu(masks)
+        projections = [("XY", masks_2d)]
+
+    # CPU fallback for 2D / projection mode
     if not use_gpu:
         from cp_measure.core.measureobjectsizeshape import get_zernike
 
-        return get_zernike(masks, pixels, zernike_numbers)
+        if not is_3d:
+            return get_zernike(projections[0][1], pixels, zernike_numbers)
+        results = {}
+        for plane_name, proj in projections:
+            plane_results = get_zernike(
+                proj, np.max(pixels, axis={"XY": 0, "YZ": 2, "XZ": 1}[plane_name]), zernike_numbers
+            )
+            for k, v in plane_results.items():
+                results[f"{k}_{plane_name}"] = v
+        return results
 
-    masks_gpu = to_gpu(masks)
-    unique_labels = cp.unique(masks_gpu)
-    unique_labels = unique_labels[unique_labels > 0]
+    # GPU projection path
+    if is_3d:
+        all_labels = set()
+        for _, proj in projections:
+            all_labels.update(np.unique(proj).tolist())
+        all_labels.discard(0)
+        unique_labels = cp.array(sorted(all_labels), dtype=cp.int32)
+    else:
+        masks_gpu = to_gpu(masks)
+        unique_labels = cp.unique(masks_gpu)
+        unique_labels = unique_labels[unique_labels > 0]
+        del masks_gpu
 
-    zernike_results = _compute_zernike_gpu(masks_gpu, unique_labels, zernike_numbers)
+    nobjects = len(unique_labels)
+    if nobjects == 0:
+        return {}
 
-    return ensure_numpy(zernike_results)
+    results = {}
+    for plane_name, proj in projections:
+        proj_gpu = to_gpu(proj)
+        result_matrix = _compute_zernike_for_projection(proj_gpu, unique_labels, zernike_numbers)
+        result_cpu = result_matrix.get()
+        del proj_gpu, result_matrix
+
+        zernike_indices: list[tuple[int, int]] = []
+        for n in range(zernike_numbers + 1):
+            for m in range(n % 2, n + 1, 2):
+                zernike_indices.append((n, m))
+
+        suffix = f"_{plane_name}" if is_3d else ""
+        for poly_idx, (n, m) in enumerate(zernike_indices):
+            results[f"Zernike_{n}_{m}{suffix}"] = result_cpu[:, poly_idx]
+
+    return results
 
 
 def _compute_feret_for_projection(
