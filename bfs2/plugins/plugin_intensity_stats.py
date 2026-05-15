@@ -27,6 +27,55 @@ from bfs2.plugins.base import BFS2Plugin, PluginResult, PluginWidget
 
 logger = logging.getLogger(__name__)
 
+# Default glob patterns for mask TIFFs keyed by pipeline source.
+_MASK_GLOBS: dict[str, str] = {
+    "segmented": "*_cp_masks.tif",
+    "tracked": "*_tracked.tif",
+}
+
+
+def _resolve_dir(
+    explicit_path: str | None, source_key: str, input_images: dict[str, Path], project_root: Path
+) -> Path | None:
+    """Return the directory to use for a source, preferring an explicit override."""
+    normalized = (explicit_path or "").strip()
+    if normalized:
+        p = Path(normalized)
+        if not p.is_absolute():
+            p = project_root / p
+        if p.is_dir() or p.is_file():
+            return p if p.is_dir() else p.parent
+        return None
+    return input_images.get(source_key)
+
+
+def _only_tiff(paths: list[Path]) -> list[Path]:
+    """Keep only paths with a TIFF extension."""
+    return [p for p in paths if p.suffix.lower() in {".tif", ".tiff"}]
+
+
+def _glob_tifs(directory: Path, source_key: str, custom_glob: str) -> list[Path]:
+    """Find TIFF files in *directory* using a smart glob strategy.
+
+    Priority:
+    1. *custom_glob* if non-empty (filtered to TIFF extensions).
+    2. Source-specific pattern from ``_MASK_GLOBS`` (e.g. ``*_cp_masks.tif``
+       for segmented).
+    3. Fallback to ``*.tif`` if nothing matched.
+    """
+    if custom_glob:
+        files = _only_tiff(sorted(directory.glob(custom_glob)))
+        if files:
+            return files
+
+    default_pat = _MASK_GLOBS.get(source_key, "")
+    if default_pat:
+        files = sorted(directory.glob(default_pat))
+        if files:
+            return files
+
+    return sorted(list(directory.glob("*.tif")) + list(directory.glob("*.tiff")))
+
 
 class IntensityStatsPlugin(BFS2Plugin):
     """Compute intensity statistics per segmented object."""
@@ -85,6 +134,33 @@ class IntensityStatsPlugin(BFS2Plugin):
                 default="csv",
                 help="File format for the results table",
             ),
+            PluginWidget(
+                key="image_path",
+                label="Image Directory (override)",
+                widget_type="file_path",
+                default="",
+                help="Explicit image directory. Leave empty to use Image Source above.",
+                advanced=True,
+            ),
+            PluginWidget(
+                key="mask_path",
+                label="Mask Directory (override)",
+                widget_type="file_path",
+                default="",
+                help="Explicit mask directory. Leave empty to use Mask Source above.",
+                advanced=True,
+            ),
+            PluginWidget(
+                key="mask_glob",
+                label="Mask Glob Pattern",
+                widget_type="text_input",
+                default="",
+                help=(
+                    "Glob pattern for mask files. Leave empty to auto-detect "
+                    "(*_cp_masks.tif for segmented, *_tracked.tif for tracked)."
+                ),
+                advanced=True,
+            ),
         ]
 
     def validate_inputs(
@@ -94,10 +170,12 @@ class IntensityStatsPlugin(BFS2Plugin):
     ) -> str | None:
         image_src = params.get("image_source", "preprocessed")
         mask_src = params.get("mask_source", "tracked")
+        image_override = (params.get("image_path") or "").strip()
+        mask_override = (params.get("mask_path") or "").strip()
 
-        if image_src not in input_images:
+        if not image_override and image_src not in input_images:
             return f"Image source '{image_src}' not found. Available: {', '.join(sorted(input_images.keys()))}"
-        if mask_src not in input_images:
+        if not mask_override and mask_src not in input_images:
             return f"Mask source '{mask_src}' not found. Available: {', '.join(sorted(input_images.keys()))}"
         return None
 
@@ -107,14 +185,22 @@ class IntensityStatsPlugin(BFS2Plugin):
         project_root: Path,
         input_images: dict[str, Path],
     ) -> PluginResult:
-        image_dir = input_images[params["image_source"]]
-        mask_dir = input_images[params["mask_source"]]
+        image_src = params.get("image_source", "preprocessed")
+        mask_src = params.get("mask_source", "tracked")
+        image_dir = _resolve_dir(params.get("image_path", ""), image_src, input_images, project_root)
+        mask_dir = _resolve_dir(params.get("mask_path", ""), mask_src, input_images, project_root)
+        if image_dir is None:
+            return PluginResult(success=False, error_message=f"Image directory not found for '{image_src}'")
+        if mask_dir is None:
+            return PluginResult(success=False, error_message=f"Mask directory not found for '{mask_src}'")
+
         pct_low = params.get("percentile_low", 5.0)
         pct_high = params.get("percentile_high", 95.0)
+        mask_glob = (params.get("mask_glob") or "").strip()
 
         # Collect TIFF files from both directories
         image_files = sorted(image_dir.glob("*.tif"))
-        mask_files = sorted(mask_dir.glob("*.tif"))
+        mask_files = _glob_tifs(mask_dir, mask_src, mask_glob)
 
         if not image_files:
             return PluginResult(

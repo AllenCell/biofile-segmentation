@@ -25,6 +25,48 @@ from bfs2.plugins.base import BFS2Plugin, PluginResult, PluginWidget
 
 logger = logging.getLogger(__name__)
 
+# Source-specific default globs for pipeline TIFF outputs.
+_SOURCE_GLOBS: dict[str, str] = {
+    "segmented": "*_cp_masks.tif",
+    "tracked": "*_tracked.tif",
+}
+
+
+def _resolve_dir_tf(
+    explicit_path: str | None, source_key: str, input_images: dict[str, Path], project_root: Path
+) -> Path | None:
+    """Return the directory to use, preferring an explicit override."""
+    normalized = (explicit_path or "").strip()
+    if normalized:
+        p = Path(normalized)
+        if not p.is_absolute():
+            p = project_root / p
+        if p.is_dir() or p.is_file():
+            return p if p.is_dir() else p.parent
+        return None
+    return input_images.get(source_key)
+
+
+def _only_tiff_tf(paths: list[Path]) -> list[Path]:
+    """Keep only paths with a TIFF extension."""
+    return [p for p in paths if p.suffix.lower() in {".tif", ".tiff"}]
+
+
+def _glob_tifs_tf(directory: Path, source_key: str, custom_glob: str) -> list[Path]:
+    """Find TIFFs using source-specific pattern with ``*.tif`` fallback."""
+    if custom_glob:
+        files = _only_tiff_tf(sorted(directory.glob(custom_glob)))
+        if files:
+            return files
+
+    default_pat = _SOURCE_GLOBS.get(source_key, "")
+    if default_pat:
+        files = sorted(directory.glob(default_pat))
+        if files:
+            return files
+
+    return sorted(list(directory.glob("*.tif")) + list(directory.glob("*.tiff")))
+
 
 class ThresholdFilterPlugin(BFS2Plugin):
     """Apply intensity thresholding to create binary masks.
@@ -88,6 +130,25 @@ class ThresholdFilterPlugin(BFS2Plugin):
                 step=50.0,
                 help="Remove connected components smaller than this (0 = no filtering)",
             ),
+            PluginWidget(
+                key="image_path",
+                label="Image Directory (override)",
+                widget_type="file_path",
+                default="",
+                help="Explicit image directory. Leave empty to use Image Source above.",
+                advanced=True,
+            ),
+            PluginWidget(
+                key="image_glob",
+                label="Image Glob Pattern",
+                widget_type="text_input",
+                default="",
+                help=(
+                    "Glob pattern for image files. Leave empty to auto-detect "
+                    "(*_cp_masks.tif for segmented, *.tif for raw/preprocessed)."
+                ),
+                advanced=True,
+            ),
         ]
 
     def validate_inputs(
@@ -96,7 +157,8 @@ class ThresholdFilterPlugin(BFS2Plugin):
         input_images: dict[str, Path],
     ) -> str | None:
         src = params.get("image_source", "preprocessed")
-        if src not in input_images:
+        image_override = (params.get("image_path") or "").strip()
+        if not image_override and src not in input_images:
             return f"Image source '{src}' not found. Available: {', '.join(sorted(input_images.keys()))}"
         return None
 
@@ -108,13 +170,18 @@ class ThresholdFilterPlugin(BFS2Plugin):
     ) -> PluginResult:
         from tifffile import imread, imwrite
 
-        image_dir = input_images[params["image_source"]]
+        image_src = params.get("image_source", "preprocessed")
+        image_dir = _resolve_dir_tf(params.get("image_path", ""), image_src, input_images, project_root)
+        if image_dir is None:
+            return PluginResult(success=False, error_message=f"Image directory not found for '{image_src}'")
+
         method = params.get("method", "global")
         threshold_value = params.get("threshold_value", 500)
         invert = params.get("invert", False)
         min_size = int(params.get("min_object_size", 100))
+        image_glob = (params.get("image_glob") or "").strip()
 
-        image_files = sorted(image_dir.glob("*.tif"))
+        image_files = _glob_tifs_tf(image_dir, image_src, image_glob)
         if not image_files:
             return PluginResult(
                 success=False,

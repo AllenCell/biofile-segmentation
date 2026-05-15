@@ -46,6 +46,16 @@ from bfs2.utils.xp import (
 
 logger = logging.getLogger(__name__)
 
+# Known glob patterns for mask TIFFs produced by the BFS2 pipeline, checked
+# in priority order during auto-discovery.  The segmentation stage writes
+# ``*_cp_masks.tif``, tracking writes ``*_tracked.tif``, and the legacy
+# pattern ``*_colony_mask_3d.tif`` is kept for backwards compatibility.
+_KNOWN_MASK_GLOBS: tuple[str, ...] = (
+    "*_cp_masks.tif",
+    "*_tracked.tif",
+    "*_colony_mask_3d.tif",
+)
+
 
 # ---------------------------------------------------------------------------
 # Array backend resolution (numpy ↔ cupy)
@@ -291,6 +301,7 @@ class SpheroidThicknessPlugin(BFS2Plugin):
                     "CSV with columns: label, n_cells/n_nuclei, mean_cell_vol_um3. "
                     "Enables prediction of inner diameter from cell count."
                 ),
+                advanced=True,
             ),
             PluginWidget(
                 key="time_regex",
@@ -298,13 +309,18 @@ class SpheroidThicknessPlugin(BFS2Plugin):
                 widget_type="text_input",
                 default=r"_T(\d+)",
                 help="Regex to extract timepoint from filename (default: _T(\\d+))",
+                advanced=True,
             ),
             PluginWidget(
                 key="batch_glob",
                 label="Batch Glob Pattern",
                 widget_type="text_input",
-                default="*_colony_mask_3d.tif",
-                help="Glob pattern for batch mode (when labels_path is a directory)",
+                default="",
+                help=(
+                    "Glob pattern for batch mode. Leave empty to auto-detect from "
+                    "known pipeline outputs (*_cp_masks.tif, *_tracked.tif, etc.)."
+                ),
+                advanced=True,
             ),
             PluginWidget(
                 key="workers",
@@ -324,13 +340,13 @@ class SpheroidThicknessPlugin(BFS2Plugin):
         input_images: dict[str, Path],
     ) -> str | None:
         # Auto-discover labels path from project inputs when the user left it blank.
-        if not params.get("labels_path", "").strip():
-            batch_glob = params.get("batch_glob", "*_colony_mask_3d.tif").strip() or "*_colony_mask_3d.tif"
-            if _auto_discover_labels_path(input_images, batch_glob) is None:
+        if not (params.get("labels_path") or "").strip():
+            batch_glob = (params.get("batch_glob") or "").strip()
+            if _auto_discover_labels_path(input_images, batch_glob, fallback_globs=_KNOWN_MASK_GLOBS) is None:
                 return (
                     "Labels TIFF path (or directory) is required — could not "
                     "auto-discover from project (looked in segmented/tracked/features "
-                    f"for {batch_glob})."
+                    f"for {', '.join(_KNOWN_MASK_GLOBS)})."
                 )
         return None
 
@@ -340,25 +356,25 @@ class SpheroidThicknessPlugin(BFS2Plugin):
         project_root: Path,
         input_images: dict[str, Path],
     ) -> PluginResult:
-        batch_glob = params.get("batch_glob", "*_colony_mask_3d.tif").strip() or "*_colony_mask_3d.tif"
+        batch_glob = (params.get("batch_glob") or "").strip()
 
-        labels_path_str = params.get("labels_path", "").strip()
+        labels_path_str = (params.get("labels_path") or "").strip()
         if labels_path_str:
             labels_path = _resolve_path(labels_path_str, project_root)
         else:
-            auto_labels = _auto_discover_labels_path(input_images, batch_glob)
+            auto_labels = _auto_discover_labels_path(input_images, batch_glob, fallback_globs=_KNOWN_MASK_GLOBS)
             if auto_labels is None:
                 return PluginResult(
                     success=False,
                     error_message=(
                         "Labels path not provided and could not be auto-discovered. "
-                        f"Looked for {batch_glob} under segmented/tracked/features."
+                        f"Looked for {', '.join(_KNOWN_MASK_GLOBS)} under segmented/tracked/features."
                     ),
                 )
             labels_path = auto_labels
             logger.info("Auto-discovered labels path: %s", labels_path)
 
-        spacing_str = params.get("spacing", "").strip() or None
+        spacing_str = (params.get("spacing") or "").strip() or None
         if spacing_str is None:
             auto_spacing = _auto_discover_spacing(project_root)
             if auto_spacing is not None:
@@ -380,10 +396,10 @@ class SpheroidThicknessPlugin(BFS2Plugin):
         classify_cells_by_interface = bool(params.get("classify_cells_by_interface", True))
         min_cell_contact_voxels = int(params.get("min_cell_contact_voxels", 3))
         use_gpu_value = str(params.get("use_gpu", "auto")).strip().lower() or "auto"
-        cells_csv = params.get("cells_csv", "").strip() or None
+        cells_csv = (params.get("cells_csv") or "").strip() or None
         if cells_csv:
             cells_csv = str(_resolve_path(cells_csv, project_root))
-        time_regex = params.get("time_regex", r"_T(\d+)").strip() or None
+        time_regex = (params.get("time_regex") or "").strip() or None
         workers = int(params.get("workers", 0))
 
         output_dir = project_root / "plugin_output" / "spheroid_thickness"
@@ -508,32 +524,43 @@ def _auto_discover_spacing(project_root: Path) -> str | None:
 def _auto_discover_labels_path(
     input_images: dict[str, Path],
     batch_glob: str,
+    fallback_globs: tuple[str, ...] = (),
 ) -> Path | None:
     """Find a labels directory or single file for spheroid thickness analysis.
 
     Searches known pipeline output directories (``segmented``, ``tracked``,
-    ``features``) for files matching ``batch_glob``. If matches are found in a
-    single directory it returns that directory (batch mode). If a directory
-    exists but contains no matching files the directory is still returned so
-    the caller can produce a clear error.
+    ``features``) for files matching ``batch_glob``.  When *fallback_globs*
+    are provided, each pattern is tried in order after *batch_glob* so the
+    plugin works regardless of which pipeline stage produced the files.
+
+    If matches are found in a single directory it returns that directory
+    (batch mode).  If a directory exists but contains no matching files the
+    directory is still returned so the caller can produce a clear error.
     """
+    globs_to_try: list[str] = []
+    if batch_glob:
+        globs_to_try.append(batch_glob)
+    for g in fallback_globs:
+        if g not in globs_to_try:
+            globs_to_try.append(g)
+
     candidate_keys = ("segmented", "tracked", "features")
     for key in candidate_keys:
         directory = input_images.get(key)
         if directory is None or not directory.is_dir():
             continue
-        # Prefer directories that actually contain matching files.
-        try:
-            matches = list(directory.rglob(batch_glob))
-        except OSError:
-            matches = []
-        if matches:
-            # If all matches live in one subdirectory, return that directory
-            # so batch mode operates on the smallest useful scope.
-            parents = {m.parent for m in matches}
-            if len(parents) == 1:
-                return next(iter(parents))
-            return directory
+        for glob_pat in globs_to_try:
+            try:
+                matches = list(directory.rglob(glob_pat))
+            except OSError:
+                matches = []
+            if matches:
+                # If all matches live in one subdirectory, return that directory
+                # so batch mode operates on the smallest useful scope.
+                parents = {m.parent for m in matches}
+                if len(parents) == 1:
+                    return next(iter(parents))
+                return directory
 
     # Fall back to the first existing candidate directory even if empty so the
     # downstream code can produce a precise error message.
@@ -1747,10 +1774,27 @@ def _batch_process(
 ) -> tuple[str, list[dict[str, Any]]]:
     import glob as _glob
 
+    def _tiff_only(file_paths: list[str]) -> list[str]:
+        return [p for p in file_paths if os.path.splitext(p)[1].lower() in {".tif", ".tiff"}]
+
     os.makedirs(outdir, exist_ok=True)
-    paths = sorted(_glob.glob(os.path.join(in_dir, glob_pattern)))
+    paths: list[str] = []
+    if glob_pattern:
+        paths = _tiff_only(sorted(_glob.glob(os.path.join(in_dir, glob_pattern))))
     if not paths:
-        raise FileNotFoundError(f"No files matched {glob_pattern} in {in_dir}")
+        # Try known pipeline patterns before giving up.
+        for alt_glob in _KNOWN_MASK_GLOBS:
+            if alt_glob != glob_pattern:
+                paths = sorted(_glob.glob(os.path.join(in_dir, alt_glob)))
+                if paths:
+                    logger.info(
+                        "No files matched '%s'; using %s instead",
+                        glob_pattern or "(empty)",
+                        alt_glob,
+                    )
+                    break
+        if not paths:
+            raise FileNotFoundError(f"No files matched {glob_pattern or _KNOWN_MASK_GLOBS} in {in_dir}")
 
     # Resolve the backend once at batch level so the log message is printed
     # once and we can pick the right executor (thread pool on GPU to share
