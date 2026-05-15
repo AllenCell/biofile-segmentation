@@ -5,8 +5,11 @@ Spawns a single subprocess that loads one model per GPU and round-robins
 timepoints across them. Threaded I/O workers keep all GPUs fed.
 """
 
+import json
 import logging
+import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -14,6 +17,107 @@ from typing import Any
 from .denoise import check_denoise_output_exists, parse_timepoint_range
 
 logger = logging.getLogger(__name__)
+
+
+def _conda_env_exists(env_name: str) -> bool | None:
+    """Return whether a conda env exists, or None if conda cannot be queried."""
+    conda_exe = shutil.which("conda")
+    if not conda_exe:
+        return None
+
+    try:
+        result = subprocess.run(
+            [conda_exe, "env", "list", "--json"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10,
+        )
+    except Exception:
+        return None
+
+    if result.returncode != 0:
+        return None
+
+    try:
+        payload = json.loads(result.stdout)
+    except json.JSONDecodeError:
+        return None
+
+    env_paths = payload.get("envs", [])
+    env_names = {Path(p).name for p in env_paths}
+    return env_name in env_names
+
+
+def _get_conda_env_path(env_name: str) -> Path | None:
+    """Return the filesystem path for a conda environment, or None if unavailable."""
+    conda_exe = shutil.which("conda")
+    if not conda_exe:
+        return None
+
+    try:
+        result = subprocess.run(
+            [conda_exe, "env", "list", "--json"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10,
+        )
+    except Exception:
+        return None
+
+    if result.returncode != 0:
+        return None
+
+    try:
+        payload = json.loads(result.stdout)
+    except json.JSONDecodeError:
+        return None
+
+    for env_path in payload.get("envs", []):
+        path_obj = Path(env_path)
+        if path_obj.name == env_name:
+            return path_obj
+    return None
+
+
+def _get_conda_env_python(env_name: str) -> str | None:
+    """Resolve the python executable for a conda environment when possible."""
+    env_path = _get_conda_env_path(env_name)
+    if env_path is None:
+        return None
+
+    candidates = []
+    if os.name == "nt":
+        candidates.append(env_path / "python.exe")
+    else:
+        candidates.append(env_path / "bin" / "python")
+        candidates.append(env_path / "python")
+
+    for candidate in candidates:
+        if candidate.exists():
+            return str(candidate)
+    return None
+
+
+def _resolve_conda_env_name(env_name: str) -> tuple[str, bool] | tuple[None, bool]:
+    """Resolve cp3 conda env name, accepting known alias fallbacks when possible."""
+    exists = _conda_env_exists(env_name)
+    if exists is True:
+        return env_name, False
+    if exists is None:
+        return env_name, False
+
+    aliases = {
+        "bfs2-cp3": ["cellpose3"],
+        "cellpose3": ["bfs2-cp3"],
+    }
+    for candidate in aliases.get(env_name, []):
+        candidate_exists = _conda_env_exists(candidate)
+        if candidate_exists is True:
+            return candidate, True
+
+    return None, False
 
 
 def get_available_channels_from_tiff_dir(tiff_dir: Path) -> set[int]:
@@ -120,6 +224,7 @@ def denoise_all_channels_task(
     tp_offset: int = 0,
     task_id: str = "all_channels",
     output_callback=None,
+    scene_manifest: list[dict] | None = None,
 ) -> tuple[int, str, int]:
     """
     Denoise ALL channels and ALL timepoints in a SINGLE subprocess.
@@ -171,23 +276,34 @@ def denoise_all_channels_task(
     if tp_stride < 1:
         tp_stride = 1
     tp_offset = int(tp_offset)
-    timepoints_for_task = [
-        tp for tp in range(tp_start, tp_end + 1) if ((tp - 1 - tp_offset) % tp_stride == 0)
-    ]
-    num_timepoints = len(timepoints_for_task) * len(channels)
+    timepoints_for_task = [tp for tp in range(tp_start, tp_end + 1) if ((tp - 1 - tp_offset) % tp_stride == 0)]
+    n_scenes = len(scene_manifest) if scene_manifest else 1
+    num_timepoints = len(timepoints_for_task) * len(channels) * n_scenes
     channels_str = ",".join(str(ch) for ch in channels)
 
     runner_script = Path(__file__).parent / "denoise_cp3_runner.py"
 
-    base_args = [
-        "--raw",
-        str(raw_path),
-        "--out",
-        str(output_dir),
+    # Write manifest file for batched multi-scene mode
+    manifest_path = None
+    if scene_manifest and len(scene_manifest) > 1:
+        import json as _json
+
+        manifest_path = Path(output_dir) / f".denoise_manifest_{task_id}.json"
+        manifest_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(manifest_path, "w") as f:
+            _json.dump({"scenes": scene_manifest}, f)
+        logger.info(f"[{task_id}] Wrote manifest with {len(scene_manifest)} scenes to {manifest_path}")
+
+    if manifest_path:
+        base_args = ["--manifest", str(manifest_path)]
+    else:
+        base_args = ["--raw", str(raw_path), "--out", str(output_dir)]
+
+    base_args.extend([
         "--channels",
-        channels_str,  # ALL channels in one call
+        channels_str,
         "--max_workers",
-        str(threaded_workers),  # Enable threaded workers inside subprocess
+        str(threaded_workers),
         "--file_workers",
         str(file_workers),
         "--black_offset",
@@ -202,10 +318,10 @@ def denoise_all_channels_task(
         str(tp_stride),
         "--tp_offset",
         str(tp_offset),
-        "--threaded",  # Enable multithreaded mode with shared model
+        "--threaded",
         "--compression",
         str(compression),
-    ]
+    ])
 
     # Pass GPU device IDs to the runner for multi-GPU model loading.
     # Each GPU gets gpu_slots model instances for concurrent inference.
@@ -256,8 +372,10 @@ def denoise_all_channels_task(
     else:
         cmd = ["conda", "run", "-n", cp3_env_name, "python", str(runner_script)] + base_args
 
+    scenes_desc = f", {n_scenes} scene(s)" if n_scenes > 1 else ""
     logger.info(
-        f"[{task_id}] Running SINGLE subprocess with {threaded_workers} threaded workers for {len(channels)} channels, {len(timepoints_for_task)} sharded timepoints"
+        f"[{task_id}] Running SINGLE subprocess with {threaded_workers} threaded workers for "
+        f"{len(channels)} channels, {len(timepoints_for_task)} sharded timepoints{scenes_desc}"
     )
     logger.info(
         f"[{task_id}] Channels: {channels_str}, Timepoints: T{tp_start:04d}-T{tp_end:04d}, "
@@ -271,6 +389,7 @@ def denoise_all_channels_task(
         flush=True,
     )
 
+    timeout_seconds = 600  # default; overridden below based on workload
     try:
         if not runner_script.exists():
             logger.error(f"[{task_id}] Runner script not found: {runner_script}")
@@ -371,6 +490,7 @@ def denoise_all_channels_task(
             bufsize=1,  # Line-buffered
         )
 
+        assert proc.stdout is not None
         try:
             # Stream stdout line by line for real-time progress
             start_time = _time.time()
@@ -397,28 +517,45 @@ def denoise_all_channels_task(
         finally:
             proc.stdout.close()
 
+        # Clean up manifest file
+        if manifest_path and manifest_path.exists():
+            try:
+                manifest_path.unlink()
+            except Exception:
+                pass
+
         if returncode != 0:
             all_output = "\n".join(stdout_lines[-40:])
             logger.error(f"[{task_id}] Subprocess failed with code {returncode}")
             logger.error(f"[{task_id}] Last output: {all_output[-2000:]}")
             return 1, f"[X] Subprocess failed (exit code {returncode}): {all_output[-500:]}", 0
 
-        # Verify output files
-        output_dir_path = Path(output_dir)
+        # Verify output files (check all scenes if batched)
         files_found = 0
-        for ch in channels:
-            for tp in timepoints_for_task:
-                expected_filename = get_expected_output_filename(raw_path, ch, tp, scene_idx)
-                if (output_dir_path / expected_filename).exists():
-                    files_found += 1
+        if scene_manifest and len(scene_manifest) > 1:
+            # Batched mode: check each scene's output dir for .tif files.
+            # Exact filename prediction is unreliable across timepoint naming
+            # conventions (0-based vs 1-based), so just verify files exist.
+            for entry in scene_manifest:
+                scene_out = Path(entry["out"])
+                scene_tifs = list(scene_out.glob("*.tif"))
+                files_found += len([f for f in scene_tifs if "_C" in f.name])
+            expected_total = len(channels) * len(timepoints_for_task) * len(scene_manifest)
+        else:
+            output_dir_path = Path(output_dir)
+            for ch in channels:
+                for tp in timepoints_for_task:
+                    expected_filename = get_expected_output_filename(raw_path, ch, tp, scene_idx)
+                    if (output_dir_path / expected_filename).exists():
+                        files_found += 1
+            expected_total = len(channels) * len(timepoints_for_task)
 
-        expected_total = len(channels) * len(timepoints_for_task)
         if files_found == expected_total:
             logger.info(f"[{task_id}] [OK] All {files_found} output files verified")
             print(f"[{task_id}] [OK] All {files_found} files completed", flush=True)
             return (
                 0,
-                f"[OK] Completed {files_found} files ({len(channels)} channels x {len(timepoints_for_task)} sharded timepoints)",
+                f"[OK] Completed {files_found} files ({len(channels)} channels x {len(timepoints_for_task)} tp x {n_scenes} scenes)",
                 files_found,
             )
         elif files_found > 0:
@@ -453,6 +590,7 @@ def denoise_cp3_parallel(
     max_workers: int = 4,
     output_callback=None,
     gpu_devices: list[int] | None = None,
+    scene_manifest: list[dict] | None = None,
 ) -> tuple[int, Path]:
     """
     Run CP3 denoising in a single subprocess with multi-GPU support.
@@ -492,8 +630,8 @@ def denoise_cp3_parallel(
     """
     # Ensure output directory exists
     # CP3 runner will create Denoised/ and Raw/ subdirectories
-    output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
+    output_dir_path = Path(output_dir)
+    output_dir_path.mkdir(parents=True, exist_ok=True)
 
     # Resolve CP3 Python executable based on environment type settings in params
     # Priority: 1) explicit cp3_python arg, 2) cp3_python from params, 3) cp3_env_type settings
@@ -520,6 +658,13 @@ def denoise_cp3_parallel(
             elif cp3_env_type in ("uv", "venv"):
                 # Try to construct Python path from env_path
                 env_path = params.get("cp3_env_path", "")
+                # Auto-detect .venv-cp3 if env_path is not set
+                if not env_path:
+                    _bfs_root = Path(__file__).resolve().parents[2]  # bfs2/ -> BFS/
+                    _auto_cp3 = _bfs_root / ".venv-cp3"
+                    if _auto_cp3.is_dir():
+                        env_path = str(_auto_cp3)
+                        logger.info(f"[Parallel Denoise] Auto-detected CP3 venv: {env_path}")
                 if env_path:
                     import platform
 
@@ -538,7 +683,37 @@ def denoise_cp3_parallel(
     if cp3_python:
         logger.info(f"[Parallel Denoise] Resolved cp3_python: {cp3_python}")
     else:
-        logger.info(f"[Parallel Denoise] Will use conda run with env: {cp3_env_name}")
+        resolved_env_name, used_alias = _resolve_conda_env_name(cp3_env_name)
+        if resolved_env_name is None:
+            msg = (
+                f"[Parallel Denoise] Conda environment '{cp3_env_name}' was not found. "
+                "Set a valid `cp3_python`, `cp3_env_path`, or `cp3_env_name` before denoising."
+            )
+            logger.error(msg)
+            if output_callback:
+                output_callback(msg)
+            return 1, Path(output_dir)
+        if used_alias and resolved_env_name != cp3_env_name:
+            logger.warning(
+                "[Parallel Denoise] Requested conda env '%s' not found; using detected alias '%s' instead",
+                cp3_env_name,
+                resolved_env_name,
+            )
+            if output_callback:
+                output_callback(
+                    f"[Parallel Denoise] Requested env '{cp3_env_name}' not found; using '{resolved_env_name}'"
+                )
+            cp3_env_name = resolved_env_name
+        resolved_python = _get_conda_env_python(cp3_env_name)
+        if resolved_python:
+            cp3_python = resolved_python
+            logger.info(
+                "[Parallel Denoise] Resolved conda env '%s' to python executable: %s",
+                cp3_env_name,
+                cp3_python,
+            )
+        else:
+            logger.info(f"[Parallel Denoise] Will use conda run with env: {cp3_env_name}")
     logger.info(f"[Parallel Denoise] Module path: {__file__}")
 
     # Parse parameters (case-insensitive check)
@@ -616,7 +791,7 @@ def denoise_cp3_parallel(
                 logger.error("  No valid channels to process after filtering")
                 if output_callback:
                     output_callback("[ERROR] No valid channels to process")
-                return 1, output_dir
+                return 1, Path(output_dir)
         else:
             logger.warning(f"  Could not detect channels in TIFF directory: {input_path}")
 
@@ -644,7 +819,7 @@ def denoise_cp3_parallel(
         tps_to_process = []
         for tp in timepoints:
             task_range = (tp, tp)
-            if check_denoise_output_exists(output_dir, str(ch), task_range):
+            if check_denoise_output_exists(output_dir_path, str(ch), task_range):
                 skipped_count += 1
             else:
                 tps_to_process.append(tp)
@@ -682,7 +857,7 @@ def denoise_cp3_parallel(
     if not channel_tasks:
         if output_callback:
             output_callback("[Parallel Denoise] All tasks complete - skipping denoising")
-        return 0, output_dir
+        return 0, Path(output_dir)
 
     # Build per-channel parameters for constant mode
     channel_params = {}
@@ -768,6 +943,7 @@ def denoise_cp3_parallel(
         results: list[tuple[int, str, int]] = []
         with ThreadPoolExecutor(max_workers=n_gpus) as ex:
             futs = []
+            assert gpu_devices is not None
             for shard_offset, dev_id in enumerate(gpu_devices):
                 shard_kwargs = dict(common_kwargs)
                 shard_kwargs.update(
@@ -781,11 +957,10 @@ def denoise_cp3_parallel(
                         "tp_offset": shard_offset,
                         "task_id": f"gpu{dev_id}",
                         "output_callback": output_callback,
+                        "scene_manifest": scene_manifest,
                     }
                 )
-                futs.append(
-                    ex.submit(denoise_all_channels_task, **shard_kwargs)
-                )
+                futs.append(ex.submit(denoise_all_channels_task, **shard_kwargs))
             for fut in as_completed(futs):
                 results.append(fut.result())
 
@@ -802,6 +977,7 @@ def denoise_cp3_parallel(
             channels=channels_to_process,
             gpu_device=gpu_device_str,
             output_callback=output_callback,
+            scene_manifest=scene_manifest,
             **common_kwargs,
         )
 
@@ -818,4 +994,4 @@ def denoise_cp3_parallel(
     if output_callback:
         output_callback(summary)
 
-    return exit_code, output_dir
+    return exit_code, Path(output_dir)

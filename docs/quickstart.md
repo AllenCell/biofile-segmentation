@@ -362,7 +362,7 @@ bfs pipeline "s3://bucket/data.nd2" --stages preprocess,segment --output-dir out
 bfs pipeline "https://server.com/data.nd2" --stages segment --output-dir output/
 ```
 
-**Bandwidth Optimization:** When using test cropping with remote files, BFS2 automatically minimizes network I/O by only fetching Z-slices within the crop region (see [Parameter Guide - Bandwidth Optimization](BFS2_Parameter_Guide.md#35-bandwidth-optimization-for-remote-files)).
+**Bandwidth Optimization:** When using 3D bounding box cropping with remote files, BFS2 automatically minimizes network I/O by only fetching Z-slices within the crop region (see [Parameter Guide - Bandwidth Optimization](BFS2_Parameter_Guide.md#35-bandwidth-optimization-for-remote-files)).
 
 ---
 

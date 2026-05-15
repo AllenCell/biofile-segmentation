@@ -71,7 +71,7 @@ The comprehensive parameter guide covers:
 **Quick Parameter Reference:**
 
 - [Load Data & Input](BFS2_Parameter_Guide.md#2-load-data-input-parameters) (7 params)
-- [Test Cropping](BFS2_Parameter_Guide.md#3-test-cropping-parameters) (9 params) - with bandwidth optimization
+- [3D Bounding Box Cropping](BFS2_Parameter_Guide.md#3-test-cropping-parameters) (9 params) - with bandwidth optimization
 - [Black Reference](BFS2_Parameter_Guide.md#4-black-reference-subtraction) (13 params)
 - [Z-Attenuation](BFS2_Parameter_Guide.md#5-z-attenuation-photobleaching-correction) (20 params)
 - [Denoising](BFS2_Parameter_Guide.md#6-cellpose-3-denoising) (16 params)

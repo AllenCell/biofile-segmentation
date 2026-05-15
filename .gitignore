@@ -205,6 +205,7 @@ logs/
 *.pth
 *.pt
 *.ckpt
+/models/*
 !models/README.md
 
 # Streamlit

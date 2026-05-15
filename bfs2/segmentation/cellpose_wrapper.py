@@ -16,106 +16,95 @@ from bfs2.utils.gpu_scheduler import bind_gpu_device
 
 logger = logging.getLogger(__name__)
 
-# Cache for Cellpose tuple flow3D_smooth support check
-_cellpose_tuple_support: bool | None = None
+# Cache for Cellpose anisotropic flow3D_smooth support check
+_cellpose_anisotropic_support: bool | None = None
 
 
-def check_cellpose_tuple_flow3d_support() -> bool:
+def check_cellpose_anisotropic_flow3d_support() -> bool:
     """
-    Check if installed Cellpose supports tuple flow3D_smooth parameter.
+    Check if installed Cellpose supports anisotropic (list) flow3D_smooth parameter.
 
-    Standard Cellpose only accepts scalar flow3D_smooth. Anisotropic smoothing
-    requires a patched version that accepts tuple (z_sigma, y_sigma, x_sigma).
+    Cellpose >= 4.1.0 (PR #1408) natively supports passing a list [z, y, x] for
+    flow3D_smooth to apply different smoothing sigmas per axis. Older versions
+    only accept a scalar.
 
     Returns
     -------
     bool
-        True if tuple flow3D_smooth is supported, False otherwise.
+        True if anisotropic flow3D_smooth is supported, False otherwise.
 
     Notes
     -----
-    Standard Cellpose has this pattern in CellposeModel.eval:
-        if flow3D_smooth > 0:
-            dP = gaussian_filter(dP, (0, flow3D_smooth, flow3D_smooth, flow3D_smooth))
+    The merged Cellpose implementation checks:
+        if isinstance(flow3D_smooth, (int, float)):
+            flow3D_smooth = [flow3D_smooth]*3
+        if isinstance(flow3D_smooth, list) and len(flow3D_smooth) == 1:
+            flow3D_smooth = flow3D_smooth*3
 
-    This fails for tuples because `tuple > 0` raises TypeError.
-    The patched version handles tuples explicitly with isinstance checks.
+    Detection: look for ``isinstance(flow3D_smooth`` in the eval source, which
+    indicates the version that handles list/scalar normalization.
     Result is cached after first call.
     """
-    global _cellpose_tuple_support
+    global _cellpose_anisotropic_support
 
-    if _cellpose_tuple_support is not None:
-        return _cellpose_tuple_support
+    if _cellpose_anisotropic_support is not None:
+        return _cellpose_anisotropic_support
 
     try:
         from cellpose import models
 
-        # Check the CellposeModel.eval source for tuple handling
         source = inspect.getsource(models.CellposeModel.eval)
 
-        # Standard version has: if flow3D_smooth > 0:
-        # This pattern will fail with TypeError for tuples
-        if "flow3D_smooth > 0" in source or "flow3D_smooth>0" in source:
-            # Check if there's also tuple handling (patched version)
-            # Look for patterns like: isinstance(flow3D_smooth, (tuple, list))
-            # or: if isinstance(flow3D_smooth, tuple)
-            if "isinstance(flow3D_smooth" in source:
-                _cellpose_tuple_support = True
-                logger.info(
-                    "Cellpose tuple flow3D_smooth support: ENABLED (patched version detected)"
-                )
-                return True
-
-            _cellpose_tuple_support = False
-            logger.info(
-                "Cellpose tuple flow3D_smooth support: DISABLED "
-                "(standard version with scalar comparison)"
-            )
-            return False
-
-        # If we can't find the expected pattern, check for explicit tuple handling
+        # Cellpose >= 4.1.0 has isinstance checks for flow3D_smooth normalization
         if "isinstance(flow3D_smooth" in source:
-            _cellpose_tuple_support = True
-            logger.info(
-                "Cellpose tuple flow3D_smooth support: ENABLED (tuple handling detected)"
-            )
+            _cellpose_anisotropic_support = True
+            logger.info("Cellpose anisotropic flow3D_smooth: SUPPORTED (isinstance-based normalization detected)")
             return True
 
-        # If we can't determine, assume not supported (safer)
-        _cellpose_tuple_support = False
+        # Older Cellpose with scalar-only comparison: flow3D_smooth > 0
+        _cellpose_anisotropic_support = False
         logger.info(
-            "Cellpose tuple flow3D_smooth support: DISABLED "
-            "(could not confirm tuple handling)"
+            "Cellpose anisotropic flow3D_smooth: NOT SUPPORTED (upgrade Cellpose to >= 4.1.0 for anisotropic smoothing)"
         )
         return False
 
     except Exception as e:
-        logger.warning(f"Could not check Cellpose tuple support: {e}")
-        _cellpose_tuple_support = False
+        logger.warning(f"Could not check Cellpose anisotropic support: {e}")
+        _cellpose_anisotropic_support = False
         return False
 
 
-class CellposeTupleSupportError(Exception):
+# Keep old name as alias for backwards compatibility
+check_cellpose_tuple_flow3d_support = check_cellpose_anisotropic_flow3d_support
+
+
+class CellposeAnisotropicSmoothingError(Exception):
     """Raised when anisotropic flow smoothing is requested but Cellpose doesn't support it."""
 
     pass
 
 
-def _validate_flow3d_smooth(flow3D_smooth: float | tuple[float, float, float]) -> None:
+# Keep old name as alias for backwards compatibility
+CellposeTupleSupportError = CellposeAnisotropicSmoothingError
+
+
+def _validate_flow3d_smooth(flow3D_smooth: float | list[float]) -> None:
     """
     Validate flow3D_smooth parameter and check Cellpose compatibility.
 
-    Raises CellposeTupleSupportError if tuple is requested but not supported.
+    Raises CellposeAnisotropicSmoothingError if a list is passed but Cellpose
+    doesn't support anisotropic smoothing.
     """
     if isinstance(flow3D_smooth, (list, tuple)):
-        if not check_cellpose_tuple_flow3d_support():
-            raise CellposeTupleSupportError(
+        if not check_cellpose_anisotropic_flow3d_support():
+            raise CellposeAnisotropicSmoothingError(
                 f"Anisotropic flow smoothing requested (flow3D_smooth={flow3D_smooth}) "
-                f"but installed Cellpose does not support tuple flow3D_smooth.\n\n"
-                f"This feature requires a patched Cellpose version. See:\n"
-                f"  https://github.com/MouseLand/cellpose/issues/1398\n\n"
-                f"Options:\n"
-                f"  1. Patch your Cellpose installation (see issue above)\n"
+                f"but installed Cellpose does not support list flow3D_smooth.\n\n"
+                f"Upgrade Cellpose to >= 4.1.0 (includes PR #1408):\n"
+                f"  pip install cellpose>=4.1.0\n\n"
+                f"Or see: https://github.com/MouseLand/cellpose/pull/1408\n\n"
+                f"Alternatives:\n"
+                f"  1. Upgrade Cellpose (recommended)\n"
                 f"  2. Use isotropic smoothing: set flow3d_smooth_z = flow3d_smooth_xy\n"
                 f"  3. Disable smoothing: set both to 0"
             )
@@ -130,6 +119,7 @@ def enable_cellpose_verbose_logging():
     """
     try:
         from cellpose import io
+
         io.logger_setup()
         logger.info("Enabled Cellpose verbose logging")
     except Exception as e:
@@ -142,7 +132,7 @@ def eval_3d_flows(
     flow_threshold: float = 0.4,
     cellprob_threshold: float = 0.0,
     batch_size: int = 32,
-    flow3D_smooth: float | tuple[float, float, float] = 2.0,
+    flow3D_smooth: float | list[float] = 2.0,
     anisotropy: float = 3.125,
     min_size: int = 1000,
     channel_axis: int | None = None,
@@ -166,11 +156,11 @@ def eval_3d_flows(
         Cell probability threshold (default: 0.0 for single-channel, -1.0 for multi)
     batch_size : int, optional
         Batch size for processing (default: 32)
-    flow3D_smooth : float or tuple[float, float, float], optional
+    flow3D_smooth : float or list[float], optional
         3D flow smoothing sigma. Can be:
         - float: isotropic smoothing (same sigma for Z, Y, X)
-        - tuple (z_sigma, y_sigma, x_sigma): anisotropic smoothing
-        Default: 2.0. For anisotropic data, use tuple like (6.0, 1.0, 1.0).
+        - list [z_sigma, y_sigma, x_sigma]: anisotropic smoothing
+        Default: 2.0. For anisotropic data, use list like [6.0, 1.0, 1.0].
     anisotropy : float, optional
         Z/XY anisotropy ratio (default: 3.125)
     min_size : int, optional
@@ -212,7 +202,7 @@ def eval_3d_flows(
     >>> # Isotropic smoothing
     >>> masks, flows, styles = eval_3d_flows(model, vol, flow3D_smooth=2.0)
     >>> # Anisotropic smoothing (recommended for high Z anisotropy)
-    >>> masks, flows, styles = eval_3d_flows(model, vol, flow3D_smooth=(6.0, 1.0, 1.0))
+    >>> masks, flows, styles = eval_3d_flows(model, vol, flow3D_smooth=[6.0, 1.0, 1.0])
     >>> masks.shape
     (50, 512, 512)
     """
@@ -222,15 +212,19 @@ def eval_3d_flows(
     try:
         # Log smoothing parameters
         if isinstance(flow3D_smooth, (list, tuple)):
-            logger.info(f"Using anisotropic flow smoothing: z={flow3D_smooth[0]:.2f}, y={flow3D_smooth[1]:.2f}, x={flow3D_smooth[2]:.2f}")
+            logger.info(
+                f"Using anisotropic flow smoothing: z={flow3D_smooth[0]:.2f}, y={flow3D_smooth[1]:.2f}, x={flow3D_smooth[2]:.2f}"
+            )
         elif flow3D_smooth == 0:
             logger.info("No flow smoothing (flow3D_smooth=0)")
         else:
             logger.info(f"Using isotropic flow smoothing: sigma={float(flow3D_smooth):.2f}")
 
         logger.info(f"Starting 3D flows segmentation on volume shape: {volume.shape}, dtype: {volume.dtype}")
-        logger.info(f"Parameters: batch_size={batch_size}, flow_threshold={flow_threshold}, "
-                   f"anisotropy={anisotropy}, channel_axis={channel_axis}, normalize={normalize}")
+        logger.info(
+            f"Parameters: batch_size={batch_size}, flow_threshold={flow_threshold}, "
+            f"anisotropy={anisotropy}, channel_axis={channel_axis}, normalize={normalize}"
+        )
 
         with bind_gpu_device(gpu_device):
             if channel_axis is not None:
@@ -250,7 +244,7 @@ def eval_3d_flows(
                     flow3D_smooth=flow3D_smooth,
                     anisotropy=anisotropy,
                     min_size=min_size,
-                    niter=niter
+                    niter=niter,
                 )
             else:
                 # Single-channel 3D input (Z,Y,X)
@@ -267,7 +261,7 @@ def eval_3d_flows(
                     channel_axis=None,
                     anisotropy=anisotropy,
                     min_size=min_size,
-                    niter=niter
+                    niter=niter,
                 )
 
         logger.info(f"3D flows segmentation complete. Found {masks.max()} objects")
@@ -355,9 +349,11 @@ def eval_2d_stitched(
         z_axis = 0 if volume.shape[0] > 1 else None
 
         logger.info(f"Starting 2D+stitching segmentation on volume shape: {volume.shape}, dtype: {volume.dtype}")
-        logger.info(f"Parameters: batch_size={batch_size}, flow_threshold={flow_threshold}, "
-                   f"cellprob_threshold={cellprob_threshold}, stitch_threshold={stitch_threshold}, "
-                   f"anisotropy={anisotropy}, z_axis={z_axis}, channel_axis={channel_axis}, normalize={normalize}")
+        logger.info(
+            f"Parameters: batch_size={batch_size}, flow_threshold={flow_threshold}, "
+            f"cellprob_threshold={cellprob_threshold}, stitch_threshold={stitch_threshold}, "
+            f"anisotropy={anisotropy}, z_axis={z_axis}, channel_axis={channel_axis}, normalize={normalize}"
+        )
 
         with bind_gpu_device(gpu_device):
             if channel_axis is not None:
@@ -377,7 +373,7 @@ def eval_2d_stitched(
                     stitch_threshold=stitch_threshold,
                     anisotropy=anisotropy,
                     min_size=min_size,
-                    niter=niter
+                    niter=niter,
                 )
             else:
                 # Single-channel 3D input (Z,Y,X)
@@ -394,7 +390,7 @@ def eval_2d_stitched(
                     stitch_threshold=stitch_threshold,
                     anisotropy=anisotropy,
                     min_size=min_size,
-                    niter=niter
+                    niter=niter,
                 )
 
         logger.info(f"2D+stitching segmentation complete. Found {masks.max()} objects")
@@ -411,7 +407,7 @@ def eval_3d_flows_for_resegmentation(
     flow_threshold: float = 0.0,
     cellprob_threshold: float = 0.0,
     batch_size: int = 16,
-    flow3D_smooth: float | tuple[float, float, float] = 1.5,
+    flow3D_smooth: float | list[float] = 1.5,
     anisotropy: float = 3.125,
     min_size: int = 1000,
     gpu_device: int | None = None,
@@ -436,9 +432,9 @@ def eval_3d_flows_for_resegmentation(
         Cell probability threshold (default: 0.0)
     batch_size : int, optional
         Batch size (default: 16, smaller for cropped regions)
-    flow3D_smooth : float or tuple[float, float, float], optional
+    flow3D_smooth : float or list[float], optional
         3D flow smoothing sigma (default: 1.5, less smoothing than primary).
-        Can be float (isotropic) or tuple (z_sigma, y_sigma, x_sigma) for anisotropic.
+        Can be float (isotropic) or list [z_sigma, y_sigma, x_sigma] for anisotropic.
     anisotropy : float, optional
         Z/XY anisotropy ratio (default: 3.125)
     min_size : int, optional
@@ -474,7 +470,9 @@ def eval_3d_flows_for_resegmentation(
     try:
         # Log smoothing parameters
         if isinstance(flow3D_smooth, (list, tuple)):
-            logger.info(f"Re-seg using anisotropic flow smoothing: z={flow3D_smooth[0]:.2f}, y={flow3D_smooth[1]:.2f}, x={flow3D_smooth[2]:.2f}")
+            logger.info(
+                f"Re-seg using anisotropic flow smoothing: z={flow3D_smooth[0]:.2f}, y={flow3D_smooth[1]:.2f}, x={flow3D_smooth[2]:.2f}"
+            )
         else:
             logger.info(f"Re-seg using isotropic flow smoothing: sigma={flow3D_smooth:.2f}")
 
@@ -489,7 +487,7 @@ def eval_3d_flows_for_resegmentation(
                 flow3D_smooth=flow3D_smooth,
                 channel_axis=None,
                 anisotropy=anisotropy,
-                min_size=min_size
+                min_size=min_size,
             )
 
         return masks, flows, styles

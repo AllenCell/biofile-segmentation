@@ -131,6 +131,12 @@ class PreprocessRequest(BaseRequest):
     crop_roi_channel: int = 0
     crop_use_gpu: bool = True
 
+    # Label-free prediction
+    label_free_enabled: bool = False
+    label_free_backend: Literal["pytorch", "tensorrt"] = "pytorch"
+    label_free_model_dir: str = "models/labelfree"
+    label_free_model_variant: str = ""
+
     # Output options
     save_raw: bool = False
     save_intermediate: bool = False
@@ -140,6 +146,7 @@ class PreprocessRequest(BaseRequest):
     gpu_devices: list[int] | None = None
     gpu_slots_per_device: int | None = None
     gpu_auto_tune: bool = True
+    skip_existing: bool = False
 
     # Extra parameters from processing_parameters.csv (channel metadata, etc.)
     # This passes channel_count, ch0_name, ch1_name, etc. to z-attenuation
@@ -169,11 +176,35 @@ class SegmentationRequest(BaseRequest):
     scenes: list[int] | None = None
     timepoints: list[int] | None = None
 
+    # Structure segmentation (Nellie) — runs alongside Cellpose
+    seg_structure_enable: bool = False
+    nellie_label_level: Literal["organelle", "branch"] = "organelle"
+    nellie_device: Literal["auto", "cpu", "gpu"] = "auto"
+    nellie_low_memory: bool = False
+    nellie_max_chunk_voxels: int = int(1e6)
+    nellie_filter_remove_edges: bool = False
+    nellie_filter_min_radius_um: float = 0.25
+    nellie_filter_max_radius_um: float = 1.0
+    nellie_filter_alpha_sq: float = 0.5
+    nellie_filter_beta_sq: float = 0.5
+    nellie_filter_frob_thresh: float | None = None
+    nellie_filter_frob_thresh_division: float = 2.0
+    nellie_filter_max_threshold_samples: int = int(1e6)
+    nellie_label_threshold: float | None = None
+    nellie_label_otsu_thresh_intensity: bool = False
+    nellie_label_chunk_z: int | None = None
+    nellie_label_flush_interval: int = 1
+    nellie_label_min_radius_um: float = 0.25
+    nellie_label_threshold_sampling_pixels: int = 1_000_000
+    nellie_label_histogram_nbins: int = 256
+    nellie_network_min_radius_um: float = 0.20
+    nellie_network_max_radius_um: float = 1.0
+
     # Segmentation targets
     run_nuclei: bool = True
     run_cyto: bool = False
-    model_nuc: str = "cyto3"
-    model_cyto: str = "cyto3"
+    model_nuc: str = "cpsam"
+    model_cyto: str = "cpsam"
     custom_nuc_model: str = ""
     custom_cyto_model: str = ""
 
@@ -204,7 +235,7 @@ class SegmentationRequest(BaseRequest):
     anisotropy: float = 3.077
 
     # Legacy parameters (for backwards compatibility)
-    model_type: str = "cyto3"
+    model_type: str = "cpsam"
     flow_threshold: float = 0.4
     cellprob_threshold: float = 0.0
     stitch_threshold: float = 0.5
@@ -303,6 +334,7 @@ class SegmentationRequest(BaseRequest):
     # Input overrides (bypass auto-selection)
     nuclei_input_override: Path | None = None
     cyto_input_override: Path | None = None
+    structure_input_override: Path | None = None
 
     # Mask harmonization
     relabel_mode: Literal["cell_by_nuclei", "nuclei_by_cell", "nuclei_by_cell_expand", "none"] = "cell_by_nuclei"
@@ -326,6 +358,10 @@ class SegmentationRequest(BaseRequest):
     save_preprocess_seg_crops: bool = False  # Save segmentation masks at preprocessed resolution
     save_roi_visualization: bool = False  # Save ROI visualization images
     save_roi_binary_mask: bool = False  # Save ROI binary masks
+    skip_existing: bool = False
+
+    # Extra parameters from processing_parameters.csv (voxel sizes, channel metadata, etc.)
+    extra_params: dict[str, Any] | None = None
 
     def __post_init__(self):
         super().__post_init__()
@@ -337,6 +373,8 @@ class SegmentationRequest(BaseRequest):
             self.nuclei_input_override = Path(self.nuclei_input_override)
         if isinstance(self.cyto_input_override, str):
             self.cyto_input_override = Path(self.cyto_input_override)
+        if isinstance(self.structure_input_override, str):
+            self.structure_input_override = Path(self.structure_input_override)
         # Sync legacy use_3d with nuclei_method for backwards compatibility
         self.use_3d = self.nuclei_method == "3d_flows"
         # Sync legacy seg_method with nuclei_method
@@ -446,6 +484,7 @@ class TrackingRequest(BaseRequest):
     output_format: Literal["parquet", "csv", "hdf5"] = "parquet"
     save_lineage: bool = True
     save_cost_matrix: bool = False
+    skip_existing: bool = False
 
     def __post_init__(self):
         super().__post_init__()
@@ -583,9 +622,11 @@ class FeatureRequest(BaseRequest):
     output_format: Literal["parquet", "csv", "hdf5"] = "parquet"
     csv_compression: Literal["none", "gzip", "bz2"] = "none"
     split_by_timepoint: bool = False
+    split_by_scene: bool = False
     include_metadata: bool = True
     include_tracking: bool = True
     tracks_path: Path | None = None
+    skip_existing: bool = False
 
     # Filename options
     input_source: str = ""  # Input source name for output filename prefix

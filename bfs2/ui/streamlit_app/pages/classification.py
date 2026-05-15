@@ -21,6 +21,7 @@ import streamlit as st
 
 from ..params import get_param, get_params, set_param
 from ..state import add_completed_stage, get_state, is_stage_completed, restore_completed_stages_from_disk, set_state
+from ..state_manager import sm
 
 # ==================== AVAILABILITY CHECKS ====================
 
@@ -255,15 +256,12 @@ def render_classification_page():
     ) or (features_legacy.exists() and any(features_legacy.glob("*.csv")))
 
     if not is_stage_completed("features") and not has_features:
-        st.warning("Please run feature extraction first (Features tab)")
-        st.info("Classification requires extracted features.")
+        st.warning("Please run feature extraction first (Features tab). Classification requires extracted features.")
 
         if st.button("Scan Project for Existing Data", key="scan_project_cls"):
             restore_completed_stages_from_disk(project_root)
             st.rerun()
-        return
-
-    if has_features and not is_stage_completed("features"):
+    elif has_features and not is_stage_completed("features"):
         add_completed_stage("features", save_to_csv=True)
         st.info("Detected existing feature files.")
 
@@ -339,23 +337,21 @@ def render_annotation_template_tab(params: dict, project_root: Path):
     if existing_annotation_files:
         template_options.append("Load from Annotation File")
 
-    current_template_source = get_param(params, "cls_template_source", "Mitotic Stages (Default)")
-    template_source = st.radio(
+    sm.radio(
         "Template Source",
+        "cls_template_source",
         options=template_options,
-        index=template_options.index(current_template_source) if current_template_source in template_options else 0,
-        key="cls_template_source",
+        default="Mitotic Stages (Default)",
         horizontal=True,
         help="Choose where to get class definitions from",
     )
-    set_param("cls_template_source", template_source, save=True)
 
     # Initialize class_names based on source
-    if template_source == "Mitotic Stages (Default)":
+    if sm.get("cls_template_source") == "Mitotic Stages (Default)":
         class_names = get_default_mitotic_classes()
         shortcuts = generate_shortcuts(class_names)
 
-    elif template_source == "Load from Annotation File":
+    elif sm.get("cls_template_source") == "Load from Annotation File":
         ann_file_names = [f.name for f in existing_annotation_files]
         selected_ann_file = st.selectbox(
             "Select Annotation File",
@@ -490,20 +486,15 @@ def render_launch_annotator_tab(params: dict, project_root: Path):
         if available_image_dirs:
             image_options = dict(available_image_dirs)
             image_option_keys = list(image_options.keys())
-            current_image_sources = get_param(params, "cls_annotation_image_sources", "")
-            default_image_selections = (
-                [s for s in current_image_sources.split(",") if s in image_option_keys] if current_image_sources else []
-            )
-            if not default_image_selections and image_option_keys:
-                default_image_selections = [image_option_keys[0]]
-            selected_images = st.multiselect(
+            default_image_selections = [image_option_keys[0]] if image_option_keys else []
+            sm.multiselect(
                 "Image Sources (Raw/Preprocessed)",
+                "cls_annotation_image_sources",
                 options=image_option_keys,
                 default=default_image_selections,
-                key="cls_annotation_image_sources",
                 help="Select one or more directories containing raw/preprocessed images",
             )
-            set_param("cls_annotation_image_sources", ",".join(selected_images), save=True)
+            selected_images = sm.get("cls_annotation_image_sources") or []
             image_dirs = [project_root / image_options[img] for img in selected_images]
         else:
             selected_images = []
@@ -517,20 +508,15 @@ def render_launch_annotator_tab(params: dict, project_root: Path):
         if available_mask_dirs:
             mask_options = dict(available_mask_dirs)
             mask_option_keys = list(mask_options.keys())
-            current_mask_sources = get_param(params, "cls_annotation_mask_sources", "")
-            default_mask_selections = (
-                [s for s in current_mask_sources.split(",") if s in mask_option_keys] if current_mask_sources else []
-            )
-            if not default_mask_selections and mask_option_keys:
-                default_mask_selections = [mask_option_keys[0]]
-            selected_masks = st.multiselect(
+            default_mask_selections = [mask_option_keys[0]] if mask_option_keys else []
+            sm.multiselect(
                 "Mask Sources for Annotation",
+                "cls_annotation_mask_sources",
                 options=mask_option_keys,
                 default=default_mask_selections,
-                key="cls_annotation_mask_sources",
                 help="Select one or more mask directories for cell annotation",
             )
-            set_param("cls_annotation_mask_sources", ",".join(selected_masks), save=True)
+            selected_masks = sm.get("cls_annotation_mask_sources") or []
             mask_dirs = [project_root / mask_options[msk] for msk in selected_masks]
         else:
             selected_masks = []
@@ -542,22 +528,20 @@ def render_launch_annotator_tab(params: dict, project_root: Path):
     col_ann1, col_ann2 = st.columns(2)
 
     with col_ann1:
-        annotations_save_name = st.text_input(
+        sm.text_input(
             "Annotation File Name",
-            value=get_param(params, "cls_annotation_save_name", "annotations"),
-            key="cls_annotation_save_name",
+            "cls_annotation_save_name",
+            default="annotations",
             help="Base name for saving annotations",
         )
-        set_param("cls_annotation_save_name", annotations_save_name, save=True)
 
     with col_ann2:
-        add_timestamp_ann = st.checkbox(
+        sm.checkbox(
             "Add timestamp to filename",
-            value=get_param(params, "cls_ann_add_timestamp", True),
-            key="cls_ann_add_timestamp",
+            "cls_ann_add_timestamp",
+            default=True,
             help="Append datetime to prevent overwriting existing files",
         )
-        set_param("cls_ann_add_timestamp", str(add_timestamp_ann).lower(), save=True)
 
     # Option to load predictions for viewing
     st.divider()
@@ -601,11 +585,12 @@ def render_launch_annotator_tab(params: dict, project_root: Path):
                     annotations_dir = project_root / "annotations"
                     annotations_dir.mkdir(exist_ok=True)
 
-                    if add_timestamp_ann:
+                    ann_save_name = sm.get("cls_annotation_save_name") or "annotations"
+                    if sm.get("cls_ann_add_timestamp"):
                         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-                        annotations_file = annotations_dir / f"{annotations_save_name}_{timestamp}.json"
+                        annotations_file = annotations_dir / f"{ann_save_name}_{timestamp}.json"
                     else:
-                        annotations_file = annotations_dir / f"{annotations_save_name}.json"
+                        annotations_file = annotations_dir / f"{ann_save_name}.json"
 
                     # Use standalone launch_annotator.py script
                     repo_root = Path(__file__).resolve().parents[4]
@@ -814,31 +799,32 @@ def render_train_model_tab(params: dict, project_root: Path, cuml_available: boo
     col1, col2, col3 = st.columns(3)
 
     with col1:
-        model_type = st.selectbox(
-            "Model Type", options=classifier_options, index=0, key="cls_model_type", help="Select classifier algorithm"
+        sm.selectbox(
+            "Model Type",
+            "cls_model_type",
+            options=classifier_options,
+            default=classifier_options[0],
+            help="Select classifier algorithm",
         )
-        set_param("cls_model_type", model_type, save=True)
 
     with col2:
-        cv_folds = st.number_input(
+        sm.number_input(
             "Cross-Validation Folds",
+            "cls_cv_folds",
+            default=5,
             min_value=2,
             max_value=20,
-            value=get_param(params, "cls_cv_folds", 5),
-            key="cls_cv_folds",
             help="Number of folds for cross-validation (used for realistic performance estimates)",
         )
-        set_param("cls_cv_folds", cv_folds, save=True)
 
     with col3:
-        normalize_method = st.selectbox(
+        sm.selectbox(
             "Feature Normalization",
+            "cls_normalize",
             options=["none", "standard", "robust", "minmax"],
-            index=1,
-            key="cls_normalize",
+            default="standard",
             help="Feature normalization method (standard recommended)",
         )
-        set_param("cls_normalize", normalize_method, save=True)
 
     # Feature Selection Options (like CellProfiler Analyst)
     st.divider()
@@ -848,25 +834,23 @@ def render_train_model_tab(params: dict, project_root: Path, cuml_available: boo
     col_fs1, col_fs2, col_fs3 = st.columns([1, 1, 1])
 
     with col_fs1:
-        use_top_features = st.checkbox(
+        sm.checkbox(
             "Use Top Features Only",
-            value=get_param(params, "cls_use_top_features", False),
-            key="cls_use_top_features",
+            "cls_use_top_features",
+            default=False,
             help="Train using only the most important features (reduces overfitting)",
         )
-        set_param("cls_use_top_features", use_top_features, save=True)
 
     with col_fs2:
-        n_top_features = st.number_input(
+        sm.number_input(
             "Number of Top Features",
+            "cls_n_top_features",
+            default=50,
             min_value=5,
             max_value=500,
-            value=get_param(params, "cls_n_top_features", 50),
-            key="cls_n_top_features",
-            disabled=not use_top_features,
+            disabled=not sm.get("cls_use_top_features"),
             help="Number of most important features to use for training",
         )
-        set_param("cls_n_top_features", n_top_features, save=True)
 
     with col_fs3:
         compute_curve_button = st.button(
@@ -876,6 +860,12 @@ def render_train_model_tab(params: dict, project_root: Path, cuml_available: boo
         )
 
     # Show feature selection curve if requested
+    model_type = sm.get("cls_model_type")
+    cv_folds = sm.get("cls_cv_folds")
+    normalize_method = sm.get("cls_normalize")
+    use_top_features = sm.get("cls_use_top_features")
+    n_top_features = sm.get("cls_n_top_features")
+
     if compute_curve_button:
         compute_and_show_feature_curve(params, project_root, model_type, cv_folds, normalize_method)
 
@@ -1139,16 +1129,15 @@ def render_predict_tab(params: dict, project_root: Path):
     col1, col2 = st.columns(2)
 
     with col1:
-        min_confidence = st.slider(
+        sm.slider(
             "Minimum Confidence",
+            "cls_min_confidence",
+            default=0.5,
             min_value=0.0,
             max_value=1.0,
-            value=get_param(params, "cls_min_confidence", 0.5),
             step=0.05,
-            key="cls_min_confidence",
             help="Predictions below this threshold are marked as 'uncertain'",
         )
-        set_param("cls_min_confidence", min_confidence, save=True)
 
     with col2:
         predict_button = st.button("Predict All Cells", key="cls_predict_button", type="primary")
@@ -1157,7 +1146,7 @@ def render_predict_tab(params: dict, project_root: Path):
         if model_path is None or not model_path.exists():
             st.error("Please select a valid model file")
         else:
-            run_prediction(params, project_root, model_path, min_confidence)
+            run_prediction(params, project_root, model_path, sm.get("cls_min_confidence"))
 
 
 def render_model_management_tab(params: dict, project_root: Path):

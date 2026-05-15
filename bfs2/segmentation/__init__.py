@@ -194,6 +194,8 @@ _LAZY_IMPORTS = {
     "create_merged_nucleus_crop_gpu": (".merge_resegmentation", "create_merged_nucleus_crop_gpu"),
     "integrate_resegmented_results_gpu": (".merge_resegmentation", "integrate_resegmented_results_gpu"),
     "save_merged_nucleus_crops": (".merge_resegmentation", "save_merged_nucleus_crops"),
+    # Nellie organelle segmentation
+    "run_nellie_segmentation": (".nellie_wrapper", "run_nellie_segmentation"),
     # Orchestrator
     "filter_cyto_by_nuclei": (".orchestrator", "filter_cyto_by_nuclei"),
     "run_segmentation": (".orchestrator", "run_segmentation"),
@@ -238,70 +240,72 @@ _LAZY_IMPORTS = {
 
 __all__ = [
     # Cellpose wrappers
-    'eval_3d_flows',
-    'eval_2d_stitched',
-    'eval_3d_flows_for_resegmentation',
+    "eval_3d_flows",
+    "eval_2d_stitched",
+    "eval_3d_flows_for_resegmentation",
     # Channel utilities
-    'standardize_to_zcyx',
-    'extract_roi_source_volume',
-    'extract_visualization_volume',
-    'select_segmentation_input_path',
-    'create_composite_image',
+    "standardize_to_zcyx",
+    "extract_roi_source_volume",
+    "extract_visualization_volume",
+    "select_segmentation_input_path",
+    "create_composite_image",
     # Merge detection
-    'detect_merged_nuclei_gpu',
-    'calculate_merge_score_gpu',
-    'analyze_z_intensity_profile_gpu',
-    'find_peaks_gpu',
-    'save_merged_analysis',
+    "detect_merged_nuclei_gpu",
+    "calculate_merge_score_gpu",
+    "analyze_z_intensity_profile_gpu",
+    "find_peaks_gpu",
+    "save_merged_analysis",
     # Merge re-segmentation
-    'create_merged_nucleus_crop_gpu',
-    'integrate_resegmented_results_gpu',
-    'save_merged_nucleus_crops',
+    "create_merged_nucleus_crop_gpu",
+    "integrate_resegmented_results_gpu",
+    "save_merged_nucleus_crops",
     # Preprocessing
-    'contrast_stretch_uint16',
-    'preprocess_flow_volume',
-    'preprocess_stitched_volume',
-    'preprocess_merged_nucleus_crop',
-    'normalize_then_filter',
+    "contrast_stretch_uint16",
+    "preprocess_flow_volume",
+    "preprocess_stitched_volume",
+    "preprocess_merged_nucleus_crop",
+    "normalize_then_filter",
     # Post-processing
-    'filter_single_slice_objects',
-    'filter_small_objects_gpu',
-    'ensure_unique_labels',
+    "filter_single_slice_objects",
+    "filter_small_objects_gpu",
+    "ensure_unique_labels",
     # ROI detection
-    'detect_roi_smart',
-    'detect_multi_roi_smart',
-    'detect_roi_gpu',
-    'detect_multi_roi_gpu',
-    'detect_roi_connected_components',
-    'detect_multi_roi_connected_components',
-    'refine_roi_z_edges',
-    'crop_volume',
-    'calculate_optimal_threshold',
+    "detect_roi_smart",
+    "detect_multi_roi_smart",
+    "detect_roi_gpu",
+    "detect_multi_roi_gpu",
+    "detect_roi_connected_components",
+    "detect_multi_roi_connected_components",
+    "refine_roi_z_edges",
+    "crop_volume",
+    "calculate_optimal_threshold",
+    # Nellie organelle segmentation
+    "run_nellie_segmentation",
     # Orchestrator
-    'run_segmentation',
-    'run_segmentation_batch',
-    'filter_cyto_by_nuclei',
-    'save_segmentation_results',
+    "run_segmentation",
+    "run_segmentation_batch",
+    "filter_cyto_by_nuclei",
+    "save_segmentation_results",
     # Step functions (new API)
-    'VolumeData',
-    'ROIResult',
-    'PreprocessResult',
-    'CellposeResult',
-    'SegmentationStepResult',
-    'SegmentationConfig',
-    'SegmentationPipeline',
-    'load_volume',
-    'detect_roi',
-    'preprocess_for_cellpose',
-    'run_cellpose_step',
-    'postprocess_masks',
-    'filter_objects',
-    'run_segmentation_pipeline',
+    "VolumeData",
+    "ROIResult",
+    "PreprocessResult",
+    "CellposeResult",
+    "SegmentationStepResult",
+    "SegmentationConfig",
+    "SegmentationPipeline",
+    "load_volume",
+    "detect_roi",
+    "preprocess_for_cellpose",
+    "run_cellpose_step",
+    "postprocess_masks",
+    "filter_objects",
+    "run_segmentation_pipeline",
 ]
 
-__version__ = '2.0.0'
-__author__ = 'BFS 2.0 Team'
-__description__ = 'GPU-accelerated 3D nuclei segmentation with merged nuclei detection'
+__version__ = "2.0.0"
+__author__ = "BFS 2.0 Team"
+__description__ = "GPU-accelerated 3D nuclei segmentation with merged nuclei detection"
 
 
 def __getattr__(name: str):
@@ -309,6 +313,7 @@ def __getattr__(name: str):
     if name in _LAZY_IMPORTS:
         module_path, attr_name = _LAZY_IMPORTS[name]
         import importlib
+
         module = importlib.import_module(module_path, __package__)
         return getattr(module, attr_name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
@@ -316,7 +321,7 @@ def __getattr__(name: str):
 
 def __dir__():
     """Return list of available attributes for autocompletion."""
-    return __all__ + ['__version__', '__author__', '__description__']
+    return __all__ + ["__version__", "__author__", "__description__"]
 
 
 # Type checking imports for IDE support
@@ -345,6 +350,7 @@ if TYPE_CHECKING:
         integrate_resegmented_results_gpu,
         save_merged_nucleus_crops,
     )
+    from .nellie_wrapper import run_nellie_segmentation
     from .orchestrator import (
         filter_cyto_by_nuclei,
         run_segmentation,

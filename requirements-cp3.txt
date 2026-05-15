@@ -2,28 +2,28 @@
 # Install into current uv-managed venv with:
 #   uv pip install -r requirements-cp3.txt
 #
-# NOTE: This environment uses Python 3.10 and older package versions
-# because Cellpose 3 is not compatible with the latest dependencies.
+# NOTE: This environment uses Python 3.13 and Cellpose 3.x
+# because Cellpose 3 and 4 have conflicting dependencies.
+# Last updated: 2026-03-23
 
 --index-url https://download.pytorch.org/whl/cu130
 --extra-index-url https://pypi.org/simple
 
-# Core scientific stack (compatible with CP3)
-numpy>=1.24.0
-scipy>=1.10.0
-scikit-image>=0.20.0
-scikit-learn>=1.3.0
-tifffile>=2023.0.0
-tqdm>=4.65.0
-psutil>=5.9.0
+# Core scientific stack
+numpy>=2.0
+scipy>=1.17
+scikit-image>=0.26
+tifffile>=2026.2
+tqdm>=4.67
+psutil>=7.2
 
-# PyTorch GPU (CUDA 13.0) from PyTorch index
-torch>=2.0.0
-torchvision>=0.15.0
+# PyTorch GPU (CUDA 13.x) from PyTorch index
+torch>=2.11
+torchvision>=0.26
 
 # Cellpose 3 denoising + BioIO readers
-cellpose[all]==3.1.1.2
-bioio>=3.0.0
-bioio-nd2>=1.0.0
-bioio-czi>=1.0.0
-bioio-ome-tiff>=1.0.0
+cellpose>=3.1,<4.0
+bioio>=3.2
+bioio-nd2>=1.6
+bioio-czi>=2.6
+bioio-ome-tiff>=1.4

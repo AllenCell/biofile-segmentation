@@ -23,6 +23,7 @@ def test_denoise_cp3_parallel_keeps_gpu_slots_for_3d(tmp_path, monkeypatch):
         return 0, "ok", 1
 
     monkeypatch.setattr(denoise_parallel, "denoise_all_channels_task", fake_all_channels_task)
+    monkeypatch.setattr(denoise_parallel, "_resolve_conda_env_name", lambda env_name: (env_name, False))
 
     params = {
         "denoise_method": "constant",
@@ -63,6 +64,7 @@ def test_denoise_cp3_parallel_keeps_gpu_slots_for_slice_mode(tmp_path, monkeypat
         return 0, "ok", 1
 
     monkeypatch.setattr(denoise_parallel, "denoise_all_channels_task", fake_all_channels_task)
+    monkeypatch.setattr(denoise_parallel, "_resolve_conda_env_name", lambda env_name: (env_name, False))
 
     params = {
         "denoise_method": "constant",
@@ -86,6 +88,51 @@ def test_denoise_cp3_parallel_keeps_gpu_slots_for_slice_mode(tmp_path, monkeypat
 
     assert exit_code == 0
     assert captured["gpu_slots"] == 3
+
+
+@pytest.mark.unit
+def test_denoise_cp3_parallel_resolves_conda_python_for_sharded_launch(tmp_path, monkeypatch):
+    """Parallel denoise should prefer the env python over concurrent conda run invocations."""
+    input_dir = tmp_path / "input"
+    input_dir.mkdir(parents=True)
+    (input_dir / "sample_C1_T0001.tif").touch()
+
+    output_dir = tmp_path / "out"
+    captured: dict = {}
+    fake_python = str(tmp_path / "cp3_env" / "python.exe")
+
+    def fake_all_channels_task(**kwargs):
+        captured.update(kwargs)
+        return 0, "ok", 1
+
+    monkeypatch.setattr(denoise_parallel, "denoise_all_channels_task", fake_all_channels_task)
+    monkeypatch.setattr(denoise_parallel, "_resolve_conda_env_name", lambda env_name: (env_name, False))
+    monkeypatch.setattr(denoise_parallel, "_get_conda_env_python", lambda env_name: fake_python)
+
+    params = {
+        "cp3_env_type": "conda",
+        "cp3_env_name": "cp3_3.13",
+        "denoise_method": "constant",
+        "denoise_channels": "1",
+        "tp_range": "1-1",
+        "denoise_eval_mode": "3d",
+        "gpu_workers": 8,
+        "gpu_slots_per_device": 4,
+        "const_ch1_raw_max": 200,
+        "const_ch1_out_min": 0.05,
+        "const_ch1_out_max": 1.5,
+    }
+
+    exit_code, _ = denoise_parallel.denoise_cp3_parallel(
+        raw_path=str(input_dir),
+        output_dir=str(output_dir),
+        params=params,
+        scene_idx=0,
+        gpu_devices=[0, 1],
+    )
+
+    assert exit_code == 0
+    assert captured["cp3_python"] == fake_python
 
 
 @pytest.mark.unit

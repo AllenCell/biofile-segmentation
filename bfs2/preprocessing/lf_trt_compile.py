@@ -1,0 +1,820 @@
+"""TensorRT compilation for label-free DynUNet models.
+
+Mirrors the Cellpose TRT pipeline (``bfs2/segmentation/trt_compile.py``) but
+adapted for 3D DynUNet models used in label-free prediction:
+- 5D tensors (N, C, D, H, W) instead of 4D (N, C, H, W)
+- Single output tensor instead of (y, style) tuple
+- ConvTranspose3d (Deconvolution) layers pinned to fp32
+- Metadata JSON saved alongside .plan for cache-first loading
+
+First run exports ONNX and builds a TRT engine (~2-5 min).
+Subsequent runs load the cached .plan file instantly, without needing
+hydra/omegaconf to reconstruct the model.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import logging
+import os
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import torch
+import torch.nn as nn
+
+logger = logging.getLogger(__name__)
+
+# TRT dtype -> torch dtype mapping (populated at import time if tensorrt available)
+_TRT_DTYPE_MAP: dict[int, torch.dtype] = {}
+LF_TRT_ENGINE_VERSION = 5
+
+
+def _should_use_torch_tensorrt() -> bool:
+    """Return True when Torch-TensorRT is allowed for label-free models."""
+    forced = os.environ.get("BFS2_LF_USE_TORCH_TENSORRT")
+    if forced is not None:
+        return forced.strip().lower() in ("1", "true", "yes", "on")
+
+    if os.name == "nt":
+        logger.info(
+            "Disabling Torch-TensorRT for label-free inference on Windows; "
+            "using explicit ONNX/TensorRT engine path instead."
+        )
+        return False
+
+    return True
+
+
+def _gpu_cache_subdir(device_id: int = 0) -> str:
+    """Build a cache subdirectory name encoding the GPU signature.
+
+    Engines are NOT portable across GPU architectures, so the cache path
+    includes compute capability and GPU name to prevent stale engine reuse.
+    """
+    try:
+        props = torch.cuda.get_device_properties(device_id)
+        name = props.name.replace(" ", "_").replace("/", "_")
+        cc = f"sm{props.major}{props.minor}"
+        return f"trt_engines_{name}_{cc}"
+    except Exception:
+        return "trt_engines_unknown"
+
+
+def _plan_filename(roi_size: list[int], precision: str, model_name: str, max_batch_size: int) -> str:
+    """Build a unique .plan filename encoding roi_size and precision."""
+    roi_str = "x".join(str(s) for s in roi_size)
+    return f"lf_{model_name}_{roi_str}_{precision}_b{max_batch_size}_v{LF_TRT_ENGINE_VERSION}.plan"
+
+
+class _DynUNetWrapper(nn.Module):
+    """Wrap _CombinedModel to expose single-tensor output for ONNX export."""
+
+    def __init__(self, model: nn.Module):
+        super().__init__()
+        self.model = model
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.model.forward_single(x)
+
+
+class _TorchTRTModuleWrapper(nn.Module):
+    """Normalize Torch-TensorRT invocation for multi-GPU verification/inference."""
+
+    def __init__(self, module: nn.Module, device: torch.device, input_dtype: torch.dtype):
+        super().__init__()
+        self.module = module
+        self._device = device
+        self._input_dtype = input_dtype
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        torch.cuda.set_device(self._device)
+        if x.dtype != self._input_dtype:
+            x = x.to(dtype=self._input_dtype)
+        y = self.module(x)
+        if isinstance(y, tuple):
+            y = y[0]
+        if isinstance(y, torch.Tensor) and y.dtype != torch.float32:
+            y = y.float()
+        return y
+
+    def close(self) -> None:
+        """Release module references so CUDA resources can be reclaimed promptly."""
+        try:
+            if torch.cuda.is_available() and self._device.type == "cuda":
+                torch.cuda.set_device(self._device)
+                torch.cuda.synchronize(self._device)
+        except Exception:
+            pass
+        self.module = None
+
+    def __del__(self) -> None:
+        try:
+            self.close()
+        except Exception:
+            pass
+
+
+def _replace_instancenorm_with_groupnorm(module: nn.Module) -> tuple[nn.Module, int]:
+    """Rewrite InstanceNorm layers to equivalent per-channel GroupNorm for export.
+
+    ONNX exports ``InstanceNorm`` with ``track_running_stats=False`` as a training-mode
+    op, which TensorRT does not reproduce closely enough for these models. For this
+    common configuration, ``GroupNorm(num_groups=C, num_channels=C)`` is mathematically
+    equivalent and exports more robustly.
+    """
+    replaced = 0
+    for name, child in list(module.named_children()):
+        if isinstance(child, (nn.InstanceNorm1d, nn.InstanceNorm2d, nn.InstanceNorm3d)):
+            if child.track_running_stats:
+                logger.warning(
+                    "Skipping InstanceNorm replacement for %s because track_running_stats=True; "
+                    "export will use the original module.",
+                    name,
+                )
+                continue
+            gn = nn.GroupNorm(
+                num_groups=child.num_features,
+                num_channels=child.num_features,
+                eps=child.eps,
+                affine=child.affine,
+            )
+            if child.affine:
+                with torch.no_grad():
+                    gn.weight.copy_(child.weight)
+                    gn.bias.copy_(child.bias)
+            setattr(module, name, gn)
+            replaced += 1
+            continue
+        child_replaced = _replace_instancenorm_with_groupnorm(child)[1]
+        replaced += child_replaced
+    return module, replaced
+
+
+def _prepare_model_for_export(model: nn.Module) -> nn.Module:
+    """Create an export-only model variant with normalization rewritten for ONNX/TRT."""
+    export_model = copy.deepcopy(model).cpu().eval()
+    _, replaced = _replace_instancenorm_with_groupnorm(export_model)
+    if replaced:
+        logger.info("Rewrote %d InstanceNorm layer(s) to GroupNorm for ONNX/TRT export", replaced)
+    return export_model
+
+
+def _torchtrt_module_path(
+    cache_dir: Path,
+    roi_size: list[int],
+    precision: str,
+    model_name: str,
+    max_batch_size: int,
+) -> Path:
+    stem = _plan_filename(roi_size, precision, f"{model_name}_torchtrt", max_batch_size).replace(".plan", "")
+    return cache_dir / f"{stem}.pt2"
+
+
+def _remove_cached_torchtrt_module(module_path: Path) -> None:
+    try:
+        module_path.unlink(missing_ok=True)
+    except OSError:
+        logger.debug("Could not remove invalid Torch-TensorRT cache: %s", module_path)
+
+
+def _load_cached_torchtrt_module(
+    module_path: Path,
+    device: torch.device,
+    input_dtype: torch.dtype,
+) -> nn.Module | None:
+    try:
+        import torch.export
+    except ImportError:
+        return None
+
+    if not module_path.exists():
+        return None
+
+    try:
+        logger.info("Loading cached Torch-TensorRT module: %s", module_path)
+        loaded = torch.export.load(str(module_path))
+        return _TorchTRTModuleWrapper(loaded.module(), device=device, input_dtype=input_dtype)
+    except Exception as e:
+        logger.warning("Cached Torch-TensorRT module is invalid, rebuilding: %s", e)
+        _remove_cached_torchtrt_module(module_path)
+        return None
+
+
+def _compile_with_torch_tensorrt(
+    model: nn.Module,
+    cache_dir: Path,
+    roi_size: list[int],
+    precision: str,
+    device: torch.device,
+    model_name: str,
+    max_batch_size: int,
+) -> nn.Module | None:
+    """Compile with Torch-TensorRT Dynamo and cache the exported program."""
+    if not _should_use_torch_tensorrt():
+        return None
+
+    try:
+        import torch_tensorrt
+    except ImportError:
+        return None
+
+    torch.cuda.set_device(device)
+    input_dtype = torch.float16 if precision == "fp16" else torch.float32
+    module_path = _torchtrt_module_path(cache_dir, roi_size, precision, model_name, max_batch_size)
+    cached_module = _load_cached_torchtrt_module(module_path, device=device, input_dtype=input_dtype)
+    if cached_module is not None:
+        return cached_module
+
+    logger.info("No cached Torch-TensorRT %s module found — compiling with ir=dynamo...", precision)
+    wrapper = _DynUNetWrapper(model).to(device=device, dtype=input_dtype).eval()
+    input_spec = [
+        torch_tensorrt.Input(
+            min_shape=(1, 1, *roi_size),
+            opt_shape=(max_batch_size, 1, *roi_size),
+            max_shape=(max_batch_size, 1, *roi_size),
+            dtype=input_dtype,
+        )
+    ]
+    compiled = torch_tensorrt.compile(
+        wrapper,
+        ir="dynamo",
+        inputs=input_spec,
+        device=device,
+        workspace_size=12 << 30,
+        min_block_size=1,
+        require_full_compilation=True,
+        cache_built_engines=False,
+        reuse_cached_engines=False,
+        use_python_runtime=False,
+        use_explicit_typing=True,
+        use_fp32_acc=False,
+        truncate_double=True,
+        immutable_weights=True,
+    )
+    dummy_input = torch.randn(1, 1, *roi_size, device=device, dtype=input_dtype)
+    try:
+        module_path.parent.mkdir(parents=True, exist_ok=True)
+        torch_tensorrt.save(
+            compiled,
+            str(module_path),
+            output_format="exported_program",
+            arg_inputs=[dummy_input],
+            retrace=False,
+        )
+        logger.info("Saved Torch-TensorRT module cache: %s", module_path)
+    except Exception as e:
+        logger.warning("Could not persist Torch-TensorRT module cache: %s", e)
+        _remove_cached_torchtrt_module(module_path)
+
+    return _TorchTRTModuleWrapper(compiled, device=device, input_dtype=input_dtype)
+
+
+class LFTRTEngineModule(nn.Module):
+    """Wraps a TensorRT .plan engine as a torch.nn.Module.
+
+    Implements forward(x) -> Tensor for 5D (N, C, D, H, W) label-free models.
+    Single output tensor (not the (y, style) tuple used by Cellpose).
+    """
+
+    def __init__(self, plan_path: str | Path, device: torch.device):
+        super().__init__()
+        import tensorrt as trt
+
+        self._device = device
+        self._logger = trt.Logger(trt.Logger.WARNING)
+
+        # Set CUDA device before deserializing — TRT allocates engine memory
+        # on the current device, so it must match the target device.
+        torch.cuda.set_device(device)
+
+        plan_path = str(plan_path)
+        with open(plan_path, "rb") as f, trt.Runtime(self._logger) as runtime:
+            self._engine = runtime.deserialize_cuda_engine(f.read())
+        if self._engine is None:
+            raise RuntimeError(f"Failed to deserialize TRT engine from {plan_path}")
+
+        self._context = self._engine.create_execution_context()
+        self._stream = torch.cuda.Stream(device=device)
+
+        # Build dtype map
+        global _TRT_DTYPE_MAP
+        if not _TRT_DTYPE_MAP:
+            _TRT_DTYPE_MAP = {
+                int(trt.bfloat16): torch.bfloat16,
+                int(trt.float16): torch.float16,
+                int(trt.float32): torch.float32,
+                int(trt.int32): torch.int32,
+                int(trt.int8): torch.int8,
+                int(trt.bool): torch.bool,
+            }
+
+        # Discover I/O tensor names and dtypes
+        self._input_name: str = ""
+        self._input_dtype: torch.dtype = torch.float32
+        self._output_name: str = ""
+        self._output_dtype: torch.dtype = torch.float32
+        for i in range(self._engine.num_io_tensors):
+            name = self._engine.get_tensor_name(i)
+            mode = self._engine.get_tensor_mode(name)
+            if mode == trt.TensorIOMode.INPUT:
+                self._input_name = name
+                trt_in_dtype = int(self._engine.get_tensor_dtype(name))
+                self._input_dtype = _TRT_DTYPE_MAP.get(trt_in_dtype, torch.float32)
+            else:
+                self._output_name = name
+                trt_dtype = int(self._engine.get_tensor_dtype(name))
+                self._output_dtype = _TRT_DTYPE_MAP.get(trt_dtype, torch.float32)
+
+        logger.info(f"LF TRT engine loaded: input={self._input_name}, output={self._output_name}, device={device}")
+
+    @property
+    def device(self) -> torch.device:
+        return self._device
+
+    @property
+    def dtype(self) -> torch.dtype:
+        return self._input_dtype
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        # Ensure correct CUDA device context for this engine (critical in
+        # multi-GPU ThreadPoolExecutor workers).
+        torch.cuda.set_device(self._device)
+        ctx = self._context
+
+        # Cast input to engine's expected dtype (critical: if engine was compiled
+        # with BF16/FP16 flag, the input binding may expect that dtype. Passing
+        # fp32 bytes to a bf16 binding produces noise/garbage output).
+        if x.dtype != self._input_dtype:
+            x = x.to(dtype=self._input_dtype)
+
+        # Set input shape and bind memory
+        ctx.set_input_shape(self._input_name, tuple(x.shape))
+        ctx.set_tensor_address(self._input_name, x.data_ptr())
+
+        # Allocate output tensor
+        out_shape = tuple(ctx.get_tensor_shape(self._output_name))
+        output = torch.empty(out_shape, dtype=self._output_dtype, device=self._device)
+        ctx.set_tensor_address(self._output_name, output.data_ptr())
+
+        # Execute on dedicated CUDA stream
+        self._stream.wait_stream(torch.cuda.current_stream(self._device))
+        if not ctx.execute_async_v3(self._stream.cuda_stream):
+            raise RuntimeError("TRT execute_async_v3 failed")
+        self._stream.synchronize()
+
+        # Cast output back to float32 for downstream processing
+        if output.dtype != torch.float32:
+            output = output.float()
+
+        return output
+
+    def close(self) -> None:
+        """Release TensorRT execution objects deterministically."""
+        try:
+            if torch.cuda.is_available() and self._device.type == "cuda":
+                torch.cuda.set_device(self._device)
+                stream = getattr(self, "_stream", None)
+                if stream is not None:
+                    try:
+                        stream.synchronize()
+                    except Exception:
+                        pass
+                try:
+                    torch.cuda.synchronize(self._device)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
+        self._context = None
+        self._engine = None
+        self._stream = None
+        self._logger = None
+
+    def __del__(self) -> None:
+        try:
+            self.close()
+        except Exception:
+            pass
+
+
+def _export_onnx_3d(
+    model: nn.Module,
+    onnx_path: Path,
+    roi_size: list[int],
+    device: torch.device,
+) -> None:
+    """Export label-free model to ONNX with dynamic spatial axes."""
+    wrapper = _DynUNetWrapper(model).to(device=device, dtype=torch.float32).eval()
+    dummy = torch.randn(1, 1, *roi_size, device=device, dtype=torch.float32)
+
+    onnx_path.parent.mkdir(parents=True, exist_ok=True)
+    with torch.no_grad():
+        torch.onnx.export(
+            wrapper,
+            dummy,
+            str(onnx_path),
+            opset_version=20,
+            dynamo=False,
+            input_names=["input"],
+            output_names=["output"],
+            dynamic_axes={
+                "input": {0: "batch", 2: "depth", 3: "height", 4: "width"},
+                "output": {0: "batch", 2: "depth", 3: "height", 4: "width"},
+            },
+            do_constant_folding=True,
+            training=torch.onnx.TrainingMode.EVAL,
+        )
+    logger.info(f"Exported ONNX: {onnx_path}")
+
+
+def _build_trt_engine_3d(
+    onnx_path: Path,
+    plan_path: Path,
+    roi_size: list[int],
+    precision: str,
+    max_batch_size: int,
+    vram_mb: int = 12000,
+) -> None:
+    """Parse ONNX and build a TensorRT engine for 3D label-free model."""
+    import tensorrt as trt
+
+    trt_logger = trt.Logger(trt.Logger.WARNING)
+    builder = trt.Builder(trt_logger)
+    network = builder.create_network(1 << int(trt.NetworkDefinitionCreationFlag.EXPLICIT_BATCH))
+    parser = trt.OnnxParser(network, trt_logger)
+
+    if not parser.parse_from_file(str(onnx_path)):
+        errors = [str(parser.get_error(i)) for i in range(parser.num_errors)]
+        raise RuntimeError(f"ONNX parse failed: {errors}")
+
+    config = builder.create_builder_config()
+    config.builder_optimization_level = 3
+    config.set_memory_pool_limit(trt.MemoryPoolType.WORKSPACE, vram_mb * (1 << 20))
+
+    if precision == "fp16":
+        config.set_flag(trt.BuilderFlag.FP16)
+    elif precision != "fp32":
+        raise ValueError(f"Unsupported TensorRT precision: {precision}")
+
+    # Pin precision-sensitive layers to fp32:
+    # - Deconvolution (ConvTranspose3d): known TRT precision issues
+    # - InstanceNorm (PLUGIN): mean/variance in bf16/fp16 has too few mantissa
+    #   bits, producing wrong normalization and noisy/smeary output. GroupNorm
+    #   (used by Cellpose) is more robust, but InstanceNorm3d is not.
+    n_pinned = 0
+    for i in range(network.num_layers):
+        layer = network.get_layer(i)
+        pin = False
+        if layer.type == trt.LayerType.DECONVOLUTION:
+            pin = True
+        elif layer.type == trt.LayerType.PLUGIN_V2:
+            # InstanceNorm from ONNX is typically a plugin
+            if "instancenorm" in layer.name.lower() or "instance" in layer.name.lower():
+                pin = True
+        elif layer.type == trt.LayerType.NORMALIZATION:
+            pin = True
+        # Also pin REDUCE layers (mean/variance computation in decomposed InstanceNorm)
+        elif layer.type == trt.LayerType.REDUCE:
+            pin = True
+        if pin:
+            layer.precision = trt.float32
+            for out_idx in range(layer.num_outputs):
+                layer.set_output_type(out_idx, trt.float32)
+            n_pinned += 1
+    if n_pinned:
+        logger.info(f"Pinned {n_pinned} precision-sensitive layers (deconv/norm/reduce) to fp32")
+
+    # Validate input tensor (expect 5D: N, C, D, H, W)
+    inp = network.get_input(0)
+    if inp.shape is None or len(inp.shape) != 5:
+        raise ValueError(f"Expected NCDHW input, got {inp.shape}")
+
+    _, C, _, _, _ = tuple(inp.shape)
+
+    # Dynamic batch profile with fixed spatial dims
+    profile = builder.create_optimization_profile()
+    min_shape = (1, C, *roi_size)
+    opt_shape = (max_batch_size, C, *roi_size)
+    max_shape = (max_batch_size, C, *roi_size)
+    profile.set_shape(inp.name, min_shape, opt_shape, max_shape)
+    config.add_optimization_profile(profile)
+
+    logger.info(
+        "Building LF TRT engine: roi=%s, precision=%s, max_batch=%s, vram=%sMB",
+        roi_size,
+        precision,
+        max_batch_size,
+        vram_mb,
+    )
+
+    engine_blob = builder.build_serialized_network(network, config)
+    if engine_blob is None:
+        raise RuntimeError("TRT engine build failed (returned empty blob)")
+
+    plan_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(plan_path, "wb") as f:
+        f.write(bytes(engine_blob))
+
+    logger.info(f"Saved LF TRT engine: {plan_path} ({plan_path.stat().st_size / 1e6:.1f} MB)")
+
+
+def _run_sliding_window_3d(
+    inputs: torch.Tensor,
+    roi_size: list[int],
+    predictor,
+    overlap: float = 0.25,
+    sw_batch_size: int = 1,
+) -> torch.Tensor:
+    """Small local sliding-window runner for TRT verification."""
+    steps = [max(1, int(r * (1.0 - overlap))) for r in roi_size]
+    ranges = []
+    for dim_size, roi, step in zip(inputs.shape[2:], roi_size, steps):
+        starts = list(range(0, max(dim_size - roi, 0) + 1, step))
+        if not starts or starts[-1] + roi < dim_size:
+            starts.append(max(0, dim_size - roi))
+        ranges.append(starts)
+
+    coords = [torch.arange(r, device=inputs.device, dtype=torch.float32) - (r - 1) / 2.0 for r in roi_size]
+    grids = torch.meshgrid(*coords, indexing="ij")
+    gaussian = torch.zeros(roi_size, device=inputs.device, dtype=torch.float32)
+    for grid, sigma in zip(grids, [r / 4.0 for r in roi_size]):
+        gaussian += (grid / max(sigma, 1e-8)) ** 2
+    importance = torch.exp(-0.5 * gaussian).clamp(min=1e-3).unsqueeze(0).unsqueeze(0)
+
+    output_sum = torch.zeros((inputs.shape[0], 1, *inputs.shape[2:]), device=inputs.device, dtype=torch.float32)
+    weight_sum = torch.zeros_like(output_sum)
+
+    import itertools
+
+    slices_list = [
+        tuple(slice(st, st + roi_size[idx]) for idx, st in enumerate(combo)) for combo in itertools.product(*ranges)
+    ]
+    for batch_start in range(0, len(slices_list), sw_batch_size):
+        batch_slices = slices_list[batch_start : batch_start + sw_batch_size]
+        patches = [inputs[(slice(None), slice(None)) + sl] for sl in batch_slices]
+        batch_input = torch.cat(patches, dim=0) if len(patches) > 1 else patches[0]
+        batch_output = predictor(batch_input)
+        for idx, sl in enumerate(batch_slices):
+            full_sl = (slice(None), slice(None)) + sl
+            single_pred = batch_output[idx : idx + 1] if len(batch_slices) > 1 else batch_output
+            output_sum[full_sl] += single_pred.float() * importance
+            weight_sum[full_sl] += importance
+
+    return output_sum / weight_sum.clamp(min=1e-8)
+
+
+def _verify_trt_engine_3d(
+    reference_model: nn.Module,
+    trt_module: nn.Module,
+    roi_size: list[int],
+    device: torch.device,
+    precision: str,
+    overlap: float,
+    sw_batch_size: int,
+) -> tuple[bool, dict[str, float]]:
+    """Compare TRT and PyTorch on both a single patch and a stitched volume."""
+    wrapper = _DynUNetWrapper(reference_model).to(device=device, dtype=torch.float32).eval()
+    torch.manual_seed(0)
+
+    patch_input = torch.randn(1, 1, *roi_size, device=device, dtype=torch.float32)
+    volume_shape = [r + max(4, r // 2) for r in roi_size]
+    volume_input = torch.randn(1, 1, *volume_shape, device=device, dtype=torch.float32)
+
+    with torch.no_grad():
+        pytorch_patch = wrapper(patch_input)
+        trt_patch = trt_module(patch_input)
+        pytorch_volume = _run_sliding_window_3d(
+            volume_input,
+            roi_size=roi_size,
+            predictor=wrapper,
+            overlap=overlap,
+            sw_batch_size=sw_batch_size,
+        )
+        trt_volume = _run_sliding_window_3d(
+            volume_input,
+            roi_size=roi_size,
+            predictor=trt_module,
+            overlap=overlap,
+            sw_batch_size=sw_batch_size,
+        )
+
+    patch_diff = (pytorch_patch.float() - trt_patch.float()).abs()
+    volume_diff = (pytorch_volume.float() - trt_volume.float()).abs()
+    stats = {
+        "patch_max_diff": patch_diff.max().item(),
+        "patch_mean_diff": patch_diff.mean().item(),
+        "volume_max_diff": volume_diff.max().item(),
+        "volume_mean_diff": volume_diff.mean().item(),
+    }
+
+    if precision == "fp32":
+        ok = stats["patch_max_diff"] <= 0.10 and stats["volume_max_diff"] <= 0.25 and stats["volume_mean_diff"] <= 0.01
+    else:
+        ok = stats["patch_max_diff"] <= 0.50 and stats["volume_max_diff"] <= 1.00 and stats["volume_mean_diff"] <= 0.03
+    return ok, stats
+
+
+def _save_metadata(
+    plan_path: Path,
+    inference_args: dict[str, Any],
+    head_names: list[str],
+    roi_size: list[int],
+    precision: str,
+    device_id: int = 0,
+) -> None:
+    """Save metadata JSON alongside the .plan file for cache-first loading."""
+    meta = {
+        "inference_args": inference_args,
+        "head_names": head_names,
+        "roi_size": roi_size,
+        "precision": precision,
+        "engine_version": LF_TRT_ENGINE_VERSION,
+        "gpu": _gpu_cache_subdir(device_id),
+        "created": datetime.now(tz=UTC).isoformat(),
+    }
+    meta_path = plan_path.parent / f"{plan_path.stem}_meta.json"
+    meta_path.write_text(json.dumps(meta, indent=2))
+    logger.info(f"Saved TRT metadata: {meta_path}")
+
+
+def _load_metadata(meta_path: Path) -> dict[str, Any]:
+    """Load metadata JSON for a cached TRT engine."""
+    return json.loads(meta_path.read_text())
+
+
+def compile_lf_model_trt(
+    model: nn.Module,
+    head_names: list[str],
+    inference_args: dict[str, Any],
+    cache_dir: Path,
+    device_id: int = 0,
+    precision: str = "fp16",
+    model_name: str = "dynunet",
+) -> nn.Module | None:
+    """Build or load a cached TRT engine for a label-free DynUNet model.
+
+    On first run, exports to ONNX and builds a TRT engine (~2-5 min).
+    On subsequent runs, loads the cached .plan file (instant).
+    Returns None on failure (caller falls back to PyTorch).
+
+    Parameters
+    ----------
+    model : _CombinedModel
+        The backbone+head model to compile.
+    head_names : list[str]
+        Task head names (used in metadata).
+    inference_args : dict
+        MONAI sliding_window_inference args (roi_size, sw_batch_size, etc.).
+    cache_dir : Path
+        Root directory for TRT engine cache.
+    device_id : int
+        CUDA device ID.
+    precision : str
+        Preferred engine precision ("fp16" or "fp32").
+    model_name : str
+        Model name for .plan filename.
+    """
+    try:
+        import tensorrt as trt  # noqa: F401
+    except ImportError:
+        logger.warning("tensorrt not installed — TensorRT optimization disabled. Install with: pip install tensorrt")
+        return None
+
+    if not torch.cuda.is_available():
+        logger.warning("CUDA not available — TensorRT optimization disabled")
+        return None
+
+    try:
+        device = torch.device(f"cuda:{device_id}")
+        roi_size = inference_args.get("roi_size", [32, 128, 128])
+        if isinstance(roi_size, int):
+            roi_size = [roi_size] * 3
+        overlap = float(inference_args.get("overlap", 0.25))
+        sw_batch_size = int(inference_args.get("sw_batch_size", 1))
+        max_batch_size = max(1, sw_batch_size)
+        engine_dir = cache_dir / _gpu_cache_subdir(device_id)
+        precision_order = [precision] if precision == "fp32" else ["fp16", "fp32"]
+        export_model = _prepare_model_for_export(model)
+        cache_dir = engine_dir
+
+        for candidate_precision in precision_order:
+            torchtrt_module = _compile_with_torch_tensorrt(
+                model,
+                cache_dir=cache_dir,
+                roi_size=roi_size,
+                precision=candidate_precision,
+                device=device,
+                model_name=model_name,
+                max_batch_size=max_batch_size,
+            )
+            if torchtrt_module is not None:
+                ok, stats = _verify_trt_engine_3d(
+                    model,
+                    torchtrt_module,
+                    roi_size=roi_size,
+                    device=device,
+                    precision=candidate_precision,
+                    overlap=overlap,
+                    sw_batch_size=sw_batch_size,
+                )
+                logger.info(
+                    "Torch-TensorRT verification (%s): patch_max=%.4f patch_mean=%.6f volume_max=%.4f volume_mean=%.6f",
+                    candidate_precision,
+                    stats["patch_max_diff"],
+                    stats["patch_mean_diff"],
+                    stats["volume_max_diff"],
+                    stats["volume_mean_diff"],
+                )
+                if ok:
+                    return torchtrt_module
+                logger.warning(
+                    "Torch-TensorRT module failed verification at precision=%s; falling back to ONNX/TRT builder.",
+                    candidate_precision,
+                )
+                del torchtrt_module
+                module_path = _torchtrt_module_path(
+                    cache_dir,
+                    roi_size,
+                    candidate_precision,
+                    model_name,
+                    max_batch_size,
+                )
+                _remove_cached_torchtrt_module(module_path)
+
+            plan_path = engine_dir / _plan_filename(
+                roi_size,
+                candidate_precision,
+                model_name,
+                max_batch_size,
+            )
+            built_this_run = False
+            if plan_path.exists():
+                logger.info(f"Loading cached LF TRT engine: {plan_path}")
+            else:
+                logger.info(
+                    f"No cached LF {candidate_precision} engine found — building TRT engine "
+                    "(this takes ~2-5 minutes on first run)..."
+                )
+                onnx_path = engine_dir / plan_path.name.replace(".plan", ".onnx")
+                _export_onnx_3d(export_model, onnx_path, roi_size, device)
+                _build_trt_engine_3d(
+                    onnx_path,
+                    plan_path,
+                    roi_size,
+                    candidate_precision,
+                    max_batch_size,
+                )
+                built_this_run = True
+                if onnx_path.exists():
+                    onnx_path.unlink()
+                    logger.info("Cleaned up intermediate ONNX file")
+
+            trt_module = LFTRTEngineModule(plan_path, device)
+            ok, stats = _verify_trt_engine_3d(
+                model,
+                trt_module,
+                roi_size=roi_size,
+                device=device,
+                precision=candidate_precision,
+                overlap=overlap,
+                sw_batch_size=sw_batch_size,
+            )
+            logger.info(
+                "LF TRT verification (%s): patch_max=%.4f patch_mean=%.6f volume_max=%.4f volume_mean=%.6f",
+                candidate_precision,
+                stats["patch_max_diff"],
+                stats["patch_mean_diff"],
+                stats["volume_max_diff"],
+                stats["volume_mean_diff"],
+            )
+            if ok:
+                if built_this_run:
+                    try:
+                        _save_metadata(plan_path, inference_args, head_names, roi_size, candidate_precision, device_id)
+                    except Exception as meta_err:
+                        logger.warning("TRT engine verified but metadata write failed: %s", meta_err)
+                return trt_module
+
+            logger.warning(
+                "LF TRT engine failed verification at precision=%s; trying a safer precision or falling back to PyTorch.",
+                candidate_precision,
+            )
+            try:
+                plan_path.unlink(missing_ok=True)
+                meta_path = plan_path.parent / f"{plan_path.stem}_meta.json"
+                meta_path.unlink(missing_ok=True)
+            except OSError:
+                logger.debug("Could not remove invalid TRT cache: %s", plan_path)
+            del trt_module
+            torch.cuda.empty_cache()
+
+        logger.warning("No verified TensorRT engine could be built for this label-free model")
+        return None
+
+    except Exception as e:
+        logger.warning(f"TensorRT optimization failed, falling back to PyTorch: {e}")
+        return None

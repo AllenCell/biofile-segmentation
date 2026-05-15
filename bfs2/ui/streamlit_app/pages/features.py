@@ -15,11 +15,26 @@ from bfs2.utils.gpu_scheduler import detect_gpus as _detect_gpus
 
 from ..params import get_param, get_params, set_param
 from ..state import add_completed_stage, get_state, is_stage_completed, restore_completed_stages_from_disk, set_state
+from ..state_manager import sm
+
+
+def _detect_all_gpu_ids() -> list[int]:
+    """Auto-detect all available CUDA GPU device IDs."""
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            return list(range(torch.cuda.device_count()))
+    except Exception:
+        pass
+    return [0]
 
 
 def _parse_primary_gpu(gpu_device_param: str | int) -> int:
     """Extract the first GPU device ID from a comma-separated string or int."""
     s = str(gpu_device_param).strip()
+    if s.lower() == "auto":
+        return _detect_all_gpu_ids()[0]
     for part in s.split(","):
         part = part.strip()
         if part.isdigit():
@@ -29,6 +44,8 @@ def _parse_primary_gpu(gpu_device_param: str | int) -> int:
 
 def _parse_gpu_devices(gpu_device_param: str | int) -> list[int]:
     """Extract GPU device IDs from comma-separated string or int."""
+    if isinstance(gpu_device_param, str) and gpu_device_param.strip().lower() == "auto":
+        return _detect_all_gpu_ids()
     if isinstance(gpu_device_param, int):
         return [int(gpu_device_param)]
     ids: list[int] = []
@@ -46,6 +63,92 @@ def _parse_gpu_devices(gpu_device_param: str | int) -> list[int]:
 
 
 # ==================== DIRECTORY SCANNING ====================
+
+
+def _get_expected_input_sources(params: dict) -> list[tuple[str, str]]:
+    """Build expected preprocessing output sources from enabled pipeline stages.
+
+    Returns (display_name, relative_path) tuples for outputs that would be
+    produced by the current preprocessing configuration, regardless of whether
+    they exist on disk yet.
+    """
+    sources: list[tuple[str, str]] = []
+
+    # Always include Raw
+    sources.append(("Raw", "preprocessed/Raw"))
+
+    # Black reference
+    br_enabled = str(get_param(params, "blackref_enabled", "false")).lower() == "true"
+    br_mode = get_param(params, "blackref_mode", "offset")
+
+    if br_enabled:
+        if br_mode == "image":
+            base = "BROffsetCorrected"
+            base_display = "Black Ref Subtracted"
+        else:
+            base = "FixedOffsetCorrected"
+            base_display = "Fixed Offset Corrected"
+        sources.append((base_display, f"preprocessed/{base}"))
+    else:
+        base = "Raw"
+        base_display = "Raw"
+
+    # Z-attenuation
+    zatt_enabled = str(get_param(params, "zatt_enabled", "false")).lower() == "true"
+    if zatt_enabled and base != "Raw":
+        zatt_name = f"{base}_AttenuationCorrected"
+        sources.append((f"{base_display} + Attenuation", f"preprocessed/{zatt_name}"))
+
+    # Denoise
+    denoise_enabled = str(get_param(params, "denoise_enabled", "false")).lower() == "true"
+    if denoise_enabled:
+        denoise_base = base if not zatt_enabled else f"{base}_AttenuationCorrected"
+        sources.append((f"{denoise_base} Denoised", f"preprocessed/{denoise_base}_Denoised"))
+
+    # Label-free prediction
+    lf_enabled = str(get_param(params, "label_free_enabled", "false")).lower() == "true"
+    if lf_enabled:
+        sources.append(("Label-Free Prediction", "preprocessed/LabelFree"))
+
+    # Crop variants
+    crop_enabled = str(get_param(params, "crop_enabled", "false")).lower() == "true"
+    if crop_enabled:
+        # Add cropped versions of all non-Raw sources
+        crop_sources = []
+        for display, path in sources:
+            if "Crop" not in path and path != "preprocessed/LabelFree":
+                crop_sources.append((f"{display} (Cropped)", f"{path}_Crop"))
+        sources.extend(crop_sources)
+
+    return sources
+
+
+def _get_expected_mask_types(params: dict) -> list[tuple[str, str, str]]:
+    """Build expected segmentation mask types from enabled pipeline config.
+
+    Returns (display_name, dir_name_hint, pattern) tuples for mask outputs
+    that would be produced by the current segmentation configuration.
+    """
+    masks: list[tuple[str, str, str]] = []
+
+    run_nuclei = str(get_param(params, "seg_run_nuclei", "true")).lower() == "true"
+    run_cyto = str(get_param(params, "seg_run_cyto", "false")).lower() == "true"
+    lf_enabled = str(get_param(params, "label_free_enabled", "false")).lower() == "true"
+
+    nuclei_src = get_param(params, "seg_nuclei_input_source", "")
+    cell_src = get_param(params, "seg_cell_input_source", "")
+
+    if run_nuclei:
+        masks.append(("Nuclei masks", "nuclei_seg", "*_cp_masks.tif"))
+        if lf_enabled or "label" in str(nuclei_src).lower() or "lf" in str(nuclei_src).lower():
+            masks.append(("Label-free Nuclei masks", "lf_nuclei_seg", "*_cp_masks.tif"))
+
+    if run_cyto:
+        masks.append(("Cell masks", "cell_seg", "*_cp_masks.tif"))
+        if lf_enabled or "label" in str(cell_src).lower() or "lf" in str(cell_src).lower():
+            masks.append(("Label-free Cell masks", "lf_cell_seg", "*_cp_masks.tif"))
+
+    return masks
 
 
 def scan_preprocessing_directories(project_root: Path) -> list[tuple[str, str]]:
@@ -132,6 +235,9 @@ def scan_segmentation_outputs(project_root: Path) -> list[tuple[str, str, str]]:
     params = get_params()
     nuclei_channel = get_param(params, "nuclei_channel_index", "")
     cyto_channel = get_param(params, "cyto_channel_index", "")
+    # Label-free virtual channel indices (higher than real channels, e.g. C2, C3)
+    lf_nuclei_channel = get_param(params, "lf_nuclei_channel_index", "")
+    lf_cell_channel = get_param(params, "lf_cell_channel_index", "")
 
     # Check tracked folder first (tracked outputs)
     tracked_root = project_root / "tracked"
@@ -207,8 +313,19 @@ def scan_segmentation_outputs(project_root: Path) -> list[tuple[str, str, str]]:
                             channel_masks[ch_idx] = []
                         channel_masks[ch_idx].append(mask_file)
 
-                # Add nuclei masks (matching nuclei_channel_index or default to C0)
+                # Determine which channel indices to use for this folder.
+                # LabelFree folders use virtual channel indices (lf_nuclei/lf_cell),
+                # while fluorescent folders use the standard nuclei/cyto indices.
+                is_label_free = "labelfree" in dir_name.lower()
                 nuclei_ch = str(nuclei_channel) if nuclei_channel != "" else "0"
+                cyto_ch = str(cyto_channel) if cyto_channel != "" else None
+                if is_label_free:
+                    if lf_nuclei_channel:
+                        nuclei_ch = str(lf_nuclei_channel)
+                    if lf_cell_channel:
+                        cyto_ch = str(lf_cell_channel)
+
+                # Add nuclei masks (matching channel index)
                 if nuclei_ch in channel_masks:
                     seg_outputs.append(
                         (
@@ -218,8 +335,7 @@ def scan_segmentation_outputs(project_root: Path) -> list[tuple[str, str, str]]:
                         )
                     )
 
-                # Add cell/cyto masks (matching cyto_channel_index)
-                cyto_ch = str(cyto_channel) if cyto_channel != "" else None
+                # Add cell/cyto masks (matching channel index)
                 if cyto_ch and cyto_ch in channel_masks:
                     seg_outputs.append(
                         (
@@ -229,11 +345,10 @@ def scan_segmentation_outputs(project_root: Path) -> list[tuple[str, str, str]]:
                         )
                     )
 
-                # If no channel indices set but multiple channels found, show all
-                if nuclei_channel == "" and cyto_channel == "":
+                # If no channel indices matched, show all found channels
+                matched_chs = {nuclei_ch, cyto_ch} if cyto_ch else {nuclei_ch}
+                if not (matched_chs & set(channel_masks.keys())):
                     for ch_idx in sorted(channel_masks.keys()):
-                        if ch_idx == "0":
-                            continue  # Already added as nuclei
                         ch_name = get_param(params, f"ch{ch_idx}_name", f"Channel {ch_idx}")
                         seg_outputs.append(
                             (
@@ -270,22 +385,21 @@ def render_features_page():
     segmented_dir = project_root / "segmented"
     has_segmentation = segmented_dir.exists() and any(segmented_dir.rglob("*_cp_masks*.tif"))
 
+    can_run = True
     if not seg_complete and not has_segmentation:
-        st.warning("Please run segmentation first (Segment tab)")
-        st.info("Feature extraction requires segmentation masks.")
+        st.warning("Please run segmentation first (Segment tab). Feature extraction requires segmentation masks.")
+        can_run = False
 
         # Provide button to scan for existing data
         if st.button("Scan Project for Existing Data", key="scan_project_feat"):
             restore_completed_stages_from_disk(project_root)
             st.rerun()
-        return
-
-    # If we have segmentation on disk but stage not marked complete, mark it
-    if has_segmentation and not seg_complete:
+    elif has_segmentation and not seg_complete:
         add_completed_stage("segmentation", save_to_csv=True)
         st.info("Detected existing segmentation masks.")
-
-    st.success("Segmentation complete - ready for feature extraction")
+        st.success("Segmentation complete - ready for feature extraction")
+    else:
+        st.success("Segmentation complete - ready for feature extraction")
 
     # Create tabs for organized settings
     tabs = st.tabs(["Measurements", "Channels", "Timepoint Range", "Output Settings", "Performance"])
@@ -323,7 +437,7 @@ def render_features_page():
             st.success("Parameters saved")
 
     with col2:
-        if st.button("Save & Run Features", type="primary", use_container_width=True):
+        if st.button("Save & Run Features", type="primary", use_container_width=True, disabled=not can_run):
             from bfs2.utils.stop_flag import clear_stop
 
             from ..params import save_params_csv_simple
@@ -341,24 +455,20 @@ def render_features_page():
             st.warning("Stop requested - processing will stop after current task completes")
 
     with col4:
-        skip_existing = st.checkbox(
+        sm.checkbox(
             "Skip if exists",
-            value=get_param(params, "feat_skip_existing", False),
-            key="feat_skip_existing",
+            "feat_skip_existing",
+            default=False,
             help="Skip if feature output already exists",
         )
-        if skip_existing != get_param(params, "feat_skip_existing", False):
-            set_param("feat_skip_existing", str(skip_existing).lower(), save=True)
 
     with col5:
-        debug_mode = st.checkbox(
+        sm.checkbox(
             "Debug Mode",
-            value=get_param(params, "feat_debug", False),
-            key="feat_debug",
+            "feat_debug",
+            default=False,
             help="Save intermediate outputs for debugging",
         )
-        if debug_mode != get_param(params, "feat_debug", False):
-            set_param("feat_debug", str(debug_mode).lower(), save=True)
 
 
 def _parse_multiselect_default(stored_value: str, valid_options: list[str], fallback: str) -> list[str]:
@@ -401,49 +511,37 @@ def render_measurements_tab(params: dict):
     st.markdown("### GPU Basic Measurements (Fast)")
     st.caption("Fast per-object statistics computed directly on GPU using CuPy bincount operations")
 
-    gpu_basic_enabled = st.checkbox(
+    sm.checkbox(
         "Enable GPU Basic Measurements",
-        value=get_param(params, "feat_gpu_basic_enabled", True),
-        key="feat_gpu_basic_enabled",
+        "feat_gpu_basic_enabled",
+        default=True,
         help="Fast intensity statistics and position metrics computed via CuPy",
     )
-    if gpu_basic_enabled != get_param(params, "feat_gpu_basic_enabled", True):
-        set_param("feat_gpu_basic_enabled", str(gpu_basic_enabled).lower(), save=True)
 
-    if gpu_basic_enabled:
+    if sm.get("feat_gpu_basic_enabled"):
         col1, col2 = st.columns(2)
 
         with col1:
             # Basic GPU measurements - only intensity stats
             basic_options = ["voxels", "int_mean", "int_std", "int_min", "int_max", "int_sum"]
-            basic_default = _parse_multiselect_default(
-                get_param(params, "feat_basic_metrics", ""), basic_options, "voxels,int_mean,int_std"
-            )
-            basic_metrics = st.multiselect(
+            sm.multiselect(
                 "Intensity Statistics",
+                "feat_basic_metrics",
                 options=basic_options,
-                default=basic_default,
-                key="feat_basic_metrics",
+                default=["voxels", "int_mean", "int_std"],
                 help="Fast intensity statistics: voxel count, mean/std/min/max/sum intensity",
             )
-            if ",".join(basic_metrics) != get_param(params, "feat_basic_metrics", "voxels,int_mean,int_std"):
-                set_param("feat_basic_metrics", ",".join(basic_metrics), save=True)
 
         with col2:
             # Position metrics
             position_options = ["centroid", "bbox"]
-            position_default = _parse_multiselect_default(
-                get_param(params, "feat_position_metrics", ""), position_options, "centroid,bbox"
-            )
-            position_metrics = st.multiselect(
+            sm.multiselect(
                 "Position Metrics",
+                "feat_position_metrics",
                 options=position_options,
-                default=position_default,
-                key="feat_position_metrics",
+                default=["centroid", "bbox"],
                 help="centroid: intensity-weighted center (Z,Y,X). bbox: bounding box min/max coordinates",
             )
-            if ",".join(position_metrics) != get_param(params, "feat_position_metrics", "centroid,bbox"):
-                set_param("feat_position_metrics", ",".join(position_metrics), save=True)
 
     st.divider()
     st.markdown("### CellProfiler Measurements")
@@ -452,27 +550,23 @@ def render_measurements_tab(params: dict):
         "All shape, texture, and advanced intensity metrics require this."
     )
 
-    cp_enabled = st.checkbox(
+    sm.checkbox(
         "Enable CellProfiler Measurements",
-        value=get_param(params, "feat_cp_enabled", False),
-        key="feat_cp_enabled",
+        "feat_cp_enabled",
+        default=False,
         help="Required for shape metrics, texture, granularity, and advanced intensity features",
     )
-    if cp_enabled != get_param(params, "feat_cp_enabled", False):
-        set_param("feat_cp_enabled", str(cp_enabled).lower(), save=True)
 
-    if cp_enabled:
+    if sm.get("feat_cp_enabled"):
         # GPU acceleration option
         col_gpu1, col_gpu2 = st.columns(2)
         with col_gpu1:
-            cp_use_gpu = st.checkbox(
+            sm.checkbox(
                 "Use GPU Acceleration (CuPy)",
-                value=get_param(params, "cp_use_gpu", True),
-                key="cp_use_gpu",
+                "cp_use_gpu",
+                default=True,
                 help="Use GPU-accelerated cp_measure functions. Disable if GPU memory issues occur.",
             )
-            if cp_use_gpu != get_param(params, "cp_use_gpu", True):
-                set_param("cp_use_gpu", str(cp_use_gpu).lower(), save=True)
 
         # ================== INTENSITY MEASUREMENTS ==================
         st.markdown("#### Intensity Measurements")
@@ -480,22 +574,20 @@ def render_measurements_tab(params: dict):
         col_i1, col_i2 = st.columns(2)
 
         with col_i1:
-            cp_enable_intensity = st.checkbox(
+            sm.checkbox(
                 "Intensity Statistics",
-                value=get_param(params, "cp_enable_intensity", True),
-                key="cp_enable_intensity",
+                "cp_enable_intensity",
+                default=True,
                 help="Mean, StdDev, Integrated, Min, Max, Edge intensity + Quartiles (25%, 50%, 75%)",
             )
-            set_param("cp_enable_intensity", str(cp_enable_intensity).lower(), save=True)
 
         with col_i2:
-            cp_enable_radial = st.checkbox(
+            sm.checkbox(
                 "Radial Distribution",
-                value=get_param(params, "cp_enable_radial_distribution", False),
-                key="cp_enable_radial_distribution",
+                "cp_enable_radial_distribution",
+                default=False,
                 help="Intensity distribution in concentric rings from center to edge",
             )
-            set_param("cp_enable_radial_distribution", str(cp_enable_radial).lower(), save=True)
 
         # ================== SIZE & SHAPE MEASUREMENTS ==================
         st.markdown("#### Size & Shape Measurements")
@@ -503,40 +595,36 @@ def render_measurements_tab(params: dict):
         col_s1, col_s2, col_s3, col_s4 = st.columns(4)
 
         with col_s1:
-            cp_enable_sizeshape = st.checkbox(
+            sm.checkbox(
                 "Size & Shape",
-                value=get_param(params, "cp_enable_sizeshape", True),
-                key="cp_enable_sizeshape",
+                "cp_enable_sizeshape",
+                default=True,
                 help="Area, Perimeter, Eccentricity, Solidity, Extent, FormFactor, Compactness, Euler#, Axes",
             )
-            set_param("cp_enable_sizeshape", str(cp_enable_sizeshape).lower(), save=True)
 
         with col_s2:
-            cp_enable_zernike = st.checkbox(
+            sm.checkbox(
                 "Zernike Moments",
-                value=get_param(params, "cp_enable_zernike", False),
-                key="cp_enable_zernike",
+                "cp_enable_zernike",
+                default=False,
                 help="Zernike polynomial shape descriptors (rotation-invariant shape features)",
             )
-            set_param("cp_enable_zernike", str(cp_enable_zernike).lower(), save=True)
 
         with col_s3:
-            cp_enable_ferret = st.checkbox(
+            sm.checkbox(
                 "Feret Diameter",
-                value=get_param(params, "cp_enable_ferret", False),
-                key="cp_enable_ferret",
+                "cp_enable_ferret",
+                default=False,
                 help="Min/Max caliper diameter via convex hull",
             )
-            set_param("cp_enable_ferret", str(cp_enable_ferret).lower(), save=True)
 
         with col_s4:
-            cp_enable_radial_zernike = st.checkbox(
+            sm.checkbox(
                 "Radial Zernikes",
-                value=get_param(params, "cp_enable_radial_zernikes", False),
-                key="cp_enable_radial_zernikes",
+                "cp_enable_radial_zernikes",
+                default=False,
                 help="Zernike descriptors of intensity distribution pattern",
             )
-            set_param("cp_enable_radial_zernikes", str(cp_enable_radial_zernike).lower(), save=True)
 
         # ================== TEXTURE MEASUREMENTS ==================
         st.markdown("#### Texture Measurements")
@@ -544,22 +632,20 @@ def render_measurements_tab(params: dict):
         col_t1, col_t2 = st.columns(2)
 
         with col_t1:
-            cp_enable_texture = st.checkbox(
+            sm.checkbox(
                 "Haralick Texture (GLCM)",
-                value=get_param(params, "cp_enable_texture", False),
-                key="cp_enable_texture",
+                "cp_enable_texture",
+                default=False,
                 help="Gray Level Co-occurrence Matrix features: ASM, Contrast, Correlation, Entropy, etc. SLOW.",
             )
-            set_param("cp_enable_texture", str(cp_enable_texture).lower(), save=True)
 
         with col_t2:
-            cp_enable_granularity = st.checkbox(
+            sm.checkbox(
                 "Granularity Spectrum",
-                value=get_param(params, "cp_enable_granularity", False),
-                key="cp_enable_granularity",
+                "cp_enable_granularity",
+                default=False,
                 help="Morphological opening spectrum - measures texture size distribution",
             )
-            set_param("cp_enable_granularity", str(cp_enable_granularity).lower(), save=True)
 
         # ================== NEIGHBOR MEASUREMENTS ==================
         st.markdown("#### Neighbor & Spatial Measurements")
@@ -568,88 +654,82 @@ def render_measurements_tab(params: dict):
         col_n1, col_n2 = st.columns(2)
 
         with col_n1:
-            cp_enable_neighbors = st.checkbox(
+            sm.checkbox(
                 "Neighbors (Touching)",
-                value=get_param(params, "cp_enable_neighbors", False),
-                key="cp_enable_neighbors",
+                "cp_enable_neighbors",
+                default=False,
                 help="Number of touching neighbors, percent touching, distances to 1st/2nd closest",
             )
-            set_param("cp_enable_neighbors", str(cp_enable_neighbors).lower(), save=True)
 
         with col_n2:
-            cp_enable_overlap = st.checkbox(
+            sm.checkbox(
                 "Object Overlap",
-                value=get_param(params, "cp_enable_overlap", False),
-                key="cp_enable_overlap",
+                "cp_enable_overlap",
+                default=False,
                 help="Overlap metrics between two mask sets (e.g., nuclei vs cytoplasm)",
             )
-            set_param("cp_enable_overlap", str(cp_enable_overlap).lower(), save=True)
 
         # Neighbor configuration - only show when neighbors enabled
-        if cp_enable_neighbors or cp_enable_overlap:
+        if sm.get("cp_enable_neighbors") or sm.get("cp_enable_overlap"):
             st.markdown("##### Neighbor/Overlap Configuration")
             neighbor_col1, neighbor_col2 = st.columns(2)
 
             with neighbor_col1:
-                # Get available mask options from scan
+                # Static mask type options — configurable before processing runs.
+                # Actual mask paths are resolved at runtime by the features engine.
+                mask_type_options = ["Cell", "Nuclei", "Same as primary"]
+
+                sm.selectbox(
+                    "Neighbor Detection Mask",
+                    "cp_neighbor_mask",
+                    options=mask_type_options,
+                    default="Cell",
+                    help="Which mask determines if objects are 'neighbors'. "
+                    "Use 'Cell' for cell/cytoplasm masks (touching cells = neighbors), "
+                    "'Nuclei' for nuclei masks, or 'Same as primary' to reuse the primary feature mask.",
+                )
+                neighbor_mask = sm.get("cp_neighbor_mask")
+
+                # If processed outputs exist, resolve path/pattern now for display
                 project_root = Path(get_state("project_root", "project"))
                 available_seg_outputs = scan_segmentation_outputs(project_root)
-                mask_options = ["Same as primary"] + [display for display, _, _ in available_seg_outputs]
-
-                saved_neighbor_mask = get_param(params, "cp_neighbor_mask", "Same as primary")
-                try:
-                    neighbor_mask_index = mask_options.index(saved_neighbor_mask)
-                except ValueError:
-                    neighbor_mask_index = 0
-
-                neighbor_mask = st.selectbox(
-                    "Neighbor Detection Mask",
-                    options=mask_options,
-                    index=neighbor_mask_index,
-                    key="cp_neighbor_mask",
-                    help="Which mask determines if objects are 'neighbors'. "
-                    "Use cell/cytoplasm masks to detect neighbors by cell touching, "
-                    "or 'Same as primary' to use nuclei masks.",
-                )
-                set_param("cp_neighbor_mask", neighbor_mask, save=True)
-                # Store the resolved path and pattern for the selected mask
-                if neighbor_mask != "Same as primary":
+                if neighbor_mask != "Same as primary" and available_seg_outputs:
+                    match_key = neighbor_mask.lower()
+                    matched = False
                     for display, seg_path, seg_pattern in available_seg_outputs:
-                        if display == neighbor_mask:
+                        if match_key in display.lower():
                             set_param("cp_neighbor_mask_path", seg_path, save=True)
                             set_param("cp_neighbor_mask_pattern", seg_pattern, save=True)
+                            matched = True
                             break
+                    if not matched:
+                        set_param("cp_neighbor_mask_path", "", save=True)
+                        set_param("cp_neighbor_mask_pattern", "", save=True)
                 else:
                     set_param("cp_neighbor_mask_path", "", save=True)
                     set_param("cp_neighbor_mask_pattern", "", save=True)
 
             with neighbor_col2:
                 distance_options = ["Adjacent (touching)", "Expand by pixels", "Within distance"]
-                saved_distance_method = get_param(params, "cp_neighbor_distance_method", "Adjacent (touching)")
-                try:
-                    distance_method_index = distance_options.index(saved_distance_method)
-                except ValueError:
-                    distance_method_index = 0
 
-                neighbor_distance = st.selectbox(
+                sm.selectbox(
                     "Neighbor Distance Method",
+                    "cp_neighbor_distance_method",
                     options=distance_options,
-                    index=distance_method_index,
-                    key="cp_neighbor_distance_method",
+                    default="Adjacent (touching)",
                     help="How to determine neighbors: touching, expanded masks, or centroid distance",
                 )
-                set_param("cp_neighbor_distance_method", neighbor_distance, save=True)
+                neighbor_distance = sm.get("cp_neighbor_distance_method")
 
-                if "Expand" in neighbor_distance or "Within" in neighbor_distance:
-                    expand_distance = st.number_input(
+                if "Expand" in str(neighbor_distance) or "Within" in str(neighbor_distance):
+                    sm.number_input(
                         "Distance (pixels)",
+                        "cp_neighbor_expand_distance",
+                        default=5,
                         min_value=1,
                         max_value=50,
-                        value=get_param(params, "cp_neighbor_expand_distance", 5),
-                        key="cp_neighbor_expand_distance",
                         help="Pixels to expand masks or max centroid distance",
                     )
-                    set_param("cp_neighbor_expand_distance", expand_distance, save=True)
 
         # ================== COLOCALIZATION ==================
         st.markdown("#### Colocalization (requires 2+ channels)")
@@ -658,191 +738,170 @@ def render_measurements_tab(params: dict):
         col_c1, col_c2, col_c3, col_c4 = st.columns(4)
 
         with col_c1:
-            cp_enable_pearson = st.checkbox(
+            sm.checkbox(
                 "Pearson",
-                value=get_param(params, "cp_enable_pearson", False),
-                key="cp_enable_pearson",
+                "cp_enable_pearson",
+                default=False,
                 help="Pearson correlation coefficient between channels",
             )
-            set_param("cp_enable_pearson", str(cp_enable_pearson).lower(), save=True)
 
         with col_c2:
-            cp_enable_manders = st.checkbox(
+            sm.checkbox(
                 "Manders M1/M2",
-                value=get_param(params, "cp_enable_manders", False),
-                key="cp_enable_manders",
+                "cp_enable_manders",
+                default=False,
                 help="Manders colocalization coefficients - fraction of signal overlap",
             )
-            set_param("cp_enable_manders", str(cp_enable_manders).lower(), save=True)
 
         with col_c3:
-            cp_enable_costes = st.checkbox(
+            sm.checkbox(
                 "Costes",
-                value=get_param(params, "cp_enable_costes", False),
-                key="cp_enable_costes",
+                "cp_enable_costes",
+                default=False,
                 help="Costes automatic threshold correlation",
             )
-            set_param("cp_enable_costes", str(cp_enable_costes).lower(), save=True)
 
         with col_c4:
-            cp_enable_rwc = st.checkbox(
+            sm.checkbox(
                 "RWC",
-                value=get_param(params, "cp_enable_rwc", False),
-                key="cp_enable_rwc",
+                "cp_enable_rwc",
+                default=False,
                 help="Rank Weighted Colocalization - intensity-weighted overlap",
             )
-            set_param("cp_enable_rwc", str(cp_enable_rwc).lower(), save=True)
 
         # ================== ADVANCED PARAMETERS ==================
         with st.expander("Advanced CP Parameters", expanded=False):
             # Texture parameters
-            if cp_enable_texture:
+            if sm.get("cp_enable_texture"):
                 st.markdown("**Texture Parameters**")
                 tex_col1, tex_col2 = st.columns(2)
 
                 with tex_col1:
-                    cp_texture_scales = st.text_input(
+                    sm.text_input(
                         "Texture Scales (comma-separated)",
-                        value=get_param(params, "cp_texture_scales", "3"),
-                        key="cp_texture_scales",
+                        "cp_texture_scales",
+                        default="3",
                         help="Distance scales for co-occurrence matrix (e.g., '2,3,4,5')",
                     )
-                    if cp_texture_scales != get_param(params, "cp_texture_scales", "3"):
-                        set_param("cp_texture_scales", cp_texture_scales, save=True)
 
                 with tex_col2:
-                    cp_texture_gray_levels = st.number_input(
+                    sm.number_input(
                         "Gray Levels",
-                        value=get_param(params, "cp_texture_gray_levels", 256),
+                        "cp_texture_gray_levels",
+                        default=256,
                         min_value=2,
                         max_value=256,
-                        key="cp_texture_gray_levels",
                         help="Number of gray levels for texture quantization",
                     )
-                    if cp_texture_gray_levels != get_param(params, "cp_texture_gray_levels", 256):
-                        set_param("cp_texture_gray_levels", cp_texture_gray_levels, save=True)
 
             # Granularity parameters
-            if cp_enable_granularity:
+            if sm.get("cp_enable_granularity"):
                 st.markdown("**Granularity Parameters**")
                 gran_col1, gran_col2 = st.columns(2)
 
                 with gran_col1:
-                    cp_granularity_subsample = st.slider(
+                    sm.slider(
                         "Subsampling Factor",
-                        value=get_param(params, "cp_granularity_subsample", 0.25),
+                        "cp_granularity_subsample",
+                        default=0.25,
                         min_value=0.1,
                         max_value=1.0,
                         step=0.05,
-                        key="cp_granularity_subsample",
                         help="Subsampling for granularity calculation",
                     )
-                    if cp_granularity_subsample != get_param(params, "cp_granularity_subsample", 0.25):
-                        set_param("cp_granularity_subsample", cp_granularity_subsample, save=True)
 
-                    cp_granularity_element_size = st.number_input(
+                    sm.number_input(
                         "Element Size",
-                        value=get_param(params, "cp_granularity_element_size", 10),
+                        "cp_granularity_element_size",
+                        default=10,
                         min_value=1,
                         max_value=50,
-                        key="cp_granularity_element_size",
                         help="Structuring element radius",
                     )
-                    if cp_granularity_element_size != get_param(params, "cp_granularity_element_size", 10):
-                        set_param("cp_granularity_element_size", cp_granularity_element_size, save=True)
 
                 with gran_col2:
-                    cp_granularity_spectrum_length = st.number_input(
+                    sm.number_input(
                         "Spectrum Length",
-                        value=get_param(params, "cp_granularity_spectrum_length", 16),
+                        "cp_granularity_spectrum_length",
+                        default=16,
                         min_value=1,
                         max_value=64,
-                        key="cp_granularity_spectrum_length",
                         help="Number of granularity bins",
                     )
-                    if cp_granularity_spectrum_length != get_param(params, "cp_granularity_spectrum_length", 16):
-                        set_param("cp_granularity_spectrum_length", cp_granularity_spectrum_length, save=True)
 
             # Zernike parameters
-            if cp_enable_zernike or cp_enable_radial_zernike:
+            if sm.get("cp_enable_zernike") or sm.get("cp_enable_radial_zernikes"):
                 st.markdown("**Zernike Parameters**")
-                cp_zernike_degree = st.number_input(
+                sm.number_input(
                     "Zernike Degree",
-                    value=get_param(params, "cp_zernike_degree", 9),
+                    "cp_zernike_degree",
+                    default=9,
                     min_value=1,
                     max_value=20,
-                    key="cp_zernike_degree",
                     help="Maximum Zernike polynomial degree",
                 )
-                if cp_zernike_degree != get_param(params, "cp_zernike_degree", 9):
-                    set_param("cp_zernike_degree", cp_zernike_degree, save=True)
 
             # Radial distribution parameters
-            if cp_enable_radial:
+            if sm.get("cp_enable_radial_distribution"):
                 st.markdown("**Radial Distribution Parameters**")
                 rad_col1, rad_col2 = st.columns(2)
 
                 with rad_col1:
-                    cp_radial_bins = st.number_input(
+                    sm.number_input(
                         "Number of Radial Bins",
-                        value=get_param(params, "cp_radial_bin_count", 4),
+                        "cp_radial_bin_count",
+                        default=4,
                         min_value=2,
                         max_value=20,
-                        key="cp_radial_bin_count",
                         help="Number of concentric rings from center to edge",
                     )
-                    if cp_radial_bins != get_param(params, "cp_radial_bin_count", 4):
-                        set_param("cp_radial_bin_count", cp_radial_bins, save=True)
 
                 with rad_col2:
-                    cp_radial_scaled = st.checkbox(
+                    sm.checkbox(
                         "Scale to Object Size",
-                        value=get_param(params, "cp_radial_scaled", True),
-                        key="cp_radial_scaled",
+                        "cp_radial_scaled",
+                        default=True,
                         help="Scale bins to each object's size",
                     )
-                    if cp_radial_scaled != get_param(params, "cp_radial_scaled", True):
-                        set_param("cp_radial_scaled", str(cp_radial_scaled).lower(), save=True)
 
             # Size/shape parameters
             st.markdown("**Size/Shape Parameters**")
             shape_col1, shape_col2 = st.columns(2)
 
             with shape_col1:
-                cp_sizeshape_advanced = st.checkbox(
+                sm.checkbox(
                     "Calculate Advanced Moments",
-                    value=get_param(params, "cp_sizeshape_advanced", True),
-                    key="cp_sizeshape_advanced",
+                    "cp_sizeshape_advanced",
+                    default=True,
                     help="Calculate advanced moment-based features (Hu moments, etc.)",
                 )
-                if cp_sizeshape_advanced != get_param(params, "cp_sizeshape_advanced", True):
-                    set_param("cp_sizeshape_advanced", str(cp_sizeshape_advanced).lower(), save=True)
 
             with shape_col2:
-                cp_sizeshape_new = st.checkbox(
+                sm.checkbox(
                     "Include cp_measure New Features",
-                    value=get_param(params, "cp_sizeshape_new_features", True),
-                    key="cp_sizeshape_new_features",
+                    "cp_sizeshape_new_features",
+                    default=True,
                     help="Include shape features from cp_measure that are not in CellProfiler 4: "
                     "additional regionprops from newer scikit-image (inertia tensor, "
                     "intensity weighted moments, etc.)",
                 )
-                if cp_sizeshape_new != get_param(params, "cp_sizeshape_new_features", True):
-                    set_param("cp_sizeshape_new_features", str(cp_sizeshape_new).lower(), save=True)
 
             # Colocalization parameters
-            if cp_enable_pearson or cp_enable_manders or cp_enable_costes or cp_enable_rwc:
+            if (
+                sm.get("cp_enable_pearson")
+                or sm.get("cp_enable_manders")
+                or sm.get("cp_enable_costes")
+                or sm.get("cp_enable_rwc")
+            ):
                 st.markdown("**Colocalization Parameters**")
-                cp_coloc_threshold = st.number_input(
+                sm.number_input(
                     "Threshold Percentile",
-                    value=get_param(params, "cp_coloc_threshold", 15),
+                    "cp_coloc_threshold",
+                    default=15,
                     min_value=0,
                     max_value=100,
-                    key="cp_coloc_threshold",
                     help="Threshold percentile for Manders/Costes/RWC",
                 )
-                if cp_coloc_threshold != get_param(params, "cp_coloc_threshold", 15):
-                    set_param("cp_coloc_threshold", cp_coloc_threshold, save=True)
 
 
 def render_channels_tab(params: dict):
@@ -852,7 +911,7 @@ def render_channels_tab(params: dict):
     # Check if crop is enabled
     crop_enabled = get_param(params, "crop_enable", False)
     if crop_enabled:
-        st.info("Test crop is enabled - showing cropped outputs")
+        st.info("3D bounding box crop is enabled - showing cropped outputs")
 
     # ==================== INPUT SOURCE SELECTION ====================
     st.markdown("### Input Source")
@@ -860,13 +919,24 @@ def render_channels_tab(params: dict):
 
     available_preproc_dirs = scan_preprocessing_directories(project_root)
 
-    if not available_preproc_dirs:
-        st.warning("No preprocessing output directories found. Please run preprocessing first.")
+    # Build options from enabled preprocessing stages so pipeline can be
+    # configured before results exist. Existing outputs are shown as-is;
+    # expected outputs from enabled stages are added if not already present.
+    expected_sources = _get_expected_input_sources(params)
+    existing_options = {dir_name for _, dir_name in available_preproc_dirs}
+
+    # Merge: existing first, then expected that don't exist yet
+    merged = list(available_preproc_dirs)
+    for display, dir_name in expected_sources:
+        if dir_name not in existing_options:
+            merged.append((f"{display} (pending)", dir_name))
+
+    if not merged:
         feat_input_source_options = ["Raw"]
-        feat_input_source_display = ["Raw (not found)"]
+        feat_input_source_display = ["Raw"]
     else:
-        feat_input_source_display = [display for display, _ in available_preproc_dirs]
-        feat_input_source_options = [dir_name for _, dir_name in available_preproc_dirs]
+        feat_input_source_display = [display for display, _ in merged]
+        feat_input_source_options = [dir_name for _, dir_name in merged]
 
     # Get current selection from params
     current_feat_input = get_param(params, "feat_input_source", "")
@@ -909,7 +979,7 @@ def render_channels_tab(params: dict):
     )
 
     # Get actual directory name from selection
-    if available_preproc_dirs and feat_input_source_selected_display in feat_input_source_display:
+    if feat_input_source_selected_display in feat_input_source_display:
         selected_idx = feat_input_source_display.index(feat_input_source_selected_display)
         feat_input_source = feat_input_source_options[selected_idx]
     else:
@@ -929,17 +999,16 @@ def render_channels_tab(params: dict):
     # Scan for available segmentation outputs
     available_seg_outputs = scan_segmentation_outputs(project_root)
 
-    if not available_seg_outputs:
-        st.warning("No segmentation outputs found. Please run segmentation first.")
-        # Provide fallback options
-        available_seg_outputs = [
-            ("Nuclei (tracked masks)", "_tracked", "*_tracked.tif"),
-            ("Nuclei (segmentation masks)", "_2d_stitched", "*_cp_masks.tif"),
-        ]
+    # Build expected mask types from segmentation config so pipeline can be
+    # configured before segmentation runs
+    expected_masks = _get_expected_mask_types(params)
+    existing_displays = {display for display, _, _ in available_seg_outputs}
+    for display, dir_name, pattern in expected_masks:
+        if display not in existing_displays:
+            available_seg_outputs.append((f"{display} (pending)", dir_name, pattern))
 
     # Build selection options
     seg_display_options = [display for display, _, _ in available_seg_outputs]
-    [path for _, path, _ in available_seg_outputs]
 
     # Get current selection
     current_masks_str = str(get_param(params, "feat_masks_selected", ""))
@@ -964,8 +1033,10 @@ def render_channels_tab(params: dict):
                     default_selection.append(display)
                     break
 
-    # If no selection, auto-select based on crop status
-    if not default_selection and seg_display_options:
+    # If no selection AND no CSV value was set, auto-select based on crop status.
+    # When the CSV has a value that didn't match available options (e.g., project
+    # outputs not yet generated), don't override with a default.
+    if not default_selection and seg_display_options and not current_masks_str:
         if crop_enabled:
             # Find cropped versions
             cropped_displays = [d for d, p, _ in available_seg_outputs if "Crop" in p or "Cropped" in d]
@@ -1054,15 +1125,13 @@ def render_channels_tab(params: dict):
         st.markdown("Select channels for feature extraction:")
 
         # All channels toggle
-        all_channels = st.checkbox(
+        sm.checkbox(
             "Extract from All Channels",
-            value=get_param(params, "feat_all_channels", True),
-            key="feat_all_channels",
+            "feat_all_channels",
+            default=True,
         )
-        if all_channels != get_param(params, "feat_all_channels", True):
-            set_param("feat_all_channels", str(all_channels).lower(), save=True)
 
-        if not all_channels:
+        if not sm.get("feat_all_channels"):
             selected_channels = []
             selected_channel_indices = []
 
@@ -1085,7 +1154,8 @@ def render_channels_tab(params: dict):
                 with cols[i % len(cols)]:
                     # Use params as initial default; session state takes over after first render
                     default_checked = i in current_feat_indices
-                    if st.checkbox(ch_name, value=default_checked, key=f"feat_ch_{i}"):
+                    sm.checkbox(ch_name, f"feat_ch_{i}", default=default_checked)
+                    if sm.get(f"feat_ch_{i}"):
                         selected_channels.append(ch_name)
                         selected_channel_indices.append(str(i))
 
@@ -1104,24 +1174,20 @@ def render_channels_tab(params: dict):
     col1, col2 = st.columns(2)
 
     with col1:
-        normalize_per_channel = st.checkbox(
+        sm.checkbox(
             "Normalize Per Channel",
-            value=get_param(params, "feat_normalize_channel", True),
-            key="feat_normalize_channel",
+            "feat_normalize_channel",
+            default=True,
             help="Normalize intensity values per channel",
         )
-        if normalize_per_channel != get_param(params, "feat_normalize_channel", True):
-            set_param("feat_normalize_channel", str(normalize_per_channel).lower(), save=True)
 
     with col2:
-        include_channel_prefix = st.checkbox(
+        sm.checkbox(
             "Include Channel Prefix in Names",
-            value=get_param(params, "feat_channel_prefix", True),
-            key="feat_channel_prefix",
+            "feat_channel_prefix",
+            default=True,
             help="Prefix feature names with channel name",
         )
-        if include_channel_prefix != get_param(params, "feat_channel_prefix", True):
-            set_param("feat_channel_prefix", str(include_channel_prefix).lower(), save=True)
 
 
 def render_timepoint_tab(params: dict):
@@ -1129,93 +1195,86 @@ def render_timepoint_tab(params: dict):
     st.markdown("### Timepoint Range")
 
     # Try to detect timepoints from selected input source
-    project_root = Path(get_state("project_root", "project"))
-    feat_input_source = get_param(params, "feat_input_source", "")
 
-    num_timepoints = max(1, get_param(params, "num_timepoints", 1))
-
-    # If we have a selected input source, scan for actual timepoints
-    if feat_input_source:
-        input_dir = project_root / feat_input_source
-        if input_dir.exists():
-            # Find all TIFF files and extract timepoint numbers
-            import re
-
-            timepoints = set()
-            for tif_file in input_dir.rglob("*.tif"):
-                # Look for patterns like _T0001, _T0002, etc.
-                match = re.search(r"_T(\d+)", tif_file.name)
-                if match:
-                    timepoints.add(int(match.group(1)))
-
-            if timepoints:
-                num_timepoints = len(timepoints)
-                # Update params with detected count
-                if num_timepoints != get_param(params, "num_timepoints", 1):
-                    set_param("num_timepoints", num_timepoints, save=True)
+    # Use tp_range from load data (saved in processing_parameters.csv) as the
+    # single source of truth. No guessing from metadata or disk scans — headless
+    # and GUI must use the same values.
+    tp_range_str = str(get_param(params, "tp_range", "")).strip()
+    tp_start_param = 0
+    tp_end_param = 0
+    if tp_range_str:
+        if "-" in tp_range_str:
+            try:
+                parts = tp_range_str.split("-")
+                tp_start_param = int(parts[0].strip())
+                tp_end_param = int(parts[1].strip())
+            except (ValueError, IndexError):
+                pass
+        else:
+            try:
+                tp_start_param = int(tp_range_str.strip())
+                tp_end_param = tp_start_param
+            except ValueError:
+                pass
+    num_timepoints = max(1, tp_end_param - tp_start_param + 1) if tp_end_param >= tp_start_param else 1
 
     if num_timepoints > 1:
-        st.info(f"Dataset has {num_timepoints} timepoints")
+        st.info(f"Timepoint range from Load Data: {tp_start_param}-{tp_end_param} ({num_timepoints} timepoints)")
 
-        process_all = st.checkbox(
+        sm.checkbox(
             "Process All Timepoints",
-            value=get_param(params, "feat_all_timepoints", True),
-            key="feat_all_timepoints",
+            "feat_all_timepoints",
+            default=True,
         )
-        if process_all != get_param(params, "feat_all_timepoints", True):
-            set_param("feat_all_timepoints", str(process_all).lower(), save=True)
 
-        if not process_all:
+        if not sm.get("feat_all_timepoints"):
             col1, col2 = st.columns(2)
-            max_tp = num_timepoints - 1
 
             with col1:
-                start_val = min(max(0, get_param(params, "feat_start_tp", 0)), max_tp)
-                start_tp = st.number_input(
+                sm.number_input(
                     "Start Timepoint",
-                    min_value=0,
-                    max_value=max_tp,
-                    value=start_val,
-                    key="feat_start_tp",
+                    "feat_start_tp",
+                    default=tp_start_param,
+                    min_value=tp_start_param,
+                    max_value=tp_end_param,
                 )
-                if start_tp != get_param(params, "feat_start_tp", 0):
-                    set_param("feat_start_tp", start_tp, save=True)
 
             with col2:
-                end_val = min(max(0, get_param(params, "feat_end_tp", max_tp)), max_tp)
-                end_tp = st.number_input(
+                sm.number_input(
                     "End Timepoint",
-                    min_value=0,
-                    max_value=max_tp,
-                    value=end_val,
-                    key="feat_end_tp",
+                    "feat_end_tp",
+                    default=tp_end_param,
+                    min_value=tp_start_param,
+                    max_value=tp_end_param,
                 )
-                if end_tp != get_param(params, "feat_end_tp", max_tp):
-                    set_param("feat_end_tp", end_tp, save=True)
 
+            start_tp = sm.get("feat_start_tp")
+            end_tp = sm.get("feat_end_tp")
             if start_tp > end_tp:
                 st.error("Start timepoint must be less than or equal to end timepoint")
 
             # Timepoint skip
-            tp_skip = st.number_input(
+            sm.number_input(
                 "Timepoint Step",
+                "feat_tp_step",
+                default=1,
                 min_value=1,
                 max_value=max(1, num_timepoints // 2),
-                value=get_param(params, "feat_tp_step", 1),
-                key="feat_tp_step",
                 help="Process every Nth timepoint",
             )
-            if tp_skip != get_param(params, "feat_tp_step", 1):
-                set_param("feat_tp_step", tp_skip, save=True)
 
             # Calculate how many timepoints will be processed
+            tp_skip = sm.get("feat_tp_step")
             selected_tps = list(range(start_tp, end_tp + 1, tp_skip))
             st.caption(
                 f"Will process {len(selected_tps)} timepoints: {selected_tps[:10]}{'...' if len(selected_tps) > 10 else ''}"
             )
 
     else:
-        st.info("Single timepoint dataset - no range selection needed")
+        if not tp_range_str:
+            st.warning("No timepoint range set in Load Data. Set tp_range before configuring features.")
+        else:
+            st.info("Single timepoint dataset - no range selection needed")
 
 
 def render_output_tab(params: dict):
@@ -1225,75 +1284,69 @@ def render_output_tab(params: dict):
     col1, col2 = st.columns(2)
 
     with col1:
-        output_format = st.selectbox(
+        sm.selectbox(
             "Output Format",
+            "feature_output_format",
             options=["parquet", "csv", "hdf5"],
-            index=["parquet", "csv", "hdf5"].index(get_param(params, "feature_output_format", "parquet")),
-            key="feature_output_format",
+            default="csv",
             help="Parquet is fastest, CSV is universal, HDF5 for large datasets",
         )
-        if output_format != get_param(params, "feature_output_format", "parquet"):
-            set_param("feature_output_format", output_format, save=True)
 
-        if output_format == "csv":
-            csv_compression = st.selectbox(
+        if sm.get("feature_output_format") == "csv":
+            sm.selectbox(
                 "CSV Compression",
+                "feat_csv_compression",
                 options=["none", "gzip", "bz2"],
-                index=["none", "gzip", "bz2"].index(get_param(params, "feat_csv_compression", "none")),
-                key="feat_csv_compression",
+                default="none",
             )
-            if csv_compression != get_param(params, "feat_csv_compression", "none"):
-                set_param("feat_csv_compression", csv_compression, save=True)
 
     with col2:
-        split_by_timepoint = st.checkbox(
+        sm.checkbox(
             "Split Output by Timepoint",
-            value=get_param(params, "feat_split_tp", False),
-            key="feat_split_tp",
+            "feat_split_tp",
+            default=True,
             help="Create separate files for each timepoint",
         )
-        if split_by_timepoint != get_param(params, "feat_split_tp", False):
-            set_param("feat_split_tp", str(split_by_timepoint).lower(), save=True)
 
-        include_metadata = st.checkbox(
+        sm.checkbox(
+            "Split Output by Scene",
+            "feat_split_scene",
+            default=False,
+            help="Create separate feature files for each scene",
+        )
+
+        sm.checkbox(
             "Include Metadata Columns",
-            value=get_param(params, "feat_include_meta", True),
-            key="feat_include_meta",
+            "feat_include_meta",
+            default=True,
             help="Include timepoint, scene, label_id columns",
         )
-        if include_metadata != get_param(params, "feat_include_meta", True):
-            set_param("feat_include_meta", str(include_metadata).lower(), save=True)
 
-        add_timestamp = st.checkbox(
+        sm.checkbox(
             "Add timestamp to output filename",
-            value=get_param(params, "feat_output_add_timestamp", False),
-            key="feat_output_add_timestamp",
+            "feat_output_add_timestamp",
+            default=False,
             help="Append YYYYMMDD_HHMMSS to prevent overwriting previous runs",
         )
-        if add_timestamp != get_param(params, "feat_output_add_timestamp", False):
-            set_param("feat_output_add_timestamp", str(add_timestamp).lower(), save=True)
 
     st.divider()
     st.markdown("### Multi-Compartment Output")
     st.caption("How to handle features from multiple compartments (nuclei, cytoplasm, cell)")
 
-    compartment_encoding = st.selectbox(
+    compartment_options = [
+        "Column prefix (nuclei_Area, cyto_Area)",
+        "Separate tables per compartment",
+    ]
+    sm.selectbox(
         "Compartment Encoding",
-        options=[
-            "Column prefix (nuclei_Area, cyto_Area)",
-            "Separate tables per compartment",
-        ],
-        index=["Column prefix (nuclei_Area, cyto_Area)", "Separate tables per compartment"].index(
-            get_param(params, "feat_compartment_encoding", "Column prefix (nuclei_Area, cyto_Area)")
-        ),
-        key="feat_compartment_encoding",
+        "feat_compartment_encoding",
+        options=compartment_options,
+        default="Column prefix (nuclei_Area, cyto_Area)",
         help="Column prefix: All compartment features in one row per cell (best for classifiers). "
         "Separate tables: One table per compartment, merged on track_id/object_id.",
     )
-    if compartment_encoding != get_param(params, "feat_compartment_encoding", "Column prefix (nuclei_Area, cyto_Area)"):
-        set_param("feat_compartment_encoding", compartment_encoding, save=True)
 
-    if "prefix" in compartment_encoding.lower():
+    if "prefix" in str(sm.get("feat_compartment_encoding")).lower():
         st.info(
             "All compartment features will be on the same row, prefixed with compartment name. "
             "Ideal for machine learning classifiers that need all features per cell."
@@ -1339,14 +1392,12 @@ def render_output_tab(params: dict):
     voxel_volume = voxel_xy * voxel_xy * voxel_z
     st.caption(f"Voxel volume: {voxel_volume:.4f} um^3 | Anisotropy: {anisotropy:.2f}")
 
-    convert_to_physical = st.checkbox(
+    sm.checkbox(
         "Convert to Physical Units",
-        value=get_param(params, "feat_physical_units", True),
-        key="feat_physical_units",
+        "feat_physical_units",
+        default=True,
         help="Convert measurements to physical units (um, um^2, um^3)",
     )
-    if convert_to_physical != get_param(params, "feat_physical_units", True):
-        set_param("feat_physical_units", str(convert_to_physical).lower(), save=True)
 
 
 def render_performance_tab(params: dict):
@@ -1356,27 +1407,26 @@ def render_performance_tab(params: dict):
     col1, col2 = st.columns(2)
 
     with col1:
-        use_gpu = st.checkbox(
+        sm.checkbox(
             "Use GPU",
-            value=get_param(params, "feature_use_gpu", True),
-            key="feature_use_gpu",
+            "feature_use_gpu",
+            default=True,
             help="GPU acceleration for feature extraction",
         )
-        if use_gpu != get_param(params, "feature_use_gpu", True):
-            set_param("feature_use_gpu", str(use_gpu).lower(), save=True)
 
-        if use_gpu:
+        if sm.get("feature_use_gpu"):
             gpus = _detect_gpus()
             if gpus:
                 gpu_labels = [f"GPU {gid}: {name} ({mem // (1024**3)} GB)" for gid, name, mem in gpus]
                 gpu_id_by_label = {label: gid for label, (gid, _, _) in zip(gpu_labels, gpus)}
 
-                # Restore saved selection
-                saved_ids_str = str(get_param(params, "feat_gpu_device", "0"))
+                # Restore saved selection — default to ALL detected GPUs if no preference saved
+                all_gpu_ids_str = ",".join(str(gid) for gid, _, _ in gpus)
+                saved_ids_str = str(get_param(params, "feat_gpu_device", all_gpu_ids_str))
                 saved_ids = {int(x.strip()) for x in saved_ids_str.split(",") if x.strip().isdigit()}
                 default_labels = [lbl for lbl, gid in gpu_id_by_label.items() if gid in saved_ids]
                 if not default_labels:
-                    default_labels = [gpu_labels[0]]
+                    default_labels = list(gpu_labels)  # Select all GPUs by default
 
                 selected = st.multiselect(
                     "GPU Devices",
@@ -1393,46 +1443,38 @@ def render_performance_tab(params: dict):
                 st.info("No GPU detected. Feature extraction will use CPU.")
                 set_param("feat_gpu_device", "", save=True)
 
-            gpu_batch_size = st.number_input(
+            sm.number_input(
                 "GPU Batch Size (objects)",
+                "feat_gpu_batch",
+                default=10000,
                 min_value=100,
                 max_value=50000,
-                value=get_param(params, "feat_gpu_batch", 10000),
                 step=1000,
-                key="feat_gpu_batch",
                 help="Objects to process per GPU batch",
             )
-            if gpu_batch_size != get_param(params, "feat_gpu_batch", 10000):
-                set_param("feat_gpu_batch", gpu_batch_size, save=True)
 
     with col2:
-        clear_cache = st.checkbox(
+        sm.checkbox(
             "Clear GPU Cache Per Timepoint",
-            value=get_param(params, "feat_clear_cache", True),
-            key="feat_clear_cache",
+            "feat_clear_cache",
+            default=True,
         )
-        if clear_cache != get_param(params, "feat_clear_cache", True):
-            set_param("feat_clear_cache", str(clear_cache).lower(), save=True)
 
-        gpu_slots = st.number_input(
+        sm.number_input(
             "GPU Slots Per Device",
+            "feat_gpu_slots",
+            default=2,
             min_value=1,
             max_value=16,
-            value=get_param(params, "feat_gpu_slots", 2),
-            key="feat_gpu_slots",
             help="Maximum in-flight GPU work per selected device.",
         )
-        if gpu_slots != get_param(params, "feat_gpu_slots", 2):
-            set_param("feat_gpu_slots", gpu_slots, save=True)
 
-        gpu_auto_tune = st.checkbox(
+        sm.checkbox(
             "Auto-Tune GPU Slots",
-            value=get_param(params, "feat_gpu_auto_tune", True),
-            key="feat_gpu_auto_tune",
+            "feat_gpu_auto_tune",
+            default=True,
             help="Automatically cap slots per GPU based on free VRAM.",
         )
-        if gpu_auto_tune != get_param(params, "feat_gpu_auto_tune", True):
-            set_param("feat_gpu_auto_tune", str(gpu_auto_tune).lower(), save=True)
 
     st.divider()
     st.markdown("### CPU Parallelism")
@@ -1440,65 +1482,33 @@ def render_performance_tab(params: dict):
     col3, col4 = st.columns(2)
 
     with col3:
-        io_workers = st.number_input(
+        sm.number_input(
             "I/O Workers",
+            "feat_io_workers",
+            default=4,
             min_value=1,
             max_value=16,
-            value=get_param(params, "feat_io_workers", 4),
-            key="feat_io_workers",
             help="Workers for loading data",
         )
-        if io_workers != get_param(params, "feat_io_workers", 4):
-            set_param("feat_io_workers", io_workers, save=True)
 
-        compute_workers = st.number_input(
+        sm.number_input(
             "Compute Workers",
+            "feat_compute_workers",
+            default=8,
             min_value=1,
             max_value=32,
-            value=get_param(params, "feat_compute_workers", 8),
-            key="feat_compute_workers",
             help="Workers for CPU-based computations",
         )
-        if compute_workers != get_param(params, "feat_compute_workers", 8):
-            set_param("feat_compute_workers", compute_workers, save=True)
 
     with col4:
-        chunk_size = st.number_input(
-            "Chunk Size (objects)",
-            min_value=100,
-            max_value=10000,
-            value=get_param(params, "feat_chunk_size", 1000),
-            step=100,
-            key="feat_chunk_size",
-            help="Objects per processing chunk",
-        )
-        if chunk_size != get_param(params, "feat_chunk_size", 1000):
-            set_param("feat_chunk_size", chunk_size, save=True)
-
-        prefetch = st.number_input(
+        sm.number_input(
             "Prefetch Queue Size",
+            "feat_prefetch",
+            default=16,
             min_value=1,
             max_value=128,
-            value=get_param(params, "feat_prefetch", 16),
-            key="feat_prefetch",
             help="Number of timepoints to prefetch",
         )
-        if prefetch != get_param(params, "feat_prefetch", 16):
-            set_param("feat_prefetch", prefetch, save=True)
-
-    st.divider()
-    st.markdown("### Memory Management")
-
-    memory_limit = st.slider(
-        "Memory Limit (GB)",
-        min_value=1,
-        max_value=128,
-        value=get_param(params, "feat_memory_limit", 16),
-        key="feat_memory_limit",
-        help="Maximum RAM usage for feature extraction",
-    )
-    if memory_limit != get_param(params, "feat_memory_limit", 16):
-        set_param("feat_memory_limit", memory_limit, save=True)
 
 
 def run_features_action(params: dict):
@@ -1513,7 +1523,7 @@ def run_features_action(params: dict):
 
     # Step 1: Collect all widget values from session_state and save to CSV atomically
     widget_values = collect_features_widgets()
-    batch_update_params(widget_values, save=True)
+    batch_update_params(widget_values, save=True, backup=True)
 
     # Step 2: Reload params from CSV to get the freshly saved values
     params = reload_params_from_csv()
@@ -1625,7 +1635,7 @@ def run_features_action(params: dict):
     # Check skip existing (account for input source prefix in filename)
     if get_param(params, "feat_skip_existing", False):
         features_dir = project_root / "features"
-        output_format = get_param(params, "feature_output_format", "parquet")
+        output_format = get_param(params, "feature_output_format", "csv")
         source_tag = f"_{feat_input_source}" if feat_input_source else ""
         # Check for any file matching the prefix (ignore timestamp)
         import glob as _glob
@@ -1815,8 +1825,8 @@ def run_features_action(params: dict):
             physical_units=get_param(params, "feat_physical_units", True),
             # Processing options
             use_gpu=get_param(params, "feature_use_gpu", True),
-            gpu_device=_parse_primary_gpu(get_param(params, "feat_gpu_device", "0")),
-            gpu_devices=_parse_gpu_devices(get_param(params, "feat_gpu_device", "0")),
+            gpu_device=_parse_primary_gpu(get_param(params, "feat_gpu_device", "auto")),
+            gpu_devices=_parse_gpu_devices(get_param(params, "feat_gpu_device", "auto")),
             gpu_slots_per_device=get_param(params, "feat_gpu_slots", 2),
             gpu_auto_tune=get_param(params, "feat_gpu_auto_tune", True),
             gpu_batch_size=get_param(params, "feat_gpu_batch", 10000),
@@ -1828,9 +1838,10 @@ def run_features_action(params: dict):
             prefetch=get_param(params, "feat_prefetch", 16),
             memory_limit_gb=get_param(params, "feat_memory_limit", 16),
             # Output options
-            output_format=get_param(params, "feature_output_format", "parquet"),
+            output_format=get_param(params, "feature_output_format", "csv"),
             csv_compression=get_param(params, "feat_csv_compression", "none"),
-            split_by_timepoint=get_param(params, "feat_split_tp", False),
+            split_by_timepoint=get_param(params, "feat_split_tp", True),
+            split_by_scene=get_param(params, "feat_split_scene", False),
             include_metadata=get_param(params, "feat_include_meta", True),
             # Filename options
             input_source=feat_input_source,

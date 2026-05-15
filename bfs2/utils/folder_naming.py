@@ -51,6 +51,8 @@ PREPROC_DISPLAY_NAMES = {
     "BROffsetCorrected_Denoised": "Black Ref Subtracted Denoised",
     "BROffsetCorrected_AttenuationCorrected": "Black Ref + Attenuation Corrected",
     "BROffsetCorrected_AttenuationCorrected_Denoised": "Black Ref + Attenuation + Denoised",
+    "LabelFree": "Label-Free",
+    "LabelFree_Crop": "Label-Free (Cropped)",
 }
 
 # Segmentation methods
@@ -110,6 +112,7 @@ def get_preproc_folder_from_params(params: dict[str, Any]) -> str:
     Returns:
         Folder name encoding the preprocessing chain
     """
+
     def get_param(key: str, default: Any = None) -> Any:
         val = params.get(key, default)
         if isinstance(val, str):
@@ -257,8 +260,11 @@ def scan_preproc_directories(project_root: Path) -> list[tuple[str, str]]:
 
     # Build all possible preprocessing folder names
     all_preproc_names = list(PREPROC_DISPLAY_NAMES.keys())
-    # Add cropped versions
-    all_preproc_names.extend([f"{name}_Crop" for name in PREPROC_DISPLAY_NAMES.keys()])
+    # Add cropped versions only for base names that don't already end with _Crop
+    all_preproc_names.extend(
+        [f"{name}_Crop" for name in PREPROC_DISPLAY_NAMES.keys() if not name.endswith("_Crop")]
+    )
+    all_preproc_names = list(dict.fromkeys(all_preproc_names))
 
     for folder_name in all_preproc_names:
         dir_path = project_root / folder_name
@@ -293,8 +299,11 @@ def scan_seg_directories(project_root: Path) -> list[tuple[str, str]]:
 
     # Build all possible preprocessing folder names
     all_preproc_names = list(PREPROC_DISPLAY_NAMES.keys())
-    # Add cropped versions
-    all_preproc_names.extend([f"{name}_Crop" for name in PREPROC_DISPLAY_NAMES.keys()])
+    # Add cropped versions only for base names that don't already end with _Crop
+    all_preproc_names.extend(
+        [f"{name}_Crop" for name in PREPROC_DISPLAY_NAMES.keys() if not name.endswith("_Crop")]
+    )
+    all_preproc_names = list(dict.fromkeys(all_preproc_names))
 
     for preproc_name in all_preproc_names:
         for seg_method in SEG_METHODS:
@@ -355,19 +364,19 @@ def parse_folder_name(folder_name: str) -> dict[str, Any]:
     for method in SEG_METHODS:
         if name.endswith(f"_{method}"):
             result["seg_method"] = method
-            name = name[:-(len(method) + 1)]  # Remove "_method"
+            name = name[: -(len(method) + 1)]  # Remove "_method"
             break
 
     # Parse preprocessing parts
     if name.startswith("FixedOffsetCorrected"):
         result["blackref_mode"] = "offset"
-        name = name[len("FixedOffsetCorrected"):]
+        name = name[len("FixedOffsetCorrected") :]
     elif name.startswith("BROffsetCorrected"):
         result["blackref_mode"] = "image"
-        name = name[len("BROffsetCorrected"):]
+        name = name[len("BROffsetCorrected") :]
     elif name.startswith("Raw"):
         result["blackref_mode"] = "none"
-        name = name[len("Raw"):]
+        name = name[len("Raw") :]
 
     # Parse suffixes
     if "_AttenuationCorrected" in name:
@@ -582,8 +591,9 @@ def resolve_preprocessing_paths(
             # This handles cases where rglob might miss files due to filesystem issues
             if not has_content:
                 import re
+
                 for subdir in output_path.iterdir():
-                    if subdir.is_dir() and re.search(r'_S\d+$', subdir.name):
+                    if subdir.is_dir() and re.search(r"_S\d+$", subdir.name):
                         if any(subdir.glob("*.tif")) or any(subdir.glob("*.tiff")):
                             has_content = True
                             break

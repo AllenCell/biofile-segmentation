@@ -36,6 +36,51 @@ def test_calculate_optimal_threshold_basic():
 
 
 @pytest.mark.unit
+def test_select_robust_threshold_candidate_prefers_colony_scale_coverage():
+    """Robust selection should not prefer an overly restrictive percentile by default."""
+    from bfs2.segmentation.roi_detection import _select_robust_threshold_candidate
+
+    candidates = [
+        ("percentile", 50357.4, 0.03),
+        ("otsu", 18656.7, 0.06),
+        ("background_stats", 15000.0, 0.18),
+    ]
+
+    threshold, method, fg_fraction = _select_robust_threshold_candidate(
+        candidates=candidates,
+        min_foreground_fraction=0.0001,
+        max_foreground_fraction=0.20,
+        target_foreground_fraction=0.06,
+    )
+
+    assert threshold == pytest.approx(18656.7)
+    assert method == "otsu"
+    assert fg_fraction == pytest.approx(0.06)
+
+
+@pytest.mark.unit
+def test_select_robust_threshold_candidate_falls_back_when_otsu_is_too_dense():
+    """If Otsu exceeds the allowed coverage, percentile can still win."""
+    from bfs2.segmentation.roi_detection import _select_robust_threshold_candidate
+
+    candidates = [
+        ("percentile", 45000.0, 0.04),
+        ("otsu", 18000.0, 0.26),
+    ]
+
+    threshold, method, fg_fraction = _select_robust_threshold_candidate(
+        candidates=candidates,
+        min_foreground_fraction=0.0001,
+        max_foreground_fraction=0.20,
+        target_foreground_fraction=0.06,
+    )
+
+    assert threshold == pytest.approx(45000.0)
+    assert method == "percentile"
+    assert fg_fraction == pytest.approx(0.04)
+
+
+@pytest.mark.unit
 def test_roi_detection_returns_valid_bounds():
     """Test that ROI detection returns valid coordinates."""
     from bfs2.segmentation.roi_detection import detect_roi_connected_components
@@ -48,7 +93,7 @@ def test_roi_detection_returns_valid_bounds():
         volume,
         method="percentile",
         roi_percentile_value=50,  # Low threshold to ensure detection
-        padding=(2, 5, 5)
+        padding=(2, 5, 5),
     )
 
     assert roi is not None, "ROI should be detected"
@@ -74,15 +119,11 @@ def test_multi_roi_detection_returns_list():
 
     # Create volume with 2 separate regions
     volume = np.zeros((50, 512, 512), dtype=np.uint16)
-    volume[10:30, 50:150, 50:150] = 5000    # Region 1
+    volume[10:30, 50:150, 50:150] = 5000  # Region 1
     volume[10:30, 350:450, 350:450] = 5000  # Region 2
 
     rois = detect_multi_roi_connected_components(
-        volume,
-        method="percentile",
-        roi_percentile_value=50,
-        max_components=4,
-        padding=(2, 5, 5)
+        volume, method="percentile", roi_percentile_value=50, max_components=4, padding=(2, 5, 5)
     )
 
     assert isinstance(rois, list), "Should return list of ROIs"
@@ -110,12 +151,7 @@ def test_refine_roi_z_edges():
     # Initial ROI includes extra empty slices
     roi_initial = (10, 45, 90, 410, 90, 410)
 
-    roi_refined = refine_roi_z_edges(
-        volume,
-        roi_initial,
-        min_fg_fraction=0.003,
-        min_z_extent=3
-    )
+    roi_refined = refine_roi_z_edges(volume, roi_initial, min_fg_fraction=0.003, min_z_extent=3)
 
     z_min, z_max, y_min, y_max, x_min, x_max = roi_refined
 
@@ -142,10 +178,9 @@ def test_crop_volume_3d():
 
     # Check values match
     z_min, z_max, y_min, y_max, x_min, x_max = roi
-    assert np.array_equal(
-        cropped,
-        volume[z_min:z_max, y_min:y_max, x_min:x_max]
-    ), "Cropped values should match original"
+    assert np.array_equal(cropped, volume[z_min:z_max, y_min:y_max, x_min:x_max]), (
+        "Cropped values should match original"
+    )
 
 
 @pytest.mark.unit
@@ -162,10 +197,70 @@ def test_crop_volume_4d():
 
     # Check values match
     z_min, z_max, y_min, y_max, x_min, x_max = roi
-    assert np.array_equal(
-        cropped,
-        volume[z_min:z_max, :, y_min:y_max, x_min:x_max]
-    ), "Cropped values should match original"
+    assert np.array_equal(cropped, volume[z_min:z_max, :, y_min:y_max, x_min:x_max]), (
+        "Cropped values should match original"
+    )
+
+
+@pytest.mark.unit
+def test_extract_roi_source_volume_max_excludes_brightfield():
+    """Max projection should exclude the brightfield channel."""
+    from bfs2.segmentation.channel_utils import extract_roi_source_volume
+
+    # 4D volume: Z=10, C=3, Y=64, X=64
+    rng = np.random.default_rng(99)
+    vol = rng.integers(0, 100, size=(10, 3, 64, 64), dtype=np.uint16)
+    # Make BF channel (0) very bright so it would dominate if included
+    vol[:, 0, :, :] = 60000
+
+    result = extract_roi_source_volume(vol, roi_source="max", brightfield_channel=0)
+
+    assert result.ndim == 3
+    assert result.shape == (10, 64, 64)
+    # Result should be max of channels 1 and 2 only — NOT the bright BF channel
+    expected = np.maximum(vol[:, 1, :, :], vol[:, 2, :, :])
+    np.testing.assert_array_equal(result, expected)
+
+
+@pytest.mark.unit
+def test_extract_roi_source_volume_max_single_non_bf_channel():
+    """Max projection with only 1 non-BF channel should return that channel."""
+    from bfs2.segmentation.channel_utils import extract_roi_source_volume
+
+    rng = np.random.default_rng(42)
+    vol = rng.integers(0, 100, size=(5, 2, 32, 32), dtype=np.uint16)
+    vol[:, 0, :, :] = 50000  # BF channel
+
+    result = extract_roi_source_volume(vol, roi_source="max", brightfield_channel=0)
+
+    assert result.ndim == 3
+    np.testing.assert_array_equal(result, vol[:, 1, :, :])
+
+
+@pytest.mark.unit
+def test_extract_roi_source_volume_channel_select():
+    """Channel selection mode should return the requested channel index."""
+    from bfs2.segmentation.channel_utils import extract_roi_source_volume
+
+    rng = np.random.default_rng(7)
+    vol = rng.integers(0, 200, size=(8, 4, 16, 16), dtype=np.uint16)
+
+    result = extract_roi_source_volume(vol, roi_source="channel", roi_source_channel_index=2)
+
+    assert result.ndim == 3
+    np.testing.assert_array_equal(result, vol[:, 2, :, :])
+
+
+@pytest.mark.unit
+def test_extract_roi_source_volume_3d_passthrough():
+    """3D input should be returned as-is."""
+    from bfs2.segmentation.channel_utils import extract_roi_source_volume
+
+    vol = np.zeros((10, 64, 64), dtype=np.uint16)
+
+    result = extract_roi_source_volume(vol, roi_source="max")
+
+    assert result is vol
 
 
 @pytest.mark.gpu
@@ -183,11 +278,7 @@ def test_gpu_roi_detection():
     volume = np.zeros((50, 512, 512), dtype=np.uint16)
     volume[10:40, 100:400, 100:400] = 5000
 
-    roi = detect_roi_gpu(
-        volume,
-        padding=(2, 5, 5),
-        min_size=1000
-    )
+    roi = detect_roi_gpu(volume, padding=(2, 5, 5), min_size=1000)
 
     assert roi is not None, "GPU ROI should be detected"
 

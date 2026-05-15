@@ -16,6 +16,7 @@ import streamlit as st
 from ..params import get_param, get_params, set_param
 from ..params import save_params_csv_simple as save_params_csv
 from ..state import STAGES, add_completed_stage, get_state, is_stage_completed, reset_all_stages, set_state
+from ..state_manager import sm
 
 
 def _parse_gpu_ids(value: str | int | None) -> list[int]:
@@ -44,6 +45,15 @@ def _parse_gpu_ids(value: str | int | None) -> list[int]:
 def _primary_gpu(value: str | int | None) -> int:
     ids = _parse_gpu_ids(value)
     return ids[0] if ids else 0
+
+
+def _parse_optional_int(value: str | int | None) -> int | None:
+    if value in (None, ""):
+        return None
+    try:
+        return int(value)
+    except (ValueError, TypeError):
+        return None
 
 
 def _as_bool(value: str | bool | None, default: bool = True) -> bool:
@@ -90,15 +100,15 @@ def render_data_selection_tab(params: dict, project_root: Path):
     st.markdown("### Input Mode")
 
     input_modes = ["Single Path", "CSV File of Paths", "Directory Scan"]
-    input_mode = st.selectbox(
+    sm.selectbox(
         "Input Mode",
+        "_pipeline_input_mode_select",
         options=input_modes,
-        index=input_modes.index(get_param(params, "input_mode", "Single Path")),
-        key="pipeline_input_mode",
+        default="Single Path",
+        param_name="input_mode",
         help="Choose how to specify input data",
     )
-    if input_mode != get_param(params, "input_mode", "Single Path"):
-        set_param("input_mode", input_mode, save=True)
+    input_mode = sm.get("_pipeline_input_mode_select")
 
     st.divider()
 
@@ -114,14 +124,14 @@ def render_single_path_selection(params: dict):
     """Render single path selection."""
     st.markdown("### Single Input File")
 
-    raw_path = st.text_input(
+    sm.text_input(
         "Input File Path",
-        value=get_param(params, "raw", ""),
-        key="pipeline_single_path",
+        "pipeline_single_path",
+        default="",
+        param_name="raw",
         help="Path to ND2, CZI, or TIFF file",
     )
-    if raw_path != get_param(params, "raw", ""):
-        set_param("raw", raw_path, save=True)
+    raw_path = sm.get("pipeline_single_path", "")
 
     if raw_path and Path(raw_path).exists():
         # Check if the path is a CSV file (likely a file paths list, not an image)
@@ -159,11 +169,13 @@ def render_csv_path_selection(params: dict, project_root: Path):
     st.markdown("### CSV File of Paths")
 
     # CSV file upload/path
-    csv_path = st.text_input(
+    sm.text_input(
         "CSV File Path",
-        value=get_param(params, "csv_filepath", ""),
-        key="pipeline_csv_path",
+        "pipeline_csv_path",
+        default="",
+        param_name="csv_filepath",
     )
+    csv_path = sm.get("pipeline_csv_path", "")
 
     uploaded_csv = st.file_uploader(
         "Or upload CSV",
@@ -220,26 +232,24 @@ def render_csv_path_selection(params: dict, project_root: Path):
         col1, col2 = st.columns(2)
 
         with col1:
-            select_all = st.checkbox(
+            sm.checkbox(
                 "Select All",
-                value=get_param(params, "pipeline_select_all", True),
-                key="pipeline_select_all",
+                "pipeline_select_all",
+                default=True,
             )
-            if select_all != get_param(params, "pipeline_select_all", True):
-                set_param("pipeline_select_all", str(select_all).lower(), save=True)
+            select_all = sm.get("pipeline_select_all")
 
         with col2:
             num_selected = 0
             if not select_all:
-                num_selected = st.number_input(
+                sm.number_input(
                     "Number to Process (0=all)",
+                    "pipeline_num_select",
+                    default=0,
                     min_value=0,
                     max_value=len(dataset_paths),
-                    value=get_param(params, "pipeline_num_select", 0),
-                    key="pipeline_num_select",
                 )
-                if num_selected != get_param(params, "pipeline_num_select", 0):
-                    set_param("pipeline_num_select", num_selected, save=True)
+                num_selected = sm.get("pipeline_num_select", 0)
 
         # Filter by scene if column exists
         if scene_col:
@@ -290,32 +300,32 @@ def render_directory_scan(params: dict, project_root: Path):
     """Render directory scanning options."""
     st.markdown("### Directory Scan")
 
-    scan_dir = st.text_input(
+    sm.text_input(
         "Directory to Scan",
-        value=get_param(params, "scanned_directory", ""),
-        key="pipeline_scan_dir",
+        "pipeline_scan_dir",
+        default="",
+        param_name="scanned_directory",
     )
+    scan_dir = sm.get("pipeline_scan_dir", "")
 
     col1, col2 = st.columns(2)
 
     with col1:
-        file_pattern = st.text_input(
+        sm.text_input(
             "File Pattern",
-            value=get_param(params, "scan_pattern", "*.nd2"),
-            key="scan_pattern",
+            "scan_pattern",
+            default="*.nd2",
             help="Glob pattern for files (e.g., *.nd2, *.czi, **/*.tif)",
         )
-        if file_pattern != get_param(params, "scan_pattern", "*.nd2"):
-            set_param("scan_pattern", file_pattern, save=True)
+        file_pattern = sm.get("scan_pattern", "*.nd2")
 
     with col2:
-        recursive = st.checkbox(
+        sm.checkbox(
             "Recursive Search",
-            value=get_param(params, "scan_recursive", False),
-            key="scan_recursive",
+            "scan_recursive",
+            default=False,
         )
-        if recursive != get_param(params, "scan_recursive", False):
-            set_param("scan_recursive", str(recursive).lower(), save=True)
+        recursive = sm.get("scan_recursive")
 
     if scan_dir and Path(scan_dir).exists():
         if st.button("Scan Directory", key="scan_dir_btn"):
@@ -371,14 +381,14 @@ def render_steps_tab(params: dict):
         default_disabled = param_name in ("pipeline_run_classify", "pipeline_run_visualize")
 
         with col1:
-            enabled = st.checkbox(
+            sm.checkbox(
                 step_name,
-                value=get_param(params, param_name, not default_disabled),
-                key=f"step_{param_name}",
+                f"step_{param_name}",
+                default=not default_disabled,
+                param_name=param_name,
                 label_visibility="collapsed",
             )
-            if enabled != get_param(params, param_name, not default_disabled):
-                set_param(param_name, str(enabled).lower(), save=True)
+            enabled = sm.get(f"step_{param_name}")
 
         with col2:
             if enabled:
@@ -393,30 +403,24 @@ def render_steps_tab(params: dict):
             with st.container():
                 pp_col1, pp_col2, pp_col3 = st.columns(3)
                 with pp_col1:
-                    convert = st.checkbox(
+                    sm.checkbox(
                         "Convert to OME-Zarr",
-                        value=get_param(params, "pipeline_postprocess_convert", True),
-                        key="pipeline_postprocess_convert",
+                        "pipeline_postprocess_convert",
+                        default=True,
                     )
-                    if convert != get_param(params, "pipeline_postprocess_convert", True):
-                        set_param("pipeline_postprocess_convert", str(convert).lower(), save=True)
                 with pp_col2:
-                    network_copy = st.checkbox(
+                    sm.checkbox(
                         "Network Copy",
-                        value=get_param(params, "pipeline_postprocess_network_copy", False),
-                        key="pipeline_postprocess_network_copy",
+                        "pipeline_postprocess_network_copy",
+                        default=False,
                         help="Copy outputs to network location",
                     )
-                    if network_copy != get_param(params, "pipeline_postprocess_network_copy", False):
-                        set_param("pipeline_postprocess_network_copy", str(network_copy).lower(), save=True)
                 with pp_col3:
-                    manifest = st.checkbox(
+                    sm.checkbox(
                         "Generate Manifest",
-                        value=get_param(params, "pipeline_postprocess_manifest", True),
-                        key="pipeline_postprocess_manifest",
+                        "pipeline_postprocess_manifest",
+                        default=True,
                     )
-                    if manifest != get_param(params, "pipeline_postprocess_manifest", True):
-                        set_param("pipeline_postprocess_manifest", str(manifest).lower(), save=True)
 
         st.divider()
 
@@ -461,67 +465,54 @@ def render_batch_tab(params: dict, project_root: Path):
     with col1:
         st.markdown("#### Parallelism")
 
-        parallel_mode = st.selectbox(
+        sm.selectbox(
             "Parallel Mode",
+            "batch_parallel_mode",
             options=["sequential", "per_scene", "per_timepoint"],
-            index=["sequential", "per_scene", "per_timepoint"].index(
-                get_param(params, "batch_parallel_mode", "sequential")
-            ),
-            key="batch_parallel_mode",
+            default="sequential",
             help="How to parallelize across data",
         )
-        if parallel_mode != get_param(params, "batch_parallel_mode", "sequential"):
-            set_param("batch_parallel_mode", parallel_mode, save=True)
 
-        max_workers = st.number_input(
+        sm.number_input(
             "Max Workers",
+            "batch_max_workers",
+            default=4,
             min_value=1,
             max_value=64,
-            value=get_param(params, "batch_max_workers", 4),
-            key="batch_max_workers",
         )
-        if max_workers != get_param(params, "batch_max_workers", 4):
-            set_param("batch_max_workers", max_workers, save=True)
 
-        gpu_per_worker = st.checkbox(
+        sm.checkbox(
             "GPU Per Worker",
-            value=get_param(params, "batch_gpu_per_worker", False),
-            key="batch_gpu_per_worker",
+            "batch_gpu_per_worker",
+            default=False,
             help="Assign each worker a different GPU",
         )
-        if gpu_per_worker != get_param(params, "batch_gpu_per_worker", False):
-            set_param("batch_gpu_per_worker", str(gpu_per_worker).lower(), save=True)
 
     with col2:
         st.markdown("#### Error Handling")
 
-        on_error = st.selectbox(
+        sm.selectbox(
             "On Error",
+            "batch_on_error",
             options=["stop", "skip", "retry"],
-            index=["stop", "skip", "retry"].index(get_param(params, "batch_on_error", "skip")),
-            key="batch_on_error",
+            default="skip",
         )
-        if on_error != get_param(params, "batch_on_error", "skip"):
-            set_param("batch_on_error", on_error, save=True)
+        on_error = sm.get("batch_on_error")
 
         if on_error == "retry":
-            max_retries = st.number_input(
+            sm.number_input(
                 "Max Retries",
+                "batch_max_retries",
+                default=3,
                 min_value=1,
                 max_value=10,
-                value=get_param(params, "batch_max_retries", 3),
-                key="batch_max_retries",
             )
-            if max_retries != get_param(params, "batch_max_retries", 3):
-                set_param("batch_max_retries", max_retries, save=True)
 
-        save_logs = st.checkbox(
+        sm.checkbox(
             "Save Per-Item Logs",
-            value=get_param(params, "batch_save_logs", True),
-            key="batch_save_logs",
+            "batch_save_logs",
+            default=True,
         )
-        if save_logs != get_param(params, "batch_save_logs", True):
-            set_param("batch_save_logs", str(save_logs).lower(), save=True)
 
     st.divider()
     st.markdown("#### Output Organization")
@@ -529,24 +520,20 @@ def render_batch_tab(params: dict, project_root: Path):
     col3, col4 = st.columns(2)
 
     with col3:
-        output_structure = st.selectbox(
+        sm.selectbox(
             "Output Structure",
+            "batch_output_structure",
             options=["flat", "per_file", "per_scene"],
-            index=["flat", "per_file", "per_scene"].index(get_param(params, "batch_output_structure", "per_file")),
-            key="batch_output_structure",
+            default="per_file",
             help="How to organize output directories",
         )
-        if output_structure != get_param(params, "batch_output_structure", "per_file"):
-            set_param("batch_output_structure", output_structure, save=True)
 
     with col4:
-        consolidate_features = st.checkbox(
+        sm.checkbox(
             "Consolidate Features to Single File",
-            value=get_param(params, "batch_consolidate_features", True),
-            key="batch_consolidate_features",
+            "batch_consolidate_features",
+            default=True,
         )
-        if consolidate_features != get_param(params, "batch_consolidate_features", True):
-            set_param("batch_consolidate_features", str(consolidate_features).lower(), save=True)
 
 
 def render_run_tab(params: dict, project_root: Path):
@@ -851,8 +838,12 @@ def run_full_pipeline(params: dict, project_root: Path, continue_from: str, forc
                     cellprob_threshold=get_param(params, "seg_cellprob_threshold", 0.0),
                     min_size=get_param(params, "seg_min_size", 1000),
                     use_gpu=get_param(params, "pipeline_use_gpu", True),
-                    gpu_device=_primary_gpu(get_param(params, "seg_gpu_devices", get_param(params, "seg_gpu_device", 0))),
-                    gpu_devices=_parse_gpu_ids(get_param(params, "seg_gpu_devices", get_param(params, "seg_gpu_device", "0"))),
+                    gpu_device=_primary_gpu(
+                        get_param(params, "seg_gpu_devices", get_param(params, "seg_gpu_device", 0))
+                    ),
+                    gpu_devices=_parse_gpu_ids(
+                        get_param(params, "seg_gpu_devices", get_param(params, "seg_gpu_device", "0"))
+                    ),
                     gpu_slots_per_device=int(get_param(params, "seg_gpu_slots_per_device", 1)),
                     gpu_auto_tune=_as_bool(get_param(params, "seg_gpu_auto_tune", True), default=True),
                     use_tensorrt=_as_bool(get_param(params, "seg_use_tensorrt", False), default=False),
@@ -884,20 +875,34 @@ def run_full_pipeline(params: dict, project_root: Path, continue_from: str, forc
                 from bfs2.types import TrackingRequest
                 from bfs2.utils.folder_naming import get_track_folder_name
 
-                # Build tracking output folder (tracked/{masks_folder}_tracked)
-                seg_output = get_param(params, "seg_output_folder", "masks")
-                track_folder = get_track_folder_name(seg_output)
+                track_masks_folder = get_param(params, "track_masks_folder", "")
+                if track_masks_folder:
+                    masks_folder = str(track_masks_folder)
+                else:
+                    seg_output = get_param(params, "seg_output_folder", "masks")
+                    masks_folder = (
+                        str(seg_output) if str(seg_output).startswith("segmented/") else f"segmented/{seg_output}"
+                    )
+                masks_folder_name = (
+                    masks_folder.replace("segmented/", "") if masks_folder.startswith("segmented/") else masks_folder
+                )
+                track_folder = get_track_folder_name(masks_folder_name)
                 track_output_dir = project_root / "tracked" / track_folder
 
                 request = TrackingRequest(
-                    masks_dir=project_root / "segmented" / seg_output,
+                    masks_dir=project_root / masks_folder,
                     output_dir=track_output_dir,
+                    nuclei_channel_index=_parse_optional_int(get_param(params, "track_mask_channel_index", None)),
                     search_radius=get_param(params, "track_search_radius", 50.0),
                     gap_frames=get_param(params, "track_gap_frames", 2),
                     min_track_length=get_param(params, "track_min_length", 3),
                     use_gpu=get_param(params, "pipeline_use_gpu", True),
-                    gpu_device=_primary_gpu(get_param(params, "track_gpu_devices", get_param(params, "track_gpu_device", 0))),
-                    gpu_devices=_parse_gpu_ids(get_param(params, "track_gpu_devices", get_param(params, "track_gpu_device", "0"))),
+                    gpu_device=_primary_gpu(
+                        get_param(params, "track_gpu_devices", get_param(params, "track_gpu_device", 0))
+                    ),
+                    gpu_devices=_parse_gpu_ids(
+                        get_param(params, "track_gpu_devices", get_param(params, "track_gpu_device", "0"))
+                    ),
                     gpu_slots_per_device=int(get_param(params, "track_gpu_slots_per_device", 1)),
                     gpu_auto_tune=_as_bool(get_param(params, "track_gpu_auto_tune", True), default=True),
                 )

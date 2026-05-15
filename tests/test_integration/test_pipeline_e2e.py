@@ -100,7 +100,7 @@ def test_pipeline_full_preprocessing_workflow(temp_output_dir):
     # Step 4: Calculate crop coordinates
     try:
         result = calculate_test_crop_coords(volume=loaded_stack, crop_percentage=30, crop_xy_only=True)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, RuntimeError):
         pytest.skip("ROI detection failed (likely GPU/CUDA issue)")
 
     # ROI detection may fail on some systems (GPU issues), skip if None

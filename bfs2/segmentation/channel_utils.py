@@ -20,7 +20,7 @@ def standardize_to_zcyx(
     multichannel_input: bool,
     input_channel_handling: str = "select",
     input_channel_index: int = 1,
-    explicit_channel_axis: int | None = None
+    explicit_channel_axis: int | None = None,
 ) -> tuple[bool, np.ndarray, int | None]:
     """
     Standardize 3D/4D image to either 3D (Z,Y,X) or 4D (Z,C,Y,X) format.
@@ -85,7 +85,7 @@ def standardize_to_zcyx(
 
     # Decide where C sits
     if explicit_channel_axis is not None:
-        c_first = (explicit_channel_axis == 0)
+        c_first = explicit_channel_axis == 0
     else:
         c_first = img.shape[0] <= 4
 
@@ -93,7 +93,7 @@ def standardize_to_zcyx(
         # Keep 4D; reorder to Z,C,Y,X
         if c_first:  # C,Z,Y,X → Z,C,Y,X
             img_zcyx = np.transpose(img, (1, 0, 2, 3))
-        else:        # Z,C,Y,X already
+        else:  # Z,C,Y,X already
             img_zcyx = img
         return True, img_zcyx, 1  # channel_axis=1 for Z,C,Y,X
 
@@ -119,7 +119,8 @@ def standardize_to_zcyx(
 def extract_roi_source_volume(
     volume: np.ndarray,
     roi_source: str = "channel",
-    roi_source_channel_index: int = 1
+    roi_source_channel_index: int = 1,
+    brightfield_channel: int = 0,
 ) -> np.ndarray:
     """
     Extract 3D volume for ROI detection from potentially 4D multi-channel input.
@@ -132,6 +133,9 @@ def extract_roi_source_volume(
         Source selection method: "channel" (select specific) or "max" (max projection)
     roi_source_channel_index : int, optional
         Channel index to use when roi_source="channel" (default: 1)
+    brightfield_channel : int, optional
+        Channel index to exclude from max projection (default: 0).
+        Brightfield signal dominates and obscures fluorescence in max projections.
 
     Returns
     -------
@@ -140,8 +144,6 @@ def extract_roi_source_volume(
 
     Notes
     -----
-    Original implementation: lines 3067-3078
-
     If volume is already 3D, returns as-is.
     If 4D, extracts single channel based on roi_source setting.
     """
@@ -150,6 +152,12 @@ def extract_roi_source_volume(
 
     if volume.ndim == 4:
         if roi_source == "max":
+            # Exclude brightfield channel — its signal dominates and
+            # produces a bounding box that covers the entire FOV.
+            n_channels = volume.shape[1]
+            fluor_indices = [c for c in range(n_channels) if c != brightfield_channel]
+            if fluor_indices:
+                return volume[:, fluor_indices, :, :].max(axis=1)
             return volume.max(axis=1)
         else:
             c_idx = int(roi_source_channel_index)
@@ -157,8 +165,7 @@ def extract_roi_source_volume(
                 return volume[:, c_idx, :, :]
             else:
                 logger.warning(
-                    f"ROI_SOURCE_CHANNEL_INDEX {c_idx} out of range for shape {volume.shape}; "
-                    f"using max over channels"
+                    f"ROI_SOURCE_CHANNEL_INDEX {c_idx} out of range for shape {volume.shape}; using max over channels"
                 )
                 return volume.max(axis=1)
 
@@ -166,9 +173,7 @@ def extract_roi_source_volume(
 
 
 def extract_visualization_volume(
-    volume: np.ndarray,
-    roi_source: str = "channel",
-    roi_source_channel_index: int = 1
+    volume: np.ndarray, roi_source: str = "channel", roi_source_channel_index: int = 1
 ) -> np.ndarray:
     """
     Extract 3D volume for visualization from potentially 4D multi-channel input.
@@ -203,7 +208,7 @@ def select_segmentation_input_path(
     use_denoised: bool = True,
     use_raw: bool = False,
     custom_input_path: str = "",
-    channel_index: int = 0
+    channel_index: int = 0,
 ) -> Path:
     """
     Select the correct input path for segmentation (custom/denoised/raw/original).
@@ -321,9 +326,7 @@ def select_segmentation_input_path(
                         )
                         return tiff_files[0]
                     else:
-                        raise FileNotFoundError(
-                            f"No TIFF files found in Raw directory: {raw_dir}"
-                        )
+                        raise FileNotFoundError(f"No TIFF files found in Raw directory: {raw_dir}")
             else:
                 logger.info(f"Using raw output from: {raw_dir}")
                 return raw_dir
@@ -356,18 +359,14 @@ def select_segmentation_input_path(
                 return tiff_files[0]
             else:
                 raise FileNotFoundError(
-                    f"No TIFF files found in directory: {raw_path}. "
-                    f"Expected files matching pattern '{channel_pattern}'"
+                    f"No TIFF files found in directory: {raw_path}. Expected files matching pattern '{channel_pattern}'"
                 )
 
     logger.info(f"Using original raw input path: {raw_path}")
     return raw_path
 
 
-def create_composite_image(
-    nuclei_channel: np.ndarray,
-    cyto_channel: np.ndarray
-) -> np.ndarray:
+def create_composite_image(nuclei_channel: np.ndarray, cyto_channel: np.ndarray) -> np.ndarray:
     """
     Create composite 4D image for Cellpose cytoplasm segmentation.
 
@@ -408,15 +407,11 @@ def create_composite_image(
     """
     if nuclei_channel.ndim != 3 or cyto_channel.ndim != 3:
         raise ValueError(
-            f"Expected 3D inputs, got nuclei_channel.ndim={nuclei_channel.ndim}, "
-            f"cyto_channel.ndim={cyto_channel.ndim}"
+            f"Expected 3D inputs, got nuclei_channel.ndim={nuclei_channel.ndim}, cyto_channel.ndim={cyto_channel.ndim}"
         )
 
     if nuclei_channel.shape != cyto_channel.shape:
-        raise ValueError(
-            f"Channel shapes must match: nuclei {nuclei_channel.shape} vs "
-            f"cyto {cyto_channel.shape}"
-        )
+        raise ValueError(f"Channel shapes must match: nuclei {nuclei_channel.shape} vs cyto {cyto_channel.shape}")
 
     # Stack into (Z, 2, Y, X) - cyto first, nuclei second (Cellpose 4+ expects this order)
     # Cellpose cytoplasm models (cyto3, cpsam) expect: channel 0 = cyto, channel 1 = nuclei
@@ -425,11 +420,17 @@ def create_composite_image(
 
     # Log detailed info for debugging
     logger.info("Created composite image:")
-    logger.info(f"  Input nuclei: shape={nuclei_channel.shape}, dtype={nuclei_channel.dtype}, "
-                f"min={nuclei_channel.min():.4f}, max={nuclei_channel.max():.4f}")
-    logger.info(f"  Input cyto: shape={cyto_channel.shape}, dtype={cyto_channel.dtype}, "
-                f"min={cyto_channel.min():.4f}, max={cyto_channel.max():.4f}")
-    logger.info(f"  Output composite: shape={composite.shape}, dtype={composite.dtype}, "
-                f"min={composite.min():.4f}, max={composite.max():.4f}")
+    logger.info(
+        f"  Input nuclei: shape={nuclei_channel.shape}, dtype={nuclei_channel.dtype}, "
+        f"min={nuclei_channel.min():.4f}, max={nuclei_channel.max():.4f}"
+    )
+    logger.info(
+        f"  Input cyto: shape={cyto_channel.shape}, dtype={cyto_channel.dtype}, "
+        f"min={cyto_channel.min():.4f}, max={cyto_channel.max():.4f}"
+    )
+    logger.info(
+        f"  Output composite: shape={composite.shape}, dtype={composite.dtype}, "
+        f"min={composite.min():.4f}, max={composite.max():.4f}"
+    )
 
     return composite

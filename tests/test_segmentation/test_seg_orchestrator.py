@@ -7,7 +7,37 @@ These tests validate mask harmonization functions.
 import numpy as np
 import pytest
 
-from bfs2.segmentation.orchestrator import harmonize_nuclei_cell_masks_fast
+from bfs2.segmentation.orchestrator import (
+    _resolve_optional_positive_float,
+    harmonize_nuclei_cell_masks_fast,
+)
+
+
+@pytest.mark.unit
+class TestPhysicalMetadataResolution:
+    """Tests for resolving physical-size metadata aliases."""
+
+    def test_prefers_primary_voxel_key(self):
+        value, source = _resolve_optional_positive_float(
+            {"voxel_xy_um": "0.5416666667", "pixel_size_xy": "0.9"},
+            "voxel_xy_um",
+            "pixel_size_xy",
+            "voxel_size_xy_um",
+        )
+
+        assert value == pytest.approx(0.5416666667)
+        assert source == "voxel_xy_um"
+
+    def test_falls_back_to_legacy_aliases(self):
+        value, source = _resolve_optional_positive_float(
+            {"voxel_size_xy_um": "0.163"},
+            "voxel_xy_um",
+            "pixel_size_xy",
+            "voxel_size_xy_um",
+        )
+
+        assert value == pytest.approx(0.163)
+        assert source == "voxel_size_xy_um"
 
 
 @pytest.mark.unit

@@ -17,6 +17,7 @@ import streamlit as st
 
 from ..params import get_param, get_params, set_param
 from ..state import get_state
+from ..state_manager import sm
 
 # Conditional imports for optional dependencies
 try:
@@ -423,22 +424,16 @@ def render_napari_tab(params: dict, project_root: Path):
         if available_image_dirs:
             image_options = dict(available_image_dirs)
             image_option_keys = list(image_options.keys())
-            # Get previously selected images (stored as comma-separated string)
-            current_image_sources = get_param(params, "viz_image_sources", "")
-            default_selections = (
-                [s for s in current_image_sources.split(",") if s in image_option_keys] if current_image_sources else []
-            )
-            # Default to first option if nothing selected
-            if not default_selections and image_option_keys:
-                default_selections = [image_option_keys[0]]
-            selected_images = st.multiselect(
+            # Default to first option if nothing in CSV
+            default_selections = [image_option_keys[0]] if image_option_keys else []
+            sm.multiselect(
                 "Image Sources",
+                "viz_image_sources",
                 options=image_option_keys,
                 default=default_selections,
-                key="viz_image_sources",
                 help="Select one or more directories containing raw/preprocessed images",
             )
-            set_param("viz_image_sources", ",".join(selected_images), save=True)
+            selected_images = sm.get("viz_image_sources") or []
             image_dirs = [project_root / image_options[img] for img in selected_images]
         else:
             selected_images = []
@@ -452,22 +447,16 @@ def render_napari_tab(params: dict, project_root: Path):
         if available_mask_dirs:
             mask_options = dict(available_mask_dirs)
             mask_option_keys = list(mask_options.keys())
-            # Get previously selected masks (stored as comma-separated string)
-            current_mask_sources = get_param(params, "viz_mask_sources", "")
-            default_selections = (
-                [s for s in current_mask_sources.split(",") if s in mask_option_keys] if current_mask_sources else []
-            )
-            # Default to first option if nothing selected
-            if not default_selections and mask_option_keys:
-                default_selections = [mask_option_keys[0]]
-            selected_masks = st.multiselect(
+            # Default to first option if nothing in CSV
+            default_selections = [mask_option_keys[0]] if mask_option_keys else []
+            sm.multiselect(
                 "Mask Sources",
+                "viz_mask_sources",
                 options=mask_option_keys,
                 default=default_selections,
-                key="viz_mask_sources",
                 help="Select one or more mask directories (tracked and/or segmented)",
             )
-            set_param("viz_mask_sources", ",".join(selected_masks), save=True)
+            selected_masks = sm.get("viz_mask_sources") or []
             mask_dirs = [project_root / mask_options[msk] for msk in selected_masks]
         else:
             selected_masks = []
@@ -486,13 +475,13 @@ def render_napari_tab(params: dict, project_root: Path):
 
     # ==================== ANNOTATION SETTINGS ====================
     st.divider()
-    enable_annotations = st.checkbox(
+    sm.checkbox(
         "Enable Annotation Mode",
-        value=get_param(params, "viz_enable_annotations", False),
-        key="viz_enable_annotations",
+        "viz_enable_annotations",
+        default=False,
         help="Enable cell annotation widget for classification",
     )
-    set_param("viz_enable_annotations", str(enable_annotations).lower(), save=True)
+    enable_annotations = sm.get("viz_enable_annotations")
 
     class_names = get_default_mitotic_classes()
     shortcuts = {}
@@ -519,18 +508,15 @@ def render_napari_tab(params: dict, project_root: Path):
         if existing_annotation_files:
             template_options.append("Load from Annotation File")
 
-        current_template_source = get_param(params, "viz_template_source", "Mitotic Stages (Default)")
-        if current_template_source not in template_options:
-            current_template_source = "Mitotic Stages (Default)"
-        template_source = st.radio(
+        sm.radio(
             "Template Source",
+            "viz_template_source",
             options=template_options,
-            index=template_options.index(current_template_source),
-            key="viz_template_source",
+            default="Mitotic Stages (Default)",
             horizontal=True,
             help="Choose where to get class definitions from",
         )
-        set_param("viz_template_source", template_source, save=True)
+        template_source = sm.get("viz_template_source")
 
         # Get class names based on source
         if template_source == "Mitotic Stages (Default)":
@@ -623,24 +609,24 @@ def render_napari_tab(params: dict, project_root: Path):
         col_save1, col_save2, col_save3 = st.columns([2, 1, 1])
 
         with col_save1:
-            template_name = st.text_input(
+            sm.text_input(
                 "Template Name",
-                value=get_param(params, "viz_template_name", "custom_annotation_template"),
-                key="viz_template_name",
+                "viz_template_name",
+                default="custom_annotation_template",
                 placeholder="Enter descriptive template name...",
                 help="Name for the saved template file",
             )
-            set_param("viz_template_name", template_name, save=True)
+            template_name = sm.get("viz_template_name")
 
         with col_save2:
-            template_format = st.selectbox(
+            sm.selectbox(
                 "Format",
+                "viz_template_format",
                 options=["JSON", "CSV"],
-                index=0 if get_param(params, "viz_template_format", "JSON") == "JSON" else 1,
-                key="viz_template_format",
+                default="JSON",
                 help="Output format for template file",
             )
-            set_param("viz_template_format", template_format, save=True)
+            template_format = sm.get("viz_template_format")
 
         with col_save3:
             st.markdown("")  # Spacer to align button
@@ -680,22 +666,20 @@ def render_napari_tab(params: dict, project_root: Path):
         col_ann1, col_ann2 = st.columns(2)
 
         with col_ann1:
-            annotations_save_name = st.text_input(
+            sm.text_input(
                 "Annotation File Name",
-                value=get_param(params, "viz_annotation_save_name", "annotations"),
-                key="viz_annotation_save_name",
+                "viz_annotation_save_name",
+                default="annotations",
                 help="Base name for saving annotations",
             )
-            set_param("viz_annotation_save_name", annotations_save_name, save=True)
 
         with col_ann2:
-            add_timestamp = st.checkbox(
+            sm.checkbox(
                 "Add timestamp to filename",
-                value=get_param(params, "viz_ann_add_timestamp", True),
-                key="viz_ann_add_timestamp",
+                "viz_ann_add_timestamp",
+                default=True,
                 help="Append datetime to prevent overwriting existing files",
             )
-            set_param("viz_ann_add_timestamp", str(add_timestamp).lower(), save=True)
 
         # Build annotation_classes string for launch
         annotation_classes = ",".join(class_names)
@@ -708,35 +692,35 @@ def render_napari_tab(params: dict, project_root: Path):
         col_exp1, col_exp2 = st.columns(2)
 
         with col_exp1:
-            export_name = st.text_input(
+            sm.text_input(
                 "Export File Name",
-                value=get_param(params, "viz_export_name", "training_annotations"),
-                key="viz_export_name",
+                "viz_export_name",
+                default="training_annotations",
                 placeholder="training_annotations",
                 help="Name for the exported annotations file",
             )
-            set_param("viz_export_name", export_name, save=True)
+            export_name = sm.get("viz_export_name")
 
         with col_exp2:
-            export_format = st.selectbox(
+            sm.selectbox(
                 "Export Format",
+                "viz_export_format",
                 options=["CSV", "JSON"],
-                index=0 if get_param(params, "viz_export_format", "CSV") == "CSV" else 1,
-                key="viz_export_format",
+                default="CSV",
                 help="CSV recommended for classifier training",
             )
-            set_param("viz_export_format", export_format, save=True)
+            export_format = sm.get("viz_export_format")
 
         col_exp3, col_exp4 = st.columns(2)
 
         with col_exp3:
-            export_add_timestamp = st.checkbox(
+            sm.checkbox(
                 "Add timestamp to export filename",
-                value=get_param(params, "viz_export_add_timestamp", True),
-                key="viz_export_add_timestamp",
+                "viz_export_add_timestamp",
+                default=True,
                 help="Append datetime to prevent overwriting existing exports",
             )
-            set_param("viz_export_add_timestamp", str(export_add_timestamp).lower(), save=True)
+            export_add_timestamp = sm.get("viz_export_add_timestamp")
 
         with col_exp4:
             if st.button("Export for Training", key="viz_export_annotations"):
@@ -782,64 +766,55 @@ def render_napari_tab(params: dict, project_root: Path):
                 "cyan",
                 "magenta",
             ]
-            colormap = st.selectbox(
+            sm.selectbox(
                 "Image Colormap",
+                "viz_colormap",
                 options=colormap_options,
-                index=colormap_options.index(get_param(params, "viz_colormap", "gray"))
-                if get_param(params, "viz_colormap", "gray") in colormap_options
-                else 0,
-                key="viz_colormap",
+                default="gray",
             )
-            set_param("viz_colormap", colormap, save=True)
 
-            contrast_auto = st.checkbox(
+            sm.checkbox(
                 "Auto Contrast",
-                value=get_param(params, "viz_auto_contrast", True),
-                key="viz_auto_contrast",
+                "viz_auto_contrast",
+                default=True,
             )
-            set_param("viz_auto_contrast", str(contrast_auto).lower(), save=True)
 
-            show_3d = st.checkbox(
-                "3D View", value=get_param(params, "viz_3d", False), key="viz_3d", help="Enable 3D rendering mode"
+            sm.checkbox(
+                "3D View",
+                "viz_3d",
+                default=False,
+                help="Enable 3D rendering mode",
             )
-            set_param("viz_3d", str(show_3d).lower(), save=True)
 
         with col2:
             label_cmap_options = ["default", "random", "glasbey", "direct"]
-            label_colormap = st.selectbox(
+            sm.selectbox(
                 "Labels Colormap",
+                "viz_label_colormap",
                 options=label_cmap_options,
-                index=label_cmap_options.index(get_param(params, "viz_label_colormap", "default"))
-                if get_param(params, "viz_label_colormap", "default") in label_cmap_options
-                else 0,
-                key="viz_label_colormap",
+                default="default",
             )
-            set_param("viz_label_colormap", label_colormap, save=True)
 
             tracks_display_options = ["points", "lines", "both"]
-            show_tracks_as = st.selectbox(
+            sm.selectbox(
                 "Show Tracks As",
+                "viz_tracks_display",
                 options=tracks_display_options,
-                index=tracks_display_options.index(get_param(params, "viz_tracks_display", "both"))
-                if get_param(params, "viz_tracks_display", "both") in tracks_display_options
-                else 2,
-                key="viz_tracks_display",
+                default="both",
             )
-            set_param("viz_tracks_display", show_tracks_as, save=True)
 
-            show_outlines = st.checkbox(
+            sm.checkbox(
                 "Show Label Outlines Only",
-                value=get_param(params, "viz_outlines", False),
-                key="viz_outlines",
+                "viz_outlines",
+                default=False,
             )
-            set_param("viz_outlines", str(show_outlines).lower(), save=True)
 
     # ==================== LAUNCH BUTTON ====================
     st.divider()
     if st.button("Launch Napari", type="primary", use_container_width=True):
         # Get annotation filename settings
-        ann_save_name = get_param(params, "viz_annotation_save_name", "annotations")
-        ann_add_timestamp = get_param(params, "viz_ann_add_timestamp", "true").lower() == "true"
+        ann_save_name = sm.get("viz_annotation_save_name") or "annotations"
+        ann_add_timestamp = bool(sm.get("viz_ann_add_timestamp"))
         launch_napari_subprocess(
             selected_layers,
             params,
@@ -866,14 +841,13 @@ def render_preview_tab(params: dict, project_root: Path):
 
     # Data source selection
     preview_options = [name for _, name, _ in available_data]
-    current_preview = get_param(params, "preview_source", "")
-    preview_source = st.selectbox(
+    sm.selectbox(
         "Data Source",
+        "preview_source",
         options=preview_options,
-        index=preview_options.index(current_preview) if current_preview in preview_options else 0,
-        key="preview_source",
+        default=preview_options[0] if preview_options else None,
     )
-    set_param("preview_source", preview_source, save=True)
+    preview_source = sm.get("preview_source")
 
     # Find selected source
     source_path = None
@@ -888,45 +862,43 @@ def render_preview_tab(params: dict, project_root: Path):
         col1, col2, col3 = st.columns(3)
 
         with col1:
-            z_slice = st.number_input(
+            sm.number_input(
                 "Z Slice",
+                "preview_z",
+                default=50,
                 min_value=0,
                 max_value=200,
-                value=get_param(params, "preview_z", 50),
-                key="preview_z",
             )
-            set_param("preview_z", z_slice, save=True)
+            z_slice = sm.get("preview_z")
 
         with col2:
-            channel = st.number_input(
+            sm.number_input(
                 "Channel",
+                "preview_channel",
+                default=0,
                 min_value=0,
                 max_value=max(0, get_param(params, "channel_count", 1) - 1),
-                value=get_param(params, "preview_channel", 0),
-                key="preview_channel",
             )
-            set_param("preview_channel", channel, save=True)
+            channel = sm.get("preview_channel")
 
         with col3:
-            timepoint = st.number_input(
+            sm.number_input(
                 "Timepoint",
+                "preview_timepoint",
+                default=0,
                 min_value=0,
                 max_value=max(0, get_param(params, "num_timepoints", 1) - 1),
-                value=get_param(params, "preview_timepoint", 0),
-                key="preview_timepoint",
             )
-            set_param("preview_timepoint", timepoint, save=True)
+            timepoint = sm.get("preview_timepoint")
 
         col1, col2 = st.columns(2)
 
         with col1:
-            show_colorbar = st.checkbox(
-                "Show Colorbar", value=get_param(params, "preview_colorbar", True), key="preview_colorbar"
-            )
-            set_param("preview_colorbar", str(show_colorbar).lower(), save=True)
+            sm.checkbox("Show Colorbar", "preview_colorbar", default=True)
+            show_colorbar = sm.get("preview_colorbar")
         with col2:
-            use_log_scale = st.checkbox("Log Scale", value=get_param(params, "preview_log", False), key="preview_log")
-            set_param("preview_log", str(use_log_scale).lower(), save=True)
+            sm.checkbox("Log Scale", "preview_log", default=False)
+            use_log_scale = sm.get("preview_log")
 
         if st.button("Load Preview", use_container_width=True):
             render_preview_image(source_path, source_type, z_slice, channel, timepoint, show_colorbar, use_log_scale)
@@ -950,14 +922,13 @@ def render_export_tab(params: dict, project_root: Path):
         "Montage",
         "Timepoint Series",
     ]
-    current_export_type = get_param(params, "export_type", "Max Projection")
-    export_type = st.selectbox(
+    sm.selectbox(
         "Export Type",
+        "export_type",
         options=export_type_options,
-        index=export_type_options.index(current_export_type) if current_export_type in export_type_options else 0,
-        key="export_type",
+        default="Max Projection",
     )
-    set_param("export_type", export_type, save=True)
+    export_type = sm.get("export_type")
 
     st.divider()
 
@@ -966,42 +937,35 @@ def render_export_tab(params: dict, project_root: Path):
 
     with col1:
         format_options = get_formats_for_type(export_type)
-        current_format = get_param(params, "export_format", "PNG")
-        export_format = st.selectbox(
+        sm.selectbox(
             "Format",
+            "export_format",
             options=format_options,
-            index=format_options.index(current_format) if current_format in format_options else 0,
-            key="export_format",
+            default="PNG",
         )
-        set_param("export_format", export_format, save=True)
+        export_format = sm.get("export_format")
 
         scale_options = ["1x", "2x", "0.5x", "0.25x", "4x"]
-        current_scale = get_param(params, "export_scale", "1x")
-        scale_factor = st.selectbox(
+        sm.selectbox(
             "Scale Factor",
+            "export_scale",
             options=scale_options,
-            index=scale_options.index(current_scale) if current_scale in scale_options else 0,
-            key="export_scale",
+            default="1x",
         )
-        set_param("export_scale", scale_factor, save=True)
 
     with col2:
-        add_scalebar = st.checkbox(
+        sm.checkbox(
             "Add Scale Bar",
-            value=get_param(params, "export_scalebar", True),
-            key="export_scalebar",
+            "export_scalebar",
+            default=True,
         )
-        set_param("export_scalebar", str(add_scalebar).lower(), save=True)
 
-        default_timestamp = (
-            True if "Movie" in export_type or "Video" in export_type else get_param(params, "export_timestamp", False)
-        )
-        add_timestamp = st.checkbox(
+        default_timestamp = "Movie" in export_type or "Video" in export_type
+        sm.checkbox(
             "Add Timestamp",
-            value=default_timestamp,
-            key="export_timestamp",
+            "export_timestamp",
+            default=default_timestamp,
         )
-        set_param("export_timestamp", str(add_timestamp).lower(), save=True)
 
     # Type-specific options
     st.divider()
@@ -1022,22 +986,21 @@ def render_export_tab(params: dict, project_root: Path):
     # Output path
     st.divider()
     export_dir = project_root / "visualizations"
-    current_export_path = get_param(params, "export_path", "")
 
-    export_path = st.text_input(
+    sm.text_input(
         "Export Directory",
-        value=current_export_path if current_export_path else str(export_dir),
-        key="export_path",
+        "export_path",
+        default=str(export_dir),
     )
-    set_param("export_path", export_path, save=True)
+    export_path = sm.get("export_path")
 
     default_export_name = f"{export_type.lower().replace(' ', '_')}_{datetime.now():%Y%m%d_%H%M%S}"
-    export_name = st.text_input(
+    sm.text_input(
         "File Name (without extension)",
-        value=default_export_name,
-        key="export_name",
+        "export_name",
+        default=default_export_name,
     )
-    set_param("export_name", export_name, save=True)
+    export_name = sm.get("export_name")
 
     if st.button("Export", type="primary", use_container_width=True):
         run_export(export_type, export_format, export_path, export_name, params, project_root)
@@ -1054,14 +1017,13 @@ def render_figures_tab(params: dict, project_root: Path):
         "Classification Summary",
         "Spatial Distribution",
     ]
-    current_figure_type = get_param(params, "figure_type", "Cell Count Over Time")
-    figure_type = st.selectbox(
+    sm.selectbox(
         "Figure Type",
+        "figure_type",
         options=figure_type_options,
-        index=figure_type_options.index(current_figure_type) if current_figure_type in figure_type_options else 0,
-        key="figure_type",
+        default="Cell Count Over Time",
     )
-    set_param("figure_type", figure_type, save=True)
+    figure_type = sm.get("figure_type")
 
     st.divider()
 
@@ -1069,61 +1031,55 @@ def render_figures_tab(params: dict, project_root: Path):
     col1, col2, col3 = st.columns(3)
 
     with col1:
-        fig_width = st.number_input(
+        sm.number_input(
             "Width (inches)",
+            "fig_width",
+            default=8.0,
             min_value=2.0,
             max_value=20.0,
-            value=float(get_param(params, "fig_width", 8.0)),
             step=0.5,
-            key="fig_width",
         )
-        set_param("fig_width", fig_width, save=True)
 
     with col2:
-        fig_height = st.number_input(
+        sm.number_input(
             "Height (inches)",
+            "fig_height",
+            default=6.0,
             min_value=2.0,
             max_value=20.0,
-            value=float(get_param(params, "fig_height", 6.0)),
             step=0.5,
-            key="fig_height",
         )
-        set_param("fig_height", fig_height, save=True)
 
     with col3:
-        fig_dpi = st.number_input(
+        sm.number_input(
             "DPI",
+            "fig_dpi",
+            default=300,
             min_value=72,
             max_value=600,
-            value=get_param(params, "fig_dpi", 300),
             step=50,
-            key="fig_dpi",
         )
-        set_param("fig_dpi", fig_dpi, save=True)
 
     # Style options
     col1, col2 = st.columns(2)
 
     with col1:
         style_options = ["default", "seaborn", "ggplot", "bmh", "fivethirtyeight"]
-        current_style = get_param(params, "fig_style", "default")
-        style = st.selectbox(
+        sm.selectbox(
             "Style",
+            "fig_style",
             options=style_options,
-            index=style_options.index(current_style) if current_style in style_options else 0,
-            key="fig_style",
+            default="default",
         )
-        set_param("fig_style", style, save=True)
 
     with col2:
-        font_size = st.number_input(
+        sm.number_input(
             "Font Size",
+            "fig_fontsize",
+            default=12,
             min_value=6,
             max_value=24,
-            value=get_param(params, "fig_fontsize", 12),
-            key="fig_fontsize",
         )
-        set_param("fig_fontsize", font_size, save=True)
 
     # Type-specific options
     st.divider()
@@ -1256,39 +1212,34 @@ def render_max_projection_options(params: dict):
 
     with col1:
         proj_type_options = ["max", "mean", "sum", "std"]
-        current_proj_type = get_param(params, "proj_type", "max")
-        projection_type = st.selectbox(
+        sm.selectbox(
             "Projection Type",
+            "proj_type",
             options=proj_type_options,
-            index=proj_type_options.index(current_proj_type) if current_proj_type in proj_type_options else 0,
-            key="proj_type",
+            default="max",
         )
-        set_param("proj_type", projection_type, save=True)
 
-        z_range = st.text_input(
+        sm.text_input(
             "Z Range (e.g., 10-50, empty for all)",
-            value=get_param(params, "proj_z_range", ""),
-            key="proj_z_range",
+            "proj_z_range",
+            default="",
         )
-        set_param("proj_z_range", z_range, save=True)
 
     with col2:
-        overlay_masks = st.checkbox(
+        sm.checkbox(
             "Overlay Segmentation",
-            value=get_param(params, "proj_overlay_masks", False),
-            key="proj_overlay_masks",
+            "proj_overlay_masks",
+            default=False,
         )
-        set_param("proj_overlay_masks", str(overlay_masks).lower(), save=True)
 
-        if overlay_masks:
-            overlay_opacity = st.slider(
+        if sm.get("proj_overlay_masks"):
+            sm.slider(
                 "Overlay Opacity",
+                "proj_opacity",
+                default=0.3,
                 min_value=0.0,
                 max_value=1.0,
-                value=float(get_param(params, "proj_opacity", 0.3)),
-                key="proj_opacity",
             )
-            set_param("proj_opacity", overlay_opacity, save=True)
 
 
 def render_zstack_movie_options(params: dict):
@@ -1298,31 +1249,28 @@ def render_zstack_movie_options(params: dict):
     col1, col2 = st.columns(2)
 
     with col1:
-        fps = st.number_input(
+        sm.number_input(
             "FPS",
+            "zstack_fps",
+            default=10,
             min_value=1,
             max_value=60,
-            value=get_param(params, "zstack_fps", 10),
-            key="zstack_fps",
         )
-        set_param("zstack_fps", fps, save=True)
 
-        bounce = st.checkbox(
+        sm.checkbox(
             "Bounce (play forward then backward)",
-            value=get_param(params, "zstack_bounce", False),
-            key="zstack_bounce",
+            "zstack_bounce",
+            default=False,
         )
-        set_param("zstack_bounce", str(bounce).lower(), save=True)
 
     with col2:
-        loops = st.number_input(
+        sm.number_input(
             "Number of Loops (0=infinite)",
+            "zstack_loops",
+            default=0,
             min_value=0,
             max_value=100,
-            value=get_param(params, "zstack_loops", 0),
-            key="zstack_loops",
         )
-        set_param("zstack_loops", loops, save=True)
 
 
 def render_track_overlay_options(params: dict):
@@ -1332,41 +1280,36 @@ def render_track_overlay_options(params: dict):
     col1, col2 = st.columns(2)
 
     with col1:
-        fps = st.number_input(
+        sm.number_input(
             "FPS",
+            "track_fps",
+            default=10,
             min_value=1,
             max_value=60,
-            value=get_param(params, "track_fps", 10),
-            key="track_fps",
         )
-        set_param("track_fps", fps, save=True)
 
-        tail_length = st.number_input(
+        sm.number_input(
             "Track Tail Length (frames)",
+            "track_tail",
+            default=10,
             min_value=1,
             max_value=100,
-            value=get_param(params, "track_tail", 10),
-            key="track_tail",
         )
-        set_param("track_tail", tail_length, save=True)
 
     with col2:
         track_color_options = ["track_id", "velocity", "class", "custom"]
-        current_track_color = get_param(params, "track_color_by", "track_id")
-        color_by = st.selectbox(
+        sm.selectbox(
             "Color Tracks By",
+            "track_color_by",
             options=track_color_options,
-            index=track_color_options.index(current_track_color) if current_track_color in track_color_options else 0,
-            key="track_color_by",
+            default="track_id",
         )
-        set_param("track_color_by", color_by, save=True)
 
-        show_ids = st.checkbox(
+        sm.checkbox(
             "Show Track IDs",
-            value=get_param(params, "track_show_ids", False),
-            key="track_show_ids",
+            "track_show_ids",
+            default=False,
         )
-        set_param("track_show_ids", str(show_ids).lower(), save=True)
 
 
 def render_feature_heatmap_options(params: dict, project_root: Path):
@@ -1413,41 +1356,30 @@ def render_feature_heatmap_options(params: dict, project_root: Path):
         st.warning("No feature data found. Run feature extraction first.")
         return
 
-    current_heatmap_feature = get_param(params, "heatmap_feature", "")
-    # Default to first feature if current selection is invalid
-    if current_heatmap_feature not in feature_names:
-        current_heatmap_feature = feature_names[0]
-
-    feature = st.selectbox(
+    sm.selectbox(
         "Feature to Visualize",
+        "heatmap_feature",
         options=feature_names,
-        index=feature_names.index(current_heatmap_feature) if current_heatmap_feature in feature_names else 0,
-        key="heatmap_feature",
+        default=feature_names[0],
     )
-    set_param("heatmap_feature", feature, save=True)
 
     col1, col2 = st.columns(2)
 
     with col1:
         heatmap_cmap_options = ["viridis", "plasma", "coolwarm", "RdBu_r", "jet"]
-        current_heatmap_cmap = get_param(params, "heatmap_cmap", "viridis")
-        colormap = st.selectbox(
+        sm.selectbox(
             "Colormap",
+            "heatmap_cmap",
             options=heatmap_cmap_options,
-            index=heatmap_cmap_options.index(current_heatmap_cmap)
-            if current_heatmap_cmap in heatmap_cmap_options
-            else 0,
-            key="heatmap_cmap",
+            default="viridis",
         )
-        set_param("heatmap_cmap", colormap, save=True)
 
     with col2:
-        normalize = st.checkbox(
+        sm.checkbox(
             "Normalize Values",
-            value=get_param(params, "heatmap_normalize", True),
-            key="heatmap_normalize",
+            "heatmap_normalize",
+            default=True,
         )
-        set_param("heatmap_normalize", str(normalize).lower(), save=True)
 
 
 def render_montage_options(params: dict):
@@ -1457,36 +1389,30 @@ def render_montage_options(params: dict):
     col1, col2 = st.columns(2)
 
     with col1:
-        n_cols = st.number_input(
+        sm.number_input(
             "Number of Columns",
+            "montage_cols",
+            default=4,
             min_value=1,
             max_value=10,
-            value=get_param(params, "montage_cols", 4),
-            key="montage_cols",
         )
-        set_param("montage_cols", n_cols, save=True)
 
-        spacing = st.number_input(
+        sm.number_input(
             "Spacing (pixels)",
+            "montage_spacing",
+            default=5,
             min_value=0,
             max_value=50,
-            value=get_param(params, "montage_spacing", 5),
-            key="montage_spacing",
         )
-        set_param("montage_spacing", spacing, save=True)
 
     with col2:
         montage_type_options = ["timepoints", "z_slices", "channels", "cells"]
-        current_montage_type = get_param(params, "montage_type", "timepoints")
-        montage_type = st.selectbox(
+        sm.selectbox(
             "Montage Type",
+            "montage_type",
             options=montage_type_options,
-            index=montage_type_options.index(current_montage_type)
-            if current_montage_type in montage_type_options
-            else 0,
-            key="montage_type",
+            default="timepoints",
         )
-        set_param("montage_type", montage_type, save=True)
 
 
 def render_timepoint_series_options(params: dict):
@@ -1496,24 +1422,22 @@ def render_timepoint_series_options(params: dict):
     col1, col2 = st.columns(2)
 
     with col1:
-        step = st.number_input(
+        sm.number_input(
             "Timepoint Step",
+            "series_step",
+            default=1,
             min_value=1,
             max_value=50,
-            value=get_param(params, "series_step", 1),
-            key="series_step",
         )
-        set_param("series_step", step, save=True)
 
     with col2:
-        num_frames = st.number_input(
+        sm.number_input(
             "Number of Frames (0=all)",
+            "series_num",
+            default=0,
             min_value=0,
             max_value=500,
-            value=get_param(params, "series_num", 0),
-            key="series_num",
         )
-        set_param("series_num", num_frames, save=True)
 
 
 def render_cell_count_figure_options(params: dict):
@@ -1524,22 +1448,19 @@ def render_cell_count_figure_options(params: dict):
 
     with col1:
         count_group_options = ["none", "class", "scene"]
-        current_count_group = get_param(params, "count_group", "none")
-        group_by = st.selectbox(
+        sm.selectbox(
             "Group By",
+            "count_group",
             options=count_group_options,
-            index=count_group_options.index(current_count_group) if current_count_group in count_group_options else 0,
-            key="count_group",
+            default="none",
         )
-        set_param("count_group", group_by, save=True)
 
     with col2:
-        show_error = st.checkbox(
+        sm.checkbox(
             "Show Error Bars",
-            value=get_param(params, "count_error", True),
-            key="count_error",
+            "count_error",
+            default=True,
         )
-        set_param("count_error", str(show_error).lower(), save=True)
 
 
 def render_track_stats_figure_options(params: dict):
@@ -1547,13 +1468,12 @@ def render_track_stats_figure_options(params: dict):
     st.markdown("#### Track Statistics Options")
 
     track_metrics_options = ["track_length", "displacement", "velocity", "msd", "directionality"]
-    metrics = st.multiselect(
+    sm.multiselect(
         "Metrics to Plot",
+        "track_metrics",
         options=track_metrics_options,
         default=["track_length", "velocity"],
-        key="track_metrics",
     )
-    set_param("track_metrics", ",".join(metrics), save=True)
 
 
 def render_feature_dist_figure_options(params: dict, project_root: Path):
@@ -1600,30 +1520,22 @@ def render_feature_dist_figure_options(params: dict, project_root: Path):
         st.warning("No feature data found. Run feature extraction first.")
         return
 
-    # Get previously selected features that are still valid
-    prev_features = params.get("dist_features", "")
-    prev_list = [f.strip() for f in prev_features.split(",") if f.strip() and f.strip() in feature_names]
-    default_features = prev_list if prev_list else feature_names[:3]
+    default_features = feature_names[:3]
 
-    features = st.multiselect(
+    sm.multiselect(
         "Features to Plot",
+        "dist_features",
         options=feature_names,
         default=default_features,
-        key="dist_features",
     )
-    set_param("dist_features", ",".join(features), save=True)
 
     dist_plot_type_options = ["histogram", "violin", "box", "density"]
-    current_dist_plot_type = get_param(params, "dist_plot_type", "histogram")
-    plot_type = st.selectbox(
+    sm.selectbox(
         "Plot Type",
+        "dist_plot_type",
         options=dist_plot_type_options,
-        index=dist_plot_type_options.index(current_dist_plot_type)
-        if current_dist_plot_type in dist_plot_type_options
-        else 0,
-        key="dist_plot_type",
+        default="histogram",
     )
-    set_param("dist_plot_type", plot_type, save=True)
 
 
 def render_classification_figure_options(params: dict):
@@ -1631,14 +1543,12 @@ def render_classification_figure_options(params: dict):
     st.markdown("#### Classification Summary Options")
 
     class_plot_options = ["pie", "bar", "stacked_bar", "confusion_matrix"]
-    current_class_plot = get_param(params, "class_plot_type", "pie")
-    plot_type = st.selectbox(
+    sm.selectbox(
         "Plot Type",
+        "class_plot_type",
         options=class_plot_options,
-        index=class_plot_options.index(current_class_plot) if current_class_plot in class_plot_options else 0,
-        key="class_plot_type",
+        default="pie",
     )
-    set_param("class_plot_type", plot_type, save=True)
 
 
 def render_spatial_figure_options(params: dict):
@@ -1646,26 +1556,20 @@ def render_spatial_figure_options(params: dict):
     st.markdown("#### Spatial Distribution Options")
 
     spatial_proj_options = ["xy", "xz", "yz", "3d"]
-    current_spatial_proj = get_param(params, "spatial_projection", "xy")
-    projection = st.selectbox(
+    sm.selectbox(
         "Projection",
+        "spatial_projection",
         options=spatial_proj_options,
-        index=spatial_proj_options.index(current_spatial_proj) if current_spatial_proj in spatial_proj_options else 0,
-        key="spatial_projection",
+        default="xy",
     )
-    set_param("spatial_projection", projection, save=True)
 
     spatial_color_options = ["density", "class", "timepoint", "track_id"]
-    current_spatial_color = get_param(params, "spatial_color", "density")
-    color_by = st.selectbox(
+    sm.selectbox(
         "Color By",
+        "spatial_color",
         options=spatial_color_options,
-        index=spatial_color_options.index(current_spatial_color)
-        if current_spatial_color in spatial_color_options
-        else 0,
-        key="spatial_color",
+        default="density",
     )
-    set_param("spatial_color", color_by, save=True)
 
 
 def launch_napari_subprocess(

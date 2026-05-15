@@ -1162,12 +1162,14 @@ def run_cp_measurements(
                     distance_method=config.neighbor_distance_method,
                     distance=config.neighbor_expand_distance,
                 )
-                # Remap NeighborLabelIDs from sequential to original labels
+                # Remap NeighborLabelIDs from sequential to original labels,
+                # filtering out background (0) entries that can leak in from
+                # GPU shift-based adjacency detection edge cases.
                 if "NeighborLabelIDs" in neighbors_results and second_inverse_map is not None:
                     remapped = []
                     for ids_str in neighbors_results["NeighborLabelIDs"]:
                         if ids_str:
-                            orig_ids = [str(int(second_inverse_map[int(x)])) for x in ids_str.split(",")]
+                            orig_ids = [str(int(second_inverse_map[int(x)])) for x in ids_str.split(",") if int(x) > 0]
                             remapped.append(",".join(orig_ids))
                         else:
                             remapped.append("")

@@ -51,7 +51,7 @@ BFS2 (Bioimage Feature Suite 2) is a comprehensive pipeline for processing 3D+ti
 ## Version History
 
 ### v2.0.0 (2025-11-01)
-- **NEW**: Test cropping feature for faster development
+- **NEW**: 3D bounding box cropping for faster development
 - **NEW**: Comprehensive parameter documentation
 - Refactored codebase into modular structure
 - Streamlit UI for interactive processing

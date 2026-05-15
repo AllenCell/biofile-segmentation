@@ -11,7 +11,7 @@ channels:
 
 dependencies:
   # Python
-  - python=3.12
+  - python=3.13
 
   # Core scientific computing
   - numpy>=2.4
@@ -38,7 +38,7 @@ dependencies:
   - numcodecs>=0.16
 
   # Visualization
-  - napari>=0.6.6
+  - napari>=0.7.0
   - pyqt>=6.10
 
   # Utilities
@@ -53,7 +53,13 @@ dependencies:
   - pip
   - pip:
       # Cellpose 4 (for segmentation)
-      - cellpose>=4.0.8
+      - cellpose>=4.0.9
+
+      # Organelle segmentation
+      - nellie>=1.0.3
+
+      # Image processing
+      - opencv-python-headless>=4.13
 
       # Image I/O (bioio ecosystem)
       - bioio>=3.2

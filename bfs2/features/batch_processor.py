@@ -323,6 +323,89 @@ def _autotune_cp_gpu_slots(requested_slots: int, n_workers: int, sample_mask_pat
     return tuned_slots
 
 
+def _discover_timepoints(
+    masks_dir: str,
+    mask_pattern: str,
+    t_start: int = 0,
+    t_stop: int | None = None,
+) -> tuple[list[int] | None, int]:
+    """Discover timepoints from mask filenames.
+
+    Returns (timepoints, t_probe) where timepoints is a sorted list of
+    detected timepoint indices (or None if discovery failed/template pattern)
+    and t_probe is the first timepoint suitable for memory probing.
+    """
+    if "{t" in mask_pattern:
+        return None, t_start
+
+    matches = sorted(glob.glob(os.path.join(masks_dir, mask_pattern), recursive=True))
+    if not matches:
+        return None, t_start
+
+    extracted = []
+    for filepath in matches:
+        tp = _extract_timepoint_from_filename(os.path.basename(filepath))
+        if tp is not None:
+            extracted.append(tp)
+
+    if not extracted:
+        return None, t_start
+
+    extracted = sorted(set(extracted))
+    if t_stop is not None:
+        timepoints = [tp for tp in extracted if t_start <= tp <= t_stop]
+    elif t_start > 0:
+        timepoints = [tp for tp in extracted if tp >= t_start]
+    else:
+        timepoints = extracted
+
+    t_probe = min(timepoints) if timepoints else t_start
+    return timepoints, t_probe
+
+
+def _postprocess_gpu_df(
+    df: pd.DataFrame,
+    scene_id: str | None,
+    voxel_um3: float,
+    source_suffix: str,
+) -> pd.DataFrame:
+    """Post-process a GPU feature DataFrame: scene_id, voxel→µm³, suffix, rounding."""
+    if scene_id:
+        df.insert(0, "scene_id", scene_id)
+
+    # Convert voxels → µm³
+    voxel_cols = [c for c in df.columns if c.startswith("gpu_voxels_C")]
+    for c in voxel_cols:
+        ch_suffix = c.split("_C", 1)[1]
+        new_col = f"gpu_volume_um3_C{ch_suffix}{source_suffix}"
+        df[new_col] = df[c].astype(np.float64) * voxel_um3
+        df.drop(columns=[c], inplace=True)
+
+    # Add source suffix to gpu_* columns
+    if source_suffix:
+        rename_map = {}
+        for c in df.columns:
+            if c.startswith("gpu_") and "_C" in c and not c.endswith(source_suffix):
+                rename_map[c] = f"{c}{source_suffix}"
+        if rename_map:
+            df.rename(columns=rename_map, inplace=True)
+
+    # Round volume and mean columns
+    round_cols = [c for c in df.columns if "gpu_volume_um3_C" in c or "gpu_int_mean_C" in c]
+    for c in round_cols:
+        df[c] = pd.to_numeric(df[c], errors="coerce").round(3)
+
+    # Ensure integer object_id
+    if df["object_id"].dtype != np.int64 and df["object_id"].dtype != np.int32:
+        df["object_id"] = (
+            pd.to_numeric(df["object_id"], errors="coerce").astype("Int64").astype("float").astype(np.int64)
+        )
+
+    sort_cols = ["scene_id", "timepoint", "object_id"] if scene_id else ["timepoint", "object_id"]
+    df.sort_values(by=sort_cols, inplace=True)
+    return df
+
+
 def _normalize_gpu_devices(devices: list[int] | tuple[int, ...] | None, fallback: int = 0) -> list[int]:
     """Normalize GPU device IDs to a unique, stable, non-empty list."""
     if devices is None:
@@ -632,56 +715,19 @@ def run_feature_extraction(args) -> None:
     raw_args = (args.raw, args.raw_pattern, args.norm, args.p_low, args.p_high)
     mask_args = (args.masks, args.mask_pattern)
 
-    # Determine timepoints to process FIRST (before probing)
-    # For glob patterns without {t}, extract actual timepoints from filenames
-    explicit_timepoints: list[int] | None = None
-    t_probe = args.t_start  # Default probe timepoint
-    matches: list[str] = []  # Initialize for later use
-
-    # ALWAYS try to detect actual timepoints from glob for proper t_probe
-    # (even if t_stop is set, we need to know which timepoints actually exist)
-    if "{t" not in args.mask_pattern:
-        # Glob fallback - extract actual timepoints from filenames
-        # Use recursive=True to handle ** patterns for files in subdirectories
-        matches = sorted(glob.glob(os.path.join(args.masks, args.mask_pattern), recursive=True))
-        if matches:
-            # Try to extract timepoints from filenames
-            extracted_timepoints = []
-            for filepath in matches:
-                filename = os.path.basename(filepath)
-                tp = _extract_timepoint_from_filename(filename)
-                if tp is not None:
-                    extracted_timepoints.append(tp)
-
-            if extracted_timepoints:
-                # Use extracted timepoints
-                extracted_timepoints = sorted(set(extracted_timepoints))
-                original_count = len(extracted_timepoints)
-
-                # Filter by t_start and t_stop range
-                if args.t_stop is not None:
-                    # Both t_start and t_stop specified - filter by full range
-                    explicit_timepoints = [tp for tp in extracted_timepoints if args.t_start <= tp <= args.t_stop]
-                elif args.t_start > 0:
-                    # Only t_start specified (filter from start)
-                    explicit_timepoints = [tp for tp in extracted_timepoints if tp >= args.t_start]
-                else:
-                    # No range specified - use all detected timepoints
-                    explicit_timepoints = extracted_timepoints
-
-                # Log filtering if any timepoints were excluded
-                if len(explicit_timepoints) < original_count:
-                    t_range_str = f"t={args.t_start}-{args.t_stop if args.t_stop else 'end'}"
-                    sys.stderr.write(
-                        f"[info] Filtered timepoints by range ({t_range_str}): {original_count} -> {len(explicit_timepoints)}\n"
-                    )
-
-                # Use first detected timepoint for probing (critical fix!)
-                t_probe = min(explicit_timepoints) if explicit_timepoints else args.t_start
-                sys.stderr.write(
-                    f"[info] Detected timepoints from filenames: {explicit_timepoints[:10]}{'...' if len(explicit_timepoints) > 10 else ''} "
-                    f"(total: {len(explicit_timepoints)}, probe: t={t_probe})\n"
-                )
+    # Discover timepoints from mask filenames
+    explicit_timepoints, t_probe = _discover_timepoints(
+        args.masks,
+        args.mask_pattern,
+        args.t_start,
+        args.t_stop,
+    )
+    if explicit_timepoints:
+        sys.stderr.write(
+            f"[info] Detected timepoints from filenames: {explicit_timepoints[:10]}"
+            f"{'...' if len(explicit_timepoints) > 10 else ''} "
+            f"(total: {len(explicit_timepoints)}, probe: t={t_probe})\n"
+        )
 
     # Determine t_stop
     if args.t_stop is not None:
@@ -690,11 +736,10 @@ def run_feature_extraction(args) -> None:
         t_stop = 10**9  # Effectively unbounded for template patterns
     elif explicit_timepoints:
         t_stop = max(explicit_timepoints)
-    elif "{t" not in args.mask_pattern and matches:
-        # No timepoint patterns found, fall back to index-based
-        t_stop = len(matches) - 1
     else:
-        t_stop = args.t_start  # No files found
+        # Fallback: count matching files
+        matches = sorted(glob.glob(os.path.join(args.masks, args.mask_pattern), recursive=True))
+        t_stop = max(len(matches) - 1, args.t_start) if matches else args.t_start
 
     # Open output file (newline='' avoids extra blank rows on Windows CSV)
     need_header = (not args.append) or (not os.path.exists(args.out))
@@ -773,6 +818,7 @@ def run_feature_extraction(args) -> None:
             )
         if not timepoints_to_process:
             sys.stderr.write("[COMPLETE] All timepoints already processed - nothing to do\n")
+            fout.close()
             return
 
     # Progress bar setup
@@ -784,8 +830,12 @@ def run_feature_extraction(args) -> None:
     next_t = timepoints_to_process[0] if timepoints_to_process else args.t_start
 
     # Process pool with spawn context (Windows-safe)
+    # Cap workers to actual timepoint count — avoids spawning 4-8 processes
+    # for single-timepoint scenes (expensive on Windows spawn context).
+    n_tp = len(timepoints_to_process) if timepoints_to_process is not None else args.workers
+    effective_workers = min(args.workers, max(1, n_tp))
     ctx = mp.get_context("spawn")
-    with ProcessPoolExecutor(max_workers=args.workers, mp_context=ctx) as pool:
+    with ProcessPoolExecutor(max_workers=effective_workers, mp_context=ctx) as pool:
         pending = set()
 
         # Get mask_type for column naming (before submit function is defined)
@@ -876,42 +926,7 @@ def run_feature_extraction(args) -> None:
                 if df is None:
                     continue
 
-                # Add scene_id column if provided
-                if scene_id:
-                    df.insert(0, "scene_id", scene_id)
-
-                # Convert voxels → µm³ and drop voxels columns
-                # Include source suffix in column name
-                voxel_cols = [c for c in df.columns if c.startswith("gpu_voxels_C")]
-                for c in voxel_cols:
-                    ch_suffix = c.split("_C", 1)[1]
-                    new_col = f"gpu_volume_um3_C{ch_suffix}{source_suffix}"
-                    df[new_col] = df[c].astype(np.float64) * voxel_um3
-                    df.drop(columns=[c], inplace=True)
-
-                # Rename other gpu_* columns to include source suffix
-                if source_suffix:
-                    rename_map = {}
-                    for c in df.columns:
-                        if c.startswith("gpu_") and "_C" in c and not c.endswith(source_suffix):
-                            rename_map[c] = f"{c}{source_suffix}"
-                    if rename_map:
-                        df.rename(columns=rename_map, inplace=True)
-
-                # Round numeric columns to 3 decimals for requested keys
-                round_cols = [c for c in df.columns if "gpu_volume_um3_C" in c or "gpu_int_mean_C" in c]
-                for c in round_cols:
-                    df[c] = pd.to_numeric(df[c], errors="coerce").round(3)
-
-                # Ensure integer object_id for stable sort
-                if df["object_id"].dtype != np.int64 and df["object_id"].dtype != np.int32:
-                    df["object_id"] = (
-                        pd.to_numeric(df["object_id"], errors="coerce").astype("Int64").astype("float").astype(np.int64)
-                    )
-
-                # Sort within the timepoint by object_id
-                sort_cols = ["scene_id", "timepoint", "object_id"] if scene_id else ["timepoint", "object_id"]
-                df.sort_values(by=sort_cols, inplace=True)
+                df = _postprocess_gpu_df(df, scene_id, voxel_um3, source_suffix)
 
                 tp = int(df["timepoint"].iloc[0])
                 pending_by_tp[tp] = df
@@ -949,7 +964,213 @@ def run_feature_extraction(args) -> None:
     sys.stderr.write(f"[info] Done. Wrote: {args.out}\n")
 
 
+def _run_gpu_features_flat(
+    tasks: list[tuple],
+    gpu_devices: list[int],
+    gpu_slots_per_device: int,
+    workers: int,
+    prefetch: int | None,
+    mem_budget_gb: float | None,
+    project_root: Path | None = None,
+) -> dict[tuple[int, str], list[pd.DataFrame]]:
+    """Run GPU feature extraction for ALL tasks in a single flat queue.
+
+    Each task is a tuple:
+        (scene_id, scene_idx, comp_label, comp_idx, timepoint,
+         raw_args, mask_args, channels, gpu_metrics, gpu,
+         channel_threads, free_gpu_between_tp, mask_type,
+         voxel_um3, source_suffix)
+
+    Returns dict mapping (scene_idx, comp_label) -> list[DataFrame].
+    """
+    if not tasks:
+        return {}
+
+    total_tasks = len(tasks)
+    effective_workers = min(workers, max(1, total_tasks))
+
+    # Probe memory from first task
+    first = tasks[0]
+    _scene_id, _si, _cl, _ci, tp0, raw_args0, mask_args0, channels0 = first[:8]
+    try:
+        bytes_per_tp = estimate_tp_bytes(raw_args0, mask_args0, tp0, channels0[0])
+    except Exception:
+        bytes_per_tp = None
+
+    # Compute inflight cap (same logic as run_feature_extraction)
+    if bytes_per_tp is None:
+        inflight_cap = max(1, effective_workers)
+    else:
+        if mem_budget_gb is not None:
+            budget_bytes = int(mem_budget_gb * (1024**3))
+        else:
+            try:
+                import psutil
+
+                budget_bytes = int(0.40 * psutil.virtual_memory().available)
+            except Exception:
+                budget_bytes = int(8 * (1024**3))
+        max_by_ram = max(1, budget_bytes // bytes_per_tp)
+        user_prefetch = prefetch if prefetch is not None else 2 * max(1, effective_workers)
+        inflight_cap = max(1, min(max_by_ram, user_prefetch))
+    inflight_cap = max(1, min(inflight_cap, max(1, effective_workers) * 4))
+
+    sys.stderr.write(
+        f"[info] Flat queue: {total_tasks} tasks, {effective_workers} workers, "
+        f"inflight_cap={inflight_cap}, devices={gpu_devices}, "
+        f"slots_per_device={gpu_slots_per_device}\n"
+    )
+
+    # Single Manager + per-device semaphores (shared across ALL tasks)
+    manager = mp.Manager()
+    gpu_semas = (
+        {dev: manager.BoundedSemaphore(gpu_slots_per_device) for dev in gpu_devices} if gpu_slots_per_device > 0 else {}
+    )
+
+    results: dict[tuple[int, str], list[pd.DataFrame]] = {}
+    ctx = mp.get_context("spawn")
+    submit_counter = 0
+    task_idx = 0
+    task_meta: dict = {}  # future -> (scene_idx, comp_label, scene_id, voxel_um3, source_suffix)
+
+    pbar = tqdm(total=total_tasks, desc="Features (flat)", unit="task", smoothing=0.1)
+
+    with ProcessPoolExecutor(max_workers=effective_workers, mp_context=ctx) as pool:
+        pending: set = set()
+
+        def _submit_next():
+            nonlocal task_idx, submit_counter
+            if task_idx >= total_tasks:
+                return False
+            t = tasks[task_idx]
+            (
+                scene_id,
+                scene_idx,
+                comp_label,
+                _comp_idx,
+                timepoint,
+                raw_args,
+                mask_args,
+                channels,
+                gpu_metrics,
+                gpu,
+                channel_threads,
+                free_gpu_between_tp,
+                mask_type,
+                voxel_um3,
+                source_suffix,
+            ) = t
+            device = gpu_devices[submit_counter % len(gpu_devices)] if gpu else None
+            submit_counter += 1
+            task_idx += 1
+            fut = pool.submit(
+                process_timepoint,
+                timepoint,
+                raw_args,
+                mask_args,
+                channels,
+                gpu_metrics,
+                gpu,
+                channel_threads,
+                gpu_semas.get(device),
+                free_gpu_between_tp,
+                mask_type,
+                device,
+            )
+            task_meta[fut] = (scene_idx, comp_label, scene_id, voxel_um3, source_suffix)
+            pending.add(fut)
+            return True
+
+        # Fill initial window
+        while len(pending) < inflight_cap:
+            if not _submit_next():
+                break
+
+        # Drain with refill
+        while pending:
+            if is_stop_requested(project_root):
+                sys.stderr.write("\n[STOP] Cancelling flat queue...\n")
+                for f in pending:
+                    f.cancel()
+                raise StopProcessing("Stopped by user")
+
+            done, pending = wait(pending, return_when=FIRST_COMPLETED)
+            for fut in done:
+                scene_idx, comp_label, scene_id, voxel_um3, source_suffix = task_meta.pop(fut)
+                try:
+                    df = fut.result()
+                except Exception as e:
+                    sys.stderr.write(f"[warn] Task failed (scene={scene_idx}, comp={comp_label}): {e}\n")
+                    df = None
+                pbar.update(1)
+                if df is not None:
+                    df = _postprocess_gpu_df(df, scene_id, voxel_um3, source_suffix)
+                    key = (scene_idx, comp_label)
+                    results.setdefault(key, []).append(df)
+
+            # Refill
+            while len(pending) < inflight_cap:
+                if not _submit_next():
+                    break
+
+    pbar.close()
+    return results
+
+
 # ==================== NEW API BRIDGE ====================
+
+
+def _copy_latest_params_csv(output_dir: Path, masks_dir: Path) -> None:
+    """Copy the latest timestamped processing_parameters CSV to the features output dir.
+
+    The configs folder may contain multiple CSVs:
+      - processing_parameters.csv  (current/live)
+      - processing_parameters_YYYYMMDD_HHMMSS.csv  (timestamped backups)
+
+    Only the most recent timestamped version (the one used for the actual
+    processing run) is copied.
+    """
+    import shutil
+
+    # Derive project root from masks_dir (go up until we find a configs/ folder)
+    project_root = masks_dir.resolve()
+    while True:
+        if (project_root / "configs").exists():
+            break
+        if project_root == project_root.parent:
+            return
+        project_root = project_root.parent
+
+    configs_dir = project_root / "configs"
+    if not configs_dir.exists():
+        return
+
+    # Find the latest timestamped processing_parameters CSV
+    import re
+
+    ts_pattern = re.compile(r"^processing_parameters_(\d{8}_\d{6})\.csv$")
+    latest_ts = ""
+    latest_file = None
+    for f in configs_dir.iterdir():
+        m = ts_pattern.match(f.name)
+        if m and m.group(1) > latest_ts:
+            latest_ts = m.group(1)
+            latest_file = f
+
+    if latest_file is None:
+        # No timestamped version found; fall back to the base file
+        base = configs_dir / "processing_parameters.csv"
+        if base.exists():
+            latest_file = base
+        else:
+            return
+
+    try:
+        dest = output_dir / latest_file.name
+        shutil.copy2(str(latest_file), str(dest))
+        sys.stderr.write(f"[info] Copied params CSV to features dir: {latest_file.name}\n")
+    except Exception as e:
+        sys.stderr.write(f"[warn] Failed to copy params CSV: {e}\n")
 
 
 class _FeatureArgs:
@@ -1349,6 +1570,15 @@ def _process_timepoint_cp_unified(
                         else:
                             cp_results[k] = v
 
+                # Free GPU memory between compartment×channel combos to prevent
+                # accumulation across the 4-8 sequential measurements per timepoint.
+                try:
+                    import cupy as _cp_gc
+
+                    _cp_gc.get_default_memory_pool().free_all_blocks()
+                except Exception:
+                    pass
+
                 if not cp_results:
                     continue
 
@@ -1468,6 +1698,7 @@ def _run_cp_parallel(
     cp_gpu_slots: int | None = None,
     gpu_devices: list[int] | None = None,
     clear_gpu_between_timepoints: bool = False,
+    gpu_auto_tune: bool = True,
 ) -> None:
     """Run CP measurements for all timepoints in parallel (timepoint-centric).
 
@@ -1541,7 +1772,7 @@ def _run_cp_parallel(
     cp_gpu_devices = _normalize_gpu_devices(gpu_devices, fallback=0)
     requested_slots = _DEFAULT_CP_GPU_SLOTS if cp_gpu_slots is None else max(0, int(cp_gpu_slots))
     slots_per_device = requested_slots if cp_config.use_gpu else 0
-    if cp_config.use_gpu and slots_per_device > 0:
+    if cp_config.use_gpu and slots_per_device > 0 and gpu_auto_tune:
         sample_mask_path = mask_files[0] if mask_files else None
         workers_per_device = max(1, math.ceil(n_workers / max(1, len(cp_gpu_devices))))
         slots_per_device = _autotune_cp_gpu_slots(
@@ -1713,6 +1944,10 @@ def _run_cp_parallel(
                     )
                 _assert_no_duplicate_rows_by_keys(merged_df, merge_keys, "CP merge output")
 
+            # Restore numeric types for integer columns before sorting
+            for key in ["object_id", "timepoint"]:
+                if key in merged_df.columns:
+                    merged_df[key] = pd.to_numeric(merged_df[key], errors="coerce").astype("int32")
             merged_df = merged_df.sort_values(by=merge_keys).reset_index(drop=True)
             merged_df.to_csv(output_file, index=False)
             sys.stderr.write(f"[info] Merged CP measurements for {scene_id} into {output_file}\n")
@@ -1963,9 +2198,52 @@ def run_feature_extraction_pipeline(
         output_file = output_dir / f"{source_name}_features{timestamp_tag}.csv"
     else:
         output_file = output_dir / f"features{timestamp_tag}.csv"
-    first_scene = True
     total_objects = 0
     feature_names = []
+
+    # --- Helpers for parameter parsing (shared across scenes) ---
+    def _as_bool(v, default=False):
+        if v is None:
+            return default
+        if isinstance(v, bool):
+            return v
+        return str(v).strip().lower() in ("true", "1", "yes", "on")
+
+    def _as_int(v, default):
+        try:
+            return int(v)
+        except (TypeError, ValueError):
+            return default
+
+    def _detect_n_gpus() -> int:
+        try:
+            import torch
+
+            return torch.cuda.device_count() if torch.cuda.is_available() else 0
+        except Exception:
+            return 0
+
+    # Detect GPUs once (avoid per-scene re-detection overhead)
+    _gpu_device_str = str(params.get("feat_gpu_device", params.get("gpu_device", "auto")))
+    if _gpu_device_str.strip().lower() == "auto":
+        _n_gpus = _detect_n_gpus()
+        all_gpu_devices = list(range(_n_gpus)) if _n_gpus > 0 else [0]
+    else:
+        all_gpu_devices = []
+        for _tok in _gpu_device_str.split(","):
+            _tok = _tok.strip()
+            if not _tok:
+                continue
+            try:
+                all_gpu_devices.append(int(_tok))
+            except ValueError:
+                continue
+        if use_gpu and len(all_gpu_devices) <= 1:
+            _n_gpus = _detect_n_gpus()
+            if _n_gpus > 1:
+                all_gpu_devices = list(range(_n_gpus))
+                sys.stderr.write(f"[info] Auto-expanded GPU devices: {all_gpu_devices} (was: {_gpu_device_str})\n")
+    all_gpu_devices = _normalize_gpu_devices(all_gpu_devices, fallback=0)
 
     # Skip-if-exists: read existing (scene_id, timepoint) pairs from CSV
     skip_if_exists = str(params.get("feat_skip_if_exists", "False")).lower() in ("true", "1", "yes")
@@ -1986,418 +2264,497 @@ def run_feature_extraction_pipeline(
             sys.stderr.write(f"[warn] Could not read existing features CSV for skip check: {e}\n")
             existing_scene_timepoints = set()
 
-    # Process each scene
+    # Clean up leftover temp scene files from prior interrupted runs
+    for _stale in output_dir.glob("_scene_tmp_*.csv"):
+        try:
+            _stale.unlink()
+        except Exception:
+            pass
+
+    # --- Parse shared parameters once (used by all scenes) ---
+    import importlib.util
+
+    _CUPY_AVAILABLE = importlib.util.find_spec("cupy") is not None
+    gpu_enabled = _CUPY_AVAILABLE if use_gpu else False
+
+    # GPU metrics
+    gpu_basic_enabled = params.get("feat_gpu_basic_enabled", params.get("gpu_basic_enabled", True))
+    if isinstance(gpu_basic_enabled, str):
+        gpu_basic_enabled = gpu_basic_enabled.lower() == "true"
+
+    if gpu_basic_enabled:
+        basic_metrics_str = params.get(
+            "feat_basic_metrics", params.get("basic_metrics", "voxels,int_mean,int_std,min,max")
+        )
+        basic_metrics_str = _sanitize_metric_list(basic_metrics_str, _GPU_METRIC_KEYS, "voxels,int_mean,int_std")
+        all_gpu_metrics_set = {m.strip() for m in basic_metrics_str.split(",") if m.strip()}
+        if position_metrics:
+            for m in position_metrics.split(","):
+                m = m.strip()
+                if m in _GPU_METRIC_KEYS:
+                    all_gpu_metrics_set.add(m)
+        gpu_metrics_list = sorted(all_gpu_metrics_set)
+        sys.stderr.write(f"[info] GPU basic metrics enabled: {','.join(gpu_metrics_list)}\n")
+    else:
+        gpu_metrics_list = []
+        sys.stderr.write("[info] GPU basic metrics disabled\n")
+
+    # Parallelism settings
+    cpu_count = os.cpu_count() or 4
+    io_workers_param = params.get("feat_io_workers", params.get("io_workers", None))
+    compute_workers_param = params.get("feat_compute_workers", params.get("compute_workers", None))
+    prefetch_param = params.get("feat_prefetch", params.get("prefetch", None))
+    _workers = (
+        min(cpu_count, 8) if io_workers_param is None else max(1, min(_as_int(io_workers_param, min(cpu_count, 8)), 32))
+    )
+    _channels_threads = (
+        min(max(1, cpu_count // 2), 4)
+        if compute_workers_param is None
+        else max(1, min(_as_int(compute_workers_param, min(max(1, cpu_count // 2), 4)), 16))
+    )
+    _prefetch = _workers * 2 if prefetch_param is None else max(1, _as_int(prefetch_param, _workers * 2))
+
+    # GPU slots
+    gpu_slots_param = params.get("feat_gpu_slots", params.get("gpu_slots", 2))
+    _gpu_slots = max(0, _as_int(gpu_slots_param, 2)) if use_gpu else 0
+
+    # Cache clearing
+    clear_cache_param = params.get("feat_clear_cache", params.get("clear_cache", False))
+    _free_gpu_between_tp = _as_bool(clear_cache_param, default=False)
+
+    # Normalization
+    _norm = params.get("norm", "none")
+    _p_low = params.get("p_low", 1.0)
+    _p_high = params.get("p_high", 99.0)
+
+    # Channel list
+    channel_list = [int(c.strip()) for c in channel_str.split(",") if c.strip()]
+
+    # Physical calibration
+    _voxel_xy_um = params.get("voxel_xy_um", None)
+    _voxel_z_um = params.get("voxel_z_um", None)
+    xy = float(_voxel_xy_um) if _voxel_xy_um is not None else 1.0
+    z = float(_voxel_z_um) if _voxel_z_um is not None else 1.0
+    _voxel_um3 = xy * xy * z
+
+    # Source suffix for column naming
+    _source_suffix = f"_{Path(input_source).name}" if input_source else ""
+
+    # Timepoint range
+    all_tp = params.get("all_timepoints", True)
+    if isinstance(all_tp, str):
+        all_tp = all_tp.lower() in ("true", "1", "yes")
+    if all_tp:
+        _t_start, _t_stop = 0, None
+    else:
+        _t_start = int(params.get("feat_t_start", params.get("start_timepoint", 0)))
+        t_stop_raw = params.get("feat_t_stop", params.get("end_timepoint", -1))
+        _t_stop = None if str(t_stop_raw).lower() in ("auto", "-1", "", "none") else int(t_stop_raw)
+
+    # Mask pattern
+    _mask_pattern = params.get("mask_pattern_nuclei_seg", params.get("mask_pattern_nuclei", "*_cp_masks*.tif"))
+    if "*_C" in _mask_pattern and "_*_cp_masks" in _mask_pattern:
+        pass
+    elif "*" not in _mask_pattern:
+        _mask_pattern = f"*{_mask_pattern}*"
+
+    # Compartments
+    compartments_raw = params.get("compartments", ["nuclei"])
+    if isinstance(compartments_raw, str):
+        compartments_raw = [c.strip() for c in compartments_raw.split(",") if c.strip()]
+    compartments = []
+    for comp in compartments_raw:
+        if isinstance(comp, dict):
+            compartments.append(comp)
+        else:
+            compartments.append(
+                {
+                    "dir": comp,
+                    "pattern": params.get(f"feat_mask_pattern_{comp}", "*_cp_masks*.tif"),
+                    "label": _derive_compartment_label(comp),
+                }
+            )
+
+    sys.stderr.write(
+        f"[info] Runtime config: gpu_slots={_gpu_slots}, clear_cache={_free_gpu_between_tp}, "
+        f"io_workers={_workers}, compute_workers={_channels_threads}, prefetch={_prefetch}, "
+        f"devices={all_gpu_devices}\n"
+    )
+
+    # --- Enumerate ALL (scene, compartment, timepoint) tasks ---
+    def _resolve_comp_masks_dir_for(comp_idx, compartment, scene_masks_dir, scene):
+        """Resolve mask directory for a compartment."""
+        if comp_idx == 0:
+            return scene_masks_dir
+        primary_dir_parts = Path(compartments[0]["dir"]).parts
+        project_root_inferred = masks_dir
+        for _ in primary_dir_parts:
+            project_root_inferred = project_root_inferred.parent
+        comp_masks_dir = project_root_inferred / compartment["dir"]
+        if not comp_masks_dir.exists():
+            comp_masks_dir = masks_dir.parent / Path(compartment["dir"]).name
+        if scene and scene != "default" and (comp_masks_dir / scene).exists():
+            comp_masks_dir = comp_masks_dir / scene
+        return comp_masks_dir
+
+    all_tasks = []
+    # Track scene dirs for CP phase
+    scene_info: list[tuple[str, Path, Path]] = []  # (scene_id, scene_masks_dir, scene_raw_dir)
+
     for scene_idx, scene in enumerate(scenes):
         if scene:
             scene_masks_dir = masks_dir / scene
             scene_raw_dir = raw_dir / scene if (raw_dir / scene).exists() else raw_dir
-            sys.stderr.write(f"\n[info] Processing scene {scene_idx + 1}/{len(scenes)}: {scene}\n")
         else:
-            # No scene subdirectories - use root directories
             scene_masks_dir = masks_dir
             scene_raw_dir = raw_dir
             scene = "default"
-            sys.stderr.write("\n[info] Processing single scene (no subdirectories)\n")
 
-        # Build args namespace for this scene
-        args = _FeatureArgs()
+        scene_info.append((scene, scene_masks_dir, scene_raw_dir))
 
-        # Input/Output for this scene (use non-recursive patterns since we're in scene dir)
-        args.raw = str(scene_raw_dir)
-        args.raw_pattern = "*.tif"
-        args.masks = str(scene_masks_dir)
-        # Use mask pattern from params (selected in UI), with fallback to generic pattern
-        args.mask_pattern = params.get("mask_pattern_nuclei_seg", params.get("mask_pattern_nuclei", "*_cp_masks*.tif"))
-        # Handle glob patterns that include channel wildcards
-        if "*_C" in args.mask_pattern and "_*_cp_masks" in args.mask_pattern:
-            # Pattern like "*_C1_*_cp_masks*.tif" - keep it as-is for channel-specific matching
-            pass
-        elif "*" not in args.mask_pattern:
-            # If no wildcard, add one
-            args.mask_pattern = f"*{args.mask_pattern}*"
-        sys.stderr.write(f"[debug] Using mask pattern: {args.mask_pattern}\n")
-        args.out = str(output_file)
-        args.append = not first_scene  # Append after first scene
+        for comp_idx, compartment in enumerate(compartments):
+            comp_masks_dir = _resolve_comp_masks_dir_for(comp_idx, compartment, scene_masks_dir, scene)
+            if not comp_masks_dir.exists():
+                sys.stderr.write(f"[warn] Mask dir not found: {comp_masks_dir}\n")
+                continue
 
-        # Set scene_id for output
-        args.scene_id = scene
-
-        # Channels
-        args.channels = channel_str
-
-        # Timepoint range (from params or defaults)
-        # When all_timepoints is True, ignore any saved start/end range
-        all_tp = params.get("all_timepoints", True)
-        if isinstance(all_tp, str):
-            all_tp = all_tp.lower() in ("true", "1", "yes")
-
-        if all_tp:
-            args.t_start = 0
-            args.t_stop = None  # Auto-detect all timepoints
-        else:
-            # Check both feat_t_start/feat_t_stop (UI params) and start_timepoint/end_timepoint (legacy)
-            args.t_start = int(params.get("feat_t_start", params.get("start_timepoint", 0)))
-            t_stop_raw = params.get("feat_t_stop", params.get("end_timepoint", -1))
-            if str(t_stop_raw).lower() in ("auto", "-1", "", "none"):
-                args.t_stop = None  # Auto-detect
-            else:
-                args.t_stop = int(t_stop_raw)
-
-        # Normalization - default to "none" to preserve raw intensity values
-        args.norm = params.get("norm", "none")
-        args.p_low = params.get("p_low", 1.0)
-        args.p_high = params.get("p_high", 99.0)
-
-        # GPU settings (from params or defaults)
-        args.gpu = "auto" if use_gpu else "off"
-        args.require_gpu = False
-
-        # Build GPU metrics from basic_metrics + position_metrics (only if enabled)
-        # Check both UI param names (feat_*) and direct param names
-        gpu_basic_enabled = params.get("feat_gpu_basic_enabled", params.get("gpu_basic_enabled", True))
-        if isinstance(gpu_basic_enabled, str):
-            gpu_basic_enabled = gpu_basic_enabled.lower() == "true"
-
-        if gpu_basic_enabled:
-            basic_metrics = params.get(
-                "feat_basic_metrics", params.get("basic_metrics", "voxels,int_mean,int_std,min,max")
+            # Discover timepoints for this scene+compartment
+            timepoints, _ = _discover_timepoints(
+                str(comp_masks_dir),
+                compartment["pattern"],
+                _t_start,
+                _t_stop,
             )
-            # Sanitize basic_metrics - handle corrupted values (e.g., stringified lists)
-            basic_metrics = _sanitize_metric_list(basic_metrics, _GPU_METRIC_KEYS, "voxels,int_mean,int_std")
-            # Add position metrics (centroid, bbox) - these ARE supported by GPU
-            all_gpu_metrics = {m.strip() for m in basic_metrics.split(",") if m.strip()}
-            if position_metrics:
-                for m in position_metrics.split(","):
-                    m = m.strip()
-                    if m in _GPU_METRIC_KEYS:
-                        all_gpu_metrics.add(m)
-            args.gpu_metrics = ",".join(sorted(all_gpu_metrics))
-            sys.stderr.write(f"[info] GPU basic metrics enabled: {args.gpu_metrics}\n")
-        else:
-            args.gpu_metrics = ""
-            sys.stderr.write("[info] GPU basic metrics disabled\n")
-
-        # GPU settings - honor explicit params when provided
-        def _as_bool(v, default=False):
-            if v is None:
-                return default
-            if isinstance(v, bool):
-                return v
-            return str(v).strip().lower() in ("true", "1", "yes", "on")
-
-        def _as_int(v, default):
-            try:
-                return int(v)
-            except (TypeError, ValueError):
-                return default
-
-        gpu_slots_param = params.get("feat_gpu_slots", params.get("gpu_slots", 2))
-        args.gpu_slots = max(0, _as_int(gpu_slots_param, 2)) if use_gpu else 0
-
-        # Clear cache can be configured from either legacy or new params.
-        clear_cache_param = params.get("feat_clear_cache", params.get("clear_cache", False))
-        args.free_gpu_between_tp = _as_bool(clear_cache_param, default=False)
-
-        gpu_device_str = str(params.get("feat_gpu_device", params.get("gpu_device", "0")))
-        parsed_gpu_devices: list[int] = []
-        for token in gpu_device_str.split(","):
-            token = token.strip()
-            if not token:
+            if not timepoints:
                 continue
-            try:
-                parsed_gpu_devices.append(int(token))
-            except ValueError:
+
+            # Skip-if-exists filter (only for primary compartment)
+            if skip_if_exists and existing_scene_timepoints and comp_idx == 0:
+                scene_key = scene if scene else "default"
+                skip_tps = {tp for (s, tp) in existing_scene_timepoints if s == scene_key}
+                timepoints = [tp for tp in timepoints if tp not in skip_tps]
+
+            raw_args = (str(scene_raw_dir), "*.tif", _norm, _p_low, _p_high)
+            mask_args = (str(comp_masks_dir), compartment["pattern"])
+
+            for tp in timepoints:
+                all_tasks.append(
+                    (
+                        scene,  # scene_id
+                        scene_idx,  # scene_idx
+                        compartment["label"],  # comp_label
+                        comp_idx,  # comp_idx
+                        tp,  # timepoint
+                        raw_args,  # raw_args
+                        mask_args,  # mask_args
+                        channel_list,  # channels
+                        gpu_metrics_list,  # gpu_metrics
+                        gpu_enabled,  # gpu
+                        _channels_threads,  # channel_threads
+                        _free_gpu_between_tp,  # free_gpu_between_tp
+                        compartment["label"],  # mask_type
+                        _voxel_um3,  # voxel_um3
+                        _source_suffix,  # source_suffix
+                    )
+                )
+
+    # Sort tasks to interleave scenes for optimal GPU distribution
+    all_tasks.sort(key=lambda t: (t[4], t[1], t[3]))  # (timepoint, scene_idx, comp_idx)
+
+    sys.stderr.write(
+        f"[info] Enumerated {len(all_tasks)} GPU feature tasks across "
+        f"{len(scenes)} scenes × {len(compartments)} compartments\n"
+    )
+
+    # --- GPU feature extraction: single flat queue ---
+    t0_gpu_all = time.perf_counter()
+    gpu_results = _run_gpu_features_flat(
+        tasks=all_tasks,
+        gpu_devices=all_gpu_devices,
+        gpu_slots_per_device=_gpu_slots,
+        workers=_workers,
+        prefetch=_prefetch,
+        mem_budget_gb=None,
+        project_root=None,
+    )
+    sys.stderr.write(f"[timing] GPU features total: {time.perf_counter() - t0_gpu_all:.2f}s\n")
+
+    # --- Assemble per-scene CSVs from flat results ---
+    scene_csvs: list[tuple[int, Path]] = []
+    for scene_idx, (scene, _smd, _srd) in enumerate(scene_info):
+        # Primary compartment
+        primary_label = compartments[0]["label"]
+        primary_dfs = gpu_results.get((scene_idx, primary_label), [])
+        if not primary_dfs:
+            continue
+        scene_df = pd.concat(primary_dfs, ignore_index=True)
+
+        # Merge additional compartments
+        for _comp_idx_m, compartment in enumerate(compartments[1:], 1):
+            comp_dfs = gpu_results.get((scene_idx, compartment["label"]), [])
+            if not comp_dfs:
                 continue
-        args.gpu_devices = _normalize_gpu_devices(parsed_gpu_devices, fallback=0)
-        args.gpu_device = args.gpu_devices[0]
-        args.gpu_batch_size = max(
-            1,
-            _as_int(params.get("feat_gpu_batch", params.get("gpu_batch_size", 10000)), 10000),
-        )
+            comp_df = pd.concat(comp_dfs, ignore_index=True)
+            merge_keys = (
+                ["scene_id", "timepoint", "object_id"] if "scene_id" in scene_df.columns else ["timepoint", "object_id"]
+            )
+            comp_data_cols = [c for c in comp_df.columns if c not in merge_keys]
+            if comp_data_cols:
+                for k in merge_keys:
+                    scene_df[k] = scene_df[k].astype(str)
+                    comp_df[k] = comp_df[k].astype(str)
+                scene_df = _coalesce_duplicate_rows_by_keys(scene_df, merge_keys)
+                comp_df = _coalesce_duplicate_rows_by_keys(comp_df, merge_keys)
+                scene_df = scene_df.set_index(merge_keys).combine_first(comp_df.set_index(merge_keys)).reset_index()
+                for k in ["object_id", "timepoint"]:
+                    if k in scene_df.columns:
+                        scene_df[k] = pd.to_numeric(scene_df[k], errors="coerce").astype("int32")
+                sys.stderr.write(
+                    f"[info] Merged {len(comp_data_cols)} '{compartment['label']}' columns for scene {scene}\n"
+                )
 
-        # Select primary GPU device
-        if use_gpu and args.gpu_devices:
+        scene_csv = output_dir / f"_scene_tmp_{scene_idx:04d}.csv"
+        scene_df.to_csv(scene_csv, index=False)
+        scene_csvs.append((scene_idx, scene_csv))
+
+    # --- CP measurements: single batched call across ALL scenes ---
+    if cp_enabled and cp_config is not None and cp_config.any_enabled():
+        import threading as _cp_threading
+
+        neighbor_mask_path_str = str(params.get("cp_neighbor_mask_path", ""))
+        neighbor_mask_pattern_str = str(params.get("cp_neighbor_mask_pattern", ""))
+        cp_channel_specs = [
+            {"idx": ch_idx, "name": channels[ch_idx] if channels and ch_idx < len(channels) else None}
+            for ch_idx in channel_list
+        ]
+
+        # Build flat list of CP jobs: (scene_id, timepoint, compartment_specs, raw_dir, neighbor_mask_by_tp)
+        cp_jobs: list[tuple] = []
+        for si, scene_csv_path in scene_csvs:
+            sc, smd, srd = scene_info[si]
+            # Build compartment specs for this scene
+            cp_comp_specs = []
+            primary_dir_parts = Path(compartments[0]["dir"]).parts
+            cp_project_root = masks_dir
+            for _ in primary_dir_parts:
+                cp_project_root = cp_project_root.parent
+            for ci, comp in enumerate(compartments):
+                if ci == 0:
+                    cp_md = smd
+                else:
+                    cp_md = cp_project_root / comp["dir"]
+                    if not cp_md.exists():
+                        cp_md = masks_dir.parent / Path(comp["dir"]).name
+                    if sc and sc != "default" and (cp_md / sc).exists():
+                        cp_md = cp_md / sc
+                if not cp_md.exists():
+                    continue
+                cp_comp_specs.append({"masks_dir": cp_md, "pattern": comp["pattern"], "label": comp["label"]})
+            if not cp_comp_specs:
+                continue
+
+            # Discover timepoints for this scene
+            first_comp = cp_comp_specs[0]
+            mask_files = sorted(
+                list(first_comp["masks_dir"].glob(first_comp["pattern"]))
+                or list(first_comp["masks_dir"].glob("*_cp_masks*.tif"))
+                or list(first_comp["masks_dir"].glob("*_masks*.tif"))
+                or list(first_comp["masks_dir"].glob("*.tif"))
+            )
+            scene_tps = []
+            for mf in mask_files:
+                tp = _extract_timepoint_from_filename(mf.name)
+                if tp is not None:
+                    if _t_start is not None and tp < _t_start:
+                        continue
+                    if _t_stop is not None and tp > _t_stop:
+                        continue
+                    scene_tps.append(tp)
+            scene_tps = sorted(set(scene_tps))
+
+            # Build neighbor mask lookup
+            neighbor_mask_by_tp: dict[int, dict[str, Path]] = {}
+            if neighbor_mask_path_str and neighbor_mask_pattern_str:
+                candidate = output_dir / neighbor_mask_path_str
+                if not candidate.exists():
+                    candidate = masks_dir.parent / Path(neighbor_mask_path_str).name
+                if candidate.exists():
+                    scene_ndir = (
+                        (candidate / sc) if (sc and sc != "default" and (candidate / sc).exists()) else candidate
+                    )
+                    for nf in sorted(scene_ndir.glob(neighbor_mask_pattern_str)):
+                        tp = _extract_timepoint_from_filename(nf.name)
+                        if tp is not None:
+                            for cs in cp_comp_specs:
+                                neighbor_mask_by_tp.setdefault(tp, {})[cs["label"]] = nf
+
+            for tp in scene_tps:
+                cp_jobs.append((sc, si, tp, cp_comp_specs, srd, neighbor_mask_by_tp, scene_csv_path))
+
+        if cp_jobs:
+            cp_config_image_only = cp_config.make_image_only_variant()
+
+            # GPU setup: use ALL devices, 1 slot each.
+            # Each scene's CP holds masks + images across 4 compartment×channel
+            # combos (~20-25GB for large scenes). 1 slot = exclusive GPU access.
+            # With 2 GPUs: 2 scenes process simultaneously.
+            # Stream affinity is handled by device check in ensure_numpy.
+            cp_gpu_devices = _normalize_gpu_devices(all_gpu_devices, fallback=0)
+            slots_per_device = 1 if cp_config.use_gpu else 0
+            cp_gpu_semaphores = (
+                {dev: _cp_threading.BoundedSemaphore(slots_per_device) for dev in cp_gpu_devices}
+                if slots_per_device > 0
+                else {}
+            )
+
+            # Cap workers to total GPU slots — more threads just queue on the
+            # semaphore while holding large host arrays, causing OOM on the GPU
+            # when they all transfer simultaneously.
+            total_gpu_slots = max(1, slots_per_device * len(cp_gpu_devices))
+            n_cp_workers = min(total_gpu_slots, len(cp_jobs))
+            sys.stderr.write(
+                f"[info] CP batched: {len(cp_jobs)} jobs across {len(scene_csvs)} scenes, "
+                f"workers={n_cp_workers}, devices={cp_gpu_devices}, "
+                f"gpu_slots_per_device={slots_per_device}\n"
+            )
+
+            t0_cp_all = time.perf_counter()
+            # Collect results tagged by scene_idx for per-scene CSV merging
+            cp_results_by_scene: dict[int, list[pd.DataFrame]] = {}
+
+            with ThreadPoolExecutor(max_workers=n_cp_workers) as cp_executor:
+                cp_futures = {}
+                for submit_idx, job in enumerate(cp_jobs):
+                    sc, si, tp, comp_specs, raw_d, nbr_by_tp, _csv_path = job
+                    assigned_device = cp_gpu_devices[submit_idx % len(cp_gpu_devices)] if cp_config.use_gpu else None
+                    fut = cp_executor.submit(
+                        _process_timepoint_cp_unified,
+                        tp,
+                        comp_specs,
+                        cp_channel_specs,
+                        raw_d,
+                        cp_config,
+                        cp_config_image_only,
+                        sc,
+                        nbr_by_tp,
+                        cp_gpu_semaphores.get(assigned_device),
+                        assigned_device,
+                        _free_gpu_between_tp,
+                    )
+                    cp_futures[fut] = (si, sc, tp)
+
+                for future in tqdm(
+                    as_completed(cp_futures),
+                    total=len(cp_futures),
+                    desc="CP measurements",
+                    file=sys.stderr,
+                ):
+                    si, sc, tp = cp_futures[future]
+                    try:
+                        tp_dfs = future.result()
+                        cp_results_by_scene.setdefault(si, []).extend(tp_dfs)
+                    except Exception as e:
+                        sys.stderr.write(f"[warn] CP failed for scene {sc} T{tp}: {e}\n")
+
+            # GPU cleanup
+            if cp_config.use_gpu:
+                for dev in cp_gpu_devices:
+                    try:
+                        import cupy as _cp_mod
+
+                        _cp_mod.cuda.Device(int(dev)).use()
+                    except Exception:
+                        pass
+                    _cleanup_cp_gpu_resources()
+
+            sys.stderr.write(f"[timing] CP total (all scenes): {time.perf_counter() - t0_cp_all:.2f}s\n")
+
+            # Merge CP results into per-scene CSVs
+            for si, scene_csv_path in scene_csvs:
+                cp_dfs = cp_results_by_scene.get(si, [])
+                if not cp_dfs:
+                    continue
+                sc = scene_info[si][0]
+                cp_df = pd.concat(cp_dfs, ignore_index=True)
+                cp_df = cp_df.drop(columns=["cp_channel", "cp_mask_type"], errors="ignore")
+                cp_key_cols = (
+                    ["scene_id", "timepoint", "object_id"]
+                    if "scene_id" in cp_df.columns
+                    else ["timepoint", "object_id"]
+                )
+                cp_df = _coalesce_duplicate_rows_by_keys(cp_df, cp_key_cols)
+
+                if scene_csv_path.exists():
+                    try:
+                        full_df = pd.read_csv(scene_csv_path)
+                        merge_keys = ["timepoint", "object_id"]
+                        has_scene_id = "scene_id" in full_df.columns and "scene_id" in cp_df.columns
+                        if has_scene_id:
+                            merge_keys = ["scene_id", "timepoint", "object_id"]
+                        for key in merge_keys:
+                            if key in full_df.columns:
+                                full_df[key] = full_df[key].astype(str)
+                            if key in cp_df.columns:
+                                cp_df[key] = cp_df[key].astype(str)
+                        full_df = _coalesce_duplicate_rows_by_keys(full_df, merge_keys)
+                        cp_df = _coalesce_duplicate_rows_by_keys(cp_df, merge_keys)
+                        # Drop existing cp_ columns, merge fresh
+                        cp_cols = [c for c in full_df.columns if c.startswith("cp_")]
+                        if cp_cols:
+                            full_df = full_df.drop(columns=cp_cols)
+                        merged_df = full_df.merge(cp_df, on=merge_keys, how="left")
+                        merged_df = _coalesce_duplicate_rows_by_keys(merged_df, merge_keys)
+                        for k in ["object_id", "timepoint"]:
+                            if k in merged_df.columns:
+                                merged_df[k] = pd.to_numeric(merged_df[k], errors="coerce").astype("int32")
+                        merged_df.to_csv(scene_csv_path, index=False)
+                        sys.stderr.write(f"[info] Merged CP measurements for {sc} into {scene_csv_path.name}\n")
+                    except Exception as e:
+                        sys.stderr.write(f"[warn] CP merge failed for scene {sc}: {e}\n")
+
+    # --- Concatenate per-scene CSVs into final output ---
+    scene_csvs.sort(key=lambda x: x[0])
+    if scene_csvs:
+        _dfs = []
+        for _, _csv_path in scene_csvs:
+            if _csv_path.exists():
+                try:
+                    _dfs.append(pd.read_csv(_csv_path))
+                except Exception as _e:
+                    sys.stderr.write(f"[warn] Failed to read scene CSV {_csv_path}: {_e}\n")
+        if _dfs:
+            _final_df = pd.concat(_dfs, ignore_index=True)
+            _final_df.to_csv(output_file, index=False)
+            sys.stderr.write(f"[info] Combined {len(_dfs)} scene(s) -> {len(_final_df)} rows in {output_file.name}\n")
+        for _, _csv_path in scene_csvs:
             try:
-                import cupy as _cp
-
-                _cp.cuda.Device(args.gpu_device).use()
-                sys.stderr.write(f"[info] Using GPU device(s): {args.gpu_devices}\n")
+                if _csv_path.exists():
+                    _csv_path.unlink()
             except Exception:
                 pass
 
-        # Parallelism - honor explicit params; otherwise auto-detect
-        cpu_count = os.cpu_count() or 4
-
-        io_workers_param = params.get("feat_io_workers", params.get("io_workers", None))
-        compute_workers_param = params.get("feat_compute_workers", params.get("compute_workers", None))
-        prefetch_param = params.get("feat_prefetch", params.get("prefetch", None))
-
-        if io_workers_param is None:
-            args.workers = min(cpu_count, 8)
-        else:
-            args.workers = max(1, min(_as_int(io_workers_param, min(cpu_count, 8)), 32))
-
-        if compute_workers_param is None:
-            args.channels_threads = min(max(1, cpu_count // 2), 4)
-        else:
-            args.channels_threads = max(
-                1,
-                min(_as_int(compute_workers_param, min(max(1, cpu_count // 2), 4)), 16),
-            )
-
-        if prefetch_param is None:
-            args.prefetch = args.workers * 2
-        else:
-            args.prefetch = max(1, _as_int(prefetch_param, args.workers * 2))
-
-        # Memory - auto-detect from system (None = auto)
-        args.mem_budget_gb = None  # Let the system auto-detect available RAM
-
-        sys.stderr.write(
-            f"[info] Runtime config: gpu_slots={args.gpu_slots}, clear_cache={args.free_gpu_between_tp}, "
-            f"io_workers={args.workers}, compute_workers={args.channels_threads}, prefetch={args.prefetch}\n"
-        )
-
-        # Physical calibration (from params or defaults)
-        args.voxel_xy_um = params.get("voxel_xy_um", None)
-        args.voxel_z_um = params.get("voxel_z_um", None)
-
-        # Skip-if-exists: pass existing timepoints for this scene to filter
-        if skip_if_exists and existing_scene_timepoints:
-            # Extract timepoints that exist for this scene
-            scene_key = scene if scene else "default"
-            args.skip_timepoints = {tp for (s, tp) in existing_scene_timepoints if s == scene_key}
-            if args.skip_timepoints:
-                sys.stderr.write(
-                    f"[info] Skip-if-exists: {len(args.skip_timepoints)} timepoints already processed for scene {scene_key}\n"
-                )
-        else:
-            args.skip_timepoints = set()
-
+    # Split output by scene if requested
+    split_by_scene = str(params.get("split_by_scene", "false")).lower() in ("true", "1", "yes")
+    per_scene_files: list[Path] = []
+    if split_by_scene and output_file.exists():
         try:
-            # Get compartments (mask directories) to process
-            compartments_raw = params.get("compartments", ["nuclei"])
-            if isinstance(compartments_raw, str):
-                compartments_raw = [c.strip() for c in compartments_raw.split(",") if c.strip()]
+            full_df = pd.read_csv(output_file)
+            if "scene_id" in full_df.columns:
+                import re as _re
 
-            compartments = []
-            for comp in compartments_raw:
-                if isinstance(comp, dict):
-                    compartments.append(comp)
-                else:
-                    compartments.append(
-                        {
-                            "dir": comp,
-                            "pattern": params.get(f"feat_mask_pattern_{comp}", "*_cp_masks*.tif"),
-                            "label": _derive_compartment_label(comp),
-                        }
-                    )
-            # NO dedup — same dir with different patterns = distinct compartments
-
-            # Run GPU feature extraction for EACH compartment
-            # Each compartment is wrapped in its own try/except so a failure
-            # in one compartment doesn't prevent CP measurements from running.
-            for comp_idx, compartment in enumerate(compartments):
-                comp_dir = compartment["dir"]
-                comp_mask_pattern = compartment["pattern"]
-                comp_label = compartment["label"]
-
-                # Resolve mask directory for this compartment.
-                # Compartment dirs from the UI are relative to the project
-                # root (output_dir), e.g. "segmented/X".  The primary
-                # compartment (comp_idx==0) already has its dir set.
-                if comp_idx == 0:
-                    comp_masks_dir = scene_masks_dir
-                else:
-                    # Resolve relative to project root (output_dir)
-                    comp_masks_dir = output_dir / comp_dir
-                    if not comp_masks_dir.exists():
-                        # Also try as sibling of the primary masks dir
-                        comp_masks_dir = masks_dir.parent / Path(comp_dir).name
-                    # Add scene subdirectory if applicable
-                    if scene and scene != "default" and (comp_masks_dir / scene).exists():
-                        comp_masks_dir = comp_masks_dir / scene
-
-                if not comp_masks_dir.exists():
-                    sys.stderr.write(f"[warn] GPU compartment mask directory not found: {comp_masks_dir}\n")
-                    continue
-
-                sys.stderr.write(
-                    f"[info] GPU features: compartment '{comp_label}' "
-                    f"(masks: {comp_masks_dir}, pattern: {comp_mask_pattern})\n"
-                )
-
-                # Update args for this compartment
-                args.masks = str(comp_masks_dir)
-                args.mask_pattern = comp_mask_pattern
-                args.mask_type = comp_label
-
-                t0_gpu = time.perf_counter()
-
-                try:
-                    if comp_idx == 0:
-                        # First compartment: write (or append) normally
-                        args.append = not first_scene
-                        args.out = str(output_file)
-                        run_feature_extraction(args)
-                        # Save debug CSV for first compartment
-                        debug_dir = output_file.parent / "debug"
-                        debug_dir.mkdir(exist_ok=True)
-                        debug_csv = debug_dir / f"features_debug_{comp_label}.csv"
-                        if output_file.exists():
-                            try:
-                                import shutil
-
-                                shutil.copy2(output_file, debug_csv)
-                            except Exception:
-                                pass
-                    else:
-                        # Subsequent compartments: write to a temp file,
-                        # then merge as NEW COLUMNS on (scene_id, timepoint,
-                        # object_id) so nuclei and cell features share rows.
-                        import tempfile
-
-                        tmp_fd, tmp_path = tempfile.mkstemp(suffix=".csv")
-                        os.close(tmp_fd)
-                        try:
-                            args.append = False
-                            args.out = tmp_path
-                            run_feature_extraction(args)
-
-                            # Save debug CSV for this compartment before merge
-                            debug_dir = output_file.parent / "debug"
-                            debug_dir.mkdir(exist_ok=True)
-                            debug_csv = debug_dir / f"features_debug_{comp_label}.csv"
-                            if Path(tmp_path).exists():
-                                try:
-                                    import shutil
-
-                                    shutil.copy2(tmp_path, debug_csv)
-                                except Exception:
-                                    pass
-
-                            # Merge temp results into main CSV as columns
-                            if Path(tmp_path).exists() and output_file.exists() and os.path.getsize(tmp_path) > 0:
-                                comp_df = pd.read_csv(tmp_path)
-                                if not comp_df.empty:
-                                    main_df = pd.read_csv(output_file)
-                                    merge_keys = ["timepoint", "object_id"]
-                                    if "scene_id" in main_df.columns and "scene_id" in comp_df.columns:
-                                        merge_keys = ["scene_id", "timepoint", "object_id"]
-                                    # Keep only new columns (+ keys) from compartment
-                                    new_cols = [c for c in comp_df.columns if c not in main_df.columns]
-                                    if new_cols:
-                                        comp_subset = comp_df[merge_keys + new_cols].copy()
-                                        for k in merge_keys:
-                                            main_df[k] = main_df[k].astype(str)
-                                            comp_subset[k] = comp_subset[k].astype(str)
-                                        main_df = _coalesce_duplicate_rows_by_keys(main_df, merge_keys)
-                                        comp_subset = _coalesce_duplicate_rows_by_keys(comp_subset, merge_keys)
-                                        main_df = main_df.merge(comp_subset, on=merge_keys, how="left")
-                                        merged_rows_before = len(main_df)
-                                        main_df = _coalesce_duplicate_rows_by_keys(main_df, merge_keys)
-                                        if len(main_df) != merged_rows_before:
-                                            sys.stderr.write(
-                                                f"[warn] Coalesced post-merge duplicates for '{comp_label}': "
-                                                f"{merged_rows_before} -> {len(main_df)} on keys {merge_keys}\n"
-                                            )
-                                        _assert_no_duplicate_rows_by_keys(
-                                            main_df,
-                                            merge_keys,
-                                            f"GPU compartment merge ({comp_label})",
-                                        )
-                                        main_df.to_csv(output_file, index=False)
-                                        sys.stderr.write(
-                                            f"[info] Merged {len(new_cols)} '{comp_label}' columns into features CSV\n"
-                                        )
-                        finally:
-                            if Path(tmp_path).exists():
-                                os.unlink(tmp_path)
-                except Exception as comp_err:
-                    sys.stderr.write(f"[warn] GPU features failed for compartment '{comp_label}': {comp_err}\n")
-
-                sys.stderr.write(
-                    f"[timing] GPU features ({comp_label}, scene {scene}): {time.perf_counter() - t0_gpu:.2f}s\n"
-                )
-
-            first_scene = False  # After first scene, append to output file
-
-            # Run CellProfiler measurements if enabled
-            if cp_enabled and cp_config is not None and cp_config.any_enabled():
-                channel_indices = [int(c.strip()) for c in channel_str.split(",") if c.strip()]
-
-                # Build compartment specs for _run_cp_parallel
-                cp_compartment_specs = []
-                for comp_i, compartment in enumerate(compartments):
-                    if comp_i == 0:
-                        cp_masks_dir = scene_masks_dir
-                    else:
-                        cp_masks_dir = output_dir / compartment["dir"]
-                        if not cp_masks_dir.exists():
-                            cp_masks_dir = masks_dir.parent / Path(compartment["dir"]).name
-                        if scene and scene != "default" and (cp_masks_dir / scene).exists():
-                            cp_masks_dir = cp_masks_dir / scene
-                    if not cp_masks_dir.exists():
-                        sys.stderr.write(f"[warn] CP compartment mask dir not found: {cp_masks_dir}\n")
-                        continue
-                    cp_compartment_specs.append(
-                        {"masks_dir": cp_masks_dir, "pattern": compartment["pattern"], "label": compartment["label"]}
-                    )
-
-                # Build channel specs
-                cp_channel_specs = [
-                    {"idx": ch_idx, "name": channels[ch_idx] if channels and ch_idx < len(channels) else None}
-                    for ch_idx in channel_indices
-                ]
-
-                # Resolve neighbor mask directories
-                neighbor_mask_path_str = str(params.get("cp_neighbor_mask_path", ""))
-                neighbor_mask_pattern_str = str(params.get("cp_neighbor_mask_pattern", ""))
-                neighbor_masks_dirs: dict[str, Path | None] = {}
-                if neighbor_mask_path_str:
-                    candidate = output_dir / neighbor_mask_path_str
-                    if not candidate.exists():
-                        candidate = masks_dir.parent / Path(neighbor_mask_path_str).name
-                    if candidate.exists():
-                        scene_ndir = (
-                            (candidate / scene)
-                            if (scene and scene != "default" and (candidate / scene).exists())
-                            else candidate
-                        )
-                        for cs in cp_compartment_specs:
-                            neighbor_masks_dirs[cs["label"]] = scene_ndir
-
-                cp_gpu_slots_param = params.get(
-                    "cp_gpu_slots",
-                    params.get("feat_cp_gpu_slots", params.get("feat_gpu_slots", params.get("gpu_slots", 2))),
-                )
-                cp_gpu_slots = max(0, _as_int(cp_gpu_slots_param, max(1, args.gpu_slots or 1))) if use_gpu else 0
-
-                t0_cp = time.perf_counter()
-                _run_cp_parallel(
-                    compartment_specs=cp_compartment_specs,
-                    channel_specs=cp_channel_specs,
-                    raw_dir=scene_raw_dir,
-                    output_file=output_file,
-                    cp_config=cp_config,
-                    scene_id=scene,
-                    t_start=args.t_start,
-                    t_stop=args.t_stop,
-                    neighbor_masks_dirs=neighbor_masks_dirs,
-                    neighbor_mask_pattern=neighbor_mask_pattern_str,
-                    cp_gpu_slots=cp_gpu_slots,
-                    gpu_devices=getattr(args, "gpu_devices", [getattr(args, "gpu_device", 0)]),
-                    clear_gpu_between_timepoints=bool(args.free_gpu_between_tp),
-                )
-                sys.stderr.write(f"[timing] CP measurements (scene {scene}): {time.perf_counter() - t0_cp:.2f}s\n")
-                _clear_image_cache()
-
+                scene_groups = full_df.groupby("scene_id", sort=True)
+                for scene_name, scene_df in scene_groups:
+                    safe_scene = _re.sub(r'[<>:"/\\|?*]+', "_", str(scene_name)).strip(" .")
+                    safe_scene = safe_scene or "scene"
+                    scene_csv = output_file.with_name(f"{output_file.stem}_{safe_scene}.csv")
+                    scene_df.to_csv(scene_csv, index=False)
+                    per_scene_files.append(scene_csv)
+                    sys.stderr.write(f"[info] Split scene '{scene_name}': {len(scene_df)} rows -> {scene_csv.name}\n")
         except Exception as e:
-            import logging
+            sys.stderr.write(f"[warn] Failed to split output by scene: {e}\n")
 
-            logging.getLogger(__name__).error(f"Feature extraction failed for scene {scene}: {e}")
-            # Continue to next scene instead of failing completely
-            continue
+    # Copy the latest timestamped processing_parameters CSV to features dir
+    _copy_latest_params_csv(output_dir, masks_dir)
 
     # Read final output to get statistics
     if output_file.exists():
@@ -2413,9 +2770,12 @@ def run_feature_extraction_pipeline(
         num_features = 0
         feature_names = []
 
-    return {
+    result = {
         "num_objects": total_objects,
         "num_features": num_features,
         "feature_names": feature_names,
         "output_path": output_file,
     }
+    if per_scene_files:
+        result["per_scene_files"] = [str(p) for p in per_scene_files]
+    return result

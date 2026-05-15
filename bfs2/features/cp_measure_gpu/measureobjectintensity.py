@@ -236,31 +236,34 @@ def get_intensity_gpu(masks: np.ndarray, pixels: np.ndarray, use_gpu: bool | Non
     # =========================================================================
     Z, Y, X = masks_gpu.shape
 
-    # Use broadcasting to create coordinates efficiently (no full grid allocation)
-    z_coords = cp.arange(Z, dtype=cp.float32)[:, None, None]
-    y_coords = cp.arange(Y, dtype=cp.float32)[None, :, None]
-    x_coords = cp.arange(X, dtype=cp.float32)[None, None, :]
-
-    # Broadcast and flatten for weighted sums
-    z_flat = cp.broadcast_to(z_coords, (Z, Y, X)).ravel()
-    y_flat = cp.broadcast_to(y_coords, (Z, Y, X)).ravel()
-    x_flat = cp.broadcast_to(x_coords, (Z, Y, X)).ravel()
+    # Compute flat coordinate arrays from linear indices — avoids materializing
+    # full Z×Y×X grids (which cost 248MB each at 62M voxels).
+    plane = Y * X
+    flat_idx = cp.arange(Z * Y * X, dtype=cp.int64)
+    z_flat = (flat_idx // plane).astype(cp.float32)
+    y_flat = ((flat_idx % plane) // X).astype(cp.float32)
+    x_flat = (flat_idx % X).astype(cp.float32)
+    del flat_idx  # Free the int64 index array immediately
 
     # Intensity-weighted coordinate sums (for center of mass)
-    weighted_pixels = pixels_valid * fg_mask.astype(cp.float32)
+    fg_f32 = fg_mask.astype(cp.float32)
+    weighted_pixels = pixels_valid * fg_f32
     sum_z_weighted = cp.bincount(masks_flat, weights=weighted_pixels * z_flat, minlength=max_label + 1)
     sum_y_weighted = cp.bincount(masks_flat, weights=weighted_pixels * y_flat, minlength=max_label + 1)
     sum_x_weighted = cp.bincount(masks_flat, weights=weighted_pixels * x_flat, minlength=max_label + 1)
+    del weighted_pixels
 
     # Center of mass (intensity-weighted)
     cmi_z = safe_div(sum_z_weighted, sums)
     cmi_y = safe_div(sum_y_weighted, sums)
     cmi_x = safe_div(sum_x_weighted, sums)
+    del sum_z_weighted, sum_y_weighted, sum_x_weighted
 
     # Geometric center (unweighted)
-    sum_z = cp.bincount(masks_flat, weights=z_flat * fg_mask.astype(cp.float32), minlength=max_label + 1)
-    sum_y = cp.bincount(masks_flat, weights=y_flat * fg_mask.astype(cp.float32), minlength=max_label + 1)
-    sum_x = cp.bincount(masks_flat, weights=x_flat * fg_mask.astype(cp.float32), minlength=max_label + 1)
+    sum_z = cp.bincount(masks_flat, weights=z_flat * fg_f32, minlength=max_label + 1)
+    sum_y = cp.bincount(masks_flat, weights=y_flat * fg_f32, minlength=max_label + 1)
+    sum_x = cp.bincount(masks_flat, weights=x_flat * fg_f32, minlength=max_label + 1)
+    del z_flat, y_flat, x_flat, fg_f32
 
     cm_z = safe_div(sum_z, counts)
     cm_y = safe_div(sum_y, counts)
@@ -337,10 +340,11 @@ def get_intensity_gpu(masks: np.ndarray, pixels: np.ndarray, use_gpu: bool | Non
             mad_arr[label_int] = cp.partition(mad_values, n // 2)[n // 2]
 
             # Maximum intensity position (last element in sorted segment = max)
-            max_flat_idx = sorted_indices[s + n - 1]
-            max_pos_z[label_int] = z_flat[max_flat_idx]
-            max_pos_y[label_int] = y_flat[max_flat_idx]
-            max_pos_x[label_int] = x_flat[max_flat_idx]
+            # Compute z/y/x from flat index to avoid keeping full coordinate arrays
+            max_fi = int(sorted_indices[s + n - 1])
+            max_pos_z[label_int] = max_fi // plane
+            max_pos_y[label_int] = (max_fi % plane) // X
+            max_pos_x[label_int] = max_fi % X
 
     # =========================================================================
     # EXTRACT RESULTS for labels 1..max_label (index 0 is background)

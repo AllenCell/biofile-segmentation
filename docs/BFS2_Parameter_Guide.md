@@ -220,7 +220,7 @@ Test cropping uses GPU-accelerated bounding box detection to find cell-containin
 
 #### `crop_enabled` (bool)
 - **Default:** `False`
-- **Purpose:** Enable test cropping
+- **Purpose:** Enable 3D bounding box cropping
 - **When to use:**
   - Development/testing phase
   - Parameter tuning (iterate quickly)
@@ -832,7 +832,27 @@ Only used when `denoise_method="Constant Rescaling"`:
 - **Purpose:** Use cropped volumes (*_Crop folders) for segmentation
 - **Only works if:** Crop was enabled and calculated in Load Data tab
 
-### 7.2 Core Settings
+### 7.2 Structure Segmentation (Nellie)
+
+Structure segmentation runs **alongside** Cellpose nuclei/cell segmentation (not instead of). Enable it to get organelle-level labels in addition to nuclei/cell masks.
+
+For practical tuning advice, see **[Nellie Structure Segmentation Tuning](nellie_structure_tuning.md)**.
+
+#### `seg_structure_enable` (bool)
+- **Default:** `False`
+- **Purpose:** Enable structure/organelle segmentation using Nellie
+- **Note:** When enabled, Nellie runs after Cellpose completes. Both outputs are saved independently.
+
+#### `nellie_label_level` (str)
+- **Default:** `"organelle"`
+- **Options:** `"organelle"` | `"branch"`
+- **Purpose:** Which Nellie label level to use as primary output for downstream tracking/features
+- **Label levels:**
+  - **`"organelle"`**: Instance labels from adaptive thresholding. One label per detected organelle.
+  - **`"branch"`**: Skeleton branch labels from network analysis. One label per branch segment within each organelle.
+- **Note:** Both label levels are always computed and saved regardless of this setting. This only controls which is used as the primary segmentation output.
+
+### 7.3 Core Settings
 
 #### `seg_model_nuc` (str)
 - **Default:** `""`

@@ -66,6 +66,16 @@ except ImportError:
         return iterable
 
 
+def _resolve_search_radius(
+    search_radius: float | str | None,
+    mask_files: list[str | Path],
+) -> float:
+    """Resolve tracking search radius, estimating from masks when set to ``auto``."""
+    if search_radius is None or (isinstance(search_radius, str) and search_radius.lower() == "auto"):
+        return estimate_search_radius([str(path) for path in mask_files], sample_size=5)
+    return float(search_radius)
+
+
 def process_position_group(
     position_key: tuple[str, str],
     file_list: list[tuple[str, int]],
@@ -114,7 +124,8 @@ def process_position_group(
             pass
 
     # Extract parameters
-    search_radius = params.get("search_radius", 20.0)
+    search_radius = _resolve_search_radius(params.get("search_radius", 20.0), [fp for fp, _ in file_list])
+    params["search_radius"] = search_radius
     tracking_method = params.get("tracking_method", "overlap")
     gap_closing = params.get("gap_closing", True)
     max_gap_length = int(params.get("max_gap_length", params.get("gap_frames", 3)))
@@ -159,7 +170,7 @@ def process_position_group(
     # Initialize tracker
     with bind_gpu_device(gpu_device):
         tracker = NucleusTracker(
-            search_radius=float(search_radius),
+            search_radius=search_radius,
             cost_weights=[0.7, 0.2, 0.1],  # Default weights
             enable_mitosis=enable_mitosis,
             enable_gap_closing=gap_closing,
@@ -614,11 +625,8 @@ def run_tracking(
                 output_callback("Estimating search radius...")
             except Exception:
                 pass
-        search_radius = estimate_search_radius([str(f) for f in mask_files], sample_size=5)
-        params["search_radius"] = search_radius
-    else:
-        search_radius = float(search_radius)
-        params["search_radius"] = search_radius
+    search_radius = _resolve_search_radius(search_radius, mask_files)
+    params["search_radius"] = search_radius
 
     logger.info(f"Search radius: {search_radius:.2f} pixels")
 
@@ -655,7 +663,9 @@ def run_tracking(
         logger.info(f"After filtering: {len(grouped_files)} groups")
 
     # Skip-if-exists pre-filtering: remove position groups that already have tracking output
-    skip_if_exists = str(params.get("track_skip_if_exists", "False")).lower() in ("true", "1", "yes")
+    skip_if_exists = str(
+        params.get("track_skip_existing", params.get("track_skip_if_exists", "False"))
+    ).lower() in ("true", "1", "yes")
     single_channel = params.get("single_channel", False)
     if skip_if_exists:
         original_count = len(grouped_files)

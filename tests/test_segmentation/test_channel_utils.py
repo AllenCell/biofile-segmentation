@@ -56,10 +56,7 @@ class TestStandardizeToZCYX:
     @pytest.mark.unit
     def test_3d_input_passthrough(self, volume_3d):
         """Test that 3D input passes through unchanged."""
-        is_mc, out, axis = standardize_to_zcyx(
-            volume_3d,
-            multichannel_input=False
-        )
+        is_mc, out, axis = standardize_to_zcyx(volume_3d, multichannel_input=False)
 
         assert is_mc is False
         assert out is volume_3d
@@ -69,10 +66,7 @@ class TestStandardizeToZCYX:
     @pytest.mark.unit
     def test_3d_input_multichannel_false(self, volume_3d):
         """Test 3D input with multichannel_input=False."""
-        is_mc, out, axis = standardize_to_zcyx(
-            volume_3d,
-            multichannel_input=False
-        )
+        is_mc, out, axis = standardize_to_zcyx(volume_3d, multichannel_input=False)
 
         assert is_mc is False
         assert out.shape == (50, 512, 512)
@@ -81,11 +75,7 @@ class TestStandardizeToZCYX:
     @pytest.mark.unit
     def test_4d_zcyx_keep_multichannel(self, volume_4d_zcyx):
         """Test 4D Z,C,Y,X input keeping multichannel."""
-        is_mc, out, axis = standardize_to_zcyx(
-            volume_4d_zcyx,
-            multichannel_input=True,
-            explicit_channel_axis=1
-        )
+        is_mc, out, axis = standardize_to_zcyx(volume_4d_zcyx, multichannel_input=True, explicit_channel_axis=1)
 
         assert is_mc is True
         assert out.shape == (50, 3, 512, 512)  # Z,C,Y,X unchanged
@@ -94,11 +84,7 @@ class TestStandardizeToZCYX:
     @pytest.mark.unit
     def test_4d_czyx_convert_to_zcyx(self, volume_4d_czyx):
         """Test 4D C,Z,Y,X input converted to Z,C,Y,X."""
-        is_mc, out, axis = standardize_to_zcyx(
-            volume_4d_czyx,
-            multichannel_input=True,
-            explicit_channel_axis=0
-        )
+        is_mc, out, axis = standardize_to_zcyx(volume_4d_czyx, multichannel_input=True, explicit_channel_axis=0)
 
         assert is_mc is True
         assert out.shape == (50, 3, 512, 512)  # Transposed to Z,C,Y,X
@@ -112,7 +98,7 @@ class TestStandardizeToZCYX:
             multichannel_input=False,
             input_channel_handling="select",
             input_channel_index=1,
-            explicit_channel_axis=1
+            explicit_channel_axis=1,
         )
 
         assert is_mc is False
@@ -129,7 +115,7 @@ class TestStandardizeToZCYX:
             multichannel_input=False,
             input_channel_handling="select",
             input_channel_index=2,
-            explicit_channel_axis=0
+            explicit_channel_axis=0,
         )
 
         assert is_mc is False
@@ -142,10 +128,7 @@ class TestStandardizeToZCYX:
     def test_4d_zcyx_reduce_by_max(self, volume_4d_zcyx):
         """Test 4D Z,C,Y,X reduced to 3D by max projection."""
         is_mc, out, axis = standardize_to_zcyx(
-            volume_4d_zcyx,
-            multichannel_input=False,
-            input_channel_handling="max",
-            explicit_channel_axis=1
+            volume_4d_zcyx, multichannel_input=False, input_channel_handling="max", explicit_channel_axis=1
         )
 
         assert is_mc is False
@@ -158,10 +141,7 @@ class TestStandardizeToZCYX:
     def test_4d_czyx_reduce_by_max(self, volume_4d_czyx):
         """Test 4D C,Z,Y,X reduced to 3D by max projection."""
         is_mc, out, axis = standardize_to_zcyx(
-            volume_4d_czyx,
-            multichannel_input=False,
-            input_channel_handling="max",
-            explicit_channel_axis=0
+            volume_4d_czyx, multichannel_input=False, input_channel_handling="max", explicit_channel_axis=0
         )
 
         assert is_mc is False
@@ -179,7 +159,7 @@ class TestStandardizeToZCYX:
         is_mc, out, axis = standardize_to_zcyx(
             vol,
             multichannel_input=True,
-            explicit_channel_axis=None  # Auto-detect
+            explicit_channel_axis=None,  # Auto-detect
         )
 
         assert is_mc is True
@@ -195,7 +175,7 @@ class TestStandardizeToZCYX:
         is_mc, out, axis = standardize_to_zcyx(
             vol,
             multichannel_input=True,
-            explicit_channel_axis=None  # Auto-detect
+            explicit_channel_axis=None,  # Auto-detect
         )
 
         assert is_mc is True
@@ -226,7 +206,7 @@ class TestStandardizeToZCYX:
             multichannel_input=False,
             input_channel_handling="select",
             input_channel_index=99,  # Out of bounds
-            explicit_channel_axis=1
+            explicit_channel_axis=1,
         )
 
         assert is_mc is False
@@ -254,25 +234,20 @@ class TestExtractROISourceVolume:
     @pytest.mark.unit
     def test_4d_select_channel(self, volume_4d_zcyx):
         """Test 4D volume channel selection."""
-        out = extract_roi_source_volume(
-            volume_4d_zcyx,
-            roi_source="channel",
-            roi_source_channel_index=1
-        )
+        out = extract_roi_source_volume(volume_4d_zcyx, roi_source="channel", roi_source_channel_index=1)
 
         assert out.shape == (50, 512, 512)
         np.testing.assert_array_equal(out, volume_4d_zcyx[:, 1, :, :])
 
     @pytest.mark.unit
     def test_4d_max_projection(self, volume_4d_zcyx):
-        """Test 4D volume max projection."""
-        out = extract_roi_source_volume(
-            volume_4d_zcyx,
-            roi_source="max"
-        )
+        """Test 4D volume max projection excludes brightfield (channel 0)."""
+        out = extract_roi_source_volume(volume_4d_zcyx, roi_source="max")
 
         assert out.shape == (50, 512, 512)
-        np.testing.assert_array_equal(out, volume_4d_zcyx.max(axis=1))
+        # Max projection excludes brightfield channel (default channel 0)
+        expected = volume_4d_zcyx[:, 1:, :, :].max(axis=1)
+        np.testing.assert_array_equal(out, expected)
 
     @pytest.mark.unit
     def test_4d_invalid_channel_fallback_to_max(self, volume_4d_zcyx):
@@ -280,7 +255,7 @@ class TestExtractROISourceVolume:
         out = extract_roi_source_volume(
             volume_4d_zcyx,
             roi_source="channel",
-            roi_source_channel_index=99  # Out of bounds
+            roi_source_channel_index=99,  # Out of bounds
         )
 
         assert out.shape == (50, 512, 512)
@@ -306,16 +281,8 @@ class TestExtractVisualizationVolume:
     @pytest.mark.unit
     def test_identical_to_roi_source(self, volume_4d_zcyx):
         """Test that it behaves identically to extract_roi_source_volume."""
-        roi_out = extract_roi_source_volume(
-            volume_4d_zcyx,
-            roi_source="channel",
-            roi_source_channel_index=1
-        )
-        viz_out = extract_visualization_volume(
-            volume_4d_zcyx,
-            roi_source="channel",
-            roi_source_channel_index=1
-        )
+        roi_out = extract_roi_source_volume(volume_4d_zcyx, roi_source="channel", roi_source_channel_index=1)
+        viz_out = extract_visualization_volume(volume_4d_zcyx, roi_source="channel", roi_source_channel_index=1)
 
         np.testing.assert_array_equal(roi_out, viz_out)
 
@@ -337,10 +304,7 @@ class TestSelectSegmentationInputPath:
         raw_file.touch()
 
         result = select_segmentation_input_path(
-            raw_path=raw_file,
-            project_root=tmp_path,
-            use_denoised=True,
-            custom_input_path=str(custom_file)
+            raw_path=raw_file, project_root=tmp_path, use_denoised=True, custom_input_path=str(custom_file)
         )
 
         assert result == custom_file
@@ -350,9 +314,7 @@ class TestSelectSegmentationInputPath:
         """Test that nonexistent custom path raises error."""
         with pytest.raises(FileNotFoundError, match="Custom input path does not exist"):
             select_segmentation_input_path(
-                raw_path=tmp_path / "raw.nd2",
-                project_root=tmp_path,
-                custom_input_path="/nonexistent/path.tiff"
+                raw_path=tmp_path / "raw.nd2", project_root=tmp_path, custom_input_path="/nonexistent/path.tiff"
             )
 
     @pytest.mark.unit
@@ -364,10 +326,7 @@ class TestSelectSegmentationInputPath:
         channel_file.touch()
 
         result = select_segmentation_input_path(
-            raw_path=tmp_path / "raw.nd2",
-            project_root=tmp_path,
-            use_denoised=True,
-            channel_index=0
+            raw_path=tmp_path / "raw.nd2", project_root=tmp_path, use_denoised=True, channel_index=0
         )
 
         assert result == channel_file
@@ -384,7 +343,7 @@ class TestSelectSegmentationInputPath:
             raw_path=tmp_path / "raw.nd2",
             project_root=tmp_path,
             use_denoised=True,
-            channel_index=5  # No file matches this channel
+            channel_index=5,  # No file matches this channel
         )
 
         assert result == tiff_file
@@ -398,11 +357,7 @@ class TestSelectSegmentationInputPath:
         channel_file.touch()
 
         result = select_segmentation_input_path(
-            raw_path=tmp_path / "raw.nd2",
-            project_root=tmp_path,
-            use_denoised=False,
-            use_raw=True,
-            channel_index=1
+            raw_path=tmp_path / "raw.nd2", project_root=tmp_path, use_denoised=False, use_raw=True, channel_index=1
         )
 
         assert result == channel_file
@@ -417,11 +372,7 @@ class TestSelectSegmentationInputPath:
 
         with pytest.raises(FileNotFoundError, match="No TIFF files found"):
             select_segmentation_input_path(
-                raw_path=tmp_path / "raw.nd2",
-                project_root=tmp_path,
-                use_denoised=False,
-                use_raw=True,
-                channel_index=0
+                raw_path=tmp_path / "raw.nd2", project_root=tmp_path, use_denoised=False, use_raw=True, channel_index=0
             )
 
     @pytest.mark.unit
@@ -431,10 +382,7 @@ class TestSelectSegmentationInputPath:
         raw_file.touch()
 
         result = select_segmentation_input_path(
-            raw_path=raw_file,
-            project_root=tmp_path,
-            use_denoised=False,
-            use_raw=False
+            raw_path=raw_file, project_root=tmp_path, use_denoised=False, use_raw=False
         )
 
         assert result == raw_file
@@ -444,10 +392,7 @@ class TestSelectSegmentationInputPath:
         """Test that nonexistent raw_path raises error."""
         with pytest.raises(FileNotFoundError, match="Raw input path does not exist"):
             select_segmentation_input_path(
-                raw_path=tmp_path / "nonexistent.nd2",
-                project_root=tmp_path,
-                use_denoised=False,
-                use_raw=False
+                raw_path=tmp_path / "nonexistent.nd2", project_root=tmp_path, use_denoised=False, use_raw=False
             )
 
     @pytest.mark.unit
@@ -457,10 +402,7 @@ class TestSelectSegmentationInputPath:
         raw_file.touch()
 
         result = select_segmentation_input_path(
-            raw_path=raw_file,
-            project_root=tmp_path,
-            custom_input_path="",
-            use_denoised=False
+            raw_path=raw_file, project_root=tmp_path, custom_input_path="", use_denoised=False
         )
 
         assert result == raw_file
@@ -472,10 +414,7 @@ class TestSelectSegmentationInputPath:
         raw_file.touch()
 
         result = select_segmentation_input_path(
-            raw_path=raw_file,
-            project_root=tmp_path,
-            custom_input_path="none",
-            use_denoised=False
+            raw_path=raw_file, project_root=tmp_path, custom_input_path="none", use_denoised=False
         )
 
         assert result == raw_file

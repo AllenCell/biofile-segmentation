@@ -1,0 +1,431 @@
+"""
+Unit tests for bfs2.preprocessing.label_free_prediction.
+
+Tests the model discovery, configuration dataclasses, and helper functions
+that don't require a GPU or ML dependencies to be installed.
+
+GPU/ML-dependent tests (LabelFreePredictor, sliding_window_inference) are
+excluded — they require PyTorch with a CUDA device or a pre-trained checkpoint.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+# The label_free_prediction module imports torch at module level.
+# Skip the entire file when torch is not installed (e.g., CI runners).
+torch = pytest.importorskip("torch", reason="Requires PyTorch")
+
+
+# ---------------------------------------------------------------------------
+# Helpers to create minimal mock model directory structures
+# ---------------------------------------------------------------------------
+
+
+def _make_flat_model(base: Path, name: str, has_config: bool = True, has_ckpt: bool = True) -> Path:
+    """Create a flat-layout model directory with optional config/checkpoint."""
+    model_dir = base / name
+    model_dir.mkdir(parents=True, exist_ok=True)
+    if has_config:
+        (model_dir / "config.yaml").write_text("# mock config\nroi_size: [16, 128, 128]\n")
+    if has_ckpt:
+        (model_dir / "model.ckpt").write_bytes(b"fake checkpoint data")
+    return model_dir
+
+
+def _make_cytodl_model(base: Path, name: str) -> Path:
+    """Create a CytoDL training-output-style layout."""
+    model_dir = base / name
+    hparams_dir = model_dir / "logs" / "run_001"
+    hparams_dir.mkdir(parents=True, exist_ok=True)
+    (hparams_dir / "hparams.yaml").write_text("roi_size: [16, 128, 128]\n")
+    ckpt_dir = hparams_dir / "checkpoints"
+    ckpt_dir.mkdir(exist_ok=True)
+    (ckpt_dir / "last.ckpt").write_bytes(b"fake checkpoint")
+    return model_dir
+
+
+# ---------------------------------------------------------------------------
+# Tests for LabelFreeConfig dataclass
+# ---------------------------------------------------------------------------
+
+
+class TestLabelFreeConfig:
+    """Tests for the LabelFreeConfig dataclass."""
+
+    @pytest.mark.unit
+    def test_basic_creation(self, tmp_path):
+        from bfs2.preprocessing.label_free_prediction import LabelFreeConfig
+
+        cfg = LabelFreeConfig(
+            config_path=tmp_path / "config.yaml",
+            ckpt_path=tmp_path / "model.ckpt",
+        )
+        assert cfg.config_path == tmp_path / "config.yaml"
+        assert cfg.ckpt_path == tmp_path / "model.ckpt"
+        assert cfg.inference_args == {}
+
+    @pytest.mark.unit
+    def test_none_config_path_allowed(self, tmp_path):
+        from bfs2.preprocessing.label_free_prediction import LabelFreeConfig
+
+        # TRT-only models have no config_path
+        cfg = LabelFreeConfig(config_path=None, ckpt_path=tmp_path / "model.ckpt")
+        assert cfg.config_path is None
+
+    @pytest.mark.unit
+    def test_custom_inference_args(self, tmp_path):
+        from bfs2.preprocessing.label_free_prediction import LabelFreeConfig
+
+        cfg = LabelFreeConfig(
+            config_path=None,
+            ckpt_path=tmp_path,
+            inference_args={"roi_size": [16, 128, 128]},
+        )
+        assert cfg.inference_args["roi_size"] == [16, 128, 128]
+
+
+# ---------------------------------------------------------------------------
+# Tests for LabelFreeSettings dataclass
+# ---------------------------------------------------------------------------
+
+
+class TestLabelFreeSettings:
+    """Tests for the LabelFreeSettings configuration dataclass."""
+
+    @pytest.mark.unit
+    def test_default_values(self):
+        from bfs2.preprocessing.label_free_prediction import LabelFreeSettings
+
+        s = LabelFreeSettings()
+        assert s.enabled is False
+        assert s.backend == "pytorch"
+        assert s.device == "cuda:0"
+        assert s.use_amp is True
+        assert s.trt_precision == "fp16"
+        assert s.overlap == 0.25
+        assert s.sw_batch_size == 4
+        assert s.model_variant == ""
+
+    @pytest.mark.unit
+    def test_custom_values(self):
+        from bfs2.preprocessing.label_free_prediction import LabelFreeSettings
+
+        s = LabelFreeSettings(
+            enabled=True,
+            backend="tensorrt",
+            device="cuda:1",
+            overlap=0.5,
+            sw_batch_size=8,
+            model_variant="ZSD_20x_air",
+        )
+        assert s.enabled is True
+        assert s.backend == "tensorrt"
+        assert s.device == "cuda:1"
+        assert s.overlap == 0.5
+        assert s.sw_batch_size == 8
+        assert s.model_variant == "ZSD_20x_air"
+
+
+# ---------------------------------------------------------------------------
+# Tests for _find_config_file
+# ---------------------------------------------------------------------------
+
+
+class TestFindConfigFile:
+    """Tests for the config file finder helper."""
+
+    @pytest.mark.unit
+    def test_finds_flat_config_yaml(self, tmp_path):
+        from bfs2.preprocessing.label_free_prediction import _find_config_file
+
+        (tmp_path / "config.yaml").write_text("roi_size: [16, 128, 128]")
+        result = _find_config_file(tmp_path)
+        assert result == tmp_path / "config.yaml"
+
+    @pytest.mark.unit
+    def test_finds_hparams_yaml(self, tmp_path):
+        from bfs2.preprocessing.label_free_prediction import _find_config_file
+
+        hparams_dir = tmp_path / "logs" / "run_001"
+        hparams_dir.mkdir(parents=True)
+        hparams_file = hparams_dir / "hparams.yaml"
+        hparams_file.write_text("roi_size: [16, 128, 128]")
+        result = _find_config_file(tmp_path)
+        assert result == hparams_file
+
+    @pytest.mark.unit
+    def test_prefers_flat_config_over_hparams(self, tmp_path):
+        from bfs2.preprocessing.label_free_prediction import _find_config_file
+
+        # Both exist - flat config should win
+        (tmp_path / "config.yaml").write_text("flat")
+        hparams_dir = tmp_path / "logs"
+        hparams_dir.mkdir()
+        (hparams_dir / "hparams.yaml").write_text("hparams")
+        result = _find_config_file(tmp_path)
+        assert result == tmp_path / "config.yaml"
+
+    @pytest.mark.unit
+    def test_returns_none_when_no_config(self, tmp_path):
+        from bfs2.preprocessing.label_free_prediction import _find_config_file
+
+        result = _find_config_file(tmp_path)
+        assert result is None
+
+    @pytest.mark.unit
+    def test_finds_hydra_config_as_fallback(self, tmp_path):
+        from bfs2.preprocessing.label_free_prediction import _find_config_file
+
+        hydra_dir = tmp_path / ".hydra"
+        hydra_dir.mkdir()
+        (hydra_dir / "config.yaml").write_text("hydra: config")
+        result = _find_config_file(tmp_path)
+        assert result is not None
+        assert "config.yaml" in str(result)
+
+
+# ---------------------------------------------------------------------------
+# Tests for _find_checkpoint_file
+# ---------------------------------------------------------------------------
+
+
+class TestFindCheckpointFile:
+    """Tests for the checkpoint file finder helper."""
+
+    @pytest.mark.unit
+    def test_finds_model_ckpt(self, tmp_path):
+        from bfs2.preprocessing.label_free_prediction import _find_checkpoint_file
+
+        (tmp_path / "model.ckpt").write_bytes(b"ckpt")
+        result = _find_checkpoint_file(tmp_path)
+        assert result == tmp_path / "model.ckpt"
+
+    @pytest.mark.unit
+    def test_finds_model_pt(self, tmp_path):
+        from bfs2.preprocessing.label_free_prediction import _find_checkpoint_file
+
+        (tmp_path / "model.pt").write_bytes(b"pt")
+        result = _find_checkpoint_file(tmp_path)
+        assert result == tmp_path / "model.pt"
+
+    @pytest.mark.unit
+    def test_prefers_model_ckpt_over_model_pt(self, tmp_path):
+        from bfs2.preprocessing.label_free_prediction import _find_checkpoint_file
+
+        (tmp_path / "model.ckpt").write_bytes(b"ckpt")
+        (tmp_path / "model.pt").write_bytes(b"pt")
+        result = _find_checkpoint_file(tmp_path)
+        assert result == tmp_path / "model.ckpt"
+
+    @pytest.mark.unit
+    def test_finds_any_ckpt_at_root(self, tmp_path):
+        from bfs2.preprocessing.label_free_prediction import _find_checkpoint_file
+
+        (tmp_path / "epoch_100.ckpt").write_bytes(b"ckpt")
+        result = _find_checkpoint_file(tmp_path)
+        assert result is not None
+        assert result.suffix == ".ckpt"
+
+    @pytest.mark.unit
+    def test_finds_last_ckpt_in_checkpoints_dir(self, tmp_path):
+        from bfs2.preprocessing.label_free_prediction import _find_checkpoint_file
+
+        ckpt_dir = tmp_path / "checkpoints"
+        ckpt_dir.mkdir()
+        (ckpt_dir / "last.ckpt").write_bytes(b"last ckpt")
+        result = _find_checkpoint_file(tmp_path)
+        assert result is not None
+        assert result.name == "last.ckpt"
+
+    @pytest.mark.unit
+    def test_returns_none_when_no_checkpoint(self, tmp_path):
+        from bfs2.preprocessing.label_free_prediction import _find_checkpoint_file
+
+        result = _find_checkpoint_file(tmp_path)
+        assert result is None
+
+
+# ---------------------------------------------------------------------------
+# Tests for discover_model_variants
+# ---------------------------------------------------------------------------
+
+
+class TestDiscoverModelVariants:
+    """Tests for the variant directory scanner."""
+
+    @pytest.mark.unit
+    def test_empty_dir_returns_empty_list(self, tmp_path):
+        from bfs2.preprocessing.label_free_prediction import discover_model_variants
+
+        result = discover_model_variants(tmp_path)
+        assert result == []
+
+    @pytest.mark.unit
+    def test_nonexistent_dir_returns_empty_list(self, tmp_path):
+        from bfs2.preprocessing.label_free_prediction import discover_model_variants
+
+        result = discover_model_variants(tmp_path / "nonexistent")
+        assert result == []
+
+    @pytest.mark.unit
+    def test_discovers_variant_with_nuclei_model(self, tmp_path):
+        from bfs2.preprocessing.label_free_prediction import discover_model_variants
+
+        # Create variant layout: model_dir/variant_name/nuclei/model.ckpt
+        variant_dir = tmp_path / "ZSD_20x_air"
+        nuclei_dir = variant_dir / "nuclei"
+        nuclei_dir.mkdir(parents=True)
+        (nuclei_dir / "config.yaml").write_text("roi_size: [16, 128, 128]")
+
+        result = discover_model_variants(tmp_path)
+        assert "ZSD_20x_air" in result
+
+    @pytest.mark.unit
+    def test_discovers_multiple_variants(self, tmp_path):
+        from bfs2.preprocessing.label_free_prediction import discover_model_variants
+
+        for vname in ["Nikon_40x", "ZSD_20x", "Leica_63x"]:
+            nuclei_dir = tmp_path / vname / "nuclei"
+            nuclei_dir.mkdir(parents=True)
+            (nuclei_dir / "config.yaml").write_text("roi_size: [16, 128, 128]")
+
+        result = discover_model_variants(tmp_path)
+        assert set(result) == {"Nikon_40x", "ZSD_20x", "Leica_63x"}
+
+    @pytest.mark.unit
+    def test_skips_trt_engines_directories(self, tmp_path):
+        from bfs2.preprocessing.label_free_prediction import discover_model_variants
+
+        # TRT engine cache dirs should not be treated as variants
+        trt_dir = tmp_path / "trt_engines_fp16_device0"
+        trt_dir.mkdir()
+        (trt_dir / "nuclei").mkdir()
+        (trt_dir / "nuclei" / "model.trt").write_bytes(b"engine")
+
+        result = discover_model_variants(tmp_path)
+        # A dir named trt_engines_* itself is NOT a variant (it's checked inside subdirs)
+        # But this test verifies that iterating the top-level does not crash
+        assert isinstance(result, list)
+
+    @pytest.mark.unit
+    def test_ignores_files_not_directories(self, tmp_path):
+        from bfs2.preprocessing.label_free_prediction import discover_model_variants
+
+        (tmp_path / "README.md").write_text("# Models")
+        (tmp_path / "config.yaml").write_text("root config")
+
+        result = discover_model_variants(tmp_path)
+        assert result == []
+
+
+# ---------------------------------------------------------------------------
+# Tests for discover_models
+# ---------------------------------------------------------------------------
+
+
+class TestDiscoverModels:
+    """Tests for the model directory scanner."""
+
+    @pytest.mark.unit
+    def test_nonexistent_dir_returns_empty(self, tmp_path):
+        from bfs2.preprocessing.label_free_prediction import discover_models
+
+        result = discover_models(tmp_path / "nonexistent")
+        assert result == {}
+
+    @pytest.mark.unit
+    def test_empty_dir_returns_empty(self, tmp_path):
+        from bfs2.preprocessing.label_free_prediction import discover_models
+
+        result = discover_models(tmp_path)
+        assert result == {}
+
+    @pytest.mark.unit
+    def test_discovers_flat_layout_model(self, tmp_path):
+        from bfs2.preprocessing.label_free_prediction import discover_models
+
+        _make_flat_model(tmp_path, "nuclei")
+        result = discover_models(tmp_path)
+        assert "nuclei" in result
+
+    @pytest.mark.unit
+    def test_discovers_multiple_flat_models(self, tmp_path):
+        from bfs2.preprocessing.label_free_prediction import discover_models
+
+        _make_flat_model(tmp_path, "nuclei")
+        _make_flat_model(tmp_path, "cell")
+        result = discover_models(tmp_path)
+        assert "nuclei" in result
+        assert "cell" in result
+
+    @pytest.mark.unit
+    def test_skips_model_missing_checkpoint(self, tmp_path):
+        from bfs2.preprocessing.label_free_prediction import discover_models
+
+        # Config but no checkpoint
+        _make_flat_model(tmp_path, "nuclei", has_config=True, has_ckpt=False)
+        result = discover_models(tmp_path)
+        assert "nuclei" not in result
+
+    @pytest.mark.unit
+    def test_returned_config_has_correct_paths(self, tmp_path):
+        from bfs2.preprocessing.label_free_prediction import discover_models
+
+        _make_flat_model(tmp_path, "nuclei")
+        result = discover_models(tmp_path)
+        assert "nuclei" in result
+        cfg = result["nuclei"]
+        assert cfg.config_path is not None
+        assert cfg.config_path.exists()
+        assert cfg.ckpt_path.exists()
+
+    @pytest.mark.unit
+    def test_variant_layout_discovery(self, tmp_path):
+        from bfs2.preprocessing.label_free_prediction import discover_models
+
+        # Create variant: model_dir/ZSD_20x_air/nuclei/config.yaml + model.ckpt
+        variant_dir = tmp_path / "ZSD_20x_air"
+        _make_flat_model(variant_dir, "nuclei")
+        _make_flat_model(variant_dir, "cell")
+
+        result = discover_models(tmp_path, variant="ZSD_20x_air")
+        assert "nuclei" in result
+        assert "cell" in result
+
+    @pytest.mark.unit
+    def test_cytodl_layout_as_fallback(self, tmp_path):
+        from bfs2.preprocessing.label_free_prediction import discover_models
+
+        # Create CytoDL-style layout (no flat config.yaml at root)
+        _make_cytodl_model(tmp_path, "nuclei")
+        result = discover_models(tmp_path)
+        assert "nuclei" in result
+
+    @pytest.mark.unit
+    def test_trt_cache_only_discovery(self, tmp_path):
+        from bfs2.preprocessing.label_free_prediction import discover_models
+
+        # Model with only TRT engine (no config.yaml needed)
+        nuclei_dir = tmp_path / "nuclei"
+        nuclei_dir.mkdir()
+        trt_dir = nuclei_dir / "trt_engines_fp16_device0"
+        trt_dir.mkdir()
+        meta = {"inference_args": {"roi_size": [16, 128, 128]}}
+        (trt_dir / "model_meta.json").write_text(json.dumps(meta))
+
+        result = discover_models(tmp_path)
+        assert "nuclei" in result
+        cfg = result["nuclei"]
+        assert cfg.config_path is None
+
+    @pytest.mark.unit
+    def test_nonexistent_variant_returns_empty(self, tmp_path):
+        from bfs2.preprocessing.label_free_prediction import discover_models
+
+        _make_flat_model(tmp_path, "nuclei")
+        result = discover_models(tmp_path, variant="nonexistent_variant")
+        assert result == {}

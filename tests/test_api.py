@@ -22,7 +22,7 @@ class TestRequestTypes:
             channel="DAPI",
         )
 
-        assert request.model_type == "cyto3"
+        assert request.model_type == "cpsam"
         assert request.flow_threshold == 0.4
         assert request.cellprob_threshold == 0.0
         assert request.use_gpu is True

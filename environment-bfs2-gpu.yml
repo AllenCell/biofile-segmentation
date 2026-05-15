@@ -12,7 +12,7 @@ channels:
 
 dependencies:
   # Python
-  - python=3.12
+  - python=3.13
 
   # Core scientific computing
   - numpy>=2.4
@@ -25,7 +25,7 @@ dependencies:
   # PyTorch (GPU version with CUDA)
   - pytorch>=2.10
   - torchvision>=0.25
-  - pytorch-cuda=12.4
+  - pytorch-cuda=13.0
 
   # Image I/O
   - tifffile>=2026.2
@@ -39,7 +39,7 @@ dependencies:
   - numcodecs>=0.16
 
   # Visualization
-  - napari>=0.6.6
+  - napari>=0.7.0
   - pyqt>=6.10
 
   # Utilities
@@ -57,7 +57,13 @@ dependencies:
       - cupy-cuda13x>=14.0
 
       # Cellpose 4 (for segmentation, will use GPU automatically)
-      - cellpose>=4.0.8
+      - cellpose>=4.0.9
+
+      # Organelle segmentation
+      - nellie>=1.0.3
+
+      # Image processing
+      - opencv-python-headless>=4.13
 
       # Image I/O (bioio ecosystem)
       - bioio>=3.2

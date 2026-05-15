@@ -107,7 +107,7 @@ CSV-based via `bfs2/config/parameter_manager.py`:
 
 | Module | Purpose |
 |--------|---------|
-| `bfs2/preprocessing/` | Denoise (CP3), black reference, Z-attenuation, test cropping |
+| `bfs2/preprocessing/` | Denoise (CP3), black reference, Z-attenuation, 3D bounding box cropping |
 | `bfs2/segmentation/` | Cellpose 4, merge detection, re-segmentation |
 | `bfs2/tracking/` | Overlap, Hungarian, hybrid tracking |
 | `bfs2/features/` | Morphology, intensity, texture; CellProfiler integration |
