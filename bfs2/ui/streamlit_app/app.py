@@ -627,6 +627,10 @@ def auto_reload_debug_settings():
 
 def main():
     """Main entry point for Streamlit app."""
+    from bfs2.utils.console_guard import install_console_guards
+
+    install_console_guards()
+
     # Configure page
     configure_page()
 

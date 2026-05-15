@@ -380,6 +380,10 @@ def create_app() -> FastAPI:
             "Install with: pip install bfs2[fastapi]"
         )
 
+    from bfs2.utils.console_guard import install_console_guards
+
+    install_console_guards()
+
     app = FastAPI(
         title="BFS2 API",
         description="REST API for BFS2 3D Nuclei Analysis Pipeline",

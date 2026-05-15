@@ -3216,6 +3216,9 @@ def _install_signal_handlers():
 
 def main():
     """CLI entrypoint."""
+    from .utils.console_guard import install_console_guards
+
+    install_console_guards()
     _install_signal_handlers()
     try:
         fire.Fire(BFS2CLI)
