@@ -26,17 +26,14 @@ Usage:
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 __all__ = [
     "FeatureQuery",
     "QueryResult",
-    "TrainingSetExportResult",
 ]
-
-UnionMode = Literal["all", "by_name", "intersect"]
 
 # SQL injection detection patterns
 _SQL_INJECTION_PATTERNS = re.compile(
@@ -74,7 +71,8 @@ def _validate_sql_fragment(fragment: str, context: str) -> None:
     """
     if _SQL_INJECTION_PATTERNS.search(fragment):
         raise ValueError(
-            f"Potential SQL injection detected in {context}: '{fragment}'. Only safe SQL expressions are allowed."
+            f"Potential SQL injection detected in {context}: '{fragment}'. "
+            f"Only safe SQL expressions are allowed."
         )
 
 
@@ -99,7 +97,6 @@ def _validate_column_names(columns: list[str]) -> None:
                 f"Column names must start with a letter or underscore "
                 f"and contain only alphanumeric characters and underscores."
             )
-
 
 # Check for dependencies
 try:
@@ -137,32 +134,6 @@ class QueryResult:
             "columns": self.columns,
             "row_count": self.row_count,
             "execution_time_ms": self.execution_time_ms,
-        }
-
-
-@dataclass
-class TrainingSetExportResult:
-    """Result of exporting a training set."""
-
-    output_path: Path
-    run_ids: list[str]
-    num_rows: int
-    columns: list[str]
-    format: str
-    union_mode: str
-    tag: str | None = None
-    missing_value_counts: dict[str, int] = field(default_factory=dict)
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "output_path": str(self.output_path),
-            "run_ids": list(self.run_ids),
-            "num_rows": self.num_rows,
-            "columns": list(self.columns),
-            "format": self.format,
-            "union_mode": self.union_mode,
-            "tag": self.tag,
-            "missing_value_counts": dict(self.missing_value_counts),
         }
 
 
@@ -684,87 +655,6 @@ class FeatureQuery:
 
         result = self.catalog.query(sql)
         return result.df() if hasattr(result, "df") else result
-
-    def export_training_set(
-        self,
-        output_path: str | Path,
-        run_ids: list[str] | None = None,
-        tag: str | None = None,
-        columns: list[str] | None = None,
-        union_mode: UnionMode = "by_name",
-        format: Literal["parquet", "csv"] = "parquet",
-        drop_na: bool = False,
-    ) -> TrainingSetExportResult:
-        """Materialize pooled features from a set of runs to a single file.
-
-        Either ``run_ids`` or ``tag`` must be provided. ``tag`` resolves to
-        the runs returned by ``catalog.get_training_set(tag)`` in insertion order.
-
-        Args:
-            output_path: Destination file path (.parquet or .csv).
-            run_ids: Explicit list of runs to pool.
-            tag: Tag identifying a training set on the catalog.
-            columns: Optional column subset (validated as SQL identifiers).
-            union_mode: How to handle schema differences across runs.
-            format: 'parquet' or 'csv'.
-            drop_na: If True, drop rows containing any NULL value.
-
-        Returns:
-            TrainingSetExportResult with output stats.
-        """
-        if format not in ("parquet", "csv"):
-            raise ValueError(f"Unsupported format: {format!r}. Use 'parquet' or 'csv'.")
-
-        if run_ids is None and tag is None:
-            raise ValueError("Either run_ids or tag must be provided")
-
-        if tag is not None and run_ids is None:
-            training_runs = self.catalog.get_training_set(tag)
-            if not training_runs:
-                raise ValueError(f"No runs tagged {tag!r}")
-            run_ids = [r.run_id for r in training_runs]
-
-        if not run_ids:
-            raise ValueError("No runs to export")
-
-        if columns:
-            _validate_column_names(columns)
-
-        rel = self.catalog.get_all_features(run_ids, union_mode=union_mode)
-        df = rel.df() if hasattr(rel, "df") else rel
-
-        if columns:
-            missing = [c for c in columns if c not in df.columns]
-            if missing:
-                raise ValueError(f"Requested columns not found: {missing}. Available columns: {list(df.columns)}")
-            keep = list(columns)
-            if "_run_id" in df.columns and "_run_id" not in keep:
-                keep.append("_run_id")
-            df = df[keep]
-
-        if drop_na:
-            df = df.dropna()
-
-        output_path = Path(output_path)
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-
-        if format == "parquet":
-            df.to_parquet(output_path, index=False)
-        else:
-            df.to_csv(output_path, index=False)
-
-        missing_counts = {col: int(df[col].isna().sum()) for col in df.columns}
-
-        return TrainingSetExportResult(
-            output_path=output_path,
-            run_ids=list(run_ids),
-            num_rows=int(len(df)),
-            columns=list(df.columns),
-            format=format,
-            union_mode=union_mode,
-            tag=tag,
-            missing_value_counts=missing_counts,
-        )
 
 
 def quick_stats(

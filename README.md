@@ -187,16 +187,12 @@ track_result = run_tracking(track_request)
 | 3.12 | Stable | Maximum compatibility |
 | 3.13 | Recommended | Best balance of features and stability |
 | 3.14 | Supported | Latest Python features |
-| 3.14t | Experimental | Free-threading (GIL disabled). Torch 2.12.0 ships `cp314t` wheels, but `cupy-cuda13x` has no `cp314t` wheel yet ([cupy/cupy#8998](https://github.com/cupy/cupy/issues/8998)); the installer attempts a source build of cupy (requires CUDA Toolkit + C++ compiler, ~30–60 min first build). On Windows, 3.14 / 3.14t are collapsed to 3.13 because of a `bioio-czi` build failure. |
+| 3.14t | Experimental | Free-threading (GIL disabled) |
 
 ### GPU Requirements (Recommended)
 - **GPU**: NVIDIA GPU with 6GB+ VRAM (compute capability >= 6.0)
-- **CUDA**: 13.2 (default — recommended for Blackwell RTX 50 / B100 / B200) or 13.0 (fallback)
-- **Drivers**:
-  - **R580+** required for the default CUDA 13.2 build (Blackwell optimizations in Cellpose 4)
-  - **R570+** acceptable for the CUDA 13.0 fallback build (installer auto-detects and substitutes)
-  - CUDA 12.x is not supported in this release; users on R555–R569 must update drivers to R570+ before installing
-- **Driver detection**: the installer runs `nvidia-smi --query-gpu=driver_version` at install time and picks the correct PyTorch wheel index (`cu132` ≥ R580, `cu130` for R570–R579). Drivers below R570 are unsupported in this release — upgrade first. PyTorch is the same version (2.12.0) on both supported paths.
+- **CUDA**: 13.x
+- **Drivers**: Latest NVIDIA drivers
 
 ### No Pre-installed Python Required
 The installer uses `uv` which automatically downloads and manages Python versions.

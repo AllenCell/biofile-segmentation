@@ -1,17 +1,12 @@
 # BFS2 Pinned Requirements (Lockfile)
 # Generated from pip freeze in bfs2_3.13 conda env - exact versions for reproducible installs
-# Last updated: 2026-05-14 (torch 2.12.0 + CUDA 13.2 for Blackwell)
+# Last updated: 2026-03-23
 #
 # To regenerate: pip freeze > requirements.txt (in a clean venv with all deps installed)
 # To install: pip install -r requirements.txt
 #
-# PyTorch CUDA 13.2 wheels (default — requires NVIDIA driver R580+).
-# For driver R570–R579 substitute --extra-index-url with the cu130 mirror:
-#     --extra-index-url https://download.pytorch.org/whl/cu130
-# The package versions (torch==2.12.0+cu130 / torchvision==0.27.0+cu130 /
-# torchaudio==2.12.0+cu130) match this lockfile — only the CUDA runtime
-# embedded in the wheel changes.
---extra-index-url https://download.pytorch.org/whl/cu132
+# PyTorch CUDA 13.x wheels are hosted on the PyTorch index, not PyPI:
+--extra-index-url https://download.pytorch.org/whl/cu130
 
 aicspylibczi==3.3.1
 aiobotocore==3.2.1
@@ -62,7 +57,7 @@ contourpy==1.3.3
 coverage==7.13.4
 cp_measure==0.1.13
 cssselect2==0.9.0
-cuda-pathfinder==1.5.0
+cuda-pathfinder==1.4.0
 cuda-toolkit==13.1.1
 cupy-cuda13x==14.0.1; sys_platform != 'darwin'
 cvxopt==1.3.3
@@ -207,7 +202,7 @@ pydantic_core==2.41.5
 pydeck==0.9.1
 pydyf==1.0.0
 Pygments==2.19.2
-pylibCZIrw==6.0.1
+pylibCZIrw==5.1.1
 pymdown-extensions==10.21
 PyOpenGL==3.1.10
 pyparsing==3.3.2
@@ -280,10 +275,10 @@ tinyhtml5==2.0.0
 toml==0.10.2
 tomli_w==1.2.0
 toolz==1.1.0
-torch==2.12.0+cu132
+torch==2.11.0+cu130
 torch_tensorrt==2.10.0
-torchaudio==2.12.0+cu132
-torchvision==0.27.0+cu132
+torchaudio==2.11.0+cu130
+torchvision==0.26.0+cu130
 tornado==6.5.5
 tqdm==4.67.3
 traitlets==5.14.3

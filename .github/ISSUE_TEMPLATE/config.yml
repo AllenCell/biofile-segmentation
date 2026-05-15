@@ -1,11 +1,14 @@
 blank_issues_enabled: true
 contact_links:
+  - name: Question or Discussion
+    url: https://github.com/YOUR_USERNAME/bfs2_refactor/discussions
+    about: Ask questions or start a discussion about BFS2
   - name: Documentation
-    url: https://allencell.github.io/biofile-segmentation/
-    about: Browse the BFS2 documentation site
+    url: https://bfs2.readthedocs.io/
+    about: Check the comprehensive documentation
   - name: BFS2 Parameter Guide
-    url: https://github.com/AllenCell/biofile-segmentation/blob/main/docs/BFS2_Parameter_Guide.md
+    url: https://github.com/YOUR_USERNAME/bfs2_refactor/blob/main/docs/BFS2_Parameter_Guide.md
     about: Complete guide to all BFS2 parameters
   - name: Testing Guide
-    url: https://github.com/AllenCell/biofile-segmentation/blob/main/docs/TESTING.md
+    url: https://github.com/YOUR_USERNAME/bfs2_refactor/blob/main/TESTING.md
     about: Guide to running and writing tests
