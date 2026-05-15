@@ -991,6 +991,7 @@ def add_tracks_layer(
     scale: tuple[float, float, float],
     mask_dir: str,
     blending: str = "additive",
+    tracking_json_path: str | None = None,
 ):
     """
     Add tracks layer to Napari viewer with lineage graph.
@@ -1006,9 +1007,15 @@ def add_tracks_layer(
     scale : Tuple[float, float, float]
         Voxel dimensions (Z, Y, X) in microns
     mask_dir : str
-        Root mask directory for finding tracking_data.json
+        Root mask directory for finding tracking_data.json (fallback when
+        ``tracking_json_path`` is not provided)
     blending : str, default='additive'
         Blending mode
+    tracking_json_path : str, optional
+        Explicit path to tracking_data.json. When provided, overrides the
+        default ``{mask_dir}/{position}/tracking_data.json`` lookup. Required
+        for Zarr datasets where the tracking JSON lives alongside the .zarr
+        directory rather than inside a position subfolder.
 
     Returns
     -------
@@ -1055,9 +1062,12 @@ def add_tracks_layer(
     tr_data_int[:, 0] = track_data[:, 0].astype(int)
 
     # Build lineage graph (line 1308)
+    # Prefer the explicit tracking_json_path when provided (required for
+    # Zarr datasets). Fall back to the legacy mask_dir/position/... layout.
+    resolved_tracking_json = tracking_json_path or os.path.join(mask_dir, position, "tracking_data.json")
     try:
-        graph = load_lineage_graph_from_json(os.path.join(mask_dir, position, "tracking_data.json"))
-        print(f"[DIAG] Lineage graph: {len(graph)} entries (before filtering)")
+        graph = load_lineage_graph_from_json(resolved_tracking_json)
+        print(f"[DIAG] Lineage graph: {len(graph)} entries (before filtering) from {resolved_tracking_json}")
     except Exception as e:
         graph = {}
         print(f"[DIAG] No lineage graph loaded: {e}")
@@ -1191,6 +1201,103 @@ def discover_positions(mask_dir: str) -> list[str]:
                 break  # Found masks, no need to check other patterns
 
     return valid_positions
+
+
+def discover_positions_auto(source_dir: str, source_type: str = "auto") -> list[str]:
+    """
+    Discover available positions from either a TIF or Zarr source directory.
+
+    Parameters
+    ----------
+    source_dir : str
+        Path to the source directory. For TIF: a directory containing
+        position subfolders. For Zarr: a directory containing ``.zarr`` folders.
+    source_type : str
+        ``"tif"``, ``"zarr"``, or ``"auto"`` (auto-detect from contents).
+
+    Returns
+    -------
+    list[str]
+        Sorted list of position names.
+    """
+    from .zarr_loaders import detect_source_type, discover_positions_zarr
+
+    if source_type == "auto":
+        source_type = detect_source_type(source_dir)
+        print(f"[INFO] Auto-detected source type: {source_type}")
+
+    if source_type == "zarr":
+        return discover_positions_zarr(source_dir)
+    return discover_positions(source_dir)
+
+
+def load_position_data_auto(
+    position: str,
+    raw_source: str,
+    mask_source: str,
+    source_type: str = "auto",
+    voxel_size: tuple[float, float, float] = (0.50, 0.16, 0.16),
+    image_channels: list[int] | None = None,
+    mask_channels: list[int] | None = None,
+) -> tuple[
+    dict[int, tuple[object | None, object | None, np.ndarray | None, bool]],
+    tuple[float, float, float],
+]:
+    """
+    Load all data for a position from either TIF or Zarr sources.
+
+    Dispatches to ``load_position_data()`` (TIF) or ``load_position_data_zarr()``
+    based on ``source_type``. Returns the same channel-keyed structure either way.
+
+    Parameters
+    ----------
+    position : str
+        Position identifier
+    raw_source : str
+        Raw image directory (TIF folder or zarr container directory)
+    mask_source : str
+        Mask directory (TIF folder or zarr container directory)
+    source_type : str
+        ``"tif"``, ``"zarr"``, or ``"auto"`` (auto-detect)
+    voxel_size : tuple
+        Default voxel size used for TIF and as fallback for Zarr
+    image_channels, mask_channels : list[int], optional
+        Channel filters
+
+    Returns
+    -------
+    channel_data : dict[int, tuple]
+        Maps channel index to ``(img_dask, lbl_dask, tracks, is_tracked)``
+    resolved_voxel_size : tuple[float, float, float]
+        Voxel size used (from zarr metadata if applicable, else input)
+    """
+    from .zarr_loaders import detect_source_type, load_position_data_zarr
+
+    if source_type == "auto":
+        # Detect from mask source (more reliable than raw)
+        source_type = detect_source_type(mask_source) if mask_source else detect_source_type(raw_source)
+        print(f"[INFO] Auto-detected source type: {source_type}")
+
+    if source_type == "zarr":
+        return load_position_data_zarr(
+            position=position,
+            raw_zarr_dir=raw_source,
+            mask_zarr_dir=mask_source,
+            voxel_size=None,  # Read from metadata
+            image_channels=image_channels,
+            mask_channels=mask_channels,
+        )
+
+    # TIF path
+    channel_data = load_position_data(
+        position=position,
+        raw_dir=raw_source,
+        mask_dir=mask_source,
+        voxel_size=voxel_size,
+        image_channels=image_channels,
+        mask_channels=mask_channels,
+    )
+    return channel_data, voxel_size
 
 
 def patch_napari_3d_value_error(viewer=None):
