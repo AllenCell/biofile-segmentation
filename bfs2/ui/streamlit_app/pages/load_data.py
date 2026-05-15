@@ -10,6 +10,7 @@ from __future__ import annotations
 import gc
 import hashlib
 import json
+import sys
 import threading
 import time
 from datetime import datetime
@@ -393,6 +394,17 @@ def get_cached_metadata(
 
     Note: Cache is cleared via clear_file_caches() when switching files.
     """
+    import sys
+    import traceback
+
+    # This print only fires on cache MISS (full extraction).
+    # @st.cache_data skips the function body entirely on cache hits.
+    caller = traceback.extract_stack(limit=3)[0]
+    sys.stderr.write(
+        f"[metadata] CACHE MISS — full extraction for {Path(file_path).name} "
+        f"(called from {caller.filename}:{caller.lineno})\n"
+    )
+
     from bfs2.io.remote_file_utils import get_file_extension
 
     # Use ND2Reader for ALL ND2 files (much faster than BioImage)
@@ -1244,6 +1256,11 @@ def clear_file_caches():
     and image data is loaded. This is the proper way to invalidate caches
     instead of using cache version numbers.
     """
+    import traceback
+
+    caller = traceback.extract_stack(limit=3)[0]
+    sys.stderr.write(f"[metadata] clear_file_caches called from {caller.filename}:{caller.lineno}\n")
+
     # Clear Streamlit cached functions
     get_cached_metadata.clear()
     get_cached_zstack_for_crop.clear()
@@ -1502,10 +1519,12 @@ def render_single_file_mode(file_path: str, params: dict):
     st.success(f"File: {Path(file_path).name}")
 
     nd2_mode = get_state("nd2_reader_mode") or "nd2_direct"
+    sys.stderr.write(f"[metadata] render_single_file_mode calling get_cached_metadata for {Path(file_path).name}\n")
     meta = get_cached_metadata(file_path, nd2_mode)
     if not meta:
         st.warning("Could not load metadata")
         return
+    sys.stderr.write(f"[metadata] render_single_file_mode got metadata ({meta.get('num_scenes', '?')} scenes)\n")
 
     set_state("bio_metadata", meta)
 
@@ -2059,6 +2078,9 @@ def _sync_metadata_to_all_files(params: dict):
         for file_path in dataset_df["path"].unique():
             path_mask = dataset_df["path"] == file_path
             file_rows = dataset_df.loc[path_mask]
+            sys.stderr.write(
+                f"[metadata] scene_normalization calling get_cached_metadata for {Path(str(file_path)).name}\n"
+            )
             meta = get_cached_metadata(str(file_path), nd2_mode)
             if meta:
                 scene_names = meta.get("scene_names", [])
@@ -5414,6 +5436,10 @@ def render_file_table(df: pd.DataFrame, params: dict):
 
             with left:
                 previous_selected_idx = get_state("csv_selected_idx")
+                # Guard against stale session state from a previous file load
+                # that had different row indices — prevents InvalidOptionValue crash.
+                if "inspect_sel" in st.session_state and st.session_state["inspect_sel"] not in inspect_options:
+                    del st.session_state["inspect_sel"]
                 selected_idx = st.selectbox(
                     "Inspect",
                     inspect_options,
@@ -5430,10 +5456,13 @@ def render_file_table(df: pd.DataFrame, params: dict):
                     set_state("csv_selected_idx", selected_idx)
                     set_state("csv_selected_path", selected_path)
                     set_state("csv_selected_scene", selected_scene)
-                    # Clear caches when switching files/scenes in CSV mode
-                    clear_file_caches()
+                    # Clear caches only when actually switching files (not on initial load
+                    # where previous_selected_idx is None — metadata was just loaded).
+                    if previous_selected_idx is not None:
+                        clear_file_caches()
 
                 nd2_mode = get_state("nd2_reader_mode") or "nd2_direct"
+                sys.stderr.write(f"[metadata] file_table calling get_cached_metadata for {Path(selected_path).name}\n")
                 with st.spinner(f"Reading metadata from {Path(selected_path).name}..."):
                     meta = get_cached_metadata(selected_path, nd2_mode)
                 if meta:

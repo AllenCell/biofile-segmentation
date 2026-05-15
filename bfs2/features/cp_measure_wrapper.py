@@ -865,18 +865,71 @@ def run_cp_measurements(
 
     t0 = time.perf_counter()
     # Relabel mask to have sequential labels (required by cp_measure)
-    # Keep forward_map to map results back to original labels
-    mask_relabeled = mask.astype(np.int32)
-    mask_relabeled, _forward_map, inverse_map = relabel_sequential(mask_relabeled)
-    # inverse_map: new_sequential_label -> original_label
+    # Use GPU relabeling when available for large masks, CPU fallback otherwise.
+    _use_gpu_relabel = config.use_gpu
+    if _use_gpu_relabel:
+        try:
+            import cupy as _cp_relabel
+
+            mask_int32 = mask.astype(np.int32)
+            mask_gpu = _cp_relabel.asarray(mask_int32)
+            unique_labels = _cp_relabel.unique(mask_gpu)
+            # Exclude background (0) so real labels start at sequential 1,
+            # matching the CPU relabel_sequential contract used downstream.
+            unique_labels = unique_labels[unique_labels > 0]
+            unique_labels_cpu = unique_labels.get()
+            # Build forward map: original_label -> sequential_label (1-based)
+            max_label = int(unique_labels_cpu[-1]) + 1 if unique_labels_cpu.size > 0 else 1
+            forward_map_gpu = _cp_relabel.zeros(max_label, dtype=_cp_relabel.int32)
+            forward_map_gpu[unique_labels] = _cp_relabel.arange(
+                1, len(unique_labels) + 1, dtype=_cp_relabel.int32
+            )
+            # Apply mapping on GPU (vectorized, no per-pixel Python loop)
+            mask_relabeled = forward_map_gpu[mask_gpu].get()
+            # inverse_map[i] = original label for sequential label i (0 = background)
+            inverse_map = np.concatenate(
+                (np.array([0], dtype=np.int32), unique_labels_cpu.astype(np.int32, copy=False))
+            )
+        except Exception:
+            # Fallback to CPU if GPU relabel fails
+            _use_gpu_relabel = False
+
+    if not _use_gpu_relabel:
+        mask_relabeled = mask.astype(np.int32)
+        mask_relabeled, _forward_map, inverse_map = relabel_sequential(mask_relabeled)
+        inverse_map = np.asarray(inverse_map)
+
     # Store inverse_map in results so convert_cp_results_to_dataframe can use it
     results["__inverse_label_map__"] = inverse_map
 
     # Relabel second mask if provided
     second_inverse_map = None
     if second_mask is not None:
-        second_mask_relabeled = second_mask.astype(np.int32)
-        second_mask_relabeled, _, second_inverse_map = relabel_sequential(second_mask_relabeled)
+        if _use_gpu_relabel:
+            try:
+                sm_int32 = second_mask.astype(np.int32)
+                sm_gpu = _cp_relabel.asarray(sm_int32)
+                sm_unique = _cp_relabel.unique(sm_gpu)
+                # Exclude background (0) so real labels start at sequential 1.
+                sm_unique = sm_unique[sm_unique > 0]
+                sm_unique_cpu = sm_unique.get()
+                sm_max = int(sm_unique_cpu[-1]) + 1 if sm_unique_cpu.size > 0 else 1
+                sm_fwd = _cp_relabel.zeros(sm_max, dtype=_cp_relabel.int32)
+                sm_fwd[sm_unique] = _cp_relabel.arange(
+                    1, len(sm_unique) + 1, dtype=_cp_relabel.int32
+                )
+                second_mask_relabeled = sm_fwd[sm_gpu].get()
+                second_inverse_map = np.concatenate(
+                    (np.array([0], dtype=np.int32), sm_unique_cpu.astype(np.int32, copy=False))
+                )
+            except Exception:
+                second_mask_relabeled = second_mask.astype(np.int32)
+                second_mask_relabeled, _, second_inverse_map = relabel_sequential(second_mask_relabeled)
+                second_inverse_map = np.asarray(second_inverse_map)
+        else:
+            second_mask_relabeled = second_mask.astype(np.int32)
+            second_mask_relabeled, _, second_inverse_map = relabel_sequential(second_mask_relabeled)
+            second_inverse_map = np.asarray(second_inverse_map)
     else:
         second_mask_relabeled = None
     _log_timing("relabel_masks", t0)
@@ -1283,9 +1336,36 @@ def convert_cp_results_to_dataframe(
     if mask_type is not None:
         data["cp_mask_type"] = np.full(n_objects, mask_type)
 
+    # Tag column names with units so users know what they're looking at.
+    _VOXEL_UNIT_FEATURES = {
+        "Volume",
+        "BoundingBoxVolume",
+        "Area",
+        "BoundingBoxArea",
+        "Center_X",
+        "Center_Y",
+        "Center_Z",
+        "BoundingBoxMinimum_X",
+        "BoundingBoxMaximum_X",
+        "BoundingBoxMinimum_Y",
+        "BoundingBoxMaximum_Y",
+        "BoundingBoxMinimum_Z",
+        "BoundingBoxMaximum_Z",
+    }
+    _UM2_UNIT_FEATURES = {"SurfaceArea"}  # Uses voxel spacing → µm²
+    _UNITLESS_FEATURES = {"Sphericity"}  # Dimensionless ratio (µm³/µm² derived)
+
     for feature_name, values in results.items():
         if isinstance(values, (list, np.ndarray)) and len(values) == n_objects:
-            data[f"cp_{feature_name}{suffix}"] = np.asarray(values)
+            if feature_name in _VOXEL_UNIT_FEATURES:
+                unit_tag = "_voxel"
+            elif feature_name in _UM2_UNIT_FEATURES:
+                unit_tag = "_um2"
+            elif feature_name in _UNITLESS_FEATURES:
+                unit_tag = "_unitless"
+            else:
+                unit_tag = ""
+            data[f"cp_{feature_name}{unit_tag}{suffix}"] = np.asarray(values)
         elif isinstance(values, dict):
             for sub_key, sub_values in values.items():
                 if isinstance(sub_values, (list, np.ndarray)) and len(sub_values) == n_objects:

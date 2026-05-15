@@ -238,10 +238,20 @@ def _coalesce_duplicate_rows_by_keys(df: pd.DataFrame, key_cols: list[str]) -> p
     if not df.duplicated(subset=key_cols, keep=False).any():
         return df
 
+    # Defragment before groupby to avoid PerformanceWarning on wide CP tables
+    # that were built by repeated frame.insert() / pd.concat() calls.
+    df = df.copy()
+
     # Vectorized fast-path: DataFrameGroupBy.first picks first non-null value
     # per column within each key group and is substantially faster than a
     # Python-level custom aggregation on very wide CP tables.
     grouped = df.groupby(key_cols, as_index=False, sort=False, dropna=False).first()
+    # Ensure numeric key columns sort numerically (not lexicographically).
+    # object_id and timepoint can be stored as strings in some DataFrames.
+    for col in key_cols:
+        if col in grouped.columns:
+            grouped[col] = pd.to_numeric(grouped[col], errors="ignore")
+    grouped = grouped.sort_values(key_cols, ignore_index=True)
     return grouped.reindex(columns=df.columns)
 
 
@@ -1477,6 +1487,23 @@ def _process_timepoint_cp_unified(
         if not raw_images:
             return results
 
+        # Derive a display name for timing labels.
+        # Multi-scene: scene_id is already the folder name (e.g. "filename_S01").
+        # Single-scene ("default"): extract the file prefix from the first mask filename.
+        if scene_id and scene_id != "default":
+            _timing_scene = scene_id
+        else:
+            import re as _re
+
+            _first_mask_file = _find_mask_for_timepoint(
+                compartment_specs[0]["masks_dir"], compartment_specs[0]["pattern"], timepoint
+            )
+            if _first_mask_file is not None:
+                _stem = _first_mask_file.stem
+                _timing_scene = _re.split(r"_[Tt]\d+", _stem)[0]
+            else:
+                _timing_scene = scene_id
+
         # --- Compute phase ---
         t0 = time.perf_counter()
         from dataclasses import replace
@@ -1554,7 +1581,7 @@ def _process_timepoint_cp_unified(
 
                 # First requested channel: full config; subsequent channels: image-only
                 base_config = cp_config if ch_i == 0 else cp_config_image_only
-                base_context = f"T{timepoint:04d}|{label}|C{ch['idx']}"
+                base_context = f"{_timing_scene}|T{timepoint:04d}|{label}|C{ch['idx']}"
 
                 # Split sizeshape into its own run to avoid holding a GPU slot
                 # through long CPU-heavy regionprops work in 3D. This remains
@@ -1718,12 +1745,12 @@ def _process_timepoint_cp_unified(
                     pass
             _cleanup_cp_gpu_resources()
 
-        sys.stderr.write(f"[timing] CP unified T{timepoint}: {time.perf_counter() - t0:.2f}s\n")
+        sys.stderr.write(f"[timing] CP unified {_timing_scene}|T{timepoint}: {time.perf_counter() - t0:.2f}s\n")
 
     except Exception as e:
         import logging
 
-        logging.getLogger(__name__).warning(f"CellProfiler measurement failed for T{timepoint}: {e}")
+        logging.getLogger(__name__).warning(f"CellProfiler measurement failed for {scene_id} T{timepoint}: {e}")
 
     return results
 

@@ -64,6 +64,7 @@ from cp_measure.core.measureobjectsizeshape import (
 F_SURFACE_AREA = "SurfaceArea"
 F_SPHERICITY = "Sphericity"
 
+
 def _distance_transform_gpu(mask: "cp.ndarray") -> "cp.ndarray":
     """
     Compute Euclidean distance transform on GPU.
@@ -84,8 +85,7 @@ def _distance_transform_gpu(mask: "cp.ndarray") -> "cp.ndarray":
 
 
 def _compute_radius_stats_gpu(
-    masks: "cp.ndarray",
-    unique_labels: "cp.ndarray"
+    masks: "cp.ndarray", unique_labels: "cp.ndarray"
 ) -> tuple["cp.ndarray", "cp.ndarray", "cp.ndarray"]:
     """
     Compute maximum, mean, and median radius for each object on GPU.
@@ -149,7 +149,7 @@ def _compute_radius_stats_gpu(
 
         for i, label in enumerate(labels_cpu):
             label_int = int(label)
-            if ymin_cpu[label_int] == float('inf'):
+            if ymin_cpu[label_int] == float("inf"):
                 continue
 
             # Get pre-computed bbox (CPU-side, no GPU sync)
@@ -163,7 +163,7 @@ def _compute_radius_stats_gpu(
             x_end = min(W, x_max + 1)
 
             obj_mask = masks[y_start:y_end, x_start:x_end] == label_int
-            roi_padded = cp.pad(obj_mask, 1, mode='constant', constant_values=False)
+            roi_padded = cp.pad(obj_mask, 1, mode="constant", constant_values=False)
 
             # Compute distance transform
             distances = _distance_transform_gpu(roi_padded)
@@ -212,7 +212,7 @@ def _compute_radius_stats_gpu(
 
         for i, label in enumerate(labels_cpu):
             label_int = int(label)
-            if zmin_cpu[label_int] == float('inf'):
+            if zmin_cpu[label_int] == float("inf"):
                 continue
 
             # Get pre-computed bbox (CPU-side, no GPU sync)
@@ -229,7 +229,7 @@ def _compute_radius_stats_gpu(
             x_end = min(W, x_max + 1)
 
             obj_mask = masks[z_start:z_end, y_start:y_end, x_start:x_end] == label_int
-            roi_padded = cp.pad(obj_mask, 1, mode='constant', constant_values=False)
+            roi_padded = cp.pad(obj_mask, 1, mode="constant", constant_values=False)
 
             # Compute distance transform
             distances = _distance_transform_gpu(roi_padded)
@@ -256,17 +256,20 @@ def _compute_radius_stats_gpu(
 def _compute_zernike_gpu(
     masks: "cp.ndarray",
     unique_labels: "cp.ndarray",
-    zernike_n: int = ZERNIKE_N
+    zernike_n: int = ZERNIKE_N,
 ) -> dict:
-    """
-    Compute Zernike shape features on GPU.
+    """Compute Zernike shape features on GPU.
+
+    Optimized: precomputes radial polynomial coefficients on CPU,
+    uses bounding-box extraction to avoid full-mask scans, and batches
+    all per-object results into a single GPU→CPU transfer.
 
     Parameters
     ----------
     masks : cupy.ndarray
         Label mask (2D only)
     unique_labels : cupy.ndarray
-        Array of unique labels
+        Array of unique labels (no background)
     zernike_n : int
         Maximum Zernike order
 
@@ -277,71 +280,92 @@ def _compute_zernike_gpu(
     """
     nobjects = len(unique_labels)
 
-    # Generate Zernike polynomial indices
-    zernike_indices = []
+    # Generate unique Zernike polynomial indices (n, m) where m >= 0 and (n-m) is even.
+    # Iterate m from 0 (or 1 for odd n) up to n step 2 to avoid duplicates that
+    # arise from the symmetric -n..n loop with abs(m).
+    zernike_indices: list[tuple[int, int]] = []
     for n in range(zernike_n + 1):
-        for m in range(-n, n + 1, 2):
-            if (n - abs(m)) % 2 == 0:
-                zernike_indices.append((n, abs(m)))
+        for m in range(n % 2, n + 1, 2):
+            zernike_indices.append((n, m))
 
-    # Initialize results
-    results = {}
+    n_polys = len(zernike_indices)
+
+    # Precompute radial polynomial coefficients on CPU (small, no GPU needed)
+    poly_coeffs: list[list[tuple[float, int]]] = []
     for n, m in zernike_indices:
-        results[f"Zernike_{n}_{m}"] = cp.zeros(nobjects, dtype=cp.float64)
+        coeffs = []
+        for k in range((n - m) // 2 + 1):
+            coef = (
+                (-1) ** k
+                * factorial(n - k)
+                / (factorial(k) * factorial((n + m) // 2 - k) * factorial((n - m) // 2 - k))
+            )
+            power = n - 2 * k
+            coeffs.append((float(coef), power))
+        poly_coeffs.append(coeffs)
 
-    for obj_idx, label in enumerate(unique_labels):
-        obj_mask = masks == label
-        coords = cp.where(obj_mask)
+    # Allocate result matrix on GPU: (nobjects, n_polys)
+    result_matrix = cp.zeros((nobjects, n_polys), dtype=cp.float64)
 
-        if len(coords[0]) == 0:
+    # Precompute per-object bounding boxes on GPU to avoid full-mask scans.
+    # Use cp.where once on full mask to get all foreground coords, then split.
+    all_ys, all_xs = cp.where(masks > 0)
+    all_labels_at_fg = masks[all_ys, all_xs]
+
+    for obj_idx in range(nobjects):
+        label = unique_labels[obj_idx]
+        obj_sel = all_labels_at_fg == label
+        y_coords = all_ys[obj_sel].astype(cp.float64)
+        x_coords = all_xs[obj_sel].astype(cp.float64)
+
+        if len(y_coords) == 0:
             continue
 
-        # Get centroid and normalize coordinates
-        y_coords = coords[0].astype(cp.float64)
-        x_coords = coords[1].astype(cp.float64)
-
+        # Centroid and normalization
         centroid_y = cp.mean(y_coords)
         centroid_x = cp.mean(x_coords)
-
-        # Find minimum enclosing circle radius
         dy = y_coords - centroid_y
         dx = x_coords - centroid_x
-        radii = cp.sqrt(dy**2 + dx**2)
-        max_radius = cp.max(radii) if len(radii) > 0 else 1.0
-
+        max_radius = cp.max(cp.sqrt(dy * dy + dx * dx))
         if max_radius == 0:
-            max_radius = 1.0
-
-        # Normalize to unit circle
+            max_radius = cp.float64(1.0)
         y_norm = dy / max_radius
         x_norm = dx / max_radius
 
-        # Compute Zernike polynomials
-        rho = cp.sqrt(x_norm**2 + y_norm**2)
+        rho = cp.sqrt(x_norm * x_norm + y_norm * y_norm)
         theta = cp.arctan2(y_norm, x_norm)
-
-        # Only use points inside unit circle
         inside = rho <= 1.0
+        n_inside = int(cp.sum(inside))
+        if n_inside == 0:
+            continue
 
-        for n, m in zernike_indices:
-            # Radial polynomial
-            R = cp.zeros_like(rho)
-            for k in range((n - m) // 2 + 1):
-                coef = ((-1)**k * factorial(n - k) /
-                        (factorial(k) *
-                         factorial((n + m) // 2 - k) *
-                         factorial((n - m) // 2 - k)))
-                R += coef * rho**(n - 2*k)
+        rho_inside = rho[inside]
+        theta_inside = theta[inside]
 
-            # Angular component
-            if m >= 0:
-                Z = R * cp.cos(m * theta)
-            else:
-                Z = R * cp.sin(abs(m) * theta)
+        # Precompute rho powers needed (avoid redundant exponentiation)
+        max_power = zernike_n
+        rho_powers = {0: cp.ones_like(rho_inside), 1: rho_inside}
+        for p in range(2, max_power + 1):
+            rho_powers[p] = rho_powers[p - 1] * rho_inside
 
-            # Integrate over object
-            Z[~inside] = 0
-            results[f"Zernike_{n}_{abs(m)}"][obj_idx] = float(cp.mean(Z[inside])) if cp.any(inside) else 0
+        # Evaluate all polynomials for this object
+        for poly_idx, (_n, m) in enumerate(zernike_indices):
+            # Radial polynomial from precomputed coefficients
+            R = cp.zeros_like(rho_inside)
+            for coef, power in poly_coeffs[poly_idx]:
+                R += coef * rho_powers[power]
+
+            # Angular component (m is always >= 0 in our index list)
+            Z = R * cp.cos(m * theta_inside)
+
+            result_matrix[obj_idx, poly_idx] = cp.sum(Z) / n_inside
+
+    # Single GPU→CPU transfer for all results
+    result_cpu = result_matrix.get()
+
+    results = {}
+    for poly_idx, (n, m) in enumerate(zernike_indices):
+        results[f"Zernike_{n}_{m}"] = result_cpu[:, poly_idx]
 
     return results
 
@@ -402,7 +426,9 @@ def _compute_sizeshape_3d_gpu(
     def _log(stage: str, t0: float, extra: str = "") -> None:
         if timing_logs:
             suffix = f" {extra}" if extra else ""
-            sys.stderr.write(f"[timing] CP{timing_prefix} sizeshape::{stage}: {time.perf_counter() - t0:.4f}s{suffix}\n")
+            sys.stderr.write(
+                f"[timing] CP{timing_prefix} sizeshape::{stage}: {time.perf_counter() - t0:.4f}s{suffix}\n"
+            )
 
     t_total = time.perf_counter()
     masks_gpu = masks_gpu.astype(cp.int32, copy=False)
@@ -682,9 +708,7 @@ def get_sizeshape_gpu(
 
     # Compute radius statistics on GPU (major speedup)
     t_stage = time.perf_counter()
-    max_radius, mean_radius, median_radius = _compute_radius_stats_gpu(
-        masks_gpu, unique_labels
-    )
+    max_radius, mean_radius, median_radius = _compute_radius_stats_gpu(masks_gpu, unique_labels)
     _log_timing("radius_stats_gpu", t_stage, f"objects={nobjects}")
 
     results[F_MAXIMUM_RADIUS] = to_cpu(max_radius)
@@ -700,9 +724,16 @@ def get_sizeshape_gpu(
     _log_timing("to_cpu_regionprops_inputs", t_stage)
 
     desired_properties = [
-        "area", "area_bbox", "area_convex",
-        "equivalent_diameter_area", "bbox", "centroid",
-        "euler_number", "extent", "axis_major_length", "axis_minor_length",
+        "area",
+        "area_bbox",
+        "area_convex",
+        "equivalent_diameter_area",
+        "bbox",
+        "centroid",
+        "euler_number",
+        "extent",
+        "axis_major_length",
+        "axis_minor_length",
     ]
 
     desired_properties += ["eccentricity", "orientation", "perimeter", "solidity"]
@@ -710,14 +741,16 @@ def get_sizeshape_gpu(
         desired_properties += ["area_filled", "perimeter_crofton"]
     if calculate_advanced:
         desired_properties += [
-            "inertia_tensor", "inertia_tensor_eigvals",
-            "moments", "moments_hu", "moments_central", "moments_normalized"
+            "inertia_tensor",
+            "inertia_tensor_eigvals",
+            "moments",
+            "moments_hu",
+            "moments_central",
+            "moments_normalized",
         ]
 
     t_stage = time.perf_counter()
-    props = skimage.measure.regionprops_table(
-        masks_cpu, pixels_cpu, properties=desired_properties
-    )
+    props = skimage.measure.regionprops_table(masks_cpu, pixels_cpu, properties=desired_properties)
     _log_timing("regionprops_table", t_stage, f"properties={len(desired_properties)} objects={nobjects}")
 
     # Basic 2D properties
@@ -786,10 +819,7 @@ def get_sizeshape_gpu(
 
 
 def get_zernike_gpu(
-    masks: np.ndarray,
-    pixels: np.ndarray,
-    zernike_numbers: int = ZERNIKE_N,
-    use_gpu: bool | None = None
+    masks: np.ndarray, pixels: np.ndarray, zernike_numbers: int = ZERNIKE_N, use_gpu: bool | None = None
 ) -> dict:
     """
     GPU-accelerated Zernike shape features.
@@ -817,6 +847,7 @@ def get_zernike_gpu(
 
     if not use_gpu:
         from cp_measure.core.measureobjectsizeshape import get_zernike
+
         return get_zernike(masks, pixels, zernike_numbers)
 
     masks_gpu = to_gpu(masks)

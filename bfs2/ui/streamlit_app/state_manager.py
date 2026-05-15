@@ -96,24 +96,11 @@ def _make_on_change(param_name: str, widget_key: str | None = None) -> Callable[
             str_value = ""
         else:
             str_value = str(new_value)
-        # Debug: log segment param on_change writes
-        if param_name.startswith("seg_") and param_name in (
-            "seg_run_nuclei",
-            "seg_run_cyto",
-            "seg_downsample",
-            "seg_batch_size",
-            "seg_use_gpu",
-            "seg_roi_enable",
-            "seg_model_nuc",
-            "seg_nuclei_method",
-            "seg_nuclei_input_source",
-            "seg_cell_input_source",
-        ):
-            import logging as _log_mod
+        import logging as _log_mod
 
-            _log_mod.getLogger("bfs2.widget_sync").info(
-                f"ON_CHANGE: {param_name} widget={new_value!r} -> writing '{str_value}' to CSV"
-            )
+        _log_mod.getLogger("bfs2.widget_sync").debug(
+            "ON_CHANGE: %s widget=%r -> writing '%s' to CSV", param_name, new_value, str_value
+        )
         set_param(param_name, str_value, save=True)
 
     return _callback
