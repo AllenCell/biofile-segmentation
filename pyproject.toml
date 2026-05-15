@@ -112,6 +112,7 @@ dependencies = [
 # GPU acceleration (CUDA 13.x)
 gpu = [
     "cupy-cuda13x>=14.0",
+    "cuda-pathfinder>=1.5",
     "torch>=2.11",
     "torchvision>=0.26",
     "nvidia-nvcomp-cu13>=5.1",
@@ -120,6 +121,7 @@ gpu = [
 # Alternative: GPU acceleration (CUDA 12.x)
 gpu-cuda12 = [
     "cupy-cuda12x>=14.0",
+    "cuda-pathfinder>=1.5",
     "torch>=2.11",
     "torchvision>=0.26",
     "nvidia-nvcomp-cu12>=5.1",
