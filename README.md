@@ -414,6 +414,22 @@ BFS2 is licensed under the **BSD 3-Clause License**. See [LICENSE](LICENSE) for 
 
 ---
 
+## Troubleshooting
+
+### Napari OME-Zarr Viewing Issues
+
+If you experience issues viewing OME-Zarr files in napari with the `napari-ome-zarr` plugin:
+
+**Black images or IndexError when switching to 3D view:**
+- Go to napari **Settings** (gear icon) → **Experimental** → Enable **"Render Images Asynchronously"**
+- This resolves a known napari bug with 2D/3D view switching for chunked data
+
+**Images appear black with all pixel values showing 0:**
+- This was caused by a `dimension_separator` mismatch between zarr writers and ome-zarr reader
+- Fixed in BFS2 v2.0.0+ - regenerate your zarr files if they were created with an older version
+
+---
+
 ##  Acknowledgments
 
 - **Cellpose Team**: For the excellent segmentation and denoising models
