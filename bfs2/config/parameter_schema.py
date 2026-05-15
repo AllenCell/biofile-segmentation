@@ -357,7 +357,7 @@ class TrackingParameters:
 class FeatureExtractionParameters:
     """
     GPU-accelerated feature extraction from masks.
-    From: cp_measure_extract_async_memaware_gpu_only_v2.py
+    Includes both custom GPU metrics and CellProfiler measurements via cp_measure.
     """
     # ===== GPU Metrics to Compute =====
     gpu_metrics: list[str] = field(default_factory=lambda: ["voxels", "int_mean"])
@@ -384,6 +384,60 @@ class FeatureExtractionParameters:
     # ===== Output =====
     features_output_file: str = "features.csv"
     features_append: bool = False  # Append to existing CSV
+
+    # ===== CellProfiler Measurements (cp_measure) =====
+    # Core measurements (Type 1: 1 image + 1 mask)
+    cp_enable_intensity: bool = False  # Intensity statistics
+    cp_enable_sizeshape: bool = False  # Size and shape morphology
+    cp_enable_texture: bool = False  # Haralick texture features
+    cp_enable_granularity: bool = False  # Granular spectrum
+    cp_enable_radial_distribution: bool = False  # Radial intensity bins
+    cp_enable_radial_zernikes: bool = False  # Zernike intensity distribution
+    cp_enable_zernike: bool = False  # Zernike shape descriptors
+    cp_enable_ferret: bool = False  # Feret diameter
+
+    # Colocalization measurements (Type 2: 2 images + 1 mask)
+    cp_enable_pearson: bool = False  # Pearson correlation
+    cp_enable_manders: bool = False  # Manders coefficients
+    cp_enable_costes: bool = False  # Costes correlation
+    cp_enable_rwc: bool = False  # Rank-weighted colocalization
+
+    # Multi-mask measurements (Type 3: 2 masks)
+    cp_enable_overlap: bool = False  # Object overlap metrics
+    cp_enable_neighbors: bool = False  # Neighbor relationships
+
+    # CellProfiler channel configuration
+    cp_intensity_channel: int = 0  # Primary channel for measurements
+    cp_second_channel: int = 1  # Second channel for colocalization
+
+    # CellProfiler mask configuration
+    cp_primary_mask: str = "tracked"  # 'tracked', 'nuclei', 'cytoplasm'
+    cp_secondary_mask: str = "cytoplasm"  # For multi-mask measurements
+
+    # Texture parameters
+    cp_texture_scale: int = 3  # Distance scale (pixels)
+    cp_texture_gray_levels: int = 256  # Gray level quantization
+
+    # Granularity parameters
+    cp_granularity_subsample: float = 0.25  # Subsampling factor
+    cp_granularity_image_sample: float = 0.25  # Background subsampling
+    cp_granularity_element_size: int = 10  # Structuring element radius
+    cp_granularity_spectrum_length: int = 16  # Number of bins
+
+    # Radial distribution parameters
+    cp_radial_scaled: bool = True  # Scale bins to object size
+    cp_radial_bin_count: int = 4  # Number of radial bins
+    cp_radial_max_radius: int = 100  # Max radius (unscaled mode)
+
+    # Zernike parameters
+    cp_zernike_degree: int = 9  # Maximum Zernike degree
+
+    # Colocalization parameters
+    cp_coloc_threshold: int = 15  # Threshold percentile
+
+    # Size/shape parameters
+    cp_sizeshape_advanced: bool = True  # Calculate moment-based features
+    cp_sizeshape_new_features: bool = True  # Include non-CP4 features
 
 
 # ============================================================================

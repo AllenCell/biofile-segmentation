@@ -9,6 +9,8 @@ Lines: 1115-1657
 """
 
 
+import time
+
 import numpy as np
 from magicgui import magicgui
 
@@ -22,6 +24,17 @@ from .track_coloring import (
     create_colormap_change_callback,
     sync_track_colors_via_colormap,
 )
+
+
+def process_qt_events():
+    """Process pending Qt events to prevent UI race conditions."""
+    try:
+        from qtpy.QtWidgets import QApplication
+        app = QApplication.instance()
+        if app is not None:
+            app.processEvents()
+    except Exception as e:
+        print(f"[DEBUG] Could not process Qt events: {e}")
 
 
 class VisualizationState:
@@ -120,16 +133,53 @@ def create_position_selector_widget(
             print(f"[DEBUG] Skipping invalid position: '{position}'")
             return
 
-        # Clear existing layers and reset track data (line 1135)
-        state.viewer.layers.clear()
+        # Remember the current display mode so we can restore it after loading
+        original_ndisplay = state.viewer.dims.ndisplay
+        print(f"[DEBUG] Current display mode: {original_ndisplay}D")
 
-        # Reset global track data
+        # CRITICAL: Switch to 2D mode BEFORE any layer operations
+        # This prevents IndexError crashes when Napari tries to get cursor
+        # position in 3D mode while layers are being modified
+        try:
+            state.viewer.dims.ndisplay = 2
+            print("[DEBUG] Switched to 2D mode before layer operations")
+        except Exception as e:
+            print(f"[WARN] Could not switch to 2D mode: {e}")
+
+        # Process Qt events to let the display mode change take effect
+        process_qt_events()
+        time.sleep(0.05)
+
+        # Reset global track data first (before clearing layers)
         state.current_track_data = None
         state.current_tracks_layer = None
         state.available_track_ids = []
 
         # Update track filter to show no tracks available
         update_track_filter_choices(state)
+
+        # Clear existing layers safely (line 1135)
+        # Remove layers one by one in reverse order to avoid index issues
+        # and give Qt time to clean up
+        try:
+            while len(state.viewer.layers) > 0:
+                layer = state.viewer.layers[-1]
+                print(f"[DEBUG] Removing layer: {layer.name}")
+                state.viewer.layers.remove(layer)
+                # Process events after each layer removal
+                process_qt_events()
+        except Exception as e:
+            print(f"[WARN] Error while clearing layers: {e}")
+            # Fallback to clear() if individual removal fails
+            try:
+                state.viewer.layers.clear()
+            except Exception as e2:
+                print(f"[ERROR] Could not clear layers: {e2}")
+
+        # Process events and delay to let Qt finish cleanup
+        process_qt_events()
+        time.sleep(0.1)
+        print("[DEBUG] Layers cleared, loading new position...")
 
         # Load data for selected position (line 1146)
         try:
@@ -169,7 +219,8 @@ def create_position_selector_widget(
                         continue
 
                     add_image_layer(
-                        state.viewer, img, f"{position}_C{channel}", scale, blending='additive'
+                        state.viewer, img, f"{position}_C{channel}", scale,
+                        blending='additive', channel=channel
                     )
                     print(f"[INFO] Added image layer: {position}_C{channel} raw")
 
@@ -244,11 +295,43 @@ def create_position_selector_widget(
             print(f"[WARN] No tracking data found for position {position}")
             update_track_filter_choices(state)
 
-        # Ensure we start in 2D mode for stability (line 1453)
-        state.viewer.dims.ndisplay = 2
+        # Process Qt events and reset camera to ensure clean state
+        process_qt_events()
+        try:
+            state.viewer.reset_view()
+            print("[DEBUG] Reset viewer camera")
+        except Exception as e:
+            print(f"[DEBUG] Could not reset view: {e}")
+
+        # Final Qt event processing
+        process_qt_events()
+
+        # Restore the original display mode (2D or 3D)
+        # This ensures the GUI button state matches the actual display mode
+        try:
+            state.viewer.dims.ndisplay = original_ndisplay
+            print(f"[DEBUG] Restored display mode to {original_ndisplay}D")
+
+            # Force refresh all layers to ensure proper slicing for the display mode
+            # This is critical for 4D Dask arrays in 3D mode to avoid IndexError
+            process_qt_events()
+            for layer in state.viewer.layers:
+                try:
+                    layer.refresh()
+                except Exception as layer_e:
+                    print(f"[DEBUG] Could not refresh layer {layer.name}: {layer_e}")
+            print("[DEBUG] Refreshed all layers for display mode")
+        except Exception as e:
+            print(f"[WARN] Could not restore display mode to {original_ndisplay}D: {e}")
+            # Fallback to 2D mode if restoration fails
+            state.viewer.dims.ndisplay = 2
+            print("[DEBUG] Fell back to 2D mode")
+
+        # Final Qt event processing after mode restoration
+        process_qt_events()
 
         print(f"[INFO] Loaded position {position} with {len(channel_data)} channel(s)")
-        print("[INFO] Started in 2D mode. Use Ctrl+Y to toggle to 3D mode")
+        print(f"[INFO] Display mode: {original_ndisplay}D. Use Ctrl+Y to toggle between 2D/3D")
 
     return position_selector_widget
 

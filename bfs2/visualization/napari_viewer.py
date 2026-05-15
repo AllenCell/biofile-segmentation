@@ -457,20 +457,33 @@ def load_position_data(
 
     # Load tracks once (shared across all channels)
     tr_data = None
-    tr_json = os.path.join(pos_mask_dir, "tracking_data.json")
-    print(f"[DEBUG] Looking for JSON tracking data at: {tr_json}")
+    tr_source = "none"
 
-    if os.path.exists(tr_json):
-        tr_data = load_tracks_from_json(tr_json)
-        if tr_data is not None:
-            print(f"[INFO] Loaded {len(tr_data)} track points from JSON")
-            tr_source = "JSON"
-        else:
-            print("[WARN] JSON file exists but could not load tracks")
-            tr_source = "none"
-    else:
-        print("[INFO] No JSON tracks available")
-        tr_source = "none"
+    # Search for tracking_data.json in multiple locations
+    # 1. Directly in position folder
+    # 2. In subdirectories (e.g., *_C1_C1/)
+    tr_json_candidates = [
+        os.path.join(pos_mask_dir, "tracking_data.json"),
+    ]
+    # Also search in subdirectories
+    for subdir in os.listdir(pos_mask_dir):
+        subdir_path = os.path.join(pos_mask_dir, subdir)
+        if os.path.isdir(subdir_path):
+            tr_json_candidates.append(os.path.join(subdir_path, "tracking_data.json"))
+
+    for tr_json in tr_json_candidates:
+        print(f"[DEBUG] Looking for JSON tracking data at: {tr_json}")
+        if os.path.exists(tr_json):
+            tr_data = load_tracks_from_json(tr_json)
+            if tr_data is not None:
+                print(f"[INFO] Loaded {len(tr_data)} track points from JSON: {tr_json}")
+                tr_source = "JSON"
+                break
+            else:
+                print("[WARN] JSON file exists but could not load tracks")
+
+    if tr_source == "none":
+        print("[INFO] No JSON tracks available in position folder or subdirectories")
 
     # Dictionary to store results for each channel
     channel_data = {}
@@ -596,7 +609,8 @@ def add_image_layer(
     img_dask,
     position: str,
     scale: tuple[float, float, float],
-    blending: str = 'additive'
+    blending: str = 'additive',
+    channel: Optional[int] = None
 ):
     """
     Add raw image layer to Napari viewer with optimized 3D settings.
@@ -613,6 +627,8 @@ def add_image_layer(
         Voxel dimensions (Z, Y, X) in microns
     blending : str, default='additive'
         Blending mode ('additive', 'translucent', 'opaque')
+    channel : int, optional
+        Channel number for colormap selection (GFP channels get green)
 
     Returns
     -------
@@ -623,24 +639,60 @@ def add_image_layer(
     -----
     Original implementation at lines 1196-1203
 
-    Uses conservative contrast limits and MIP rendering for 3D compatibility.
+    Uses continuous auto-contrast and MIP rendering for 3D compatibility.
     Disables thumbnail generation to prevent scipy dimension errors.
     """
-    print("[INFO] Using conservative contrast limits for 3D compatibility...")
-    contrast_min = 0
-    contrast_max = 65535  # 16-bit max
-    print(f"[INFO] Default contrast limits: [{contrast_min}, {contrast_max}]")
+    # Determine colormap based on channel
+    # GFP is typically channel 1 (0-indexed) - use green colormap
+    if channel is not None and channel == 1:
+        colormap = "green"
+        print(f"[INFO] Channel {channel} detected as GFP, using green colormap")
+    else:
+        colormap = "gray"
+        print(f"[INFO] Using gray colormap for channel {channel}")
 
-    # Add Image layer with minimal parameters (line 1196)
+    # For 4D data (T, Z, Y, X), scale needs to include time dimension
+    # Time scale is 1 (no scaling), spatial scale is (Z, Y, X)
+    if img_dask.ndim == 4 and len(scale) == 3:
+        full_scale = (1,) + tuple(scale)  # (1, Z, Y, X)
+        print(f"[DEBUG] Expanded scale from {scale} to {full_scale} for 4D data")
+    else:
+        full_scale = scale
+
+    # Add Image layer with auto-contrast (no fixed contrast_limits)
+    # cache=True is required for proper 3D mode support with Dask arrays
     img_layer = viewer.add_image(
         img_dask,
         name=f"{position} raw",
-        scale=scale,
-        cache=False,
-        colormap="gray",
-        contrast_limits=[contrast_min, contrast_max],
+        scale=full_scale,
+        cache=True,
+        colormap=colormap,
         multiscale=False
     )
+
+    # Set auto-contrast to continuous mode
+    try:
+        img_layer._contrast_limits_range = (0, 65535)  # Allow full 16-bit range
+        # Reset contrast limits to trigger auto-contrast on first slice
+        img_layer.reset_contrast_limits()
+        print("[INFO] Set auto-contrast (continuous mode)")
+    except Exception as e:
+        print(f"[DEBUG] Could not set auto-contrast: {e}")
+
+    # Patch get_value to handle IndexError in 3D mode with Dask arrays
+    # This works around napari issue #7407 where 4D Dask arrays can return
+    # 2D slices instead of 3D during ray-casting
+    _original_get_value = img_layer.get_value
+
+    def _safe_get_value(*args, **kwargs):
+        try:
+            return _original_get_value(*args, **kwargs)
+        except IndexError:
+            # Return None when slicing fails in 3D mode
+            return None
+
+    img_layer.get_value = _safe_get_value
+    print("[DEBUG] Patched get_value to handle 3D mode IndexError")
 
     # Set 3D-friendly properties post-creation (line 1215)
     try:
@@ -696,14 +748,38 @@ def add_labels_layer(
     No contrast limits applied to preserve original segmentation values.
     Uses translucent rendering for better 3D viewing.
     """
+    # For 4D data (T, Z, Y, X), scale needs to include time dimension
+    # Time scale is 1 (no scaling), spatial scale is (Z, Y, X)
+    if lbl_dask.ndim == 4 and len(scale) == 3:
+        full_scale = (1,) + tuple(scale)  # (1, Z, Y, X)
+        print(f"[DEBUG] Expanded scale from {scale} to {full_scale} for 4D labels")
+    else:
+        full_scale = scale
+
     # Add Labels layer (line 1206)
+    # cache=True is required for proper 3D mode support with Dask arrays
     lbl_layer = viewer.add_labels(
         lbl_dask,
         name=f"{position} tracked",
-        scale=scale,
-        cache=False,
+        scale=full_scale,
+        cache=True,
         multiscale=False
     )
+
+    # Patch get_value to handle IndexError in 3D mode with Dask arrays
+    # This works around napari issue #7407 where 4D Dask arrays can return
+    # 2D slices instead of 3D during ray-casting
+    _original_get_value = lbl_layer.get_value
+
+    def _safe_get_value(*args, **kwargs):
+        try:
+            return _original_get_value(*args, **kwargs)
+        except IndexError:
+            # Return None when slicing fails in 3D mode
+            return None
+
+    lbl_layer.get_value = _safe_get_value
+    print("[DEBUG] Patched get_value to handle 3D mode IndexError")
 
     # Set 3D-friendly properties (line 1217)
     try:
@@ -784,11 +860,19 @@ def add_tracks_layer(
     except Exception:
         graph = {}
 
+    # For tracks data [track_id, t, z, y, x], scale needs to be (t, z, y, x)
+    # Time scale is 1 (no scaling), spatial scale is (Z, Y, X)
+    if len(scale) == 3:
+        full_scale = (1,) + tuple(scale)  # (1, Z, Y, X) for (t, z, y, x)
+        print(f"[DEBUG] Expanded scale from {scale} to {full_scale} for tracks")
+    else:
+        full_scale = scale
+
     # Add tracks layer (line 1313)
     tracks_layer = viewer.add_tracks(
         tr_data_int,
         name=f"{position} tracks",
-        scale=scale,
+        scale=full_scale,
         properties=track_properties,
         tail_length=10,
         tail_width=2,
@@ -851,7 +935,7 @@ def add_tracks_layer(
 
 def discover_positions(mask_dir: str) -> list[str]:
     """
-    Discover all available positions that have tracking data.
+    Discover all available positions that have mask data.
 
     Parameters
     ----------
@@ -867,7 +951,10 @@ def discover_positions(mask_dir: str) -> list[str]:
     -----
     Original function: discover_positions() at line 869
 
-    Only includes positions with *_tracked.tif files present.
+    Searches for positions with any of these mask file patterns:
+    - *_tracked.tif (tracking output)
+    - *_cp_masks.tif (segmentation output)
+    - *_masks.tif (generic masks)
 
     Examples
     --------
@@ -879,10 +966,16 @@ def discover_positions(mask_dir: str) -> list[str]:
                    if os.path.isdir(os.path.join(mask_dir, d))]
 
     valid_positions = []
+    # Patterns to search for mask files
+    mask_patterns = ["*_tracked.tif", "*_cp_masks.tif", "*_masks.tif", "*.tif"]
+
     for pos in sorted(pos_folders):
         pos_mask_dir = os.path.join(mask_dir, pos)
-        mask_files = glob.glob(os.path.join(pos_mask_dir, "*_tracked.tif"))
-        if mask_files:  # Only include positions with mask files
-            valid_positions.append(pos)
+        # Check each pattern until we find mask files
+        for pattern in mask_patterns:
+            mask_files = glob.glob(os.path.join(pos_mask_dir, pattern))
+            if mask_files:
+                valid_positions.append(pos)
+                break  # Found masks, no need to check other patterns
 
     return valid_positions

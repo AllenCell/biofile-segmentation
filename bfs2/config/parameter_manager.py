@@ -154,11 +154,11 @@ class ParameterManager:
 
                 # Type conversion
                 try:
-                    if field.type == bool or field.type == 'bool':
+                    if field.type is bool or field.type == 'bool':
                         value = value_str.lower() in ['true', '1', 'yes']
-                    elif field.type == int or field.type == 'int':
+                    elif field.type is int or field.type == 'int':
                         value = int(value_str)
-                    elif field.type == float or field.type == 'float':
+                    elif field.type is float or field.type == 'float':
                         value = float(value_str)
                     elif 'Optional' in str(field.type):
                         # Handle Optional types
@@ -168,13 +168,13 @@ class ParameterManager:
                             # Try to infer type
                             try:
                                 value = json.loads(value_str)
-                            except:
+                            except Exception:
                                 value = value_str
                     elif 'List' in str(field.type) or 'Tuple' in str(field.type):
                         # Parse JSON for lists/tuples
                         try:
                             value = json.loads(value_str)
-                        except:
+                        except Exception:
                             value = eval(value_str)  # Fallback (be careful)
                     else:
                         # String or literal

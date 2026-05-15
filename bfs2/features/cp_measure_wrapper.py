@@ -1,0 +1,868 @@
+"""
+CellProfiler Measurements Wrapper for BFS 2.0
+
+This module provides a unified interface to the cp_measure package,
+enabling CellProfiler-style morphological feature extraction.
+
+Measurement Types:
+- Type 1: 1 image + 1 mask (intensity, size/shape, texture, granularity)
+- Type 2: 2 images + 1 mask (colocalization)
+- Type 3: 2 masks (neighbors, overlap)
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+
+# Check for cp_measure availability
+try:
+    from cp_measure.bulk import (
+        get_core_measurements as _get_core_measurements,
+    )
+    from cp_measure.bulk import (
+        get_correlation_measurements,
+        get_multimask_measurements,
+    )
+    HAS_CP_MEASURE = True
+
+    # Patch cp_measure's get_intensity to fix 3D bug
+    # The bug: 'img' variable is only assigned for 2D inputs, causing UnboundLocalError for 3D
+    # See: https://github.com/afermg/cp_measure/blob/main/src/cp_measure/core/measureobjectintensity.py
+    def _patch_get_intensity():
+        """
+        Patch get_intensity to work with 3D images.
+
+        The bug in cp_measure:
+            masked_image = pixels
+            if pixels.ndim == 2:
+                img = pixels.reshape(1, *pixels.shape)
+                masked_image = img
+
+        For 3D inputs, 'img' is never assigned but used later, causing UnboundLocalError.
+        The fix: add 'else: img = pixels' for 3D case.
+        """
+        import inspect
+
+        from cp_measure.core import measureobjectintensity
+
+        try:
+            # Get the original source code
+            original_source = inspect.getsource(measureobjectintensity.get_intensity)
+
+            # Check if the bug exists (img only set for 2D)
+            if "if pixels.ndim == 2:" in original_source and "else:" not in original_source.split("if pixels.ndim == 2:")[1].split("\n")[0:5]:
+                # Find the buggy pattern and fix it
+                # Original:
+                #     if pixels.ndim == 2:
+                #         img = pixels.reshape(1, *pixels.shape)
+                #         masked_image = img
+                # Fixed:
+                #     if pixels.ndim == 2:
+                #         img = pixels.reshape(1, *pixels.shape)
+                #         masked_image = img
+                #     else:
+                #         img = pixels
+
+                buggy_pattern = """if pixels.ndim == 2:
+        img = pixels.reshape(1, *pixels.shape)
+        masked_image = img"""
+
+                fixed_pattern = """if pixels.ndim == 2:
+        img = pixels.reshape(1, *pixels.shape)
+        masked_image = img
+    else:
+        img = pixels"""
+
+                if buggy_pattern in original_source:
+                    fixed_source = original_source.replace(buggy_pattern, fixed_pattern)
+
+                    # Compile and execute the fixed function
+                    # Get the module's globals for proper context
+                    module_globals = measureobjectintensity.__dict__.copy()
+
+                    # Execute the fixed source to create the new function
+                    exec(compile(fixed_source, '<patched>', 'exec'), module_globals)
+
+                    # Replace the function in the module
+                    measureobjectintensity.get_intensity = module_globals['get_intensity']
+                    return True
+
+        except Exception as e:
+            import sys
+            print(f"Warning: Failed to patch cp_measure get_intensity: {e}", file=sys.stderr)
+
+        return False
+
+    # Apply the patch
+    _INTENSITY_PATCHED = _patch_get_intensity()
+
+    def get_core_measurements():
+        """Get core measurements with patched intensity function."""
+        return _get_core_measurements()
+
+except ImportError:
+    HAS_CP_MEASURE = False
+    get_core_measurements = None
+    get_correlation_measurements = None
+    get_multimask_measurements = None
+    _INTENSITY_PATCHED = False
+
+
+# ============================================================================
+# MEASUREMENT DEFINITIONS
+# ============================================================================
+
+# Core measurements (Type 1: 1 image + 1 mask)
+CORE_MEASUREMENTS = {
+    "intensity": {
+        "name": "Intensity",
+        "description": "Intensity statistics (mean, std, min, max, integrated, edge, quartiles)",
+        "type": 1,
+        "requires_image": True,
+        "requires_mask": True,
+        "parameters": {},
+    },
+    "sizeshape": {
+        "name": "Size & Shape",
+        "description": "Morphological measurements (area, perimeter, eccentricity, solidity, etc.)",
+        "type": 1,
+        "requires_image": True,
+        "requires_mask": True,
+        "parameters": {
+            "calculate_advanced": {
+                "type": "bool",
+                "default": True,
+                "description": "Calculate advanced moment-based features",
+            },
+            "new_features": {
+                "type": "bool",
+                "default": True,
+                "description": "Include features not in CellProfiler 4",
+            },
+        },
+    },
+    "texture": {
+        "name": "Texture (Haralick)",
+        "description": "Haralick texture features from co-occurrence matrix",
+        "type": 1,
+        "requires_image": True,
+        "requires_mask": True,
+        "parameters": {
+            "scale": {
+                "type": "int",
+                "default": 3,
+                "min": 1,
+                "max": 20,
+                "description": "Distance scale for texture (pixels)",
+            },
+            "gray_levels": {
+                "type": "int",
+                "default": 256,
+                "min": 2,
+                "max": 256,
+                "description": "Gray level quantization",
+            },
+        },
+    },
+    "granularity": {
+        "name": "Granularity",
+        "description": "Granular spectrum for texture size distribution",
+        "type": 1,
+        "requires_image": True,
+        "requires_mask": True,
+        "parameters": {
+            "subsample_size": {
+                "type": "float",
+                "default": 0.25,
+                "min": 0.1,
+                "max": 1.0,
+                "description": "Subsampling factor",
+            },
+            "image_sample_size": {
+                "type": "float",
+                "default": 0.25,
+                "min": 0.1,
+                "max": 1.0,
+                "description": "Background subsampling",
+            },
+            "element_size": {
+                "type": "int",
+                "default": 10,
+                "min": 1,
+                "max": 50,
+                "description": "Structuring element radius",
+            },
+            "granular_spectrum_length": {
+                "type": "int",
+                "default": 16,
+                "min": 1,
+                "max": 64,
+                "description": "Number of granularity bins",
+            },
+        },
+    },
+    "radial_distribution": {
+        "name": "Radial Distribution",
+        "description": "Intensity distribution in radial bins from center",
+        "type": 1,
+        "requires_image": True,
+        "requires_mask": True,
+        "parameters": {
+            "scaled": {
+                "type": "bool",
+                "default": True,
+                "description": "Scale bins to object size",
+            },
+            "bin_count": {
+                "type": "int",
+                "default": 4,
+                "min": 2,
+                "max": 20,
+                "description": "Number of radial bins",
+            },
+            "maximum_radius": {
+                "type": "int",
+                "default": 100,
+                "min": 10,
+                "max": 500,
+                "description": "Max radius for unscaled mode",
+            },
+        },
+    },
+    "radial_zernikes": {
+        "name": "Radial Zernike Moments",
+        "description": "Zernike polynomial descriptors of intensity distribution",
+        "type": 1,
+        "requires_image": True,
+        "requires_mask": True,
+        "parameters": {
+            "zernike_degree": {
+                "type": "int",
+                "default": 9,
+                "min": 1,
+                "max": 20,
+                "description": "Maximum Zernike degree",
+            },
+        },
+    },
+    "zernike": {
+        "name": "Zernike Shape",
+        "description": "Zernike polynomial descriptors of object shape",
+        "type": 1,
+        "requires_image": True,
+        "requires_mask": True,
+        "parameters": {
+            "zernike_numbers": {
+                "type": "int",
+                "default": 9,
+                "min": 1,
+                "max": 20,
+                "description": "Maximum Zernike order",
+            },
+        },
+    },
+    "ferret": {
+        "name": "Feret Diameter",
+        "description": "Min/max Feret diameters via convex hull",
+        "type": 1,
+        "requires_image": True,
+        "requires_mask": True,
+        "parameters": {},
+    },
+}
+
+# Colocalization measurements (Type 2: 2 images + 1 mask)
+COLOCALIZATION_MEASUREMENTS = {
+    "pearson": {
+        "name": "Pearson Correlation",
+        "description": "Pearson correlation coefficient between channels",
+        "type": 2,
+        "requires_image": True,
+        "requires_second_image": True,
+        "requires_mask": True,
+        "parameters": {},
+    },
+    "manders_fold": {
+        "name": "Manders Coefficients",
+        "description": "Manders colocalization coefficients M1/M2",
+        "type": 2,
+        "requires_image": True,
+        "requires_second_image": True,
+        "requires_mask": True,
+        "parameters": {
+            "thr": {
+                "type": "int",
+                "default": 15,
+                "min": 0,
+                "max": 100,
+                "description": "Threshold percentile",
+            },
+        },
+    },
+    "costes": {
+        "name": "Costes Correlation",
+        "description": "Costes automatic threshold correlation",
+        "type": 2,
+        "requires_image": True,
+        "requires_second_image": True,
+        "requires_mask": True,
+        "parameters": {
+            "thr": {
+                "type": "int",
+                "default": 15,
+                "min": 0,
+                "max": 100,
+                "description": "Threshold percentile",
+            },
+        },
+    },
+    "rwc": {
+        "name": "Rank Weighted Colocalization",
+        "description": "RWC with intensity-based weighting",
+        "type": 2,
+        "requires_image": True,
+        "requires_second_image": True,
+        "requires_mask": True,
+        "parameters": {
+            "thr": {
+                "type": "int",
+                "default": 15,
+                "min": 0,
+                "max": 100,
+                "description": "Threshold percentile",
+            },
+        },
+    },
+}
+
+# Multi-mask measurements (Type 3: 2 masks)
+MULTIMASK_MEASUREMENTS = {
+    "overlap": {
+        "name": "Object Overlap",
+        "description": "Overlap metrics between two mask sets",
+        "type": 3,
+        "requires_mask": True,
+        "requires_second_mask": True,
+        "parameters": {},
+    },
+    "neighbors": {
+        "name": "Object Neighbors",
+        "description": "Neighbor relationships between objects",
+        "type": 3,
+        "requires_mask": True,
+        "requires_second_mask": True,
+        "parameters": {},
+    },
+}
+
+
+@dataclass
+class CPMeasureConfig:
+    """
+    Configuration for CellProfiler measurements.
+
+    This dataclass holds all configuration for cp_measure feature extraction,
+    including which measurements to run and their parameters.
+    """
+    # Enable/disable measurement categories
+    enable_intensity: bool = False
+    enable_sizeshape: bool = False
+    enable_texture: bool = False
+    enable_granularity: bool = False
+    enable_radial_distribution: bool = False
+    enable_radial_zernikes: bool = False
+    enable_zernike: bool = False
+    enable_ferret: bool = False
+
+    # Colocalization
+    enable_pearson: bool = False
+    enable_manders: bool = False
+    enable_costes: bool = False
+    enable_rwc: bool = False
+
+    # Multi-mask
+    enable_overlap: bool = False
+    enable_neighbors: bool = False
+
+    # Channel configuration
+    intensity_channel: int = 0
+    second_channel: int = 1  # For colocalization
+
+    # Mask configuration
+    primary_mask: str = "tracked"  # 'tracked', 'nuclei', 'cytoplasm'
+    secondary_mask: str = "cytoplasm"  # For multi-mask measurements
+
+    # Texture parameters
+    texture_scale: int = 3
+    texture_gray_levels: int = 256
+
+    # Granularity parameters
+    granularity_subsample: float = 0.25
+    granularity_image_sample: float = 0.25
+    granularity_element_size: int = 10
+    granularity_spectrum_length: int = 16
+
+    # Radial parameters
+    radial_scaled: bool = True
+    radial_bin_count: int = 4
+    radial_max_radius: int = 100
+
+    # Zernike parameters
+    zernike_degree: int = 9
+
+    # Colocalization parameters
+    coloc_threshold: int = 15
+
+    # Size/shape parameters
+    sizeshape_advanced: bool = True
+    sizeshape_new_features: bool = True
+
+    # Physical calibration (for 3D surface area)
+    spacing: tuple[float, float, float] | None = None
+
+    def get_enabled_measurements(self) -> list[str]:
+        """Return list of enabled measurement names."""
+        enabled = []
+        if self.enable_intensity:
+            enabled.append("intensity")
+        if self.enable_sizeshape:
+            enabled.append("sizeshape")
+        if self.enable_texture:
+            enabled.append("texture")
+        if self.enable_granularity:
+            enabled.append("granularity")
+        if self.enable_radial_distribution:
+            enabled.append("radial_distribution")
+        if self.enable_radial_zernikes:
+            enabled.append("radial_zernikes")
+        if self.enable_zernike:
+            enabled.append("zernike")
+        if self.enable_ferret:
+            enabled.append("ferret")
+        if self.enable_pearson:
+            enabled.append("pearson")
+        if self.enable_manders:
+            enabled.append("manders_fold")
+        if self.enable_costes:
+            enabled.append("costes")
+        if self.enable_rwc:
+            enabled.append("rwc")
+        if self.enable_overlap:
+            enabled.append("overlap")
+        if self.enable_neighbors:
+            enabled.append("neighbors")
+        return enabled
+
+    def any_enabled(self) -> bool:
+        """Check if any CellProfiler measurement is enabled."""
+        return len(self.get_enabled_measurements()) > 0
+
+    def to_dict(self) -> dict[str, Any]:
+        """Convert to dictionary for serialization."""
+        return {
+            "enable_intensity": self.enable_intensity,
+            "enable_sizeshape": self.enable_sizeshape,
+            "enable_texture": self.enable_texture,
+            "enable_granularity": self.enable_granularity,
+            "enable_radial_distribution": self.enable_radial_distribution,
+            "enable_radial_zernikes": self.enable_radial_zernikes,
+            "enable_zernike": self.enable_zernike,
+            "enable_ferret": self.enable_ferret,
+            "enable_pearson": self.enable_pearson,
+            "enable_manders": self.enable_manders,
+            "enable_costes": self.enable_costes,
+            "enable_rwc": self.enable_rwc,
+            "enable_overlap": self.enable_overlap,
+            "enable_neighbors": self.enable_neighbors,
+            "intensity_channel": self.intensity_channel,
+            "second_channel": self.second_channel,
+            "primary_mask": self.primary_mask,
+            "secondary_mask": self.secondary_mask,
+            "texture_scale": self.texture_scale,
+            "texture_gray_levels": self.texture_gray_levels,
+            "granularity_subsample": self.granularity_subsample,
+            "granularity_image_sample": self.granularity_image_sample,
+            "granularity_element_size": self.granularity_element_size,
+            "granularity_spectrum_length": self.granularity_spectrum_length,
+            "radial_scaled": self.radial_scaled,
+            "radial_bin_count": self.radial_bin_count,
+            "radial_max_radius": self.radial_max_radius,
+            "zernike_degree": self.zernike_degree,
+            "coloc_threshold": self.coloc_threshold,
+            "sizeshape_advanced": self.sizeshape_advanced,
+            "sizeshape_new_features": self.sizeshape_new_features,
+        }
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> CPMeasureConfig:
+        """Create from dictionary."""
+        return cls(**{k: v for k, v in d.items() if hasattr(cls, k)})
+
+    @classmethod
+    def from_params(cls, params: dict[str, str], get_param_func) -> CPMeasureConfig:
+        """
+        Create config from BFS parameter dictionary.
+
+        Parameters
+        ----------
+        params : dict[str, str]
+            Parameter dictionary from BFS
+        get_param_func : callable
+            Function to get parameter values (handles defaults)
+
+        Notes
+        -----
+        Uses the shared feat_channels and feat_compartments parameters:
+        - Primary channel: first channel in feat_channels
+        - Secondary channel: second channel in feat_channels (for colocalization)
+        - Primary mask: first compartment in feat_compartments
+        - Secondary mask: second compartment in feat_compartments (for multi-mask)
+        """
+        # Parse channels from shared feat_channels parameter (e.g., "0" or "0,1")
+        channels_str = str(get_param_func(params, "feat_channels", "0"))
+        channels = [int(c.strip()) for c in channels_str.split(",") if c.strip()]
+        primary_channel = channels[0] if channels else 0
+        secondary_channel = channels[1] if len(channels) > 1 else (primary_channel + 1)
+
+        # Parse compartments from shared feat_compartments parameter (e.g., "nuclei" or "nuclei,cytoplasm")
+        compartments_str = str(get_param_func(params, "feat_compartments", "nuclei"))
+        compartments = [c.strip() for c in compartments_str.split(",") if c.strip()]
+        # Map compartment names to mask types
+        primary_mask = compartments[0] if compartments else "nuclei"
+        if primary_mask == "nuclei":
+            primary_mask = "tracked"  # nuclei uses tracked masks
+        secondary_mask = compartments[1] if len(compartments) > 1 else "cytoplasm"
+
+        return cls(
+            enable_intensity=str(get_param_func(params, "cp_enable_intensity", "False")) == "True",
+            enable_sizeshape=str(get_param_func(params, "cp_enable_sizeshape", "False")) == "True",
+            enable_texture=str(get_param_func(params, "cp_enable_texture", "False")) == "True",
+            enable_granularity=str(get_param_func(params, "cp_enable_granularity", "False")) == "True",
+            enable_radial_distribution=str(get_param_func(params, "cp_enable_radial_distribution", "False")) == "True",
+            enable_radial_zernikes=str(get_param_func(params, "cp_enable_radial_zernikes", "False")) == "True",
+            enable_zernike=str(get_param_func(params, "cp_enable_zernike", "False")) == "True",
+            enable_ferret=str(get_param_func(params, "cp_enable_ferret", "False")) == "True",
+            enable_pearson=str(get_param_func(params, "cp_enable_pearson", "False")) == "True",
+            enable_manders=str(get_param_func(params, "cp_enable_manders", "False")) == "True",
+            enable_costes=str(get_param_func(params, "cp_enable_costes", "False")) == "True",
+            enable_rwc=str(get_param_func(params, "cp_enable_rwc", "False")) == "True",
+            enable_overlap=str(get_param_func(params, "cp_enable_overlap", "False")) == "True",
+            enable_neighbors=str(get_param_func(params, "cp_enable_neighbors", "False")) == "True",
+            intensity_channel=primary_channel,
+            second_channel=secondary_channel,
+            primary_mask=primary_mask,
+            secondary_mask=secondary_mask,
+            texture_scale=int(get_param_func(params, "cp_texture_scale", 3)),
+            texture_gray_levels=int(get_param_func(params, "cp_texture_gray_levels", 256)),
+            granularity_subsample=float(get_param_func(params, "cp_granularity_subsample", 0.25)),
+            granularity_image_sample=float(get_param_func(params, "cp_granularity_image_sample", 0.25)),
+            granularity_element_size=int(get_param_func(params, "cp_granularity_element_size", 10)),
+            granularity_spectrum_length=int(get_param_func(params, "cp_granularity_spectrum_length", 16)),
+            radial_scaled=str(get_param_func(params, "cp_radial_scaled", "True")) == "True",
+            radial_bin_count=int(get_param_func(params, "cp_radial_bin_count", 4)),
+            radial_max_radius=int(get_param_func(params, "cp_radial_max_radius", 100)),
+            zernike_degree=int(get_param_func(params, "cp_zernike_degree", 9)),
+            coloc_threshold=int(get_param_func(params, "cp_coloc_threshold", 15)),
+            sizeshape_advanced=str(get_param_func(params, "cp_sizeshape_advanced", "True")) == "True",
+            sizeshape_new_features=str(get_param_func(params, "cp_sizeshape_new_features", "True")) == "True",
+            spacing=(
+                float(get_param_func(params, "voxel_z_um", 0.5)),
+                float(get_param_func(params, "voxel_xy_um", 0.16)),
+                float(get_param_func(params, "voxel_xy_um", 0.16)),
+            ),
+        )
+
+
+def get_available_measurements() -> dict[str, dict[str, Any]]:
+    """
+    Get all available measurements with their metadata.
+
+    Returns
+    -------
+    dict[str, dict[str, Any]]
+        Dictionary of measurement definitions
+    """
+    all_measurements = {}
+    all_measurements.update(CORE_MEASUREMENTS)
+    all_measurements.update(COLOCALIZATION_MEASUREMENTS)
+    all_measurements.update(MULTIMASK_MEASUREMENTS)
+    return all_measurements
+
+
+def check_cp_measure_available() -> bool:
+    """Check if cp_measure package is installed."""
+    return HAS_CP_MEASURE
+
+
+def run_cp_measurements(
+    mask: np.ndarray,
+    image: np.ndarray,
+    config: CPMeasureConfig,
+    second_image: np.ndarray | None = None,
+    second_mask: np.ndarray | None = None,
+) -> dict[str, Any]:
+    """
+    Run CellProfiler measurements on a single timepoint.
+
+    Parameters
+    ----------
+    mask : np.ndarray
+        Primary labeled mask (2D or 3D)
+    image : np.ndarray
+        Primary intensity image
+    config : CPMeasureConfig
+        Measurement configuration
+    second_image : np.ndarray | None
+        Second channel for colocalization
+    second_mask : np.ndarray | None
+        Second mask for multi-mask measurements
+
+    Returns
+    -------
+    dict[str, Any]
+        Dictionary mapping feature names to per-object arrays
+
+    Notes
+    -----
+    cp_measure requires:
+    - Image normalized to 0-1 range (float)
+    - Mask with sequential integer labels (1,2,3...) - use relabel_sequential if needed
+    """
+    if not HAS_CP_MEASURE:
+        raise ImportError(
+            "cp_measure package not installed. "
+            "Install with: pip install cp_measure"
+        )
+
+    from skimage.segmentation import relabel_sequential
+
+    results = {}
+
+    # Normalize image to 0-1 range as required by cp_measure
+    # Keep original dimensionality (2D or 3D) - our patched get_intensity handles 3D
+    image_norm = image.astype(np.float32)
+    img_min, img_max = image_norm.min(), image_norm.max()
+    if img_max > img_min:
+        image_norm = (image_norm - img_min) / (img_max - img_min)
+    else:
+        image_norm = np.zeros_like(image_norm)
+
+    # Normalize second image if provided
+    if second_image is not None:
+        second_image_norm = second_image.astype(np.float32)
+        img_min, img_max = second_image_norm.min(), second_image_norm.max()
+        if img_max > img_min:
+            second_image_norm = (second_image_norm - img_min) / (img_max - img_min)
+        else:
+            second_image_norm = np.zeros_like(second_image_norm)
+    else:
+        second_image_norm = None
+
+    # Relabel mask to have sequential labels (required by cp_measure)
+    mask_relabeled = mask.astype(np.int32)
+    mask_relabeled, _, _ = relabel_sequential(mask_relabeled)
+
+    # Relabel second mask if provided
+    if second_mask is not None:
+        second_mask_relabeled = second_mask.astype(np.int32)
+        second_mask_relabeled, _, _ = relabel_sequential(second_mask_relabeled)
+    else:
+        second_mask_relabeled = None
+
+    # Get measurement functions
+    core_funcs = get_core_measurements()
+    coloc_funcs = get_correlation_measurements()
+    multi_funcs = get_multimask_measurements()
+
+    # Run core measurements (3D supported via our patched get_intensity)
+    if config.enable_intensity and "intensity" in core_funcs:
+        try:
+            intensity_results = core_funcs["intensity"](mask_relabeled, image_norm)
+            results.update(intensity_results)
+        except Exception as e:
+            print(f"Warning: Intensity measurement failed: {e}")
+
+    if config.enable_sizeshape and "sizeshape" in core_funcs:
+        try:
+            sizeshape_results = core_funcs["sizeshape"](
+                mask_relabeled, image_norm,
+                calculate_advanced=config.sizeshape_advanced,
+                new_features=config.sizeshape_new_features,
+                spacing=config.spacing,
+            )
+            results.update(sizeshape_results)
+        except Exception as e:
+            print(f"Warning: Size/shape measurement failed: {e}")
+
+    if config.enable_texture and "texture" in core_funcs:
+        try:
+            texture_results = core_funcs["texture"](
+                mask_relabeled, image_norm,
+                scale=config.texture_scale,
+                gray_levels=config.texture_gray_levels,
+            )
+            results.update(texture_results)
+        except Exception as e:
+            print(f"Warning: Texture measurement failed: {e}")
+
+    if config.enable_granularity and "granularity" in core_funcs:
+        try:
+            granularity_results = core_funcs["granularity"](
+                mask_relabeled, image_norm,
+                subsample_size=config.granularity_subsample,
+                image_sample_size=config.granularity_image_sample,
+                element_size=config.granularity_element_size,
+                granular_spectrum_length=config.granularity_spectrum_length,
+            )
+            results.update(granularity_results)
+        except Exception as e:
+            print(f"Warning: Granularity measurement failed: {e}")
+
+    if config.enable_radial_distribution and "radial_distribution" in core_funcs:
+        try:
+            radial_results = core_funcs["radial_distribution"](
+                mask_relabeled, image_norm,
+                scaled=config.radial_scaled,
+                bin_count=config.radial_bin_count,
+                maximum_radius=config.radial_max_radius,
+            )
+            results.update(radial_results)
+        except Exception as e:
+            print(f"Warning: Radial distribution measurement failed: {e}")
+
+    if config.enable_radial_zernikes and "radial_zernikes" in core_funcs:
+        try:
+            radial_zern_results = core_funcs["radial_zernikes"](
+                mask_relabeled, image_norm,
+                zernike_degree=config.zernike_degree,
+            )
+            results.update(radial_zern_results)
+        except Exception as e:
+            print(f"Warning: Radial Zernike measurement failed: {e}")
+
+    if config.enable_zernike and "zernike" in core_funcs:
+        try:
+            zernike_results = core_funcs["zernike"](
+                mask_relabeled, image_norm,
+                zernike_numbers=config.zernike_degree,
+            )
+            results.update(zernike_results)
+        except Exception as e:
+            print(f"Warning: Zernike measurement failed: {e}")
+
+    if config.enable_ferret and "ferret" in core_funcs:
+        try:
+            ferret_results = core_funcs["ferret"](mask_relabeled, image_norm)
+            results.update(ferret_results)
+        except Exception as e:
+            print(f"Warning: Feret measurement failed: {e}")
+
+    # Run colocalization measurements (require second image)
+    if second_image_norm is not None:
+        if config.enable_pearson and "pearson" in coloc_funcs:
+            try:
+                pearson_results = coloc_funcs["pearson"](image_norm, second_image_norm, mask_relabeled)
+                results.update(pearson_results)
+            except Exception as e:
+                print(f"Warning: Pearson measurement failed: {e}")
+
+        if config.enable_manders and "manders_fold" in coloc_funcs:
+            try:
+                manders_results = coloc_funcs["manders_fold"](
+                    image_norm, second_image_norm, mask_relabeled,
+                    thr=config.coloc_threshold,
+                )
+                results.update(manders_results)
+            except Exception as e:
+                print(f"Warning: Manders measurement failed: {e}")
+
+        if config.enable_costes and "costes" in coloc_funcs:
+            try:
+                costes_results = coloc_funcs["costes"](
+                    image_norm, second_image_norm, mask_relabeled,
+                    thr=config.coloc_threshold,
+                )
+                results.update(costes_results)
+            except Exception as e:
+                print(f"Warning: Costes measurement failed: {e}")
+
+        if config.enable_rwc and "rwc" in coloc_funcs:
+            try:
+                rwc_results = coloc_funcs["rwc"](
+                    image_norm, second_image_norm, mask_relabeled,
+                    thr=config.coloc_threshold,
+                )
+                results.update(rwc_results)
+            except Exception as e:
+                print(f"Warning: RWC measurement failed: {e}")
+
+    # Run multi-mask measurements (require second mask)
+    if second_mask_relabeled is not None:
+        if config.enable_overlap and "overlap" in multi_funcs:
+            try:
+                overlap_results = multi_funcs["overlap"](mask_relabeled, second_mask_relabeled)
+                results.update(overlap_results)
+            except Exception as e:
+                print(f"Warning: Overlap measurement failed: {e}")
+
+        if config.enable_neighbors and "neighbors" in multi_funcs:
+            try:
+                neighbors_results = multi_funcs["neighbors"](mask_relabeled, second_mask_relabeled)
+                results.update(neighbors_results)
+            except Exception as e:
+                print(f"Warning: Neighbors measurement failed: {e}")
+
+    return results
+
+
+def convert_cp_results_to_dataframe(
+    results: dict[str, Any],
+    labels: np.ndarray,
+    timepoint: int = 0,
+):
+    """
+    Convert cp_measure results to a pandas DataFrame.
+
+    Parameters
+    ----------
+    results : dict[str, Any]
+        Results from run_cp_measurements
+    labels : np.ndarray
+        Array of object labels
+    timepoint : int
+        Timepoint index
+
+    Returns
+    -------
+    pd.DataFrame
+        DataFrame with one row per object
+    """
+    import pandas as pd
+
+    # Get unique labels
+    unique_labels = np.unique(labels)
+    unique_labels = unique_labels[unique_labels > 0]
+
+    rows = []
+    for i, label in enumerate(unique_labels):
+        row = {"track_id": int(label), "timepoint": timepoint}
+
+        for feature_name, values in results.items():
+            if isinstance(values, (list, np.ndarray)):
+                if i < len(values):
+                    val = values[i]
+                    if isinstance(val, (np.floating, np.integer)):
+                        val = float(val) if np.issubdtype(type(val), np.floating) else int(val)
+                    row[f"cp_{feature_name}"] = val
+            elif isinstance(values, dict):
+                # Nested dict (some measurements return this)
+                for sub_key, sub_values in values.items():
+                    if isinstance(sub_values, (list, np.ndarray)) and i < len(sub_values):
+                        row[f"cp_{feature_name}_{sub_key}"] = sub_values[i]
+
+        rows.append(row)
+
+    return pd.DataFrame(rows)

@@ -420,7 +420,7 @@ def default_params_rows() -> List[Dict[str, str]]:
         {"Parameter": "feat_channels", "Value": "0", "Stage": "features", "Description": "Channels to measure (0 or 0,1)"},
         {"Parameter": "feat_mask_pattern", "Value": "*_tracked.tif", "Stage": "features", "Description": "Mask file pattern"},
         # Timepoint Range
-        {"Parameter": "feat_t_start", "Value": "1", "Stage": "features", "Description": "Start timepoint (1-based)"},
+        {"Parameter": "feat_t_start", "Value": "0", "Stage": "features", "Description": "Start timepoint (0-based index)"},
         {"Parameter": "feat_t_stop", "Value": "auto", "Stage": "features", "Description": "Stop timepoint (auto=all)"},
         # Performance & Parallelism
         {"Parameter": "feat_workers", "Value": "2", "Stage": "features", "Description": "CPU worker processes"},
@@ -439,6 +439,21 @@ def default_params_rows() -> List[Dict[str, str]]:
         {"Parameter": "feat_mask_pattern_cyto", "Value": "*_cyto.tif", "Stage": "features", "Description": "Mask file pattern for cytoplasm"},
         # Output
         {"Parameter": "feat_out_csv_name", "Value": "features.csv", "Stage": "features", "Description": "Output CSV filename"},
+        # CellProfiler Measurements
+        {"Parameter": "cp_enable_intensity", "Value": "False", "Stage": "features", "Description": "CP: Intensity measurements"},
+        {"Parameter": "cp_enable_sizeshape", "Value": "False", "Stage": "features", "Description": "CP: Size & shape measurements"},
+        {"Parameter": "cp_enable_texture", "Value": "False", "Stage": "features", "Description": "CP: Texture (Haralick) measurements"},
+        {"Parameter": "cp_enable_granularity", "Value": "False", "Stage": "features", "Description": "CP: Granularity measurements"},
+        {"Parameter": "cp_enable_radial_distribution", "Value": "False", "Stage": "features", "Description": "CP: Radial distribution"},
+        {"Parameter": "cp_enable_radial_zernikes", "Value": "False", "Stage": "features", "Description": "CP: Radial Zernike moments"},
+        {"Parameter": "cp_enable_zernike", "Value": "False", "Stage": "features", "Description": "CP: Zernike shape features"},
+        {"Parameter": "cp_enable_ferret", "Value": "False", "Stage": "features", "Description": "CP: Feret diameter"},
+        {"Parameter": "cp_enable_pearson", "Value": "False", "Stage": "features", "Description": "CP: Pearson correlation"},
+        {"Parameter": "cp_enable_manders", "Value": "False", "Stage": "features", "Description": "CP: Manders coefficients"},
+        {"Parameter": "cp_enable_costes", "Value": "False", "Stage": "features", "Description": "CP: Costes correlation"},
+        {"Parameter": "cp_enable_rwc", "Value": "False", "Stage": "features", "Description": "CP: Rank weighted colocalization"},
+        {"Parameter": "cp_enable_overlap", "Value": "False", "Stage": "features", "Description": "CP: Object overlap"},
+        {"Parameter": "cp_enable_neighbors", "Value": "False", "Stage": "features", "Description": "CP: Object neighbors"},
 
         # ==================== 6. PIPELINE STAGES ====================
         {"Parameter": "pipeline_run_preprocess", "Value": "True", "Stage": "pipeline", "Description": "Run preprocessing chain (Black Ref → Attenuation → Denoise)"},
@@ -988,12 +1003,21 @@ def scan_segment_directories(project_root: Path) -> List[Tuple[str, str]]:
         for seg_method in seg_methods:
             dir_name = f"{preproc_name}_{seg_method}"
             dir_path = project_root / dir_name
-            
+
             if dir_path.exists() and dir_path.is_dir():
                 # Create human-readable display name
                 display_name = f"{preproc_display} → {seg_method}"
                 segment_dirs.append((display_name, dir_name))
-    
+
+            # Also check for tracked versions
+            tracked_dir_name = f"{preproc_name}_{seg_method}_tracked"
+            tracked_dir_path = project_root / tracked_dir_name
+
+            if tracked_dir_path.exists() and tracked_dir_path.is_dir():
+                # Create human-readable display name for tracked version
+                display_name = f"{preproc_display} → {seg_method} (tracked)"
+                segment_dirs.append((display_name, tracked_dir_name))
+
     # Sort by display name for better UI
     segment_dirs.sort(key=lambda x: x[0])
     
@@ -1358,10 +1382,123 @@ def parse_csv_file_paths(csv_file) -> pd.DataFrame:
             else:
                 result_df[col] = ''
 
+        # Read 'selected' column if present (for checkbox selection persistence)
+        if 'selected' in df.columns:
+            # Handle boolean, string, or int values
+            result_df['selected'] = df['selected'].apply(
+                lambda x: str(x).lower() in ['true', '1', 'yes'] if pd.notna(x) else True
+            )
+        elif 'Selected' in df.columns:
+            result_df['selected'] = df['Selected'].apply(
+                lambda x: str(x).lower() in ['true', '1', 'yes'] if pd.notna(x) else True
+            )
+        else:
+            # Default to selected=valid (select all valid paths)
+            result_df['selected'] = result_df['valid']
+
         return result_df
 
     except Exception as e:
         raise ValueError(f"Failed to parse CSV: {e}")
+
+
+def save_dataset_csv(df: pd.DataFrame, csv_path: str) -> None:
+    """
+    Save dataset DataFrame to CSV with proper column names for re-import.
+
+    The internal DataFrame uses lowercase column names (path, selected, etc.)
+    but the CSV format uses capitalized names (File Path, Selected, etc.)
+    for compatibility with parse_csv_file_paths().
+
+    Parameters
+    ----------
+    df : pd.DataFrame
+        Dataset DataFrame with columns like 'path', 'selected', 'scenes', etc.
+    csv_path : str
+        Path to save the CSV file
+    """
+    # Create a copy to avoid modifying original
+    save_df = df.copy()
+
+    # Define column name mappings (internal -> CSV format)
+    column_renames = {
+        'path': 'File Path',
+        'selected': 'selected',  # Keep lowercase for boolean handling
+        'valid': 'valid',
+        'scenes': 'Scenes',
+        'tp_start': 'Timepoint Start',
+        'tp_end': 'Timepoint End',
+        'channels': 'Channels',
+        'crop_z_min': 'Crop Z Min',
+        'crop_z_max': 'Crop Z Max',
+        'crop_y_min': 'Crop Y Min',
+        'crop_y_max': 'Crop Y Max',
+        'crop_x_min': 'Crop X Min',
+        'crop_x_max': 'Crop X Max',
+        'crop_use_specific_timepoint': 'Crop Use Specific Timepoint',
+        'crop_timepoint': 'Crop Timepoint',
+    }
+
+    # Rename columns that exist in the dataframe
+    rename_map = {k: v for k, v in column_renames.items() if k in save_df.columns}
+    save_df = save_df.rename(columns=rename_map)
+
+    # Remove 'status' column if present (it's computed, not saved)
+    if 'status' in save_df.columns:
+        save_df = save_df.drop(columns=['status'])
+
+    save_df.to_csv(csv_path, index=False)
+
+
+def get_dataset_csv_data(df: pd.DataFrame) -> bytes:
+    """
+    Get dataset DataFrame as CSV bytes with proper column names for download.
+
+    Parameters
+    ----------
+    df : pd.DataFrame
+        Dataset DataFrame with columns like 'path', 'selected', 'scenes', etc.
+
+    Returns
+    -------
+    bytes
+        UTF-8 encoded CSV data
+    """
+    import io
+    buffer = io.StringIO()
+
+    # Create a copy to avoid modifying original
+    save_df = df.copy()
+
+    # Define column name mappings (internal -> CSV format)
+    column_renames = {
+        'path': 'File Path',
+        'selected': 'selected',
+        'valid': 'valid',
+        'scenes': 'Scenes',
+        'tp_start': 'Timepoint Start',
+        'tp_end': 'Timepoint End',
+        'channels': 'Channels',
+        'crop_z_min': 'Crop Z Min',
+        'crop_z_max': 'Crop Z Max',
+        'crop_y_min': 'Crop Y Min',
+        'crop_y_max': 'Crop Y Max',
+        'crop_x_min': 'Crop X Min',
+        'crop_x_max': 'Crop X Max',
+        'crop_use_specific_timepoint': 'Crop Use Specific Timepoint',
+        'crop_timepoint': 'Crop Timepoint',
+    }
+
+    # Rename columns that exist in the dataframe
+    rename_map = {k: v for k, v in column_renames.items() if k in save_df.columns}
+    save_df = save_df.rename(columns=rename_map)
+
+    # Remove 'status' column if present (it's computed, not saved)
+    if 'status' in save_df.columns:
+        save_df = save_df.drop(columns=['status'])
+
+    save_df.to_csv(buffer, index=False)
+    return buffer.getvalue().encode('utf-8')
 
 
 def load_volume_for_preview(file_path: str, timepoint: int = 0, channel: int = 0):
@@ -3596,13 +3733,86 @@ def relabel_cyto_masks_with_nuclei(
             st.warning(f"Error processing {nuc_file.name}: {e}")
             stats["skipped"] += 1
             continue
-    
+
     return stats
 
 
-def run_features(raw: str, track_dir: str, out_root: Path, params: Dict[str, str]) -> str:
-    """Run GPU feature measurements with all parameters and multi-compartment support."""
-    features_dir = out_root / "FEATURES"
+def detect_raw_pattern(raw_dir: str) -> str | None:
+    """
+    Auto-detect raw image filename pattern from files in a directory.
+
+    Looks for files matching common BFS patterns like:
+    - *_C{channel}_T{timepoint}.tif
+    - *_T{timepoint}.tif
+
+    Returns a pattern string with {t:04d} and optionally {c} placeholders,
+    or None if no pattern could be detected.
+    """
+    import re
+    from pathlib import Path
+
+    raw_path = Path(raw_dir)
+    if not raw_path.is_dir():
+        return None
+
+    # Find all TIFF files
+    tif_files = list(raw_path.glob("*.tif")) + list(raw_path.glob("*.tiff"))
+    if not tif_files:
+        return None
+
+    # Try to detect pattern from first file
+    sample_file = tif_files[0].name
+
+    # Pattern 1: *_C{ch}_T{tp}.tif (multi-channel with channel and timepoint)
+    match = re.match(r'(.+)_C(\d+)_T(\d+)\.tiff?$', sample_file, re.IGNORECASE)
+    if match:
+        prefix = match.group(1)
+        # Count digits in timepoint to determine padding
+        tp_digits = len(match.group(3))
+        return f"{prefix}_C{{c}}_T{{t:0{tp_digits}d}}.tif"
+
+    # Pattern 2: *_T{tp}.tif (single channel with timepoint only)
+    match = re.match(r'(.+)_T(\d+)\.tiff?$', sample_file, re.IGNORECASE)
+    if match:
+        prefix = match.group(1)
+        tp_digits = len(match.group(2))
+        return f"{prefix}_T{{t:0{tp_digits}d}}.tif"
+
+    # Pattern 3: Check if files have T### anywhere in the name
+    match = re.search(r'T(\d+)', sample_file)
+    if match:
+        tp_digits = len(match.group(1))
+        # Replace the T### with placeholder
+        pattern = re.sub(r'T\d+', f'T{{t:0{tp_digits}d}}', sample_file)
+        # Also check for C# channel marker
+        pattern = re.sub(r'_C\d+', '_C{c}', pattern)
+        return pattern
+
+    return None
+
+
+def run_features(raw: str, track_dir: str, out_root: Path, params: Dict[str, str], append: bool = False) -> str:
+    """Run GPU feature measurements with all parameters and multi-compartment support.
+
+    Parameters
+    ----------
+    raw : str
+        Path to raw/preprocessed image directory
+    track_dir : str
+        Path to tracked mask directory
+    out_root : Path
+        Project root directory (features will be saved to out_root/FEATURES/)
+        OR if out_root already ends with FEATURES, use it directly
+    params : Dict[str, str]
+        Feature extraction parameters
+    append : bool
+        If True, append to existing CSV instead of overwriting
+    """
+    # Handle case where out_root is already FEATURES directory
+    if out_root.name == "FEATURES":
+        features_dir = out_root
+    else:
+        features_dir = out_root / "FEATURES"
     features_dir.mkdir(parents=True, exist_ok=True)
 
     # Get output filename from params
@@ -3637,24 +3847,24 @@ def run_features(raw: str, track_dir: str, out_root: Path, params: Dict[str, str
             # raw is already a directory
             resolved_raw = raw
     
-    feat_script = Path(__file__).parent / "scripts" / "measure_features.py"
-    if not feat_script.exists():
-        st.warning("Using legacy feature extraction with multi-compartment support")
-        
+    # Use the refactored bfs2.features module for feature extraction
+    if True:  # Feature extraction code path
+        st.info("Running feature extraction with multi-compartment support")
+
         # Store individual compartment results
         compartment_csvs = []
-        
+
         try:
-            sys.path.insert(0, str(Path(__file__).parent / "original_scripts"))
-            import cp_measure_extract_async_memaware_gpu_only_v2 as feat
+            import argparse
+            from bfs2.features import run_feature_extraction
 
             # Get GPU metrics and convert UI naming to script naming
             gpu_metrics_str = str(get_param(params, "feat_gpu_metrics", "gpu_volume,int_mean"))
-            # Convert "gpu_volume" back to "voxels" for legacy script
+            # Convert "gpu_volume" back to "voxels" for the feature extraction module
             gpu_metrics_legacy = gpu_metrics_str.replace("gpu_volume", "voxels")
 
-            # Get timepoint range
-            t_start = str(get_param(params, "feat_t_start", "1"))
+            # Get timepoint range (0-based)
+            t_start = str(get_param(params, "feat_t_start", "0"))
             t_stop = str(get_param(params, "feat_t_stop", "auto"))
             if t_stop == "auto" or t_stop == "-1" or t_stop == "0":
                 t_stop = None  # Script interprets None as "all"
@@ -3723,65 +3933,70 @@ def run_features(raw: str, track_dir: str, out_root: Path, params: Dict[str, str
                 
                 # Create temporary output CSV for this compartment
                 comp_csv = features_dir / f"temp_{compartment}_{out_csv_name}"
-                
-                # Build command line arguments
-                argv_backup = sys.argv[:]
-                try:
-                    sys.argv = [
-                        sys.argv[0],
-                        "--raw", resolved_raw,
-                        "--masks", comp_track_dir,
-                        "--mask-pattern", mask_pattern,
-                        "--channels", str(get_param(params, "feat_channels", "0")),
-                        "--t-start", t_start,
-                    ]
 
-                    # Add t-stop only if specified
-                    if t_stop is not None:
-                        sys.argv.extend(["--t-stop", str(t_stop)])
+                # Build argparse.Namespace for run_feature_extraction
+                t_start_int = int(t_start) if t_start else 0
+                t_stop_int = int(t_stop) if t_stop else None
+                prefetch_val = int(get_param(params, "feat_prefetch", "16"))
 
-                    # Add GPU configuration
-                    sys.argv.extend([
-                        "--gpu", gpu_mode,
-                        "--gpu-metrics", gpu_metrics_legacy,
-                    ])
+                # Auto-detect raw pattern if raw is a directory
+                raw_pattern = None
+                if Path(resolved_raw).is_dir():
+                    raw_pattern = detect_raw_pattern(resolved_raw)
+                    if raw_pattern:
+                        st.info(f"  Auto-detected raw pattern: {raw_pattern}")
+                    else:
+                        st.warning(f"  Could not auto-detect raw pattern from {resolved_raw}")
 
-                    # Add GPU requirement flag if needed
-                    if str(get_param(params, "feat_require_gpu", "True")) == "True":
-                        sys.argv.append("--require-gpu")
+                # Extract scene_id from track_dir path (e.g., "3500006256_19_raw_converted_S0")
+                scene_id = Path(comp_track_dir).name
 
-                    # Add voxel calibration
-                    sys.argv.extend([
-                        "--voxel-xy-um", str(get_param(params, "voxel_xy_um", 0.16)),
-                        "--voxel-z-um", str(get_param(params, "voxel_z_um", 0.5)),
-                    ])
+                # Get clean input source name for column suffix
+                input_source_name = None
+                if feat_input_source and feat_input_source != "Auto (use latest preprocessing)":
+                    input_source_name = feat_input_source
+                elif Path(resolved_raw).is_dir():
+                    # Try to extract from resolved_raw path
+                    # e.g., .../FixedOffsetCorrected/scene_name -> FixedOffsetCorrected
+                    input_source_name = Path(resolved_raw).parent.name
 
-                    # Add performance parameters
-                    sys.argv.extend([
-                        "--workers", str(get_param(params, "feat_workers", "2")),
-                        "--gpu-slots", str(get_param(params, "feat_gpu_slots", "2")),
-                        "--prefetch", str(get_param(params, "feat_prefetch", "16")),
-                        "--channels-threads", str(get_param(params, "feat_channels_threads", "1")),
-                    ])
+                args = argparse.Namespace(
+                    raw=resolved_raw,
+                    raw_pattern=raw_pattern,
+                    masks=comp_track_dir,
+                    mask_pattern=mask_pattern,
+                    channels=str(get_param(params, "feat_channels", "0")),
+                    out=str(comp_csv),
+                    append=append,  # Use passed append flag for multi-scene accumulation
+                    t_start=t_start_int,
+                    t_stop=t_stop_int,
+                    norm=str(get_param(params, "feat_norm", "none")),
+                    p_low=float(get_param(params, "feat_p_low", 1.0)),
+                    p_high=float(get_param(params, "feat_p_high", 99.0)),
+                    gpu=gpu_mode,
+                    require_gpu=str(get_param(params, "feat_require_gpu", "True")) == "True",
+                    gpu_metrics=gpu_metrics_legacy,
+                    gpu_slots=int(get_param(params, "feat_gpu_slots", "2")),
+                    free_gpu_between_tp=str(get_param(params, "feat_free_gpu_between_tp", "False")) == "True",
+                    workers=int(get_param(params, "feat_workers", "2")),
+                    channels_threads=int(get_param(params, "feat_channels_threads", "1")),
+                    prefetch=prefetch_val if prefetch_val > 0 else None,
+                    mem_budget_gb=None,
+                    voxel_xy_um=float(get_param(params, "voxel_xy_um", 0.16)),
+                    voxel_z_um=float(get_param(params, "voxel_z_um", 0.5)),
+                    # New: scene identifier and input source for CSV output
+                    scene_id=scene_id,
+                    input_source=input_source_name,
+                )
 
-                    # Add normalization
-                    norm_method = str(get_param(params, "feat_norm", "none"))
-                    sys.argv.extend(["--norm", norm_method])
+                st.info(f"Running features [{compartment}]: {Path(comp_track_dir).name} -> {comp_csv.name}")
+                st.info(f"Metrics: {gpu_metrics_str} | Mask: {mask_pattern}")
 
-                    # Add output path
-                    sys.argv.extend(["--out", str(comp_csv)])
+                run_feature_extraction(args)
+                st.success(f"Features complete [{compartment}]: {comp_csv}")
 
-                    st.info(f"Running features [{compartment}]: {Path(comp_track_dir).name} -> {comp_csv.name}")
-                    st.info(f"Metrics: {gpu_metrics_str} | Mask: {mask_pattern}")
-
-                    feat.main()
-                    st.success(f"Features complete [{compartment}]: {comp_csv}")
-                    
-                    # Store the path to this compartment's CSV
-                    compartment_csvs.append((compartment, comp_csv))
-                    
-                finally:
-                    sys.argv = argv_backup
+                # Store the path to this compartment's CSV
+                compartment_csvs.append((compartment, comp_csv))
             
             # Combine all compartment CSVs into a single output
             if len(compartment_csvs) > 0:
@@ -3801,8 +4016,13 @@ def run_features(raw: str, track_dir: str, out_root: Path, params: Dict[str, str
                 
                 if combined_dfs:
                     final_df = pd.concat(combined_dfs, ignore_index=True)
-                    final_df.to_csv(features_csv, index=False)
-                    st.success(f"Combined features saved: {features_csv} ({len(final_df)} rows, {len(compartments)} compartments)")
+                    # Append to existing CSV if append=True, otherwise overwrite
+                    if append and features_csv.exists():
+                        final_df.to_csv(features_csv, mode='a', index=False, header=False)
+                        st.success(f"Appended features: {features_csv} ({len(final_df)} rows)")
+                    else:
+                        final_df.to_csv(features_csv, index=False)
+                        st.success(f"Combined features saved: {features_csv} ({len(final_df)} rows, {len(compartments)} compartments)")
                 else:
                     st.warning("No compartment results to combine")
             
@@ -3820,13 +4040,217 @@ def run_features(raw: str, track_dir: str, out_root: Path, params: Dict[str, str
             st.error(f"Feature extraction error: {e}")
             import traceback
             st.code(traceback.format_exc())
-    else:
-        # Use refactored script (if it exists)
-        st.warning("Refactored feature script not yet implemented - using legacy")
-        # Fallback to legacy approach above
-        return run_features(raw, track_dir, out_root, params)
+    # Run CellProfiler measurements if any are enabled
+    run_cellprofiler_measurements(raw, track_dir, features_dir, params, features_csv)
 
     return str(features_csv)
+
+
+def run_cellprofiler_measurements(
+    raw: str,
+    track_dir: str,
+    features_dir: Path,
+    params: Dict[str, str],
+    gpu_features_csv: Path
+) -> None:
+    """
+    Run CellProfiler measurements using cp_measure package.
+
+    This function processes each timepoint, running enabled measurements
+    and merging results with the GPU features CSV.
+    """
+    from bfs2.features.cp_measure_wrapper import (
+        CPMeasureConfig,
+        check_cp_measure_available,
+        run_cp_measurements,
+        convert_cp_results_to_dataframe,
+    )
+    from bfs2.features.image_utils import _extract_timepoint_from_filename
+
+    # Build config from params
+    config = CPMeasureConfig.from_params(params, get_param)
+
+    # Check if any CP measurements are enabled
+    if not config.any_enabled():
+        return
+
+    if not check_cp_measure_available():
+        st.warning("cp_measure not installed. Skipping CellProfiler measurements. Install with: pip install cp_measure")
+        return
+
+    import glob
+    import re
+    import tifffile
+    import pandas as pd
+
+    st.info("Running CellProfiler measurements...")
+
+    # Find mask files
+    mask_pattern = str(get_param(params, "feat_mask_pattern", "*_tracked.tif"))
+    # Handle both nuclei and cyto patterns for primary mask type
+    if config.primary_mask == "tracked" or config.primary_mask == "nuclei":
+        mask_pattern = str(get_param(params, "feat_mask_pattern_nuclei", "*_tracked.tif"))
+    elif config.primary_mask == "cytoplasm":
+        mask_pattern = str(get_param(params, "feat_mask_pattern_cyto", "*_cyto.tif"))
+
+    mask_files = sorted(glob.glob(str(Path(track_dir) / mask_pattern)))
+
+    if not mask_files:
+        st.warning(f"No mask files found matching pattern: {mask_pattern}")
+        return
+
+    # Determine timepoint range (0-based)
+    t_start = int(get_param(params, "feat_t_start", 0))
+    t_stop_str = str(get_param(params, "feat_t_stop", "auto"))
+
+    # Auto-detect raw pattern if raw is a directory
+    raw_path = Path(raw)
+    raw_pattern = None
+    if raw_path.is_dir():
+        raw_pattern = detect_raw_pattern(str(raw_path))
+        if raw_pattern:
+            st.info(f"  CP: Auto-detected raw pattern: {raw_pattern}")
+
+    # Collect all CP measurements
+    all_cp_results = []
+
+    # Progress tracking
+    progress_bar = st.progress(0)
+    status_text = st.empty()
+
+    for i, mask_file in enumerate(mask_files):
+        progress_bar.progress((i + 1) / len(mask_files))
+
+        # Extract timepoint from filename using the same function as feature extraction
+        mask_filename = Path(mask_file).name
+        t = _extract_timepoint_from_filename(mask_filename)
+        if t is None:
+            # Fallback to old regex or index-based
+            match = re.search(r'T(\d+)', Path(mask_file).stem)
+            if match:
+                t = int(match.group(1))
+            else:
+                t = i  # Use 0-based index as fallback
+
+        # Check if within timepoint range
+        if t < t_start:
+            continue
+        if t_stop_str != "auto" and t_stop_str != "-1" and t_stop_str != "0":
+            if t > int(t_stop_str):
+                continue
+
+        status_text.text(f"Processing CellProfiler measurements: T{t}")
+
+        try:
+            # Load mask
+            mask = tifffile.imread(mask_file)
+            while mask.ndim > 3 and mask.shape[0] == 1:
+                mask = mask[0]
+
+            # Handle 2D masks
+            if mask.ndim == 2:
+                mask = mask[np.newaxis, :, :]  # Add Z dimension
+
+            # Load primary channel image
+            if raw_path.is_file():
+                # Single file (ND2, CZI, etc.)
+                from bioio import BioImage
+                bio = BioImage(str(raw_path))
+                # Use t directly (0-based) for BioImage T index
+                image = bio.get_image_data("ZYX", T=t, C=config.intensity_channel)
+
+                # Load second channel for colocalization
+                second_image = None
+                if config.enable_pearson or config.enable_manders or config.enable_costes or config.enable_rwc:
+                    second_image = bio.get_image_data("ZYX", T=t, C=config.second_channel)
+            else:
+                # Directory of TIFFs - use pattern-based lookup like feature extraction
+                image = None
+
+                if raw_pattern and "{t" in raw_pattern:
+                    # Use templated pattern - handle both {t} and {c} placeholders
+                    format_kwargs = {"t": t}
+                    if "{c" in raw_pattern:
+                        format_kwargs["c"] = config.intensity_channel
+                    raw_file = raw_path / raw_pattern.format(**format_kwargs)
+                    if raw_file.exists():
+                        image = tifffile.imread(str(raw_file))
+                else:
+                    # Try multiple glob patterns to find matching raw file
+                    search_patterns = [
+                        f"*_T{t:04d}*.tif",
+                        f"*_T{t:03d}*.tif",
+                        f"*_T{t:02d}*.tif",
+                        f"*_T{t}*.tif",
+                        f"*T{t:04d}*.tif",
+                        f"*T{t:03d}*.tif",
+                        f"*T{t}*.tif",
+                    ]
+                    for pattern in search_patterns:
+                        raw_files = list(raw_path.glob(pattern))
+                        if raw_files:
+                            image = tifffile.imread(str(raw_files[0]))
+                            break
+
+                if image is None:
+                    st.warning(f"  CP: No raw file found for t={t} in {raw_path}")
+                    continue
+
+                while image.ndim > 3 and image.shape[0] == 1:
+                    image = image[0]
+
+                # Handle 2D images
+                if image.ndim == 2:
+                    image = image[np.newaxis, :, :]
+
+                second_image = None
+
+            # Run CellProfiler measurements
+            # Note: run_cp_measurements handles normalization and label relabeling internally
+            cp_results = run_cp_measurements(
+                mask=mask,
+                image=image,
+                config=config,
+                second_image=second_image,
+                second_mask=None,
+            )
+
+            # Convert to dataframe rows
+            cp_df = convert_cp_results_to_dataframe(cp_results, mask, timepoint=t)
+            if len(cp_df) > 0:
+                all_cp_results.append(cp_df)
+
+        except Exception as e:
+            st.warning(f"Error processing CellProfiler measurements at T{t}: {e}")
+            continue
+
+    progress_bar.progress(1.0)
+    status_text.empty()
+
+    if all_cp_results:
+        # Concatenate all timepoint results
+        cp_df = pd.concat(all_cp_results, ignore_index=True)
+
+        # Try to merge with GPU features
+        if gpu_features_csv.exists():
+            try:
+                gpu_df = pd.read_csv(gpu_features_csv, na_values=[], keep_default_na=False)
+                # Merge on track_id and timepoint
+                merged_df = gpu_df.merge(cp_df, on=["track_id", "timepoint"], how="outer")
+                merged_df.to_csv(gpu_features_csv, index=False)
+                st.success(f"CellProfiler measurements merged: {len(cp_df)} objects across {len(all_cp_results)} timepoints")
+            except Exception as e:
+                # Save CP results separately
+                cp_csv = features_dir / "cp_features.csv"
+                cp_df.to_csv(cp_csv, index=False)
+                st.info(f"Saved CP measurements separately to {cp_csv.name} (merge failed: {e})")
+        else:
+            # Save CP results
+            cp_csv = features_dir / "cp_features.csv"
+            cp_df.to_csv(cp_csv, index=False)
+            st.info(f"Saved CP measurements to {cp_csv.name}")
+    else:
+        st.warning("No CellProfiler measurements were extracted")
 
 
 def launch_napari_viewer(
@@ -4822,7 +5246,7 @@ with tabs[0]:
                 if st.button("💾 Save Updated CSV to Input Directory", key="save_csv_to_input_dir"):
                     try:
                         csv_save_path = st.session_state['csv_filepath']
-                        st.session_state['dataset_paths'].to_csv(csv_save_path, index=False)
+                        save_dataset_csv(st.session_state['dataset_paths'], csv_save_path)
                         st.success(f"✓ Saved updated CSV to: {csv_save_path}")
                     except Exception as e:
                         st.error(f"Failed to save CSV: {e}")
@@ -5236,7 +5660,7 @@ with tabs[0]:
                                     if st.session_state.get('csv_filepath'):
                                         try:
                                             csv_save_path = st.session_state['csv_filepath']
-                                            dataset_df.to_csv(csv_save_path, index=False)
+                                            save_dataset_csv(dataset_df, csv_save_path)
                                             st.success(f"💾 Auto-saved updated CSV to: {csv_save_path}")
                                         except Exception as e:
                                             st.error(f"Failed to auto-save CSV: {e}")
@@ -5268,7 +5692,7 @@ with tabs[0]:
 
             # Show Save CSV button if dataset_df exists
             if st.session_state.get('dataset_paths') is not None:
-                csv_data = st.session_state['dataset_paths'].to_csv(index=False).encode('utf-8')
+                csv_data = get_dataset_csv_data(st.session_state['dataset_paths'])
                 st.download_button(
                     label="💾 Save Updated CSV (with Crop Coordinates)",
                     data=csv_data,
@@ -9348,10 +9772,10 @@ with tabs[4]:
     with col3:
         feat_t_start = st.number_input(
             "Start Timepoint",
-            value=int(get_param(params, "feat_t_start", 1)),
-            min_value=1,
+            value=int(get_param(params, "feat_t_start", 0)),
+            min_value=0,
             key="feat_t_start",
-            help="First timepoint to process (1-based)"
+            help="First timepoint to process (0-based index)"
         )
 
     with col4:
@@ -9451,6 +9875,302 @@ with tabs[4]:
             help="Name of output CSV file"
         )
 
+    # ==================== CellProfiler Measurements Section ====================
+    st.markdown("---")
+    st.markdown("### CellProfiler Measurements (cp_measure)")
+    st.caption("Advanced morphological measurements from CellProfiler. Requires `pip install cp_measure`")
+
+    # Check if cp_measure is available
+    try:
+        from bfs2.features.cp_measure_wrapper import check_cp_measure_available
+        cp_measure_available = check_cp_measure_available()
+    except Exception:
+        cp_measure_available = False
+
+    if not cp_measure_available:
+        st.warning("cp_measure package not installed. Install with: `pip install cp_measure`")
+
+    # Note about shared settings
+    st.info("CellProfiler measurements use the **Channels to Measure** and **Compartments** settings from above. "
+            "First channel = primary, second = colocalization. First compartment = primary mask, second = secondary mask.")
+
+    # Core Measurements (Type 1: 1 image + 1 mask)
+    with st.expander("Core Measurements (Single Channel + Mask)", expanded=False):
+        st.markdown("**Basic Measurements**")
+        cp_core_col1, cp_core_col2, cp_core_col3 = st.columns(3)
+
+        with cp_core_col1:
+            cp_enable_intensity = st.checkbox(
+                "Intensity",
+                value=str(get_param(params, "cp_enable_intensity", "False")) == "True",
+                key="cp_enable_intensity",
+                help="Mean, std, min, max, integrated intensity, edge intensity, quartiles, MAD"
+            )
+
+            cp_enable_sizeshape = st.checkbox(
+                "Size & Shape",
+                value=str(get_param(params, "cp_enable_sizeshape", "False")) == "True",
+                key="cp_enable_sizeshape",
+                help="Area, perimeter, eccentricity, solidity, form factor, moments"
+            )
+
+            cp_enable_ferret = st.checkbox(
+                "Feret Diameter",
+                value=str(get_param(params, "cp_enable_ferret", "False")) == "True",
+                key="cp_enable_ferret",
+                help="Min/max Feret diameters via convex hull"
+            )
+
+        with cp_core_col2:
+            cp_enable_texture = st.checkbox(
+                "Texture (Haralick)",
+                value=str(get_param(params, "cp_enable_texture", "False")) == "True",
+                key="cp_enable_texture",
+                help="13 Haralick texture features from co-occurrence matrix"
+            )
+
+            cp_enable_granularity = st.checkbox(
+                "Granularity",
+                value=str(get_param(params, "cp_enable_granularity", "False")) == "True",
+                key="cp_enable_granularity",
+                help="Granular spectrum for texture size distribution"
+            )
+
+        with cp_core_col3:
+            cp_enable_radial_distribution = st.checkbox(
+                "Radial Distribution",
+                value=str(get_param(params, "cp_enable_radial_distribution", "False")) == "True",
+                key="cp_enable_radial_distribution",
+                help="Intensity distribution in radial bins"
+            )
+
+            cp_enable_zernike = st.checkbox(
+                "Zernike Shape",
+                value=str(get_param(params, "cp_enable_zernike", "False")) == "True",
+                key="cp_enable_zernike",
+                help="Zernike polynomial shape descriptors"
+            )
+
+            cp_enable_radial_zernikes = st.checkbox(
+                "Radial Zernikes",
+                value=str(get_param(params, "cp_enable_radial_zernikes", "False")) == "True",
+                key="cp_enable_radial_zernikes",
+                help="Zernike moments of intensity distribution"
+            )
+
+        # Size/Shape Parameters
+        if cp_enable_sizeshape:
+            st.markdown("**Size/Shape Options**")
+            ss_col1, ss_col2 = st.columns(2)
+            with ss_col1:
+                cp_sizeshape_advanced = st.checkbox(
+                    "Calculate Advanced Features",
+                    value=str(get_param(params, "cp_sizeshape_advanced", "True")) == "True",
+                    key="cp_sizeshape_advanced",
+                    help="Include moment-based features (Hu moments, inertia tensor)"
+                )
+            with ss_col2:
+                cp_sizeshape_new_features = st.checkbox(
+                    "Include New Features",
+                    value=str(get_param(params, "cp_sizeshape_new_features", "True")) == "True",
+                    key="cp_sizeshape_new_features",
+                    help="Include features not in CellProfiler 4 (e.g., Crofton perimeter)"
+                )
+        else:
+            cp_sizeshape_advanced = True
+            cp_sizeshape_new_features = True
+
+        # Texture Parameters
+        if cp_enable_texture:
+            st.markdown("**Texture Parameters**")
+            tex_col1, tex_col2 = st.columns(2)
+            with tex_col1:
+                cp_texture_scale = st.number_input(
+                    "Texture Scale (pixels)",
+                    value=int(get_param(params, "cp_texture_scale", 3)),
+                    min_value=1,
+                    max_value=20,
+                    key="cp_texture_scale",
+                    help="Distance scale for co-occurrence matrix"
+                )
+            with tex_col2:
+                cp_texture_gray_levels = st.number_input(
+                    "Gray Levels",
+                    value=int(get_param(params, "cp_texture_gray_levels", 256)),
+                    min_value=2,
+                    max_value=256,
+                    key="cp_texture_gray_levels",
+                    help="Gray level quantization (2-256)"
+                )
+        else:
+            cp_texture_scale = 3
+            cp_texture_gray_levels = 256
+
+        # Granularity Parameters
+        if cp_enable_granularity:
+            st.markdown("**Granularity Parameters**")
+            gran_col1, gran_col2 = st.columns(2)
+            with gran_col1:
+                cp_granularity_subsample = st.number_input(
+                    "Subsample Size",
+                    value=float(get_param(params, "cp_granularity_subsample", 0.25)),
+                    min_value=0.1,
+                    max_value=1.0,
+                    format="%.2f",
+                    key="cp_granularity_subsample",
+                    help="Subsampling factor for measurements"
+                )
+                cp_granularity_element_size = st.number_input(
+                    "Element Size",
+                    value=int(get_param(params, "cp_granularity_element_size", 10)),
+                    min_value=1,
+                    max_value=50,
+                    key="cp_granularity_element_size",
+                    help="Structuring element radius"
+                )
+            with gran_col2:
+                cp_granularity_image_sample = st.number_input(
+                    "Image Sample Size",
+                    value=float(get_param(params, "cp_granularity_image_sample", 0.25)),
+                    min_value=0.1,
+                    max_value=1.0,
+                    format="%.2f",
+                    key="cp_granularity_image_sample",
+                    help="Background subsampling factor"
+                )
+                cp_granularity_spectrum_length = st.number_input(
+                    "Spectrum Length",
+                    value=int(get_param(params, "cp_granularity_spectrum_length", 16)),
+                    min_value=1,
+                    max_value=64,
+                    key="cp_granularity_spectrum_length",
+                    help="Number of granularity bins"
+                )
+        else:
+            cp_granularity_subsample = 0.25
+            cp_granularity_image_sample = 0.25
+            cp_granularity_element_size = 10
+            cp_granularity_spectrum_length = 16
+
+        # Radial Distribution Parameters
+        if cp_enable_radial_distribution:
+            st.markdown("**Radial Distribution Parameters**")
+            rad_col1, rad_col2, rad_col3 = st.columns(3)
+            with rad_col1:
+                cp_radial_scaled = st.checkbox(
+                    "Scaled Bins",
+                    value=str(get_param(params, "cp_radial_scaled", "True")) == "True",
+                    key="cp_radial_scaled",
+                    help="Scale bins to object size"
+                )
+            with rad_col2:
+                cp_radial_bin_count = st.number_input(
+                    "Bin Count",
+                    value=int(get_param(params, "cp_radial_bin_count", 4)),
+                    min_value=2,
+                    max_value=20,
+                    key="cp_radial_bin_count",
+                    help="Number of radial bins"
+                )
+            with rad_col3:
+                cp_radial_max_radius = st.number_input(
+                    "Max Radius (unscaled)",
+                    value=int(get_param(params, "cp_radial_max_radius", 100)),
+                    min_value=10,
+                    max_value=500,
+                    key="cp_radial_max_radius",
+                    help="Maximum radius in pixels"
+                )
+        else:
+            cp_radial_scaled = True
+            cp_radial_bin_count = 4
+            cp_radial_max_radius = 100
+
+        # Zernike Parameters
+        if cp_enable_zernike or cp_enable_radial_zernikes:
+            st.markdown("**Zernike Parameters**")
+            cp_zernike_degree = st.number_input(
+                "Zernike Degree",
+                value=int(get_param(params, "cp_zernike_degree", 9)),
+                min_value=1,
+                max_value=20,
+                key="cp_zernike_degree",
+                help="Maximum Zernike polynomial degree (higher = more features, slower)"
+            )
+        else:
+            cp_zernike_degree = 9
+
+    # Colocalization Measurements (Type 2: 2 images + 1 mask)
+    with st.expander("Colocalization Measurements (Two Channels)", expanded=False):
+        st.markdown("Requires two channels - uses Primary and Secondary channels configured above")
+
+        coloc_col1, coloc_col2 = st.columns(2)
+
+        with coloc_col1:
+            cp_enable_pearson = st.checkbox(
+                "Pearson Correlation",
+                value=str(get_param(params, "cp_enable_pearson", "False")) == "True",
+                key="cp_enable_pearson",
+                help="Pearson correlation coefficient and regression slope"
+            )
+
+            cp_enable_manders = st.checkbox(
+                "Manders Coefficients",
+                value=str(get_param(params, "cp_enable_manders", "False")) == "True",
+                key="cp_enable_manders",
+                help="Manders colocalization coefficients M1/M2"
+            )
+
+        with coloc_col2:
+            cp_enable_costes = st.checkbox(
+                "Costes Correlation",
+                value=str(get_param(params, "cp_enable_costes", "False")) == "True",
+                key="cp_enable_costes",
+                help="Costes automatic threshold correlation"
+            )
+
+            cp_enable_rwc = st.checkbox(
+                "Rank Weighted Coloc (RWC)",
+                value=str(get_param(params, "cp_enable_rwc", "False")) == "True",
+                key="cp_enable_rwc",
+                help="Rank-weighted colocalization with intensity weighting"
+            )
+
+        # Colocalization threshold parameter
+        if cp_enable_pearson or cp_enable_manders or cp_enable_costes or cp_enable_rwc:
+            cp_coloc_threshold = st.number_input(
+                "Threshold Percentile",
+                value=int(get_param(params, "cp_coloc_threshold", 15)),
+                min_value=0,
+                max_value=100,
+                key="cp_coloc_threshold",
+                help="Threshold percentile for colocalization calculations"
+            )
+        else:
+            cp_coloc_threshold = 15
+
+    # Multi-mask Measurements (Type 3: 2 masks)
+    with st.expander("Multi-Mask Measurements (Two Mask Types)", expanded=False):
+        st.markdown("Requires two mask types - uses Primary and Secondary masks configured above")
+
+        multi_col1, multi_col2 = st.columns(2)
+
+        with multi_col1:
+            cp_enable_overlap = st.checkbox(
+                "Object Overlap",
+                value=str(get_param(params, "cp_enable_overlap", "False")) == "True",
+                key="cp_enable_overlap",
+                help="Overlap metrics between two mask sets"
+            )
+
+        with multi_col2:
+            cp_enable_neighbors = st.checkbox(
+                "Object Neighbors",
+                value=str(get_param(params, "cp_enable_neighbors", "False")) == "True",
+                key="cp_enable_neighbors",
+                help="Neighbor relationships between objects"
+            )
+
     # Save Button
     st.markdown("---")
     if st.button("Save Feature Settings", width='stretch'):
@@ -9461,6 +10181,7 @@ with tabs[4]:
         feat_t_stop_str = "auto" if feat_t_stop <= 0 else str(feat_t_stop)
 
         updates = {
+            # GPU Features
             "feat_skip_if_exists": str(feat_skip_if_exists),
             "feat_input_source": feat_input_source,
             "feat_gpu_metrics": feat_gpu_metrics_str,
@@ -9480,9 +10201,40 @@ with tabs[4]:
             "feat_require_gpu": str(feat_require_gpu),
             "feat_norm": feat_norm,
             "feat_out_csv_name": feat_out_csv_name,
+            # CellProfiler Core Measurements (channels/masks use feat_channels and feat_compartments)
+            "cp_enable_intensity": str(cp_enable_intensity),
+            "cp_enable_sizeshape": str(cp_enable_sizeshape),
+            "cp_enable_texture": str(cp_enable_texture),
+            "cp_enable_granularity": str(cp_enable_granularity),
+            "cp_enable_radial_distribution": str(cp_enable_radial_distribution),
+            "cp_enable_radial_zernikes": str(cp_enable_radial_zernikes),
+            "cp_enable_zernike": str(cp_enable_zernike),
+            "cp_enable_ferret": str(cp_enable_ferret),
+            # CellProfiler Colocalization
+            "cp_enable_pearson": str(cp_enable_pearson),
+            "cp_enable_manders": str(cp_enable_manders),
+            "cp_enable_costes": str(cp_enable_costes),
+            "cp_enable_rwc": str(cp_enable_rwc),
+            # CellProfiler Multi-mask
+            "cp_enable_overlap": str(cp_enable_overlap),
+            "cp_enable_neighbors": str(cp_enable_neighbors),
+            # CellProfiler Parameters
+            "cp_sizeshape_advanced": str(cp_sizeshape_advanced),
+            "cp_sizeshape_new_features": str(cp_sizeshape_new_features),
+            "cp_texture_scale": str(cp_texture_scale),
+            "cp_texture_gray_levels": str(cp_texture_gray_levels),
+            "cp_granularity_subsample": str(cp_granularity_subsample),
+            "cp_granularity_image_sample": str(cp_granularity_image_sample),
+            "cp_granularity_element_size": str(cp_granularity_element_size),
+            "cp_granularity_spectrum_length": str(cp_granularity_spectrum_length),
+            "cp_radial_scaled": str(cp_radial_scaled),
+            "cp_radial_bin_count": str(cp_radial_bin_count),
+            "cp_radial_max_radius": str(cp_radial_max_radius),
+            "cp_zernike_degree": str(cp_zernike_degree),
+            "cp_coloc_threshold": str(cp_coloc_threshold),
         }
         params = update_params_csv(params_csv_path, updates, stage_hint="features")
-        st.success(" Feature settings saved")
+        st.success("Feature settings saved (including CellProfiler measurements)")
 
     # Run Features Button
     st.markdown("---")
@@ -9497,6 +10249,13 @@ with tabs[4]:
         progress_bar = st.progress(0)
         status_text = st.empty()
         output_container = st.container()
+
+        # Create a copy of params with current UI selections
+        # This ensures the current dropdown value is used, not the saved CSV value
+        run_params = dict(params)
+        run_params['feat_input_source'] = feat_input_source  # Use current dropdown selection
+        # Ensure track_input_source is available for batch_features to find tracked directory
+        # The tracked directory follows pattern: {track_input_source}_tracked
 
         try:
             if input_mode == "CSV File of Paths":
@@ -9526,7 +10285,7 @@ with tabs[4]:
                 batch_logger = features_batch_from_csv(
                     dataset_paths=dataset_paths,
                     output_base_dir=project_root / "FEATURES",
-                    params=params,
+                    params=run_params,
                     features_function=run_features,
                     progress_callback=progress_callback,
                     output_callback=output_callback,
@@ -9579,42 +10338,75 @@ with tabs[4]:
 with tabs[5]:
     st.subheader("Visualize")
 
+    # Handle select all/clear all flags BEFORE any widgets are created
+    if st.session_state.get('_select_all_positions'):
+        del st.session_state['_select_all_positions']
+        st.session_state['selected_positions_view'] = st.session_state.get('discovered_positions', [])
+    if st.session_state.get('_clear_all_positions'):
+        del st.session_state['_clear_all_positions']
+        st.session_state['selected_positions_view'] = []
+
     # Ensure project_root is a Path object for this tab
     proj_root_path = Path(project_root) if not isinstance(project_root, Path) else project_root
 
-    # Auto-detect raw directory
-    denoised_path = proj_root_path / "Denoised"
+    # Scan for all available preprocessing directories (image sources)
+    available_preproc_dirs = scan_preprocessing_directories(proj_root_path)
+    # Also check for Raw directory
     raw_path = proj_root_path / "Raw"
-    default_raw_dir = ""
-    if denoised_path.exists():
-        default_raw_dir = str(denoised_path)
-    elif raw_path.exists():
-        default_raw_dir = str(raw_path)
-    else:
-        default_raw_dir = get_param(params, "raw", "")
+    if raw_path.exists() and ("Raw (no preprocessing)", "Raw") not in available_preproc_dirs:
+        available_preproc_dirs.insert(0, ("Raw (no preprocessing)", "Raw"))
 
-    # Auto-detect mask directory
+    # Scan for all available mask directories (segmentation outputs)
+    available_mask_dirs = scan_segment_directories(proj_root_path)
+    # Also check for TRACK directory
     track_path = proj_root_path / "TRACK"
+    if track_path.exists():
+        available_mask_dirs.insert(0, ("Tracked Masks", "TRACK"))
+    # Also check for legacy "segment" directory
     seg_path = proj_root_path / "segment"
-    default_mask_dir = str(track_path) if track_path.exists() else str(seg_path)
-    
-    # Display detected directories
-    st.markdown("### Detected Directories")
+    if seg_path.exists():
+        available_mask_dirs.append(("Legacy Segment", "segment"))
+
+    # Display detected directories with selection
+    st.markdown("### Directory Selection")
+
     col1, col2 = st.columns(2)
     with col1:
-        if os.path.exists(default_raw_dir):
-            st.success(f"✓ Raw: `{os.path.basename(default_raw_dir)}`")
+        st.markdown("**Image Source**")
+        if available_preproc_dirs:
+            # Create options dict for selectbox
+            preproc_options = {display: folder for display, folder in available_preproc_dirs}
+            selected_preproc_display = st.selectbox(
+                "Select image directory",
+                options=list(preproc_options.keys()),
+                key="viz_preproc_select",
+                help="Select which preprocessing output to use for images"
+            )
+            default_raw_dir = str(proj_root_path / preproc_options[selected_preproc_display])
+            st.success(f"✓ `{preproc_options[selected_preproc_display]}`")
         else:
-            st.error(f"✗ Raw directory not found")
-            st.caption(f"Expected: {default_raw_dir}")
-    
+            st.error("✗ No image directories found")
+            st.caption("Expected directories like: Raw, FixedOffsetCorrected, BROffsetCorrected, etc.")
+            default_raw_dir = get_param(params, "raw", "")
+
     with col2:
-        if os.path.exists(default_mask_dir):
-            st.success(f"✓ Mask: `{os.path.basename(default_mask_dir)}`")
+        st.markdown("**Mask Source**")
+        if available_mask_dirs:
+            # Create options dict for selectbox
+            mask_options = {display: folder for display, folder in available_mask_dirs}
+            selected_mask_display = st.selectbox(
+                "Select mask directory",
+                options=list(mask_options.keys()),
+                key="viz_mask_select",
+                help="Select which segmentation/tracking output to use for masks"
+            )
+            default_mask_dir = str(proj_root_path / mask_options[selected_mask_display])
+            st.success(f"✓ `{mask_options[selected_mask_display]}`")
         else:
-            st.error(f"✗ Mask directory not found")
-            st.caption(f"Expected: {default_mask_dir}")
-    
+            st.error("✗ No mask directories found")
+            st.caption("Expected directories like: TRACK, *_2d_stitched, *_3d_flows, etc.")
+            default_mask_dir = ""
+
     st.markdown("---")
     st.markdown("### Position Selection")
     
@@ -9636,32 +10428,37 @@ with tabs[5]:
         # Initialize discovered positions in session state if not present
         if 'discovered_positions' not in st.session_state:
             st.session_state['discovered_positions'] = []
-        
+
         if st.session_state['discovered_positions']:
-            st.info(f"Available: {', '.join(st.session_state['discovered_positions'][:3])}" + 
-                   (f" ... ({len(st.session_state['discovered_positions'])} total)" 
+            st.info(f"Available: {', '.join(st.session_state['discovered_positions'][:3])}" +
+                   (f" ... ({len(st.session_state['discovered_positions'])} total)"
                     if len(st.session_state['discovered_positions']) > 3 else ""))
-    
-    # Position multiselect
+
+    # Initialize selected positions if not set (default to all discovered)
+    if 'selected_positions_view' not in st.session_state:
+        st.session_state['selected_positions_view'] = st.session_state.get('discovered_positions', [])
+
+    # Position multiselect (without default - Streamlit manages via key)
     selected_positions = st.multiselect(
         "Select Positions to Load",
         options=st.session_state.get('discovered_positions', []),
-        default=st.session_state.get('discovered_positions', []),
         key="selected_positions_view",
         help="Select which positions to load into Napari. Use the position selector in Napari to toggle between them."
     )
-    
-    # Quick select buttons
+
+    # Quick select buttons - AFTER multiselect, use callback pattern
     col1, col2, col3 = st.columns(3)
     with col1:
         if st.button("Select All Positions", key="select_all_pos"):
-            st.session_state['selected_positions_view'] = st.session_state.get('discovered_positions', [])
+            # Set a flag to select all on next rerun
+            st.session_state['_select_all_positions'] = True
             st.rerun()
     with col2:
         if st.button("Clear All Positions", key="clear_all_pos"):
-            st.session_state['selected_positions_view'] = []
+            # Set a flag to clear all on next rerun
+            st.session_state['_clear_all_positions'] = True
             st.rerun()
-    
+
     st.markdown("---")
     st.markdown("### Channel Selection")
     
@@ -9810,34 +10607,40 @@ with tabs[6]:
 
     with col3:
         run_visualize = st.checkbox(
-            "Visualize", 
+            "Visualize",
             value=get_param(params, "pipeline_run_visualize", False),
             key="pipeline_visualize"
         )
 
-    # Auto-save checkbox values to parameters
-    if run_preprocess != get_param(params, "pipeline_run_preprocess", True):
-        update_params_csv(params_csv_path, {"pipeline_run_preprocess": str(run_preprocess)})
-    if run_segment != get_param(params, "pipeline_run_segment", True):
-        update_params_csv(params_csv_path, {"pipeline_run_segment": str(run_segment)})
-    if run_track != get_param(params, "pipeline_run_track", True):
-        update_params_csv(params_csv_path, {"pipeline_run_track": str(run_track)})
-    if run_features != get_param(params, "pipeline_run_features", True):
-        update_params_csv(params_csv_path, {"pipeline_run_features": str(run_features)})
-    if run_visualize != get_param(params, "pipeline_run_visualize", False):
-        update_params_csv(params_csv_path, {"pipeline_run_visualize": str(run_visualize)})
+    # Save Pipeline Settings button
+    if st.button("💾 Save Pipeline Settings"):
+        pipeline_updates = {
+            "pipeline_run_preprocess": str(run_preprocess),
+            "pipeline_run_segment": str(run_segment),
+            "pipeline_run_track": str(run_track),
+            "pipeline_run_features": str(run_features),
+            "pipeline_run_visualize": str(run_visualize),
+        }
+        params = update_params_csv(params_csv_path, pipeline_updates, stage_hint="pipeline")
+        st.success(f"Saved pipeline settings to {params_csv_path}")
 
     st.markdown("---")
 
-    if st.button("Run Pipeline", type="primary", width='stretch'):
-        # Update params with checkbox values before running
+    if st.button("▶ Run Pipeline", type="primary", width='stretch'):
+        # Auto-save pipeline settings to CSV before running
+        st.write("Auto-saving pipeline settings...")
+        pipeline_updates = {
+            "pipeline_run_preprocess": str(run_preprocess),
+            "pipeline_run_segment": str(run_segment),
+            "pipeline_run_track": str(run_track),
+            "pipeline_run_features": str(run_features),
+            "pipeline_run_visualize": str(run_visualize),
+        }
+        params = update_params_csv(params_csv_path, pipeline_updates, stage_hint="pipeline")
+
+        # Use updated params for pipeline execution
         temp_params = params.copy()
-        temp_params["pipeline_run_preprocess"] = str(run_preprocess)
-        temp_params["pipeline_run_segment"] = str(run_segment)
-        temp_params["pipeline_run_track"] = str(run_track)
-        temp_params["pipeline_run_features"] = str(run_features)
-        temp_params["pipeline_run_visualize"] = str(run_visualize)
-        
+
         # Check if we're in CSV batch mode
         input_mode = st.session_state.get('input_mode', 'Single Path')
         dataset_paths = st.session_state.get('dataset_paths', None)
