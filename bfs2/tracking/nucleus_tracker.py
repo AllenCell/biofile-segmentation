@@ -1198,6 +1198,10 @@ def extract_nuclei_from_mask(
     """
     voxel_vol = voxel_size[0] * voxel_size[1] * voxel_size[2]
 
+    # Promote 2D mask to 3D for consistent (z, y, x) indexing
+    if mask.ndim == 2:
+        mask = mask[np.newaxis, :, :]
+
     if USE_GPU:
         mask_gpu = cp.asarray(mask)
 

@@ -57,16 +57,14 @@ def ensure_unique_labels(mask: np.ndarray | None) -> np.ndarray | None:
         num_ids = int(unique_ids.size)
 
         from skimage.measure import label as cc_label
+
         cc = cc_label(mask > 0, connectivity=1)
         num_cc = int(cc.max())
 
         logger.info(f"Label uniqueness check -> unique_ids={num_ids}, connected_components={num_cc}")
 
         if num_cc > num_ids:
-            logger.warning(
-                "Detected label ID reuse across disconnected regions; "
-                "relabeling to sequential unique IDs"
-            )
+            logger.warning("Detected label ID reuse across disconnected regions; relabeling to sequential unique IDs")
             # Use cc labels as final mask
             return cc.astype(np.uint16)
 
@@ -78,10 +76,7 @@ def ensure_unique_labels(mask: np.ndarray | None) -> np.ndarray | None:
 
 
 def filter_small_objects_gpu(
-    masks: np.ndarray,
-    min_z_slices: int = 2,
-    min_volume: int = 50,
-    use_gpu: bool = True
+    masks: np.ndarray, min_z_slices: int = 2, min_volume: int = 50, use_gpu: bool = True
 ) -> np.ndarray:
     """
     GPU-accelerated filtering to remove small objects and single-slice artifacts.
@@ -121,6 +116,7 @@ def filter_small_objects_gpu(
     if use_gpu:
         try:
             import cupy  # noqa: F401
+
             return _filter_small_objects_gpu_impl(masks, min_z_slices, min_volume)
         except ImportError:
             logger.info("CuPy not available, using CPU filtering")
@@ -131,11 +127,7 @@ def filter_small_objects_gpu(
     return _filter_small_objects_cpu_impl(masks, min_z_slices, min_volume)
 
 
-def _filter_small_objects_gpu_impl(
-    masks: np.ndarray,
-    min_z_slices: int,
-    min_volume: int
-) -> np.ndarray:
+def _filter_small_objects_gpu_impl(masks: np.ndarray, min_z_slices: int, min_volume: int) -> np.ndarray:
     """
     GPU implementation of small object filtering using CuPy (vectorized).
 
@@ -163,6 +155,11 @@ def _filter_small_objects_gpu_impl(
     import cupy as cp
 
     masks_gpu = cp.asarray(masks)
+    # Promote 2D to 3D for consistent indexing
+    was_2d = masks_gpu.ndim == 2
+    if was_2d:  # pragma: no cover — GPU-only path
+        masks_gpu = masks_gpu[cp.newaxis, :, :]
+
     if masks_gpu.size == 0:
         return masks
 
@@ -225,14 +222,12 @@ def _filter_small_objects_gpu_impl(
     removed_count = int(counts[1:].size - kept_count)
     logger.info(f"GPU filtering: kept ~{kept_count} objects, removed ~{removed_count} objects")
 
+    if was_2d:  # pragma: no cover — GPU-only path
+        filtered_masks = filtered_masks[0]
     return filtered_masks
 
 
-def _filter_small_objects_cpu_impl(
-    masks: np.ndarray,
-    min_z_slices: int,
-    min_volume: int
-) -> np.ndarray:
+def _filter_small_objects_cpu_impl(masks: np.ndarray, min_z_slices: int, min_volume: int) -> np.ndarray:
     """
     CPU implementation of small object filtering.
 
@@ -257,13 +252,18 @@ def _filter_small_objects_cpu_impl(
     Iterates over each object and checks volume and Z-span criteria.
     Preserves original object IDs for kept objects.
     """
+    # Promote 2D to 3D for consistent indexing
+    was_2d = masks.ndim == 2
+    if was_2d:
+        masks = masks[np.newaxis, :, :]
+
     # Get unique object IDs
     unique_ids = np.unique(masks)
     unique_ids = unique_ids[unique_ids > 0]  # Exclude background
 
     if len(unique_ids) == 0:
         logger.info("No objects found in masks")
-        return masks
+        return masks[0] if was_2d else masks
 
     # Create output mask
     filtered_masks = np.zeros_like(masks)
@@ -273,7 +273,7 @@ def _filter_small_objects_cpu_impl(
     # Process each object
     for obj_id in unique_ids:
         # Find object pixels
-        obj_mask = (masks == obj_id)
+        obj_mask = masks == obj_id
 
         # Calculate volume (number of voxels)
         volume = np.sum(obj_mask)
@@ -296,15 +296,13 @@ def _filter_small_objects_cpu_impl(
             logger.debug(f"Removed object {obj_id}: z_span={z_span}, volume={volume}")
 
     logger.info(f"CPU filtering: kept {kept_count} objects, removed {removed_count} objects")
+    if was_2d:
+        filtered_masks = filtered_masks[0]
     return filtered_masks
 
 
 def filter_single_slice_objects(
-    masks: np.ndarray,
-    min_z_slices: int = 2,
-    min_volume: int = 50,
-    use_gpu: bool = True,
-    enable_filtering: bool = True
+    masks: np.ndarray, min_z_slices: int = 2, min_volume: int = 50, use_gpu: bool = True, enable_filtering: bool = True
 ) -> np.ndarray:
     """
     Enhanced filtering that removes both single-slice artifacts and small debris objects.
@@ -348,17 +346,9 @@ def filter_single_slice_objects(
         logger.info("Object filtering disabled, returning original masks")
         return masks
 
-    logger.info(
-        f"Applying object filtering: min_z_slices={min_z_slices}, "
-        f"min_volume={min_volume}, use_gpu={use_gpu}"
-    )
+    logger.info(f"Applying object filtering: min_z_slices={min_z_slices}, min_volume={min_volume}, use_gpu={use_gpu}")
 
-    return filter_small_objects_gpu(
-        masks,
-        min_z_slices=min_z_slices,
-        min_volume=min_volume,
-        use_gpu=use_gpu
-    )
+    return filter_small_objects_gpu(masks, min_z_slices=min_z_slices, min_volume=min_volume, use_gpu=use_gpu)
 
 
 # =============================================================================
@@ -420,10 +410,15 @@ def fix_plane_disconnected_fragments(
     if masks is None or masks.size == 0:
         return masks, 0
 
+    # Single Z-slice or 2D: no planes to fix
+    if masks.ndim == 2 or masks.shape[0] == 1:
+        return masks, 0
+
     # Try GPU acceleration first
     if use_gpu:
         try:
             import cupy  # noqa: F401
+
             return _fix_plane_disconnected_gpu_impl(masks, fragment_max_pct)
         except ImportError:
             logger.info("CuPy not available, using CPU implementation")
@@ -473,9 +468,7 @@ def _fix_plane_disconnected_gpu_impl(
     if max_label == 0:
         return masks, 0
 
-    label_volumes_gpu = cp.bincount(
-        masks_gpu.ravel().astype(cp.int32), minlength=max_label + 1
-    )
+    label_volumes_gpu = cp.bincount(masks_gpu.ravel().astype(cp.int32), minlength=max_label + 1)
     label_volumes = cp.asnumpy(label_volumes_gpu)
 
     # OPTIMIZATION: Pre-filter to only process labels with neighbors
@@ -513,9 +506,7 @@ def _fix_plane_disconnected_gpu_impl(
             cc_labeled_gpu = cp.asarray(cc_labeled)
 
             # Find main CC using Z-connectivity
-            main_cc = _find_main_cc_gpu(
-                cc_labeled_gpu, num_cc, orig_label, result_gpu, z, Z
-            )
+            main_cc = _find_main_cc_gpu(cc_labeled_gpu, num_cc, orig_label, result_gpu, z, Z)
 
             # Process non-main CCs
             label_vol = int(label_volumes[orig_label])
@@ -533,15 +524,11 @@ def _fix_plane_disconnected_gpu_impl(
                     continue
 
                 # Priority 1: Z-connected neighbor
-                best_neighbor = _find_z_connected_neighbor_gpu(
-                    cc_mask_gpu, result_gpu, z, Z, orig_label
-                )
+                best_neighbor = _find_z_connected_neighbor_gpu(cc_mask_gpu, result_gpu, z, Z, orig_label)
 
                 # Priority 2: Perimeter contact fallback
                 if best_neighbor is None:
-                    best_neighbor = _find_best_perimeter_neighbor_gpu(
-                        slice_gpu, cc_mask_gpu, orig_label
-                    )
+                    best_neighbor = _find_best_perimeter_neighbor_gpu(slice_gpu, cc_mask_gpu, orig_label)
 
                 if best_neighbor is not None and best_neighbor != orig_label:
                     result_gpu[z][cc_mask_gpu] = best_neighbor
@@ -628,9 +615,7 @@ def _fix_plane_disconnected_cpu_impl(
                 continue
 
             # Find main CC (Z-connected)
-            main_cc = _find_main_cc_for_label(
-                cc_labeled, num_cc, orig_label, result, z, Z
-            )
+            main_cc = _find_main_cc_for_label(cc_labeled, num_cc, orig_label, result, z, Z)
 
             # Process non-main CCs
             for cc_id in range(1, num_cc + 1):
@@ -646,15 +631,11 @@ def _fix_plane_disconnected_cpu_impl(
                     continue
 
                 # Priority 1: Z-connected neighbor
-                best_neighbor = _find_z_connected_neighbor(
-                    cc_mask, result, z, Z, orig_label
-                )
+                best_neighbor = _find_z_connected_neighbor(cc_mask, result, z, Z, orig_label)
 
                 # Priority 2: Perimeter contact fallback
                 if best_neighbor is None:
-                    best_neighbor = _find_best_perimeter_neighbor(
-                        slice_2d, cc_mask, orig_label, struct_2d
-                    )
+                    best_neighbor = _find_best_perimeter_neighbor(slice_2d, cc_mask, orig_label, struct_2d)
 
                 if best_neighbor is not None and best_neighbor != orig_label:
                     result[z][cc_mask] = best_neighbor

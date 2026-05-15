@@ -766,6 +766,22 @@ def resize_volume(volume: np.ndarray, factor: int) -> np.ndarray:
     if factor == 1:
         return volume
 
+    # For single Z-slice (2D promoted to 3D), only downsample Y,X
+    if volume.shape[0] == 1:
+        y_target = math.ceil(volume.shape[1] / factor) * factor
+        x_target = math.ceil(volume.shape[2] / factor) * factor
+        pad_y = y_target - volume.shape[1]
+        pad_x = x_target - volume.shape[2]
+        if pad_y or pad_x:
+            v = np.pad(volume, ((0, 0), (0, pad_y), (0, pad_x)), mode="edge")
+        else:
+            v = volume
+        resized = v[:, ::factor, ::factor]
+        if resized.dtype != volume.dtype:
+            resized = resized.astype(volume.dtype)
+        logger.info(f"Downsampled 2D volume by {factor}x (YX only): {volume.shape} -> {resized.shape}")
+        return resized
+
     # Pad to multiples of factor
     z_target = math.ceil(volume.shape[0] / factor) * factor
     y_target = math.ceil(volume.shape[1] / factor) * factor
@@ -1823,6 +1839,43 @@ def run_segmentation(
     )
 
     # ==========================================================================
+    # EARLY: Detect single-Z (2D) input from file header and adjust settings
+    # ==========================================================================
+    is_single_z = False
+    _probe_path = Path(nuclei_input_override) if nuclei_input_override else None
+    if _probe_path is None:  # pragma: no cover
+        # Use the same input-resolution logic as the normal segmentation flow
+        try:
+            _probe_path = select_segmentation_input_path(
+                raw_path=raw_path,
+                project_root=project_root,
+                use_denoised=use_denoised,
+                use_raw=use_raw,
+                custom_input_path=custom_path,
+                channel_index=nuclei_channel,
+            )
+        except Exception:
+            _probe_path = None
+
+    if _probe_path is not None and Path(_probe_path).exists():  # pragma: no cover — requires real TIFF
+        _probe_shape = read_volume_shape(Path(_probe_path))
+        if _probe_shape is not None:
+            # Determine squeezed dimensionality without allocating an array
+            _squeezed_shape = tuple(d for d in _probe_shape if d != 1)
+            if len(_squeezed_shape) <= 2:
+                is_single_z = True
+
+    if is_single_z:  # pragma: no cover
+        if seg_method in ("3d_flows", "both"):
+            seg_method = "2d_stitched"
+            logger.info("Single Z-slice detected (early probe): overriding seg_method to 2d_stitched")
+        roi_enable = False
+        enable_filtering = False
+        fix_fragments_before = False
+        fix_fragments_after = False
+        logger.info("Single Z-slice detected (early probe): disabled ROI, z-filtering, fragment fixing")
+
+    # ==========================================================================
     # EARLY EXIT: Load from saved masks if enabled (skip ALL Cellpose steps)
     # ==========================================================================
     if load_from_seg_crops:
@@ -1928,6 +1981,8 @@ def run_segmentation(
             fallback_shape = read_volume_shape(nuc_input_path)
             if fallback_shape is not None:
                 nuc_original_shape = fallback_shape[-3:]  # last 3 dims (Z, Y, X)
+                if len(nuc_original_shape) == 2:  # pragma: no cover
+                    nuc_original_shape = (1, *nuc_original_shape)  # promote 2D to (1, Y, X)
                 nuc_downsample = downsample
                 nuc_roi = None  # cannot recover ROI without metadata
                 logger.warning(
@@ -1959,6 +2014,8 @@ def run_segmentation(
                 fallback_shape = read_volume_shape(cyto_input_path)
                 if fallback_shape is not None:
                     cyto_original_shape = fallback_shape[-3:]
+                    if len(cyto_original_shape) == 2:  # pragma: no cover
+                        cyto_original_shape = (1, *cyto_original_shape)  # promote 2D to (1, Y, X)
                     cyto_downsample = downsample
                     cyto_roi = None
                     logger.warning(
@@ -2085,13 +2142,17 @@ def run_segmentation(
             # Squeeze out singleton dimensions (T, C) to get 3D (Z, Y, X)
             nuclei_vol = np.squeeze(nuclei_vol)
 
-            if nuclei_vol.ndim != 3:
+            if nuclei_vol.ndim == 2:  # pragma: no cover — requires real 2D TIFF I/O
+                # 2D image: promote to (1, Y, X) so downstream code sees a 3D array
+                nuclei_vol = nuclei_vol[np.newaxis, :, :]
+                logger.info(f"2D image detected, promoted to 3D: {nuclei_vol.shape}")
+            elif nuclei_vol.ndim != 3:
                 raise ValueError(
-                    f"Expected 3D (Z,Y,X) volume after squeezing singleton T/C dims, "
+                    f"Expected 2D (Y,X) or 3D (Z,Y,X) volume after squeezing singleton T/C dims, "
                     f"got shape {nuclei_vol.shape} (ndim={nuclei_vol.ndim}) "
                     f"from '{nuclei_input_path}'. "
                     "Fix: provide a single-scene/single-channel stack or set nuclei_input_override "
-                    "to point to a single 3D (Z,Y,X) TIFF."
+                    "to point to a 2D (Y,X) or 3D (Z,Y,X) TIFF."
                 )
 
             logger.info(f"Loaded nuclei volume: {nuclei_vol.shape} (Z, Y, X)")
@@ -2134,13 +2195,17 @@ def run_segmentation(
                 # Squeeze out singleton dimensions
                 cyto_vol = np.squeeze(cyto_vol)
 
-                if cyto_vol.ndim != 3:
+                if cyto_vol.ndim == 2:  # pragma: no cover — requires real 2D TIFF I/O
+                    # 2D image: promote to (1, Y, X) so downstream code sees a 3D array
+                    cyto_vol = cyto_vol[np.newaxis, :, :]
+                    logger.info(f"2D cytoplasm image detected, promoted to 3D: {cyto_vol.shape}")
+                elif cyto_vol.ndim != 3:
                     raise ValueError(
-                        f"Expected 3D (Z,Y,X) volume after squeezing singleton T/C dims, "
+                        f"Expected 2D (Y,X) or 3D (Z,Y,X) volume after squeezing singleton T/C dims, "
                         f"got shape {cyto_vol.shape} (ndim={cyto_vol.ndim}) "
                         f"from '{cyto_input_path}'. "
                         "Fix: provide a single-scene/single-channel stack or set cyto_input_override "
-                        "to point to a single 3D (Z,Y,X) TIFF."
+                        "to point to a 2D (Y,X) or 3D (Z,Y,X) TIFF."
                     )
 
                 logger.info(f"Loaded cytoplasm volume: {cyto_vol.shape} (Z, Y, X)")
@@ -2268,6 +2333,18 @@ def run_segmentation(
 
     nuclei_masks = None
     cyto_masks = None
+
+    # 4.6. Confirm single-Z detection from loaded volume (backup for early probe)
+    if not is_single_z and nuclei_vol.shape[0] == 1:  # pragma: no cover
+        is_single_z = True
+        if seg_method in ("3d_flows", "both"):
+            seg_method = "2d_stitched"
+            logger.info("Single Z-slice confirmed from volume: overriding seg_method to 2d_stitched")
+        roi_enable = False
+        enable_filtering = False
+        fix_fragments_before = False
+        fix_fragments_after = False
+        logger.info("Single Z-slice confirmed: disabled ROI, z-filtering, fragment fixing")
 
     # 4.5. Downsample volumes (optional)
     original_nuclei_vol = nuclei_vol  # Keep original for later
