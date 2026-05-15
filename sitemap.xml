@@ -1,71 +1,87 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
     <url>
-         <loc>https://your-username.github.io/bfs2_refactor/</loc>
+         <loc>https://allencell.github.io/biofile-segmentation/</loc>
          <lastmod>2026-05-15</lastmod>
     </url>
     <url>
-         <loc>https://your-username.github.io/bfs2_refactor/BFS2_Parameter_Guide/</loc>
+         <loc>https://allencell.github.io/biofile-segmentation/BFS2_Parameter_Guide/</loc>
          <lastmod>2026-05-15</lastmod>
     </url>
     <url>
-         <loc>https://your-username.github.io/bfs2_refactor/about/</loc>
+         <loc>https://allencell.github.io/biofile-segmentation/UNIFIED_REFACTOR_PLAN/</loc>
          <lastmod>2026-05-15</lastmod>
     </url>
     <url>
-         <loc>https://your-username.github.io/bfs2_refactor/installation/</loc>
+         <loc>https://allencell.github.io/biofile-segmentation/about/</loc>
          <lastmod>2026-05-15</lastmod>
     </url>
     <url>
-         <loc>https://your-username.github.io/bfs2_refactor/quickstart/</loc>
+         <loc>https://allencell.github.io/biofile-segmentation/cli/</loc>
          <lastmod>2026-05-15</lastmod>
     </url>
     <url>
-         <loc>https://your-username.github.io/bfs2_refactor/troubleshooting/</loc>
+         <loc>https://allencell.github.io/biofile-segmentation/contributing/</loc>
          <lastmod>2026-05-15</lastmod>
     </url>
     <url>
-         <loc>https://your-username.github.io/bfs2_refactor/testing/</loc>
+         <loc>https://allencell.github.io/biofile-segmentation/environment-setup/</loc>
          <lastmod>2026-05-15</lastmod>
     </url>
     <url>
-         <loc>https://your-username.github.io/bfs2_refactor/testing/ci-cd/</loc>
+         <loc>https://allencell.github.io/biofile-segmentation/installation/</loc>
          <lastmod>2026-05-15</lastmod>
     </url>
     <url>
-         <loc>https://your-username.github.io/bfs2_refactor/testing/coverage-reports/</loc>
+         <loc>https://allencell.github.io/biofile-segmentation/quickstart/</loc>
          <lastmod>2026-05-15</lastmod>
     </url>
     <url>
-         <loc>https://your-username.github.io/bfs2_refactor/testing/examples/</loc>
+         <loc>https://allencell.github.io/biofile-segmentation/troubleshooting/</loc>
          <lastmod>2026-05-15</lastmod>
     </url>
     <url>
-         <loc>https://your-username.github.io/bfs2_refactor/testing/gui-testing/</loc>
+         <loc>https://allencell.github.io/biofile-segmentation/testing/</loc>
          <lastmod>2026-05-15</lastmod>
     </url>
     <url>
-         <loc>https://your-username.github.io/bfs2_refactor/testing/performance/</loc>
+         <loc>https://allencell.github.io/biofile-segmentation/testing/ci-cd/</loc>
          <lastmod>2026-05-15</lastmod>
     </url>
     <url>
-         <loc>https://your-username.github.io/bfs2_refactor/testing/running-tests/</loc>
+         <loc>https://allencell.github.io/biofile-segmentation/testing/coverage-reports/</loc>
          <lastmod>2026-05-15</lastmod>
     </url>
     <url>
-         <loc>https://your-username.github.io/bfs2_refactor/testing/test-fixtures/</loc>
+         <loc>https://allencell.github.io/biofile-segmentation/testing/examples/</loc>
          <lastmod>2026-05-15</lastmod>
     </url>
     <url>
-         <loc>https://your-username.github.io/bfs2_refactor/testing/test-types/</loc>
+         <loc>https://allencell.github.io/biofile-segmentation/testing/gui-testing/</loc>
          <lastmod>2026-05-15</lastmod>
     </url>
     <url>
-         <loc>https://your-username.github.io/bfs2_refactor/testing/troubleshooting/</loc>
+         <loc>https://allencell.github.io/biofile-segmentation/testing/performance/</loc>
          <lastmod>2026-05-15</lastmod>
     </url>
     <url>
-         <loc>https://your-username.github.io/bfs2_refactor/testing/writing-tests/</loc>
+         <loc>https://allencell.github.io/biofile-segmentation/testing/running-tests/</loc>
+         <lastmod>2026-05-15</lastmod>
+    </url>
+    <url>
+         <loc>https://allencell.github.io/biofile-segmentation/testing/test-fixtures/</loc>
+         <lastmod>2026-05-15</lastmod>
+    </url>
+    <url>
+         <loc>https://allencell.github.io/biofile-segmentation/testing/test-types/</loc>
+         <lastmod>2026-05-15</lastmod>
+    </url>
+    <url>
+         <loc>https://allencell.github.io/biofile-segmentation/testing/troubleshooting/</loc>
+         <lastmod>2026-05-15</lastmod>
+    </url>
+    <url>
+         <loc>https://allencell.github.io/biofile-segmentation/testing/writing-tests/</loc>
          <lastmod>2026-05-15</lastmod>
     </url>
 </urlset>

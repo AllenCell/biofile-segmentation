@@ -3,18 +3,18 @@
 <head>
     <meta charset="utf-8" />
     <meta http-equiv="X-UA-Compatible" content="IE=edge" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="author" content="BFS2 Development Team" /><link rel="canonical" href="https://your-username.github.io/bfs2_refactor/troubleshooting/" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="author" content="BFS2 Development Team" /><link rel="canonical" href="https://allencell.github.io/biofile-segmentation/troubleshooting/" />
       <link rel="shortcut icon" href="../img/favicon.ico" />
-    <title>Troubleshooting Guide - BFS2 Parameter Guide</title>
+    <title>Troubleshooting - BFS2 Documentation</title>
     <link rel="stylesheet" href="../css/theme.css" />
     <link rel="stylesheet" href="../css/theme_extra.css" />
         <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github.min.css" />
     
       <script>
         // Current page data
-        var mkdocs_page_name = "Troubleshooting Guide";
+        var mkdocs_page_name = "Troubleshooting";
         var mkdocs_page_input_path = "troubleshooting.md";
-        var mkdocs_page_url = "/bfs2_refactor/troubleshooting/";
+        var mkdocs_page_url = "/biofile-segmentation/troubleshooting/";
       </script>
     
     <!--[if lt IE 9]>
@@ -33,7 +33,7 @@
     <nav data-toggle="wy-nav-shift" class="wy-nav-side stickynav">
     <div class="wy-side-scroll">
       <div class="wy-side-nav-search">
-          <a href=".." class="icon icon-home"> BFS2 Parameter Guide
+          <a href=".." class="icon icon-home"> BFS2 Documentation
         </a>
         <div class="version">
           2.0.0
@@ -54,11 +54,17 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="..#pipeline-overview">Pipeline Overview</a>
     </li>
+    <li class="toctree-l2"><a class="reference internal" href="..#key-features">Key Features</a>
+    </li>
     <li class="toctree-l2"><a class="reference internal" href="..#getting-started">Getting Started</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="..#documentation">Documentation</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="..#bfs2-parameter-guide">BFS2 Parameter Guide</a>
+    <li class="toctree-l3"><a class="reference internal" href="..#user-guide">User Guide</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="..#developer-guide">Developer Guide</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="..#parameter-reference">Parameter Reference</a>
     </li>
         </ul>
     </li>
@@ -69,8 +75,312 @@
     </ul>
                 </li>
               </ul>
+              <p class="caption"><span class="caption-text">Getting Started</span></p>
+              <ul class="current">
+                  <li class="toctree-l1"><a class="reference internal" href="../installation/">Installation</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#system-requirements">System Requirements</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#minimum-requirements">Minimum Requirements</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#recommended-requirements">Recommended Requirements</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#gpu-requirements-optional-but-recommended">GPU Requirements (Optional but Recommended)</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#installation-overview">Installation Overview</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#quick-install-recommended">Quick Install (Recommended)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#step-1-install-condamamba">Step 1: Install Conda/Mamba</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#step-2-clone-repository">Step 2: Clone Repository</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#step-3-create-environments">Step 3: Create Environments</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#step-4-verify-installation">Step 4: Verify Installation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#step-5-run-tests-optional">Step 5: Run Tests (Optional)</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#detailed-installation">Detailed Installation</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#method-1-using-environment-files-recommended">Method 1: Using Environment Files (Recommended)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#method-2-manual-installation">Method 2: Manual Installation</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#development-installation">Development Installation</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#platform-specific-instructions">Platform-Specific Instructions</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#windows">Windows</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#macos">macOS</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#linux-ubuntudebian">Linux (Ubuntu/Debian)</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#verification-and-testing">Verification and Testing</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#basic-verification">Basic Verification</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#run-test-suite">Run Test Suite</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#test-gpu-setup">Test GPU Setup</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#test-dual-environment-setup">Test Dual Environment Setup</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#troubleshooting">Troubleshooting</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#environment-creation-fails">Environment Creation Fails</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#import-errors">Import Errors</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#gpu-not-detected">GPU Not Detected</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#cellpose-version-conflicts">Cellpose Version Conflicts</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#out-of-memory-errors">Out of Memory Errors</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#next-steps">Next Steps</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#updating-bfs2">Updating BFS2</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#uninstalling">Uninstalling</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#support">Support</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../quickstart/">Quick Start</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#prerequisites">Prerequisites</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#5-minute-quickstart">5-Minute Quickstart</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#1-activate-environment">1. Activate Environment</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#2-launch-gui">2. Launch GUI</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#3-configure-parameters">3. Configure Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#4-run-pipeline">4. Run Pipeline</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#5-view-results">5. View Results</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#detailed-walkthrough">Detailed Walkthrough</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#example-complete-3d-cell-segmentation">Example: Complete 3D Cell Segmentation</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#common-workflows">Common Workflows</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#workflow-1-simple-2d-segmentation">Workflow 1: Simple 2D Segmentation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#workflow-2-3d-volume-segmentation-no-time">Workflow 2: 3D Volume Segmentation (No Time)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#workflow-3-time-lapse-with-tracking">Workflow 3: Time-Lapse with Tracking</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#workflow-4-multi-channel-feature-extraction">Workflow 4: Multi-Channel Feature Extraction</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#using-the-command-line">Using the Command Line</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#bfs-cli-commands">BFS CLI Commands</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#legacy-module-commands">Legacy Module Commands</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#remote-file-support-s3https">Remote File Support (S3/HTTPS)</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#gpu-acceleration">GPU Acceleration</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#enable-gpu-for-segmentation">Enable GPU for Segmentation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#verify-gpu-usage">Verify GPU Usage</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#gpu-vs-cpu-performance">GPU vs CPU Performance</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#batch-processing">Batch Processing</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#process-multiple-files">Process Multiple Files</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#parallel-batch-processing">Parallel Batch Processing</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#tips-and-tricks">Tips and Tricks</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#1-start-small">1. Start Small</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#2-monitor-progress">2. Monitor Progress</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#3-check-outputs-incrementally">3. Check Outputs Incrementally</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#4-save-quality-control-outputs">4. Save Quality Control Outputs</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#5-optimize-parameters-iteratively">5. Optimize Parameters Iteratively</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#example-datasets">Example Datasets</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#download-test-data">Download Test Data</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#provided-examples">Provided Examples</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#next-steps">Next Steps</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#common-issues">Common Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#module-not-found-bfs2">"Module not found: bfs2"</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#cellpose-version-conflict">"Cellpose version conflict"</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#out-of-memory">"Out of memory"</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#support">Support</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1 current"><a class="reference internal current" href="#">Troubleshooting</a>
+    <ul class="current">
+    <li class="toctree-l2"><a class="reference internal" href="#table-of-contents">Table of Contents</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#installation-issues">Installation Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#conda-environment-creation-fails">Conda Environment Creation Fails</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#dependency-conflicts">Dependency Conflicts</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#pip-installation-fails">pip Installation Fails</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#environment-issues">Environment Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#wrong-environment-activated">Wrong Environment Activated</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#environment-not-found">Environment Not Found</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#switching-between-environments">Switching Between Environments</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#import-errors">Import Errors</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#modulenotfounderror-no-module-named-bfs">ModuleNotFoundError: No module named 'BFS'</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#importerror-dll-load-failed-windows">ImportError: DLL load failed (Windows)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#importerror-cannot-import-name-cellposemodel">ImportError: cannot import name 'CellposeModel'</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#gpu-issues">GPU Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#gpu-not-detected">GPU Not Detected</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#cuda-version-mismatch">CUDA Version Mismatch</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#cupy-installation-issues">CuPy Installation Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#out-of-gpu-memory">Out of GPU Memory</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#file-io-issues">File I/O Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#file-not-found">File Not Found</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#cannot-read-nd2czi-files">Cannot Read ND2/CZI Files</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#permission-denied">Permission Denied</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#large-file-handling">Large File Handling</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#segmentation-issues">Segmentation Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#poor-segmentation-quality">Poor Segmentation Quality</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#segmentation-crashes">Segmentation Crashes</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#cellpose-model-not-found">Cellpose Model Not Found</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#memory-issues">Memory Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#system-runs-out-of-ram">System Runs Out of RAM</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#memory-leak">Memory Leak</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#performance-issues">Performance Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#slow-processing">Slow Processing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#slow-startup">Slow Startup</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#gui-issues">GUI Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#streamlit-wont-start">Streamlit Won't Start</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#streamlit-shows-wrong-data">Streamlit Shows Wrong Data</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#gui-freezes">GUI Freezes</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#napari-crashes">Napari Crashes</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#testing-issues">Testing Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#tests-fail-to-run">Tests Fail to Run</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#tests-fail-with-import-errors">Tests Fail with Import Errors</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#gpu-tests-fail-on-cpu-only-system">GPU Tests Fail on CPU-Only System</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#tests-take-too-long">Tests Take Too Long</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#getting-help">Getting Help</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#system-information-collection">System Information Collection</a>
+    </li>
+    </ul>
+                  </li>
+              </ul>
+              <p class="caption"><span class="caption-text">User Guide</span></p>
               <ul>
-                <li class="toctree-l1"><a class="reference internal" href="../BFS2_Parameter_Guide/">Parameter Guide</a>
+                  <li class="toctree-l1"><a class="reference internal" href="../BFS2_Parameter_Guide/">Parameter Guide</a>
     <ul>
     <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#comprehensive-reference-for-image-processing-parameters">Comprehensive Reference for Image Processing Parameters</a>
     </li>
@@ -109,6 +419,8 @@
     <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#33-crop-coordinates-calculated-automatically">3.3 Crop Coordinates (calculated automatically)</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#34-output-folder-naming">3.4 Output Folder Naming</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#35-bandwidth-optimization-for-remote-files">3.5 Bandwidth Optimization for Remote Files</a>
     </li>
         </ul>
     </li>
@@ -261,1055 +573,561 @@
     <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#document-information">Document Information</a>
     </li>
     </ul>
-                </li>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../cli/">CLI Usage</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#overview">Overview</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#quick-start">Quick Start</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#arguments">Arguments</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#required">Required</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#optional">Optional</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#file-formats">File Formats</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#processing-parameters-csv">Processing Parameters CSV</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#dataset-paths-csv">Dataset Paths CSV</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#features">Features</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#batch-preprocessing">Batch Preprocessing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#stage-selection">Stage Selection</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#3d-crop-support">3D Crop Support</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#progress-tracking">Progress Tracking</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#logging">Logging</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#error-handling">Error Handling</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#integration-with-gui">Integration with GUI</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#workflow-examples">Workflow Examples</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#example-1-full-pipeline-with-preprocessing">Example 1: Full Pipeline with Preprocessing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#example-2-segmentation-and-tracking-only">Example 2: Segmentation and Tracking Only</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#example-3-batch-preprocessing-only">Example 3: Batch Preprocessing Only</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#exit-codes">Exit Codes</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#troubleshooting">Troubleshooting</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#cli-not-working">CLI Not Working</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#parameters-not-loading">Parameters Not Loading</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#files-not-processing">Files Not Processing</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#advanced-usage">Advanced Usage</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#using-urls-ome-zarr-and-nd2">Using URLs (OME-ZARR and ND2)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#custom-output-directories">Custom Output Directories</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#parallel-processing">Parallel Processing</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#support">Support</a>
+    </li>
+    </ul>
+                  </li>
               </ul>
-              <p class="caption"><span class="caption-text">Testing</span></p>
+              <p class="caption"><span class="caption-text">Developer Guide</span></p>
               <ul>
-                  <li class="toctree-l1"><a class="reference internal" href="../testing/">Overview</a>
+                  <li class="toctree-l1"><a class="reference internal" >Testing</a>
     <ul>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/#quick-start">Quick Start</a>
+                <li class="toctree-l2"><a class="reference internal" href="../testing/">Overview</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/#quick-start">Quick Start</a>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/#test-infrastructure-overview">Test Infrastructure Overview</a>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/#test-infrastructure-overview">Test Infrastructure Overview</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/#documentation-structure">Documentation Structure</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/#quick-reference">Quick Reference</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/#status-badges">Status Badges</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/#need-help">Need Help?</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/#contributing_1">Contributing</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../testing/running-tests/">Running Tests</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#basic-commands">Basic Commands</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#test-markers">Test Markers</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#coverage-options">Coverage Options</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#parallel-execution">Parallel Execution</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#output-control">Output Control</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#failure-handling">Failure Handling</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#timeout-configuration">Timeout Configuration</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#selection-and-filtering">Selection and Filtering</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#practical-examples">Practical Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#environment-variables">Environment Variables</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#configuration-files">Configuration Files</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#tips-and-tricks">Tips and Tricks</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#common-command-combinations">Common Command Combinations</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#next-steps">Next Steps</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../testing/test-types/">Test Types</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#overview">Overview</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#test-markers">Test Markers</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#unit-tests">Unit Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#integration-tests">Integration Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#gui-tests">GUI Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#gpu-tests">GPU Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#slow-tests">Slow Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#special-markers">Special Markers</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#combining-markers">Combining Markers</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#test-selection-examples">Test Selection Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#summary">Summary</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#next-steps">Next Steps</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../testing/coverage-reports/">Coverage Reports</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#what-is-coverage">What is Coverage?</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#coverage-targets">Coverage Targets</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#generating-coverage-reports">Generating Coverage Reports</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#terminal-output">Terminal Output</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#html-coverage-report">HTML Coverage Report</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#codecov-dashboard">Codecov Dashboard</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#branch-coverage">Branch Coverage</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#analyzing-coverage-gaps">Analyzing Coverage Gaps</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#coverage-configuration">Coverage Configuration</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#best-practices">Best Practices</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#troubleshooting">Troubleshooting</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#next-steps">Next Steps</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../testing/gui-testing/">GUI Testing</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#why-hybrid-testing">Why Hybrid Testing?</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#streamlit-apptest">Streamlit AppTest</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#selenium-webdriver">Selenium WebDriver</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#hybrid-testing-strategy">Hybrid Testing Strategy</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#best-practices">Best Practices</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#troubleshooting">Troubleshooting</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#next-steps">Next Steps</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../testing/writing-tests/">Writing Tests</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#table-of-contents">Table of Contents</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#getting-started">Getting Started</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#test-structure">Test Structure</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#naming-conventions">Naming Conventions</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#writing-unit-tests">Writing Unit Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#writing-integration-tests">Writing Integration Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#writing-gui-tests">Writing GUI Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#using-fixtures">Using Fixtures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#assertions-and-validation">Assertions and Validation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#mocking-and-patching">Mocking and Patching</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#documentation">Documentation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#code-review-checklist">Code Review Checklist</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#examples">Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#getting-help">Getting Help</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../testing/test-fixtures/">Test Fixtures</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#what-are-fixtures">What are Fixtures?</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#available-fixtures">Available Fixtures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#fixture-scopes">Fixture Scopes</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#creating-custom-fixtures">Creating Custom Fixtures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#fixture-composition">Fixture Composition</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#parametrized-fixtures">Parametrized Fixtures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#fixture-cleanup">Fixture Cleanup</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#fixture-best-practices">Fixture Best Practices</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#finding-available-fixtures">Finding Available Fixtures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#examples">Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#see-also">See Also</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../testing/ci-cd/">CI/CD Integration</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#overview">Overview</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#github-actions-workflow">GitHub Actions Workflow</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#test-matrix">Test Matrix</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#ci-jobs">CI Jobs</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#local-ci-simulation">Local CI Simulation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#pull-request-workflow">Pull Request Workflow</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#ci-configuration-details">CI Configuration Details</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#troubleshooting-ci-failures">Troubleshooting CI Failures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#advanced-ci-workflows">Advanced CI Workflows</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#ci-badges">CI Badges</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#self-hosted-runners">Self-Hosted Runners</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#best-practices">Best Practices</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#monitoring-ci-performance">Monitoring CI Performance</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#see-also">See Also</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../testing/performance/">Performance</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#overview">Overview</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#test-execution-times">Test Execution Times</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#measuring-performance">Measuring Performance</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#performance-markers">Performance Markers</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#memory-profiling">Memory Profiling</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#profiling">Profiling</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#parallel-execution-performance">Parallel Execution Performance</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#gpu-performance">GPU Performance</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#regression-testing">Regression Testing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#optimization-strategies">Optimization Strategies</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#performance-testing-best-practices">Performance Testing Best Practices</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#performance-regression-detection">Performance Regression Detection</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#resource-monitoring">Resource Monitoring</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#see-also">See Also</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../testing/troubleshooting/">Troubleshooting</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#table-of-contents">Table of Contents</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#test-discovery-issues">Test Discovery Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#test-execution-failures">Test Execution Failures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#fixture-issues">Fixture Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#marker-issues">Marker Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#import-and-module-issues">Import and Module Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#parallel-execution-issues">Parallel Execution Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#coverage-issues">Coverage Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#gui-testing-issues">GUI Testing Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#performance-issues">Performance Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#debugging-tips">Debugging Tips</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#getting-help">Getting Help</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#see-also">See Also</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../testing/examples/">Examples</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#table-of-contents">Table of Contents</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#unit-test-examples">Unit Test Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#integration-test-examples">Integration Test Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#gui-test-examples">GUI Test Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#gpu-test-examples">GPU Test Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#parametrized-test-examples">Parametrized Test Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#fixture-usage-examples">Fixture Usage Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#mock-and-patch-examples">Mock and Patch Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#complete-test-module-example">Complete Test Module Example</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#see-also">See Also</a>
+    </li>
+    </ul>
+                </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../environment-setup/">Environment Setup</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../environment-setup/#table-of-contents">Table of Contents</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../environment-setup/#why-two-environments">Why Two Environments?</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../environment-setup/#quick-setup">Quick Setup</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/#test-statistics">Test Statistics</a>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#prerequisites">Prerequisites</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/#test-categories">Test Categories</a>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#installation">Installation</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/#documentation-structure">Documentation Structure</a>
+    <li class="toctree-l2"><a class="reference internal" href="../environment-setup/#detailed-setup">Detailed Setup</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/#core-guides">Core Guides</a>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#step-1-install-conda">Step 1: Install Conda</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/#gui-testing">GUI Testing</a>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#step-2-create-cellpose-3-environment">Step 2: Create Cellpose 3 Environment</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/#contributing">Contributing</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/#advanced-topics">Advanced Topics</a>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#step-3-create-main-bfs2-environment">Step 3: Create Main BFS2 Environment</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/#quick-reference">Quick Reference</a>
+    <li class="toctree-l2"><a class="reference internal" href="../environment-setup/#environment-management">Environment Management</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/#run-tests-by-type">Run Tests by Type</a>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#activating-environments">Activating Environments</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/#get-coverage">Get Coverage</a>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#switching-environments">Switching Environments</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/#run-in-parallel">Run in Parallel</a>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#listing-environments">Listing Environments</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#updating-environments">Updating Environments</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#removing-environments">Removing Environments</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/#status-badges">Status Badges</a>
+    <li class="toctree-l2"><a class="reference internal" href="../environment-setup/#verification">Verification</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#complete-verification-script">Complete Verification Script</a>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/#need-help">Need Help?</a>
+        </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/#contributing_1">Contributing</a>
+    <li class="toctree-l2"><a class="reference internal" href="../environment-setup/#troubleshooting">Troubleshooting</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#environment-creation-fails">Environment Creation Fails</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#wrong-cellpose-version">Wrong Cellpose Version</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#import-errors">Import Errors</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#gpu-not-detected">GPU Not Detected</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../environment-setup/#advanced-configuration">Advanced Configuration</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#custom-environment-location">Custom Environment Location</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#minimal-installation-core-only">Minimal Installation (Core Only)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#adding-development-tools">Adding Development Tools</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../environment-setup/#environment-file-reference">Environment File Reference</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#environment-cp3yml">environment-cp3.yml</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#environment-bfsyml">environment-BFS.yml</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#environment-bfs-gpuyml">environment-BFS-gpu.yml</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../environment-setup/#best-practices">Best Practices</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#do">DO:</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../environment-setup/#dont">DON'T:</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../environment-setup/#quick-reference-card">Quick Reference Card</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../environment-setup/#next-steps">Next Steps</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../environment-setup/#support">Support</a>
     </li>
     </ul>
                   </li>
-                  <li class="toctree-l1"><a class="reference internal" href="../testing/running-tests/">Running Tests</a>
+                  <li class="toctree-l1"><a class="reference internal" href="../contributing/">Contributing</a>
     <ul>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/running-tests/#basic-commands">Basic Commands</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#run-all-tests">Run All Tests</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#run-specific-tests">Run Specific Tests</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#filter-by-name-pattern">Filter by Name Pattern</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/running-tests/#test-markers">Test Markers</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#available-markers">Available Markers</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#using-markers">Using Markers</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#marker-examples">Marker Examples</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/running-tests/#coverage-options">Coverage Options</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#basic-coverage">Basic Coverage</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#coverage-report-formats">Coverage Report Formats</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#viewing-html-reports">Viewing HTML Reports</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#coverage-for-specific-modules">Coverage for Specific Modules</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/running-tests/#parallel-execution">Parallel Execution</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#auto-detect-cpu-cores">Auto-Detect CPU Cores</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#specify-worker-count">Specify Worker Count</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#parallel-coverage">Parallel + Coverage</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/running-tests/#output-control">Output Control</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#verbosity">Verbosity</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#progress-display">Progress Display</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/running-tests/#failure-handling">Failure Handling</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#stop-on-failure">Stop on Failure</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#re-run-failed-tests">Re-run Failed Tests</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#debugging">Debugging</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/running-tests/#timeout-configuration">Timeout Configuration</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#global-timeout">Global Timeout</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#per-test-timeout">Per-Test Timeout</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/running-tests/#selection-and-filtering">Selection and Filtering</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#by-collection">By Collection</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#by-status">By Status</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/running-tests/#practical-examples">Practical Examples</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#development-workflow">Development Workflow</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#pre-commit-checks">Pre-Commit Checks</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#full-test-suite">Full Test Suite</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#cicd-simulation">CI/CD Simulation</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#debugging-specific-failure">Debugging Specific Failure</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/running-tests/#environment-variables">Environment Variables</a>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/running-tests/#configuration-files">Configuration Files</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#pytestini">pytest.ini</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#pyprojecttoml">pyproject.toml</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/running-tests/#tips-and-tricks">Tips and Tricks</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#speed-up-test-runs">Speed Up Test Runs</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#better-output">Better Output</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#coverage-tips">Coverage Tips</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/running-tests/#common-command-combinations">Common Command Combinations</a>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/running-tests/#next-steps">Next Steps</a>
-    </li>
-    </ul>
-                  </li>
-                  <li class="toctree-l1"><a class="reference internal" href="../testing/test-types/">Test Types</a>
-    <ul>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/test-types/#overview">Overview</a>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/test-types/#test-markers">Test Markers</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#available-markers">Available Markers</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#usage">Usage</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/test-types/#unit-tests">Unit Tests</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#characteristics">Characteristics</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#when-to-use">When to Use</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#example-parameter-parsing">Example: Parameter Parsing</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#example-coordinate-calculation">Example: Coordinate Calculation</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#best-practices-for-unit-tests">Best Practices for Unit Tests</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/test-types/#integration-tests">Integration Tests</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#characteristics_1">Characteristics</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#when-to-use_1">When to Use</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#example-end-to-end-crop">Example: End-to-End Crop</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#example-parameter-roundtrip">Example: Parameter Roundtrip</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#example-multi-step-pipeline">Example: Multi-Step Pipeline</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#best-practices-for-integration-tests">Best Practices for Integration Tests</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/test-types/#gui-tests">GUI Tests</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#characteristics_2">Characteristics</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#when-to-use_2">When to Use</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#example-apptest-fast">Example: AppTest (Fast)</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#example-selenium-comprehensive">Example: Selenium (Comprehensive)</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/test-types/#gpu-tests">GPU Tests</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#characteristics_3">Characteristics</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#when-to-use_3">When to Use</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#example-gpu-detection">Example: GPU Detection</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#example-cellpose-gpu-mode">Example: Cellpose GPU Mode</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#auto-skip-configuration">Auto-Skip Configuration</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/test-types/#slow-tests">Slow Tests</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#characteristics_4">Characteristics</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#when-to-use_4">When to Use</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#example-full-pipeline">Example: Full Pipeline</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#skipping-slow-tests">Skipping Slow Tests</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/test-types/#special-markers">Special Markers</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#requires_cellpose">requires_cellpose</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#requires_data">requires_data</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/test-types/#combining-markers">Combining Markers</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#multiple-markers">Multiple Markers</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#conditional-skip">Conditional Skip</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/test-types/#test-selection-examples">Test Selection Examples</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#development-workflow">Development Workflow</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#cicd-workflow">CI/CD Workflow</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#debugging">Debugging</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/test-types/#summary">Summary</a>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/test-types/#next-steps">Next Steps</a>
-    </li>
-    </ul>
-                  </li>
-                  <li class="toctree-l1"><a class="reference internal" href="../testing/coverage-reports/">Coverage Reports</a>
-    <ul>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/coverage-reports/#what-is-coverage">What is Coverage?</a>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/coverage-reports/#coverage-targets">Coverage Targets</a>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/coverage-reports/#generating-coverage-reports">Generating Coverage Reports</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#quick-start">Quick Start</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#report-formats">Report Formats</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/coverage-reports/#terminal-output">Terminal Output</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#basic-terminal-report">Basic Terminal Report</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#terminal-report-with-missing-lines">Terminal Report with Missing Lines</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/coverage-reports/#html-coverage-report">HTML Coverage Report</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#overview-page">Overview Page</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#detailed-file-view">Detailed File View</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#interpreting-the-report">Interpreting the Report</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/coverage-reports/#codecov-dashboard">Codecov Dashboard</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#web-interface">Web Interface</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#pr-comments">PR Comments</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#coverage-diff">Coverage Diff</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/coverage-reports/#branch-coverage">Branch Coverage</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#what-are-branches">What are Branches?</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#viewing-branch-coverage">Viewing Branch Coverage</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#improving-branch-coverage">Improving Branch Coverage</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/coverage-reports/#analyzing-coverage-gaps">Analyzing Coverage Gaps</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#finding-untested-code">Finding Untested Code</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#prioritizing-coverage-work">Prioritizing Coverage Work</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#example-analysis">Example Analysis</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/coverage-reports/#coverage-configuration">Coverage Configuration</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#pyprojecttoml">pyproject.toml</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#excluding-code-from-coverage">Excluding Code from Coverage</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/coverage-reports/#best-practices">Best Practices</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#do">DO</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#dont">DON'T</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#coverage-quality">Coverage ≠ Quality</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/coverage-reports/#troubleshooting">Troubleshooting</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#coverage-not-calculated">Coverage Not Calculated</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#missing-coverage-data">Missing Coverage Data</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#html-report-not-generated">HTML Report Not Generated</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/coverage-reports/#next-steps">Next Steps</a>
-    </li>
-    </ul>
-                  </li>
-                  <li class="toctree-l1"><a class="reference internal" href="../testing/gui-testing/">GUI Testing</a>
-    <ul>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/gui-testing/#why-hybrid-testing">Why Hybrid Testing?</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#tool-comparison">Tool Comparison</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/gui-testing/#streamlit-apptest">Streamlit AppTest</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#when-to-use">When to Use</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#installation">Installation</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#basic-usage">Basic Usage</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#widget-interaction">Widget Interaction</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#form-submission">Form Submission</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#session-state-testing">Session State Testing</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#error-handling">Error Handling</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#complete-apptest-example">Complete AppTest Example</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/gui-testing/#selenium-webdriver">Selenium WebDriver</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#when-to-use_1">When to Use</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#installation_1">Installation</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#basic-setup">Basic Setup</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#browser-interaction">Browser Interaction</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/gui-testing/#hybrid-testing-strategy">Hybrid Testing Strategy</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#decision-matrix">Decision Matrix</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#example-test-suite-structure">Example Test Suite Structure</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#combined-example">Combined Example</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/gui-testing/#best-practices">Best Practices</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#apptest">AppTest</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#selenium">Selenium</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/gui-testing/#troubleshooting">Troubleshooting</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#apptest-issues">AppTest Issues</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#selenium-issues">Selenium Issues</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/gui-testing/#next-steps">Next Steps</a>
-    </li>
-    </ul>
-                  </li>
-                  <li class="toctree-l1"><a class="reference internal" href="../testing/writing-tests/">Writing Tests</a>
-    <ul>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/writing-tests/#table-of-contents">Table of Contents</a>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/writing-tests/#getting-started">Getting Started</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#prerequisites">Prerequisites</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#development-workflow">Development Workflow</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/writing-tests/#test-structure">Test Structure</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#directory-layout">Directory Layout</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#file-organization">File Organization</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/writing-tests/#naming-conventions">Naming Conventions</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#test-files">Test Files</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#test-functions">Test Functions</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#test-classes-optional">Test Classes (Optional)</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/writing-tests/#writing-unit-tests">Writing Unit Tests</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#basic-structure">Basic Structure</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#using-arrange-act-assert-pattern">Using Arrange-Act-Assert Pattern</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#testing-edge-cases">Testing Edge Cases</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#parametrized-tests">Parametrized Tests</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#testing-exceptions">Testing Exceptions</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#testing-with-numpy-arrays">Testing with NumPy Arrays</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/writing-tests/#writing-integration-tests">Writing Integration Tests</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#file-io-tests">File I/O Tests</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#pipeline-tests">Pipeline Tests</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#testing-error-propagation">Testing Error Propagation</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/writing-tests/#writing-gui-tests">Writing GUI Tests</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#streamlit-apptest">Streamlit AppTest</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#selenium-tests">Selenium Tests</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/writing-tests/#using-fixtures">Using Fixtures</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#shared-fixtures-conftestpy">Shared Fixtures (conftest.py)</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#using-fixtures-in-tests">Using Fixtures in Tests</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#custom-fixtures">Custom Fixtures</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/writing-tests/#assertions-and-validation">Assertions and Validation</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#basic-assertions">Basic Assertions</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#numpy-array-assertions">NumPy Array Assertions</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#file-and-path-assertions">File and Path Assertions</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#custom-assertions">Custom Assertions</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/writing-tests/#mocking-and-patching">Mocking and Patching</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#using-unittestmock">Using unittest.mock</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#patching-functions">Patching Functions</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#monkeypatching-with-pytest">Monkeypatching with pytest</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/writing-tests/#documentation">Documentation</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#docstring-format">Docstring Format</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#inline-comments">Inline Comments</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/writing-tests/#code-review-checklist">Code Review Checklist</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#functionality">Functionality</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#organization">Organization</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#markers">Markers</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#quality">Quality</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#documentation_1">Documentation</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#coverage">Coverage</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#performance">Performance</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/writing-tests/#examples">Examples</a>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/writing-tests/#getting-help">Getting Help</a>
-    </li>
-    </ul>
-                  </li>
-                  <li class="toctree-l1"><a class="reference internal" href="../testing/test-fixtures/">Test Fixtures</a>
-    <ul>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/test-fixtures/#what-are-fixtures">What are Fixtures?</a>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/test-fixtures/#available-fixtures">Available Fixtures</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#data-fixtures">Data Fixtures</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#file-system-fixtures">File System Fixtures</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#parameter-fixtures">Parameter Fixtures</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#gpu-fixtures">GPU Fixtures</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#mock-fixtures">Mock Fixtures</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#gui-fixtures">GUI Fixtures</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/test-fixtures/#fixture-scopes">Fixture Scopes</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#function-scope-default">Function Scope (Default)</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#module-scope">Module Scope</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#session-scope">Session Scope</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/test-fixtures/#creating-custom-fixtures">Creating Custom Fixtures</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#in-test-file">In Test File</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#in-conftestpy">In conftest.py</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/test-fixtures/#fixture-composition">Fixture Composition</a>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/test-fixtures/#parametrized-fixtures">Parametrized Fixtures</a>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/test-fixtures/#fixture-cleanup">Fixture Cleanup</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#using-yield">Using yield</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#using-finalizer">Using finalizer</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/test-fixtures/#fixture-best-practices">Fixture Best Practices</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#do">DO:</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#dont">DON'T:</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/test-fixtures/#finding-available-fixtures">Finding Available Fixtures</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#list-all-fixtures">List all fixtures</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#list-fixtures-in-specific-file">List fixtures in specific file</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#search-for-specific-fixture">Search for specific fixture</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/test-fixtures/#examples">Examples</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#complete-example-testing-file-processing">Complete Example: Testing File Processing</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/test-fixtures/#see-also">See Also</a>
-    </li>
-    </ul>
-                  </li>
-                  <li class="toctree-l1"><a class="reference internal" href="../testing/ci-cd/">CI/CD Integration</a>
-    <ul>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/ci-cd/#overview">Overview</a>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/ci-cd/#github-actions-workflow">GitHub Actions Workflow</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#configuration-file">Configuration File</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#workflow-triggers">Workflow Triggers</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/ci-cd/#test-matrix">Test Matrix</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#platform-python-version-matrix">Platform × Python Version Matrix</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#why-matrix-testing">Why Matrix Testing?</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/ci-cd/#ci-jobs">CI Jobs</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#job-1-unit-integration-tests">Job 1: Unit &amp; Integration Tests</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#job-2-gpu-tests-ubuntu-only">Job 2: GPU Tests (Ubuntu only)</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#job-3-linting">Job 3: Linting</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#job-4-type-checking">Job 4: Type Checking</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#job-5-documentation-build">Job 5: Documentation Build</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#job-6-coverage-report">Job 6: Coverage Report</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/ci-cd/#local-ci-simulation">Local CI Simulation</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#run-same-tests-as-ci">Run Same Tests as CI</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#pre-commit-hook">Pre-Commit Hook</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/ci-cd/#pull-request-workflow">Pull Request Workflow</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#1-create-feature-branch">1. Create Feature Branch</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#2-make-changes">2. Make Changes</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#3-run-tests-locally">3. Run Tests Locally</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#4-format-and-lint">4. Format and Lint</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#5-commit-and-push">5. Commit and Push</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#6-create-pull-request">6. Create Pull Request</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#7-ci-runs-automatically">7. CI Runs Automatically</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#8-review-ci-results">8. Review CI Results</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#9-fix-failures">9. Fix Failures</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#10-merge">10. Merge</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/ci-cd/#ci-configuration-details">CI Configuration Details</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#ubuntu-runner">Ubuntu Runner</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#windows-runner">Windows Runner</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#macos-runner">macOS Runner</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/ci-cd/#troubleshooting-ci-failures">Troubleshooting CI Failures</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#test-failures">Test Failures</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#linting-failures">Linting Failures</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#formatting-failures">Formatting Failures</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#coverage-decrease">Coverage Decrease</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#documentation-build-failure">Documentation Build Failure</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/ci-cd/#advanced-ci-workflows">Advanced CI Workflows</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#nightly-builds">Nightly Builds</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#release-workflow">Release Workflow</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#dependency-updates">Dependency Updates</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/ci-cd/#ci-badges">CI Badges</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#tests-badge">Tests Badge</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#coverage-badge">Coverage Badge</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#documentation-badge">Documentation Badge</a>
+    <li class="toctree-l2"><a class="reference internal" href="../contributing/#table-of-contents">Table of Contents</a>
     </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/ci-cd/#self-hosted-runners">Self-Hosted Runners</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#why-self-hosted">Why Self-Hosted?</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#setting-up-gpu-runner">Setting Up GPU Runner</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/ci-cd/#best-practices">Best Practices</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#do">DO:</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#dont">DON'T:</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/ci-cd/#monitoring-ci-performance">Monitoring CI Performance</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#ci-dashboard">CI Dashboard</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#optimization-strategies">Optimization Strategies</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/ci-cd/#see-also">See Also</a>
-    </li>
-    </ul>
-                  </li>
-                  <li class="toctree-l1"><a class="reference internal" href="../testing/performance/">Performance</a>
-    <ul>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/performance/#overview">Overview</a>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/performance/#test-execution-times">Test Execution Times</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#current-performance">Current Performance</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/performance/#measuring-performance">Measuring Performance</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#basic-timing">Basic Timing</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#using-pytest-benchmark">Using pytest-benchmark</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/performance/#performance-markers">Performance Markers</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#creating-performance-tests">Creating Performance Tests</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/performance/#memory-profiling">Memory Profiling</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#using-memory_profiler">Using memory_profiler</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#memory-tracking-in-tests">Memory Tracking in Tests</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/performance/#profiling">Profiling</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#cprofile">cProfile</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#line-profiler">Line Profiler</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/performance/#parallel-execution-performance">Parallel Execution Performance</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#speedup-measurement">Speedup Measurement</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#pytest-xdist-performance">pytest-xdist Performance</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/performance/#gpu-performance">GPU Performance</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#gpu-vs-cpu-comparison">GPU vs CPU Comparison</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/performance/#regression-testing">Regression Testing</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#tracking-performance-over-time">Tracking Performance Over Time</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#continuous-performance-monitoring">Continuous Performance Monitoring</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/performance/#optimization-strategies">Optimization Strategies</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#1-vectorization">1. Vectorization</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#2-parallel-processing">2. Parallel Processing</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#3-lazy-loading">3. Lazy Loading</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#4-caching">4. Caching</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/performance/#performance-testing-best-practices">Performance Testing Best Practices</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#do">DO:</a>
+    <li class="toctree-l2"><a class="reference internal" href="../contributing/#code-of-conduct">Code of Conduct</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#dont">DON'T:</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/performance/#performance-regression-detection">Performance Regression Detection</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#automated-alerts">Automated Alerts</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/performance/#resource-monitoring">Resource Monitoring</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#system-resource-usage">System Resource Usage</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/performance/#see-also">See Also</a>
-    </li>
-    </ul>
-                  </li>
-                  <li class="toctree-l1"><a class="reference internal" href="../testing/troubleshooting/">Troubleshooting</a>
-    <ul>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/troubleshooting/#table-of-contents">Table of Contents</a>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/troubleshooting/#test-discovery-issues">Test Discovery Issues</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#no-tests-collected">No Tests Collected</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#tests-not-in-expected-location">Tests Not in Expected Location</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/troubleshooting/#test-execution-failures">Test Execution Failures</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#import-error-in-tests">Import Error in Tests</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#assertion-failures">Assertion Failures</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#flaky-tests">Flaky Tests</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/troubleshooting/#fixture-issues">Fixture Issues</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#fixture-not-found">Fixture Not Found</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#fixture-scope-issues">Fixture Scope Issues</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/troubleshooting/#marker-issues">Marker Issues</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#unknown-marker-warning">Unknown Marker Warning</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#tests-not-skipped-by-marker">Tests Not Skipped by Marker</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/troubleshooting/#import-and-module-issues">Import and Module Issues</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#modulenotfounderror">ModuleNotFoundError</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#circular-import">Circular Import</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/troubleshooting/#parallel-execution-issues">Parallel Execution Issues</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#tests-fail-with-n-auto">Tests Fail with -n auto</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/troubleshooting/#coverage-issues">Coverage Issues</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#coverage-report-shows-0">Coverage Report Shows 0%</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#coverage-report-missing-lines">Coverage Report Missing Lines</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/troubleshooting/#gui-testing-issues">GUI Testing Issues</a>
+    <li class="toctree-l2"><a class="reference internal" href="../contributing/#getting-started">Getting Started</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#streamlit-apptest-issues">Streamlit AppTest Issues</a>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#1-fork-the-repository">1. Fork the Repository</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#selenium-issues">Selenium Issues</a>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#2-set-up-development-environments">2. Set Up Development Environments</a>
     </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/troubleshooting/#performance-issues">Performance Issues</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#tests-take-too-long">Tests Take Too Long</a>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#3-install-development-dependencies">3. Install Development Dependencies</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#out-of-memory">Out of Memory</a>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#4-verify-installation">4. Verify Installation</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/troubleshooting/#debugging-tips">Debugging Tips</a>
+    <li class="toctree-l2"><a class="reference internal" href="../contributing/#development-workflow">Development Workflow</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#general-debugging-strategy">General Debugging Strategy</a>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#branch-strategy">Branch Strategy</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#using-pdb">Using pdb</a>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#commit-messages">Commit Messages</a>
     </li>
         </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/troubleshooting/#getting-help">Getting Help</a>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/troubleshooting/#see-also">See Also</a>
-    </li>
-    </ul>
-                  </li>
-                  <li class="toctree-l1"><a class="reference internal" href="../testing/examples/">Examples</a>
-    <ul>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/examples/#table-of-contents">Table of Contents</a>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/examples/#unit-test-examples">Unit Test Examples</a>
+    <li class="toctree-l2"><a class="reference internal" href="../contributing/#testing-guidelines">Testing Guidelines</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#example-1-simple-function-test">Example 1: Simple Function Test</a>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#running-tests">Running Tests</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#example-2-edge-case-testing">Example 2: Edge Case Testing</a>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#writing-tests">Writing Tests</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#example-3-numpy-array-testing">Example 3: NumPy Array Testing</a>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#test-coverage">Test Coverage</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/examples/#integration-test-examples">Integration Test Examples</a>
+    <li class="toctree-l2"><a class="reference internal" href="../contributing/#code-style">Code Style</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#example-4-file-io-integration-test">Example 4: File I/O Integration Test</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#example-5-multi-step-pipeline-test">Example 5: Multi-Step Pipeline Test</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#example-6-parameter-roundtrip-test">Example 6: Parameter Roundtrip Test</a>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#python-style">Python Style</a>
     </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/examples/#gui-test-examples">GUI Test Examples</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#example-7-streamlit-apptest">Example 7: Streamlit AppTest</a>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#style-guidelines">Style Guidelines</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#example-8-selenium-browser-test">Example 8: Selenium Browser Test</a>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#import-organization">Import Organization</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/examples/#gpu-test-examples">GPU Test Examples</a>
+    <li class="toctree-l2"><a class="reference internal" href="../contributing/#submitting-changes">Submitting Changes</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#example-9-gpu-availability-test">Example 9: GPU Availability Test</a>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#pull-request-process">Pull Request Process</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#example-10-gpu-vs-cpu-comparison">Example 10: GPU vs CPU Comparison</a>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#pull-request-template">Pull Request Template</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/examples/#parametrized-test-examples">Parametrized Test Examples</a>
+    <li class="toctree-l2"><a class="reference internal" href="../contributing/#reporting-bugs">Reporting Bugs</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#example-11-multiple-input-formats">Example 11: Multiple Input Formats</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#example-12-multiple-crop-modes">Example 12: Multiple Crop Modes</a>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#before-submitting">Before Submitting</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#example-13-error-cases">Example 13: Error Cases</a>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#bug-report-template">Bug Report Template</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/examples/#fixture-usage-examples">Fixture Usage Examples</a>
+    <li class="toctree-l2"><a class="reference internal" href="../contributing/#requesting-features">Requesting Features</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#example-14-using-multiple-fixtures">Example 14: Using Multiple Fixtures</a>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#feature-request-template">Feature Request Template</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#example-15-custom-fixture">Example 15: Custom Fixture</a>
-    </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/examples/#mock-and-patch-examples">Mock and Patch Examples</a>
+    <li class="toctree-l2"><a class="reference internal" href="../contributing/#documentation">Documentation</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#example-16-mocking-subprocess">Example 16: Mocking Subprocess</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#example-17-mocking-file-io">Example 17: Mocking File I/O</a>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#updating-documentation">Updating Documentation</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#example-18-monkeypatching">Example 18: Monkeypatching</a>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#building-documentation-locally">Building Documentation Locally</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/examples/#complete-test-module-example">Complete Test Module Example</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#example-19-full-test-module">Example 19: Full Test Module</a>
-    </li>
-        </ul>
+    <li class="toctree-l2"><a class="reference internal" href="../contributing/#questions">Questions?</a>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../testing/examples/#see-also">See Also</a>
+    <li class="toctree-l2"><a class="reference internal" href="../contributing/#license">License</a>
     </li>
     </ul>
                   </li>
@@ -1365,16 +1183,17 @@
     <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap">
       <nav class="wy-nav-top" role="navigation" aria-label="Mobile navigation menu">
           <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
-          <a href="..">BFS2 Parameter Guide</a>
+          <a href="..">BFS2 Documentation</a>
         
       </nav>
       <div class="wy-nav-content">
         <div class="rst-content"><div role="navigation" aria-label="breadcrumbs navigation">
   <ul class="wy-breadcrumbs">
     <li><a href=".." class="icon icon-home" aria-label="Docs"></a></li>
-      <li class="breadcrumb-item active">Troubleshooting Guide</li>
+          <li class="breadcrumb-item">Getting Started</li>
+      <li class="breadcrumb-item active">Troubleshooting</li>
     <li class="wy-breadcrumbs-aside">
-          <a href="https://github.com/your-username/bfs2_refactor/edit/main/docs/troubleshooting.md">Edit on bfs2_refactor</a>
+          <a href="https://github.com/AllenCell/biofile-segmentation/edit/main/docs/troubleshooting.md">Edit on BFS</a>
     </li>
   </ul>
   <hr/>
@@ -1390,7 +1209,7 @@
 <li><a href="#environment-issues">Environment Issues</a></li>
 <li><a href="#import-errors">Import Errors</a></li>
 <li><a href="#gpu-issues">GPU Issues</a></li>
-<li><a href="#file-i/o-issues">File I/O Issues</a></li>
+<li><a href="#file-io-issues">File I/O Issues</a></li>
 <li><a href="#segmentation-issues">Segmentation Issues</a></li>
 <li><a href="#memory-issues">Memory Issues</a></li>
 <li><a href="#performance-issues">Performance Issues</a></li>
@@ -1762,8 +1581,8 @@ Check CUDA compatibility:
 <a id="__codelineno-55-2" name="__codelineno-55-2" href="#__codelineno-55-2"></a><span class="n">params</span><span class="p">[</span><span class="s2">&quot;seg_workers&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="mi">2</span>
 <a id="__codelineno-55-3" name="__codelineno-55-3" href="#__codelineno-55-3"></a><span class="n">params</span><span class="p">[</span><span class="s2">&quot;seg_batch_size&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="mi">8</span>
 <a id="__codelineno-55-4" name="__codelineno-55-4" href="#__codelineno-55-4"></a>
-<a id="__codelineno-55-5" name="__codelineno-55-5" href="#__codelineno-55-5"></a><span class="c1"># Or process timepoints individually</span>
-<a id="__codelineno-55-6" name="__codelineno-55-6" href="#__codelineno-55-6"></a><span class="n">params</span><span class="p">[</span><span class="s2">&quot;seg_timepoints&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="s2">&quot;0-5&quot;</span>  <span class="c1"># Process subset</span>
+<a id="__codelineno-55-5" name="__codelineno-55-5" href="#__codelineno-55-5"></a><span class="c1"># Or process timepoints individually (1-based indexing)</span>
+<a id="__codelineno-55-6" name="__codelineno-55-6" href="#__codelineno-55-6"></a><span class="n">params</span><span class="p">[</span><span class="s2">&quot;seg_timepoints&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="s2">&quot;1-5&quot;</span>  <span class="c1"># Process first 5 timepoints</span>
 </code></pre></div></p>
 <p><strong>Solution 2: Stack Overflow (Windows)</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-56-1" name="__codelineno-56-1" href="#__codelineno-56-1"></a><span class="c1"># Increase stack size</span>
@@ -2055,6 +1874,10 @@ Check CUDA compatibility:
               
             </div>
           </div><footer>
+    <div class="rst-footer-buttons" role="navigation" aria-label="Footer Navigation">
+        <a href="../quickstart/" class="btn btn-neutral float-left" title="Quick Start"><span class="icon icon-circle-arrow-left"></span> Previous</a>
+        <a href="../BFS2_Parameter_Guide/" class="btn btn-neutral float-right" title="Parameter Guide">Next <span class="icon icon-circle-arrow-right"></span></a>
+    </div>
 
   <hr/>
 
@@ -2077,10 +1900,14 @@ Check CUDA compatibility:
   <span class="rst-current-version" data-toggle="rst-current-version">
     
         <span>
-          <a href="https://github.com/your-username/bfs2_refactor" class="fa fa-code-fork" style="color: #fcfcfc"> bfs2_refactor</a>
+          <a href="https://github.com/AllenCell/biofile-segmentation" class="fa fa-code-fork" style="color: #fcfcfc"> BFS</a>
         </span>
     
     
+      <span><a href="../quickstart/" style="color: #fcfcfc">&laquo; Previous</a></span>
+    
+    
+      <span><a href="../BFS2_Parameter_Guide/" style="color: #fcfcfc">Next &raquo;</a></span>
     
   </span>
 </div>

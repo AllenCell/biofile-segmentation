@@ -1,0 +1,1795 @@
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" >
+<head>
+    <meta charset="utf-8" />
+    <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="author" content="BFS2 Development Team" /><link rel="canonical" href="https://allencell.github.io/biofile-segmentation/environment-setup/" />
+      <link rel="shortcut icon" href="../img/favicon.ico" />
+    <title>Environment Setup - BFS2 Documentation</title>
+    <link rel="stylesheet" href="../css/theme.css" />
+    <link rel="stylesheet" href="../css/theme_extra.css" />
+        <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github.min.css" />
+    
+      <script>
+        // Current page data
+        var mkdocs_page_name = "Environment Setup";
+        var mkdocs_page_input_path = "environment-setup.md";
+        var mkdocs_page_url = "/biofile-segmentation/environment-setup/";
+      </script>
+    
+    <!--[if lt IE 9]>
+      <script src="../js/html5shiv.min.js"></script>
+    <![endif]-->
+      <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/highlight.min.js"></script>
+        <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/languages/yaml.min.js"></script>
+        <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/languages/python.min.js"></script>
+        <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/languages/bash.min.js"></script>
+      <script>hljs.highlightAll();</script> 
+</head>
+
+<body class="wy-body-for-nav" role="document">
+
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side stickynav">
+    <div class="wy-side-scroll">
+      <div class="wy-side-nav-search">
+          <a href=".." class="icon icon-home"> BFS2 Documentation
+        </a>
+        <div class="version">
+          2.0.0
+        </div><div role="search">
+  <form id ="rtd-search-form" class="wy-form" action="../search.html" method="get">
+      <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" title="Type search term here" />
+  </form>
+</div>
+      </div>
+
+      <div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="..">Home</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="..#quick-links">Quick Links</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="..#what-is-bfs2">What is BFS2?</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="..#pipeline-overview">Pipeline Overview</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="..#key-features">Key Features</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="..#getting-started">Getting Started</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="..#documentation">Documentation</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="..#user-guide">User Guide</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="..#developer-guide">Developer Guide</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="..#parameter-reference">Parameter Reference</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="..#support">Support</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="..#version">Version</a>
+    </li>
+    </ul>
+                </li>
+              </ul>
+              <p class="caption"><span class="caption-text">Getting Started</span></p>
+              <ul>
+                  <li class="toctree-l1"><a class="reference internal" href="../installation/">Installation</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#system-requirements">System Requirements</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#minimum-requirements">Minimum Requirements</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#recommended-requirements">Recommended Requirements</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#gpu-requirements-optional-but-recommended">GPU Requirements (Optional but Recommended)</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#installation-overview">Installation Overview</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#quick-install-recommended">Quick Install (Recommended)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#step-1-install-condamamba">Step 1: Install Conda/Mamba</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#step-2-clone-repository">Step 2: Clone Repository</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#step-3-create-environments">Step 3: Create Environments</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#step-4-verify-installation">Step 4: Verify Installation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#step-5-run-tests-optional">Step 5: Run Tests (Optional)</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#detailed-installation">Detailed Installation</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#method-1-using-environment-files-recommended">Method 1: Using Environment Files (Recommended)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#method-2-manual-installation">Method 2: Manual Installation</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#development-installation">Development Installation</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#platform-specific-instructions">Platform-Specific Instructions</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#windows">Windows</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#macos">macOS</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#linux-ubuntudebian">Linux (Ubuntu/Debian)</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#verification-and-testing">Verification and Testing</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#basic-verification">Basic Verification</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#run-test-suite">Run Test Suite</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#test-gpu-setup">Test GPU Setup</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#test-dual-environment-setup">Test Dual Environment Setup</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#troubleshooting">Troubleshooting</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#environment-creation-fails">Environment Creation Fails</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#import-errors">Import Errors</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#gpu-not-detected">GPU Not Detected</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#cellpose-version-conflicts">Cellpose Version Conflicts</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#out-of-memory-errors">Out of Memory Errors</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#next-steps">Next Steps</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#updating-bfs2">Updating BFS2</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#uninstalling">Uninstalling</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#support">Support</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../quickstart/">Quick Start</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#prerequisites">Prerequisites</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#5-minute-quickstart">5-Minute Quickstart</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#1-activate-environment">1. Activate Environment</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#2-launch-gui">2. Launch GUI</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#3-configure-parameters">3. Configure Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#4-run-pipeline">4. Run Pipeline</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#5-view-results">5. View Results</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#detailed-walkthrough">Detailed Walkthrough</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#example-complete-3d-cell-segmentation">Example: Complete 3D Cell Segmentation</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#common-workflows">Common Workflows</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#workflow-1-simple-2d-segmentation">Workflow 1: Simple 2D Segmentation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#workflow-2-3d-volume-segmentation-no-time">Workflow 2: 3D Volume Segmentation (No Time)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#workflow-3-time-lapse-with-tracking">Workflow 3: Time-Lapse with Tracking</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#workflow-4-multi-channel-feature-extraction">Workflow 4: Multi-Channel Feature Extraction</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#using-the-command-line">Using the Command Line</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#bfs-cli-commands">BFS CLI Commands</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#legacy-module-commands">Legacy Module Commands</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#remote-file-support-s3https">Remote File Support (S3/HTTPS)</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#gpu-acceleration">GPU Acceleration</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#enable-gpu-for-segmentation">Enable GPU for Segmentation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#verify-gpu-usage">Verify GPU Usage</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#gpu-vs-cpu-performance">GPU vs CPU Performance</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#batch-processing">Batch Processing</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#process-multiple-files">Process Multiple Files</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#parallel-batch-processing">Parallel Batch Processing</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#tips-and-tricks">Tips and Tricks</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#1-start-small">1. Start Small</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#2-monitor-progress">2. Monitor Progress</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#3-check-outputs-incrementally">3. Check Outputs Incrementally</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#4-save-quality-control-outputs">4. Save Quality Control Outputs</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#5-optimize-parameters-iteratively">5. Optimize Parameters Iteratively</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#example-datasets">Example Datasets</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#download-test-data">Download Test Data</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#provided-examples">Provided Examples</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#next-steps">Next Steps</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#common-issues">Common Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#module-not-found-bfs2">"Module not found: bfs2"</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#cellpose-version-conflict">"Cellpose version conflict"</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#out-of-memory">"Out of memory"</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#support">Support</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../troubleshooting/">Troubleshooting</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/#table-of-contents">Table of Contents</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/#installation-issues">Installation Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#conda-environment-creation-fails">Conda Environment Creation Fails</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#dependency-conflicts">Dependency Conflicts</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#pip-installation-fails">pip Installation Fails</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/#environment-issues">Environment Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#wrong-environment-activated">Wrong Environment Activated</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#environment-not-found">Environment Not Found</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#switching-between-environments">Switching Between Environments</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/#import-errors">Import Errors</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#modulenotfounderror-no-module-named-bfs">ModuleNotFoundError: No module named 'BFS'</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#importerror-dll-load-failed-windows">ImportError: DLL load failed (Windows)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#importerror-cannot-import-name-cellposemodel">ImportError: cannot import name 'CellposeModel'</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/#gpu-issues">GPU Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#gpu-not-detected">GPU Not Detected</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#cuda-version-mismatch">CUDA Version Mismatch</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#cupy-installation-issues">CuPy Installation Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#out-of-gpu-memory">Out of GPU Memory</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/#file-io-issues">File I/O Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#file-not-found">File Not Found</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#cannot-read-nd2czi-files">Cannot Read ND2/CZI Files</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#permission-denied">Permission Denied</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#large-file-handling">Large File Handling</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/#segmentation-issues">Segmentation Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#poor-segmentation-quality">Poor Segmentation Quality</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#segmentation-crashes">Segmentation Crashes</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#cellpose-model-not-found">Cellpose Model Not Found</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/#memory-issues">Memory Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#system-runs-out-of-ram">System Runs Out of RAM</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#memory-leak">Memory Leak</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/#performance-issues">Performance Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#slow-processing">Slow Processing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#slow-startup">Slow Startup</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/#gui-issues">GUI Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#streamlit-wont-start">Streamlit Won't Start</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#streamlit-shows-wrong-data">Streamlit Shows Wrong Data</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#gui-freezes">GUI Freezes</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#napari-crashes">Napari Crashes</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/#testing-issues">Testing Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#tests-fail-to-run">Tests Fail to Run</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#tests-fail-with-import-errors">Tests Fail with Import Errors</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#gpu-tests-fail-on-cpu-only-system">GPU Tests Fail on CPU-Only System</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../troubleshooting/#tests-take-too-long">Tests Take Too Long</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/#getting-help">Getting Help</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../troubleshooting/#system-information-collection">System Information Collection</a>
+    </li>
+    </ul>
+                  </li>
+              </ul>
+              <p class="caption"><span class="caption-text">User Guide</span></p>
+              <ul>
+                  <li class="toctree-l1"><a class="reference internal" href="../BFS2_Parameter_Guide/">Parameter Guide</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#comprehensive-reference-for-image-processing-parameters">Comprehensive Reference for Image Processing Parameters</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#table-of-contents">Table of Contents</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#1-introduction-quick-start">1. Introduction &amp; Quick Start</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#11-overview">1.1 Overview</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#12-parameter-organization">1.2 Parameter Organization</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#13-most-important-parameters-to-tune">1.3 Most Important Parameters to Tune</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#14-how-to-read-this-guide">1.4 How to Read This Guide</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#2-load-data-input-parameters">2. Load Data &amp; Input Parameters</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#21-input-path-specification">2.1 Input Path Specification</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#22-scene-timepoint-selection">2.2 Scene &amp; Timepoint Selection</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#23-channel-specification">2.3 Channel Specification</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#24-pixel-size-calibration">2.4 Pixel Size Calibration</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#3-test-cropping-parameters">3. Test Cropping Parameters</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#31-overview">3.1 Overview</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#32-parameters">3.2 Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#33-crop-coordinates-calculated-automatically">3.3 Crop Coordinates (calculated automatically)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#34-output-folder-naming">3.4 Output Folder Naming</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#35-bandwidth-optimization-for-remote-files">3.5 Bandwidth Optimization for Remote Files</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#4-black-reference-subtraction">4. Black Reference Subtraction</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#41-overview">4.1 Overview</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#42-core-parameters">4.2 Core Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#43-auto-detection-parameters">4.3 Auto-Detection Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#44-manual-mode-parameters">4.4 Manual Mode Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#45-processing-parameters">4.5 Processing Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#46-file-format-parameters">4.6 File Format Parameters</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#5-z-attenuation-photobleaching-correction">5. Z-Attenuation &amp; Photobleaching Correction</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#51-overview">5.1 Overview</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#52-core-parameters">5.2 Core Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#53-z-attenuation-model">5.3 Z-Attenuation Model</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#54-photobleaching-model">5.4 Photobleaching Model</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#55-gain-limiting">5.5 Gain Limiting</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#56-performance-parameters">5.6 Performance Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#57-diagnostic-outputs">5.7 Diagnostic Outputs</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#6-cellpose-3-denoising">6. Cellpose 3 Denoising</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#61-overview">6.1 Overview</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#62-core-parameters">6.2 Core Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#63-normalization-parameters">6.3 Normalization Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#64-performance-parameters">6.4 Performance Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#65-channel-selection">6.5 Channel Selection</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#66-constant-rescaling-parameters">6.6 Constant Rescaling Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#67-cp3-environment-setup">6.7 CP3 Environment Setup</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#7-segmentation-parameters">7. Segmentation Parameters</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#71-input-selection">7.1 Input Selection</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#72-core-settings">7.2 Core Settings</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#73-cellpose-parameters">7.3 Cellpose Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#74-segmentation-modes">7.4 Segmentation Modes</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#75-roi-detection">7.5 ROI Detection</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#76-multi-roi-handling">7.6 Multi-ROI Handling</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#77-roi-temporal-smoothing">7.7 ROI Temporal Smoothing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#78-preprocessing-2d-stitched-mode">7.8 Preprocessing - 2D Stitched Mode</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#79-preprocessing-3d-flows-mode">7.9 Preprocessing - 3D Flows Mode</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#710-merged-nuclei-detection">7.10 Merged Nuclei Detection</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#711-merged-nuclei-crop-preprocessing">7.11 Merged Nuclei Crop Preprocessing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#712-object-filtering">7.12 Object Filtering</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#713-io-settings">7.13 I/O Settings</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#714-debug-logging">7.14 Debug &amp; Logging</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#8-tracking-parameters">8. Tracking Parameters</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#81-overview">8.1 Overview</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#82-core-parameters">8.2 Core Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#83-gap-closing">8.3 Gap Closing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#84-division-detection">8.4 Division Detection</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#85-post-filtering">8.5 Post-Filtering</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#9-feature-extraction-parameters">9. Feature Extraction Parameters</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#91-pixel-size-critical">9.1 Pixel Size (CRITICAL!)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#92-feature-categories">9.2 Feature Categories</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#10-parameter-tuning-guide">10. Parameter Tuning Guide</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#101-by-sample-type">10.1 By Sample Type</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#102-by-imaging-quality">10.2 By Imaging Quality</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#103-by-performance-needs">10.3 By Performance Needs</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#11-common-issues-solutions">11. Common Issues &amp; Solutions</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#over-segmentation-too-many-cells">Over-segmentation (too many cells)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#under-segmentation-cells-merged">Under-segmentation (cells merged)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#missing-dim-cells">Missing dim cells</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#false-positives-background-noise-labeled">False positives (background noise labeled)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#attenuation-artifacts">Attenuation artifacts</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#memory-errors-oom">Memory errors / OOM</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#slow-processing">Slow processing</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#12-appendices">12. Appendices</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#12a-parameter-quick-reference">12.A Parameter Quick Reference</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#12b-file-format-specifications">12.B File Format Specifications</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#12c-computational-requirements">12.C Computational Requirements</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../BFS2_Parameter_Guide/#12d-glossary">12.D Glossary</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#document-information">Document Information</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../cli/">CLI Usage</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#overview">Overview</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#quick-start">Quick Start</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#arguments">Arguments</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#required">Required</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#optional">Optional</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#file-formats">File Formats</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#processing-parameters-csv">Processing Parameters CSV</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#dataset-paths-csv">Dataset Paths CSV</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#features">Features</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#batch-preprocessing">Batch Preprocessing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#stage-selection">Stage Selection</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#3d-crop-support">3D Crop Support</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#progress-tracking">Progress Tracking</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#logging">Logging</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#error-handling">Error Handling</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#integration-with-gui">Integration with GUI</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#workflow-examples">Workflow Examples</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#example-1-full-pipeline-with-preprocessing">Example 1: Full Pipeline with Preprocessing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#example-2-segmentation-and-tracking-only">Example 2: Segmentation and Tracking Only</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#example-3-batch-preprocessing-only">Example 3: Batch Preprocessing Only</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#exit-codes">Exit Codes</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#troubleshooting">Troubleshooting</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#cli-not-working">CLI Not Working</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#parameters-not-loading">Parameters Not Loading</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#files-not-processing">Files Not Processing</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#advanced-usage">Advanced Usage</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#using-urls-ome-zarr-and-nd2">Using URLs (OME-ZARR and ND2)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#custom-output-directories">Custom Output Directories</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#parallel-processing">Parallel Processing</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#support">Support</a>
+    </li>
+    </ul>
+                  </li>
+              </ul>
+              <p class="caption"><span class="caption-text">Developer Guide</span></p>
+              <ul class="current">
+                  <li class="toctree-l1"><a class="reference internal" >Testing</a>
+    <ul>
+                <li class="toctree-l2"><a class="reference internal" href="../testing/">Overview</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/#quick-start">Quick Start</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/#test-infrastructure-overview">Test Infrastructure Overview</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/#documentation-structure">Documentation Structure</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/#quick-reference">Quick Reference</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/#status-badges">Status Badges</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/#need-help">Need Help?</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/#contributing_1">Contributing</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../testing/running-tests/">Running Tests</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#basic-commands">Basic Commands</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#test-markers">Test Markers</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#coverage-options">Coverage Options</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#parallel-execution">Parallel Execution</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#output-control">Output Control</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#failure-handling">Failure Handling</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#timeout-configuration">Timeout Configuration</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#selection-and-filtering">Selection and Filtering</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#practical-examples">Practical Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#environment-variables">Environment Variables</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#configuration-files">Configuration Files</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#tips-and-tricks">Tips and Tricks</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#common-command-combinations">Common Command Combinations</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/running-tests/#next-steps">Next Steps</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../testing/test-types/">Test Types</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#overview">Overview</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#test-markers">Test Markers</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#unit-tests">Unit Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#integration-tests">Integration Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#gui-tests">GUI Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#gpu-tests">GPU Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#slow-tests">Slow Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#special-markers">Special Markers</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#combining-markers">Combining Markers</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#test-selection-examples">Test Selection Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#summary">Summary</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-types/#next-steps">Next Steps</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../testing/coverage-reports/">Coverage Reports</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#what-is-coverage">What is Coverage?</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#coverage-targets">Coverage Targets</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#generating-coverage-reports">Generating Coverage Reports</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#terminal-output">Terminal Output</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#html-coverage-report">HTML Coverage Report</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#codecov-dashboard">Codecov Dashboard</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#branch-coverage">Branch Coverage</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#analyzing-coverage-gaps">Analyzing Coverage Gaps</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#coverage-configuration">Coverage Configuration</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#best-practices">Best Practices</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#troubleshooting">Troubleshooting</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#next-steps">Next Steps</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../testing/gui-testing/">GUI Testing</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#why-hybrid-testing">Why Hybrid Testing?</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#streamlit-apptest">Streamlit AppTest</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#selenium-webdriver">Selenium WebDriver</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#hybrid-testing-strategy">Hybrid Testing Strategy</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#best-practices">Best Practices</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#troubleshooting">Troubleshooting</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#next-steps">Next Steps</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../testing/writing-tests/">Writing Tests</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#table-of-contents">Table of Contents</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#getting-started">Getting Started</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#test-structure">Test Structure</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#naming-conventions">Naming Conventions</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#writing-unit-tests">Writing Unit Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#writing-integration-tests">Writing Integration Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#writing-gui-tests">Writing GUI Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#using-fixtures">Using Fixtures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#assertions-and-validation">Assertions and Validation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#mocking-and-patching">Mocking and Patching</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#documentation">Documentation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#code-review-checklist">Code Review Checklist</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#examples">Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/writing-tests/#getting-help">Getting Help</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../testing/test-fixtures/">Test Fixtures</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#what-are-fixtures">What are Fixtures?</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#available-fixtures">Available Fixtures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#fixture-scopes">Fixture Scopes</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#creating-custom-fixtures">Creating Custom Fixtures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#fixture-composition">Fixture Composition</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#parametrized-fixtures">Parametrized Fixtures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#fixture-cleanup">Fixture Cleanup</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#fixture-best-practices">Fixture Best Practices</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#finding-available-fixtures">Finding Available Fixtures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#examples">Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/test-fixtures/#see-also">See Also</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../testing/ci-cd/">CI/CD Integration</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#overview">Overview</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#github-actions-workflow">GitHub Actions Workflow</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#test-matrix">Test Matrix</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#ci-jobs">CI Jobs</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#local-ci-simulation">Local CI Simulation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#pull-request-workflow">Pull Request Workflow</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#ci-configuration-details">CI Configuration Details</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#troubleshooting-ci-failures">Troubleshooting CI Failures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#advanced-ci-workflows">Advanced CI Workflows</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#ci-badges">CI Badges</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#self-hosted-runners">Self-Hosted Runners</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#best-practices">Best Practices</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#monitoring-ci-performance">Monitoring CI Performance</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/ci-cd/#see-also">See Also</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../testing/performance/">Performance</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#overview">Overview</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#test-execution-times">Test Execution Times</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#measuring-performance">Measuring Performance</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#performance-markers">Performance Markers</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#memory-profiling">Memory Profiling</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#profiling">Profiling</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#parallel-execution-performance">Parallel Execution Performance</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#gpu-performance">GPU Performance</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#regression-testing">Regression Testing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#optimization-strategies">Optimization Strategies</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#performance-testing-best-practices">Performance Testing Best Practices</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#performance-regression-detection">Performance Regression Detection</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#resource-monitoring">Resource Monitoring</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/performance/#see-also">See Also</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../testing/troubleshooting/">Troubleshooting</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#table-of-contents">Table of Contents</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#test-discovery-issues">Test Discovery Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#test-execution-failures">Test Execution Failures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#fixture-issues">Fixture Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#marker-issues">Marker Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#import-and-module-issues">Import and Module Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#parallel-execution-issues">Parallel Execution Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#coverage-issues">Coverage Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#gui-testing-issues">GUI Testing Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#performance-issues">Performance Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#debugging-tips">Debugging Tips</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#getting-help">Getting Help</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/troubleshooting/#see-also">See Also</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../testing/examples/">Examples</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#table-of-contents">Table of Contents</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#unit-test-examples">Unit Test Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#integration-test-examples">Integration Test Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#gui-test-examples">GUI Test Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#gpu-test-examples">GPU Test Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#parametrized-test-examples">Parametrized Test Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#fixture-usage-examples">Fixture Usage Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#mock-and-patch-examples">Mock and Patch Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#complete-test-module-example">Complete Test Module Example</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/examples/#see-also">See Also</a>
+    </li>
+    </ul>
+                </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1 current"><a class="reference internal current" href="#">Environment Setup</a>
+    <ul class="current">
+    <li class="toctree-l2"><a class="reference internal" href="#table-of-contents">Table of Contents</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#why-two-environments">Why Two Environments?</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#quick-setup">Quick Setup</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#prerequisites">Prerequisites</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#installation">Installation</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#detailed-setup">Detailed Setup</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#step-1-install-conda">Step 1: Install Conda</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#step-2-create-cellpose-3-environment">Step 2: Create Cellpose 3 Environment</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#step-3-create-main-bfs2-environment">Step 3: Create Main BFS2 Environment</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#environment-management">Environment Management</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#activating-environments">Activating Environments</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#switching-environments">Switching Environments</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#listing-environments">Listing Environments</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#updating-environments">Updating Environments</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#removing-environments">Removing Environments</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#verification">Verification</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#complete-verification-script">Complete Verification Script</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#troubleshooting">Troubleshooting</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#environment-creation-fails">Environment Creation Fails</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#wrong-cellpose-version">Wrong Cellpose Version</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#import-errors">Import Errors</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#gpu-not-detected">GPU Not Detected</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#advanced-configuration">Advanced Configuration</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#custom-environment-location">Custom Environment Location</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#minimal-installation-core-only">Minimal Installation (Core Only)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#adding-development-tools">Adding Development Tools</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#environment-file-reference">Environment File Reference</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#environment-cp3yml">environment-cp3.yml</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#environment-bfsyml">environment-BFS.yml</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#environment-bfs-gpuyml">environment-BFS-gpu.yml</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#best-practices">Best Practices</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#do">DO:</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#dont">DON'T:</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#quick-reference-card">Quick Reference Card</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#next-steps">Next Steps</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#support">Support</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../contributing/">Contributing</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../contributing/#table-of-contents">Table of Contents</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../contributing/#code-of-conduct">Code of Conduct</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../contributing/#getting-started">Getting Started</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#1-fork-the-repository">1. Fork the Repository</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#2-set-up-development-environments">2. Set Up Development Environments</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#3-install-development-dependencies">3. Install Development Dependencies</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#4-verify-installation">4. Verify Installation</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../contributing/#development-workflow">Development Workflow</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#branch-strategy">Branch Strategy</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#commit-messages">Commit Messages</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../contributing/#testing-guidelines">Testing Guidelines</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#running-tests">Running Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#writing-tests">Writing Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#test-coverage">Test Coverage</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../contributing/#code-style">Code Style</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#python-style">Python Style</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#style-guidelines">Style Guidelines</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#import-organization">Import Organization</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../contributing/#submitting-changes">Submitting Changes</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#pull-request-process">Pull Request Process</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#pull-request-template">Pull Request Template</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../contributing/#reporting-bugs">Reporting Bugs</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#before-submitting">Before Submitting</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#bug-report-template">Bug Report Template</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../contributing/#requesting-features">Requesting Features</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#feature-request-template">Feature Request Template</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../contributing/#documentation">Documentation</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#updating-documentation">Updating Documentation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../contributing/#building-documentation-locally">Building Documentation Locally</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../contributing/#questions">Questions?</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../contributing/#license">License</a>
+    </li>
+    </ul>
+                  </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../about/">About</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../about/#overview">Overview</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../about/#features">Features</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../about/#preprocessing">Preprocessing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../about/#segmentation">Segmentation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../about/#tracking">Tracking</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../about/#feature-extraction">Feature Extraction</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../about/#supported-formats">Supported Formats</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../about/#system-requirements">System Requirements</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../about/#minimum">Minimum</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../about/#recommended">Recommended</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../about/#version-history">Version History</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../about/#v200-2025-11-01">v2.0.0 (2025-11-01)</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../about/#license">License</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../about/#citation">Citation</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../about/#contributors">Contributors</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../about/#contact">Contact</a>
+    </li>
+    </ul>
+                </li>
+              </ul>
+      </div>
+    </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap">
+      <nav class="wy-nav-top" role="navigation" aria-label="Mobile navigation menu">
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="..">BFS2 Documentation</a>
+        
+      </nav>
+      <div class="wy-nav-content">
+        <div class="rst-content"><div role="navigation" aria-label="breadcrumbs navigation">
+  <ul class="wy-breadcrumbs">
+    <li><a href=".." class="icon icon-home" aria-label="Docs"></a></li>
+          <li class="breadcrumb-item">Developer Guide</li>
+      <li class="breadcrumb-item active">Environment Setup</li>
+    <li class="wy-breadcrumbs-aside">
+          <a href="https://github.com/AllenCell/biofile-segmentation/edit/main/docs/environment-setup.md">Edit on BFS</a>
+    </li>
+  </ul>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+            <div class="section" itemprop="articleBody">
+              
+                <h1 id="bfs2-environment-setup-guide">BFS2 Environment Setup Guide<a class="headerlink" href="#bfs2-environment-setup-guide" title="Permanent link">&para;</a></h1>
+<p>Comprehensive guide to setting up the dual environment system required for BFS2.</p>
+<h2 id="table-of-contents">Table of Contents<a class="headerlink" href="#table-of-contents" title="Permanent link">&para;</a></h2>
+<ul>
+<li><a href="#why-two-environments">Why Two Environments?</a></li>
+<li><a href="#quick-setup">Quick Setup</a></li>
+<li><a href="#detailed-setup">Detailed Setup</a></li>
+<li><a href="#environment-management">Environment Management</a></li>
+<li><a href="#verification">Verification</a></li>
+<li><a href="#troubleshooting">Troubleshooting</a></li>
+<li><a href="#advanced-configuration">Advanced Configuration</a></li>
+</ul>
+<hr />
+<h2 id="why-two-environments">Why Two Environments?<a class="headerlink" href="#why-two-environments" title="Permanent link">&para;</a></h2>
+<p>BFS2 requires <strong>two separate conda environments</strong> due to conflicting Cellpose versions:</p>
+<ol>
+<li><strong>BFS-cp3</strong>: Cellpose 3 environment</li>
+<li>Purpose: Denoising only</li>
+<li>Cellpose version: 3.0.11 (exact)</li>
+<li>
+<p>Usage: <code>python -m cellpose --denoise</code></p>
+</li>
+<li>
+<p><strong>BFS</strong>: Main environment</p>
+</li>
+<li>Purpose: All other operations (segmentation, tracking, GUI)</li>
+<li>Cellpose version: 4.0.7+ (latest)</li>
+<li>Usage: Main pipeline, Streamlit GUI</li>
+</ol>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>┌─────────────────────────────────────────────────────────┐
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>│                    BFS2 Workflow                        │
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>├─────────────────────────────────────────────────────────┤
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>│                                                         │
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>│  ┌──────────────┐    ┌────────────────────────────┐   │
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>│  │ Raw Data.nd2 │───&gt;│ Step 1: DENOISE            │   │
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>│  └──────────────┘    │ Environment: BFS-cp3      │   │
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>│                      │ Cellpose 3.0.11            │   │
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>│                      └────────────┬───────────────┘   │
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>│                                   │                    │
+<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>│                      ┌────────────▼───────────────┐   │
+<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>│                      │ Step 2-N: EVERYTHING ELSE  │   │
+<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>│                      │ Environment: BFS          │   │
+<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>│                      │ Cellpose 4.0.7             │   │
+<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>│                      │ - Segmentation             │   │
+<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a>│                      │ - Tracking                 │   │
+<a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a>│                      │ - Features                 │   │
+<a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a>│                      │ - GUI                      │   │
+<a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a>│                      └────────────────────────────┘   │
+<a id="__codelineno-0-20" name="__codelineno-0-20" href="#__codelineno-0-20"></a>└─────────────────────────────────────────────────────────┘
+</code></pre></div>
+<p><strong>Why This Is Necessary:</strong>
+- Cellpose 3 and 4 have conflicting dependencies
+- Cellpose 3 is required for specific denoising algorithms
+- Cellpose 4 provides improved segmentation models
+- Installing both in one environment causes conflicts</p>
+<hr />
+<h2 id="quick-setup">Quick Setup<a class="headerlink" href="#quick-setup" title="Permanent link">&para;</a></h2>
+<h3 id="prerequisites">Prerequisites<a class="headerlink" href="#prerequisites" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Conda or Mamba installed</li>
+<li>Windows 10/11, macOS 10.14+, or Linux (Ubuntu 20.04+)</li>
+<li>10GB+ free disk space</li>
+<li>(Optional) NVIDIA GPU with CUDA 12.x for GPU acceleration</li>
+</ul>
+<h3 id="installation">Installation<a class="headerlink" href="#installation" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="c1"># 1. Clone repository</span>
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>git<span class="w"> </span>clone<span class="w"> </span>https://github.com/AllenCell/biofile-segmentation.git
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="nb">cd</span><span class="w"> </span>BFS
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>
+<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="c1"># 2. Create Cellpose 3 environment</span>
+<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a>conda<span class="w"> </span>env<span class="w"> </span>create<span class="w"> </span>-f<span class="w"> </span>environment-cp3.yml
+<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a>
+<a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a><span class="c1"># 3. Create main BFS2 environment</span>
+<a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a>conda<span class="w"> </span>env<span class="w"> </span>create<span class="w"> </span>-f<span class="w"> </span>environment-BFS.yml
+<a id="__codelineno-1-10" name="__codelineno-1-10" href="#__codelineno-1-10"></a><span class="c1"># OR for GPU support:</span>
+<a id="__codelineno-1-11" name="__codelineno-1-11" href="#__codelineno-1-11"></a>conda<span class="w"> </span>env<span class="w"> </span>create<span class="w"> </span>-f<span class="w"> </span>environment-BFS-gpu.yml
+<a id="__codelineno-1-12" name="__codelineno-1-12" href="#__codelineno-1-12"></a>
+<a id="__codelineno-1-13" name="__codelineno-1-13" href="#__codelineno-1-13"></a><span class="c1"># 4. Verify installations</span>
+<a id="__codelineno-1-14" name="__codelineno-1-14" href="#__codelineno-1-14"></a>conda<span class="w"> </span>activate<span class="w"> </span>BFS-cp3
+<a id="__codelineno-1-15" name="__codelineno-1-15" href="#__codelineno-1-15"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">&quot;import cellpose; print(f&#39;CP3: {cellpose.__version__}&#39;)&quot;</span>
+<a id="__codelineno-1-16" name="__codelineno-1-16" href="#__codelineno-1-16"></a><span class="c1"># Expected: 3.0.11</span>
+<a id="__codelineno-1-17" name="__codelineno-1-17" href="#__codelineno-1-17"></a>
+<a id="__codelineno-1-18" name="__codelineno-1-18" href="#__codelineno-1-18"></a>conda<span class="w"> </span>activate<span class="w"> </span>BFS
+<a id="__codelineno-1-19" name="__codelineno-1-19" href="#__codelineno-1-19"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">&quot;import cellpose; print(f&#39;CP4: {cellpose.__version__}&#39;)&quot;</span>
+<a id="__codelineno-1-20" name="__codelineno-1-20" href="#__codelineno-1-20"></a><span class="c1"># Expected: 4.x.x</span>
+</code></pre></div>
+<p><strong>That's it!</strong> You now have both environments installed.</p>
+<hr />
+<h2 id="detailed-setup">Detailed Setup<a class="headerlink" href="#detailed-setup" title="Permanent link">&para;</a></h2>
+<h3 id="step-1-install-conda">Step 1: Install Conda<a class="headerlink" href="#step-1-install-conda" title="Permanent link">&para;</a></h3>
+<p>If you don't have conda installed:</p>
+<p><strong>Option A: Miniconda (Minimal)</strong></p>
+<p>Download from: https://docs.conda.io/en/latest/miniconda.html</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="c1"># Linux/macOS</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>wget<span class="w"> </span>https://repo.anaconda.com/miniconda/Miniconda3-latest-Linux-x86_64.sh
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>bash<span class="w"> </span>Miniconda3-latest-Linux-x86_64.sh
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="c1"># Follow prompts, accept license, choose install location</span>
+</code></pre></div>
+<p><strong>Option B: Mambaforge (Faster, Recommended)</strong></p>
+<p>Download from: https://github.com/conda-forge/miniforge#mambaforge</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="c1"># Linux/macOS</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>wget<span class="w"> </span>https://github.com/conda-forge/miniforge/releases/latest/download/Mambaforge-Linux-x86_64.sh
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>bash<span class="w"> </span>Mambaforge-Linux-x86_64.sh
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>
+<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="c1"># Follow prompts</span>
+</code></pre></div>
+<p><strong>Verify installation:</strong>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>conda<span class="w"> </span>--version
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="c1"># Should output: conda 23.x.x or similar</span>
+</code></pre></div></p>
+<hr />
+<h3 id="step-2-create-cellpose-3-environment">Step 2: Create Cellpose 3 Environment<a class="headerlink" href="#step-2-create-cellpose-3-environment" title="Permanent link">&para;</a></h3>
+<p>The CP3 environment is used <strong>only for denoising</strong>.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="c1"># Create environment from file</span>
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>conda<span class="w"> </span>env<span class="w"> </span>create<span class="w"> </span>-f<span class="w"> </span>environment-cp3.yml
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>
+<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="c1"># This takes 5-10 minutes</span>
+<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="c1"># Creates environment named: BFS-cp3</span>
+</code></pre></div>
+<p><strong>What gets installed:</strong>
+- Python 3.12
+- Cellpose 3.0.11 (exact version)
+- PyTorch (for Cellpose)
+- NumPy, SciPy, scikit-image
+- bioio and plugins
+- Basic I/O utilities</p>
+<p><strong>Verify installation:</strong>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>conda<span class="w"> </span>activate<span class="w"> </span>BFS-cp3
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="c1"># Check Cellpose version</span>
+<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">&quot;import cellpose; print(cellpose.__version__)&quot;</span>
+<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="c1"># Must output: 3.0.11</span>
+<a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a>
+<a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a><span class="c1"># Check imports</span>
+<a id="__codelineno-6-8" name="__codelineno-6-8" href="#__codelineno-6-8"></a>python<span class="w"> </span><span class="s">&lt;&lt; EOF</span>
+<a id="__codelineno-6-9" name="__codelineno-6-9" href="#__codelineno-6-9"></a><span class="s">from cellpose import models, denoise</span>
+<a id="__codelineno-6-10" name="__codelineno-6-10" href="#__codelineno-6-10"></a><span class="s">import numpy as np</span>
+<a id="__codelineno-6-11" name="__codelineno-6-11" href="#__codelineno-6-11"></a><span class="s">print(&quot;All imports successful!&quot;)</span>
+<a id="__codelineno-6-12" name="__codelineno-6-12" href="#__codelineno-6-12"></a><span class="s">EOF</span>
+</code></pre></div></p>
+<hr />
+<h3 id="step-3-create-main-bfs2-environment">Step 3: Create Main BFS2 Environment<a class="headerlink" href="#step-3-create-main-bfs2-environment" title="Permanent link">&para;</a></h3>
+<p>The main environment for all operations except denoising.</p>
+<p><strong>Option A: CPU-only (Most users)</strong></p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>conda<span class="w"> </span>env<span class="w"> </span>create<span class="w"> </span>-f<span class="w"> </span>environment-BFS.yml
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>
+<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="c1"># This takes 10-15 minutes</span>
+<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="c1"># Creates environment named: BFS</span>
+</code></pre></div>
+<p><strong>Option B: GPU-enabled (If you have NVIDIA GPU)</strong></p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="c1"># First, verify GPU and CUDA</span>
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>nvidia-smi<span class="w">  </span><span class="c1"># Should show GPU info</span>
+<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a>
+<a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a><span class="c1"># Create GPU environment</span>
+<a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a>conda<span class="w"> </span>env<span class="w"> </span>create<span class="w"> </span>-f<span class="w"> </span>environment-BFS-gpu.yml
+<a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a>
+<a id="__codelineno-8-7" name="__codelineno-8-7" href="#__codelineno-8-7"></a><span class="c1"># This takes 10-15 minutes</span>
+<a id="__codelineno-8-8" name="__codelineno-8-8" href="#__codelineno-8-8"></a><span class="c1"># Creates environment named: BFS-gpu</span>
+</code></pre></div>
+<p><strong>What gets installed:</strong>
+- Python 3.12
+- Cellpose 4.0.7+ (latest compatible)
+- All image I/O libraries
+- Streamlit (GUI)
+- Napari (visualization)
+- Tracking and feature extraction tools
+- Testing and development tools</p>
+<p><strong>Verify installation:</strong>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>conda<span class="w"> </span>activate<span class="w"> </span>BFS<span class="w">  </span><span class="c1"># or BFS-gpu</span>
+<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a>
+<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a><span class="c1"># Check Cellpose version</span>
+<a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">&quot;import cellpose; print(cellpose.__version__)&quot;</span>
+<a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a><span class="c1"># Should output: 4.0.7 or higher</span>
+<a id="__codelineno-9-6" name="__codelineno-9-6" href="#__codelineno-9-6"></a>
+<a id="__codelineno-9-7" name="__codelineno-9-7" href="#__codelineno-9-7"></a><span class="c1"># Check GPU (if GPU environment)</span>
+<a id="__codelineno-9-8" name="__codelineno-9-8" href="#__codelineno-9-8"></a>python<span class="w"> </span><span class="s">&lt;&lt; EOF</span>
+<a id="__codelineno-9-9" name="__codelineno-9-9" href="#__codelineno-9-9"></a><span class="s">import torch</span>
+<a id="__codelineno-9-10" name="__codelineno-9-10" href="#__codelineno-9-10"></a><span class="s">print(f&quot;CUDA available: {torch.cuda.is_available()}&quot;)</span>
+<a id="__codelineno-9-11" name="__codelineno-9-11" href="#__codelineno-9-11"></a><span class="s">if torch.cuda.is_available():</span>
+<a id="__codelineno-9-12" name="__codelineno-9-12" href="#__codelineno-9-12"></a><span class="s">    print(f&quot;GPU: {torch.cuda.get_device_name(0)}&quot;)</span>
+<a id="__codelineno-9-13" name="__codelineno-9-13" href="#__codelineno-9-13"></a><span class="s">EOF</span>
+<a id="__codelineno-9-14" name="__codelineno-9-14" href="#__codelineno-9-14"></a>
+<a id="__codelineno-9-15" name="__codelineno-9-15" href="#__codelineno-9-15"></a><span class="c1"># Check all imports</span>
+<a id="__codelineno-9-16" name="__codelineno-9-16" href="#__codelineno-9-16"></a>python<span class="w"> </span><span class="s">&lt;&lt; EOF</span>
+<a id="__codelineno-9-17" name="__codelineno-9-17" href="#__codelineno-9-17"></a><span class="s">from BFS.preprocessing import crop, denoise, black_reference</span>
+<a id="__codelineno-9-18" name="__codelineno-9-18" href="#__codelineno-9-18"></a><span class="s">from BFS.segmentation import segment</span>
+<a id="__codelineno-9-19" name="__codelineno-9-19" href="#__codelineno-9-19"></a><span class="s">from BFS.tracking import track</span>
+<a id="__codelineno-9-20" name="__codelineno-9-20" href="#__codelineno-9-20"></a><span class="s">from BFS.features import extract_features</span>
+<a id="__codelineno-9-21" name="__codelineno-9-21" href="#__codelineno-9-21"></a><span class="s">import streamlit</span>
+<a id="__codelineno-9-22" name="__codelineno-9-22" href="#__codelineno-9-22"></a><span class="s">import napari</span>
+<a id="__codelineno-9-23" name="__codelineno-9-23" href="#__codelineno-9-23"></a><span class="s">print(&quot;All BFS2 imports successful!&quot;)</span>
+<a id="__codelineno-9-24" name="__codelineno-9-24" href="#__codelineno-9-24"></a><span class="s">EOF</span>
+</code></pre></div></p>
+<hr />
+<h2 id="environment-management">Environment Management<a class="headerlink" href="#environment-management" title="Permanent link">&para;</a></h2>
+<h3 id="activating-environments">Activating Environments<a class="headerlink" href="#activating-environments" title="Permanent link">&para;</a></h3>
+<p><strong>For denoising:</strong>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a>conda<span class="w"> </span>activate<span class="w"> </span>BFS-cp3
+</code></pre></div></p>
+<p><strong>For everything else:</strong>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>conda<span class="w"> </span>activate<span class="w"> </span>BFS<span class="w">  </span><span class="c1"># or BFS-gpu</span>
+</code></pre></div></p>
+<h3 id="switching-environments">Switching Environments<a class="headerlink" href="#switching-environments" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="c1"># Start in CP3 for denoising</span>
+<a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a>conda<span class="w"> </span>activate<span class="w"> </span>BFS-cp3
+<a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a>python<span class="w"> </span>-m<span class="w"> </span>BFS.preprocessing.denoise<span class="w"> </span>--params_csv<span class="w"> </span>params.csv
+<a id="__codelineno-12-4" name="__codelineno-12-4" href="#__codelineno-12-4"></a>
+<a id="__codelineno-12-5" name="__codelineno-12-5" href="#__codelineno-12-5"></a><span class="c1"># Switch to main for rest of pipeline</span>
+<a id="__codelineno-12-6" name="__codelineno-12-6" href="#__codelineno-12-6"></a>conda<span class="w"> </span>activate<span class="w"> </span>BFS
+<a id="__codelineno-12-7" name="__codelineno-12-7" href="#__codelineno-12-7"></a>python<span class="w"> </span>-m<span class="w"> </span>BFS.segmentation.segment<span class="w"> </span>--params_csv<span class="w"> </span>params.csv
+<a id="__codelineno-12-8" name="__codelineno-12-8" href="#__codelineno-12-8"></a>python<span class="w"> </span>-m<span class="w"> </span>BFS.tracking.track<span class="w"> </span>--params_csv<span class="w"> </span>params.csv
+<a id="__codelineno-12-9" name="__codelineno-12-9" href="#__codelineno-12-9"></a>
+<a id="__codelineno-12-10" name="__codelineno-12-10" href="#__codelineno-12-10"></a><span class="c1"># Run GUI</span>
+<a id="__codelineno-12-11" name="__codelineno-12-11" href="#__codelineno-12-11"></a>streamlit<span class="w"> </span>run<span class="w"> </span>BFS.py
+</code></pre></div>
+<h3 id="listing-environments">Listing Environments<a class="headerlink" href="#listing-environments" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="c1"># Show all conda environments</span>
+<a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a>conda<span class="w"> </span>env<span class="w"> </span>list
+<a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a>
+<a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a><span class="c1"># Should show:</span>
+<a id="__codelineno-13-5" name="__codelineno-13-5" href="#__codelineno-13-5"></a><span class="c1"># BFS-cp3         /path/to/conda/envs/BFS-cp3</span>
+<a id="__codelineno-13-6" name="__codelineno-13-6" href="#__codelineno-13-6"></a><span class="c1"># BFS             /path/to/conda/envs/BFS</span>
+<a id="__codelineno-13-7" name="__codelineno-13-7" href="#__codelineno-13-7"></a><span class="c1"># BFS-gpu         /path/to/conda/envs/BFS-gpu  # if created</span>
+</code></pre></div>
+<h3 id="updating-environments">Updating Environments<a class="headerlink" href="#updating-environments" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="c1"># Update CP3 environment</span>
+<a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a>conda<span class="w"> </span>activate<span class="w"> </span>BFS-cp3
+<a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a>conda<span class="w"> </span>env<span class="w"> </span>update<span class="w"> </span>-f<span class="w"> </span>environment-cp3.yml<span class="w"> </span>--prune
+<a id="__codelineno-14-4" name="__codelineno-14-4" href="#__codelineno-14-4"></a>
+<a id="__codelineno-14-5" name="__codelineno-14-5" href="#__codelineno-14-5"></a><span class="c1"># Update main environment</span>
+<a id="__codelineno-14-6" name="__codelineno-14-6" href="#__codelineno-14-6"></a>conda<span class="w"> </span>activate<span class="w"> </span>BFS
+<a id="__codelineno-14-7" name="__codelineno-14-7" href="#__codelineno-14-7"></a>conda<span class="w"> </span>env<span class="w"> </span>update<span class="w"> </span>-f<span class="w"> </span>environment-BFS.yml<span class="w"> </span>--prune
+</code></pre></div>
+<h3 id="removing-environments">Removing Environments<a class="headerlink" href="#removing-environments" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a><span class="c1"># Remove CP3 environment</span>
+<a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a>conda<span class="w"> </span>env<span class="w"> </span>remove<span class="w"> </span>-n<span class="w"> </span>BFS-cp3
+<a id="__codelineno-15-3" name="__codelineno-15-3" href="#__codelineno-15-3"></a>
+<a id="__codelineno-15-4" name="__codelineno-15-4" href="#__codelineno-15-4"></a><span class="c1"># Remove main environment</span>
+<a id="__codelineno-15-5" name="__codelineno-15-5" href="#__codelineno-15-5"></a>conda<span class="w"> </span>env<span class="w"> </span>remove<span class="w"> </span>-n<span class="w"> </span>BFS
+<a id="__codelineno-15-6" name="__codelineno-15-6" href="#__codelineno-15-6"></a>
+<a id="__codelineno-15-7" name="__codelineno-15-7" href="#__codelineno-15-7"></a><span class="c1"># Remove GPU environment</span>
+<a id="__codelineno-15-8" name="__codelineno-15-8" href="#__codelineno-15-8"></a>conda<span class="w"> </span>env<span class="w"> </span>remove<span class="w"> </span>-n<span class="w"> </span>BFS-gpu
+</code></pre></div>
+<hr />
+<h2 id="verification">Verification<a class="headerlink" href="#verification" title="Permanent link">&para;</a></h2>
+<h3 id="complete-verification-script">Complete Verification Script<a class="headerlink" href="#complete-verification-script" title="Permanent link">&para;</a></h3>
+<p>Save as <code>verify_setup.sh</code>:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a><span class="ch">#!/bin/bash</span>
+<a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a>
+<a id="__codelineno-16-3" name="__codelineno-16-3" href="#__codelineno-16-3"></a><span class="nb">echo</span><span class="w"> </span><span class="s2">&quot;==========================================&quot;</span>
+<a id="__codelineno-16-4" name="__codelineno-16-4" href="#__codelineno-16-4"></a><span class="nb">echo</span><span class="w"> </span><span class="s2">&quot;BFS2 Environment Verification&quot;</span>
+<a id="__codelineno-16-5" name="__codelineno-16-5" href="#__codelineno-16-5"></a><span class="nb">echo</span><span class="w"> </span><span class="s2">&quot;==========================================&quot;</span>
+<a id="__codelineno-16-6" name="__codelineno-16-6" href="#__codelineno-16-6"></a>
+<a id="__codelineno-16-7" name="__codelineno-16-7" href="#__codelineno-16-7"></a><span class="c1"># Check CP3 environment</span>
+<a id="__codelineno-16-8" name="__codelineno-16-8" href="#__codelineno-16-8"></a><span class="nb">echo</span><span class="w"> </span>-e<span class="w"> </span><span class="s2">&quot;\n1. Checking BFS-cp3 environment...&quot;</span>
+<a id="__codelineno-16-9" name="__codelineno-16-9" href="#__codelineno-16-9"></a>conda<span class="w"> </span>activate<span class="w"> </span>BFS-cp3<span class="w"> </span><span class="m">2</span>&gt;/dev/null
+<a id="__codelineno-16-10" name="__codelineno-16-10" href="#__codelineno-16-10"></a><span class="k">if</span><span class="w"> </span><span class="o">[</span><span class="w"> </span><span class="nv">$?</span><span class="w"> </span>-eq<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="o">]</span><span class="p">;</span><span class="w"> </span><span class="k">then</span>
+<a id="__codelineno-16-11" name="__codelineno-16-11" href="#__codelineno-16-11"></a><span class="w">    </span><span class="nb">echo</span><span class="w"> </span><span class="s2">&quot; BFS-cp3 environment exists&quot;</span>
+<a id="__codelineno-16-12" name="__codelineno-16-12" href="#__codelineno-16-12"></a>
+<a id="__codelineno-16-13" name="__codelineno-16-13" href="#__codelineno-16-13"></a><span class="w">    </span>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">&quot;import cellpose; assert cellpose.__version__.startswith(&#39;3.&#39;), &#39;Wrong version&#39;; print(f&#39; Cellpose {cellpose.__version__}&#39;)&quot;</span><span class="w"> </span><span class="m">2</span>&gt;/dev/null
+<a id="__codelineno-16-14" name="__codelineno-16-14" href="#__codelineno-16-14"></a><span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="o">[</span><span class="w"> </span><span class="nv">$?</span><span class="w"> </span>-eq<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="o">]</span><span class="p">;</span><span class="w"> </span><span class="k">then</span>
+<a id="__codelineno-16-15" name="__codelineno-16-15" href="#__codelineno-16-15"></a><span class="w">        </span><span class="nb">echo</span><span class="w"> </span><span class="s2">&quot; Cellpose 3 installed correctly&quot;</span>
+<a id="__codelineno-16-16" name="__codelineno-16-16" href="#__codelineno-16-16"></a><span class="w">    </span><span class="k">else</span>
+<a id="__codelineno-16-17" name="__codelineno-16-17" href="#__codelineno-16-17"></a><span class="w">        </span><span class="nb">echo</span><span class="w"> </span><span class="s2">&quot; Cellpose 3 installation issue&quot;</span>
+<a id="__codelineno-16-18" name="__codelineno-16-18" href="#__codelineno-16-18"></a><span class="w">    </span><span class="k">fi</span>
+<a id="__codelineno-16-19" name="__codelineno-16-19" href="#__codelineno-16-19"></a><span class="k">else</span>
+<a id="__codelineno-16-20" name="__codelineno-16-20" href="#__codelineno-16-20"></a><span class="w">    </span><span class="nb">echo</span><span class="w"> </span><span class="s2">&quot; BFS-cp3 environment not found&quot;</span>
+<a id="__codelineno-16-21" name="__codelineno-16-21" href="#__codelineno-16-21"></a><span class="k">fi</span>
+<a id="__codelineno-16-22" name="__codelineno-16-22" href="#__codelineno-16-22"></a>
+<a id="__codelineno-16-23" name="__codelineno-16-23" href="#__codelineno-16-23"></a><span class="c1"># Check main environment</span>
+<a id="__codelineno-16-24" name="__codelineno-16-24" href="#__codelineno-16-24"></a><span class="nb">echo</span><span class="w"> </span>-e<span class="w"> </span><span class="s2">&quot;\n2. Checking BFS environment...&quot;</span>
+<a id="__codelineno-16-25" name="__codelineno-16-25" href="#__codelineno-16-25"></a>conda<span class="w"> </span>activate<span class="w"> </span>BFS<span class="w"> </span><span class="m">2</span>&gt;/dev/null
+<a id="__codelineno-16-26" name="__codelineno-16-26" href="#__codelineno-16-26"></a><span class="k">if</span><span class="w"> </span><span class="o">[</span><span class="w"> </span><span class="nv">$?</span><span class="w"> </span>-eq<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="o">]</span><span class="p">;</span><span class="w"> </span><span class="k">then</span>
+<a id="__codelineno-16-27" name="__codelineno-16-27" href="#__codelineno-16-27"></a><span class="w">    </span><span class="nb">echo</span><span class="w"> </span><span class="s2">&quot; BFS environment exists&quot;</span>
+<a id="__codelineno-16-28" name="__codelineno-16-28" href="#__codelineno-16-28"></a>
+<a id="__codelineno-16-29" name="__codelineno-16-29" href="#__codelineno-16-29"></a><span class="w">    </span>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">&quot;import cellpose; assert cellpose.__version__.startswith(&#39;4.&#39;), &#39;Wrong version&#39;; print(f&#39; Cellpose {cellpose.__version__}&#39;)&quot;</span><span class="w"> </span><span class="m">2</span>&gt;/dev/null
+<a id="__codelineno-16-30" name="__codelineno-16-30" href="#__codelineno-16-30"></a><span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="o">[</span><span class="w"> </span><span class="nv">$?</span><span class="w"> </span>-eq<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="o">]</span><span class="p">;</span><span class="w"> </span><span class="k">then</span>
+<a id="__codelineno-16-31" name="__codelineno-16-31" href="#__codelineno-16-31"></a><span class="w">        </span><span class="nb">echo</span><span class="w"> </span><span class="s2">&quot; Cellpose 4 installed correctly&quot;</span>
+<a id="__codelineno-16-32" name="__codelineno-16-32" href="#__codelineno-16-32"></a><span class="w">    </span><span class="k">else</span>
+<a id="__codelineno-16-33" name="__codelineno-16-33" href="#__codelineno-16-33"></a><span class="w">        </span><span class="nb">echo</span><span class="w"> </span><span class="s2">&quot; Cellpose 4 installation issue&quot;</span>
+<a id="__codelineno-16-34" name="__codelineno-16-34" href="#__codelineno-16-34"></a><span class="w">    </span><span class="k">fi</span>
+<a id="__codelineno-16-35" name="__codelineno-16-35" href="#__codelineno-16-35"></a>
+<a id="__codelineno-16-36" name="__codelineno-16-36" href="#__codelineno-16-36"></a><span class="w">    </span><span class="c1"># Check GPU</span>
+<a id="__codelineno-16-37" name="__codelineno-16-37" href="#__codelineno-16-37"></a><span class="w">    </span>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">&quot;import torch; print(f&#39; GPU available: {torch.cuda.is_available()}&#39;)&quot;</span><span class="w"> </span><span class="m">2</span>&gt;/dev/null
+<a id="__codelineno-16-38" name="__codelineno-16-38" href="#__codelineno-16-38"></a>
+<a id="__codelineno-16-39" name="__codelineno-16-39" href="#__codelineno-16-39"></a><span class="w">    </span><span class="c1"># Check BFS2 imports</span>
+<a id="__codelineno-16-40" name="__codelineno-16-40" href="#__codelineno-16-40"></a><span class="w">    </span>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">&quot;from BFS.preprocessing import crop; print(&#39; BFS2 preprocessing imports&#39;)&quot;</span><span class="w"> </span><span class="m">2</span>&gt;/dev/null
+<a id="__codelineno-16-41" name="__codelineno-16-41" href="#__codelineno-16-41"></a><span class="w">    </span>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">&quot;import streamlit; print(&#39; Streamlit installed&#39;)&quot;</span><span class="w"> </span><span class="m">2</span>&gt;/dev/null
+<a id="__codelineno-16-42" name="__codelineno-16-42" href="#__codelineno-16-42"></a><span class="k">else</span>
+<a id="__codelineno-16-43" name="__codelineno-16-43" href="#__codelineno-16-43"></a><span class="w">    </span><span class="nb">echo</span><span class="w"> </span><span class="s2">&quot; BFS environment not found&quot;</span>
+<a id="__codelineno-16-44" name="__codelineno-16-44" href="#__codelineno-16-44"></a><span class="k">fi</span>
+<a id="__codelineno-16-45" name="__codelineno-16-45" href="#__codelineno-16-45"></a>
+<a id="__codelineno-16-46" name="__codelineno-16-46" href="#__codelineno-16-46"></a><span class="nb">echo</span><span class="w"> </span>-e<span class="w"> </span><span class="s2">&quot;\n==========================================&quot;</span>
+<a id="__codelineno-16-47" name="__codelineno-16-47" href="#__codelineno-16-47"></a><span class="nb">echo</span><span class="w"> </span><span class="s2">&quot;Verification complete!&quot;</span>
+<a id="__codelineno-16-48" name="__codelineno-16-48" href="#__codelineno-16-48"></a><span class="nb">echo</span><span class="w"> </span><span class="s2">&quot;==========================================&quot;</span>
+</code></pre></div>
+<p>Run it:
+<div class="highlight"><pre><span></span><code><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a>chmod<span class="w"> </span>+x<span class="w"> </span>verify_setup.sh
+<a id="__codelineno-17-2" name="__codelineno-17-2" href="#__codelineno-17-2"></a>./verify_setup.sh
+</code></pre></div></p>
+<hr />
+<h2 id="troubleshooting">Troubleshooting<a class="headerlink" href="#troubleshooting" title="Permanent link">&para;</a></h2>
+<h3 id="environment-creation-fails">Environment Creation Fails<a class="headerlink" href="#environment-creation-fails" title="Permanent link">&para;</a></h3>
+<p><strong>Problem:</strong> <code>ResolvePackageNotFound</code> or dependency conflicts</p>
+<p><strong>Solution 1: Update conda</strong>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a>conda<span class="w"> </span>update<span class="w"> </span>-n<span class="w"> </span>base<span class="w"> </span>conda
+<a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a>conda<span class="w"> </span>clean<span class="w"> </span>--all
+</code></pre></div></p>
+<p><strong>Solution 2: Use mamba (faster solver)</strong>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a>conda<span class="w"> </span>install<span class="w"> </span>mamba<span class="w"> </span>-n<span class="w"> </span>base
+<a id="__codelineno-19-2" name="__codelineno-19-2" href="#__codelineno-19-2"></a>mamba<span class="w"> </span>env<span class="w"> </span>create<span class="w"> </span>-f<span class="w"> </span>environment-BFS.yml
+</code></pre></div></p>
+<p><strong>Solution 3: Check internet connection</strong>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-20-1" name="__codelineno-20-1" href="#__codelineno-20-1"></a><span class="c1"># Test conda forge access</span>
+<a id="__codelineno-20-2" name="__codelineno-20-2" href="#__codelineno-20-2"></a>conda<span class="w"> </span>search<span class="w"> </span>numpy<span class="w"> </span>-c<span class="w"> </span>conda-forge
+</code></pre></div></p>
+<hr />
+<h3 id="wrong-cellpose-version">Wrong Cellpose Version<a class="headerlink" href="#wrong-cellpose-version" title="Permanent link">&para;</a></h3>
+<p><strong>Problem:</strong> CP4 installed in BFS-cp3 or vice versa</p>
+<p><strong>Solution: Remove and recreate</strong>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-21-1" name="__codelineno-21-1" href="#__codelineno-21-1"></a><span class="c1"># Remove problematic environment</span>
+<a id="__codelineno-21-2" name="__codelineno-21-2" href="#__codelineno-21-2"></a>conda<span class="w"> </span>env<span class="w"> </span>remove<span class="w"> </span>-n<span class="w"> </span>BFS-cp3
+<a id="__codelineno-21-3" name="__codelineno-21-3" href="#__codelineno-21-3"></a>
+<a id="__codelineno-21-4" name="__codelineno-21-4" href="#__codelineno-21-4"></a><span class="c1"># Recreate from file</span>
+<a id="__codelineno-21-5" name="__codelineno-21-5" href="#__codelineno-21-5"></a>conda<span class="w"> </span>env<span class="w"> </span>create<span class="w"> </span>-f<span class="w"> </span>environment-cp3.yml
+<a id="__codelineno-21-6" name="__codelineno-21-6" href="#__codelineno-21-6"></a>
+<a id="__codelineno-21-7" name="__codelineno-21-7" href="#__codelineno-21-7"></a><span class="c1"># Verify</span>
+<a id="__codelineno-21-8" name="__codelineno-21-8" href="#__codelineno-21-8"></a>conda<span class="w"> </span>activate<span class="w"> </span>BFS-cp3
+<a id="__codelineno-21-9" name="__codelineno-21-9" href="#__codelineno-21-9"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">&quot;import cellpose; print(cellpose.__version__)&quot;</span>
+</code></pre></div></p>
+<hr />
+<h3 id="import-errors">Import Errors<a class="headerlink" href="#import-errors" title="Permanent link">&para;</a></h3>
+<p><strong>Problem:</strong> <code>ModuleNotFoundError: No module named 'BFS'</code></p>
+<p><strong>Solution:</strong>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-22-1" name="__codelineno-22-1" href="#__codelineno-22-1"></a><span class="c1"># Ensure in correct environment</span>
+<a id="__codelineno-22-2" name="__codelineno-22-2" href="#__codelineno-22-2"></a>conda<span class="w"> </span>activate<span class="w"> </span>BFS
+<a id="__codelineno-22-3" name="__codelineno-22-3" href="#__codelineno-22-3"></a>
+<a id="__codelineno-22-4" name="__codelineno-22-4" href="#__codelineno-22-4"></a><span class="c1"># Install BFS2 in editable mode</span>
+<a id="__codelineno-22-5" name="__codelineno-22-5" href="#__codelineno-22-5"></a><span class="nb">cd</span><span class="w"> </span>/path/to/BFS
+<a id="__codelineno-22-6" name="__codelineno-22-6" href="#__codelineno-22-6"></a>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--system<span class="w"> </span>-e<span class="w"> </span>.
+<a id="__codelineno-22-7" name="__codelineno-22-7" href="#__codelineno-22-7"></a>
+<a id="__codelineno-22-8" name="__codelineno-22-8" href="#__codelineno-22-8"></a><span class="c1"># Verify</span>
+<a id="__codelineno-22-9" name="__codelineno-22-9" href="#__codelineno-22-9"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">&quot;from BFS.preprocessing import crop; print(&#39;OK&#39;)&quot;</span>
+</code></pre></div></p>
+<hr />
+<h3 id="gpu-not-detected">GPU Not Detected<a class="headerlink" href="#gpu-not-detected" title="Permanent link">&para;</a></h3>
+<p><strong>Problem:</strong> <code>torch.cuda.is_available()</code> returns <code>False</code></p>
+<p><strong>Solution 1: Check drivers</strong>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-23-1" name="__codelineno-23-1" href="#__codelineno-23-1"></a>nvidia-smi
+<a id="__codelineno-23-2" name="__codelineno-23-2" href="#__codelineno-23-2"></a><span class="c1"># Should show GPU and CUDA version</span>
+</code></pre></div></p>
+<p><strong>Solution 2: Reinstall PyTorch with CUDA</strong>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-24-1" name="__codelineno-24-1" href="#__codelineno-24-1"></a>conda<span class="w"> </span>activate<span class="w"> </span>BFS-gpu
+<a id="__codelineno-24-2" name="__codelineno-24-2" href="#__codelineno-24-2"></a>
+<a id="__codelineno-24-3" name="__codelineno-24-3" href="#__codelineno-24-3"></a><span class="c1"># Uninstall existing</span>
+<a id="__codelineno-24-4" name="__codelineno-24-4" href="#__codelineno-24-4"></a>pip<span class="w"> </span>uninstall<span class="w"> </span>torch<span class="w"> </span>torchvision
+<a id="__codelineno-24-5" name="__codelineno-24-5" href="#__codelineno-24-5"></a>
+<a id="__codelineno-24-6" name="__codelineno-24-6" href="#__codelineno-24-6"></a><span class="c1"># Reinstall with CUDA 13.x</span>
+<a id="__codelineno-24-7" name="__codelineno-24-7" href="#__codelineno-24-7"></a>pip3<span class="w"> </span>install<span class="w"> </span>torch<span class="w"> </span>torchvision<span class="w"> </span>--index-url<span class="w"> </span>https://download.pytorch.org/whl/cu130
+<a id="__codelineno-24-8" name="__codelineno-24-8" href="#__codelineno-24-8"></a>
+<a id="__codelineno-24-9" name="__codelineno-24-9" href="#__codelineno-24-9"></a><span class="c1"># Verify</span>
+<a id="__codelineno-24-10" name="__codelineno-24-10" href="#__codelineno-24-10"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">&quot;import torch; print(torch.cuda.is_available())&quot;</span>
+</code></pre></div></p>
+<p><strong>Solution 3: Check CUDA version compatibility</strong>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-25-1" name="__codelineno-25-1" href="#__codelineno-25-1"></a><span class="c1"># Check CUDA version</span>
+<a id="__codelineno-25-2" name="__codelineno-25-2" href="#__codelineno-25-2"></a>nvidia-smi<span class="w"> </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span><span class="s2">&quot;CUDA Version&quot;</span>
+<a id="__codelineno-25-3" name="__codelineno-25-3" href="#__codelineno-25-3"></a>
+<a id="__codelineno-25-4" name="__codelineno-25-4" href="#__codelineno-25-4"></a><span class="c1"># Install matching PyTorch</span>
+<a id="__codelineno-25-5" name="__codelineno-25-5" href="#__codelineno-25-5"></a><span class="c1"># CUDA 13.x: pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu130</span>
+<a id="__codelineno-25-6" name="__codelineno-25-6" href="#__codelineno-25-6"></a><span class="c1"># CUDA 12.x: pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu121</span>
+<a id="__codelineno-25-7" name="__codelineno-25-7" href="#__codelineno-25-7"></a><span class="c1"># CUDA 11.x: pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu118</span>
+</code></pre></div></p>
+<hr />
+<h2 id="advanced-configuration">Advanced Configuration<a class="headerlink" href="#advanced-configuration" title="Permanent link">&para;</a></h2>
+<h3 id="custom-environment-location">Custom Environment Location<a class="headerlink" href="#custom-environment-location" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-26-1" name="__codelineno-26-1" href="#__codelineno-26-1"></a><span class="c1"># Specify custom location</span>
+<a id="__codelineno-26-2" name="__codelineno-26-2" href="#__codelineno-26-2"></a>conda<span class="w"> </span>env<span class="w"> </span>create<span class="w"> </span>-f<span class="w"> </span>environment-BFS.yml<span class="w"> </span>-p<span class="w"> </span>/custom/path/BFS
+<a id="__codelineno-26-3" name="__codelineno-26-3" href="#__codelineno-26-3"></a>
+<a id="__codelineno-26-4" name="__codelineno-26-4" href="#__codelineno-26-4"></a><span class="c1"># Activate with full path</span>
+<a id="__codelineno-26-5" name="__codelineno-26-5" href="#__codelineno-26-5"></a>conda<span class="w"> </span>activate<span class="w"> </span>/custom/path/BFS
+</code></pre></div>
+<h3 id="minimal-installation-core-only">Minimal Installation (Core Only)<a class="headerlink" href="#minimal-installation-core-only" title="Permanent link">&para;</a></h3>
+<p>If you want minimal installation without GUI:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-27-1" name="__codelineno-27-1" href="#__codelineno-27-1"></a><span class="c1"># Create base environment</span>
+<a id="__codelineno-27-2" name="__codelineno-27-2" href="#__codelineno-27-2"></a>conda<span class="w"> </span>create<span class="w"> </span>-n<span class="w"> </span>BFS-minimal<span class="w"> </span><span class="nv">python</span><span class="o">=</span><span class="m">3</span>.12<span class="w"> </span>-y
+<a id="__codelineno-27-3" name="__codelineno-27-3" href="#__codelineno-27-3"></a>conda<span class="w"> </span>activate<span class="w"> </span>BFS-minimal
+<a id="__codelineno-27-4" name="__codelineno-27-4" href="#__codelineno-27-4"></a>
+<a id="__codelineno-27-5" name="__codelineno-27-5" href="#__codelineno-27-5"></a><span class="c1"># Install only core dependencies</span>
+<a id="__codelineno-27-6" name="__codelineno-27-6" href="#__codelineno-27-6"></a>pip<span class="w"> </span>install<span class="w"> </span>numpy<span class="w"> </span>scipy<span class="w"> </span>pandas<span class="w"> </span>scikit-image
+<a id="__codelineno-27-7" name="__codelineno-27-7" href="#__codelineno-27-7"></a>pip<span class="w"> </span>install<span class="w"> </span>bioio<span class="w"> </span>bioio-nd2<span class="w"> </span>tifffile
+<a id="__codelineno-27-8" name="__codelineno-27-8" href="#__codelineno-27-8"></a>pip<span class="w"> </span>install<span class="w"> </span>cellpose&gt;<span class="o">=</span><span class="m">4</span>.0.7
+<a id="__codelineno-27-9" name="__codelineno-27-9" href="#__codelineno-27-9"></a>
+<a id="__codelineno-27-10" name="__codelineno-27-10" href="#__codelineno-27-10"></a><span class="c1"># Verify</span>
+<a id="__codelineno-27-11" name="__codelineno-27-11" href="#__codelineno-27-11"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">&quot;from BFS.preprocessing import crop; print(&#39;OK&#39;)&quot;</span>
+</code></pre></div>
+<h3 id="adding-development-tools">Adding Development Tools<a class="headerlink" href="#adding-development-tools" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-28-1" name="__codelineno-28-1" href="#__codelineno-28-1"></a>conda<span class="w"> </span>activate<span class="w"> </span>BFS
+<a id="__codelineno-28-2" name="__codelineno-28-2" href="#__codelineno-28-2"></a>
+<a id="__codelineno-28-3" name="__codelineno-28-3" href="#__codelineno-28-3"></a><span class="c1"># Install development dependencies</span>
+<a id="__codelineno-28-4" name="__codelineno-28-4" href="#__codelineno-28-4"></a>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--system<span class="w"> </span>-r<span class="w"> </span>requirements-dev.txt
+<a id="__codelineno-28-5" name="__codelineno-28-5" href="#__codelineno-28-5"></a>
+<a id="__codelineno-28-6" name="__codelineno-28-6" href="#__codelineno-28-6"></a><span class="c1"># Verify</span>
+<a id="__codelineno-28-7" name="__codelineno-28-7" href="#__codelineno-28-7"></a>pytest<span class="w"> </span>--version
+<a id="__codelineno-28-8" name="__codelineno-28-8" href="#__codelineno-28-8"></a>black<span class="w"> </span>--version
+<a id="__codelineno-28-9" name="__codelineno-28-9" href="#__codelineno-28-9"></a>ruff<span class="w"> </span>--version
+</code></pre></div>
+<hr />
+<h2 id="environment-file-reference">Environment File Reference<a class="headerlink" href="#environment-file-reference" title="Permanent link">&para;</a></h2>
+<h3 id="environment-cp3yml">environment-cp3.yml<a class="headerlink" href="#environment-cp3yml" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-29-1" name="__codelineno-29-1" href="#__codelineno-29-1"></a><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">BFS-cp3</span>
+<a id="__codelineno-29-2" name="__codelineno-29-2" href="#__codelineno-29-2"></a><span class="nt">channels</span><span class="p">:</span>
+<a id="__codelineno-29-3" name="__codelineno-29-3" href="#__codelineno-29-3"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">conda-forge</span>
+<a id="__codelineno-29-4" name="__codelineno-29-4" href="#__codelineno-29-4"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">pytorch</span>
+<a id="__codelineno-29-5" name="__codelineno-29-5" href="#__codelineno-29-5"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">defaults</span>
+<a id="__codelineno-29-6" name="__codelineno-29-6" href="#__codelineno-29-6"></a><span class="nt">dependencies</span><span class="p">:</span>
+<a id="__codelineno-29-7" name="__codelineno-29-7" href="#__codelineno-29-7"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">python=3.12</span>
+<a id="__codelineno-29-8" name="__codelineno-29-8" href="#__codelineno-29-8"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">pytorch&gt;=2.0.0</span>
+<a id="__codelineno-29-9" name="__codelineno-29-9" href="#__codelineno-29-9"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">numpy&gt;=1.24.0</span>
+<a id="__codelineno-29-10" name="__codelineno-29-10" href="#__codelineno-29-10"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">pip</span>
+<a id="__codelineno-29-11" name="__codelineno-29-11" href="#__codelineno-29-11"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">pip</span><span class="p">:</span>
+<a id="__codelineno-29-12" name="__codelineno-29-12" href="#__codelineno-29-12"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">cellpose==3.0.11</span><span class="w">  </span><span class="c1"># Exact version!</span>
+<a id="__codelineno-29-13" name="__codelineno-29-13" href="#__codelineno-29-13"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">bioio&gt;=3.0.0</span>
+</code></pre></div>
+<h3 id="environment-bfsyml">environment-BFS.yml<a class="headerlink" href="#environment-bfsyml" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-30-1" name="__codelineno-30-1" href="#__codelineno-30-1"></a><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">BFS</span>
+<a id="__codelineno-30-2" name="__codelineno-30-2" href="#__codelineno-30-2"></a><span class="nt">channels</span><span class="p">:</span>
+<a id="__codelineno-30-3" name="__codelineno-30-3" href="#__codelineno-30-3"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">conda-forge</span>
+<a id="__codelineno-30-4" name="__codelineno-30-4" href="#__codelineno-30-4"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">pytorch</span>
+<a id="__codelineno-30-5" name="__codelineno-30-5" href="#__codelineno-30-5"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">defaults</span>
+<a id="__codelineno-30-6" name="__codelineno-30-6" href="#__codelineno-30-6"></a><span class="nt">dependencies</span><span class="p">:</span>
+<a id="__codelineno-30-7" name="__codelineno-30-7" href="#__codelineno-30-7"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">python=3.12</span>
+<a id="__codelineno-30-8" name="__codelineno-30-8" href="#__codelineno-30-8"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">pytorch&gt;=2.0.0</span>
+<a id="__codelineno-30-9" name="__codelineno-30-9" href="#__codelineno-30-9"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">cpuonly</span><span class="w">  </span><span class="c1"># CPU version</span>
+<a id="__codelineno-30-10" name="__codelineno-30-10" href="#__codelineno-30-10"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">numpy&gt;=1.24.0</span>
+<a id="__codelineno-30-11" name="__codelineno-30-11" href="#__codelineno-30-11"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">pip</span>
+<a id="__codelineno-30-12" name="__codelineno-30-12" href="#__codelineno-30-12"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">pip</span><span class="p">:</span>
+<a id="__codelineno-30-13" name="__codelineno-30-13" href="#__codelineno-30-13"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">cellpose&gt;=4.0.7</span><span class="w">  </span><span class="c1"># Latest CP4</span>
+<a id="__codelineno-30-14" name="__codelineno-30-14" href="#__codelineno-30-14"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">streamlit&gt;=1.28.0</span>
+<a id="__codelineno-30-15" name="__codelineno-30-15" href="#__codelineno-30-15"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">napari&gt;=0.4.18</span>
+</code></pre></div>
+<h3 id="environment-bfs-gpuyml">environment-BFS-gpu.yml<a class="headerlink" href="#environment-bfs-gpuyml" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-31-1" name="__codelineno-31-1" href="#__codelineno-31-1"></a><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">BFS-gpu</span>
+<a id="__codelineno-31-2" name="__codelineno-31-2" href="#__codelineno-31-2"></a><span class="nt">channels</span><span class="p">:</span>
+<a id="__codelineno-31-3" name="__codelineno-31-3" href="#__codelineno-31-3"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">conda-forge</span>
+<a id="__codelineno-31-4" name="__codelineno-31-4" href="#__codelineno-31-4"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">pytorch</span>
+<a id="__codelineno-31-5" name="__codelineno-31-5" href="#__codelineno-31-5"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">nvidia</span>
+<a id="__codelineno-31-6" name="__codelineno-31-6" href="#__codelineno-31-6"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">defaults</span>
+<a id="__codelineno-31-7" name="__codelineno-31-7" href="#__codelineno-31-7"></a><span class="nt">dependencies</span><span class="p">:</span>
+<a id="__codelineno-31-8" name="__codelineno-31-8" href="#__codelineno-31-8"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">python=3.12</span>
+<a id="__codelineno-31-9" name="__codelineno-31-9" href="#__codelineno-31-9"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">pytorch&gt;=2.0.0</span>
+<a id="__codelineno-31-10" name="__codelineno-31-10" href="#__codelineno-31-10"></a><span class="w">  </span><span class="c1"># Install PyTorch with CUDA 13.x via pip:</span>
+<a id="__codelineno-31-11" name="__codelineno-31-11" href="#__codelineno-31-11"></a><span class="w">  </span><span class="c1"># pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu130</span>
+<a id="__codelineno-31-12" name="__codelineno-31-12" href="#__codelineno-31-12"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">numpy&gt;=1.24.0</span>
+<a id="__codelineno-31-13" name="__codelineno-31-13" href="#__codelineno-31-13"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">pip</span>
+<a id="__codelineno-31-14" name="__codelineno-31-14" href="#__codelineno-31-14"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">pip</span><span class="p">:</span>
+<a id="__codelineno-31-15" name="__codelineno-31-15" href="#__codelineno-31-15"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">cupy-cuda13x&gt;=13.0.0</span><span class="w">  </span><span class="c1"># GPU acceleration</span>
+<a id="__codelineno-31-16" name="__codelineno-31-16" href="#__codelineno-31-16"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">cellpose&gt;=4.0.7</span>
+<a id="__codelineno-31-17" name="__codelineno-31-17" href="#__codelineno-31-17"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">streamlit&gt;=1.28.0</span>
+</code></pre></div>
+<hr />
+<h2 id="best-practices">Best Practices<a class="headerlink" href="#best-practices" title="Permanent link">&para;</a></h2>
+<h3 id="do">DO:<a class="headerlink" href="#do" title="Permanent link">&para;</a></h3>
+<p><strong>Keep environments separate</strong>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-32-1" name="__codelineno-32-1" href="#__codelineno-32-1"></a><span class="c1"># Never install CP3 and CP4 in same environment!</span>
+</code></pre></div></p>
+<p><strong>Use environment files</strong>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-33-1" name="__codelineno-33-1" href="#__codelineno-33-1"></a><span class="c1"># Reproducible installations</span>
+<a id="__codelineno-33-2" name="__codelineno-33-2" href="#__codelineno-33-2"></a>conda<span class="w"> </span>env<span class="w"> </span>create<span class="w"> </span>-f<span class="w"> </span>environment-BFS.yml
+</code></pre></div></p>
+<p><strong>Verify before running</strong>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-34-1" name="__codelineno-34-1" href="#__codelineno-34-1"></a><span class="c1"># Always check you&#39;re in correct environment</span>
+<a id="__codelineno-34-2" name="__codelineno-34-2" href="#__codelineno-34-2"></a>conda<span class="w"> </span>env<span class="w"> </span>list
+<a id="__codelineno-34-3" name="__codelineno-34-3" href="#__codelineno-34-3"></a>which<span class="w"> </span>python
+</code></pre></div></p>
+<p><strong>Update regularly</strong>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-35-1" name="__codelineno-35-1" href="#__codelineno-35-1"></a><span class="c1"># Keep environments up to date</span>
+<a id="__codelineno-35-2" name="__codelineno-35-2" href="#__codelineno-35-2"></a>conda<span class="w"> </span>env<span class="w"> </span>update<span class="w"> </span>-f<span class="w"> </span>environment-BFS.yml<span class="w"> </span>--prune
+</code></pre></div></p>
+<h3 id="dont">DON'T:<a class="headerlink" href="#dont" title="Permanent link">&para;</a></h3>
+<p><strong>Mix Cellpose versions</strong>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-36-1" name="__codelineno-36-1" href="#__codelineno-36-1"></a><span class="c1"># This will break!</span>
+<a id="__codelineno-36-2" name="__codelineno-36-2" href="#__codelineno-36-2"></a>pip<span class="w"> </span>install<span class="w"> </span><span class="nv">cellpose</span><span class="o">==</span><span class="m">3</span>.0.11<span class="w"> </span><span class="nv">cellpose</span><span class="o">==</span><span class="m">4</span>.0.7
+</code></pre></div></p>
+<p><strong>Forget to switch environments</strong>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-37-1" name="__codelineno-37-1" href="#__codelineno-37-1"></a><span class="c1"># Wrong environment for operation</span>
+<a id="__codelineno-37-2" name="__codelineno-37-2" href="#__codelineno-37-2"></a>conda<span class="w"> </span>activate<span class="w"> </span>BFS-cp3
+<a id="__codelineno-37-3" name="__codelineno-37-3" href="#__codelineno-37-3"></a>streamlit<span class="w"> </span>run<span class="w"> </span>BFS.py<span class="w">  </span><span class="c1"># Won&#39;t work!</span>
+</code></pre></div></p>
+<p><strong>Modify environment files manually</strong>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-38-1" name="__codelineno-38-1" href="#__codelineno-38-1"></a><span class="c1"># Use conda/pip to manage dependencies</span>
+<a id="__codelineno-38-2" name="__codelineno-38-2" href="#__codelineno-38-2"></a>conda<span class="w"> </span>install<span class="w"> </span>new-package
+<a id="__codelineno-38-3" name="__codelineno-38-3" href="#__codelineno-38-3"></a><span class="c1"># Then update environment file</span>
+</code></pre></div></p>
+<hr />
+<h2 id="quick-reference-card">Quick Reference Card<a class="headerlink" href="#quick-reference-card" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-39-1" name="__codelineno-39-1" href="#__codelineno-39-1"></a>┌──────────────────────────────────────────────────────────┐
+<a id="__codelineno-39-2" name="__codelineno-39-2" href="#__codelineno-39-2"></a>│              BFS2 Environment Quick Reference            │
+<a id="__codelineno-39-3" name="__codelineno-39-3" href="#__codelineno-39-3"></a>├──────────────────────────────────────────────────────────┤
+<a id="__codelineno-39-4" name="__codelineno-39-4" href="#__codelineno-39-4"></a>│                                                          │
+<a id="__codelineno-39-5" name="__codelineno-39-5" href="#__codelineno-39-5"></a>│  DENOISING (CP3)                                        │
+<a id="__codelineno-39-6" name="__codelineno-39-6" href="#__codelineno-39-6"></a>│  ──────────────────────────────────────────────         │
+<a id="__codelineno-39-7" name="__codelineno-39-7" href="#__codelineno-39-7"></a>│  conda activate BFS-cp3                                │
+<a id="__codelineno-39-8" name="__codelineno-39-8" href="#__codelineno-39-8"></a>│  python -m BFS.preprocessing.denoise --params params.csv│
+<a id="__codelineno-39-9" name="__codelineno-39-9" href="#__codelineno-39-9"></a>│                                                          │
+<a id="__codelineno-39-10" name="__codelineno-39-10" href="#__codelineno-39-10"></a>│  EVERYTHING ELSE (CP4)                                  │
+<a id="__codelineno-39-11" name="__codelineno-39-11" href="#__codelineno-39-11"></a>│  ──────────────────────────────────────────────         │
+<a id="__codelineno-39-12" name="__codelineno-39-12" href="#__codelineno-39-12"></a>│  conda activate BFS  # or BFS-gpu                     │
+<a id="__codelineno-39-13" name="__codelineno-39-13" href="#__codelineno-39-13"></a>│  python -m BFS.segmentation.segment --params params.csv│
+<a id="__codelineno-39-14" name="__codelineno-39-14" href="#__codelineno-39-14"></a>│  python -m BFS.tracking.track --params params.csv      │
+<a id="__codelineno-39-15" name="__codelineno-39-15" href="#__codelineno-39-15"></a>│  streamlit run BFS.py                         │
+<a id="__codelineno-39-16" name="__codelineno-39-16" href="#__codelineno-39-16"></a>│                                                          │
+<a id="__codelineno-39-17" name="__codelineno-39-17" href="#__codelineno-39-17"></a>│  VERIFY SETUP                                           │
+<a id="__codelineno-39-18" name="__codelineno-39-18" href="#__codelineno-39-18"></a>│  ──────────────────────────────────────────────         │
+<a id="__codelineno-39-19" name="__codelineno-39-19" href="#__codelineno-39-19"></a>│  conda env list                                         │
+<a id="__codelineno-39-20" name="__codelineno-39-20" href="#__codelineno-39-20"></a>│  conda activate BFS-cp3                                │
+<a id="__codelineno-39-21" name="__codelineno-39-21" href="#__codelineno-39-21"></a>│  python -c &quot;import cellpose; print(cellpose.__version__)&quot;│
+<a id="__codelineno-39-22" name="__codelineno-39-22" href="#__codelineno-39-22"></a>│  # Should print: 3.0.11                                 │
+<a id="__codelineno-39-23" name="__codelineno-39-23" href="#__codelineno-39-23"></a>│                                                          │
+<a id="__codelineno-39-24" name="__codelineno-39-24" href="#__codelineno-39-24"></a>│  conda activate BFS                                    │
+<a id="__codelineno-39-25" name="__codelineno-39-25" href="#__codelineno-39-25"></a>│  python -c &quot;import cellpose; print(cellpose.__version__)&quot;│
+<a id="__codelineno-39-26" name="__codelineno-39-26" href="#__codelineno-39-26"></a>│  # Should print: 4.x.x                                  │
+<a id="__codelineno-39-27" name="__codelineno-39-27" href="#__codelineno-39-27"></a>│                                                          │
+<a id="__codelineno-39-28" name="__codelineno-39-28" href="#__codelineno-39-28"></a>└──────────────────────────────────────────────────────────┘
+</code></pre></div>
+<hr />
+<h2 id="next-steps">Next Steps<a class="headerlink" href="#next-steps" title="Permanent link">&para;</a></h2>
+<p>After successful environment setup:</p>
+<ol>
+<li><strong>Test Installation:</strong> <a href="../quickstart/">Quickstart Guide</a></li>
+<li><strong>Run Tests:</strong> <a href="../testing/">Testing Guide</a></li>
+<li><strong>Start Processing:</strong> Run Streamlit GUI</li>
+</ol>
+<hr />
+<h2 id="support">Support<a class="headerlink" href="#support" title="Permanent link">&para;</a></h2>
+<p>If you encounter issues:
+- Check <a href="../troubleshooting/">Troubleshooting Guide</a>
+- Search <a href="https://github.com/AllenCell/biofile-segmentation/issues">GitHub Issues</a>
+- Ask in <a href="https://github.com/AllenCell/biofile-segmentation/discussions">GitHub Discussions</a></p>
+              
+            </div>
+          </div><footer>
+    <div class="rst-footer-buttons" role="navigation" aria-label="Footer Navigation">
+        <a href="../testing/examples/" class="btn btn-neutral float-left" title="Examples"><span class="icon icon-circle-arrow-left"></span> Previous</a>
+        <a href="../contributing/" class="btn btn-neutral float-right" title="Contributing">Next <span class="icon icon-circle-arrow-right"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <!-- Copyright etc -->
+      <p>Copyright &copy; 2025 BFS2 Development Team</p>
+  </div>
+
+  Built with <a href="https://www.mkdocs.org/">MkDocs</a> using a <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a> provided by <a href="https://readthedocs.org">Read the Docs</a>.
+</footer>
+          
+        </div>
+      </div>
+
+    </section>
+
+  </div>
+
+  <div class="rst-versions" role="note" aria-label="Versions">
+  <span class="rst-current-version" data-toggle="rst-current-version">
+    
+        <span>
+          <a href="https://github.com/AllenCell/biofile-segmentation" class="fa fa-code-fork" style="color: #fcfcfc"> BFS</a>
+        </span>
+    
+    
+      <span><a href="../testing/examples/" style="color: #fcfcfc">&laquo; Previous</a></span>
+    
+    
+      <span><a href="../contributing/" style="color: #fcfcfc">Next &raquo;</a></span>
+    
+  </span>
+</div>
+    <script src="../js/jquery-3.6.0.min.js"></script>
+    <script>var base_url = "..";</script>
+    <script src="../js/theme_extra.js"></script>
+    <script src="../js/theme.js"></script>
+      <script src="../search/main.js"></script>
+    <script>
+        jQuery(function () {
+            SphinxRtdTheme.Navigation.enable(true);
+        });
+    </script>
+
+</body>
+</html>

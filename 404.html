@@ -4,14 +4,14 @@
     <meta charset="utf-8" />
     <meta http-equiv="X-UA-Compatible" content="IE=edge" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="author" content="BFS2 Development Team" />
-      <link rel="shortcut icon" href="/bfs2_refactor/img/favicon.ico" />
-    <title>BFS2 Parameter Guide</title>
-    <link rel="stylesheet" href="/bfs2_refactor/css/theme.css" />
-    <link rel="stylesheet" href="/bfs2_refactor/css/theme_extra.css" />
+      <link rel="shortcut icon" href="/biofile-segmentation/img/favicon.ico" />
+    <title>BFS2 Documentation</title>
+    <link rel="stylesheet" href="/biofile-segmentation/css/theme.css" />
+    <link rel="stylesheet" href="/biofile-segmentation/css/theme_extra.css" />
         <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github.min.css" />
     
     <!--[if lt IE 9]>
-      <script src="/bfs2_refactor/js/html5shiv.min.js"></script>
+      <script src="/biofile-segmentation/js/html5shiv.min.js"></script>
     <![endif]-->
       <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/highlight.min.js"></script>
         <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/languages/yaml.min.js"></script>
@@ -26,12 +26,12 @@
     <nav data-toggle="wy-nav-shift" class="wy-nav-side stickynav">
     <div class="wy-side-scroll">
       <div class="wy-side-nav-search">
-          <a href="/bfs2_refactor/." class="icon icon-home"> BFS2 Parameter Guide
+          <a href="/biofile-segmentation/." class="icon icon-home"> BFS2 Documentation
         </a>
         <div class="version">
           2.0.0
         </div><div role="search">
-  <form id ="rtd-search-form" class="wy-form" action="/bfs2_refactor//search.html" method="get">
+  <form id ="rtd-search-form" class="wy-form" action="/biofile-segmentation//search.html" method="get">
       <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" title="Type search term here" />
   </form>
 </div>
@@ -39,1314 +39,1132 @@
 
       <div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
               <ul>
-                <li class="toctree-l1"><a class="reference internal" href="/bfs2_refactor/.">Home</a>
+                <li class="toctree-l1"><a class="reference internal" href="/biofile-segmentation/.">Home</a>
     <ul>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/.#quick-links">Quick Links</a>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/.#quick-links">Quick Links</a>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/.#what-is-bfs2">What is BFS2?</a>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/.#what-is-bfs2">What is BFS2?</a>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/.#pipeline-overview">Pipeline Overview</a>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/.#pipeline-overview">Pipeline Overview</a>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/.#getting-started">Getting Started</a>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/.#key-features">Key Features</a>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/.#documentation">Documentation</a>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/.#getting-started">Getting Started</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/.#documentation">Documentation</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/.#bfs2-parameter-guide">BFS2 Parameter Guide</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/.#user-guide">User Guide</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/.#developer-guide">Developer Guide</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/.#parameter-reference">Parameter Reference</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/.#support">Support</a>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/.#support">Support</a>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/.#version">Version</a>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/.#version">Version</a>
     </li>
     </ul>
                 </li>
               </ul>
+              <p class="caption"><span class="caption-text">Getting Started</span></p>
               <ul>
-                <li class="toctree-l1"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/">Parameter Guide</a>
+                  <li class="toctree-l1"><a class="reference internal" href="/biofile-segmentation/installation/">Installation</a>
     <ul>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#comprehensive-reference-for-image-processing-parameters">Comprehensive Reference for Image Processing Parameters</a>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#table-of-contents">Table of Contents</a>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#1-introduction-quick-start">1. Introduction &amp; Quick Start</a>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/installation/#system-requirements">System Requirements</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#11-overview">1.1 Overview</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/installation/#minimum-requirements">Minimum Requirements</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#12-parameter-organization">1.2 Parameter Organization</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/installation/#recommended-requirements">Recommended Requirements</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#13-most-important-parameters-to-tune">1.3 Most Important Parameters to Tune</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#14-how-to-read-this-guide">1.4 How to Read This Guide</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/installation/#gpu-requirements-optional-but-recommended">GPU Requirements (Optional but Recommended)</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#2-load-data-input-parameters">2. Load Data &amp; Input Parameters</a>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/installation/#installation-overview">Installation Overview</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/installation/#quick-install-recommended">Quick Install (Recommended)</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#21-input-path-specification">2.1 Input Path Specification</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/installation/#step-1-install-condamamba">Step 1: Install Conda/Mamba</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#22-scene-timepoint-selection">2.2 Scene &amp; Timepoint Selection</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/installation/#step-2-clone-repository">Step 2: Clone Repository</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#23-channel-specification">2.3 Channel Specification</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/installation/#step-3-create-environments">Step 3: Create Environments</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#24-pixel-size-calibration">2.4 Pixel Size Calibration</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/installation/#step-4-verify-installation">Step 4: Verify Installation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/installation/#step-5-run-tests-optional">Step 5: Run Tests (Optional)</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#3-test-cropping-parameters">3. Test Cropping Parameters</a>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/installation/#detailed-installation">Detailed Installation</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#31-overview">3.1 Overview</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/installation/#method-1-using-environment-files-recommended">Method 1: Using Environment Files (Recommended)</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#32-parameters">3.2 Parameters</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#33-crop-coordinates-calculated-automatically">3.3 Crop Coordinates (calculated automatically)</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#34-output-folder-naming">3.4 Output Folder Naming</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/installation/#method-2-manual-installation">Method 2: Manual Installation</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#4-black-reference-subtraction">4. Black Reference Subtraction</a>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/installation/#development-installation">Development Installation</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/installation/#platform-specific-instructions">Platform-Specific Instructions</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#41-overview">4.1 Overview</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/installation/#windows">Windows</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#42-core-parameters">4.2 Core Parameters</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/installation/#macos">macOS</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#43-auto-detection-parameters">4.3 Auto-Detection Parameters</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#44-manual-mode-parameters">4.4 Manual Mode Parameters</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#45-processing-parameters">4.5 Processing Parameters</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#46-file-format-parameters">4.6 File Format Parameters</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/installation/#linux-ubuntudebian">Linux (Ubuntu/Debian)</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#5-z-attenuation-photobleaching-correction">5. Z-Attenuation &amp; Photobleaching Correction</a>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/installation/#verification-and-testing">Verification and Testing</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#51-overview">5.1 Overview</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/installation/#basic-verification">Basic Verification</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#52-core-parameters">5.2 Core Parameters</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/installation/#run-test-suite">Run Test Suite</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#53-z-attenuation-model">5.3 Z-Attenuation Model</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/installation/#test-gpu-setup">Test GPU Setup</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#54-photobleaching-model">5.4 Photobleaching Model</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#55-gain-limiting">5.5 Gain Limiting</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#56-performance-parameters">5.6 Performance Parameters</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#57-diagnostic-outputs">5.7 Diagnostic Outputs</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/installation/#test-dual-environment-setup">Test Dual Environment Setup</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#6-cellpose-3-denoising">6. Cellpose 3 Denoising</a>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/installation/#troubleshooting">Troubleshooting</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#61-overview">6.1 Overview</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/installation/#environment-creation-fails">Environment Creation Fails</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#62-core-parameters">6.2 Core Parameters</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/installation/#import-errors">Import Errors</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#63-normalization-parameters">6.3 Normalization Parameters</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/installation/#gpu-not-detected">GPU Not Detected</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#64-performance-parameters">6.4 Performance Parameters</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/installation/#cellpose-version-conflicts">Cellpose Version Conflicts</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#65-channel-selection">6.5 Channel Selection</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#66-constant-rescaling-parameters">6.6 Constant Rescaling Parameters</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#67-cp3-environment-setup">6.7 CP3 Environment Setup</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/installation/#out-of-memory-errors">Out of Memory Errors</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#7-segmentation-parameters">7. Segmentation Parameters</a>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/installation/#next-steps">Next Steps</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/installation/#updating-bfs2">Updating BFS2</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/installation/#uninstalling">Uninstalling</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/installation/#support">Support</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="/biofile-segmentation/quickstart/">Quick Start</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/quickstart/#prerequisites">Prerequisites</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/quickstart/#5-minute-quickstart">5-Minute Quickstart</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#71-input-selection">7.1 Input Selection</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/quickstart/#1-activate-environment">1. Activate Environment</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#72-core-settings">7.2 Core Settings</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/quickstart/#2-launch-gui">2. Launch GUI</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#73-cellpose-parameters">7.3 Cellpose Parameters</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/quickstart/#3-configure-parameters">3. Configure Parameters</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#74-segmentation-modes">7.4 Segmentation Modes</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/quickstart/#4-run-pipeline">4. Run Pipeline</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#75-roi-detection">7.5 ROI Detection</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#76-multi-roi-handling">7.6 Multi-ROI Handling</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#77-roi-temporal-smoothing">7.7 ROI Temporal Smoothing</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#78-preprocessing-2d-stitched-mode">7.8 Preprocessing - 2D Stitched Mode</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#79-preprocessing-3d-flows-mode">7.9 Preprocessing - 3D Flows Mode</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#710-merged-nuclei-detection">7.10 Merged Nuclei Detection</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#711-merged-nuclei-crop-preprocessing">7.11 Merged Nuclei Crop Preprocessing</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#712-object-filtering">7.12 Object Filtering</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#713-io-settings">7.13 I/O Settings</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#714-debug-logging">7.14 Debug &amp; Logging</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/quickstart/#5-view-results">5. View Results</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#8-tracking-parameters">8. Tracking Parameters</a>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/quickstart/#detailed-walkthrough">Detailed Walkthrough</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#81-overview">8.1 Overview</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#82-core-parameters">8.2 Core Parameters</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#83-gap-closing">8.3 Gap Closing</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#84-division-detection">8.4 Division Detection</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#85-post-filtering">8.5 Post-Filtering</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/quickstart/#example-complete-3d-cell-segmentation">Example: Complete 3D Cell Segmentation</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#9-feature-extraction-parameters">9. Feature Extraction Parameters</a>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/quickstart/#common-workflows">Common Workflows</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#91-pixel-size-critical">9.1 Pixel Size (CRITICAL!)</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/quickstart/#workflow-1-simple-2d-segmentation">Workflow 1: Simple 2D Segmentation</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#92-feature-categories">9.2 Feature Categories</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/quickstart/#workflow-2-3d-volume-segmentation-no-time">Workflow 2: 3D Volume Segmentation (No Time)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/quickstart/#workflow-3-time-lapse-with-tracking">Workflow 3: Time-Lapse with Tracking</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/quickstart/#workflow-4-multi-channel-feature-extraction">Workflow 4: Multi-Channel Feature Extraction</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#10-parameter-tuning-guide">10. Parameter Tuning Guide</a>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/quickstart/#using-the-command-line">Using the Command Line</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#101-by-sample-type">10.1 By Sample Type</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/quickstart/#bfs-cli-commands">BFS CLI Commands</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#102-by-imaging-quality">10.2 By Imaging Quality</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/quickstart/#legacy-module-commands">Legacy Module Commands</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#103-by-performance-needs">10.3 By Performance Needs</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/quickstart/#remote-file-support-s3https">Remote File Support (S3/HTTPS)</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#11-common-issues-solutions">11. Common Issues &amp; Solutions</a>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/quickstart/#gpu-acceleration">GPU Acceleration</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#over-segmentation-too-many-cells">Over-segmentation (too many cells)</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/quickstart/#enable-gpu-for-segmentation">Enable GPU for Segmentation</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#under-segmentation-cells-merged">Under-segmentation (cells merged)</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/quickstart/#verify-gpu-usage">Verify GPU Usage</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#missing-dim-cells">Missing dim cells</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#false-positives-background-noise-labeled">False positives (background noise labeled)</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#attenuation-artifacts">Attenuation artifacts</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#memory-errors-oom">Memory errors / OOM</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#slow-processing">Slow processing</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/quickstart/#gpu-vs-cpu-performance">GPU vs CPU Performance</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#12-appendices">12. Appendices</a>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/quickstart/#batch-processing">Batch Processing</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#12a-parameter-quick-reference">12.A Parameter Quick Reference</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/quickstart/#process-multiple-files">Process Multiple Files</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#12b-file-format-specifications">12.B File Format Specifications</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#12c-computational-requirements">12.C Computational Requirements</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#12d-glossary">12.D Glossary</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/quickstart/#parallel-batch-processing">Parallel Batch Processing</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/BFS2_Parameter_Guide/#document-information">Document Information</a>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/quickstart/#tips-and-tricks">Tips and Tricks</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/quickstart/#1-start-small">1. Start Small</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/quickstart/#2-monitor-progress">2. Monitor Progress</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/quickstart/#3-check-outputs-incrementally">3. Check Outputs Incrementally</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/quickstart/#4-save-quality-control-outputs">4. Save Quality Control Outputs</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/quickstart/#5-optimize-parameters-iteratively">5. Optimize Parameters Iteratively</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/quickstart/#example-datasets">Example Datasets</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/quickstart/#download-test-data">Download Test Data</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/quickstart/#provided-examples">Provided Examples</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/quickstart/#next-steps">Next Steps</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/quickstart/#common-issues">Common Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/quickstart/#module-not-found-bfs2">"Module not found: bfs2"</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/quickstart/#cellpose-version-conflict">"Cellpose version conflict"</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/quickstart/#out-of-memory">"Out of memory"</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/quickstart/#support">Support</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="/biofile-segmentation/troubleshooting/">Troubleshooting</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/troubleshooting/#table-of-contents">Table of Contents</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/troubleshooting/#installation-issues">Installation Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/troubleshooting/#conda-environment-creation-fails">Conda Environment Creation Fails</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/troubleshooting/#dependency-conflicts">Dependency Conflicts</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/troubleshooting/#pip-installation-fails">pip Installation Fails</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/troubleshooting/#environment-issues">Environment Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/troubleshooting/#wrong-environment-activated">Wrong Environment Activated</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/troubleshooting/#environment-not-found">Environment Not Found</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/troubleshooting/#switching-between-environments">Switching Between Environments</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/troubleshooting/#import-errors">Import Errors</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/troubleshooting/#modulenotfounderror-no-module-named-bfs">ModuleNotFoundError: No module named 'BFS'</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/troubleshooting/#importerror-dll-load-failed-windows">ImportError: DLL load failed (Windows)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/troubleshooting/#importerror-cannot-import-name-cellposemodel">ImportError: cannot import name 'CellposeModel'</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/troubleshooting/#gpu-issues">GPU Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/troubleshooting/#gpu-not-detected">GPU Not Detected</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/troubleshooting/#cuda-version-mismatch">CUDA Version Mismatch</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/troubleshooting/#cupy-installation-issues">CuPy Installation Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/troubleshooting/#out-of-gpu-memory">Out of GPU Memory</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/troubleshooting/#file-io-issues">File I/O Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/troubleshooting/#file-not-found">File Not Found</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/troubleshooting/#cannot-read-nd2czi-files">Cannot Read ND2/CZI Files</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/troubleshooting/#permission-denied">Permission Denied</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/troubleshooting/#large-file-handling">Large File Handling</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/troubleshooting/#segmentation-issues">Segmentation Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/troubleshooting/#poor-segmentation-quality">Poor Segmentation Quality</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/troubleshooting/#segmentation-crashes">Segmentation Crashes</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/troubleshooting/#cellpose-model-not-found">Cellpose Model Not Found</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/troubleshooting/#memory-issues">Memory Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/troubleshooting/#system-runs-out-of-ram">System Runs Out of RAM</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/troubleshooting/#memory-leak">Memory Leak</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/troubleshooting/#performance-issues">Performance Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/troubleshooting/#slow-processing">Slow Processing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/troubleshooting/#slow-startup">Slow Startup</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/troubleshooting/#gui-issues">GUI Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/troubleshooting/#streamlit-wont-start">Streamlit Won't Start</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/troubleshooting/#streamlit-shows-wrong-data">Streamlit Shows Wrong Data</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/troubleshooting/#gui-freezes">GUI Freezes</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/troubleshooting/#napari-crashes">Napari Crashes</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/troubleshooting/#testing-issues">Testing Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/troubleshooting/#tests-fail-to-run">Tests Fail to Run</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/troubleshooting/#tests-fail-with-import-errors">Tests Fail with Import Errors</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/troubleshooting/#gpu-tests-fail-on-cpu-only-system">GPU Tests Fail on CPU-Only System</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/troubleshooting/#tests-take-too-long">Tests Take Too Long</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/troubleshooting/#getting-help">Getting Help</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/troubleshooting/#system-information-collection">System Information Collection</a>
+    </li>
+    </ul>
+                  </li>
+              </ul>
+              <p class="caption"><span class="caption-text">User Guide</span></p>
+              <ul>
+                  <li class="toctree-l1"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/">Parameter Guide</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#comprehensive-reference-for-image-processing-parameters">Comprehensive Reference for Image Processing Parameters</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#table-of-contents">Table of Contents</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#1-introduction-quick-start">1. Introduction &amp; Quick Start</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#11-overview">1.1 Overview</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#12-parameter-organization">1.2 Parameter Organization</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#13-most-important-parameters-to-tune">1.3 Most Important Parameters to Tune</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#14-how-to-read-this-guide">1.4 How to Read This Guide</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#2-load-data-input-parameters">2. Load Data &amp; Input Parameters</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#21-input-path-specification">2.1 Input Path Specification</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#22-scene-timepoint-selection">2.2 Scene &amp; Timepoint Selection</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#23-channel-specification">2.3 Channel Specification</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#24-pixel-size-calibration">2.4 Pixel Size Calibration</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#3-test-cropping-parameters">3. Test Cropping Parameters</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#31-overview">3.1 Overview</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#32-parameters">3.2 Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#33-crop-coordinates-calculated-automatically">3.3 Crop Coordinates (calculated automatically)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#34-output-folder-naming">3.4 Output Folder Naming</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#35-bandwidth-optimization-for-remote-files">3.5 Bandwidth Optimization for Remote Files</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#4-black-reference-subtraction">4. Black Reference Subtraction</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#41-overview">4.1 Overview</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#42-core-parameters">4.2 Core Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#43-auto-detection-parameters">4.3 Auto-Detection Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#44-manual-mode-parameters">4.4 Manual Mode Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#45-processing-parameters">4.5 Processing Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#46-file-format-parameters">4.6 File Format Parameters</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#5-z-attenuation-photobleaching-correction">5. Z-Attenuation &amp; Photobleaching Correction</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#51-overview">5.1 Overview</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#52-core-parameters">5.2 Core Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#53-z-attenuation-model">5.3 Z-Attenuation Model</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#54-photobleaching-model">5.4 Photobleaching Model</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#55-gain-limiting">5.5 Gain Limiting</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#56-performance-parameters">5.6 Performance Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#57-diagnostic-outputs">5.7 Diagnostic Outputs</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#6-cellpose-3-denoising">6. Cellpose 3 Denoising</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#61-overview">6.1 Overview</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#62-core-parameters">6.2 Core Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#63-normalization-parameters">6.3 Normalization Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#64-performance-parameters">6.4 Performance Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#65-channel-selection">6.5 Channel Selection</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#66-constant-rescaling-parameters">6.6 Constant Rescaling Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#67-cp3-environment-setup">6.7 CP3 Environment Setup</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#7-segmentation-parameters">7. Segmentation Parameters</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#71-input-selection">7.1 Input Selection</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#72-core-settings">7.2 Core Settings</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#73-cellpose-parameters">7.3 Cellpose Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#74-segmentation-modes">7.4 Segmentation Modes</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#75-roi-detection">7.5 ROI Detection</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#76-multi-roi-handling">7.6 Multi-ROI Handling</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#77-roi-temporal-smoothing">7.7 ROI Temporal Smoothing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#78-preprocessing-2d-stitched-mode">7.8 Preprocessing - 2D Stitched Mode</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#79-preprocessing-3d-flows-mode">7.9 Preprocessing - 3D Flows Mode</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#710-merged-nuclei-detection">7.10 Merged Nuclei Detection</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#711-merged-nuclei-crop-preprocessing">7.11 Merged Nuclei Crop Preprocessing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#712-object-filtering">7.12 Object Filtering</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#713-io-settings">7.13 I/O Settings</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#714-debug-logging">7.14 Debug &amp; Logging</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#8-tracking-parameters">8. Tracking Parameters</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#81-overview">8.1 Overview</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#82-core-parameters">8.2 Core Parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#83-gap-closing">8.3 Gap Closing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#84-division-detection">8.4 Division Detection</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#85-post-filtering">8.5 Post-Filtering</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#9-feature-extraction-parameters">9. Feature Extraction Parameters</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#91-pixel-size-critical">9.1 Pixel Size (CRITICAL!)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#92-feature-categories">9.2 Feature Categories</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#10-parameter-tuning-guide">10. Parameter Tuning Guide</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#101-by-sample-type">10.1 By Sample Type</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#102-by-imaging-quality">10.2 By Imaging Quality</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#103-by-performance-needs">10.3 By Performance Needs</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#11-common-issues-solutions">11. Common Issues &amp; Solutions</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#over-segmentation-too-many-cells">Over-segmentation (too many cells)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#under-segmentation-cells-merged">Under-segmentation (cells merged)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#missing-dim-cells">Missing dim cells</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#false-positives-background-noise-labeled">False positives (background noise labeled)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#attenuation-artifacts">Attenuation artifacts</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#memory-errors-oom">Memory errors / OOM</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#slow-processing">Slow processing</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#12-appendices">12. Appendices</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#12a-parameter-quick-reference">12.A Parameter Quick Reference</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#12b-file-format-specifications">12.B File Format Specifications</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#12c-computational-requirements">12.C Computational Requirements</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#12d-glossary">12.D Glossary</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/BFS2_Parameter_Guide/#document-information">Document Information</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="/biofile-segmentation/cli/">CLI Usage</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/cli/#overview">Overview</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/cli/#quick-start">Quick Start</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/cli/#arguments">Arguments</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/cli/#required">Required</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/cli/#optional">Optional</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/cli/#file-formats">File Formats</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/cli/#processing-parameters-csv">Processing Parameters CSV</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/cli/#dataset-paths-csv">Dataset Paths CSV</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/cli/#features">Features</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/cli/#batch-preprocessing">Batch Preprocessing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/cli/#stage-selection">Stage Selection</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/cli/#3d-crop-support">3D Crop Support</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/cli/#progress-tracking">Progress Tracking</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/cli/#logging">Logging</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/cli/#error-handling">Error Handling</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/cli/#integration-with-gui">Integration with GUI</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/cli/#workflow-examples">Workflow Examples</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/cli/#example-1-full-pipeline-with-preprocessing">Example 1: Full Pipeline with Preprocessing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/cli/#example-2-segmentation-and-tracking-only">Example 2: Segmentation and Tracking Only</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/cli/#example-3-batch-preprocessing-only">Example 3: Batch Preprocessing Only</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/cli/#exit-codes">Exit Codes</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/cli/#troubleshooting">Troubleshooting</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/cli/#cli-not-working">CLI Not Working</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/cli/#parameters-not-loading">Parameters Not Loading</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/cli/#files-not-processing">Files Not Processing</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/cli/#advanced-usage">Advanced Usage</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/cli/#using-urls-ome-zarr-and-nd2">Using URLs (OME-ZARR and ND2)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/cli/#custom-output-directories">Custom Output Directories</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/cli/#parallel-processing">Parallel Processing</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/cli/#support">Support</a>
+    </li>
+    </ul>
+                  </li>
+              </ul>
+              <p class="caption"><span class="caption-text">Developer Guide</span></p>
+              <ul>
+                  <li class="toctree-l1"><a class="reference internal" >Testing</a>
+    <ul>
+                <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/testing/">Overview</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/#quick-start">Quick Start</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/#test-infrastructure-overview">Test Infrastructure Overview</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/#documentation-structure">Documentation Structure</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/#quick-reference">Quick Reference</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/#status-badges">Status Badges</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/#need-help">Need Help?</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/#contributing_1">Contributing</a>
     </li>
     </ul>
                 </li>
-              </ul>
-              <p class="caption"><span class="caption-text">Testing</span></p>
-              <ul>
-                  <li class="toctree-l1"><a class="reference internal" href="/bfs2_refactor/testing/">Overview</a>
+                <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/testing/running-tests/">Running Tests</a>
     <ul>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/#quick-start">Quick Start</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/running-tests/#basic-commands">Basic Commands</a>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/#test-infrastructure-overview">Test Infrastructure Overview</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/running-tests/#test-markers">Test Markers</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/running-tests/#coverage-options">Coverage Options</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/running-tests/#parallel-execution">Parallel Execution</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/running-tests/#output-control">Output Control</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/running-tests/#failure-handling">Failure Handling</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/running-tests/#timeout-configuration">Timeout Configuration</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/running-tests/#selection-and-filtering">Selection and Filtering</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/running-tests/#practical-examples">Practical Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/running-tests/#environment-variables">Environment Variables</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/running-tests/#configuration-files">Configuration Files</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/running-tests/#tips-and-tricks">Tips and Tricks</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/running-tests/#common-command-combinations">Common Command Combinations</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/running-tests/#next-steps">Next Steps</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/testing/test-types/">Test Types</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/test-types/#overview">Overview</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/test-types/#test-markers">Test Markers</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/test-types/#unit-tests">Unit Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/test-types/#integration-tests">Integration Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/test-types/#gui-tests">GUI Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/test-types/#gpu-tests">GPU Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/test-types/#slow-tests">Slow Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/test-types/#special-markers">Special Markers</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/test-types/#combining-markers">Combining Markers</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/test-types/#test-selection-examples">Test Selection Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/test-types/#summary">Summary</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/test-types/#next-steps">Next Steps</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/testing/coverage-reports/">Coverage Reports</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/coverage-reports/#what-is-coverage">What is Coverage?</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/coverage-reports/#coverage-targets">Coverage Targets</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/coverage-reports/#generating-coverage-reports">Generating Coverage Reports</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/coverage-reports/#terminal-output">Terminal Output</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/coverage-reports/#html-coverage-report">HTML Coverage Report</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/coverage-reports/#codecov-dashboard">Codecov Dashboard</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/coverage-reports/#branch-coverage">Branch Coverage</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/coverage-reports/#analyzing-coverage-gaps">Analyzing Coverage Gaps</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/coverage-reports/#coverage-configuration">Coverage Configuration</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/coverage-reports/#best-practices">Best Practices</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/coverage-reports/#troubleshooting">Troubleshooting</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/coverage-reports/#next-steps">Next Steps</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/testing/gui-testing/">GUI Testing</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/gui-testing/#why-hybrid-testing">Why Hybrid Testing?</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/gui-testing/#streamlit-apptest">Streamlit AppTest</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/gui-testing/#selenium-webdriver">Selenium WebDriver</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/gui-testing/#hybrid-testing-strategy">Hybrid Testing Strategy</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/gui-testing/#best-practices">Best Practices</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/gui-testing/#troubleshooting">Troubleshooting</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/gui-testing/#next-steps">Next Steps</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/testing/writing-tests/">Writing Tests</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/writing-tests/#table-of-contents">Table of Contents</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/writing-tests/#getting-started">Getting Started</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/writing-tests/#test-structure">Test Structure</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/writing-tests/#naming-conventions">Naming Conventions</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/writing-tests/#writing-unit-tests">Writing Unit Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/writing-tests/#writing-integration-tests">Writing Integration Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/writing-tests/#writing-gui-tests">Writing GUI Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/writing-tests/#using-fixtures">Using Fixtures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/writing-tests/#assertions-and-validation">Assertions and Validation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/writing-tests/#mocking-and-patching">Mocking and Patching</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/writing-tests/#documentation">Documentation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/writing-tests/#code-review-checklist">Code Review Checklist</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/writing-tests/#examples">Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/writing-tests/#getting-help">Getting Help</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/testing/test-fixtures/">Test Fixtures</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/test-fixtures/#what-are-fixtures">What are Fixtures?</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/test-fixtures/#available-fixtures">Available Fixtures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/test-fixtures/#fixture-scopes">Fixture Scopes</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/test-fixtures/#creating-custom-fixtures">Creating Custom Fixtures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/test-fixtures/#fixture-composition">Fixture Composition</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/test-fixtures/#parametrized-fixtures">Parametrized Fixtures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/test-fixtures/#fixture-cleanup">Fixture Cleanup</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/test-fixtures/#fixture-best-practices">Fixture Best Practices</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/test-fixtures/#finding-available-fixtures">Finding Available Fixtures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/test-fixtures/#examples">Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/test-fixtures/#see-also">See Also</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/testing/ci-cd/">CI/CD Integration</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/ci-cd/#overview">Overview</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/ci-cd/#github-actions-workflow">GitHub Actions Workflow</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/ci-cd/#test-matrix">Test Matrix</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/ci-cd/#ci-jobs">CI Jobs</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/ci-cd/#local-ci-simulation">Local CI Simulation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/ci-cd/#pull-request-workflow">Pull Request Workflow</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/ci-cd/#ci-configuration-details">CI Configuration Details</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/ci-cd/#troubleshooting-ci-failures">Troubleshooting CI Failures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/ci-cd/#advanced-ci-workflows">Advanced CI Workflows</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/ci-cd/#ci-badges">CI Badges</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/ci-cd/#self-hosted-runners">Self-Hosted Runners</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/ci-cd/#best-practices">Best Practices</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/ci-cd/#monitoring-ci-performance">Monitoring CI Performance</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/ci-cd/#see-also">See Also</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/testing/performance/">Performance</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/performance/#overview">Overview</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/performance/#test-execution-times">Test Execution Times</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/performance/#measuring-performance">Measuring Performance</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/performance/#performance-markers">Performance Markers</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/performance/#memory-profiling">Memory Profiling</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/performance/#profiling">Profiling</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/performance/#parallel-execution-performance">Parallel Execution Performance</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/performance/#gpu-performance">GPU Performance</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/performance/#regression-testing">Regression Testing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/performance/#optimization-strategies">Optimization Strategies</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/performance/#performance-testing-best-practices">Performance Testing Best Practices</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/performance/#performance-regression-detection">Performance Regression Detection</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/performance/#resource-monitoring">Resource Monitoring</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/performance/#see-also">See Also</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/testing/troubleshooting/">Troubleshooting</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/troubleshooting/#table-of-contents">Table of Contents</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/troubleshooting/#test-discovery-issues">Test Discovery Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/troubleshooting/#test-execution-failures">Test Execution Failures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/troubleshooting/#fixture-issues">Fixture Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/troubleshooting/#marker-issues">Marker Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/troubleshooting/#import-and-module-issues">Import and Module Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/troubleshooting/#parallel-execution-issues">Parallel Execution Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/troubleshooting/#coverage-issues">Coverage Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/troubleshooting/#gui-testing-issues">GUI Testing Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/troubleshooting/#performance-issues">Performance Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/troubleshooting/#debugging-tips">Debugging Tips</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/troubleshooting/#getting-help">Getting Help</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/troubleshooting/#see-also">See Also</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/testing/examples/">Examples</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/examples/#table-of-contents">Table of Contents</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/examples/#unit-test-examples">Unit Test Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/examples/#integration-test-examples">Integration Test Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/examples/#gui-test-examples">GUI Test Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/examples/#gpu-test-examples">GPU Test Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/examples/#parametrized-test-examples">Parametrized Test Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/examples/#fixture-usage-examples">Fixture Usage Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/examples/#mock-and-patch-examples">Mock and Patch Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/examples/#complete-test-module-example">Complete Test Module Example</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/testing/examples/#see-also">See Also</a>
+    </li>
+    </ul>
+                </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="/biofile-segmentation/environment-setup/">Environment Setup</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/environment-setup/#table-of-contents">Table of Contents</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/environment-setup/#why-two-environments">Why Two Environments?</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/environment-setup/#quick-setup">Quick Setup</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/#test-statistics">Test Statistics</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/environment-setup/#prerequisites">Prerequisites</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/#test-categories">Test Categories</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/environment-setup/#installation">Installation</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/#documentation-structure">Documentation Structure</a>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/environment-setup/#detailed-setup">Detailed Setup</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/#core-guides">Core Guides</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/environment-setup/#step-1-install-conda">Step 1: Install Conda</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/#gui-testing">GUI Testing</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/environment-setup/#step-2-create-cellpose-3-environment">Step 2: Create Cellpose 3 Environment</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/#contributing">Contributing</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/#advanced-topics">Advanced Topics</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/environment-setup/#step-3-create-main-bfs2-environment">Step 3: Create Main BFS2 Environment</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/#quick-reference">Quick Reference</a>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/environment-setup/#environment-management">Environment Management</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/#run-tests-by-type">Run Tests by Type</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/environment-setup/#activating-environments">Activating Environments</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/#get-coverage">Get Coverage</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/environment-setup/#switching-environments">Switching Environments</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/#run-in-parallel">Run in Parallel</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/environment-setup/#listing-environments">Listing Environments</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/environment-setup/#updating-environments">Updating Environments</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/environment-setup/#removing-environments">Removing Environments</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/#status-badges">Status Badges</a>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/environment-setup/#verification">Verification</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/environment-setup/#complete-verification-script">Complete Verification Script</a>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/#need-help">Need Help?</a>
+        </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/#contributing_1">Contributing</a>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/environment-setup/#troubleshooting">Troubleshooting</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/environment-setup/#environment-creation-fails">Environment Creation Fails</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/environment-setup/#wrong-cellpose-version">Wrong Cellpose Version</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/environment-setup/#import-errors">Import Errors</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/environment-setup/#gpu-not-detected">GPU Not Detected</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/environment-setup/#advanced-configuration">Advanced Configuration</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/environment-setup/#custom-environment-location">Custom Environment Location</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/environment-setup/#minimal-installation-core-only">Minimal Installation (Core Only)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/environment-setup/#adding-development-tools">Adding Development Tools</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/environment-setup/#environment-file-reference">Environment File Reference</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/environment-setup/#environment-cp3yml">environment-cp3.yml</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/environment-setup/#environment-bfsyml">environment-BFS.yml</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/environment-setup/#environment-bfs-gpuyml">environment-BFS-gpu.yml</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/environment-setup/#best-practices">Best Practices</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/environment-setup/#do">DO:</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/environment-setup/#dont">DON'T:</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/environment-setup/#quick-reference-card">Quick Reference Card</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/environment-setup/#next-steps">Next Steps</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/environment-setup/#support">Support</a>
     </li>
     </ul>
                   </li>
-                  <li class="toctree-l1"><a class="reference internal" href="/bfs2_refactor/testing/running-tests/">Running Tests</a>
+                  <li class="toctree-l1"><a class="reference internal" href="/biofile-segmentation/contributing/">Contributing</a>
     <ul>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/running-tests/#basic-commands">Basic Commands</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/running-tests/#run-all-tests">Run All Tests</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/running-tests/#run-specific-tests">Run Specific Tests</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/running-tests/#filter-by-name-pattern">Filter by Name Pattern</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/running-tests/#test-markers">Test Markers</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/running-tests/#available-markers">Available Markers</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/running-tests/#using-markers">Using Markers</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/running-tests/#marker-examples">Marker Examples</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/running-tests/#coverage-options">Coverage Options</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/running-tests/#basic-coverage">Basic Coverage</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/running-tests/#coverage-report-formats">Coverage Report Formats</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/running-tests/#viewing-html-reports">Viewing HTML Reports</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/running-tests/#coverage-for-specific-modules">Coverage for Specific Modules</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/running-tests/#parallel-execution">Parallel Execution</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/running-tests/#auto-detect-cpu-cores">Auto-Detect CPU Cores</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/running-tests/#specify-worker-count">Specify Worker Count</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/running-tests/#parallel-coverage">Parallel + Coverage</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/running-tests/#output-control">Output Control</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/running-tests/#verbosity">Verbosity</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/running-tests/#progress-display">Progress Display</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/running-tests/#failure-handling">Failure Handling</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/running-tests/#stop-on-failure">Stop on Failure</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/running-tests/#re-run-failed-tests">Re-run Failed Tests</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/running-tests/#debugging">Debugging</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/running-tests/#timeout-configuration">Timeout Configuration</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/running-tests/#global-timeout">Global Timeout</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/running-tests/#per-test-timeout">Per-Test Timeout</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/running-tests/#selection-and-filtering">Selection and Filtering</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/running-tests/#by-collection">By Collection</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/running-tests/#by-status">By Status</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/running-tests/#practical-examples">Practical Examples</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/running-tests/#development-workflow">Development Workflow</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/running-tests/#pre-commit-checks">Pre-Commit Checks</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/running-tests/#full-test-suite">Full Test Suite</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/running-tests/#cicd-simulation">CI/CD Simulation</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/running-tests/#debugging-specific-failure">Debugging Specific Failure</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/running-tests/#environment-variables">Environment Variables</a>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/running-tests/#configuration-files">Configuration Files</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/running-tests/#pytestini">pytest.ini</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/running-tests/#pyprojecttoml">pyproject.toml</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/running-tests/#tips-and-tricks">Tips and Tricks</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/running-tests/#speed-up-test-runs">Speed Up Test Runs</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/running-tests/#better-output">Better Output</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/running-tests/#coverage-tips">Coverage Tips</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/running-tests/#common-command-combinations">Common Command Combinations</a>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/running-tests/#next-steps">Next Steps</a>
-    </li>
-    </ul>
-                  </li>
-                  <li class="toctree-l1"><a class="reference internal" href="/bfs2_refactor/testing/test-types/">Test Types</a>
-    <ul>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/test-types/#overview">Overview</a>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/test-types/#test-markers">Test Markers</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-types/#available-markers">Available Markers</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-types/#usage">Usage</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/test-types/#unit-tests">Unit Tests</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-types/#characteristics">Characteristics</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-types/#when-to-use">When to Use</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-types/#example-parameter-parsing">Example: Parameter Parsing</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-types/#example-coordinate-calculation">Example: Coordinate Calculation</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-types/#best-practices-for-unit-tests">Best Practices for Unit Tests</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/test-types/#integration-tests">Integration Tests</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-types/#characteristics_1">Characteristics</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-types/#when-to-use_1">When to Use</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-types/#example-end-to-end-crop">Example: End-to-End Crop</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-types/#example-parameter-roundtrip">Example: Parameter Roundtrip</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-types/#example-multi-step-pipeline">Example: Multi-Step Pipeline</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-types/#best-practices-for-integration-tests">Best Practices for Integration Tests</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/test-types/#gui-tests">GUI Tests</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-types/#characteristics_2">Characteristics</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-types/#when-to-use_2">When to Use</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-types/#example-apptest-fast">Example: AppTest (Fast)</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-types/#example-selenium-comprehensive">Example: Selenium (Comprehensive)</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/test-types/#gpu-tests">GPU Tests</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-types/#characteristics_3">Characteristics</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-types/#when-to-use_3">When to Use</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-types/#example-gpu-detection">Example: GPU Detection</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-types/#example-cellpose-gpu-mode">Example: Cellpose GPU Mode</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-types/#auto-skip-configuration">Auto-Skip Configuration</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/test-types/#slow-tests">Slow Tests</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-types/#characteristics_4">Characteristics</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-types/#when-to-use_4">When to Use</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-types/#example-full-pipeline">Example: Full Pipeline</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-types/#skipping-slow-tests">Skipping Slow Tests</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/test-types/#special-markers">Special Markers</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-types/#requires_cellpose">requires_cellpose</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-types/#requires_data">requires_data</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/test-types/#combining-markers">Combining Markers</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-types/#multiple-markers">Multiple Markers</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-types/#conditional-skip">Conditional Skip</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/test-types/#test-selection-examples">Test Selection Examples</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-types/#development-workflow">Development Workflow</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-types/#cicd-workflow">CI/CD Workflow</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-types/#debugging">Debugging</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/test-types/#summary">Summary</a>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/test-types/#next-steps">Next Steps</a>
-    </li>
-    </ul>
-                  </li>
-                  <li class="toctree-l1"><a class="reference internal" href="/bfs2_refactor/testing/coverage-reports/">Coverage Reports</a>
-    <ul>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/coverage-reports/#what-is-coverage">What is Coverage?</a>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/coverage-reports/#coverage-targets">Coverage Targets</a>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/coverage-reports/#generating-coverage-reports">Generating Coverage Reports</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/coverage-reports/#quick-start">Quick Start</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/coverage-reports/#report-formats">Report Formats</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/coverage-reports/#terminal-output">Terminal Output</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/coverage-reports/#basic-terminal-report">Basic Terminal Report</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/coverage-reports/#terminal-report-with-missing-lines">Terminal Report with Missing Lines</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/coverage-reports/#html-coverage-report">HTML Coverage Report</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/coverage-reports/#overview-page">Overview Page</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/coverage-reports/#detailed-file-view">Detailed File View</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/coverage-reports/#interpreting-the-report">Interpreting the Report</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/coverage-reports/#codecov-dashboard">Codecov Dashboard</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/coverage-reports/#web-interface">Web Interface</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/coverage-reports/#pr-comments">PR Comments</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/coverage-reports/#coverage-diff">Coverage Diff</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/coverage-reports/#branch-coverage">Branch Coverage</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/coverage-reports/#what-are-branches">What are Branches?</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/coverage-reports/#viewing-branch-coverage">Viewing Branch Coverage</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/coverage-reports/#improving-branch-coverage">Improving Branch Coverage</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/coverage-reports/#analyzing-coverage-gaps">Analyzing Coverage Gaps</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/coverage-reports/#finding-untested-code">Finding Untested Code</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/coverage-reports/#prioritizing-coverage-work">Prioritizing Coverage Work</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/coverage-reports/#example-analysis">Example Analysis</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/coverage-reports/#coverage-configuration">Coverage Configuration</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/coverage-reports/#pyprojecttoml">pyproject.toml</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/coverage-reports/#excluding-code-from-coverage">Excluding Code from Coverage</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/coverage-reports/#best-practices">Best Practices</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/coverage-reports/#do">DO</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/coverage-reports/#dont">DON'T</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/coverage-reports/#coverage-quality">Coverage ≠ Quality</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/coverage-reports/#troubleshooting">Troubleshooting</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/coverage-reports/#coverage-not-calculated">Coverage Not Calculated</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/coverage-reports/#missing-coverage-data">Missing Coverage Data</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/coverage-reports/#html-report-not-generated">HTML Report Not Generated</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/coverage-reports/#next-steps">Next Steps</a>
-    </li>
-    </ul>
-                  </li>
-                  <li class="toctree-l1"><a class="reference internal" href="/bfs2_refactor/testing/gui-testing/">GUI Testing</a>
-    <ul>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/gui-testing/#why-hybrid-testing">Why Hybrid Testing?</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/gui-testing/#tool-comparison">Tool Comparison</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/gui-testing/#streamlit-apptest">Streamlit AppTest</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/gui-testing/#when-to-use">When to Use</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/gui-testing/#installation">Installation</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/gui-testing/#basic-usage">Basic Usage</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/gui-testing/#widget-interaction">Widget Interaction</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/gui-testing/#form-submission">Form Submission</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/gui-testing/#session-state-testing">Session State Testing</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/gui-testing/#error-handling">Error Handling</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/gui-testing/#complete-apptest-example">Complete AppTest Example</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/gui-testing/#selenium-webdriver">Selenium WebDriver</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/gui-testing/#when-to-use_1">When to Use</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/gui-testing/#installation_1">Installation</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/gui-testing/#basic-setup">Basic Setup</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/gui-testing/#browser-interaction">Browser Interaction</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/gui-testing/#hybrid-testing-strategy">Hybrid Testing Strategy</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/gui-testing/#decision-matrix">Decision Matrix</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/gui-testing/#example-test-suite-structure">Example Test Suite Structure</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/gui-testing/#combined-example">Combined Example</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/gui-testing/#best-practices">Best Practices</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/gui-testing/#apptest">AppTest</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/gui-testing/#selenium">Selenium</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/gui-testing/#troubleshooting">Troubleshooting</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/gui-testing/#apptest-issues">AppTest Issues</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/gui-testing/#selenium-issues">Selenium Issues</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/gui-testing/#next-steps">Next Steps</a>
-    </li>
-    </ul>
-                  </li>
-                  <li class="toctree-l1"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/">Writing Tests</a>
-    <ul>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/#table-of-contents">Table of Contents</a>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/#getting-started">Getting Started</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/#prerequisites">Prerequisites</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/#development-workflow">Development Workflow</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/#test-structure">Test Structure</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/#directory-layout">Directory Layout</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/#file-organization">File Organization</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/#naming-conventions">Naming Conventions</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/#test-files">Test Files</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/#test-functions">Test Functions</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/#test-classes-optional">Test Classes (Optional)</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/#writing-unit-tests">Writing Unit Tests</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/#basic-structure">Basic Structure</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/#using-arrange-act-assert-pattern">Using Arrange-Act-Assert Pattern</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/#testing-edge-cases">Testing Edge Cases</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/#parametrized-tests">Parametrized Tests</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/#testing-exceptions">Testing Exceptions</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/#testing-with-numpy-arrays">Testing with NumPy Arrays</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/#writing-integration-tests">Writing Integration Tests</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/#file-io-tests">File I/O Tests</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/#pipeline-tests">Pipeline Tests</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/#testing-error-propagation">Testing Error Propagation</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/#writing-gui-tests">Writing GUI Tests</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/#streamlit-apptest">Streamlit AppTest</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/#selenium-tests">Selenium Tests</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/#using-fixtures">Using Fixtures</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/#shared-fixtures-conftestpy">Shared Fixtures (conftest.py)</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/#using-fixtures-in-tests">Using Fixtures in Tests</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/#custom-fixtures">Custom Fixtures</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/#assertions-and-validation">Assertions and Validation</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/#basic-assertions">Basic Assertions</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/#numpy-array-assertions">NumPy Array Assertions</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/#file-and-path-assertions">File and Path Assertions</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/#custom-assertions">Custom Assertions</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/#mocking-and-patching">Mocking and Patching</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/#using-unittestmock">Using unittest.mock</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/#patching-functions">Patching Functions</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/#monkeypatching-with-pytest">Monkeypatching with pytest</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/#documentation">Documentation</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/#docstring-format">Docstring Format</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/#inline-comments">Inline Comments</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/#code-review-checklist">Code Review Checklist</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/#functionality">Functionality</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/#organization">Organization</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/#markers">Markers</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/#quality">Quality</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/#documentation_1">Documentation</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/#coverage">Coverage</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/#performance">Performance</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/#examples">Examples</a>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/writing-tests/#getting-help">Getting Help</a>
-    </li>
-    </ul>
-                  </li>
-                  <li class="toctree-l1"><a class="reference internal" href="/bfs2_refactor/testing/test-fixtures/">Test Fixtures</a>
-    <ul>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/test-fixtures/#what-are-fixtures">What are Fixtures?</a>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/test-fixtures/#available-fixtures">Available Fixtures</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-fixtures/#data-fixtures">Data Fixtures</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-fixtures/#file-system-fixtures">File System Fixtures</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-fixtures/#parameter-fixtures">Parameter Fixtures</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-fixtures/#gpu-fixtures">GPU Fixtures</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-fixtures/#mock-fixtures">Mock Fixtures</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-fixtures/#gui-fixtures">GUI Fixtures</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/test-fixtures/#fixture-scopes">Fixture Scopes</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-fixtures/#function-scope-default">Function Scope (Default)</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-fixtures/#module-scope">Module Scope</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-fixtures/#session-scope">Session Scope</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/test-fixtures/#creating-custom-fixtures">Creating Custom Fixtures</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-fixtures/#in-test-file">In Test File</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-fixtures/#in-conftestpy">In conftest.py</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/test-fixtures/#fixture-composition">Fixture Composition</a>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/test-fixtures/#parametrized-fixtures">Parametrized Fixtures</a>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/test-fixtures/#fixture-cleanup">Fixture Cleanup</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-fixtures/#using-yield">Using yield</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-fixtures/#using-finalizer">Using finalizer</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/test-fixtures/#fixture-best-practices">Fixture Best Practices</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-fixtures/#do">DO:</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-fixtures/#dont">DON'T:</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/test-fixtures/#finding-available-fixtures">Finding Available Fixtures</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-fixtures/#list-all-fixtures">List all fixtures</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-fixtures/#list-fixtures-in-specific-file">List fixtures in specific file</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-fixtures/#search-for-specific-fixture">Search for specific fixture</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/test-fixtures/#examples">Examples</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/test-fixtures/#complete-example-testing-file-processing">Complete Example: Testing File Processing</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/test-fixtures/#see-also">See Also</a>
-    </li>
-    </ul>
-                  </li>
-                  <li class="toctree-l1"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/">CI/CD Integration</a>
-    <ul>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#overview">Overview</a>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#github-actions-workflow">GitHub Actions Workflow</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#configuration-file">Configuration File</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#workflow-triggers">Workflow Triggers</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#test-matrix">Test Matrix</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#platform-python-version-matrix">Platform × Python Version Matrix</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#why-matrix-testing">Why Matrix Testing?</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#ci-jobs">CI Jobs</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#job-1-unit-integration-tests">Job 1: Unit &amp; Integration Tests</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#job-2-gpu-tests-ubuntu-only">Job 2: GPU Tests (Ubuntu only)</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#job-3-linting">Job 3: Linting</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#job-4-type-checking">Job 4: Type Checking</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#job-5-documentation-build">Job 5: Documentation Build</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#job-6-coverage-report">Job 6: Coverage Report</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#local-ci-simulation">Local CI Simulation</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#run-same-tests-as-ci">Run Same Tests as CI</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#pre-commit-hook">Pre-Commit Hook</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#pull-request-workflow">Pull Request Workflow</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#1-create-feature-branch">1. Create Feature Branch</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#2-make-changes">2. Make Changes</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#3-run-tests-locally">3. Run Tests Locally</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#4-format-and-lint">4. Format and Lint</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#5-commit-and-push">5. Commit and Push</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#6-create-pull-request">6. Create Pull Request</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#7-ci-runs-automatically">7. CI Runs Automatically</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#8-review-ci-results">8. Review CI Results</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#9-fix-failures">9. Fix Failures</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#10-merge">10. Merge</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#ci-configuration-details">CI Configuration Details</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#ubuntu-runner">Ubuntu Runner</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#windows-runner">Windows Runner</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#macos-runner">macOS Runner</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#troubleshooting-ci-failures">Troubleshooting CI Failures</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#test-failures">Test Failures</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#linting-failures">Linting Failures</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#formatting-failures">Formatting Failures</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#coverage-decrease">Coverage Decrease</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#documentation-build-failure">Documentation Build Failure</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#advanced-ci-workflows">Advanced CI Workflows</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#nightly-builds">Nightly Builds</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#release-workflow">Release Workflow</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#dependency-updates">Dependency Updates</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#ci-badges">CI Badges</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#tests-badge">Tests Badge</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#coverage-badge">Coverage Badge</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#documentation-badge">Documentation Badge</a>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/contributing/#table-of-contents">Table of Contents</a>
     </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#self-hosted-runners">Self-Hosted Runners</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#why-self-hosted">Why Self-Hosted?</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#setting-up-gpu-runner">Setting Up GPU Runner</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#best-practices">Best Practices</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#do">DO:</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#dont">DON'T:</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#monitoring-ci-performance">Monitoring CI Performance</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#ci-dashboard">CI Dashboard</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#optimization-strategies">Optimization Strategies</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/ci-cd/#see-also">See Also</a>
-    </li>
-    </ul>
-                  </li>
-                  <li class="toctree-l1"><a class="reference internal" href="/bfs2_refactor/testing/performance/">Performance</a>
-    <ul>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/performance/#overview">Overview</a>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/performance/#test-execution-times">Test Execution Times</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/performance/#current-performance">Current Performance</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/performance/#measuring-performance">Measuring Performance</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/performance/#basic-timing">Basic Timing</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/performance/#using-pytest-benchmark">Using pytest-benchmark</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/performance/#performance-markers">Performance Markers</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/performance/#creating-performance-tests">Creating Performance Tests</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/performance/#memory-profiling">Memory Profiling</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/performance/#using-memory_profiler">Using memory_profiler</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/performance/#memory-tracking-in-tests">Memory Tracking in Tests</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/performance/#profiling">Profiling</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/performance/#cprofile">cProfile</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/performance/#line-profiler">Line Profiler</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/performance/#parallel-execution-performance">Parallel Execution Performance</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/performance/#speedup-measurement">Speedup Measurement</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/performance/#pytest-xdist-performance">pytest-xdist Performance</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/performance/#gpu-performance">GPU Performance</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/performance/#gpu-vs-cpu-comparison">GPU vs CPU Comparison</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/performance/#regression-testing">Regression Testing</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/performance/#tracking-performance-over-time">Tracking Performance Over Time</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/performance/#continuous-performance-monitoring">Continuous Performance Monitoring</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/performance/#optimization-strategies">Optimization Strategies</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/performance/#1-vectorization">1. Vectorization</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/performance/#2-parallel-processing">2. Parallel Processing</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/performance/#3-lazy-loading">3. Lazy Loading</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/performance/#4-caching">4. Caching</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/performance/#performance-testing-best-practices">Performance Testing Best Practices</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/performance/#do">DO:</a>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/contributing/#code-of-conduct">Code of Conduct</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/performance/#dont">DON'T:</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/performance/#performance-regression-detection">Performance Regression Detection</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/performance/#automated-alerts">Automated Alerts</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/performance/#resource-monitoring">Resource Monitoring</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/performance/#system-resource-usage">System Resource Usage</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/performance/#see-also">See Also</a>
-    </li>
-    </ul>
-                  </li>
-                  <li class="toctree-l1"><a class="reference internal" href="/bfs2_refactor/testing/troubleshooting/">Troubleshooting</a>
-    <ul>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/troubleshooting/#table-of-contents">Table of Contents</a>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/troubleshooting/#test-discovery-issues">Test Discovery Issues</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/troubleshooting/#no-tests-collected">No Tests Collected</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/troubleshooting/#tests-not-in-expected-location">Tests Not in Expected Location</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/troubleshooting/#test-execution-failures">Test Execution Failures</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/troubleshooting/#import-error-in-tests">Import Error in Tests</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/troubleshooting/#assertion-failures">Assertion Failures</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/troubleshooting/#flaky-tests">Flaky Tests</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/troubleshooting/#fixture-issues">Fixture Issues</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/troubleshooting/#fixture-not-found">Fixture Not Found</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/troubleshooting/#fixture-scope-issues">Fixture Scope Issues</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/troubleshooting/#marker-issues">Marker Issues</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/troubleshooting/#unknown-marker-warning">Unknown Marker Warning</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/troubleshooting/#tests-not-skipped-by-marker">Tests Not Skipped by Marker</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/troubleshooting/#import-and-module-issues">Import and Module Issues</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/troubleshooting/#modulenotfounderror">ModuleNotFoundError</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/troubleshooting/#circular-import">Circular Import</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/troubleshooting/#parallel-execution-issues">Parallel Execution Issues</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/troubleshooting/#tests-fail-with-n-auto">Tests Fail with -n auto</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/troubleshooting/#coverage-issues">Coverage Issues</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/troubleshooting/#coverage-report-shows-0">Coverage Report Shows 0%</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/troubleshooting/#coverage-report-missing-lines">Coverage Report Missing Lines</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/troubleshooting/#gui-testing-issues">GUI Testing Issues</a>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/contributing/#getting-started">Getting Started</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/troubleshooting/#streamlit-apptest-issues">Streamlit AppTest Issues</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/contributing/#1-fork-the-repository">1. Fork the Repository</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/troubleshooting/#selenium-issues">Selenium Issues</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/contributing/#2-set-up-development-environments">2. Set Up Development Environments</a>
     </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/troubleshooting/#performance-issues">Performance Issues</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/troubleshooting/#tests-take-too-long">Tests Take Too Long</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/contributing/#3-install-development-dependencies">3. Install Development Dependencies</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/troubleshooting/#out-of-memory">Out of Memory</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/contributing/#4-verify-installation">4. Verify Installation</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/troubleshooting/#debugging-tips">Debugging Tips</a>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/contributing/#development-workflow">Development Workflow</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/troubleshooting/#general-debugging-strategy">General Debugging Strategy</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/contributing/#branch-strategy">Branch Strategy</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/troubleshooting/#using-pdb">Using pdb</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/contributing/#commit-messages">Commit Messages</a>
     </li>
         </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/troubleshooting/#getting-help">Getting Help</a>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/troubleshooting/#see-also">See Also</a>
-    </li>
-    </ul>
-                  </li>
-                  <li class="toctree-l1"><a class="reference internal" href="/bfs2_refactor/testing/examples/">Examples</a>
-    <ul>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/examples/#table-of-contents">Table of Contents</a>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/examples/#unit-test-examples">Unit Test Examples</a>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/contributing/#testing-guidelines">Testing Guidelines</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/examples/#example-1-simple-function-test">Example 1: Simple Function Test</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/contributing/#running-tests">Running Tests</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/examples/#example-2-edge-case-testing">Example 2: Edge Case Testing</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/contributing/#writing-tests">Writing Tests</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/examples/#example-3-numpy-array-testing">Example 3: NumPy Array Testing</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/contributing/#test-coverage">Test Coverage</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/examples/#integration-test-examples">Integration Test Examples</a>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/contributing/#code-style">Code Style</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/examples/#example-4-file-io-integration-test">Example 4: File I/O Integration Test</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/examples/#example-5-multi-step-pipeline-test">Example 5: Multi-Step Pipeline Test</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/examples/#example-6-parameter-roundtrip-test">Example 6: Parameter Roundtrip Test</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/contributing/#python-style">Python Style</a>
     </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/examples/#gui-test-examples">GUI Test Examples</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/examples/#example-7-streamlit-apptest">Example 7: Streamlit AppTest</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/contributing/#style-guidelines">Style Guidelines</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/examples/#example-8-selenium-browser-test">Example 8: Selenium Browser Test</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/contributing/#import-organization">Import Organization</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/examples/#gpu-test-examples">GPU Test Examples</a>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/contributing/#submitting-changes">Submitting Changes</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/examples/#example-9-gpu-availability-test">Example 9: GPU Availability Test</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/contributing/#pull-request-process">Pull Request Process</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/examples/#example-10-gpu-vs-cpu-comparison">Example 10: GPU vs CPU Comparison</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/contributing/#pull-request-template">Pull Request Template</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/examples/#parametrized-test-examples">Parametrized Test Examples</a>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/contributing/#reporting-bugs">Reporting Bugs</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/examples/#example-11-multiple-input-formats">Example 11: Multiple Input Formats</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/examples/#example-12-multiple-crop-modes">Example 12: Multiple Crop Modes</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/contributing/#before-submitting">Before Submitting</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/examples/#example-13-error-cases">Example 13: Error Cases</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/contributing/#bug-report-template">Bug Report Template</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/examples/#fixture-usage-examples">Fixture Usage Examples</a>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/contributing/#requesting-features">Requesting Features</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/examples/#example-14-using-multiple-fixtures">Example 14: Using Multiple Fixtures</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/contributing/#feature-request-template">Feature Request Template</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/examples/#example-15-custom-fixture">Example 15: Custom Fixture</a>
-    </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/examples/#mock-and-patch-examples">Mock and Patch Examples</a>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/contributing/#documentation">Documentation</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/examples/#example-16-mocking-subprocess">Example 16: Mocking Subprocess</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/examples/#example-17-mocking-file-io">Example 17: Mocking File I/O</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/contributing/#updating-documentation">Updating Documentation</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/examples/#example-18-monkeypatching">Example 18: Monkeypatching</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/contributing/#building-documentation-locally">Building Documentation Locally</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/examples/#complete-test-module-example">Complete Test Module Example</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/testing/examples/#example-19-full-test-module">Example 19: Full Test Module</a>
-    </li>
-        </ul>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/contributing/#questions">Questions?</a>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/testing/examples/#see-also">See Also</a>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/contributing/#license">License</a>
     </li>
     </ul>
                   </li>
               </ul>
               <ul>
-                <li class="toctree-l1"><a class="reference internal" href="/bfs2_refactor/about/">About</a>
+                <li class="toctree-l1"><a class="reference internal" href="/biofile-segmentation/about/">About</a>
     <ul>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/about/#overview">Overview</a>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/about/#overview">Overview</a>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/about/#features">Features</a>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/about/#features">Features</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/about/#preprocessing">Preprocessing</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/about/#preprocessing">Preprocessing</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/about/#segmentation">Segmentation</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/about/#segmentation">Segmentation</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/about/#tracking">Tracking</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/about/#tracking">Tracking</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/about/#feature-extraction">Feature Extraction</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/about/#feature-extraction">Feature Extraction</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/about/#supported-formats">Supported Formats</a>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/about/#supported-formats">Supported Formats</a>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/about/#system-requirements">System Requirements</a>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/about/#system-requirements">System Requirements</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/about/#minimum">Minimum</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/about/#minimum">Minimum</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/about/#recommended">Recommended</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/about/#recommended">Recommended</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/about/#version-history">Version History</a>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/about/#version-history">Version History</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/bfs2_refactor/about/#v200-2025-11-01">v2.0.0 (2025-11-01)</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/about/#v200-2025-11-01">v2.0.0 (2025-11-01)</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/about/#license">License</a>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/about/#license">License</a>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/about/#citation">Citation</a>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/about/#citation">Citation</a>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/about/#contributors">Contributors</a>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/about/#contributors">Contributors</a>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="/bfs2_refactor/about/#contact">Contact</a>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/about/#contact">Contact</a>
     </li>
     </ul>
                 </li>
@@ -1358,13 +1176,13 @@
     <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap">
       <nav class="wy-nav-top" role="navigation" aria-label="Mobile navigation menu">
           <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
-          <a href="/bfs2_refactor/.">BFS2 Parameter Guide</a>
+          <a href="/biofile-segmentation/.">BFS2 Documentation</a>
         
       </nav>
       <div class="wy-nav-content">
         <div class="rst-content"><div role="navigation" aria-label="breadcrumbs navigation">
   <ul class="wy-breadcrumbs">
-    <li><a href="/bfs2_refactor/." class="icon icon-home" aria-label="Docs"></a></li>
+    <li><a href="/biofile-segmentation/." class="icon icon-home" aria-label="Docs"></a></li>
     <li class="wy-breadcrumbs-aside">
     </li>
   </ul>
@@ -1403,18 +1221,18 @@
   <span class="rst-current-version" data-toggle="rst-current-version">
     
         <span>
-          <a href="https://github.com/your-username/bfs2_refactor" class="fa fa-code-fork" style="color: #fcfcfc"> bfs2_refactor</a>
+          <a href="https://github.com/AllenCell/biofile-segmentation" class="fa fa-code-fork" style="color: #fcfcfc"> BFS</a>
         </span>
     
     
     
   </span>
 </div>
-    <script src="/bfs2_refactor/js/jquery-3.6.0.min.js"></script>
-    <script>var base_url = "/bfs2_refactor/";</script>
-    <script src="/bfs2_refactor/js/theme_extra.js"></script>
-    <script src="/bfs2_refactor/js/theme.js"></script>
-      <script src="/bfs2_refactor/search/main.js"></script>
+    <script src="/biofile-segmentation/js/jquery-3.6.0.min.js"></script>
+    <script>var base_url = "/biofile-segmentation/";</script>
+    <script src="/biofile-segmentation/js/theme_extra.js"></script>
+    <script src="/biofile-segmentation/js/theme.js"></script>
+      <script src="/biofile-segmentation/search/main.js"></script>
     <script>
         jQuery(function () {
             SphinxRtdTheme.Navigation.enable(true);
