@@ -5,6 +5,21 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.7.3](https://github.com/AllenCell/biofile-segmentation/compare/v2.7.2...v2.7.3) (2026-04-16)
+
+
+### Fixed
+
+* **preprocessing:** address CodeRabbit review issues and improve coverage ([5eacc82](https://github.com/AllenCell/biofile-segmentation/commit/5eacc8202da839696f9554429783a20d62219737))
+* **preprocessing:** address PR [#172](https://github.com/AllenCell/biofile-segmentation/issues/172) CI failure and CodeRabbit review ([da00058](https://github.com/AllenCell/biofile-segmentation/commit/da0005828d9e4c66c0937ae87f078d2dda2e20e1))
+* **preprocessing:** enforce absolute output_dir and check skip before worker setup ([ec420af](https://github.com/AllenCell/biofile-segmentation/commit/ec420aff1991b6268cdf50935a25e7b98c7b71b3))
+* **preprocessing:** enforce absolute output_dir and skip-check before worker setup ([84a6c70](https://github.com/AllenCell/biofile-segmentation/commit/84a6c7098c4f0ffafcca9573cca5e5143794b7e8))
+* **preprocessing:** guard feat_result KeyError and improve patch coverage ([7c02f20](https://github.com/AllenCell/biofile-segmentation/commit/7c02f20ecae3aed13a2b9e25efad956ac4a15519))
+* **preprocessing:** guard stale session-state paths and fix test naming ([e42361a](https://github.com/AllenCell/biofile-segmentation/commit/e42361ae4c748ff27c7a84fa5e319ab4e8b8111b))
+* **preprocessing:** pin inner z-attenuation scheduler to outer-assigned GPU ([df50caf](https://github.com/AllenCell/biofile-segmentation/commit/df50cafba01634213c05ed8dddcd89047e3f6fd4))
+* **preprocessing:** pin z-atten inner scheduler to outer-assigned GPU ([5b1b3b7](https://github.com/AllenCell/biofile-segmentation/commit/5b1b3b791029239574d68d7a02f8dcb197a66607))
+* **test:** use samefile() for Windows short-path comparison in z_attenuation test ([2aae823](https://github.com/AllenCell/biofile-segmentation/commit/2aae823b33f3ac1fdf53ce2e50b6876a26e7c135))
+
 ## [2.7.2](https://github.com/AllenCell/biofile-segmentation/compare/v2.7.1...v2.7.2) (2026-04-16)
 
 

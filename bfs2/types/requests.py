@@ -55,7 +55,8 @@ class BaseRequest:
         run_id: Unique identifier for this specific run
         config_path: Path to configuration file (for reproducibility)
         config_hash: Hash of configuration (auto-computed if config_path provided)
-        output_dir: Root directory for outputs
+        output_dir: Root directory for outputs (must be absolute, or relative with project_root set)
+        project_root: Project root used to anchor relative output_dir (required if output_dir is relative)
         dry_run: If True, validate inputs without processing
     """
 
@@ -63,15 +64,32 @@ class BaseRequest:
     run_id: str = field(default_factory=_generate_run_id)
     config_path: Path | None = None
     config_hash: str | None = None
-    output_dir: Path = field(default_factory=lambda: Path("project"))
+    output_dir: Path | str = field(default_factory=lambda: Path("project"))
+    project_root: Path | str | None = None
     dry_run: bool = False
 
     def __post_init__(self):
-        """Ensure paths are Path objects."""
+        """Ensure paths are Path objects and resolve output_dir to absolute."""
         if isinstance(self.output_dir, str):
             self.output_dir = Path(self.output_dir)
         if isinstance(self.config_path, str):
             self.config_path = Path(self.config_path)
+        if isinstance(self.project_root, str):
+            self.project_root = Path(self.project_root)
+        if self.project_root is not None and not self.project_root.is_absolute():
+            # A relative project_root would re-introduce the CWD-fallback bug
+            # this PR is removing. Require absolute up front.
+            raise ValueError(
+                f"project_root={self.project_root!r} is relative. "
+                f"Pass an absolute project_root before constructing the request."
+            )
+        if not self.output_dir.is_absolute():
+            if self.project_root is None:
+                raise ValueError(
+                    f"output_dir={self.output_dir!r} is relative and no project_root was provided. "
+                    f"Pass an absolute output_dir or set project_root so relative paths can be anchored."
+                )
+            self.output_dir = (self.project_root / self.output_dir).resolve()
 
 
 @dataclass

@@ -13,13 +13,15 @@ import pytest
 class TestRequestTypes:
     """Tests for request dataclasses."""
 
-    def test_segmentation_request_defaults(self):
+    @pytest.mark.unit
+    def test_segmentation_request_defaults(self, tmp_path):
         """Test SegmentationRequest default values."""
         from bfs2.types import SegmentationRequest
 
         request = SegmentationRequest(
             input_path=Path("test.nd2"),
             channel="DAPI",
+            output_dir=tmp_path,
         )
 
         assert request.model_type == "cpsam"
@@ -28,36 +30,42 @@ class TestRequestTypes:
         assert request.use_gpu is True
         assert request.use_3d is False  # Default seg_method is "2d_stitched"
 
-    def test_tracking_request_defaults(self):
+    @pytest.mark.unit
+    def test_tracking_request_defaults(self, tmp_path):
         """Test TrackingRequest default values."""
         from bfs2.types import TrackingRequest
 
         request = TrackingRequest(
             masks_dir=Path("masks"),
+            output_dir=tmp_path,
         )
 
         assert request.search_radius == 50.0
         assert request.gap_frames == 2
         assert request.min_track_length == 3
 
-    def test_feature_request_defaults(self):
+    @pytest.mark.unit
+    def test_feature_request_defaults(self, tmp_path):
         """Test FeatureRequest default values."""
         from bfs2.types import FeatureRequest
 
         request = FeatureRequest(
             masks_dir=Path("masks"),
             raw_dir=Path("raw"),
+            output_dir=tmp_path,
         )
 
         assert request.output_format == "parquet"
         assert request.use_gpu is True
 
-    def test_pipeline_request_stages(self):
+    @pytest.mark.unit
+    def test_pipeline_request_stages(self, tmp_path):
         """Test PipelineRequest stage configuration."""
         from bfs2.types import PipelineRequest
 
         request = PipelineRequest(
             input_path=Path("test.nd2"),
+            output_dir=tmp_path,
             stages=["segment", "track", "features"],
         )
 

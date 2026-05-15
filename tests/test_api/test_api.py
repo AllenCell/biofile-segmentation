@@ -681,9 +681,9 @@ class TestRequestDataclasses:
     """Tests for request dataclasses."""
 
     @pytest.mark.unit
-    def test_preprocess_request_defaults(self):
+    def test_preprocess_request_defaults(self, tmp_path):
         """Test PreprocessRequest default values."""
-        request = PreprocessRequest()
+        request = PreprocessRequest(output_dir=tmp_path)
 
         # Check auto-generated IDs
         assert request.analysis_id.startswith("analysis_")
@@ -699,6 +699,7 @@ class TestRequestDataclasses:
             analysis_id="analysis_123",
             run_id="run_456",
             input_path=tmp_path / "preprocessed",
+            output_dir=tmp_path,
             channel="DAPI",
             model_type="cyto3",
             use_gpu=True,
