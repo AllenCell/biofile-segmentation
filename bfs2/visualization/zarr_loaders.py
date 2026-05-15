@@ -448,25 +448,49 @@ def discover_zarr_subdirs(zarr_out_root: str) -> dict[str, str]:
     # Standard BFS2 mask subdirectory names
     mask_names = ["tracked", "segment", "masks", "segmented"]
 
+    mask_keywords = {"mask", "track", "segment", "tracked", "segmented"}
+
+    def _has_zarr_children(path: Path) -> bool:
+        try:
+            return any(p.suffix == ".zarr" for p in path.iterdir() if p.is_dir())
+        except OSError:
+            return False
+
+    def _classify(dir_path: Path) -> None:
+        name_lower = dir_path.name.lower()
+        if (
+            any(name_lower == m.lower() for m in mask_names)
+            or "track" in name_lower
+            or any(kw in name_lower for kw in mask_keywords)
+        ):
+            result["mask_dirs"].append(str(dir_path))
+            if not result["mask_dir"]:
+                result["mask_dir"] = str(dir_path)
+        elif any(name_lower == i.lower() for i in image_names) or name_lower in ("raw",):
+            result["image_dirs"].append(str(dir_path))
+            if not result["raw_dir"]:
+                result["raw_dir"] = str(dir_path)
+        else:
+            # Unknown subdir with zarrs — classify as image by default
+            result["image_dirs"].append(str(dir_path))
+            if not result["raw_dir"]:
+                result["raw_dir"] = str(dir_path)
+
     for subdir in root.iterdir():
         if not subdir.is_dir():
             continue
-        has_zarr = any(e.suffix == ".zarr" for e in subdir.iterdir() if e.is_dir())
-        if not has_zarr:
-            continue
-
-        name_lower = subdir.name.lower()
-        if any(name_lower == m.lower() for m in mask_names) or "track" in name_lower:
-            result["mask_dirs"].append(str(subdir))
-            if not result["mask_dir"]:
-                result["mask_dir"] = str(subdir)
-        elif any(name_lower == i.lower() for i in image_names) or name_lower in ("raw",):
-            result["image_dirs"].append(str(subdir))
-            if not result["raw_dir"]:
-                result["raw_dir"] = str(subdir)
+        if _has_zarr_children(subdir):
+            # Flat layout: ZarrOut/Raw/Position_S0.zarr
+            _classify(subdir)
         else:
-            # Unknown subdir with zarrs — classify as image by default
-            result["image_dirs"].append(str(subdir))
+            # Container layout: ZarrOut/preprocessed/<child>/Position_S0.zarr
+            try:
+                children = sorted(subdir.iterdir())
+            except OSError:
+                continue
+            for child in children:
+                if child.is_dir() and _has_zarr_children(child):
+                    _classify(child)
 
     print(
         f"[INFO] Discovered zarr subdirs in {zarr_out_root}: "

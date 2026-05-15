@@ -143,6 +143,17 @@ def load_classes_from_annotation_file(file_path):
         return None
 
 
+def _has_zarr_children(path: Path) -> bool:
+    """Check if *path* directly contains any ``.zarr`` subdirectories."""
+    try:
+        return any(p.suffix == ".zarr" for p in path.iterdir() if p.is_dir())
+    except OSError:
+        return False
+
+
+_MASK_KEYWORDS = {"mask", "track", "segment", "tracked", "segmented"}
+
+
 def scan_mask_directories(project_root: Path) -> list[tuple[str, str]]:
     """Scan project for available mask directories."""
     available = []
@@ -166,6 +177,30 @@ def scan_mask_directories(project_root: Path) -> list[tuple[str, str]]:
     masks_path = project_root / "Masks"
     if masks_path.exists():
         available.append(("Masks", "Masks"))
+
+    # Check for OME-Zarr postprocessing output (ZarrOut/{tracked,segment,...})
+    zarr_out = project_root / "ZarrOut"
+    if zarr_out.exists():
+        zarr_mask_subdirs = ["tracked", "segment", "segmented", "masks", "TRACK_zarr", "SEG_zarr"]
+        for sub_name in zarr_mask_subdirs:
+            sub_path = zarr_out / sub_name
+            if not sub_path.exists() or not sub_path.is_dir():
+                continue
+            if _has_zarr_children(sub_path):
+                available.append((f"OME-Zarr {sub_name}", f"ZarrOut/{sub_name}"))
+            else:
+                try:
+                    children = sorted(sub_path.iterdir())
+                except OSError:
+                    continue
+                for child in children:
+                    if child.is_dir() and _has_zarr_children(child):
+                        rel = f"ZarrOut/{sub_name}/{child.name}"
+                        available.append((f"OME-Zarr {sub_name}/{child.name}", rel))
+        for sub_name in ["TRACK_zarr", "SEG_zarr"]:
+            sub_path = project_root / sub_name
+            if sub_path.exists() and _has_zarr_children(sub_path):
+                available.append((f"OME-Zarr {sub_name}", sub_name))
 
     return available
 
@@ -193,6 +228,31 @@ def scan_image_directories(project_root: Path) -> list[tuple[str, str]]:
         dir_path = project_root / dir_name
         if dir_path.exists() and any(dir_path.rglob("*.tif")):
             available.append((display_name, dir_name))
+
+    # Check for OME-Zarr postprocessing output (ZarrOut/{Raw,preprocessed,...})
+    zarr_out = project_root / "ZarrOut"
+    if zarr_out.exists():
+        mask_skip = {"tracked", "segment", "segmented", "masks", "track_zarr", "seg_zarr"}
+        for subdir in zarr_out.iterdir():
+            if not subdir.is_dir():
+                continue
+            name_lower = subdir.name.lower()
+            if name_lower in mask_skip:
+                continue
+            if _has_zarr_children(subdir):
+                available.append((f"OME-Zarr {subdir.name}", f"ZarrOut/{subdir.name}"))
+            else:
+                try:
+                    children = sorted(subdir.iterdir())
+                except OSError:
+                    continue
+                for child in children:
+                    if not child.is_dir() or not _has_zarr_children(child):
+                        continue
+                    if any(kw in child.name.lower() for kw in _MASK_KEYWORDS):
+                        continue
+                    rel = f"ZarrOut/{subdir.name}/{child.name}"
+                    available.append((f"OME-Zarr {subdir.name}/{child.name}", rel))
 
     return available
 
