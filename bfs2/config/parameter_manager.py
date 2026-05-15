@@ -182,6 +182,8 @@ class ParameterManager:
             ("tracking", self.config.tracking),
             ("features", self.config.features),
             ("visualization", self.config.visualization),
+            ("classification", self.config.classification),
+            ("postprocess", self.config.postprocess),
         ]:
             add_stage(stage_name, stage_obj, stage_descriptions.get(stage_name, {}))
 
@@ -272,6 +274,8 @@ class ParameterManager:
             ("tracking", config.tracking),
             ("features", config.features),
             ("visualization", config.visualization),
+            ("classification", config.classification),
+            ("postprocess", config.postprocess),
         ]:
             if stage_name in params_by_stage:
                 set_fields(stage_obj, params_by_stage[stage_name])

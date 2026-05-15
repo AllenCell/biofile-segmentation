@@ -561,6 +561,76 @@ def collect_io_widgets() -> dict[str, str]:
     return _collect_from_session(keys)
 
 
+def collect_postprocessing_widgets() -> dict[str, str]:
+    """Collect all postprocessing widget values from session_state.
+
+    Returns:
+        Dictionary of postprocessing parameter names to string values.
+    """
+    keys = [
+        # OME-Zarr conversion
+        "post_xy_chunk",
+        "post_z_chunk",
+        "post_clevel",
+        "post_threads",
+        "post_workers",
+        "post_zarr_format",
+        "post_output_dir_name",
+        # Network copy
+        "post_network_base",
+        "post_copy_workers",
+        "post_overwrite",
+        # Manifest generation
+        "post_manifest_output",
+        "post_manifest_format",
+        "post_manifest_name",
+        # Folder selection filters
+        "post_include_image_folders",
+        "post_include_mask_folders",
+        "post_include_image_zarrs",
+        "post_include_mask_zarrs",
+        # Explicit folder selections
+        "post_selected_tiff_folders",
+        "post_selected_zarr_dirs",
+    ]
+    return _collect_from_session(keys)
+
+
+def collect_classification_widgets() -> dict[str, str]:
+    """Collect all classification widget values from session_state.
+
+    Returns:
+        Dictionary of classification parameter names to string values.
+    """
+    keys = [
+        # Training settings
+        "cls_model_type",
+        "cls_cv_folds",
+        "cls_normalize",
+        "cls_custom_classes",
+        "cls_use_top_features",
+        "cls_n_top_features",
+        # Prediction settings
+        "cls_min_confidence",
+        "cls_model_file",
+        "cls_features_file",
+        "cls_annotations_file",
+        # Annotation settings
+        "cls_template_source",
+        "cls_annotation_save_name",
+        "cls_annotation_image_sources",
+        "cls_annotation_mask_sources",
+        # Additional classification settings
+        "classify_type",
+        "classify_n_estimators",
+        "cls_template_type",
+        "cls_annotation_image_source",
+        "cls_annotation_mask_source",
+        "cls_ann_add_timestamp",
+    ]
+    return _collect_from_session(keys)
+
+
 def collect_all_widgets() -> dict[str, str]:
     """Collect all widget values from all processing stages.
 
@@ -573,4 +643,6 @@ def collect_all_widgets() -> dict[str, str]:
     all_widgets.update(collect_segment_widgets())
     all_widgets.update(collect_track_widgets())
     all_widgets.update(collect_features_widgets())
+    all_widgets.update(collect_postprocessing_widgets())
+    all_widgets.update(collect_classification_widgets())
     return all_widgets

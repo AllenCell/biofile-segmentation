@@ -496,6 +496,216 @@ class BFS2CLI:
 
         print(f"bfs2 {__version__}")
 
+    def _do_postprocess(
+        self,
+        project_path: Path,
+        output_dir_name: str = "ZarrOut",
+        xy_chunk: int = 1024,
+        z_chunk: int = 64,
+        clevel: int = 1,
+        threads: int = 8,
+        workers: int = 4,
+        zarr_format: int = 2,
+        voxel_xy_um: float | None = None,
+        voxel_z_um: float | None = None,
+        network_base: str = "",
+        copy_workers: int = 8,
+        overwrite: bool = False,
+        manifest_output: str = "",
+        manifest_format: str = "yaml",
+        manifest_name: str = "",
+        manifest_always: bool = False,
+        include_image_folders: bool = True,
+        include_mask_folders: bool = True,
+        include_image_zarrs: bool = True,
+        include_mask_zarrs: bool = True,
+        indent: str = "",
+    ) -> bool:
+        """Shared TIFF-to-OME-Zarr conversion, network copy, and manifest generation.
+
+        Returns True if all conversions succeeded, False if any failed.
+        """
+        from .postprocessing.omezarr_converter import convert_folder
+
+        zarr_output_base = project_path / output_dir_name
+
+        _MASK_KEYWORDS = {"mask", "track", "segment", "label", "tracked", "segmented"}
+
+        def _is_mask_folder(name: str) -> bool:
+            name_lower = name.lower()
+            return any(kw in name_lower for kw in _MASK_KEYWORDS)
+
+        tiff_dirs = [
+            d
+            for d in project_path.iterdir()
+            if d.is_dir()
+            and not d.name.startswith((".", "_"))
+            and d.name not in (output_dir_name, "configs", "manifest_logs", "FEATURES", "__pycache__")
+            and any(f.suffix.lower() in (".tif", ".tiff") for f in d.rglob("*") if f.is_file())
+            and (
+                (_is_mask_folder(d.name) and include_mask_folders)
+                or (not _is_mask_folder(d.name) and include_image_folders)
+            )
+        ]
+
+        failed_folders: list[str] = []
+        if not tiff_dirs:
+            print(f"{indent}No TIFF folders found for conversion; continuing with existing Zarr outputs.")
+        else:
+            print(f"{indent}Found {len(tiff_dirs)} TIFF folder(s) to convert")
+        for tiff_dir in tiff_dirs:
+            folder_output = zarr_output_base / tiff_dir.name
+            print(f"{indent}  Converting {tiff_dir.name}...")
+            try:
+                kw: dict = {
+                    "input_dir": str(tiff_dir),
+                    "output_dir": str(folder_output),
+                    "xy_chunk": xy_chunk,
+                    "z_chunk": z_chunk,
+                    "clevel": clevel,
+                    "threads": threads,
+                    "workers": workers,
+                    "zarr_format": zarr_format,
+                }
+                if voxel_xy_um is not None:
+                    kw["voxel_xy_um"] = voxel_xy_um
+                if voxel_z_um is not None:
+                    kw["voxel_z_um"] = voxel_z_um
+                convert_folder(**kw)
+                print(f"{indent}    {tiff_dir.name} converted")
+            except Exception as e:
+                print(f"{indent}    Conversion failed for {tiff_dir.name}: {e}")
+                failed_folders.append(tiff_dir.name)
+
+        if failed_folders:
+            print(f"{indent}  {len(failed_folders)} folder(s) failed: {', '.join(failed_folders)}")
+
+        def _filter_zarr_items(items: list) -> list:
+            if include_image_zarrs and include_mask_zarrs:
+                return items
+
+            def _zarr_is_mask(item: dict) -> bool:
+                # Check parent directory name from relative_path (e.g. "Masks/pos_001.zarr" → "Masks")
+                rel = item.get("relative_path", "")
+                parent = str(Path(rel).parent) if rel else ""
+                return _is_mask_folder(parent) or _is_mask_folder(item.get("name", ""))
+
+            return [
+                item
+                for item in items
+                if (
+                    (_zarr_is_mask(item) and include_mask_zarrs)
+                    or (not _zarr_is_mask(item) and include_image_zarrs)
+                )
+            ]
+
+        # Network copy
+        if network_base:
+            from .postprocessing.manifest_generator import copy_to_network, scan_zarr_outputs
+
+            zarr_items = _filter_zarr_items(scan_zarr_outputs(str(zarr_output_base), recursive=True))
+            if zarr_items:
+                print(f"{indent}  Copying {len(zarr_items)} zarr(s) to network...")
+                copy_summary = copy_to_network(
+                    source_dir=str(project_path),
+                    network_path=network_base,
+                    zarr_items=zarr_items,
+                    overwrite=overwrite,
+                    n_workers=copy_workers,
+                )
+                if copy_summary.get("failed", 0) > 0:
+                    print(f"{indent}  Network copy failed for {copy_summary['failed']} zarr(s)")
+                    for name, _reason in copy_summary.get("failed_items", []):
+                        failed_folders.append(f"copy:{name}")
+
+        # Manifest generation
+        if manifest_always or manifest_output or network_base:
+            from .postprocessing.manifest_generator import generate_manifest, scan_zarr_outputs
+
+            manifest_dir = (
+                Path(manifest_output) if manifest_output else project_path / "manifest_logs" / "manifests"
+            )
+            manifest_dir.mkdir(parents=True, exist_ok=True)
+            zarr_items = _filter_zarr_items(scan_zarr_outputs(str(zarr_output_base), recursive=True))
+            if zarr_items:
+                mname = manifest_name or project_path.name
+                ext = ".yaml" if manifest_format == "yaml" else ".csv"
+                out_file = manifest_dir / f"{mname}{ext}"
+                generate_manifest(
+                    zarr_items=zarr_items,
+                    output_path=out_file,
+                    format=manifest_format,
+                    network_base_path=network_base if network_base else None,
+                    manifest_name=mname,
+                )
+                print(f"{indent}  Manifest generated: {out_file}")
+
+        return not failed_folders
+
+    def postprocess(
+        self,
+        project_dir: str,
+        output_dir_name: str = "ZarrOut",
+        xy_chunk: int = 1024,
+        z_chunk: int = 64,
+        clevel: int = 1,
+        threads: int = 8,
+        workers: int = 4,
+        zarr_format: int = 2,
+        network_base: str = "",
+        copy_workers: int = 8,
+        manifest_format: str = "yaml",
+        manifest_name: str = "",
+    ) -> int:
+        """
+        Run postprocessing (OME-Zarr conversion, network copy, manifest).
+
+        Converts TIFF folders in project_dir to OME-Zarr format, optionally
+        copies to a network location and generates manifests.
+
+        Args:
+            project_dir: Project directory containing TIFF folders
+            output_dir_name: Subdirectory name for zarr output (default: ZarrOut)
+            xy_chunk: XY chunk size for zarr (default: 1024)
+            z_chunk: Z chunk size for zarr (default: 64)
+            clevel: Compression level 0-5 (default: 1)
+            threads: Threads per worker (default: 8)
+            workers: Parallel workers (default: 4)
+            zarr_format: Zarr format version 2 or 3 (default: 2)
+            network_base: Network path for copy (empty = skip)
+            copy_workers: Threads for network copy (default: 8)
+            manifest_format: Manifest format yaml or csv (default: yaml)
+            manifest_name: Short manifest name (default: project dir name)
+
+        Returns:
+            Exit code (0 = success, 1 = failure)
+        """
+        project_path = Path(project_dir)
+        if not project_path.is_dir():
+            print(f"Error: Project directory not found: {project_dir}")
+            return 1
+
+        ok = self._do_postprocess(
+            project_path=project_path,
+            output_dir_name=output_dir_name,
+            xy_chunk=xy_chunk,
+            z_chunk=z_chunk,
+            clevel=clevel,
+            threads=threads,
+            workers=workers,
+            zarr_format=zarr_format,
+            network_base=network_base,
+            copy_workers=copy_workers,
+            manifest_format=manifest_format,
+            manifest_name=manifest_name,
+            manifest_always=True,
+        )
+        if ok:
+            print("Postprocessing complete")
+            return 0
+        print("Postprocessing finished with errors")
+        return 1
+
     def service(
         self,
         host: str = "0.0.0.0",
@@ -689,6 +899,9 @@ class BFS2CLI:
             except Exception:
                 return default
 
+        # Track features path produced in this run for use in classify stage
+        features_path_from_run: Path | None = None
+
         # Run preprocessing if in stages
         if "preprocess" in stages:
             print("  Running preprocessing...")
@@ -790,7 +1003,102 @@ class BFS2CLI:
             if not result.success:
                 print(f"  Feature extraction failed: {result.error_message}")
                 return False
+            features_path_from_run = getattr(result, "features_path", None)
             print(f"  Features complete: {result.num_objects} objects, {result.num_features} features")
+
+        # Run classification if in stages
+        if "classify" in stages:
+            print("  Running classification...")
+            features_file = get_param("cls_features_file", "")
+            # Prefer the artifact produced by the features stage in this run
+            if not features_file and features_path_from_run:
+                features_file = str(features_path_from_run)
+            if not features_file:
+                # Auto-detect features file from output using configured format
+                feat_dir = output_path / "FEATURES"
+                if feat_dir.exists():
+                    fmt = get_param("feature_output_format", "parquet")
+                    ext_map = {"parquet": "*.parquet", "csv": "*.csv", "hdf5": "*.h5"}
+                    pattern = ext_map.get(fmt, "*.parquet")
+                    candidates = sorted(feat_dir.glob(pattern))
+                    if not candidates:
+                        # Fallback: try all supported formats
+                        for fallback_pattern in ("*.parquet", "*.csv", "*.h5"):
+                            candidates = sorted(feat_dir.glob(fallback_pattern))
+                            if candidates:
+                                break
+                    if candidates:
+                        features_file = str(candidates[-1])
+
+            if not features_file:
+                print("  Classification failed: no features file found in FEATURES/")
+                return False
+            else:
+                cls_request = ClassificationRequest(
+                    features_path=Path(features_file),
+                    output_dir=output_path,
+                    model_path=Path(get_param("cls_model_file", "")) if get_param("cls_model_file", "") else None,
+                    annotations_path=(
+                        Path(get_param("cls_annotations_file", "")) if get_param("cls_annotations_file", "") else None
+                    ),
+                    classifier_type=cast(
+                        "Literal['random_forest', 'gradient_boost', 'svm', 'ridge', 'logistic']",
+                        get_param("cls_model_type", "random_forest"),
+                    ),
+                    use_gpu=gpu,
+                )
+
+                result = run_classification(cls_request, progress_callback=_progress_callback if verbose else None)
+                if not result.success:
+                    print(f"  Classification failed: {result.error_message}")
+                    return False
+                print("  Classification complete")
+
+        def _get_optional_float(key: str) -> float | None:
+            raw = params.get(key)
+            if raw in (None, ""):
+                return None
+            try:
+                return float(raw)
+            except ValueError as exc:
+                raise ValueError(
+                    f"Invalid value for '{key}': {raw!r}. "
+                    f"Expected a numeric value in micrometers (e.g., 0.325). "
+                    f"Check your parameters CSV."
+                ) from exc
+
+        # Run postprocessing if in stages
+        if "postprocess" in stages:
+            print("  Running postprocessing (OME-Zarr conversion)...")
+            ok = self._do_postprocess(
+                project_path=output_path,
+                output_dir_name=get_param("post_output_dir_name", "ZarrOut"),
+                xy_chunk=get_param_int("post_xy_chunk", 1024),
+                z_chunk=get_param_int("post_z_chunk", 64),
+                clevel=get_param_int("post_clevel", 1),
+                threads=get_param_int("post_threads", 8),
+                workers=get_param_int("post_workers", 4),
+                zarr_format=get_param_int("post_zarr_format", 2),
+                voxel_xy_um=_get_optional_float("voxel_xy_um"),
+                voxel_z_um=_get_optional_float("voxel_z_um"),
+                network_base=get_param("post_network_base", ""),
+                copy_workers=get_param_int("post_copy_workers", 8),
+                overwrite=get_param_bool("post_overwrite", False),
+                manifest_always=get_param_bool("post_manifest", True),
+                manifest_output=get_param("post_manifest_output", ""),
+                manifest_format=get_param("post_manifest_format", "yaml"),
+                manifest_name=get_param("post_manifest_name", output_path.name),
+                include_image_folders=get_param_bool("post_include_image_folders", True),
+                include_mask_folders=get_param_bool("post_include_mask_folders", True),
+                include_image_zarrs=get_param_bool("post_include_image_zarrs", True),
+                include_mask_zarrs=get_param_bool("post_include_mask_zarrs", True),
+                indent="  ",
+            )
+            if ok:
+                print("  Postprocessing complete")
+            else:
+                print("  Postprocessing finished with errors")
+                return False
 
         return True
 

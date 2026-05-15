@@ -526,8 +526,94 @@ class VisualizationParameters:
 
 
 # ============================================================================
+# CLASSIFICATION PARAMETERS
+# ============================================================================
+
+
+@dataclass
+class ClassificationParameters:
+    """Classification parameters for cell state / mitotic stage prediction."""
+
+    # Core classifier settings
+    classify_type: str = "random_forest"
+    classify_n_estimators: int = 100
+    cls_model_type: str = "random_forest"
+    cls_cv_folds: int = 5
+    cls_normalize: str = "standard"  # standard, minmax, none
+    cls_template_type: str = "default"
+    cls_custom_classes: str = ""
+    cls_use_top_features: bool = False
+    cls_n_top_features: int = 50
+    cls_min_confidence: float = 0.5
+
+    # Annotation settings
+    cls_template_source: str = "Mitotic Stages (Default)"
+    cls_annotation_image_source: str = ""
+    cls_annotation_mask_source: str = ""
+    cls_annotation_save_name: str = "annotations"
+    cls_ann_add_timestamp: bool = True
+
+    # File paths
+    cls_model_file: str = ""
+    cls_features_file: str = ""
+    cls_annotations_file: str = ""
+    cls_annotation_image_sources: str = ""
+    cls_annotation_mask_sources: str = ""
+
+
+# ============================================================================
+# POSTPROCESSING PARAMETERS
+# ============================================================================
+
+
+@dataclass
+class PostprocessParameters:
+    """Postprocessing parameters for OME-Zarr conversion, network copy, and manifest generation."""
+
+    # Manifest settings
+    post_manifest: bool = True
+    post_manifest_params: bool = True
+    post_manifest_metadata: bool = True
+    post_manifest_provenance: bool = True
+    post_manifest_checksums: bool = False
+    post_manifest_format: str = "yaml"  # json, yaml, csv
+    post_manifest_output: str = ""
+    post_manifest_name: str = ""
+
+    # OME-Zarr export
+    post_zarr_export: bool = True
+    post_zarr_chunk: str = "auto"  # auto, 64, 128, 256, 512
+    post_zarr_compression: str = "blosc"  # blosc, zlib, none
+    post_zarr_pyramid: int = 4
+    post_export_raw: bool = True
+    post_export_preprocessed: bool = True
+    post_export_masks: bool = True
+
+    # Conversion settings
+    post_xy_chunk: int = 1024
+    post_z_chunk: int = 64
+    post_clevel: int = 1  # Compression level 0-5
+    post_threads: int = 8
+    post_workers: int = 4
+    post_zarr_format: int = 2  # Zarr format version (2 or 3)
+    post_output_dir_name: str = "ZarrOut"
+
+    # Network copy
+    post_network_base: str = ""
+    post_copy_workers: int = 8
+    post_overwrite: bool = False
+
+    # Folder filters
+    post_include_image_folders: bool = True
+    post_include_mask_folders: bool = True
+    post_include_image_zarrs: bool = True
+    post_include_mask_zarrs: bool = True
+
+
+# ============================================================================
 # COMPLETE CONFIGURATION
 # ============================================================================
+
 
 @dataclass
 class BFS2Configuration:
@@ -555,6 +641,8 @@ class BFS2Configuration:
     tracking: TrackingParameters = field(default_factory=TrackingParameters)
     features: FeatureExtractionParameters = field(default_factory=FeatureExtractionParameters)
     visualization: VisualizationParameters = field(default_factory=VisualizationParameters)
+    classification: ClassificationParameters = field(default_factory=ClassificationParameters)
+    postprocess: PostprocessParameters = field(default_factory=PostprocessParameters)
 
     @classmethod
     def from_defaults(cls, config_name: str = "standard") -> BFS2Configuration:
