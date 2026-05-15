@@ -156,9 +156,12 @@ try:
     from bioio import BioImage
 
     BIOIO_AVAILABLE = True
-except ImportError:
+except Exception as exc:
     BIOIO_AVAILABLE = False
-    logger.warning("bioio not available - 'all' channels mode will not work correctly")
+    logger.warning(
+        "bioio import failed (%s). Install/repair bioio to use denoise_channels='all'.",
+        type(exc).__name__,
+    )
 
 
 def get_expected_output_filename(raw_path: str, channel: int, timepoint: int, scene_idx: int | None) -> str:
@@ -299,29 +302,31 @@ def denoise_all_channels_task(
     else:
         base_args = ["--raw", str(raw_path), "--out", str(output_dir)]
 
-    base_args.extend([
-        "--channels",
-        channels_str,
-        "--max_workers",
-        str(threaded_workers),
-        "--file_workers",
-        str(file_workers),
-        "--black_offset",
-        str(black_offset),
-        "--eval_mode",
-        eval_mode,
-        "--tp_start",
-        str(tp_start),
-        "--tp_end",
-        str(tp_end),
-        "--tp_stride",
-        str(tp_stride),
-        "--tp_offset",
-        str(tp_offset),
-        "--threaded",
-        "--compression",
-        str(compression),
-    ])
+    base_args.extend(
+        [
+            "--channels",
+            channels_str,
+            "--max_workers",
+            str(threaded_workers),
+            "--file_workers",
+            str(file_workers),
+            "--black_offset",
+            str(black_offset),
+            "--eval_mode",
+            eval_mode,
+            "--tp_start",
+            str(tp_start),
+            "--tp_end",
+            str(tp_end),
+            "--tp_stride",
+            str(tp_stride),
+            "--tp_offset",
+            str(tp_offset),
+            "--threaded",
+            "--compression",
+            str(compression),
+        ]
+    )
 
     # Pass GPU device IDs to the runner for multi-GPU model loading.
     # Each GPU gets gpu_slots model instances for concurrent inference.

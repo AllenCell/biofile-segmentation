@@ -59,12 +59,14 @@ class TestFeatureWriter:
         writer = ParquetDatasetWriter(output_dir=output_dir)
 
         # Create test data
-        df = pd.DataFrame({
-            "object_id": [1, 2, 3],
-            "timepoint": [0, 0, 0],
-            "area": [100.0, 150.0, 200.0],
-            "intensity_mean": [50.0, 60.0, 70.0],
-        })
+        df = pd.DataFrame(
+            {
+                "object_id": [1, 2, 3],
+                "timepoint": [0, 0, 0],
+                "area": [100.0, 150.0, 200.0],
+                "intensity_mean": [50.0, 60.0, 70.0],
+            }
+        )
 
         writer.write_chunk(df)
         writer.finalize()
@@ -80,11 +82,13 @@ class TestFeatureWriter:
         writer = CsvChunkWriter(output_path=output_path)
 
         # Create test data
-        df = pd.DataFrame({
-            "object_id": [1, 2, 3],
-            "timepoint": [0, 0, 0],
-            "area": [100.0, 150.0, 200.0],
-        })
+        df = pd.DataFrame(
+            {
+                "object_id": [1, 2, 3],
+                "timepoint": [0, 0, 0],
+                "area": [100.0, 150.0, 200.0],
+            }
+        )
 
         writer.write_chunk(df)
         writer.finalize()
@@ -164,6 +168,74 @@ class TestMetadataExtractor:
 
         assert extract_metadata is not None
 
+    @pytest.mark.unit
+    def test_get_bioimage_class_bioio_available_returns_class(self, monkeypatch):
+        """Test that _get_bioimage_class returns the BioImage class when bioio is available."""
+        import sys
+        import types
+
+        from bfs2.io.metadata_extractor import _get_bioimage_class
+
+        # Create a fake bioio module with a BioImage class
+        fake_bioio = types.ModuleType("bioio")
+
+        class FakeBioImage:
+            pass
+
+        fake_bioio.BioImage = FakeBioImage  # type: ignore[attr-defined]
+        monkeypatch.setitem(sys.modules, "bioio", fake_bioio)
+
+        cls, err = _get_bioimage_class()
+        assert cls is FakeBioImage
+        assert err is None
+
+    @pytest.mark.unit
+    def test_get_bioimage_class_import_fails_returns_none_and_error(self, monkeypatch):
+        """Test that _get_bioimage_class returns None and ImportError when bioio import fails."""
+        import builtins
+        import sys
+
+        from bfs2.io.metadata_extractor import _get_bioimage_class
+
+        # Remove cached bioio module so import is retried
+        monkeypatch.delitem(sys.modules, "bioio", raising=False)
+        monkeypatch.delitem(sys.modules, "bioio_base", raising=False)
+
+        real_import = builtins.__import__
+
+        def fail_import(name, *args, **kwargs):
+            if name == "bioio":
+                raise ImportError("no bioio")
+            return real_import(name, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, "__import__", fail_import)
+        cls, err = _get_bioimage_class()
+        assert cls is None
+        assert isinstance(err, ImportError)
+
+    @pytest.mark.unit
+    def test_get_bioimage_class_attribute_error_returns_none_and_error(self, monkeypatch):
+        """Test that _get_bioimage_class returns None and the original exception when bioio raises non-ImportError."""
+        import builtins
+        import sys
+
+        from bfs2.io.metadata_extractor import _get_bioimage_class
+
+        monkeypatch.delitem(sys.modules, "bioio", raising=False)
+        monkeypatch.delitem(sys.modules, "bioio_base", raising=False)
+
+        real_import = builtins.__import__
+
+        def fail_import(name, *args, **kwargs):
+            if name == "bioio":
+                raise AttributeError("'LoadedDL' object has no attribute 'found_via'")
+            return real_import(name, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, "__import__", fail_import)
+        cls, err = _get_bioimage_class()
+        assert cls is None
+        assert isinstance(err, AttributeError)
+
 
 class TestArtifactManifest:
     """Tests for ArtifactManifest class."""
@@ -218,12 +290,14 @@ class TestIOIntegration:
 
         # Write
         writer = ParquetDatasetWriter(output_dir=output_dir)
-        df = pd.DataFrame({
-            "object_id": range(100),
-            "timepoint": [i // 10 for i in range(100)],
-            "area": np.random.rand(100) * 1000,
-            "intensity": np.random.rand(100) * 255,
-        })
+        df = pd.DataFrame(
+            {
+                "object_id": range(100),
+                "timepoint": [i // 10 for i in range(100)],
+                "area": np.random.rand(100) * 1000,
+                "intensity": np.random.rand(100) * 255,
+            }
+        )
         writer.write_chunk(df)
         writer.finalize()
 

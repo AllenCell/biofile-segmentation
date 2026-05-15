@@ -272,14 +272,14 @@ try:
     from bioio import BioImage
 
     BIOIO_AVAILABLE = True
-except ImportError:
+except Exception:
     BIOIO_AVAILABLE = False
 
 try:
     from PIL import Image
 
     PIL_AVAILABLE = True
-except ImportError:
+except Exception:
     PIL_AVAILABLE = False
 
 # Check for CuPy availability for GPU max projection
@@ -287,7 +287,7 @@ try:
     import cupy as cp
 
     HAS_CUPY = True
-except ImportError:
+except Exception:
     cp = None
     HAS_CUPY = False
 
