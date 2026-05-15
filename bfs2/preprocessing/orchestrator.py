@@ -1298,45 +1298,16 @@ def _process_single_stage(
 
         # === STAGE: z_attenuation ===
         elif stage == "z_attenuation":
-            from bfs2.utils.folder_naming import INPUT_SOURCE_TO_FOLDER
-
-            # Auto-detect input from upstream stage toggles (default behavior).
+            # Find input directory from previous stage
             if black_reference and black_reference_mode == "offset":
-                auto_input_folder = f"FixedOffsetCorrected{suffix}"
-                auto_output_base = "FixedOffsetCorrected_AttenuationCorrected"
+                input_base = output_dir / f"FixedOffsetCorrected{suffix}"
+                output_base = "FixedOffsetCorrected_AttenuationCorrected"
             elif black_reference and black_reference_mode == "image":
-                auto_input_folder = f"BROffsetCorrected{suffix}"
-                auto_output_base = "BROffsetCorrected_AttenuationCorrected"
+                input_base = output_dir / f"BROffsetCorrected{suffix}"
+                output_base = "BROffsetCorrected_AttenuationCorrected"
             else:
-                auto_input_folder = f"Raw{suffix}"
-                auto_output_base = "Raw_AttenuationCorrected"
-
-            input_base = output_dir / auto_input_folder
-            output_base = auto_output_base
-
-            # Honor explicit zatt_input_source override (matches _process_single_raw_file behavior).
-            # Without this, users who run z_attenuation stand-alone cannot point it at an existing
-            # BROffsetCorrected/FixedOffsetCorrected folder from a prior run.
-            zatt_input_source = file_params.get("zatt_input_source", "auto")
-            if zatt_input_source and zatt_input_source != "auto" and zatt_input_source in INPUT_SOURCE_TO_FOLDER:
-                override_folder = f"{INPUT_SOURCE_TO_FOLDER[zatt_input_source]}{suffix}"
-                override_path = output_dir / override_folder
-                if override_path.exists():
-                    input_base = override_path
-                    # Derive output base from the selected input so folder naming stays consistent.
-                    source_name = INPUT_SOURCE_TO_FOLDER[zatt_input_source].lower()
-                    if "fixedoffsetcorrected" in source_name:
-                        output_base = "FixedOffsetCorrected_AttenuationCorrected"
-                    elif "broffsetcorrected" in source_name or "brcorrected" in source_name:
-                        output_base = "BROffsetCorrected_AttenuationCorrected"
-                    else:
-                        output_base = "Raw_AttenuationCorrected"
-                    logger.info(f"[{stage}] Input source override: {zatt_input_source} -> {override_path.name}")
-                else:
-                    logger.warning(
-                        f"[{stage}] Input source '{zatt_input_source}' not found at {override_path}, "
-                        f"falling back to auto-detected {input_base.name}"
-                    )
+                input_base = output_dir / f"Raw{suffix}"
+                output_base = "Raw_AttenuationCorrected"
 
             za_folder = get_output_folder_name_with_crop(output_base, file_params)
             za_output = output_dir / za_folder
@@ -1368,11 +1339,9 @@ def _process_single_stage(
 
         # === STAGE: denoise ===
         elif stage == "denoise":
-            from bfs2.utils.folder_naming import INPUT_SOURCE_TO_FOLDER
-
             from .denoise import denoise_cp3_batched
 
-            # Auto-detect input from upstream stage toggles (default behavior).
+            # Find input directory from previous stage
             if z_attenuation:
                 if black_reference and black_reference_mode == "offset":
                     input_base_name = "FixedOffsetCorrected_AttenuationCorrected"
@@ -1392,43 +1361,6 @@ def _process_single_stage(
 
             input_folder = get_output_folder_name_with_crop(input_base_name, file_params)
             input_base = output_dir / input_folder
-
-            # Honor explicit denoise_input_source override (matches _process_single_raw_file behavior).
-            denoise_input_source = file_params.get("denoise_input_source", "auto")
-            if denoise_input_source and denoise_input_source != "auto":
-                override_path = None
-                if denoise_input_source in INPUT_SOURCE_TO_FOLDER:
-                    override_folder = f"{INPUT_SOURCE_TO_FOLDER[denoise_input_source]}{suffix}"
-                    override_path = output_dir / override_folder
-                elif denoise_input_source == "custom":
-                    custom_path = file_params.get("denoise_input_path", "") or file_params.get(
-                        "denoise_custom_input_path", ""
-                    )
-                    if custom_path:
-                        override_path = Path(custom_path)
-
-                if override_path is not None and override_path.exists():
-                    input_base = override_path
-                    src = override_path.name.lower()
-                    if "fixedoffsetcorrected_attenuationcorrected" in src:
-                        input_base_name = "FixedOffsetCorrected_AttenuationCorrected"
-                    elif "broffsetcorrected_attenuationcorrected" in src or "brcorrected_attenuationcorrected" in src:
-                        input_base_name = "BROffsetCorrected_AttenuationCorrected"
-                    elif "raw_attenuationcorrected" in src:
-                        input_base_name = "Raw_AttenuationCorrected"
-                    elif "fixedoffsetcorrected" in src:
-                        input_base_name = "FixedOffsetCorrected"
-                    elif "broffsetcorrected" in src or "brcorrected" in src:
-                        input_base_name = "BROffsetCorrected"
-                    else:
-                        input_base_name = "Raw"
-                    output_base = f"{input_base_name}_Denoised"
-                    logger.info(f"[{stage}] Input source override: {denoise_input_source} -> {override_path.name}")
-                else:
-                    logger.warning(
-                        f"[{stage}] Input source '{denoise_input_source}' not found at {override_path}, "
-                        f"falling back to auto-detected {input_base.name}"
-                    )
 
             dn_folder = get_output_folder_name_with_crop(output_base, file_params)
             dn_output = output_dir / dn_folder
