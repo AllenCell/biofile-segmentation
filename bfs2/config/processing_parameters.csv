@@ -17,7 +17,6 @@ denoise_file_workers,2,denoise,File I/O workers
 denoise_channels,"0,1",denoise,"Channels to denoise (0 or 0,1 or all)"
 denoise_black_offset,100,denoise,Black reference pixel offset
 denoise_eval_mode,slice,denoise,Evaluation mode: slice|3d
-denoise_save_raw,True,denoise,Save raw image data
 const_raw_max,2000,denoise,Raw max (constant mode)
 const_p99,8000,denoise,99th percentile (constant mode)
 const_out_min,0,denoise,Output min (constant mode)
@@ -120,3 +119,20 @@ seg_roi_source,channel,segment,
 seg_roi_source_channel_index,1,segment,
 seg_cyto_channel_index,0,segment,
 seg_nuclei_channel_index,1,segment,
+pp_enabled,False,postprocessing,Enable postprocessing stage
+pp_xy_chunk,1024,postprocessing,XY chunk size for zarr output
+pp_z_chunk,64,postprocessing,Z chunk size for zarr output
+pp_clevel,1,postprocessing,Compression level (1-9)
+pp_workers,8,postprocessing,Parallel workers for conversion
+pp_threads,8,postprocessing,Threads per worker for compression
+pp_channel_pattern,_C(\d+)_,postprocessing,Regex pattern to extract channel index from filename
+pp_time_pattern,_T(\d+),postprocessing,Regex pattern to extract timepoint from filename
+pp_output_dir,ZarrOut,postprocessing,Output directory name within project
+pp_overwrite,False,postprocessing,Overwrite existing zarr outputs
+pp_network_path,,postprocessing,Network base path for copying zarr files (UNC path)
+pp_manifest_output_path,,postprocessing,Path for manifest file output
+pp_copy_workers,8,postprocessing,Parallel workers for network copy
+pp_manifest_format,yaml,postprocessing,Manifest format: yaml|csv
+pp_manifest_name,,postprocessing,Manifest name (short descriptor for output type)
+pp_include_images,True,postprocessing,Include image zarrs in conversion/copy
+pp_include_masks,True,postprocessing,Include mask zarrs in conversion/copy

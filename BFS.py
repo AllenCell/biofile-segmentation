@@ -460,6 +460,7 @@ def default_params_rows() -> List[Dict[str, str]]:
         {"Parameter": "pipeline_run_segment", "Value": "True", "Stage": "pipeline", "Description": "Run segmentation"},
         {"Parameter": "pipeline_run_track", "Value": "True", "Stage": "pipeline", "Description": "Run tracking"},
         {"Parameter": "pipeline_run_features", "Value": "True", "Stage": "pipeline", "Description": "Run feature extraction"},
+        {"Parameter": "pipeline_run_postprocess", "Value": "False", "Stage": "pipeline", "Description": "Run postprocessing (OME-Zarr conversion)"},
         {"Parameter": "pipeline_run_visualize", "Value": "False", "Stage": "pipeline", "Description": "Run visualization"},
     ]
 
@@ -2677,8 +2678,9 @@ def run_pipeline_headless(
     run_segment = get_param(params, "pipeline_run_segment", True)
     run_track = get_param(params, "pipeline_run_track", True)
     run_features = get_param(params, "pipeline_run_features", True)
+    run_postprocess = get_param(params, "pipeline_run_postprocess", False)
     run_visualize = get_param(params, "pipeline_run_visualize", False)
-    
+
     # Build stages list
     stages_to_run = []
     if run_preprocess:
@@ -2689,6 +2691,8 @@ def run_pipeline_headless(
         stages_to_run.append("track")
     if run_features:
         stages_to_run.append("features")
+    if run_postprocess:
+        stages_to_run.append("postprocess")
     if run_visualize:
         stages_to_run.append("visualize")
     
@@ -2709,6 +2713,7 @@ def run_pipeline_headless(
     seg_output = None
     track_output = None
     feat_output = None
+    postprocess_output = None
     batch_logger = None
     
     try:
@@ -2914,8 +2919,78 @@ def run_pipeline_headless(
             current_stage += 1
             if progress_callback:
                 progress_callback(current_stage, total_stages, "Feature extraction complete")
-        
-        # Stage 5: Visualize
+
+        # Stage 5: Postprocess (OME-Zarr conversion)
+        if "postprocess" in stages_to_run:
+            if output_callback:
+                output_callback(f"Stage {current_stage + 1}/{total_stages}: Converting to OME-Zarr...")
+            if progress_callback:
+                progress_callback(current_stage, total_stages, "Converting to OME-Zarr")
+
+            from bfs2.postprocessing import convert_folder
+
+            # Determine which directories to convert based on what was processed
+            # Priority: denoised raw data (if preprocessing ran), then masks
+            zarr_output_base = project_root / "ZarrOut"
+            zarr_output_base.mkdir(parents=True, exist_ok=True)
+
+            # Get voxel size parameters
+            voxel_xy = float(get_param(params, "voxel_xy_um", 0.0)) or None
+            voxel_z = float(get_param(params, "voxel_z_um", 0.0)) or None
+
+            converted_dirs = []
+
+            # Convert raw/denoised data if available
+            if denoise_output:
+                denoised_dir = Path(denoise_output) / "Denoised"
+                if denoised_dir.exists():
+                    raw_zarr_out = zarr_output_base / "Raw"
+                    if output_callback:
+                        output_callback(f"  Converting denoised data: {denoised_dir}")
+                    convert_folder(
+                        input_dir=str(denoised_dir),
+                        output_dir=str(raw_zarr_out),
+                        voxel_xy_um=voxel_xy,
+                        voxel_z_um=voxel_z,
+                        overwrite=True
+                    )
+                    converted_dirs.append(str(raw_zarr_out))
+            elif raw_path:
+                # Convert original raw data
+                raw_zarr_out = zarr_output_base / "Raw"
+                if output_callback:
+                    output_callback(f"  Converting raw data: {raw_path}")
+                convert_folder(
+                    input_dir=str(Path(raw_path).parent if Path(raw_path).is_file() else raw_path),
+                    output_dir=str(raw_zarr_out),
+                    voxel_xy_um=voxel_xy,
+                    voxel_z_um=voxel_z,
+                    overwrite=True
+                )
+                converted_dirs.append(str(raw_zarr_out))
+
+            # Convert masks if available (tracked takes priority over segmented)
+            mask_dir = track_output if track_output else seg_output
+            if mask_dir and Path(mask_dir).exists():
+                masks_zarr_out = zarr_output_base / "Masks"
+                if output_callback:
+                    output_callback(f"  Converting masks: {mask_dir}")
+                convert_folder(
+                    input_dir=str(mask_dir),
+                    output_dir=str(masks_zarr_out),
+                    voxel_xy_um=voxel_xy,
+                    voxel_z_um=voxel_z,
+                    overwrite=True
+                )
+                converted_dirs.append(str(masks_zarr_out))
+
+            postprocess_output = str(zarr_output_base) if converted_dirs else None
+
+            current_stage += 1
+            if progress_callback:
+                progress_callback(current_stage, total_stages, "OME-Zarr conversion complete")
+
+        # Stage 6: Visualize
         if "visualize" in stages_to_run:
             if output_callback:
                 output_callback(f"Stage {current_stage + 1}/{total_stages}: Launching Viewer...")
@@ -2941,7 +3016,8 @@ def run_pipeline_headless(
                 'denoise_output': denoise_output,
                 'seg_output': seg_output,
                 'track_output': track_output,
-                'feat_output': feat_output
+                'feat_output': feat_output,
+                'postprocess_output': postprocess_output
             },
             'errors': errors,
             'batch_logger': batch_logger
@@ -2965,7 +3041,8 @@ def run_pipeline_headless(
                 'denoise_output': denoise_output,
                 'seg_output': seg_output,
                 'track_output': track_output,
-                'feat_output': feat_output
+                'feat_output': feat_output,
+                'postprocess_output': postprocess_output
             },
             'errors': errors,
             'batch_logger': batch_logger
@@ -4369,7 +4446,7 @@ with st.sidebar:
     st.caption(f"CSV: {params_csv_path}")
 
 # Main tabs
-tabs = st.tabs(["Load Data", "Preprocessing", "Segment", "Track", "Features", "Visualize", "Pipeline"])
+tabs = st.tabs(["Load Data", "Preprocessing", "Segment", "Track", "Features", "Postprocessing", "Visualize", "Pipeline"])
 
 # ==================== TAB: LOAD DATA ====================
 
@@ -10333,9 +10410,610 @@ with tabs[4]:
             import traceback
             st.code(traceback.format_exc())
 
-# ==================== TAB: VISUALIZE ====================
+# ==================== TAB: POSTPROCESSING ====================
 
 with tabs[5]:
+    st.subheader("Postprocessing")
+    st.markdown("Convert TIFF folders to OME-Zarr format and copy to network drives.")
+
+    # Import postprocessing modules
+    try:
+        from bfs2.postprocessing import convert_folder, generate_manifest, copy_to_network
+        from bfs2.postprocessing.manifest_generator import scan_zarr_outputs
+        POSTPROC_AVAILABLE = True
+    except ImportError as e:
+        POSTPROC_AVAILABLE = False
+        st.error(f"Postprocessing modules not available: {e}")
+
+    if POSTPROC_AVAILABLE:
+        # Ensure project_root is a Path object
+        proj_root_pp = Path(project_root) if not isinstance(project_root, Path) else project_root
+
+        # Find processing_parameters.csv file with timestamp
+        config_dir = proj_root_pp / "configs"
+        pp_params_file = None
+        if config_dir.exists():
+            # Look for timestamped processing_parameters file
+            pp_files = sorted(config_dir.glob("processing_parameters_*.csv"), reverse=True)
+            if pp_files:
+                pp_params_file = str(pp_files[0])  # Most recent
+            elif (config_dir / "processing_parameters.csv").exists():
+                pp_params_file = str(config_dir / "processing_parameters.csv")
+
+        # ========== Scan for ALL workflow output folders ==========
+        # Known workflow output folder patterns
+        workflow_folder_patterns = [
+            "Raw", "FixedOffsetCorrected", "FixedOffsetCorrected_2d_stitched",
+            "FixedOffsetCorrected_2d_stitched_tracked", "Masks", "masks",
+            "Segmented", "Tracked", "Features", "roi_viz"
+        ]
+
+        tiff_folders = []
+        if proj_root_pp.exists():
+            for d in proj_root_pp.iterdir():
+                if not d.is_dir():
+                    continue
+                # Skip output directories and special folders
+                if d.name in ("ZarrOut", "configs", "logs", "manifests", ".git", "__pycache__"):
+                    continue
+                if d.name.endswith("_zarr"):  # Skip already converted
+                    continue
+
+                # Check if it contains TIFF files directly or in subdirectories
+                has_tiffs = (
+                    any(d.glob("*.tif")) or
+                    any(d.glob("*.tiff")) or
+                    any(d.glob("**/*.tif")) or
+                    any(d.glob("**/*.tiff"))
+                )
+
+                if has_tiffs:
+                    # Count files for display
+                    tiff_count = len(list(d.glob("**/*.tif"))) + len(list(d.glob("**/*.tiff")))
+                    # Determine if it's an image or mask folder
+                    is_mask = any(x in d.name.lower() for x in ["mask", "segmented", "tracked"])
+                    tiff_folders.append((d.name, tiff_count, is_mask))
+
+        # ========== OME-Zarr Conversion Section ==========
+        st.markdown("### OME-Zarr Conversion")
+
+        # Initialize variables with defaults (needed for Run All button even when UI is hidden)
+        selected_folders = []
+        xy_chunk = int(get_param(params, "pp_xy_chunk", 1024))
+        z_chunk = int(get_param(params, "pp_z_chunk", 64))
+        compression_level = int(get_param(params, "pp_clevel", 1))
+        n_workers = int(get_param(params, "pp_workers", 8))
+        n_threads = int(get_param(params, "pp_threads", 8))
+        zarr_format_choice = "v2 (napari compatible)"
+        voxel_xy = float(get_param(params, "voxel_xy_um", 0.16))
+        voxel_z = float(get_param(params, "voxel_z_um", 0.5))
+        channel_pattern = get_param(params, "pp_channel_pattern", r"_C(\d+)_")
+        time_pattern = get_param(params, "pp_time_pattern", r"_T(\d+)")
+        overwrite_zarr = False
+        output_dir = get_param(params, "pp_output_dir", "ZarrOut")
+
+        if not tiff_folders:
+            st.info("No TIFF folders found in project. Load data and run processing first.")
+        else:
+            # Show available folders with file counts
+            st.markdown("**Available TIFF Folders:**")
+            for folder_name, count, is_mask in tiff_folders:
+                folder_type = "🎭 mask" if is_mask else "🖼️ image"
+                st.caption(f"  • {folder_name} ({count} files) - {folder_type}")
+
+            # Folder selection with filtering
+            col_filter1, col_filter2 = st.columns(2)
+            with col_filter1:
+                include_images_conv = st.checkbox("Include image folders", value=True, key="pp_include_images_conv")
+            with col_filter2:
+                include_masks_conv = st.checkbox("Include mask folders", value=True, key="pp_include_masks_conv")
+
+            # Filter folders based on checkboxes
+            filtered_folders = []
+            for name, count, is_mask in tiff_folders:
+                if is_mask and include_masks_conv:
+                    filtered_folders.append(name)
+                elif not is_mask and include_images_conv:
+                    filtered_folders.append(name)
+
+            selected_folders = st.multiselect(
+                "Select folders to convert",
+                options=filtered_folders,
+                default=[],
+                key="pp_selected_tiff_folders",
+                help="Select one or more folders. Each position subfolder will become a separate OME-Zarr file."
+            )
+
+            # Conversion parameters
+            st.markdown("**Conversion Parameters**")
+            col1, col2, col3 = st.columns(3)
+            with col1:
+                xy_chunk = st.number_input("XY Chunk Size", value=int(get_param(params, "pp_xy_chunk", 1024)),
+                                          min_value=64, max_value=4096, step=64, key="pp_xy_chunk")
+                z_chunk = st.number_input("Z Chunk Size", value=int(get_param(params, "pp_z_chunk", 64)),
+                                         min_value=1, max_value=512, step=1, key="pp_z_chunk")
+            with col2:
+                compression_level = st.slider("Compression Level", min_value=1, max_value=9,
+                                             value=int(get_param(params, "pp_clevel", 1)), key="pp_clevel")
+                n_workers = st.number_input("Parallel Workers", value=int(get_param(params, "pp_workers", 8)),
+                                           min_value=1, max_value=16, key="pp_workers")
+            with col3:
+                n_threads = st.number_input("Threads per Worker", value=int(get_param(params, "pp_threads", 8)),
+                                           min_value=1, max_value=16, key="pp_threads")
+                zarr_format_choice = st.selectbox("Zarr Format", options=["v2 (napari compatible)", "v3 (newer spec)"],
+                                                 index=0, key="pp_zarr_format",
+                                                 help="v2 uses .zattrs files (napari-ome-zarr compatible). v3 uses zarr.json files (newer spec, limited tool support).")
+
+            # Voxel size parameters - read from processing_parameters.csv (set in Load Data)
+            st.markdown("**Voxel Size (microns)** — *from Load Data metadata*")
+            vox_col1, vox_col2 = st.columns(2)
+            with vox_col1:
+                voxel_xy = st.number_input("XY Voxel Size (µm)",
+                                          value=float(get_param(params, "voxel_xy_um", 0.16)),
+                                          min_value=0.01, max_value=10.0, step=0.01, key="pp_voxel_xy",
+                                          help="Auto-populated from Load Data metadata. Edit if needed.")
+            with vox_col2:
+                voxel_z = st.number_input("Z Voxel Size (µm)",
+                                         value=float(get_param(params, "voxel_z_um", 0.5)),
+                                         min_value=0.01, max_value=50.0, step=0.1, key="pp_voxel_z",
+                                         help="Auto-populated from Load Data metadata. Edit if needed.")
+
+            # Advanced options
+            with st.expander("Advanced Options"):
+                channel_pattern = st.text_input("Channel Pattern", value=get_param(params, "pp_channel_pattern", r"_C(\d+)_"),
+                                               key="pp_channel_pattern",
+                                               help="Regex pattern to extract channel index from filename")
+                time_pattern = st.text_input("Timepoint Pattern", value=get_param(params, "pp_time_pattern", r"_T(\d+)"),
+                                            key="pp_time_pattern",
+                                            help="Regex pattern to extract timepoint from filename")
+                overwrite_zarr = st.checkbox("Overwrite existing zarr files", value=False, key="pp_overwrite_zarr")
+
+            # Output directory
+            output_dir = st.text_input(
+                "Output Directory Name",
+                value=get_param(params, "pp_output_dir", "ZarrOut"),
+                key="pp_output_dir",
+                help="Directory name within project for zarr outputs"
+            )
+
+            # Convert button
+            if st.button("Convert to OME-Zarr", key="pp_convert_btn", disabled=not selected_folders):
+                zarr_output_path = proj_root_pp / output_dir
+                zarr_output_path.mkdir(parents=True, exist_ok=True)
+
+                # Determine zarr format version from user selection
+                zarr_fmt = 2 if "v2" in zarr_format_choice else 3
+
+                # Progress tracking
+                progress_bar = st.progress(0)
+                status_text = st.empty()
+                output_area = st.empty()
+                output_lines = []
+
+                def update_progress(current, total, message):
+                    progress_bar.progress(current / total if total > 0 else 0)
+                    status_text.text(message)
+
+                def output_callback(msg):
+                    output_lines.append(msg)
+                    output_area.code("\n".join(output_lines[-20:]))  # Show last 20 lines
+
+                total_folders = len(selected_folders)
+                for idx, folder_name in enumerate(selected_folders, 1):
+                    input_path = proj_root_pp / folder_name
+                    folder_output = zarr_output_path / folder_name
+
+                    status_text.text(f"Converting {folder_name} ({idx}/{total_folders})...")
+                    output_callback(f"\n=== Converting: {folder_name} ===")
+
+                    try:
+                        result = convert_folder(
+                            input_dir=str(input_path),
+                            output_dir=str(folder_output),
+                            xy_chunk=xy_chunk,
+                            z_chunk=z_chunk,
+                            clevel=compression_level,
+                            threads=n_threads,
+                            workers=n_workers,
+                            channel_regex=channel_pattern,
+                            time_regex=time_pattern,
+                            overwrite=overwrite_zarr,
+                            preserve_structure=True,
+                            voxel_xy_um=voxel_xy,
+                            voxel_z_um=voxel_z,
+                            zarr_format=zarr_fmt,
+                            progress_callback=lambda c, t, m: update_progress((idx-1)/total_folders + c/(t*total_folders), 1, m),
+                            output_callback=output_callback,
+                        )
+                        output_callback(f"Converted {result.get('success', 0)} positions")
+                    except Exception as e:
+                        output_callback(f"ERROR: {e}")
+                        st.error(f"Failed to convert {folder_name}: {e}")
+
+                progress_bar.progress(1.0)
+                status_text.text("Conversion complete!")
+                st.success(f"OME-Zarr files saved to: {zarr_output_path}")
+
+        st.markdown("---")
+
+        # ========== Network Copy & Manifest Section ==========
+        st.markdown("### Network Copy & Manifest Generation")
+
+        # Scan for existing zarr outputs - look in ZarrOut and its subdirectories
+        available_zarr_dirs = []
+        zarr_out_root = proj_root_pp / "ZarrOut"
+
+        if zarr_out_root.exists():
+            # Check ZarrOut subdirectories (e.g., ZarrOut/Raw, ZarrOut/FixedOffsetCorrected)
+            for subdir in zarr_out_root.iterdir():
+                if subdir.is_dir() and not subdir.name.startswith("."):
+                    zarr_files = list(subdir.glob("*.zarr"))
+                    if zarr_files:
+                        # Determine if it's a mask folder
+                        is_mask = any(x in subdir.name.lower() for x in ["mask", "segmented", "tracked"])
+                        available_zarr_dirs.append((subdir.name, len(zarr_files), is_mask))
+
+        # Show existing zarr outputs if any
+        selected_zarr_dirs = []
+        if available_zarr_dirs:
+            st.markdown("**Available Zarr Directories:**")
+            for dir_name, count, is_mask in available_zarr_dirs:
+                folder_type = "🎭 mask" if is_mask else "🖼️ image"
+                st.caption(f"  • {dir_name}: {count} zarr file(s) - {folder_type}")
+
+            # Filter checkboxes
+            col_filt1, col_filt2 = st.columns(2)
+            with col_filt1:
+                include_images_net = st.checkbox("Include image zarrs", value=True, key="pp_include_images")
+            with col_filt2:
+                include_masks_net = st.checkbox("Include mask zarrs", value=True, key="pp_include_masks")
+
+            # Filter based on checkboxes
+            filtered_zarr_dirs = []
+            for name, count, is_mask in available_zarr_dirs:
+                if is_mask and include_masks_net:
+                    filtered_zarr_dirs.append(name)
+                elif not is_mask and include_images_net:
+                    filtered_zarr_dirs.append(name)
+
+            # Select directories
+            selected_zarr_dirs = st.multiselect(
+                "Select directories to copy/manifest",
+                options=filtered_zarr_dirs,
+                default=[],
+                key="pp_selected_zarr_dirs"
+            )
+        else:
+            st.info("No OME-Zarr outputs found yet. Use 'Convert to OME-Zarr' or 'Run All Postprocessing' to create them.")
+
+        st.markdown("---")
+
+        # Network path configuration (always visible)
+        st.markdown("**Network Destination**")
+        network_path = st.text_input(
+            "Network Base Path",
+            value=get_param(params, "pp_network_path", ""),
+            key="pp_network_path",
+            placeholder="//allen/aics/lumenoid/bfs_workflow_outputs/converted_zarrs",
+            help="UNC path for zarr destination. Subfolders will be preserved (e.g., .../converted_zarrs/Raw)"
+        )
+
+        manifest_output_base = st.text_input(
+            "Manifest Output Path",
+            value=get_param(params, "pp_manifest_output_path", "//allen/aics/lumenoid/bfs_workflow_outputs/manifests"),
+            key="pp_manifest_output_path",
+            placeholder="//allen/aics/lumenoid/bfs_workflow_outputs/manifests",
+            help="Path where manifest files will be saved"
+        )
+
+        col_net1, col_net2 = st.columns(2)
+        with col_net1:
+            overwrite_existing = st.checkbox("Overwrite existing files", value=False, key="pp_overwrite")
+            copy_workers = st.number_input(
+                "Copy Workers (threads)",
+                value=int(get_param(params, "pp_copy_workers", 8)),
+                min_value=1,
+                max_value=32,
+                key="pp_copy_workers",
+                help="Parallel threads for network copy. 8-16 for 10Gbit, 4-8 for 1Gbit"
+            )
+        with col_net2:
+            manifest_format = st.selectbox("Manifest Format", ["yaml", "csv"], key="pp_manifest_format")
+            manifest_name = st.text_input("Manifest Name (short descriptor)",
+                                         value=get_param(params, "pp_manifest_name", proj_root_pp.name),
+                                         key="pp_manifest_name",
+                                         help="Short descriptive name for the output data type")
+
+        # Action buttons - always visible
+        col_btn1, col_btn2, col_btn3 = st.columns(3)
+
+        with col_btn1:
+            # Copy to Network - requires existing zarrs
+            copy_enabled = bool(selected_zarr_dirs and network_path)
+            if st.button("📤 Copy to Network", key="pp_copy_btn", disabled=not copy_enabled,
+                        help="Copy existing zarr outputs to network (requires zarr outputs)"):
+                progress_bar = st.progress(0)
+                status_text = st.empty()
+                output_area = st.empty()
+                output_lines = []
+
+                def output_cb(msg):
+                    output_lines.append(msg)
+                    output_area.code("\n".join(output_lines[-15:]))
+
+                total_dirs = len(selected_zarr_dirs)
+                for idx, dir_name in enumerate(selected_zarr_dirs, 1):
+                    source_dir = zarr_out_root / dir_name
+                    # Preserve folder structure in network path
+                    dest_dir = Path(network_path) / dir_name
+
+                    output_cb(f"\n=== Copying {dir_name} to {dest_dir} ===")
+
+                    try:
+                        result = copy_to_network(
+                            source_dir=str(source_dir),
+                            network_path=str(dest_dir),
+                            overwrite=overwrite_existing,
+                            n_workers=copy_workers,
+                            progress_callback=lambda c, t, m: progress_bar.progress((idx-1+c/t)/total_dirs if t > 0 else 0),
+                            output_callback=output_cb,
+                        )
+                        if result["status"] == "completed":
+                            output_cb(f"Copied {result['success']}/{result['total']} files")
+                    except Exception as e:
+                        output_cb(f"ERROR: {e}")
+                        st.error(f"Copy failed: {e}")
+
+                progress_bar.progress(1.0)
+                status_text.text("Copy complete!")
+                st.success("Network copy complete!")
+
+        with col_btn2:
+            # Generate Manifest - requires existing zarrs
+            manifest_enabled = bool(selected_zarr_dirs)
+            if st.button("📋 Generate Manifest", key="pp_gen_manifest_btn", disabled=not manifest_enabled,
+                        help="Generate manifests for existing zarr outputs"):
+                try:
+                    # Build pixel metadata from params
+                    pixel_metadata = {
+                        "voxel_xy_um": float(get_param(params, "voxel_xy_um", voxel_xy)),
+                        "voxel_z_um": float(get_param(params, "voxel_z_um", voxel_z)),
+                    }
+
+                    # Build conversion parameters
+                    conv_params = {
+                        "xy_chunk": xy_chunk,
+                        "z_chunk": z_chunk,
+                        "clevel": compression_level,
+                        "workers": n_workers,
+                        "threads": n_threads,
+                    }
+
+                    # Generate manifest for each selected directory
+                    for dir_name in selected_zarr_dirs:
+                        dir_path = zarr_out_root / dir_name
+                        items = scan_zarr_outputs(str(dir_path), recursive=True)
+
+                        if items:
+                            # Use network path if provided, otherwise local
+                            network_base = f"{network_path}/{dir_name}" if network_path else None
+
+                            # Output path with manifest name + folder name
+                            output_file = Path(manifest_output_base) / f"{manifest_name}_{dir_name}"
+
+                            manifest_path = generate_manifest(
+                                zarr_items=items,
+                                output_path=str(output_file),
+                                format=manifest_format,
+                                network_base_path=network_base,
+                                manifest_name=f"{manifest_name}_{dir_name}",
+                                workflow_name="BFS2 Pipeline",
+                                parameters=conv_params,
+                                pixel_metadata=pixel_metadata,
+                                processing_params_file=pp_params_file,
+                                add_timestamp=True,
+                            )
+                            st.success(f"Manifest generated: {manifest_path}")
+
+                            # Show preview
+                            with open(manifest_path, "r") as f:
+                                content = f.read()
+                            st.code(content[:2000] + ("..." if len(content) > 2000 else ""), language=manifest_format)
+
+                except Exception as e:
+                    st.error(f"Manifest generation failed: {e}")
+                    import traceback
+                    st.code(traceback.format_exc())
+
+        with col_btn3:
+            # Run All Postprocessing - only requires TIFF folders selected
+            # Network copy and manifest steps are optional (skipped if paths not provided)
+            run_all_enabled = bool(selected_folders)
+            if st.button("🚀 Run All Postprocessing", key="pp_run_all_btn", disabled=not run_all_enabled,
+                        help="Convert TIFF folders to OME-Zarr, then optionally copy to network and generate manifests"):
+                progress_bar = st.progress(0)
+                status_text = st.empty()
+                output_area = st.empty()
+                output_lines = []
+
+                def output_cb(msg):
+                    output_lines.append(msg)
+                    output_area.code("\n".join(output_lines[-20:]))
+
+                total_folders = len(selected_folders)
+
+                # ========== STEP 1: Convert TIFF folders to OME-Zarr ==========
+                output_cb("=" * 50)
+                output_cb("STEP 1: Converting to OME-Zarr")
+                output_cb("=" * 50)
+
+                zarr_output_path = proj_root_pp / output_dir
+                zarr_output_path.mkdir(parents=True, exist_ok=True)
+
+                # Determine zarr format version from user selection
+                zarr_fmt = 2 if "v2" in zarr_format_choice else 3
+
+                for idx, folder_name in enumerate(selected_folders, 1):
+                    input_path = proj_root_pp / folder_name
+                    folder_output = zarr_output_path / folder_name
+
+                    status_text.text(f"Converting {folder_name} ({idx}/{total_folders})...")
+                    output_cb(f"\n=== Converting: {folder_name} ===")
+
+                    try:
+                        result = convert_folder(
+                            input_dir=str(input_path),
+                            output_dir=str(folder_output),
+                            xy_chunk=xy_chunk,
+                            z_chunk=z_chunk,
+                            clevel=compression_level,
+                            threads=n_threads,
+                            workers=n_workers,
+                            channel_regex=channel_pattern,
+                            time_regex=time_pattern,
+                            overwrite=overwrite_zarr,
+                            preserve_structure=True,
+                            voxel_xy_um=voxel_xy,
+                            voxel_z_um=voxel_z,
+                            zarr_format=zarr_fmt,
+                            progress_callback=lambda c, t, m: progress_bar.progress((idx-1+c/t)/(total_folders*3) if t > 0 else 0),
+                            output_callback=output_cb,
+                        )
+                        output_cb(f"Converted {result.get('success', 0)} positions")
+                    except Exception as e:
+                        output_cb(f"ERROR converting {folder_name}: {e}")
+
+                # Use the newly created output path for subsequent steps
+                run_all_zarr_root = zarr_output_path
+
+                # Determine which optional steps to run
+                do_network_copy = bool(network_path)
+                do_manifest = bool(manifest_output_base)
+
+                # Calculate progress steps (conversion always runs)
+                n_steps = 1 + (1 if do_network_copy else 0) + (1 if do_manifest else 0)
+
+                # ========== STEP 2: Copy all to network (optional) ==========
+                if do_network_copy:
+                    output_cb("\n" + "=" * 50)
+                    output_cb("STEP 2: Copying to Network")
+                    output_cb("=" * 50)
+
+                    for idx, folder_name in enumerate(selected_folders, 1):
+                        source_dir = run_all_zarr_root / folder_name
+                        dest_dir = Path(network_path) / folder_name
+
+                        status_text.text(f"Copying {folder_name} ({idx}/{total_folders})...")
+                        output_cb(f"\n=== Copying {folder_name} ===")
+
+                        try:
+                            result = copy_to_network(
+                                source_dir=str(source_dir),
+                                network_path=str(dest_dir),
+                                overwrite=overwrite_existing,
+                                n_workers=copy_workers,
+                                progress_callback=lambda c, t, m: progress_bar.progress((1/n_steps) + (idx-1+c/t)/(total_folders*n_steps) if t > 0 else 0),
+                                output_callback=output_cb,
+                            )
+                            if result["status"] == "completed":
+                                output_cb(f"Copied {result['success']}/{result['total']} files")
+                        except Exception as e:
+                            output_cb(f"ERROR copying {folder_name}: {e}")
+                else:
+                    output_cb("\n" + "=" * 50)
+                    output_cb("STEP 2: Skipping network copy (no network path provided)")
+                    output_cb("=" * 50)
+
+                # ========== STEP 3: Generate manifests (optional) ==========
+                if do_manifest:
+                    output_cb("\n" + "=" * 50)
+                    output_cb(f"STEP {2 if not do_network_copy else 3}: Generating Manifests")
+                    output_cb("=" * 50)
+
+                    pixel_metadata = {
+                        "voxel_xy_um": float(get_param(params, "voxel_xy_um", voxel_xy)),
+                        "voxel_z_um": float(get_param(params, "voxel_z_um", voxel_z)),
+                    }
+                    conv_params = {
+                        "xy_chunk": xy_chunk,
+                        "z_chunk": z_chunk,
+                        "clevel": compression_level,
+                        "workers": n_workers,
+                        "threads": n_threads,
+                        "zarr_format": zarr_fmt,
+                    }
+
+                    for idx, folder_name in enumerate(selected_folders, 1):
+                        status_text.text(f"Generating manifest for {folder_name} ({idx}/{total_folders})...")
+                        step_offset = (1 + (1 if do_network_copy else 0)) / n_steps
+                        progress_bar.progress(step_offset + idx/(total_folders*n_steps))
+
+                        try:
+                            dir_path = run_all_zarr_root / folder_name
+                            items = scan_zarr_outputs(str(dir_path), recursive=True)
+
+                            if items:
+                                network_base = f"{network_path}/{folder_name}" if network_path else None
+                                output_file = Path(manifest_output_base) / f"{manifest_name}_{folder_name}"
+
+                                manifest_path = generate_manifest(
+                                    zarr_items=items,
+                                    output_path=str(output_file),
+                                    format=manifest_format,
+                                    network_base_path=network_base,
+                                    manifest_name=f"{manifest_name}_{folder_name}",
+                                    workflow_name="BFS2 Pipeline",
+                                    parameters=conv_params,
+                                    pixel_metadata=pixel_metadata,
+                                    processing_params_file=pp_params_file,
+                                    add_timestamp=True,
+                                )
+                                output_cb(f"Generated: {manifest_path}")
+                        except Exception as e:
+                            output_cb(f"ERROR generating manifest for {folder_name}: {e}")
+                else:
+                    output_cb("\n" + "=" * 50)
+                    output_cb("Skipping manifest generation (no manifest output path provided)")
+                    output_cb("=" * 50)
+
+                progress_bar.progress(1.0)
+                status_text.text("All postprocessing complete!")
+
+                # Build completion message based on what was done
+                completed_steps = ["Converted to OME-Zarr"]
+                if do_network_copy:
+                    completed_steps.append("copied to network")
+                if do_manifest:
+                    completed_steps.append("manifests generated")
+                st.success(f"Postprocessing complete! {', '.join(completed_steps)}.")
+
+        st.markdown("---")
+
+        # ========== Save Postprocessing Settings ==========
+        st.markdown("### Save Settings")
+
+        if st.button("💾 Save Postprocessing Settings", key="pp_save_settings_btn"):
+            pp_updates = {
+                "pp_xy_chunk": str(xy_chunk) if 'xy_chunk' in dir() else "1024",
+                "pp_z_chunk": str(z_chunk) if 'z_chunk' in dir() else "64",
+                "pp_clevel": str(compression_level) if 'compression_level' in dir() else "1",
+                "pp_workers": str(n_workers) if 'n_workers' in dir() else "8",
+                "pp_threads": str(n_threads) if 'n_threads' in dir() else "8",
+                "pp_output_dir": output_dir if 'output_dir' in dir() else "ZarrOut",
+                "pp_channel_pattern": channel_pattern if 'channel_pattern' in dir() else r"_C(\d+)_",
+                "pp_time_pattern": time_pattern if 'time_pattern' in dir() else r"_T(\d+)",
+                "pp_network_path": network_path if 'network_path' in dir() else "",
+                "pp_manifest_output_path": manifest_output_base if 'manifest_output_base' in dir() else "",
+                "pp_manifest_name": manifest_name if 'manifest_name' in dir() else "",
+                "pp_copy_workers": str(copy_workers) if 'copy_workers' in dir() else "8",
+            }
+            params = update_params_csv(params_csv_path, pp_updates, stage_hint="postprocessing")
+            st.success("Postprocessing settings saved to processing_parameters.csv")
+
+
+# ==================== TAB: VISUALIZE ====================
+
+with tabs[6]:
     st.subheader("Visualize")
 
     # Handle select all/clear all flags BEFORE any widgets are created
@@ -10574,7 +11252,7 @@ with tabs[5]:
 
 # ==================== TAB: PIPELINE ====================
 
-with tabs[6]:
+with tabs[7]:
     st.subheader("Sequential Pipeline Execution")
 
     st.markdown("Select stages to run:")
@@ -10606,6 +11284,11 @@ with tabs[6]:
         )
 
     with col3:
+        run_postprocess = st.checkbox(
+            "Postprocess (OME-Zarr)",
+            value=get_param(params, "pipeline_run_postprocess", False),
+            key="pipeline_postprocess"
+        )
         run_visualize = st.checkbox(
             "Visualize",
             value=get_param(params, "pipeline_run_visualize", False),
@@ -10619,6 +11302,7 @@ with tabs[6]:
             "pipeline_run_segment": str(run_segment),
             "pipeline_run_track": str(run_track),
             "pipeline_run_features": str(run_features),
+            "pipeline_run_postprocess": str(run_postprocess),
             "pipeline_run_visualize": str(run_visualize),
         }
         params = update_params_csv(params_csv_path, pipeline_updates, stage_hint="pipeline")
@@ -10634,6 +11318,7 @@ with tabs[6]:
             "pipeline_run_segment": str(run_segment),
             "pipeline_run_track": str(run_track),
             "pipeline_run_features": str(run_features),
+            "pipeline_run_postprocess": str(run_postprocess),
             "pipeline_run_visualize": str(run_visualize),
         }
         params = update_params_csv(params_csv_path, pipeline_updates, stage_hint="pipeline")
