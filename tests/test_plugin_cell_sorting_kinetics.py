@@ -313,6 +313,34 @@ class TestLoadAndMerge:
         df, _, _ = _load_and_merge(cls_path, feat_path, 0.5, "A", "B")
         assert len(df) == 2  # cell 1 filtered out by confidence
 
+    def test_gpu_centroid_um_columns_preferred(self, tmp_path):
+        """_um suffix centroid columns take priority over plain gpu_centroid_* columns."""
+        cls_path = tmp_path / "pred.csv"
+        feat_path = tmp_path / "feat.csv"
+
+        self._write_csv(
+            cls_path,
+            [{"object_id": i, "timepoint": 0, "predicted_class": "A" if i < 3 else "B", "confidence": 0.9} for i in range(6)],
+        )
+        self._write_csv(
+            feat_path,
+            [
+                {
+                    "object_id": i,
+                    "timepoint": 0,
+                    "gpu_centroid_z_um": float(i),
+                    "gpu_centroid_y_um": float(i * 2),
+                    "gpu_centroid_x_um": float(i * 3),
+                }
+                for i in range(6)
+            ],
+        )
+
+        df, _, _ = _load_and_merge(cls_path, feat_path, 0.0, "A", "B")
+        assert "cz" in df.columns
+        assert "cy" in df.columns
+        assert "cx" in df.columns
+
     def test_missing_file(self, tmp_path):
         with pytest.raises(FileNotFoundError):
             _load_and_merge(

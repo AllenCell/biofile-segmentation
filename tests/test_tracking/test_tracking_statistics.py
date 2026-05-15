@@ -734,5 +734,42 @@ class TestVolumeRatioToMedian:
         assert "volume_ratio_to_median" in df.columns
 
 
+class TestCentroidPhysicalUnits:
+    """Tests for centroid physical unit conversion in tracking output."""
+
+    @pytest.mark.unit
+    def test_centroids_scaled_by_spacing_in_output(self):
+        """Centroids in output should reflect physical spacing."""
+        n1 = create_mock_nucleus(1, 0, (100.0, 50.0, 30.0), area=100)
+        tracks = {1: [n1]}
+        track_stats = compute_track_statistics_gpu(tracks, use_gpu=False, spacing_zyx=(0.5, 0.3, 0.3))
+        df = generate_statistics_dataframe(track_stats)
+        assert df["centroid_z"].iloc[0] == pytest.approx(50.0)
+        assert df["centroid_y"].iloc[0] == pytest.approx(15.0)
+        assert df["centroid_x"].iloc[0] == pytest.approx(9.0)
+
+    @pytest.mark.unit
+    def test_centroids_unchanged_with_unit_spacing(self):
+        """With spacing=(1,1,1), centroids should match raw voxel coords."""
+        n1 = create_mock_nucleus(1, 0, (100.0, 50.0, 30.0), area=100)
+        tracks = {1: [n1]}
+        track_stats = compute_track_statistics_gpu(tracks, use_gpu=False, spacing_zyx=(1.0, 1.0, 1.0))
+        df = generate_statistics_dataframe(track_stats)
+        assert df["centroid_z"].iloc[0] == pytest.approx(100.0)
+        assert df["centroid_y"].iloc[0] == pytest.approx(50.0)
+        assert df["centroid_x"].iloc[0] == pytest.approx(30.0)
+
+    @pytest.mark.unit
+    def test_centroids_anisotropic_spacing(self):
+        """Z spacing different from XY spacing should be applied correctly."""
+        n1 = create_mock_nucleus(1, 0, (200.0, 400.0, 500.0), area=100)
+        tracks = {1: [n1]}
+        track_stats = compute_track_statistics_gpu(tracks, use_gpu=False, spacing_zyx=(0.5, 0.25, 0.25))
+        df = generate_statistics_dataframe(track_stats)
+        assert df["centroid_z"].iloc[0] == pytest.approx(100.0)
+        assert df["centroid_y"].iloc[0] == pytest.approx(100.0)
+        assert df["centroid_x"].iloc[0] == pytest.approx(125.0)
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
