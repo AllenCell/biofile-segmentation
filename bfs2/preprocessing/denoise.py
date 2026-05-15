@@ -74,6 +74,104 @@ except ImportError:
             pass
 
 
+def _venv_python(venv_dir: Path) -> Path | None:
+    """Return the python executable for a venv directory, or None if missing."""
+    for candidate in (venv_dir / "Scripts" / "python.exe", venv_dir / "bin" / "python"):
+        if candidate.exists():
+            return candidate
+    return None
+
+
+def _find_bfs_root_candidates() -> list[Path]:
+    """Return plausible BFS root directories in priority order.
+
+    Works for both source installs (BFS/bfs2/preprocessing/*.py) and pip/wheel
+    installs (BFS/.venv/Lib/site-packages/bfs2/preprocessing/*.py), plus
+    handles users launching Streamlit from the BFS root directory.
+    """
+    candidates: list[Path] = []
+    seen: set[Path] = set()
+
+    def _add(p: Path) -> None:
+        try:
+            resolved = p.resolve()
+        except OSError:
+            return
+        if resolved not in seen and resolved.is_dir():
+            seen.add(resolved)
+            candidates.append(resolved)
+
+    try:
+        _add(Path.cwd())
+    except OSError:
+        pass
+
+    here = Path(__file__).resolve()
+    for parent in here.parents:
+        if (parent / "BFS.py").exists() or (parent / "pyproject.toml").exists():
+            _add(parent)
+        if parent.name.lower() in {".venv", "venv", "site-packages", "lib"}:
+            _add(parent.parent)
+
+    _add(here.parents[2])
+    return candidates
+
+
+def resolve_cp3_python_from_params(
+    params: dict[str, Any],
+    cp3_python: str | None = None,
+    cp3_env_name: str | None = None,
+) -> tuple[str | None, str | None]:
+    """Resolve a CP3 python executable and effective env name from params.
+
+    Priority:
+      1. Explicit ``cp3_python`` arg / param (must exist on disk)
+      2. ``cp3_env_path`` (treat as venv directory)
+      3. If ``cp3_env_type`` is venv/uv, search BFS root candidates for a
+         directory matching ``cp3_env_name`` (or ``.venv-cp3`` as fallback)
+      4. Return ``(None, env_name)`` to signal conda fallback
+
+    Returns
+    -------
+    tuple[str | None, str | None]
+        (python_executable_path, resolved_env_name). Python path is None when
+        no venv-style executable could be resolved.
+    """
+    if cp3_python and Path(cp3_python).exists():
+        return cp3_python, cp3_env_name
+
+    params_python = params.get("cp3_python") or ""
+    if params_python and Path(params_python).exists():
+        return params_python, cp3_env_name
+
+    env_type = str(params.get("cp3_env_type", "venv")).lower()
+    env_name = params.get("cp3_env_name") or cp3_env_name or ""
+    env_path = params.get("cp3_env_path") or ""
+
+    if env_path:
+        env_dir = Path(env_path)
+        if env_dir.is_dir():
+            python_exe = _venv_python(env_dir)
+            if python_exe:
+                return str(python_exe), env_name or None
+
+    if env_type in ("venv", "uv"):
+        search_names: list[str] = []
+        if env_name:
+            search_names.append(env_name)
+        if ".venv-cp3" not in search_names:
+            search_names.append(".venv-cp3")
+
+        for root in _find_bfs_root_candidates():
+            for name in search_names:
+                candidate_dir = root / name
+                python_exe = _venv_python(candidate_dir)
+                if python_exe:
+                    return str(python_exe), env_name or None
+
+    return None, env_name or None
+
+
 def parse_timepoint_range(tp_str: str | list[int] | tuple[int, ...] | None) -> tuple[int, int] | None:
     """
     Parse timepoint range string.
@@ -720,65 +818,28 @@ def build_denoise_command(
     if not use_gpu:
         base_args.append("--no-gpu")
 
-    # Build full command based on environment type
-    # Priority: 1) cp3_python (explicit path), 2) cp3_env_type + cp3_env_name/cp3_env_path,
-    #           3) auto-detect .venv-cp3 next to BFS package
-    if cp3_python and Path(cp3_python).exists():
-        # Explicit Python executable path takes priority
-        cmd = [cp3_python, str(runner_script)] + base_args
-        logger.info(f"Using explicit CP3 Python: {cp3_python}")
+    # Resolve CP3 python via shared helper (handles venv/uv + pip-install site-packages layout)
+    resolved_python, resolved_env_name = resolve_cp3_python_from_params(
+        params, cp3_python=cp3_python, cp3_env_name=cp3_env_name
+    )
+    cp3_env_type = str(params.get("cp3_env_type", "venv")).lower()
+
+    if resolved_python:
+        cmd = [resolved_python, str(runner_script)] + base_args
+        logger.info(f"Using CP3 Python: {resolved_python}")
+    elif cp3_env_type == "conda" and resolved_env_name:
+        cmd = ["conda", "run", "-n", resolved_env_name, "python", str(runner_script)] + base_args
+        logger.info(f"Using conda environment: {resolved_env_name}")
     else:
-        # Check environment type from params
-        cp3_env_type = str(params.get("cp3_env_type", "venv")).lower()
-        cp3_env_path = params.get("cp3_env_path", "")
-
-        # Auto-detect .venv-cp3 if cp3_env_path is not set and type is venv/uv
-        if not cp3_env_path and cp3_env_type in ("venv", "uv"):
-            # Look for .venv-cp3 relative to the BFS package directory
-            _bfs_root = Path(__file__).resolve().parents[2]  # bfs2/ -> BFS/
-            _auto_cp3 = _bfs_root / ".venv-cp3"
-            if _auto_cp3.is_dir():
-                cp3_env_path = str(_auto_cp3)
-                logger.info(f"Auto-detected CP3 venv: {cp3_env_path}")
-
-        if cp3_env_type == "uv" and cp3_env_path:
-            # uv managed environment - use the python from the venv
-            if Path(cp3_env_path).is_dir():
-                # cp3_env_path is the venv directory
-                if (Path(cp3_env_path) / "Scripts" / "python.exe").exists():
-                    python_path = str(Path(cp3_env_path) / "Scripts" / "python.exe")  # Windows
-                elif (Path(cp3_env_path) / "bin" / "python").exists():
-                    python_path = str(Path(cp3_env_path) / "bin" / "python")  # Linux/Mac
-                else:
-                    logger.error(f"Cannot find python in uv environment: {cp3_env_path}")
-                    return None
-                cmd = [python_path, str(runner_script)] + base_args
-                logger.info(f"Using uv environment: {cp3_env_path}")
-            else:
-                logger.error(f"uv environment path does not exist: {cp3_env_path}")
-                return None
-        elif cp3_env_type == "venv" and cp3_env_path:
-            # Standard venv environment
-            if Path(cp3_env_path).is_dir():
-                if (Path(cp3_env_path) / "Scripts" / "python.exe").exists():
-                    python_path = str(Path(cp3_env_path) / "Scripts" / "python.exe")  # Windows
-                elif (Path(cp3_env_path) / "bin" / "python").exists():
-                    python_path = str(Path(cp3_env_path) / "bin" / "python")  # Linux/Mac
-                else:
-                    logger.error(f"Cannot find python in venv: {cp3_env_path}")
-                    return None
-                cmd = [python_path, str(runner_script)] + base_args
-                logger.info(f"Using venv: {cp3_env_path}")
-            else:
-                logger.error(f"venv path does not exist: {cp3_env_path}")
-                return None
-        elif cp3_env_name:
-            # Conda environment (default)
-            cmd = ["conda", "run", "-n", cp3_env_name, "python", str(runner_script)] + base_args
-            logger.info(f"Using conda environment: {cp3_env_name}")
-        else:
-            logger.error("No CP3 environment configured. Set cp3_python, cp3_env_path, or cp3_env_name.")
-            return None
+        logger.error(
+            "CP3 environment not found (cp3_env_type=%s, cp3_env_name=%s, cp3_env_path=%s). "
+            "Set cp3_python to an absolute path, or cp3_env_path to the venv directory, "
+            "or cp3_env_type=conda with a valid cp3_env_name.",
+            cp3_env_type,
+            resolved_env_name or "",
+            params.get("cp3_env_path", ""),
+        )
+        return None
 
     # Log the command for debugging
     logger.info(f"Denoise command: {' '.join(cmd)}")

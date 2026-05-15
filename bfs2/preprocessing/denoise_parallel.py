@@ -14,7 +14,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from .denoise import check_denoise_output_exists, parse_timepoint_range
+from .denoise import check_denoise_output_exists, parse_timepoint_range, resolve_cp3_python_from_params
 
 logger = logging.getLogger(__name__)
 
@@ -644,79 +644,46 @@ def denoise_cp3_parallel(
     output_dir_path.mkdir(parents=True, exist_ok=True)
 
     # Resolve CP3 Python executable based on environment type settings in params
-    # Priority: 1) explicit cp3_python arg, 2) cp3_python from params, 3) cp3_env_type settings
-    # Debug: log relevant params
     logger.info(f"[Parallel Denoise] cp3_python arg: '{cp3_python}'")
     logger.info(f"[Parallel Denoise] params cp3_python: '{params.get('cp3_python', '')}'")
-    logger.info(f"[Parallel Denoise] params cp3_env_type: '{params.get('cp3_env_type', 'conda')}'")
-    logger.info(f"[Parallel Denoise] params cp3_env_name: '{params.get('cp3_env_name', 'bfs2-cp3')}'")
+    logger.info(f"[Parallel Denoise] params cp3_env_type: '{params.get('cp3_env_type', 'venv')}'")
+    logger.info(f"[Parallel Denoise] params cp3_env_name: '{params.get('cp3_env_name', cp3_env_name)}'")
+    logger.info(f"[Parallel Denoise] params cp3_env_path: '{params.get('cp3_env_path', '')}'")
 
-    if not cp3_python or not Path(cp3_python).exists():
-        # Check params for Python path
-        params_cp3_python = params.get("cp3_python", "")
-        if params_cp3_python and Path(params_cp3_python).exists():
-            cp3_python = params_cp3_python
-            logger.info(f"[Parallel Denoise] Using cp3_python from params: {cp3_python}")
-        else:
-            # Check environment type
-            cp3_env_type = str(params.get("cp3_env_type", "conda")).lower()
-            if cp3_env_type == "direct":
-                # Direct mode but no valid path - error
-                logger.error(
-                    f"[Parallel Denoise] cp3_env_type is 'direct' but cp3_python not set or invalid: {params_cp3_python}"
-                )
-            elif cp3_env_type in ("uv", "venv"):
-                # Try to construct Python path from env_path
-                env_path = params.get("cp3_env_path", "")
-                # Auto-detect .venv-cp3 if env_path is not set
-                if not env_path:
-                    _bfs_root = Path(__file__).resolve().parents[2]  # bfs2/ -> BFS/
-                    _auto_cp3 = _bfs_root / ".venv-cp3"
-                    if _auto_cp3.is_dir():
-                        env_path = str(_auto_cp3)
-                        logger.info(f"[Parallel Denoise] Auto-detected CP3 venv: {env_path}")
-                if env_path:
-                    import platform
+    resolved_python, resolved_env_name = resolve_cp3_python_from_params(
+        params, cp3_python=cp3_python, cp3_env_name=cp3_env_name
+    )
+    cp3_env_type = str(params.get("cp3_env_type", "venv")).lower()
 
-                    if platform.system() == "Windows":
-                        candidate = Path(env_path) / "Scripts" / "python.exe"
-                    else:
-                        candidate = Path(env_path) / "bin" / "python"
-                    if candidate.exists():
-                        cp3_python = str(candidate)
-                        logger.info(f"[Parallel Denoise] Using Python from {cp3_env_type} env: {cp3_python}")
-            elif cp3_env_type == "conda":
-                # Use cp3_env_name with conda run (cp3_python stays None)
-                cp3_env_name = params.get("cp3_env_name", cp3_env_name)
-                logger.info(f"[Parallel Denoise] Using conda environment: {cp3_env_name}")
-
-    if cp3_python:
+    if resolved_python:
+        cp3_python = resolved_python
         logger.info(f"[Parallel Denoise] Resolved cp3_python: {cp3_python}")
-    else:
-        resolved_env_name, used_alias = _resolve_conda_env_name(cp3_env_name)
-        if resolved_env_name is None:
+    elif cp3_env_type == "conda":
+        # Fall back to conda env resolution
+        cp3_env_name = resolved_env_name or cp3_env_name
+        conda_resolved_env, used_alias = _resolve_conda_env_name(cp3_env_name)
+        if conda_resolved_env is None:
             msg = (
-                f"[Parallel Denoise] Conda environment '{cp3_env_name}' was not found. "
+                f"[Parallel Denoise] CP3 environment '{cp3_env_name}' was not found. "
                 "Set a valid `cp3_python`, `cp3_env_path`, or `cp3_env_name` before denoising."
             )
             logger.error(msg)
             if output_callback:
                 output_callback(msg)
             return 1, Path(output_dir)
-        if used_alias and resolved_env_name != cp3_env_name:
+        if used_alias and conda_resolved_env != cp3_env_name:
             logger.warning(
                 "[Parallel Denoise] Requested conda env '%s' not found; using detected alias '%s' instead",
                 cp3_env_name,
-                resolved_env_name,
+                conda_resolved_env,
             )
             if output_callback:
                 output_callback(
-                    f"[Parallel Denoise] Requested env '{cp3_env_name}' not found; using '{resolved_env_name}'"
+                    f"[Parallel Denoise] Requested env '{cp3_env_name}' not found; using '{conda_resolved_env}'"
                 )
-            cp3_env_name = resolved_env_name
-        resolved_python = _get_conda_env_python(cp3_env_name)
-        if resolved_python:
-            cp3_python = resolved_python
+            cp3_env_name = conda_resolved_env
+        cp3_python = _get_conda_env_python(cp3_env_name)
+        if cp3_python:
             logger.info(
                 "[Parallel Denoise] Resolved conda env '%s' to python executable: %s",
                 cp3_env_name,
@@ -724,6 +691,17 @@ def denoise_cp3_parallel(
             )
         else:
             logger.info(f"[Parallel Denoise] Will use conda run with env: {cp3_env_name}")
+    else:
+        msg = (
+            f"[Parallel Denoise] CP3 environment not found (cp3_env_type={cp3_env_type}, "
+            f"cp3_env_name={resolved_env_name or cp3_env_name}, cp3_env_path={params.get('cp3_env_path', '')}). "
+            "Set cp3_python to an absolute path, or cp3_env_path to the venv directory, "
+            "or cp3_env_type=conda with a valid cp3_env_name."
+        )
+        logger.error(msg)
+        if output_callback:
+            output_callback(msg)
+        return 1, Path(output_dir)
     logger.info(f"[Parallel Denoise] Module path: {__file__}")
 
     # Parse parameters (case-insensitive check)
