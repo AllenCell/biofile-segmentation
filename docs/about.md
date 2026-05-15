@@ -59,13 +59,20 @@ BFS2 (Bioimage Feature Suite 2) is a comprehensive pipeline for processing 3D+ti
 
 ## License
 
-[License information]
+BFS2 is licensed under the BSD 3-Clause License. See [LICENSE](https://github.com/AllenCell/biofile-segmentation/blob/main/LICENSE) for details.
 
 ## Citation
 
 If you use BFS2 in your research, please cite:
 
-[Publication details]
+```bibtex
+@software{bfs2_2025,
+  author = {Thirstrup, Derek},
+  title = {BFS2: Bioimage Feature Suite 2},
+  year = {2025},
+  url = {https://github.com/AllenCell/biofile-segmentation}
+}
+```
 
 ## Contributors
 
@@ -73,4 +80,4 @@ BFS2 Development Team
 
 ## Contact
 
-See [GitHub repository](https://github.com/your-username/bfs2_refactor) for support and contributions.
+See [GitHub repository](https://github.com/AllenCell/biofile-segmentation) for support and contributions.

@@ -35,11 +35,11 @@ BFS2 requires two separate conda environments:
 **Main BFS2 environment (for development):**
 ```bash
 # CPU-only
-conda env create -f environment-BFS.yml
+conda env create -f environment-bfs2.yml
 conda activate BFS
 
 # OR GPU-enabled
-conda env create -f environment-BFS-gpu.yml
+conda env create -f environment-bfs2-gpu.yml
 conda activate BFS-gpu
 ```
 

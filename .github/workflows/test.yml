@@ -95,10 +95,11 @@ jobs:
     - name: Install package in development mode
       run: uv pip install --system -e . --no-deps
 
-    - name: Run unit tests with coverage
+    - name: Run tests with coverage
       run: |
-        pytest tests/ -m "unit and not gpu and not requires_cellpose" \
+        pytest tests/ -m "not slow and not gpu and not requires_cellpose and not gui" \
           --cov=bfs2 --cov-report=xml --cov-report=term \
+          --junitxml=junit.xml \
           --ignore=tests/test_segmentation/test_cellpose_wrapper.py \
           -v -x
 
@@ -108,6 +109,17 @@ jobs:
         file: ./coverage.xml
         flags: unittests
         name: codecov-linux
+        fail_ci_if_error: false
+        token: ${{ secrets.CODECOV_TOKEN }}
+
+    - name: Upload test results to Codecov
+      if: ${{ !cancelled() }}
+      uses: codecov/codecov-action@v5
+      with:
+        file: ./junit.xml
+        report-type: test_results
+        flags: unittests
+        name: test-results-linux
         fail_ci_if_error: false
         token: ${{ secrets.CODECOV_TOKEN }}
 
@@ -143,9 +155,29 @@ jobs:
     - name: Install package in development mode
       run: uv pip install --system -e . --no-deps
 
-    - name: Run unit tests
+    - name: Run tests with coverage
       run: |
-        pytest tests/ -m "unit and not gpu and not requires_cellpose" --ignore=tests/test_segmentation/test_cellpose_wrapper.py -v
+        pytest tests/ -m "not slow and not gpu and not requires_cellpose and not gui" --ignore=tests/test_segmentation/test_cellpose_wrapper.py --cov=bfs2 --cov-report=xml --cov-report=term --junitxml=junit.xml -v
+
+    - name: Upload coverage to Codecov
+      uses: codecov/codecov-action@v4
+      with:
+        file: ./coverage.xml
+        flags: unittests
+        name: codecov-windows
+        fail_ci_if_error: false
+        token: ${{ secrets.CODECOV_TOKEN }}
+
+    - name: Upload test results to Codecov
+      if: ${{ !cancelled() }}
+      uses: codecov/codecov-action@v5
+      with:
+        file: ./junit.xml
+        report-type: test_results
+        flags: unittests
+        name: test-results-windows
+        fail_ci_if_error: false
+        token: ${{ secrets.CODECOV_TOKEN }}
 
   # Documentation build - lightweight, runs in parallel with tests
   docs:

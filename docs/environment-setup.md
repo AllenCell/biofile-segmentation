@@ -80,9 +80,9 @@ cd BFS
 conda env create -f environment-cp3.yml
 
 # 3. Create main BFS2 environment
-conda env create -f environment-BFS.yml
+conda env create -f environment-bfs2.yml
 # OR for GPU support:
-conda env create -f environment-BFS-gpu.yml
+conda env create -f environment-bfs2-gpu.yml
 
 # 4. Verify installations
 conda activate BFS-cp3
@@ -181,7 +181,7 @@ The main environment for all operations except denoising.
 **Option A: CPU-only (Most users)**
 
 ```bash
-conda env create -f environment-BFS.yml
+conda env create -f environment-bfs2.yml
 
 # This takes 10-15 minutes
 # Creates environment named: BFS
@@ -194,7 +194,7 @@ conda env create -f environment-BFS.yml
 nvidia-smi  # Should show GPU info
 
 # Create GPU environment
-conda env create -f environment-BFS-gpu.yml
+conda env create -f environment-bfs2-gpu.yml
 
 # This takes 10-15 minutes
 # Creates environment named: BFS-gpu
@@ -290,7 +290,7 @@ conda env update -f environment-cp3.yml --prune
 
 # Update main environment
 conda activate BFS
-conda env update -f environment-BFS.yml --prune
+conda env update -f environment-bfs2.yml --prune
 ```
 
 ### Removing Environments
@@ -388,7 +388,7 @@ conda clean --all
 **Solution 2: Use mamba (faster solver)**
 ```bash
 conda install mamba -n base
-mamba env create -f environment-BFS.yml
+mamba env create -f environment-bfs2.yml
 ```
 
 **Solution 3: Check internet connection**
@@ -480,7 +480,7 @@ nvidia-smi | grep "CUDA Version"
 
 ```bash
 # Specify custom location
-conda env create -f environment-BFS.yml -p /custom/path/BFS
+conda env create -f environment-bfs2.yml -p /custom/path/BFS
 
 # Activate with full path
 conda activate /custom/path/BFS
@@ -540,7 +540,7 @@ dependencies:
       - bioio>=3.0.0
 ```
 
-### environment-BFS.yml
+### environment-bfs2.yml
 
 ```yaml
 name: BFS
@@ -560,7 +560,7 @@ dependencies:
       - napari>=0.4.18
 ```
 
-### environment-BFS-gpu.yml
+### environment-bfs2-gpu.yml
 
 ```yaml
 name: BFS-gpu
@@ -596,7 +596,7 @@ dependencies:
  **Use environment files**
 ```bash
 # Reproducible installations
-conda env create -f environment-BFS.yml
+conda env create -f environment-bfs2.yml
 ```
 
  **Verify before running**
@@ -609,7 +609,7 @@ which python
  **Update regularly**
 ```bash
 # Keep environments up to date
-conda env update -f environment-BFS.yml --prune
+conda env update -f environment-bfs2.yml --prune
 ```
 
 ### DON'T:

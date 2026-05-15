@@ -42,11 +42,11 @@ BFS2 uses a dual-environment architecture:
 **Main BFS2 environment (for development):**
 ```bash
 # CPU-only
-conda env create -f environment-BFS.yml
+conda env create -f environment-bfs2.yml
 conda activate BFS
 
 # OR GPU-enabled (recommended for segmentation)
-conda env create -f environment-BFS-gpu.yml
+conda env create -f environment-bfs2-gpu.yml
 conda activate BFS-gpu
 ```
 

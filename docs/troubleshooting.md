@@ -31,13 +31,13 @@ CondaError: Downloaded bytes did not match Content-Length
 ```bash
 conda update -n base conda
 conda clean --all
-conda env create -f environment-BFS.yml
+conda env create -f environment-bfs2.yml
 ```
 
 **Solution 2: Use Mamba (Faster Solver)**
 ```bash
 conda install mamba -n base -c conda-forge
-mamba env create -f environment-BFS.yml
+mamba env create -f environment-bfs2.yml
 ```
 
 **Solution 3: Try Different Channels**
@@ -66,7 +66,7 @@ Never try to install both versions in one environment.
 ```bash
 # Correct setup
 conda env create -f environment-cp3.yml  # CP3 environment
-conda env create -f environment-BFS.yml  # CP4 environment
+conda env create -f environment-bfs2.yml  # CP4 environment
 ```
 
 ### pip Installation Fails
@@ -135,7 +135,7 @@ EnvironmentLocationNotFound: Not a conda environment: BFS
 conda env list
 
 # Create missing environment
-conda env create -f environment-BFS.yml
+conda env create -f environment-bfs2.yml
 ```
 
 ### Switching Between Environments

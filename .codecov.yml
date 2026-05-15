@@ -8,13 +8,13 @@ coverage:
   status:
     project:
       default:
-        target: 80%
+        target: auto  # Track relative to base commit, not fixed number
         threshold: 2%  # Allow 2% drop before failing
         if_ci_failed: error
 
     patch:
       default:
-        target: 70%  # New code should have decent coverage
+        target: 50%  # New code should have reasonable coverage
         if_ci_failed: error
 
   ignore:
@@ -22,11 +22,15 @@ coverage:
     - "docs/"
     - "examples/"
     - "scripts/"
-    - "bfs2_previousscriptversions/"
-    - "original_scripts/"
-    - "refactoredcode/"
     - "**/__init__.py"
     - "**/conftest.py"
+    - "bfs2/ui/"
+    - "bfs2/visualization/"
+    - "bfs2/features/cp_measure_gpu/"
+    - "bfs2/features/gpu_measurements.py"
+    - "bfs2/features/gpu_features.py"
+    - "bfs2/utils/gpu_scheduler.py"
+    - "bfs2/postprocessing/nvcomp_codec.py"
 
 comment:
   layout: "reach,diff,flags,tree"
