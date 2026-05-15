@@ -109,6 +109,7 @@ jobs:
         flags: unittests
         name: codecov-linux
         fail_ci_if_error: false
+        token: ${{ secrets.CODECOV_TOKEN }}
 
   # Windows tests - runs on all PRs with caching (2x cost multiplier)
   test-windows:
