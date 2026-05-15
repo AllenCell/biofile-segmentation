@@ -5,6 +5,19 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.12.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.11.0...v2.12.0) (2026-05-15)
+
+
+### Added
+
+* **sync:** add bootstrap-allencell workflow + /sync-allencell bootstrap ([#257](https://github.com/AllenCell/biofile-segmentation/issues/257)) ([d509811](https://github.com/AllenCell/biofile-segmentation/commit/d5098118274fb1700911cfaba8fac88e82c19c00))
+
+
+### Fixed
+
+* **bootstrap:** strip never-sync paths before squashing ([#258](https://github.com/AllenCell/biofile-segmentation/issues/258)) ([43c0301](https://github.com/AllenCell/biofile-segmentation/commit/43c0301f9ebc403d6f2e79f1c04ee693eb6aa477))
+* **ci:** gate docker push on inputs.tag_name, add tag_name to dispatch ([#255](https://github.com/AllenCell/biofile-segmentation/issues/255)) ([2e60c80](https://github.com/AllenCell/biofile-segmentation/commit/2e60c80406cd4ea0d6fb5dc5ac7207a2834d7157))
+
 ## [2.11.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.10.0...v2.11.0) (2026-05-14)
 
 
