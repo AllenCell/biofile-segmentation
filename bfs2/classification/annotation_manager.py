@@ -52,7 +52,6 @@ class Annotation:
     timestamp : str
         ISO format timestamp of when annotation was created
     """
-
     object_id: int
     timepoint: int
     class_label: str
@@ -95,7 +94,8 @@ class Annotation:
         class_label = data.get("class_label") or data.get("label")
         if class_label is None:
             raise KeyError(
-                f"Annotation data must contain 'class_label' or 'label' key. Available keys: {list(data.keys())}"
+                "Annotation data must contain 'class_label' or 'label' key. "
+                f"Available keys: {list(data.keys())}"
             )
 
         # class_id may not exist in annotations.py format, default to 0
@@ -158,9 +158,7 @@ class AnnotationManager:
         class_colors : dict[str, str], optional
             Mapping of class name to hex color (e.g., {"interphase": "#808080"})
         """
-        # Keyed by (scene_id, object_id, timepoint) so identical
-        # (object_id, timepoint) pairs across different scenes do not collide.
-        self.annotations: dict[tuple[str, int, int], Annotation] = {}
+        self.annotations: dict[tuple[int, int], Annotation] = {}
         self.class_names: list[str] = class_names if class_names else ["unlabeled"]
         self.class_colors: dict[str, str] = class_colors if class_colors else {}
         self.metadata: dict[str, Any] = {
@@ -281,47 +279,12 @@ class AnnotationManager:
             source=source,
         )
 
-        key = self._make_key(scene_id, object_id, timepoint)
+        key = (object_id, timepoint)
         self.annotations[key] = annotation
         self._update_modified()
 
-        logger.debug(f"Annotated object {object_id} at t={timepoint} scene={scene_id!r} as '{class_label}'")
+        logger.debug(f"Annotated object {object_id} at t={timepoint} as '{class_label}'")
         return annotation
-
-    @staticmethod
-    def _make_key(scene_id: Any, object_id: int, timepoint: int) -> tuple[str, int, int]:
-        """Normalize a (scene_id, object_id, timepoint) key tuple.
-
-        Only ``None`` collapses to "". Falsey-but-not-None values (e.g.
-        ``0`` or ``False``) preserve their string form so they don't
-        cross-collide with the empty / legacy bucket — datasets with
-        integer scene IDs would otherwise lose ``scene_id=0`` rows
-        (CodeRabbit feedback on PR #161).
-        """
-        normalized_scene = "" if scene_id is None else str(scene_id)
-        return (normalized_scene, int(object_id), int(timepoint))
-
-    def _resolve_key(
-        self,
-        object_id: int,
-        timepoint: int,
-        scene_id: str | None,
-    ) -> tuple[str, int, int] | None:
-        """Resolve a key.
-
-        If ``scene_id`` is provided, build the exact key. Otherwise search for
-        the first matching (object_id, timepoint) entry regardless of scene —
-        this preserves the behavior that legacy callers rely on when they
-        don't know the scene.
-        """
-        if scene_id is not None:
-            return self._make_key(scene_id, object_id, timepoint)
-        oid = int(object_id)
-        tp = int(timepoint)
-        for key in self.annotations:
-            if key[1] == oid and key[2] == tp:
-                return key
-        return None
 
     def annotate_object(
         self,
@@ -359,13 +322,7 @@ class AnnotationManager:
         """Deprecated: Use annotate_object instead."""
         return self.annotate_object(track_id, class_label, source)
 
-    def remove_annotation(
-        self,
-        object_id: int = None,
-        timepoint: int = None,
-        track_id: int = None,
-        scene_id: str | None = None,
-    ) -> bool:
+    def remove_annotation(self, object_id: int = None, timepoint: int = None, track_id: int = None) -> bool:
         """
         Remove an annotation.
 
@@ -377,10 +334,6 @@ class AnnotationManager:
             Timepoint
         track_id : int, optional
             Deprecated alias for object_id
-        scene_id : str, optional
-            Scene identifier; when provided, only the annotation from that
-            scene is removed. Without it, the first matching entry across any
-            scene is removed (legacy behavior).
 
         Returns
         -------
@@ -390,8 +343,8 @@ class AnnotationManager:
         # Backwards compatibility
         if object_id is None and track_id is not None:
             object_id = track_id
-        key = self._resolve_key(object_id, timepoint, scene_id)
-        if key is not None and key in self.annotations:
+        key = (object_id, timepoint)
+        if key in self.annotations:
             del self.annotations[key]
             self._update_modified()
             return True
@@ -402,7 +355,6 @@ class AnnotationManager:
         object_id: int = None,
         timepoint: int = None,
         track_id: int = None,
-        scene_id: str | None = None,
     ) -> Annotation | None:
         """
         Get annotation for a specific cell at a specific timepoint.
@@ -417,9 +369,6 @@ class AnnotationManager:
             Timepoint
         track_id : int, optional
             Deprecated alias for object_id
-        scene_id : str, optional
-            Scene identifier; when provided, only annotations from that scene
-            are considered.
 
         Returns
         -------
@@ -429,38 +378,33 @@ class AnnotationManager:
         # Backwards compatibility
         if object_id is None and track_id is not None:
             object_id = track_id
-        # First try exact match (scene-aware when scene_id provided)
-        key = self._resolve_key(object_id, timepoint, scene_id)
-        if key is not None and key in self.annotations:
+        # First try exact match
+        key = (object_id, timepoint)
+        if key in self.annotations:
             return self.annotations[key]
 
-        # Fall back to object-level annotation (timepoint=-1) in the same scene
-        obj_key = self._resolve_key(object_id, -1, scene_id)
-        if obj_key is None:
-            return None
+        # Fall back to object-level annotation
+        obj_key = (object_id, -1)
         return self.annotations.get(obj_key)
 
-    def get_class_label(
-        self,
-        object_id: int = None,
-        timepoint: int = None,
-        track_id: int = None,
-        scene_id: str | None = None,
-    ) -> str | None:
+    def get_class_label(self, object_id: int = None, timepoint: int = None, track_id: int = None) -> str | None:
         """Get class label for a cell, or None if not annotated."""
         # Backwards compatibility
         if object_id is None and track_id is not None:
             object_id = track_id
-        annotation = self.get_annotation(object_id, timepoint, scene_id=scene_id)
+        annotation = self.get_annotation(object_id, timepoint)
         return annotation.class_label if annotation else None
 
     def get_annotations_by_class(self, class_label: str) -> list[Annotation]:
         """Get all annotations for a specific class."""
-        return [a for a in self.annotations.values() if a.class_label == class_label]
+        return [
+            a for a in self.annotations.values()
+            if a.class_label == class_label
+        ]
 
     def get_annotated_object_ids(self) -> set[int]:
         """Get set of all annotated object IDs."""
-        return {key[1] for key in self.annotations}
+        return {key[0] for key in self.annotations}
 
     def get_annotated_track_ids(self) -> set[int]:
         """Deprecated: Use get_annotated_object_ids instead."""
@@ -485,21 +429,11 @@ class AnnotationManager:
             label_id, scene_id, centroid_z, centroid_y, centroid_x, confidence, source
         """
         if not self.annotations:
-            return pd.DataFrame(
-                columns=[
-                    "object_id",
-                    "timepoint",
-                    "class_label",
-                    "class_id",
-                    "label_id",
-                    "scene_id",
-                    "centroid_z",
-                    "centroid_y",
-                    "centroid_x",
-                    "confidence",
-                    "source",
-                ]
-            )
+            return pd.DataFrame(columns=[
+                "object_id", "timepoint", "class_label", "class_id",
+                "label_id", "scene_id", "centroid_z", "centroid_y", "centroid_x",
+                "confidence", "source"
+            ])
 
         rows = []
         for annotation in self.annotations.values():
@@ -532,7 +466,6 @@ class AnnotationManager:
         timepoint_col: str = "timepoint",
         class_label_col: str = "class_label",
         label_id_col: str | None = "label_id",
-        scene_id_col: str | None = "scene_id",
         source: str = "imported",
         # Backwards compatibility
         track_id_col: str = None,
@@ -552,14 +485,6 @@ class AnnotationManager:
             Column name for class label
         label_id_col : str, optional
             Column name for label ID
-        scene_id_col : str, optional
-            Column name for scene_id. Defaults to "scene_id" — required
-            so a CSV/DataFrame round-trip preserves the full
-            ``(scene_id, object_id, timepoint)`` key. Without it two
-            rows that differ only by scene would collapse into one
-            annotation under the shared (object_id, timepoint) key and
-            silently drop data. Pass ``None`` explicitly to skip the
-            column lookup (legacy single-scene datasets).
         source : str
             Source identifier for imported annotations
         track_id_col : str, optional
@@ -582,11 +507,6 @@ class AnnotationManager:
             else:
                 raise ValueError("DataFrame must have 'object_id' or 'track_id' column")
 
-        # scene_id is read inline per-row below — `scene_id_col and
-        # scene_id_col in df.columns` is the guard so legacy single-scene
-        # CSVs without a scene_id column still work (scene_id defaults to
-        # "" in annotate).
-
         count = 0
         for _, row in df.iterrows():
             object_id = int(row[object_id_col])
@@ -597,16 +517,11 @@ class AnnotationManager:
             if label_id_col and label_id_col in df.columns:
                 label_id = int(row[label_id_col]) if pd.notna(row[label_id_col]) else None
 
-            scene_id = ""
-            if scene_id_col and scene_id_col in df.columns and pd.notna(row[scene_id_col]):
-                scene_id = str(row[scene_id_col])
-
             self.annotate(
                 object_id=object_id,
                 timepoint=timepoint,
                 class_label=class_label,
                 label_id=label_id,
-                scene_id=scene_id,
                 source=source,
             )
             count += 1
@@ -712,7 +627,7 @@ class AnnotationManager:
                 manager.add_class(annotation.class_label)
             # Update class_id to match our schema
             annotation.class_id = manager.get_class_id(annotation.class_label)
-            key = cls._make_key(annotation.scene_id, annotation.object_id, annotation.timepoint)
+            key = (annotation.object_id, annotation.timepoint)
             manager.annotations[key] = annotation
 
         logger.info(f"Loaded {len(manager.annotations)} annotations from {path}")
@@ -725,7 +640,6 @@ class AnnotationManager:
         object_id_col: str = None,
         timepoint_col: str = "timepoint",
         class_label_col: str = "class_label",
-        scene_id_col: str | None = "scene_id",
         # Backwards compatibility
         track_id_col: str = None,
     ) -> AnnotationManager:
@@ -742,10 +656,6 @@ class AnnotationManager:
             Column name for timepoint
         class_label_col : str
             Column name for class label
-        scene_id_col : str, optional
-            Column name for scene_id (defaults to "scene_id"). Threaded
-            through to from_dataframe so a CSV round-trip preserves the
-            full (scene_id, object_id, timepoint) key.
         track_id_col : str, optional
             Deprecated alias for object_id_col
 
@@ -763,7 +673,6 @@ class AnnotationManager:
             track_id_col=track_id_col,
             timepoint_col=timepoint_col,
             class_label_col=class_label_col,
-            scene_id_col=scene_id_col,
         )
 
         return manager

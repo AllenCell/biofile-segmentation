@@ -53,21 +53,9 @@ class TestVisualizationState:
 import os
 import sys
 
-# Skip widget creation tests when no Qt backend is usable. The previous
-# heuristic (``DISPLAY == ""``) missed WSL2 and other setups where DISPLAY
-# is set but Qt bindings aren't installed, causing magicgui to raise
-# ``QtBindingsNotFoundError``. Probe qtpy directly instead.
-try:
-    from qtpy import QtCore  # noqa: F401
-
-    _QT_AVAILABLE = True
-except Exception:
-    _QT_AVAILABLE = False
-
+# Skip widget creation tests on headless CI environments
 _SKIP_WIDGET_TESTS = (
-    not _QT_AVAILABLE
-    or os.environ.get("CI", "false").lower() == "true"
-    or (os.environ.get("DISPLAY", "") == "" and sys.platform == "linux")
+    os.environ.get("CI", "false").lower() == "true" or os.environ.get("DISPLAY", "") == "" and sys.platform == "linux"
 )
 
 

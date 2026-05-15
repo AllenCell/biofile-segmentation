@@ -41,44 +41,6 @@ def get_last_roi_mask() -> np.ndarray | None:
     return _last_roi_mask_2d
 
 
-def _validate_roi_percentile_value(value: float) -> float:
-    """Validate a user-supplied ROI percentile and return it as a float.
-
-    The percentile flows in from the UI / CSV and must land in [0, 100] to be
-    meaningful. Without a guard, NaN or an out-of-range value would silently
-    bypass the MAD-too-small branch and fall through to the generic 95th
-    percentile fallback, making a misconfiguration look accepted.
-
-    Parameters
-    ----------
-    value : float
-        Raw percentile value from the user.
-
-    Returns
-    -------
-    float
-        The validated percentile, as a Python float.
-
-    Raises
-    ------
-    ValueError
-        If ``value`` is not a finite number in the closed interval [0, 100].
-    """
-    try:
-        pct = float(value)
-    except (TypeError, ValueError) as exc:
-        raise ValueError(
-            f"roi_percentile_value must be a finite percentile in [0, 100]; got {value!r}. "
-            "Set a value between 0 and 100, or leave it unset to use the safety percentile sweep."
-        ) from exc
-    if not np.isfinite(pct) or not 0.0 <= pct <= 100.0:
-        raise ValueError(
-            f"roi_percentile_value must be a finite percentile in [0, 100]; got {value!r}. "
-            "Set a value between 0 and 100, or leave it unset to use the safety percentile sweep."
-        )
-    return pct
-
-
 def _threshold_method_priority(name: str) -> int:
     """Return preference order for equally good threshold candidates."""
     base = str(name).replace("_fallback", "")
@@ -251,14 +213,8 @@ def calculate_optimal_threshold(
     """
     try:
         if method == "robust":
-            # Use robust threshold detection for sparse foreground. Forward
-            # the user's percentile so it is honored in the MAD-too-small
-            # fallback path (otherwise it would be silently ignored).
-            threshold, method_used, debug_info = calculate_robust_threshold(
-                volume,
-                verbose=True,
-                roi_percentile_value=roi_percentile_value,
-            )
+            # Use robust threshold detection for sparse foreground
+            threshold, method_used, debug_info = calculate_robust_threshold(volume, verbose=True)
             return threshold
 
         elif method == "otsu":
@@ -296,7 +252,6 @@ def calculate_robust_threshold(
     modal_stretch_enable: bool = True,
     modal_stretch_high_percentile: float = 99.9,
     br_subtracted: bool = False,
-    roi_percentile_value: float | None = None,
 ) -> tuple[float | None, str, dict]:
     """
     Calculate robust threshold for sparse foreground volumes using multiple strategies.
@@ -360,13 +315,6 @@ def calculate_robust_threshold(
     >>> print(f"Threshold: {thr} via {method}")
     """
     debug_info = {}
-
-    # Validate the user-supplied percentile *before* entering the try/except
-    # block below. The except clause is a generic safety net for numerical /
-    # skimage failures; we don't want it to silently swallow a bad config
-    # value and fall back to the 95th percentile.
-    if roi_percentile_value is not None:
-        _validate_roi_percentile_value(roi_percentile_value)
 
     try:
         # Sample ~2% of voxels for efficiency
@@ -461,40 +409,19 @@ def calculate_robust_threshold(
             # percentile captures more real signal (important for Z-extent at
             # high laser powers where dim tissue tails are still meaningful).
             if br_subtracted:
-                safety_pcts = [95.0, 97.0, 98.0, 99.0, 99.5]
+                pct_range = [95.0, 97.0, 98.0, 99.0, 99.5]
             else:
-                safety_pcts = [97.0, 98.0, 99.0, 99.5]
-
-            # Honor the user's roi_percentile_value (from the UI / CSV) when
-            # provided. If it yields fg_frac above the cap, relax the cap
-            # locally so the user's explicit setting wins; otherwise fall
-            # through to the safety percentiles.
-            if roi_percentile_value is not None:
-                user_pct = _validate_roi_percentile_value(roi_percentile_value)
-                user_thr = float(xp_percentile(samp, user_pct))
-                user_fg_frac = float((samp > user_thr).mean())
-                if user_fg_frac > max_foreground_fraction:
-                    relaxed_cap = min(0.6, user_fg_frac + 0.01)
-                    if verbose:
-                        logger.info(
-                            f"  User roi_percentile_value={user_pct} yields fg={user_fg_frac * 100:.2f}% "
-                            f"(> {max_foreground_fraction * 100:.0f}% cap); relaxing cap to "
-                            f"{relaxed_cap * 100:.1f}% to honor user setting"
-                        )
-                    max_foreground_fraction = relaxed_cap
-                percentile_threshold = user_thr
-                debug_info["percentile_used"] = user_pct
-            else:
-                for pct in safety_pcts:
-                    pct_thr = float(xp_percentile(samp, pct))
-                    pct_fg_frac = float((samp > pct_thr).mean())
-                    if pct_fg_frac <= max_foreground_fraction:
-                        percentile_threshold = pct_thr
-                        debug_info["percentile_used"] = pct
-                        break
-                if percentile_threshold is None:
-                    percentile_threshold = float(xp_percentile(samp, 99.5))
-                    debug_info["percentile_used"] = 99.5
+                pct_range = [97.0, 98.0, 99.0, 99.5]
+            for pct in pct_range:
+                pct_thr = float(xp_percentile(samp, pct))
+                pct_fg_frac = float((samp > pct_thr).mean())
+                if pct_fg_frac <= max_foreground_fraction:
+                    percentile_threshold = pct_thr
+                    debug_info["percentile_used"] = pct
+                    break
+            if percentile_threshold is None:
+                percentile_threshold = float(xp_percentile(samp, 99.5))
+                debug_info["percentile_used"] = 99.5
 
         debug_info["mad_too_small"] = mad_too_small
         debug_info["percentile_threshold"] = percentile_threshold
@@ -809,7 +736,6 @@ def _compute_robust_threshold_cp(
     modal_stretch_enable: bool = True,
     modal_stretch_high_percentile: float = 99.9,
     br_subtracted: bool = False,
-    roi_percentile_value: float | None = None,
 ) -> tuple[float, str, dict]:
     """
     GPU version of robust threshold calculation for sparse foreground volumes.
@@ -844,13 +770,6 @@ def _compute_robust_threshold_cp(
     debug_info : dict
         Dictionary containing all computed statistics for debugging
     """
-    # Validate user percentile up-front — see calculate_robust_threshold() for
-    # rationale. We don't want the generic outer except below to convert a
-    # misconfiguration into a silent 95th-percentile fallback. Runs before the
-    # cupy import so callers see the validation error even when CuPy is absent.
-    if roi_percentile_value is not None:
-        _validate_roi_percentile_value(roi_percentile_value)
-
     import cupy as cp
     from skimage.filters import threshold_otsu
 
@@ -932,40 +851,19 @@ def _compute_robust_threshold_cp(
             # percentile captures more real signal (important for Z-extent at
             # high laser powers where dim tissue tails are still meaningful).
             if br_subtracted:
-                safety_pcts = [95.0, 97.0, 98.0, 99.0, 99.5]
+                pct_range = [95.0, 97.0, 98.0, 99.0, 99.5]
             else:
-                safety_pcts = [97.0, 98.0, 99.0, 99.5]
-
-            # Honor the user's roi_percentile_value (from the UI / CSV) when
-            # provided. If it yields fg_frac above the cap, relax the cap
-            # locally so the user's explicit setting wins; otherwise fall
-            # through to the safety percentiles.
-            if roi_percentile_value is not None:
-                user_pct = _validate_roi_percentile_value(roi_percentile_value)
-                user_thr = float(xp_percentile(samp, user_pct))
-                user_fg_frac = float((samp > user_thr).mean())
-                if user_fg_frac > max_foreground_fraction:
-                    relaxed_cap = min(0.6, user_fg_frac + 0.01)
-                    if verbose:
-                        logger.info(
-                            f"  User roi_percentile_value={user_pct} yields fg={user_fg_frac * 100:.2f}% "
-                            f"(> {max_foreground_fraction * 100:.0f}% cap); relaxing cap to "
-                            f"{relaxed_cap * 100:.1f}% to honor user setting"
-                        )
-                    max_foreground_fraction = relaxed_cap
-                percentile_threshold = user_thr
-                debug_info["percentile_used"] = user_pct
-            else:
-                for pct in safety_pcts:
-                    pct_thr = float(xp_percentile(samp, pct))
-                    pct_fg_frac = float((samp > pct_thr).mean())
-                    if pct_fg_frac <= max_foreground_fraction:
-                        percentile_threshold = pct_thr
-                        debug_info["percentile_used"] = pct
-                        break
-                if percentile_threshold is None:
-                    percentile_threshold = float(xp_percentile(samp, 99.5))
-                    debug_info["percentile_used"] = 99.5
+                pct_range = [97.0, 98.0, 99.0, 99.5]
+            for pct in pct_range:
+                pct_thr = float(xp_percentile(samp, pct))
+                pct_fg_frac = float((samp > pct_thr).mean())
+                if pct_fg_frac <= max_foreground_fraction:
+                    percentile_threshold = pct_thr
+                    debug_info["percentile_used"] = pct
+                    break
+            if percentile_threshold is None:
+                percentile_threshold = float(xp_percentile(samp, 99.5))
+                debug_info["percentile_used"] = 99.5
 
         debug_info["mad_too_small"] = mad_too_small
         debug_info["percentile_threshold"] = percentile_threshold
@@ -1417,7 +1315,6 @@ def detect_roi_gpu(
     min_component_pct: float = 0.5,
     z_extra_volumes: list[np.ndarray] | None = None,
     br_subtracted: bool = False,
-    roi_percentile_value: float | None = None,
 ) -> tuple[int, int, int, int, int, int] | None:
     """
     GPU-accelerated ROI detection using CuPy with 3D connected components.
@@ -1496,15 +1393,9 @@ def detect_roi_gpu(
         # Pick threshold based on method
         if threshold is None:
             if method == "robust":
-                # Use robust threshold detection for sparse foreground.
-                # Forward roi_percentile_value so the user's UI setting is
-                # honored in the MAD-too-small fallback (instead of the
-                # previous hardcoded 97th-percentile start).
+                # Use robust threshold detection for sparse foreground
                 thr, method_used, debug_info = _compute_robust_threshold_cp(
-                    vol,
-                    verbose=True,
-                    br_subtracted=br_subtracted,
-                    roi_percentile_value=roi_percentile_value,
+                    vol, verbose=True, br_subtracted=br_subtracted
                 )
                 logger.info(f"GPU ROI using robust threshold: {thr:.1f} (via {method_used})")
             else:
@@ -1531,17 +1422,13 @@ def detect_roi_gpu(
             )
 
         if not cp.any(fg):
-            # Fallback: CPU ROI — forward the resolved threshold and user's
-            # percentile so the retry doesn't silently recompute a different
-            # threshold or drop the user's UI/CSV setting.
+            # Fallback: CPU ROI
             return detect_roi_connected_components(
                 volume,
-                thr,
+                threshold,
                 padding,
                 min_size,
                 method,
-                roi_percentile_value=roi_percentile_value if roi_percentile_value is not None else 95.0,
-                roi_top_z_include_margin=roi_top_z_include_margin,
                 min_component_pct=min_component_pct,
                 z_extra_volumes=z_extra_volumes,
                 br_subtracted=br_subtracted,
@@ -1581,12 +1468,10 @@ def detect_roi_gpu(
             cp.get_default_memory_pool().free_all_blocks()
             return detect_roi_connected_components(
                 volume,
-                thr,
+                threshold,
                 padding,
                 min_size,
                 method,
-                roi_percentile_value=roi_percentile_value if roi_percentile_value is not None else 95.0,
-                roi_top_z_include_margin=roi_top_z_include_margin,
                 min_component_pct=min_component_pct,
                 z_extra_volumes=z_extra_volumes,
                 br_subtracted=br_subtracted,
@@ -1707,12 +1592,10 @@ def detect_roi_gpu(
                 cp.get_default_memory_pool().free_all_blocks()
                 return detect_roi_connected_components(
                     volume,
-                    thr,
+                    threshold,
                     padding,
                     min_size,
                     method,
-                    roi_percentile_value=roi_percentile_value if roi_percentile_value is not None else 95.0,
-                    roi_top_z_include_margin=roi_top_z_include_margin,
                     min_component_pct=min_component_pct,
                     z_extra_volumes=z_extra_volumes,
                     br_subtracted=br_subtracted,
@@ -1777,12 +1660,10 @@ def detect_roi_gpu(
             )
             return detect_roi_connected_components(
                 volume,
-                thr,
+                threshold,
                 padding,
                 min_size,
                 method,
-                roi_percentile_value=roi_percentile_value if roi_percentile_value is not None else 95.0,
-                roi_top_z_include_margin=roi_top_z_include_margin,
                 min_component_pct=min_component_pct,
                 z_extra_volumes=z_extra_volumes,
                 br_subtracted=br_subtracted,
@@ -1793,18 +1674,12 @@ def detect_roi_gpu(
 
     except Exception as e:
         logger.warning(f"GPU ROI failed: {e}; falling back to CPU ROI detection")
-        # Preserve the caller's configuration on exceptional retry so the
-        # user's UI/CSV percentile and chosen method aren't silently dropped.
-        # ``threshold`` stays None here because the exception may have fired
-        # before `thr` was computed.
         return detect_roi_connected_components(
             volume,
-            threshold,
+            None,
             padding,
             min_size,
-            method,
-            roi_percentile_value=roi_percentile_value if roi_percentile_value is not None else 95.0,
-            roi_top_z_include_margin=roi_top_z_include_margin,
+            "otsu",
             min_component_pct=min_component_pct,
             z_extra_volumes=z_extra_volumes,
             br_subtracted=br_subtracted,
@@ -2417,7 +2292,6 @@ def detect_roi_smart(
                 roi_min_component_size=roi_min_component_size,
                 z_extra_volumes=z_extra_volumes,
                 br_subtracted=br_subtracted,
-                roi_percentile_value=roi_percentile_value,
             )
             if roi_gpu is None:
                 logger.info("GPU ROI returned None; falling back to CPU ROI detection")

@@ -143,17 +143,6 @@ def load_classes_from_annotation_file(file_path):
         return None
 
 
-def _has_zarr_children(path: Path) -> bool:
-    """Check if *path* directly contains any ``.zarr`` subdirectories."""
-    try:
-        return any(p.suffix == ".zarr" for p in path.iterdir() if p.is_dir())
-    except OSError:
-        return False
-
-
-_MASK_KEYWORDS = {"mask", "track", "segment", "tracked", "segmented"}
-
-
 def scan_mask_directories(project_root: Path) -> list[tuple[str, str]]:
     """Scan project for available mask directories."""
     available = []
@@ -177,41 +166,6 @@ def scan_mask_directories(project_root: Path) -> list[tuple[str, str]]:
     masks_path = project_root / "Masks"
     if masks_path.exists():
         available.append(("Masks", "Masks"))
-
-    # Plugin output masks (one entry per plugin subfolder that contains
-    # at least one label/mask TIFF). Keeps plugin-generated colony and
-    # classification masks discoverable from the napari annotator launcher.
-    plugin_output_root = project_root / "plugin_output"
-    if plugin_output_root.is_dir():
-        for sub in sorted(plugin_output_root.iterdir()):
-            if not sub.is_dir():
-                continue
-            if any(sub.rglob("*.tif")) or any(sub.rglob("*.tiff")):
-                available.append((f"Plugin - {sub.name}", f"plugin_output/{sub.name}"))
-
-    # Check for OME-Zarr postprocessing output (ZarrOut/{tracked,segment,...})
-    zarr_out = project_root / "ZarrOut"
-    if zarr_out.exists():
-        zarr_mask_subdirs = ["tracked", "segment", "segmented", "masks", "TRACK_zarr", "SEG_zarr"]
-        for sub_name in zarr_mask_subdirs:
-            sub_path = zarr_out / sub_name
-            if not sub_path.exists() or not sub_path.is_dir():
-                continue
-            if _has_zarr_children(sub_path):
-                available.append((f"OME-Zarr {sub_name}", f"ZarrOut/{sub_name}"))
-            else:
-                try:
-                    children = sorted(sub_path.iterdir())
-                except OSError:
-                    continue
-                for child in children:
-                    if child.is_dir() and _has_zarr_children(child):
-                        rel = f"ZarrOut/{sub_name}/{child.name}"
-                        available.append((f"OME-Zarr {sub_name}/{child.name}", rel))
-        for sub_name in ["TRACK_zarr", "SEG_zarr"]:
-            sub_path = project_root / sub_name
-            if sub_path.exists() and _has_zarr_children(sub_path):
-                available.append((f"OME-Zarr {sub_name}", sub_name))
 
     return available
 
@@ -239,31 +193,6 @@ def scan_image_directories(project_root: Path) -> list[tuple[str, str]]:
         dir_path = project_root / dir_name
         if dir_path.exists() and any(dir_path.rglob("*.tif")):
             available.append((display_name, dir_name))
-
-    # Check for OME-Zarr postprocessing output (ZarrOut/{Raw,preprocessed,...})
-    zarr_out = project_root / "ZarrOut"
-    if zarr_out.exists():
-        mask_skip = {"tracked", "segment", "segmented", "masks", "track_zarr", "seg_zarr"}
-        for subdir in zarr_out.iterdir():
-            if not subdir.is_dir():
-                continue
-            name_lower = subdir.name.lower()
-            if name_lower in mask_skip:
-                continue
-            if _has_zarr_children(subdir):
-                available.append((f"OME-Zarr {subdir.name}", f"ZarrOut/{subdir.name}"))
-            else:
-                try:
-                    children = sorted(subdir.iterdir())
-                except OSError:
-                    continue
-                for child in children:
-                    if not child.is_dir() or not _has_zarr_children(child):
-                        continue
-                    if any(kw in child.name.lower() for kw in _MASK_KEYWORDS):
-                        continue
-                    rel = f"ZarrOut/{subdir.name}/{child.name}"
-                    available.append((f"OME-Zarr {subdir.name}/{child.name}", rel))
 
     return available
 
@@ -614,54 +543,23 @@ def render_launch_annotator_tab(params: dict, project_root: Path):  # pragma: no
 
     # Annotation file settings
     st.markdown("**Annotation Settings**")
+    col_ann1, col_ann2 = st.columns(2)
 
-    annotations_dir = project_root / "annotations"
-    annotations_dir.mkdir(exist_ok=True)
-
-    sm.radio(
-        "Annotation File Mode",
-        "cls_ann_file_mode",
-        options=["New annotation file", "Continue existing annotation file"],
-        default="New annotation file",
-        horizontal=True,
-        help="Create a new annotation file or continue adding to an existing one",
-    )
-
-    ann_file_mode = sm.get("cls_ann_file_mode")
-
-    if ann_file_mode == "Continue existing annotation file":
-        existing_ann_files = sorted(
-            annotations_dir.glob("*.json"),
-            key=lambda p: p.stat().st_mtime,
-            reverse=True,
+    with col_ann1:
+        sm.text_input(
+            "Annotation File Name",
+            "cls_annotation_save_name",
+            default="annotations",
+            help="Base name for saving annotations",
         )
-        if existing_ann_files:
-            ann_file_options = [f.name for f in existing_ann_files]
-            sm.selectbox(
-                "Existing Annotation File",
-                "cls_ann_existing_file",
-                options=ann_file_options,
-                default=ann_file_options[0],
-                help="Select an existing annotation file to continue adding annotations",
-            )
-        else:
-            st.warning("No existing annotation files found in annotations/ directory.")
-    else:
-        col_ann1, col_ann2 = st.columns(2)
-        with col_ann1:
-            sm.text_input(
-                "Annotation File Name",
-                "cls_annotation_save_name",
-                default="annotations",
-                help="Base name for saving annotations",
-            )
-        with col_ann2:
-            sm.checkbox(
-                "Add timestamp to filename",
-                "cls_ann_add_timestamp",
-                default=True,
-                help="Append datetime to prevent overwriting existing files",
-            )
+
+    with col_ann2:
+        sm.checkbox(
+            "Add timestamp to filename",
+            "cls_ann_add_timestamp",
+            default=True,
+            help="Append datetime to prevent overwriting existing files",
+        )
 
     # Option to load predictions for viewing
     st.divider()
@@ -705,20 +603,12 @@ def render_launch_annotator_tab(params: dict, project_root: Path):  # pragma: no
                     annotations_dir = project_root / "annotations"
                     annotations_dir.mkdir(exist_ok=True)
 
-                    ann_file_mode = sm.get("cls_ann_file_mode")
-                    if ann_file_mode == "Continue existing annotation file":
-                        selected_existing = sm.get("cls_ann_existing_file")
-                        if not selected_existing:
-                            st.error("No existing annotation file selected")
-                            return
-                        annotations_file = annotations_dir / selected_existing
+                    ann_save_name = sm.get("cls_annotation_save_name") or "annotations"
+                    if sm.get("cls_ann_add_timestamp"):
+                        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+                        annotations_file = annotations_dir / f"{ann_save_name}_{timestamp}.json"
                     else:
-                        ann_save_name = sm.get("cls_annotation_save_name") or "annotations"
-                        if sm.get("cls_ann_add_timestamp"):
-                            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-                            annotations_file = annotations_dir / f"{ann_save_name}_{timestamp}.json"
-                        else:
-                            annotations_file = annotations_dir / f"{ann_save_name}.json"
+                        annotations_file = annotations_dir / f"{ann_save_name}.json"
 
                     # Launch annotator as a module (works in both dev and installed modes)
                     # Read voxel sizes from params; guard against None or blank string values
@@ -780,15 +670,9 @@ def render_launch_annotator_tab(params: dict, project_root: Path):  # pragma: no
                     if predictions_file_path is not None and predictions_file_path.exists():
                         cmd.extend(["--predictions_file", str(predictions_file_path)])
 
-                    # Launch in background with output captured to a
-                    # timestamped log file under performance_reports/
-                    # napari_launch_log/, keeping these alongside other
-                    # pipeline performance artifacts instead of cluttering
-                    # the annotations JSON directory.
+                    # Launch in background with output captured to timestamped log file
                     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-                    launch_log_dir = project_root / "performance_reports" / "napari_launch_log"
-                    launch_log_dir.mkdir(parents=True, exist_ok=True)
-                    log_file = launch_log_dir / f"napari_launch_{timestamp}.log"
+                    log_file = annotations_dir / f"napari_launch_{timestamp}.log"
                     log_fh = open(log_file, "w", encoding="utf-8")
                     try:
                         if platform.system() == "Windows":
@@ -993,22 +877,12 @@ def render_train_model_tab(params: dict, project_root: Path, cuml_available: boo
             help="Compute CV accuracy vs number of features to find optimal feature count",
         )
 
-    # Class weight balancing
-    sm.checkbox(
-        "Use Balanced Class Weights",
-        "cls_use_balanced_weights",
-        default=False,
-        help="Apply class_weight='balanced' to handle imbalanced classes. "
-        "Recommended when some classes have far fewer samples than others.",
-    )
-
     # Show feature selection curve if requested
     model_type = sm.get("cls_model_type")
     cv_folds = sm.get("cls_cv_folds")
     normalize_method = sm.get("cls_normalize")
     use_top_features = sm.get("cls_use_top_features")
     n_top_features = sm.get("cls_n_top_features")
-    use_balanced_weights = sm.get("cls_use_balanced_weights")
 
     if compute_curve_button:
         compute_and_show_feature_curve(params, project_root, model_type, cv_folds, normalize_method)
@@ -1058,7 +932,6 @@ def render_train_model_tab(params: dict, project_root: Path, cuml_available: boo
             cuml_available,
             use_top_features,
             n_top_features,
-            use_balanced_weights,
         )
 
     if evaluate_button:
@@ -1141,7 +1014,7 @@ def show_evaluation_popup(project_root: Path):
                 cm_df = pd.DataFrame(
                     cm, index=[f"True: {c}" for c in class_names], columns=[f"Pred: {c}" for c in class_names]
                 )
-                st.dataframe(cm_df, width="stretch")
+                st.dataframe(cm_df, use_container_width=True)
 
                 # Try to create a heatmap plot
                 try:
@@ -1226,7 +1099,7 @@ def show_evaluation_popup(project_root: Path):
                 metrics_data.append(row)
 
             metrics_df = pd.DataFrame(metrics_data)
-            st.dataframe(metrics_df, hide_index=True, width="stretch")
+            st.dataframe(metrics_df, hide_index=True, use_container_width=True)
 
         # Feature importance
         st.markdown("---")
@@ -1238,12 +1111,12 @@ def show_evaluation_popup(project_root: Path):
 
             # Bar chart
             try:
-                st.bar_chart(data=top_features.set_index("feature")["importance"], width="stretch")
+                st.bar_chart(data=top_features.set_index("feature")["importance"], use_container_width=True)
             except Exception:
                 pass
 
             # Also show as table
-            st.dataframe(top_features, hide_index=True, width="stretch")
+            st.dataframe(top_features, hide_index=True, use_container_width=True)
         else:
             st.info("Feature importances not available for this model type")
 
@@ -1570,7 +1443,6 @@ def run_training(
     cuml_available,
     use_top_features=False,
     n_top_features=50,
-    use_balanced_weights=False,
 ):
     """Execute model training with optional feature selection."""
     features_path = get_state("cls_features_path")
@@ -1696,19 +1568,6 @@ def run_training(
                 # Use sklearn ClassifierTrainer
                 import numpy as np
 
-                # Build model_params with optional balanced class weights
-                model_params = None
-                if use_balanced_weights:
-                    from bfs2.classification.classifier_trainer import (
-                        inject_balanced_class_weight,
-                    )
-
-                    model_params, balanced_info = inject_balanced_class_weight(model_type, None)
-                    if balanced_info:
-                        st.info(balanced_info)
-                    else:
-                        st.info("Using balanced class weights to handle class imbalance")
-
                 feature_names_to_use = loader.feature_columns
                 X_train = X
 
@@ -1717,7 +1576,7 @@ def run_training(
                     st.info(f"Feature selection: Training initial model to determine top {n_top_features} features...")
 
                     # Train preliminary model to get feature importances
-                    preliminary_trainer = ClassifierTrainer(model_type=model_type, model_params=model_params)
+                    preliminary_trainer = ClassifierTrainer(model_type=model_type)
                     preliminary_trainer.fit(
                         X,
                         y,
@@ -1745,7 +1604,7 @@ def run_training(
                     st.info(f"Retraining with {len(feature_names_to_use)} selected features...")
 
                 # Train final model
-                trainer = ClassifierTrainer(model_type=model_type, model_params=model_params)
+                trainer = ClassifierTrainer(model_type=model_type)
                 result = trainer.fit(
                     X_train,
                     y,
@@ -2009,20 +1868,20 @@ def run_prediction(params, project_root, model_path, min_confidence):
                 # Add total column
                 scene_class_counts["Total"] = scene_class_counts.sum(axis=1)
 
-                st.dataframe(scene_class_counts, width="stretch")
+                st.dataframe(scene_class_counts, use_container_width=True)
 
                 # Show as percentage too
                 with st.expander("Class Distribution (Percentages)"):
                     scene_class_pct = scene_class_counts.div(scene_class_counts["Total"], axis=0) * 100
                     scene_class_pct = scene_class_pct.drop(columns=["Total"])
-                    st.dataframe(scene_class_pct.round(1).astype(str) + "%", width="stretch")
+                    st.dataframe(scene_class_pct.round(1).astype(str) + "%", use_container_width=True)
 
             # Show timepoint distribution if available
             if "timepoint" in predictions.columns and predictions["timepoint"].nunique() > 1:
                 st.markdown("#### Class Distribution by Timepoint")
                 tp_class_counts = predictions.groupby(["timepoint", "predicted_class"]).size().unstack(fill_value=0)
                 tp_class_counts["Total"] = tp_class_counts.sum(axis=1)
-                st.dataframe(tp_class_counts, width="stretch")
+                st.dataframe(tp_class_counts, use_container_width=True)
 
             # Overall class distribution
             st.markdown("#### Overall Predicted Class Distribution")

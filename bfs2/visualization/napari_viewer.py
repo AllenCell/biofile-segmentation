@@ -802,9 +802,8 @@ def add_image_layer(
     ----------
     viewer : napari.Viewer
         Napari viewer instance
-    img_dask : da.Array or list[da.Array]
-        Lazy 4D raw intensity array (T, Z, Y, X), or a list of arrays
-        for multiscale pyramid support.
+    img_dask : da.Array
+        Lazy 4D raw intensity array (T, Z, Y, X)
     position : str
         Position name for layer identification
     scale : Tuple[float, float, float]
@@ -837,13 +836,9 @@ def add_image_layer(
         colormap = "gray"
         print(f"[INFO] Using gray colormap for channel {channel}")
 
-    # Detect multiscale (list of arrays = pyramid levels)
-    is_multiscale = isinstance(img_dask, list)
-    ref_arr = img_dask[0] if is_multiscale else img_dask
-
     # For 4D data (T, Z, Y, X), scale needs to include time dimension
     # Time scale is 1 (no scaling), spatial scale is (Z, Y, X)
-    if ref_arr.ndim == 4 and len(scale) == 3:
+    if img_dask.ndim == 4 and len(scale) == 3:
         full_scale = (1,) + tuple(scale)  # (1, Z, Y, X)
         print(f"[DEBUG] Expanded scale from {scale} to {full_scale} for 4D data")
     else:
@@ -851,15 +846,8 @@ def add_image_layer(
 
     # Add Image layer with auto-contrast (no fixed contrast_limits)
     # cache=True is required for proper 3D mode support with Dask arrays
-    if is_multiscale:
-        print(f"[INFO] Adding multiscale image with {len(img_dask)} pyramid levels")
     img_layer = viewer.add_image(
-        img_dask,
-        name=f"{position} {layer_suffix}",
-        scale=full_scale,
-        cache=True,
-        colormap=colormap,
-        multiscale=is_multiscale,
+        img_dask, name=f"{position} {layer_suffix}", scale=full_scale, cache=True, colormap=colormap, multiscale=False
     )
 
     # Set auto-contrast to continuous mode
@@ -920,9 +908,8 @@ def add_labels_layer(
     ----------
     viewer : napari.Viewer
         Napari viewer instance
-    lbl_dask : da.Array or list[da.Array]
-        Lazy 4D labels array (T, Z, Y, X), or a list of arrays
-        for multiscale pyramid support.
+    lbl_dask : da.Array
+        Lazy 4D labels array (T, Z, Y, X)
     position : str
         Position name for layer identification
     scale : Tuple[float, float, float]
@@ -946,13 +933,9 @@ def add_labels_layer(
     No contrast limits applied to preserve original segmentation values.
     Uses translucent rendering for better 3D viewing.
     """
-    # Detect multiscale (list of arrays = pyramid levels)
-    is_multiscale = isinstance(lbl_dask, list)
-    ref_arr = lbl_dask[0] if is_multiscale else lbl_dask
-
     # For 4D data (T, Z, Y, X), scale needs to include time dimension
     # Time scale is 1 (no scaling), spatial scale is (Z, Y, X)
-    if ref_arr.ndim == 4 and len(scale) == 3:
+    if lbl_dask.ndim == 4 and len(scale) == 3:
         full_scale = (1,) + tuple(scale)  # (1, Z, Y, X)
         print(f"[DEBUG] Expanded scale from {scale} to {full_scale} for 4D labels")
     else:
@@ -963,14 +946,8 @@ def add_labels_layer(
 
     # Add Labels layer (line 1206)
     # cache=True is required for proper 3D mode support with Dask arrays
-    if is_multiscale:
-        print(f"[INFO] Adding multiscale labels with {len(lbl_dask)} pyramid levels")
     lbl_layer = viewer.add_labels(
-        lbl_dask,
-        name=f"{position} {layer_suffix}",
-        scale=full_scale,
-        cache=True,
-        multiscale=is_multiscale,
+        lbl_dask, name=f"{position} {layer_suffix}", scale=full_scale, cache=True, multiscale=False
     )
 
     # Patch get_value to handle IndexError in 3D mode with Dask arrays

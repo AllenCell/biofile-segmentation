@@ -23,7 +23,6 @@ from bfs2.visualization.zarr_loaders import (
     find_tracking_json_for_zarr,
     load_position_data_zarr,
     load_zarr_channel,
-    load_zarr_channel_multiscale,
     read_zarr_metadata,
 )
 
@@ -55,55 +54,6 @@ def _make_ome_zarr(
     )
     arr[:] = data
 
-    # Create downsampled pyramid levels (2x downsampling in Z, Y, X)
-    datasets_meta = [
-        {
-            "path": "0",
-            "coordinateTransformations": [
-                {
-                    "type": "scale",
-                    "scale": [1.0, 1.0, voxel_size[0], voxel_size[1], voxel_size[2]],
-                }
-            ],
-        }
-    ]
-    prev_shape = shape
-    for lvl in range(1, 3):
-        ds_shape = (
-            prev_shape[0],
-            prev_shape[1],
-            max(1, prev_shape[2] // 2),
-            max(1, prev_shape[3] // 2),
-            max(1, prev_shape[4] // 2),
-        )
-        ds_data = np.random.randint(0, 100, size=ds_shape).astype(dtype)
-        ds_arr = root.create_array(
-            name=str(lvl),
-            shape=ds_shape,
-            dtype=dtype,
-            chunks=(1, 1, ds_shape[2], ds_shape[3], ds_shape[4]),
-        )
-        ds_arr[:] = ds_data
-        scale_factor = 2**lvl
-        datasets_meta.append(
-            {
-                "path": str(lvl),
-                "coordinateTransformations": [
-                    {
-                        "type": "scale",
-                        "scale": [
-                            1.0,
-                            1.0,
-                            voxel_size[0] * scale_factor,
-                            voxel_size[1] * scale_factor,
-                            voxel_size[2] * scale_factor,
-                        ],
-                    }
-                ],
-            }
-        )
-        prev_shape = ds_shape
-
     # Build OME-NGFF metadata
     n_channels = shape[1]
     if channel_labels is None:
@@ -120,7 +70,17 @@ def _make_ome_zarr(
                 {"name": "y", "type": "space", "unit": "micrometer"},
                 {"name": "x", "type": "space", "unit": "micrometer"},
             ],
-            "datasets": datasets_meta,
+            "datasets": [
+                {
+                    "path": "0",
+                    "coordinateTransformations": [
+                        {
+                            "type": "scale",
+                            "scale": [1.0, 1.0, voxel_size[0], voxel_size[1], voxel_size[2]],
+                        }
+                    ],
+                }
+            ],
         }
     ]
 
@@ -228,7 +188,7 @@ class TestReadZarrMetadata:
         assert metadata["voxel_size"] == (0.5, 0.16, 0.16)
         assert metadata["channels"] == ["C0", "C1"]
         assert metadata["shape"] == (2, 2, 4, 16, 16)
-        assert metadata["n_levels"] == 3
+        assert metadata["n_levels"] == 1
         assert metadata["axes"] == ["t", "c", "z", "y", "x"]
 
     def test_read_metadata_custom_channels(self, tmp_path: Path):
@@ -276,31 +236,6 @@ class TestLoadZarrChannel:
 
 
 @pytest.mark.unit
-class TestLoadZarrChannelMultiscale:
-    """Test multiscale pyramid loading from zarr."""
-
-    def test_returns_all_pyramid_levels(self, sample_zarr: Path):
-        levels = load_zarr_channel_multiscale(str(sample_zarr), channel=0)
-        assert isinstance(levels, list)
-        assert len(levels) == 3  # fixture creates 3 levels (0, 1, 2)
-
-    def test_levels_are_4d_dask_arrays(self, sample_zarr: Path):
-        levels = load_zarr_channel_multiscale(str(sample_zarr), channel=0)
-        for arr in levels:
-            assert arr.ndim == 4
-
-    def test_levels_decrease_in_size(self, sample_zarr: Path):
-        levels = load_zarr_channel_multiscale(str(sample_zarr), channel=0)
-        for i in range(1, len(levels)):
-            assert np.prod(levels[i].shape) <= np.prod(levels[i - 1].shape)
-
-    def test_level0_matches_single_level_load(self, sample_zarr: Path):
-        levels = load_zarr_channel_multiscale(str(sample_zarr), channel=0)
-        single = load_zarr_channel(str(sample_zarr), channel=0, level=0)
-        np.testing.assert_array_equal(levels[0].compute(), single.compute())
-
-
-@pytest.mark.unit
 class TestLoadPositionDataZarr:
     """Test full position loading from zarr sources."""
 
@@ -327,18 +262,14 @@ class TestLoadPositionDataZarr:
             raw_zarr_dir=str(raw_dir),
             mask_zarr_dir=str(mask_dir),
         )
-        # Each channel value is (img_data, lbl_data, tracks, is_tracked)
-        # img_data/lbl_data are list[da.Array] (multiscale pyramid) or None
+        # Each channel value is (img_dask, lbl_dask, tracks, is_tracked)
         for ch, (img, lbl, _tracks, is_tracked) in channel_data.items():
             assert isinstance(ch, int)
+            # img/lbl should be 4D dask arrays or None
             if img is not None:
-                assert isinstance(img, list)
-                assert len(img) >= 1
-                assert img[0].ndim == 4
+                assert img.ndim == 4
             if lbl is not None:
-                assert isinstance(lbl, list)
-                assert len(lbl) >= 1
-                assert lbl[0].ndim == 4
+                assert lbl.ndim == 4
             assert isinstance(is_tracked, bool)
             # is_tracked True because mask dir is named "tracked"
             assert is_tracked is True
@@ -401,107 +332,6 @@ class TestDiscoverZarrSubdirs:
         result = discover_zarr_subdirs(str(empty))
         assert result["raw_dir"] == ""
         assert result["mask_dir"] == ""
-
-
-@pytest.mark.unit
-class TestDiscoverPositionsAuto:
-    """Regression tests for classify-step OME-Zarr position discovery.
-
-    The bug: launch_annotator.py used discover_positions (TIF-only), which
-    returned [] for directories containing .zarr subdirs. Fix: switch to
-    discover_positions_auto which uses detect_source_type to dispatch.
-    """
-
-    def test_auto_detects_zarr_directory(self, zarr_dir_with_positions: Path):
-        """A directory containing .zarr subdirs should be detected as zarr
-        and return the zarr position list."""
-        from bfs2.visualization.napari_viewer import discover_positions_auto
-
-        positions = discover_positions_auto(str(zarr_dir_with_positions), source_type="auto")
-        assert positions == ["Position_S0", "Position_S1", "Position_S2"]
-
-    def test_auto_detects_tif_directory(self, tmp_path: Path):
-        """A directory with position subdirs (no .zarr) should fall back
-        to TIF discovery (may return [] if no *_tracked.tif present)."""
-        from bfs2.visualization.napari_viewer import discover_positions_auto
-
-        tif_dir = tmp_path / "tif_masks"
-        tif_dir.mkdir()
-        (tif_dir / "pos1").mkdir()
-        # Should not raise; TIF discovery returns [] when no matching files
-        # exist, but the key assertion is that it doesn't mis-dispatch to
-        # zarr and crash.
-        result = discover_positions_auto(str(tif_dir), source_type="auto")
-        assert isinstance(result, list)
-
-    def test_explicit_zarr_source_type(self, zarr_dir_with_positions: Path):
-        """Explicit source_type='zarr' bypasses detection and uses zarr
-        discovery directly."""
-        from bfs2.visualization.napari_viewer import discover_positions_auto
-
-        positions = discover_positions_auto(str(zarr_dir_with_positions), source_type="zarr")
-        assert positions == ["Position_S0", "Position_S1", "Position_S2"]
-
-
-@pytest.mark.unit
-class TestLoadAdditionalLayersDispatch:
-    """Regression test for multi-source OME-Zarr selection in Visualize.
-
-    The bug: load_additional_layers in widgets.py assumed TIF layout
-    (add_mask_path / scene_id), silently dropping all zarr directories.
-    Fix: per-dir detect_source_type dispatch to zarr or TIF helper.
-    """
-
-    def test_zarr_dispatch_via_detect_source_type(self, zarr_dir_with_positions: Path):
-        """When an additional dir contains .zarr subdirs,
-        detect_source_type returns 'zarr' so the zarr helper is used."""
-        from bfs2.visualization.zarr_loaders import detect_source_type
-
-        assert detect_source_type(str(zarr_dir_with_positions)) == "zarr"
-
-    def test_zarr_helpers_exist_and_match_tif_helpers(self):
-        """The module defines both TIF and zarr per-dir helpers so the
-        dispatch in load_additional_layers has valid targets."""
-        from bfs2.visualization import widgets
-
-        assert callable(getattr(widgets, "_load_additional_tif_mask", None))
-        assert callable(getattr(widgets, "_load_additional_tif_image", None))
-        assert callable(getattr(widgets, "_load_additional_zarr_mask", None))
-        assert callable(getattr(widgets, "_load_additional_zarr_image", None))
-
-    def test_load_additional_layers_dispatches_to_zarr_helper(
-        self, monkeypatch, zarr_dir_with_positions: Path
-    ):
-        """load_additional_layers must route zarr dirs to the zarr helper."""
-        from types import SimpleNamespace
-
-        from bfs2.visualization import widgets
-
-        zarr_mask_calls: list[str] = []
-        tif_mask_calls: list[str] = []
-
-        monkeypatch.setattr(
-            widgets,
-            "_load_additional_zarr_mask",
-            lambda viewer, d, scene, scale: zarr_mask_calls.append(d),
-        )
-        monkeypatch.setattr(
-            widgets,
-            "_load_additional_tif_mask",
-            lambda viewer, d, scene, scale: tif_mask_calls.append(d),
-        )
-
-        state = SimpleNamespace(
-            viewer=object(),
-            voxel_size=(1.0, 1.0, 1.0),
-            additional_mask_dirs=[str(zarr_dir_with_positions)],
-            additional_raw_dirs=[],
-        )
-
-        widgets.load_additional_layers(state, "Position_S0")
-
-        assert zarr_mask_calls == [str(zarr_dir_with_positions)]
-        assert tif_mask_calls == []
 
 
 @pytest.mark.unit
