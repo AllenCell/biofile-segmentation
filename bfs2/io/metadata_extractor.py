@@ -6,9 +6,20 @@ Extracts voxel sizes, dimensions, channel names, etc.
 from __future__ import annotations
 
 import os
+import warnings
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
+
+try:
+    from bioio import BioImage
+
+    BIOIO_AVAILABLE = True
+except ImportError:
+    BIOIO_AVAILABLE = False
+    warnings.warn(
+        "bioio not available. Install with: pip install bioio bioio-nd2 bioio-czi bioio-ome-tiff", stacklevel=2
+    )
 
 # Import cross-platform path utilities
 from bfs2.io.remote_file_utils import get_bioimage_kwargs, get_file_extension
@@ -22,23 +33,6 @@ from bfs2.utils.path_utils import (
     safe_is_dir,
     safe_path_exists,
 )
-
-if TYPE_CHECKING:
-    from bioio import BioImage
-
-
-def _get_bioimage_class() -> tuple[type | None, Exception | None]:
-    """Lazily import BioImage, returning (class, None) or (None, error).
-
-    Uses except Exception to catch cupy AttributeError that propagates
-    through bioio -> dask -> cupy on systems with CUDA version mismatches.
-    """
-    try:
-        from bioio import BioImage
-
-        return BioImage, None
-    except Exception as exc:
-        return None, exc
 
 
 def is_zarr_directory(path: str) -> bool:
@@ -270,13 +264,10 @@ def extract_metadata(path: str, scene: int | None = None) -> ImageMetadata:
         return _extract_metadata_remote_nd2(path)
 
     # For all other files, BioImage is required
-    BioImage, bioio_error = _get_bioimage_class()
-    if BioImage is None:
+    if not BIOIO_AVAILABLE:
         raise ImportError(
-            "bioio is unavailable for metadata extraction. "
-            "Install/repair with: pip install bioio bioio-nd2 bioio-czi bioio-ome-tiff. "
-            f"Import failure: {bioio_error}"
-        ) from bioio_error
+            "bioio is required for metadata extraction. Install with: pip install bioio bioio-nd2 bioio-czi bioio-ome-tiff"
+        )
 
     # Only use Path operations for local files
     if not is_url:

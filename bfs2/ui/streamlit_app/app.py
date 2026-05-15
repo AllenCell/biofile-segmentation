@@ -47,47 +47,6 @@ def configure_page():
     )
 
 
-@st.cache_resource
-def _detect_gpu_status() -> tuple[str, str, bool]:
-    """Detect GPU availability once and cache for the session."""
-    torch_status = "PyTorch: not installed"
-    cupy_status = "CuPy: not installed"
-    gpu_available = False
-
-    try:
-        import torch
-
-        if torch.cuda.is_available():
-            gpu_name = torch.cuda.get_device_name(0)
-            torch_status = f"PyTorch: {gpu_name[:20]}..."
-            gpu_available = True
-        else:
-            torch_status = "PyTorch: CPU-only"
-    except Exception as e:
-        torch_status = f"PyTorch: unavailable ({type(e).__name__})"
-
-    try:
-        import cupy as cp
-
-        if cp.cuda.runtime.getDeviceCount() > 0:
-            props = cp.cuda.runtime.getDeviceProperties(0)
-            raw_name = props.get("name", b"CUDA GPU")
-            if isinstance(raw_name, bytes):
-                gpu_name = raw_name.decode("utf-8", errors="ignore")
-            else:
-                gpu_name = str(raw_name)
-            cupy_status = f"CuPy: {gpu_name[:20]}..."
-            gpu_available = True
-        else:
-            cupy_status = "CuPy: no CUDA device"
-    except ImportError:
-        pass
-    except Exception as e:
-        cupy_status = f"CuPy: unavailable ({type(e).__name__})"
-
-    return torch_status, cupy_status, gpu_available
-
-
 def render_sidebar():
     """Render the sidebar navigation with project management."""
     with st.sidebar:
@@ -355,7 +314,40 @@ def render_sidebar():
 
         # GPU status
         st.divider()
-        torch_status, cupy_status, gpu_available = _detect_gpu_status()
+        torch_status = "PyTorch: not installed"
+        cupy_status = "CuPy: not installed"
+        gpu_available = False
+
+        try:
+            import torch
+
+            if torch.cuda.is_available():
+                gpu_name = torch.cuda.get_device_name(0)
+                torch_status = f"PyTorch: {gpu_name[:20]}..."
+                gpu_available = True
+            else:
+                torch_status = "PyTorch: CPU-only"
+        except ImportError:
+            pass
+
+        try:
+            import cupy as cp
+
+            if cp.cuda.runtime.getDeviceCount() > 0:
+                props = cp.cuda.runtime.getDeviceProperties(0)
+                raw_name = props.get("name", b"CUDA GPU")
+                if isinstance(raw_name, bytes):
+                    gpu_name = raw_name.decode("utf-8", errors="ignore")
+                else:
+                    gpu_name = str(raw_name)
+                cupy_status = f"CuPy: {gpu_name[:20]}..."
+                gpu_available = True
+            else:
+                cupy_status = "CuPy: no CUDA device"
+        except ImportError:
+            pass
+        except Exception as e:
+            cupy_status = f"CuPy: unavailable ({type(e).__name__})"
 
         if gpu_available:
             st.success("GPU: Available")
