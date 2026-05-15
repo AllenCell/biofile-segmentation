@@ -5,17 +5,6 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [2.7.4](https://github.com/AllenCell/biofile-segmentation/compare/v2.7.3...v2.7.4) (2026-04-17)
-
-
-### Fixed
-
-* **preprocessing:** address CodeRabbit feedback from PR [#175](https://github.com/AllenCell/biofile-segmentation/issues/175) and PR [#176](https://github.com/AllenCell/biofile-segmentation/issues/176) ([5c9b2b0](https://github.com/AllenCell/biofile-segmentation/commit/5c9b2b085f17beff3aff44badd5ff880c93d6975))
-* **preprocessing:** address CodeRabbit feedback from PR [#175](https://github.com/AllenCell/biofile-segmentation/issues/175) and PR [#176](https://github.com/AllenCell/biofile-segmentation/issues/176) ([523e839](https://github.com/AllenCell/biofile-segmentation/commit/523e839fe58ec0aef0eb4f2ba6da99443ed5d8eb))
-* **preprocessing:** honor zatt_input_source/denoise_input_source in single-stage path ([f0de2fd](https://github.com/AllenCell/biofile-segmentation/commit/f0de2fd08c1a2446ac0e167a79338cbb032d5ce8))
-* **preprocessing:** honor zatt_input_source/denoise_input_source in single-stage path ([2bfaadf](https://github.com/AllenCell/biofile-segmentation/commit/2bfaadfaa818d75058538b5c0e0e07f6f78c6812))
-* **preprocessing:** resolve CP3 venv by env_name in pip-installed layouts ([afbf5ee](https://github.com/AllenCell/biofile-segmentation/commit/afbf5eebeb7392c3732451ae4ef83673001cc585))
-
 ## [2.7.3](https://github.com/AllenCell/biofile-segmentation/compare/v2.7.2...v2.7.3) (2026-04-16)
 
 
