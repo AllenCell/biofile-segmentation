@@ -493,6 +493,28 @@
     </li>
     </ul>
                   </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../analytics/">Analytics (Cross-Run Training)</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../analytics/#concept">Concept</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../analytics/#catalog-location">Catalog location</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../analytics/#auto-registration">Auto-registration</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../analytics/#cli">CLI</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../analytics/#streamlit-classification-page">Streamlit Classification Page</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../analytics/#union-modes-schema-reconciliation">Union modes (schema reconciliation)</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../analytics/#rest-api">REST API</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../analytics/#python-api">Python API</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../analytics/#troubleshooting">Troubleshooting</a>
+    </li>
+    </ul>
+                  </li>
                   <li class="toctree-l1"><a class="reference internal" >Training Recipes</a>
     <ul>
                 <li class="toctree-l2"><a class="reference internal" href="../training/">Overview</a>
@@ -622,6 +644,26 @@
     <li class="toctree-l3"><a class="reference internal" href="../training/seg-cell-sorting-plugin/#common-pitfalls">Common pitfalls</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../training/seg-cell-sorting-plugin/#next-steps">Next steps</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../training/3d-spheroid-thickness-pipeline/">3D spheroid thickness pipeline</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../training/3d-spheroid-thickness-pipeline/#what-this-recipe-gives-you">What this recipe gives you</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../training/3d-spheroid-thickness-pipeline/#sample-expectations">Sample expectations</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../training/3d-spheroid-thickness-pipeline/#starter-configuration">Starter configuration</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../training/3d-spheroid-thickness-pipeline/#gui-walkthrough">GUI walkthrough</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../training/3d-spheroid-thickness-pipeline/#cli-alternative">CLI alternative</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../training/3d-spheroid-thickness-pipeline/#verification-checklist">Verification checklist</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../training/3d-spheroid-thickness-pipeline/#common-pitfalls">Common pitfalls</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../training/3d-spheroid-thickness-pipeline/#next-steps">Next steps</a>
     </li>
     </ul>
                 </li>
@@ -832,6 +874,16 @@
     </li>
         </ul>
     </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../BFS2_Parameter_Guide/#11a-analytics-parameters">11A. Analytics Parameters</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../BFS2_Parameter_Guide/#analytics_catalog_dir-str">analytics_catalog_dir (str)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../BFS2_Parameter_Guide/#analytics_auto_register-bool">analytics_auto_register (bool)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../BFS2_Parameter_Guide/#analytics_default_union_mode-str">analytics_default_union_mode (str)</a>
+    </li>
+        </ul>
+    </li>
     <li class="toctree-l2"><a class="reference internal" href="../../BFS2_Parameter_Guide/#12-visualization-parameters">12. Visualization Parameters</a>
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="../../BFS2_Parameter_Guide/#121-overview">12.1 Overview</a>
@@ -1003,6 +1055,8 @@
     <li class="toctree-l2"><a class="reference internal" href="../../cli/#docker-and-beaker-usage">Docker and Beaker usage</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../../cli/#output-expectations">Output expectations</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../cli/#analytics-cross-run-feature-catalog">Analytics (cross-run feature catalog)</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../../cli/#troubleshooting">Troubleshooting</a>
         <ul>
@@ -2199,7 +2253,7 @@
                 <h1 id="python-api-and-fastapi-service">Python API and FastAPI Service<a class="headerlink" href="#python-api-and-fastapi-service" title="Permanent link">&para;</a></h1>
 <!-- bfs:md-only-banner-start -->
 <blockquote>
-<p>🌐 <strong>Prefer the styled version?</strong> View it rendered: <a href="https://raw.githack.com/derekthirstrup/BFS/main/docs/workflows/python-api-and-service.html">interactive HTML page</a>. The live <a href="https://allencell.github.io/biofile-segmentation/workflows/python-api-and-service/">docs site</a> deploys after each merge to <code>main</code>.</p>
+<p>🌐 <strong>Prefer the styled version?</strong> View it rendered: <a href="https://allencell.github.io/biofile-segmentation/latest/workflows/python-api-and-service.html">interactive HTML page</a>. The live <a href="https://allencell.github.io/biofile-segmentation/workflows/python-api-and-service/">docs site</a> deploys after each merge to <code>main</code>.</p>
 </blockquote>
 <!-- bfs:md-only-banner-end -->
 
@@ -2544,7 +2598,7 @@
           </div><footer>
     <div class="rst-footer-buttons" role="navigation" aria-label="Footer Navigation">
         <a href="../direct-cli/" class="btn btn-neutral float-left" title="Direct CLI (no CSV)"><span class="icon icon-circle-arrow-left"></span> Previous</a>
-        <a href="../training/" class="btn btn-neutral float-right" title="Overview">Next <span class="icon icon-circle-arrow-right"></span></a>
+        <a href="../analytics/" class="btn btn-neutral float-right" title="Analytics (Cross-Run Training)">Next <span class="icon icon-circle-arrow-right"></span></a>
     </div>
 
   <hr/>
@@ -2575,7 +2629,7 @@
       <span><a href="../direct-cli/" style="color: #fcfcfc">&laquo; Previous</a></span>
     
     
-      <span><a href="../training/" style="color: #fcfcfc">Next &raquo;</a></span>
+      <span><a href="../analytics/" style="color: #fcfcfc">Next &raquo;</a></span>
     
   </span>
 </div>

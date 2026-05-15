@@ -493,6 +493,28 @@
     </li>
     </ul>
                   </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../workflows/analytics/">Analytics (Cross-Run Training)</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../workflows/analytics/#concept">Concept</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../workflows/analytics/#catalog-location">Catalog location</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../workflows/analytics/#auto-registration">Auto-registration</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../workflows/analytics/#cli">CLI</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../workflows/analytics/#streamlit-classification-page">Streamlit Classification Page</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../workflows/analytics/#union-modes-schema-reconciliation">Union modes (schema reconciliation)</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../workflows/analytics/#rest-api">REST API</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../workflows/analytics/#python-api">Python API</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../workflows/analytics/#troubleshooting">Troubleshooting</a>
+    </li>
+    </ul>
+                  </li>
                   <li class="toctree-l1"><a class="reference internal" >Training Recipes</a>
     <ul>
                 <li class="toctree-l2"><a class="reference internal" href="../workflows/training/">Overview</a>
@@ -622,6 +644,26 @@
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/seg-cell-sorting-plugin/#common-pitfalls">Common pitfalls</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/seg-cell-sorting-plugin/#next-steps">Next steps</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../workflows/training/3d-spheroid-thickness-pipeline/">3D spheroid thickness pipeline</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/3d-spheroid-thickness-pipeline/#what-this-recipe-gives-you">What this recipe gives you</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/3d-spheroid-thickness-pipeline/#sample-expectations">Sample expectations</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/3d-spheroid-thickness-pipeline/#starter-configuration">Starter configuration</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/3d-spheroid-thickness-pipeline/#gui-walkthrough">GUI walkthrough</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/3d-spheroid-thickness-pipeline/#cli-alternative">CLI alternative</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/3d-spheroid-thickness-pipeline/#verification-checklist">Verification checklist</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/3d-spheroid-thickness-pipeline/#common-pitfalls">Common pitfalls</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/3d-spheroid-thickness-pipeline/#next-steps">Next steps</a>
     </li>
     </ul>
                 </li>
@@ -832,6 +874,16 @@
     </li>
         </ul>
     </li>
+    <li class="toctree-l2"><a class="reference internal" href="#11a-analytics-parameters">11A. Analytics Parameters</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#analytics_catalog_dir-str">analytics_catalog_dir (str)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#analytics_auto_register-bool">analytics_auto_register (bool)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#analytics_default_union_mode-str">analytics_default_union_mode (str)</a>
+    </li>
+        </ul>
+    </li>
     <li class="toctree-l2"><a class="reference internal" href="#12-visualization-parameters">12. Visualization Parameters</a>
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="#121-overview">12.1 Overview</a>
@@ -1003,6 +1055,8 @@
     <li class="toctree-l2"><a class="reference internal" href="../cli/#docker-and-beaker-usage">Docker and Beaker usage</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#output-expectations">Output expectations</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#analytics-cross-run-feature-catalog">Analytics (cross-run feature catalog)</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#troubleshooting">Troubleshooting</a>
         <ul>
@@ -4267,6 +4321,32 @@
 <li><strong>Purpose:</strong> Include provenance (git info, timestamps) in manifest</li>
 </ul>
 <hr />
+<h2 id="11a-analytics-parameters">11A. Analytics Parameters<a class="headerlink" href="#11a-analytics-parameters" title="Permanent link">&para;</a></h2>
+<p>Cross-run feature catalog and training-set parameters. See
+<code>workflows/analytics.md</code> for the full workflow.</p>
+<h3 id="analytics_catalog_dir-str"><code>analytics_catalog_dir</code> (str)<a class="headerlink" href="#analytics_catalog_dir-str" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Default:</strong> <code>""</code> (resolved via <code>BFS2_CATALOG_DIR</code> env var or <code>~/.bfs2/catalog</code>)</li>
+<li><strong>Purpose:</strong> Override the global feature catalog location. Set this when
+  running on shared/networked infrastructure (e.g., Beaker) so all replicas
+  register into a common catalog.</li>
+</ul>
+<h3 id="analytics_auto_register-bool"><code>analytics_auto_register</code> (bool)<a class="headerlink" href="#analytics_auto_register-bool" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Default:</strong> <code>True</code></li>
+<li><strong>Purpose:</strong> When <code>True</code>, every successful <code>run_features()</code> registers its
+  output into the global catalog. Set to <code>False</code> to opt out (e.g., when
+  iterating locally and you don't want noise in the catalog).</li>
+</ul>
+<h3 id="analytics_default_union_mode-str"><code>analytics_default_union_mode</code> (str)<a class="headerlink" href="#analytics_default_union_mode-str" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Default:</strong> <code>"by_name"</code></li>
+<li><strong>Values:</strong> <code>all</code> | <code>by_name</code> | <code>intersect</code></li>
+<li><strong>Purpose:</strong> DuckDB union strategy for cross-run aggregation. <code>by_name</code>
+  fills missing columns with NULL; <code>intersect</code> keeps only common columns; <code>all</code>
+  is positional (fails on mismatch).</li>
+</ul>
+<hr />
 <h2 id="12-visualization-parameters">12. Visualization Parameters<a class="headerlink" href="#12-visualization-parameters" title="Permanent link">&para;</a></h2>
 <h3 id="121-overview">12.1 Overview<a class="headerlink" href="#121-overview" title="Permanent link">&para;</a></h3>
 <p>Visualization parameters control Napari 3D viewer integration for interactive inspection of results.</p>
@@ -4787,7 +4867,7 @@
             </div>
           </div><footer>
     <div class="rst-footer-buttons" role="navigation" aria-label="Footer Navigation">
-        <a href="../workflows/training/seg-cell-sorting-plugin/" class="btn btn-neutral float-left" title="Cell sorting plugin"><span class="icon icon-circle-arrow-left"></span> Previous</a>
+        <a href="../workflows/training/3d-spheroid-thickness-pipeline/" class="btn btn-neutral float-left" title="3D spheroid thickness pipeline"><span class="icon icon-circle-arrow-left"></span> Previous</a>
         <a href="../nellie_structure_tuning/" class="btn btn-neutral float-right" title="Nellie Structure Tuning">Next <span class="icon icon-circle-arrow-right"></span></a>
     </div>
 
@@ -4816,7 +4896,7 @@
         </span>
     
     
-      <span><a href="../workflows/training/seg-cell-sorting-plugin/" style="color: #fcfcfc">&laquo; Previous</a></span>
+      <span><a href="../workflows/training/3d-spheroid-thickness-pipeline/" style="color: #fcfcfc">&laquo; Previous</a></span>
     
     
       <span><a href="../nellie_structure_tuning/" style="color: #fcfcfc">Next &raquo;</a></span>
