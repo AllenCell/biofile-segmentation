@@ -30,7 +30,7 @@ seg_structure_enable,False,segment,Enable structure segmentation (Nellie)
 seg_nellie_label_level,organelle,segment,Nellie label level: organelle|branch
 seg_use_denoised,False,segment,Use denoised output as input
 seg_use_raw,True,segment,Use raw output directory as input
-seg_model_nuc,,segment,Absolute path to Cellpose nuclei weights file (empty = built-in 'nuclei')
+seg_model_nuc,,segment,Absolute path to Cellpose nuclei weights file (empty = built-in 'cpsam')
 seg_model_cyto,,segment,Absolute path to Cellpose cell weights file (empty = built-in 'cpsam')
 cellpose_model_dir,models/cellpose,segment,Root folder for bundled Cellpose models (relative to repo root)
 cellpose_variant,,segment,Selected Cellpose model variant folder under cellpose_model_dir (empty = flat layout)

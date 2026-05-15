@@ -110,7 +110,7 @@ class TestSegmentationParameters:
         params = SegmentationParameters()
         assert params.nuclei_seg_model == ""
         assert params.diameter is None
-        assert params.flow_threshold == 0.4
+        assert params.flow_threshold == 0.0
         assert params.cellprob_threshold == 0.0
         assert params.anisotropy == 2.0
         assert params.seg_method == "3d"

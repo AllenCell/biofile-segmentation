@@ -73,7 +73,7 @@ class SegmentationRequestModel(BaseModel):
     channel: str = ""
     model_type: str = "cpsam"
     diameter: float | None = None
-    flow_threshold: float = 0.4
+    flow_threshold: float = 0.0
     cellprob_threshold: float = 0.0
     min_size: int = 100
     use_gpu: bool = True

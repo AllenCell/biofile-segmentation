@@ -1782,7 +1782,7 @@ def run_segmentation(
     min_volume = int(params.get("seg_min_object_volume", "5000"))
 
     # Cellpose parameters - Nuclei-specific
-    nuclei_flow_threshold = float(params.get("seg_nuclei_flow_threshold", "0.4"))
+    nuclei_flow_threshold = float(params.get("seg_nuclei_flow_threshold", "0.0"))
     nuclei_cellprob_threshold = float(params.get("seg_nuclei_cellprob_threshold", "0.0"))
     # Anisotropic flow smoothing: separate Z and XY sigmas to fix ring artifacts
     # Use list for anisotropic, scalar for isotropic, 0 for no smoothing
@@ -1801,7 +1801,7 @@ def run_segmentation(
     nuclei_min_size = int(params.get("seg_nuclei_min_size", "1000"))
 
     # Cellpose parameters - Cell/Cyto-specific
-    cell_flow_threshold = float(params.get("seg_cell_flow_threshold", "0.4"))
+    cell_flow_threshold = float(params.get("seg_cell_flow_threshold", "0.0"))
     cell_cellprob_threshold = float(params.get("seg_cell_cellprob_threshold", "0.0"))
     # Anisotropic flow smoothing: separate Z and XY sigmas to fix ring artifacts
     # Use list for anisotropic, scalar for isotropic, 0 for no smoothing
@@ -3972,8 +3972,8 @@ def run_segmentation_batch(
     batch_workers = max(1, int(params.get("seg_batch_workers", "1")))
 
     # Use same parameter names as UI (seg_model_nuc, seg_model_cyto)
-    # Empty string means use default model type
-    nuclei_model = params.get("seg_model_nuc", "").strip() or "nuclei"
+    # Empty string means use default model type (cpsam is the Cellpose 4 default for both)
+    nuclei_model = params.get("seg_model_nuc", "").strip() or "cpsam"
     cyto_model = params.get("seg_model_cyto", "").strip() or "cpsam"
 
     raw_devices = params.get("seg_gpu_devices", params.get("seg_gpu_device", "auto"))
@@ -4609,7 +4609,7 @@ def segment_batch_from_csv(
                 _use_trt = str(params.get("seg_use_tensorrt", "False")).lower() == "true"
                 _use_compile = str(params.get("seg_compile_model", "False")).lower() == "true"
                 _backend = "tensorrt" if _use_trt else ("torch_compile" if _use_compile else "pytorch")
-                _nuc_model_name = params.get("seg_model_nuc", "nuclei")
+                _nuc_model_name = params.get("seg_model_nuc", "cpsam")
                 _cyto_model_name = params.get("seg_model_cyto", "cpsam")
 
                 # Submit ALL scenes' timepoints into one flat queue — same as
@@ -4826,7 +4826,7 @@ def preload_segmentation_models(
 
     run_nuclei = str(params.get("seg_run_nuclei", "True")).lower() == "true"
     run_cyto = str(params.get("seg_run_cyto", "False")).lower() == "true"
-    nuclei_model = str(params.get("seg_model_nuc", "")).strip() or "nuclei"
+    nuclei_model = str(params.get("seg_model_nuc", "")).strip() or "cpsam"
     cyto_model = str(params.get("seg_model_cyto", "")).strip() or "cpsam"
     use_bfloat16 = str(params.get("seg_use_bfloat16", "False")).lower() == "true"
 
@@ -4928,7 +4928,7 @@ def run_segmentation_pipeline(
     channel: str,
     model_type: str = "cpsam",
     diameter: float | None = None,
-    flow_threshold: float = 0.4,
+    flow_threshold: float = 0.0,
     cellprob_threshold: float = 0.0,
     min_size: int = 100,
     use_gpu: bool = True,

@@ -22,7 +22,7 @@ def test_list_cellpose_models_missing_dir_returns_builtin_only(tmp_path: Path) -
     """Missing models directory yields only the built-in sentinel option."""
     options = list_cellpose_models("nuclei", str(tmp_path / "does_not_exist"))
 
-    assert options == [("(built-in nuclei: nuclei)", "")]
+    assert options == [("(built-in nuclei: cpsam)", "")]
 
 
 @pytest.mark.unit
@@ -32,7 +32,7 @@ def test_list_cellpose_models_empty_role_dir_returns_builtin_only(tmp_path: Path
 
     options = list_cellpose_models("nuclei", str(tmp_path))
 
-    assert options == [("(built-in nuclei: nuclei)", "")]
+    assert options == [("(built-in nuclei: cpsam)", "")]
 
 
 @pytest.mark.unit
@@ -49,7 +49,7 @@ def test_list_cellpose_models_lists_sorted_nuclei_models(tmp_path: Path) -> None
 
     labels = [label for label, _ in options]
     assert labels == [
-        "(built-in nuclei: nuclei)",
+        "(built-in nuclei: cpsam)",
         "nuclei: alpha_model",
         "nuclei: zebra_model",
     ]
@@ -70,7 +70,7 @@ def test_list_cellpose_models_cell_role_isolated_from_nuclei(tmp_path: Path) -> 
     cell_options = list_cellpose_models("cell", str(tmp_path))
 
     assert [label for label, _ in nuc_options] == [
-        "(built-in nuclei: nuclei)",
+        "(built-in nuclei: cpsam)",
         "nuclei: nuc_model",
     ]
     assert [label for label, _ in cell_options] == [
@@ -162,7 +162,7 @@ def test_list_cellpose_models_skips_hidden_entries(tmp_path: Path) -> None:
     options = list_cellpose_models("nuclei", str(tmp_path))
 
     assert [label for label, _ in options] == [
-        "(built-in nuclei: nuclei)",
+        "(built-in nuclei: cpsam)",
         "nuclei: real_model",
     ]
 
@@ -181,7 +181,7 @@ def test_list_cellpose_models_resolves_relative_path_from_cwd(
     options = list_cellpose_models("nuclei", "models/cellpose")
 
     assert [label for label, _ in options] == [
-        "(built-in nuclei: nuclei)",
+        "(built-in nuclei: cpsam)",
         "nuclei: bundled",
     ]
 
@@ -189,7 +189,7 @@ def test_list_cellpose_models_resolves_relative_path_from_cwd(
 @pytest.mark.unit
 def test_ensure_option_for_value_preserves_list_when_value_present() -> None:
     """Option list is returned unchanged when current value is already present."""
-    options = [("(built-in nuclei: nuclei)", ""), ("nuclei: model_a", "/abs/a")]
+    options = [("(built-in nuclei: cpsam)", ""), ("nuclei: model_a", "/abs/a")]
 
     assert ensure_option_for_value(options, "/abs/a") == options
 
@@ -197,7 +197,7 @@ def test_ensure_option_for_value_preserves_list_when_value_present() -> None:
 @pytest.mark.unit
 def test_ensure_option_for_value_appends_stale_value_as_custom() -> None:
     """Stale value not in options is appended as a 'custom:' entry."""
-    options = [("(built-in nuclei: nuclei)", ""), ("nuclei: model_a", "/abs/a")]
+    options = [("(built-in nuclei: cpsam)", ""), ("nuclei: model_a", "/abs/a")]
     legacy = "/mnt/old/model_from_previous_install"
 
     result = ensure_option_for_value(options, legacy)
@@ -209,7 +209,7 @@ def test_ensure_option_for_value_appends_stale_value_as_custom() -> None:
 @pytest.mark.unit
 def test_ensure_option_for_value_ignores_empty_value() -> None:
     """Empty current value leaves the option list untouched."""
-    options = [("(built-in nuclei: nuclei)", "")]
+    options = [("(built-in nuclei: cpsam)", "")]
 
     assert ensure_option_for_value(options, "") == options
 
@@ -230,7 +230,7 @@ def test_list_cellpose_models_absolute_path_ignores_cwd(
     options = list_cellpose_models("nuclei", str(tmp_path / "cellpose_root"))
 
     assert [label for label, _ in options] == [
-        "(built-in nuclei: nuclei)",
+        "(built-in nuclei: cpsam)",
         "nuclei: abs_model",
     ]
 
@@ -289,7 +289,7 @@ def test_list_cellpose_models_variant_scoped(tmp_path: Path) -> None:
     v2_cell = list_cellpose_models("cell", str(tmp_path), variant="V2")
 
     assert [label for label, _ in v1_nuc] == [
-        "(built-in nuclei: nuclei)",
+        "(built-in nuclei: cpsam)",
         "nuclei: weights",
     ]
     assert [label for label, _ in v2_cell] == [
@@ -405,7 +405,7 @@ def test_bfs2_models_dir_rebases_relative_cellpose_path(
     options = list_cellpose_models("nuclei", "models/cellpose")
 
     labels = [label for label, _ in options]
-    assert labels == ["(built-in nuclei: nuclei)", "nuclei: weights"]
+    assert labels == ["(built-in nuclei: cpsam)", "nuclei: weights"]
 
 
 @pytest.mark.unit
@@ -436,7 +436,7 @@ def test_bfs2_models_dir_does_not_affect_absolute_paths(
     options = list_cellpose_models("nuclei", str(tmp_path / "local"))
 
     assert [label for label, _ in options] == [
-        "(built-in nuclei: nuclei)",
+        "(built-in nuclei: cpsam)",
         "nuclei: weights",
     ]
 

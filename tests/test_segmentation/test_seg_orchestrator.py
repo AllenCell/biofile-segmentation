@@ -475,3 +475,109 @@ class TestFormatModelSource:
 
         text = _format_model_source("cell", str(folder))
         assert text == f"custom cell model: {weights.resolve()}"
+
+
+# ---------------------------------------------------------------------------
+# Tests for preload_segmentation_models — default model name fallback
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+class TestPreloadSegmentationModelsDefaults:
+    """Verify preload_segmentation_models defaults nuclei_model to cpsam."""
+
+    def test_preload_segmentation_models_nuclei_defaults_to_cpsam_when_param_absent(self, fake_cellpose_modules):
+        """nuclei_model falls back to 'cpsam' when seg_model_nuc is absent from params."""
+        from contextlib import contextmanager
+        from unittest.mock import MagicMock, patch
+
+        @contextmanager
+        def fake_bind(dev):
+            yield
+
+        mock_warmup = MagicMock()
+        params = {
+            "seg_run_nuclei": "True",
+            "seg_run_cyto": "False",
+            # deliberately omit seg_model_nuc to exercise the "or cpsam" branch
+        }
+
+        with (
+            patch("bfs2.segmentation.orchestrator.warmup_torch_device", mock_warmup),
+            patch("bfs2.segmentation.orchestrator.bind_gpu_device", fake_bind),
+            patch("bfs2.segmentation.orchestrator.make_torch_device", return_value=None),
+            patch("bfs2.segmentation.orchestrator._maybe_compile_model", side_effect=lambda m, *a, **kw: m),
+        ):
+            from bfs2.segmentation.orchestrator import preload_segmentation_models
+
+            preload_segmentation_models(params, devices=[], use_gpu=False)
+
+        # CellposeModel must be called with model_type="cpsam" (the default fallback)
+        call_kwargs = fake_cellpose_modules.CellposeModel.call_args_list[0][1]
+        assert call_kwargs.get("model_type") == "cpsam"
+
+    def test_preload_segmentation_models_empty_seg_model_nuc_defaults_to_cpsam(self, fake_cellpose_modules):
+        """Empty seg_model_nuc string also falls back to 'cpsam'."""
+        from contextlib import contextmanager
+        from unittest.mock import MagicMock, patch
+
+        @contextmanager
+        def fake_bind(dev):
+            yield
+
+        mock_warmup = MagicMock()
+        params = {
+            "seg_run_nuclei": "True",
+            "seg_run_cyto": "False",
+            "seg_model_nuc": "",  # empty string triggers the "or cpsam" fallback
+        }
+
+        with (
+            patch("bfs2.segmentation.orchestrator.warmup_torch_device", mock_warmup),
+            patch("bfs2.segmentation.orchestrator.bind_gpu_device", fake_bind),
+            patch("bfs2.segmentation.orchestrator.make_torch_device", return_value=None),
+            patch("bfs2.segmentation.orchestrator._maybe_compile_model", side_effect=lambda m, *a, **kw: m),
+        ):
+            from bfs2.segmentation.orchestrator import preload_segmentation_models
+
+            preload_segmentation_models(params, devices=[], use_gpu=False)
+
+        call_kwargs = fake_cellpose_modules.CellposeModel.call_args_list[0][1]
+        assert call_kwargs.get("model_type") == "cpsam"
+
+
+# ---------------------------------------------------------------------------
+# Tests for SegmentationRequest — updated flow_threshold defaults
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+class TestSegmentationRequestDefaults:
+    """Verify SegmentationRequest defaults align with Cellpose 4 recommended values."""
+
+    def test_nuclei_flow_threshold_defaults_to_zero(self, tmp_path):
+        """nuclei_flow_threshold should default to 0.0, matching the orchestrator param default."""
+        from pathlib import Path
+
+        from bfs2.types.requests import SegmentationRequest
+
+        req = SegmentationRequest(input_path=Path("x"), channel="DAPI", output_dir=tmp_path)
+        assert req.nuclei_flow_threshold == 0.0
+
+    def test_cell_flow_threshold_defaults_to_zero(self, tmp_path):
+        """cell_flow_threshold should default to 0.0, matching the orchestrator param default."""
+        from pathlib import Path
+
+        from bfs2.types.requests import SegmentationRequest
+
+        req = SegmentationRequest(input_path=Path("x"), channel="DAPI", output_dir=tmp_path)
+        assert req.cell_flow_threshold == 0.0
+
+    def test_legacy_flow_threshold_defaults_to_zero(self, tmp_path):
+        """Legacy flow_threshold should default to 0.0 so bfs segment and bfs pipeline agree."""
+        from pathlib import Path
+
+        from bfs2.types.requests import SegmentationRequest
+
+        req = SegmentationRequest(input_path=Path("x"), channel="DAPI", output_dir=tmp_path)
+        assert req.flow_threshold == 0.0
