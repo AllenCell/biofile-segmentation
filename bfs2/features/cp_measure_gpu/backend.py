@@ -733,8 +733,8 @@ def compute_fused_label_stats(
     maxs = cp.full(num_labels, -cp.inf, dtype=cp.float32)
 
     n_elements = values.size
-    values_flat = values.ravel().astype(cp.float32)
-    labels_flat = labels.ravel().astype(cp.int32)
+    values_flat = values.ravel().astype(cp.float32, copy=False)
+    labels_flat = labels.ravel().astype(cp.int32, copy=False)
 
     # Launch kernel
     block_size = 256

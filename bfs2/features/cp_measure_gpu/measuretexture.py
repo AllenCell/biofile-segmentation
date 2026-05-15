@@ -334,7 +334,9 @@ def _compute_glcm_gpu(
         grid = ((width + block[0] - 1) // block[0], (height + block[1] - 1) // block[1])
 
         _glcm_2d_kernel(
-            grid, block, (image.ravel(), mask.ravel().astype(cp.int32), glcm, width, height, dx, dy, levels)
+            grid,
+            block,
+            (image.ravel(), mask.ravel().astype(cp.int32, copy=False), glcm, width, height, dx, dy, levels),
         )
     else:
         # 3D implementation using CUDA kernel (vectorized)
@@ -347,7 +349,20 @@ def _compute_glcm_gpu(
         )
 
         _glcm_3d_kernel(
-            grid, block, (image.ravel(), mask.ravel().astype(cp.int32), glcm, width, height, depth, dx, dy, dz, levels)
+            grid,
+            block,
+            (
+                image.ravel(),
+                mask.ravel().astype(cp.int32, copy=False),
+                glcm,
+                width,
+                height,
+                depth,
+                dx,
+                dy,
+                dz,
+                levels,
+            ),
         )
 
     return glcm
@@ -722,8 +737,9 @@ def get_texture_gpu(
         height, width = pixels_uint8.shape
         depth = 1
 
-    # Prepare mask as int32 for kernel
-    masks_int32 = masks_gpu.astype(cp.int32)
+    # Prepare mask as int32 for kernel; copy=False avoids a full-volume
+    # allocation when the wrapper already uploaded the mask as int32.
+    masks_int32 = masks_gpu.astype(cp.int32, copy=False)
 
     # Initialize features array: (n_directions, 13, nobjects)
     features = cp.zeros((n_directions, 13, nobjects), dtype=cp.float64)

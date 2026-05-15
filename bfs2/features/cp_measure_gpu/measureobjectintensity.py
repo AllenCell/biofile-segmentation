@@ -160,9 +160,13 @@ def get_intensity_gpu(masks: np.ndarray, pixels: np.ndarray, use_gpu: bool | Non
     if max_label == 0:
         return _empty_intensity_result()
 
-    # Flatten arrays for bincount operations
-    masks_flat = masks_gpu.ravel().astype(cp.int32)
-    pixels_flat = pixels_gpu.ravel().astype(cp.float32)
+    # Flatten arrays for bincount operations.
+    # copy=False skips the allocation when dtype already matches (the wrapper
+    # pre-converts masks to int32 and images to float32 before calling us);
+    # for ~1 G-voxel volumes this is the difference between a 3.5 GB copy and
+    # a view, and avoids an OOM at this site on large scenes.
+    masks_flat = masks_gpu.ravel().astype(cp.int32, copy=False)
+    pixels_flat = pixels_gpu.ravel().astype(cp.float32, copy=False)
 
     # Create valid mask (non-NaN, non-Inf) and apply to pixels
     valid_flat = cp.isfinite(pixels_flat)
@@ -341,7 +345,7 @@ def get_intensity_gpu(masks: np.ndarray, pixels: np.ndarray, use_gpu: bool | Non
 
         # Compute label boundaries: where the label changes in sorted array
         # counts[label] = number of pixels in that label
-        label_counts = cp.bincount(sorted_labels.astype(cp.int32), minlength=max_label + 1)
+        label_counts = cp.bincount(sorted_labels.astype(cp.int32, copy=False), minlength=max_label + 1)
         # Cumulative sum gives end offsets; start offsets are cumsum - count
         cumsum = cp.cumsum(label_counts)
         starts = cumsum - label_counts  # start index for each label in sorted array

@@ -116,7 +116,7 @@ def _compute_radius_stats_gpu(
 
     # Pre-compute bounding boxes for all labels using bincount (vectorized)
     # This is more efficient than calling cp.where for each label
-    masks_flat = masks.ravel().astype(cp.int32)
+    masks_flat = masks.ravel().astype(cp.int32, copy=False)
     max_label = int(masks_flat.max())
 
     # Create coordinate arrays for bbox computation (reuse across labels)
