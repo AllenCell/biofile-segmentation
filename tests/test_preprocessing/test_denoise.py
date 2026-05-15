@@ -603,8 +603,9 @@ def test_denoise_cp3_invalid_command_config(temp_output_dir, tmp_path):
         "denoise_channels": "0",
     }
 
-    # No cp3_python or cp3_env_name provided (should raise ValueError)
-    with pytest.raises(ValueError, match="Could not build denoising command"):
+    # No cp3_python or cp3_env_name provided: should raise a ValueError whose
+    # message includes the env-type/name/path context so users can diagnose.
+    with pytest.raises(ValueError, match="CP3 environment not found"):
         denoise_cp3(
             raw_path=str(raw_file),
             output_dir=temp_output_dir,
@@ -1007,3 +1008,63 @@ def test_resolve_cp3_python_venv_missing_returns_none(tmp_path, monkeypatch):
     python_exe, env_name = denoise_mod.resolve_cp3_python_from_params(params)
     assert python_exe is None
     assert env_name == "does_not_exist"
+
+
+@pytest.mark.unit
+def test_resolve_cp3_python_rejects_directory_for_explicit_path(tmp_path, monkeypatch):
+    """cp3_python pointing at a directory must not silently pass — require a file."""
+    from bfs2.preprocessing import denoise as denoise_mod
+
+    # Keep auto-detection from picking something up in cwd.
+    monkeypatch.setattr(denoise_mod, "_find_bfs_root_candidates", lambda: [])
+
+    bogus_dir = tmp_path / "not_an_interpreter"
+    bogus_dir.mkdir()
+
+    python_exe, _ = denoise_mod.resolve_cp3_python_from_params(
+        {"cp3_env_type": "venv"},
+        cp3_python=str(bogus_dir),
+    )
+    assert python_exe is None
+
+
+@pytest.mark.unit
+def test_resolve_cp3_python_rejects_directory_for_params_python(tmp_path, monkeypatch):
+    """params['cp3_python'] pointing at a directory must not silently pass."""
+    from bfs2.preprocessing import denoise as denoise_mod
+
+    monkeypatch.setattr(denoise_mod, "_find_bfs_root_candidates", lambda: [])
+
+    bogus_dir = tmp_path / "also_a_dir"
+    bogus_dir.mkdir()
+
+    python_exe, _ = denoise_mod.resolve_cp3_python_from_params(
+        {"cp3_env_type": "venv", "cp3_python": str(bogus_dir)},
+    )
+    assert python_exe is None
+
+
+@pytest.mark.unit
+def test_find_bfs_root_candidates_prefers_package_root_over_cwd(tmp_path, monkeypatch):
+    """Package-derived candidates must come before Path.cwd() so the launch
+    directory can't override the install root when both contain a same-named env.
+    """
+    from bfs2.preprocessing import denoise as denoise_mod
+
+    fake_cwd = tmp_path / "launch_dir"
+    fake_cwd.mkdir()
+    (fake_cwd / "BFS.py").touch()  # make cwd a plausible BFS root
+
+    monkeypatch.chdir(fake_cwd)
+    candidates = denoise_mod._find_bfs_root_candidates()
+
+    # The real package root (where denoise.py actually lives) should appear in
+    # the list before cwd — callers iterate in order.
+    here = Path(denoise_mod.__file__).resolve()
+    package_roots = [p for p in here.parents if (p / "pyproject.toml").exists()]
+    if package_roots:
+        pkg_root = package_roots[0]
+        assert pkg_root in candidates
+        assert candidates.index(pkg_root) < candidates.index(fake_cwd.resolve()), (
+            f"cwd {fake_cwd} should not precede package root {pkg_root}: {candidates}"
+        )

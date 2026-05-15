@@ -251,3 +251,49 @@ def test_denoise_all_channels_task_merges_stderr_to_avoid_pipe_deadlock(tmp_path
 
     assert exit_code == 1
     assert captured_popen_kwargs["stderr"] is subprocess.STDOUT
+
+
+@pytest.mark.unit
+def test_denoise_cp3_parallel_missing_env_type_falls_back_to_conda(tmp_path, monkeypatch):
+    """Backward compat: params that omit cp3_env_type but provide cp3_env_name
+    must still resolve via conda, not hit the hard-error branch."""
+    input_dir = tmp_path / "input"
+    input_dir.mkdir(parents=True)
+    (input_dir / "sample_C0_T0001.tif").touch()
+    output_dir = tmp_path / "out"
+
+    captured: dict = {}
+    fake_python = str(tmp_path / "cp3_env" / "python.exe")
+
+    def fake_all_channels_task(**kwargs):
+        captured.update(kwargs)
+        return 0, "ok", 1
+
+    monkeypatch.setattr(denoise_parallel, "denoise_all_channels_task", fake_all_channels_task)
+    monkeypatch.setattr(denoise_parallel, "_resolve_conda_env_name", lambda env_name: (env_name, False))
+    monkeypatch.setattr(denoise_parallel, "_get_conda_env_python", lambda env_name: fake_python)
+
+    params = {
+        # Note: no cp3_env_type key at all — mirrors older saved configs.
+        "cp3_env_name": "bfs2-cp3",
+        "denoise_method": "constant",
+        "denoise_channels": "0",
+        "tp_range": "1-1",
+        "denoise_eval_mode": "3d",
+        "gpu_workers": 4,
+        "gpu_slots_per_device": 1,
+        "const_ch0_raw_max": 200,
+        "const_ch0_out_min": 0.05,
+        "const_ch0_out_max": 1.5,
+    }
+
+    exit_code, _ = denoise_parallel.denoise_cp3_parallel(
+        raw_path=str(input_dir),
+        output_dir=str(output_dir),
+        params=params,
+        scene_idx=0,
+        gpu_devices=[0],
+    )
+
+    assert exit_code == 0
+    assert captured["cp3_python"] == fake_python
