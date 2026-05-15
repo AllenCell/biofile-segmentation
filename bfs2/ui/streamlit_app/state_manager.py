@@ -122,6 +122,15 @@ def _make_on_change(param_name: str, widget_key: str | None = None) -> Callable[
     wk = widget_key or param_name
 
     def _callback() -> None:
+        # During a CSV reload pass the widgets are being re-rendered with their
+        # new values from disk. Streamlit can fire spurious on_change events in
+        # this window before its internal widget cache catches up to the new
+        # st.session_state value, and the callback would then read the OLD
+        # cached value and overwrite the just-loaded CSV — a data-loss bug.
+        # The flag is set by params.load_params_csv_simple / reload_params_from_csv
+        # / init_params and cleared at the end of app.main().
+        if st.session_state.get("_widget_callbacks_paused", False):
+            return
         if wk not in st.session_state:
             return
         new_value = st.session_state[wk]
@@ -209,25 +218,18 @@ class StateManager:
         disabled: bool = False,
         label_visibility: str = "visible",
     ) -> None:
-        """Create a checkbox with proper state management.
+        """Create a checkbox bound to st.session_state[key].
 
-        Uses value= parameter to force Streamlit to display the CSV value,
-        bypassing Streamlit's internal widget cache.
+        Uses Streamlit's documented bound-widget pattern: write the desired
+        value to st.session_state[key] before rendering, then render with
+        only key= (no value=). This avoids the widget-cache desync that the
+        previous del+value= pattern caused on CSV reload.
         """
         csv_name = param_name or key
         self.initialize_key(key, default, param_name=csv_name)
         cb = on_change or _make_on_change(csv_name, key)
-        # Read the current value and pass as value= to force display
-        current_val = st.session_state.get(key, default)
-        # Must delete key before using value= with key= to avoid conflict
-        if key in st.session_state:
-            try:
-                del st.session_state[key]
-            except Exception:
-                pass
         st.checkbox(
             label,
-            value=current_val,
             key=key,
             on_change=cb,
             help=help,
@@ -251,7 +253,7 @@ class StateManager:
         disabled: bool = False,
         label_visibility: str = "visible",
     ) -> None:
-        """Create a number_input with proper state management."""
+        """Create a number_input bound to st.session_state[key]."""
         csv_name = param_name or key
         self.initialize_key(key, default, param_name=csv_name)
 
@@ -268,15 +270,11 @@ class StateManager:
         # declared bounds if it was persisted under a different default type.
         current, min_value, max_value, step = _coerce_number_args(current, min_value, max_value, step)
 
+        # Write the clamped+coerced value back so the bound widget displays it.
+        st.session_state[key] = current
+
         cb = on_change or _make_on_change(csv_name, key)
-        # Delete key before using value= with key= to avoid conflict
-        if key in st.session_state:
-            try:
-                del st.session_state[key]
-            except Exception:
-                pass
         kwargs: dict[str, Any] = {
-            "value": current,
             "key": key,
             "on_change": cb,
             "help": help,
@@ -310,7 +308,7 @@ class StateManager:
         disabled: bool = False,
         label_visibility: str = "visible",
     ) -> None:
-        """Create a slider with proper state management."""
+        """Create a slider bound to st.session_state[key]."""
         csv_name = param_name or key
         self.initialize_key(key, default, param_name=csv_name)
 
@@ -325,14 +323,11 @@ class StateManager:
         # whose type disagrees with the declared bounds.
         current, min_value, max_value, step = _coerce_number_args(current, min_value, max_value, step)
 
+        # Write the clamped+coerced value back so the bound widget displays it.
+        st.session_state[key] = current
+
         cb = on_change or _make_on_change(csv_name, key)
-        if key in st.session_state:
-            try:
-                del st.session_state[key]
-            except Exception:
-                pass
         kwargs: dict[str, Any] = {
-            "value": current,
             "key": key,
             "on_change": cb,
             "help": help,
@@ -365,7 +360,7 @@ class StateManager:
         format_func: Callable | None = None,
         placeholder: str | None = None,
     ) -> None:
-        """Create a selectbox with proper state management.
+        """Create a selectbox bound to st.session_state[key].
 
         The initial value is loaded from CSV. If the loaded value is not
         in the options list, falls back to default (or first option).
@@ -374,24 +369,17 @@ class StateManager:
         fallback = default if default is not None else (options[0] if options else None)
         self.initialize_key(key, fallback, valid_values=options, param_name=csv_name)
 
-        # Resolve the index for the current value
+        # Resolve current to a value that's actually in options (type-tolerant).
         current = st.session_state.get(key, fallback)
         match = _find_matching_option(current, options)
-        if match is None:
-            selected_index = 0
-        else:
-            selected_index = options.index(match)
+        resolved = match if match is not None else (options[0] if options else fallback)
+
+        # Bind the resolved value so Streamlit selects the right option.
+        st.session_state[key] = resolved
 
         cb = on_change or _make_on_change(csv_name, key)
-        # Delete key before using index= with key= to avoid conflict
-        if key in st.session_state:
-            try:
-                del st.session_state[key]
-            except Exception:
-                pass
         kwargs: dict[str, Any] = {
             "options": options,
-            "index": selected_index,
             "key": key,
             "on_change": cb,
             "help": help,
@@ -421,24 +409,21 @@ class StateManager:
         captions: list[str] | None = None,
         format_func: Callable | None = None,
     ) -> None:
-        """Create a radio with proper state management."""
+        """Create a radio bound to st.session_state[key]."""
         csv_name = param_name or key
         fallback = default if default is not None else (options[0] if options else None)
         self.initialize_key(key, fallback, valid_values=options, param_name=csv_name)
 
         current = st.session_state.get(key, fallback)
         match = _find_matching_option(current, options)
-        selected_index = options.index(match) if match is not None else 0
+        resolved = match if match is not None else (options[0] if options else fallback)
+
+        # Bind the resolved value so Streamlit selects the right option.
+        st.session_state[key] = resolved
 
         cb = on_change or _make_on_change(csv_name, key)
-        if key in st.session_state:
-            try:
-                del st.session_state[key]
-            except Exception:
-                pass
         kwargs: dict[str, Any] = {
             "options": options,
-            "index": selected_index,
             "key": key,
             "on_change": cb,
             "horizontal": horizontal,
@@ -468,7 +453,7 @@ class StateManager:
         max_selections: int | None = None,
         placeholder: str | None = None,
     ) -> None:
-        """Create a multiselect with proper state management.
+        """Create a multiselect bound to st.session_state[key].
 
         CSV stores multiselect values as comma-separated strings.
         The on_change callback serializes back to CSV format.
@@ -481,8 +466,14 @@ class StateManager:
         raw = get_param(params, csv_name, None)
         if raw is not None and str(raw).strip():
             parsed = [v.strip() for v in str(raw).split(",") if v.strip()]
-            # Filter to valid options
-            loaded = [v for v in parsed if v in options]
+            # Type-tolerant filter: typed options (e.g., int) won't match raw
+            # CSV strings under strict membership, so resolve each parsed value
+            # back to its original option object.
+            loaded: list[Any] = []
+            for raw_v in parsed:
+                match = _find_matching_option(raw_v, options)
+                if match is not None:
+                    loaded.append(match)
             current_val = loaded if loaded else fallback
         else:
             current_val = st.session_state.get(key, fallback)
@@ -499,16 +490,12 @@ class StateManager:
             if [str(v) for v in valid] != [str(v) for v in current_val]:
                 current_val = valid
 
+        # Bind the resolved selection so the widget displays it.
+        st.session_state[key] = current_val
+
         cb = on_change or _make_on_change(csv_name, key)
-        # Delete key before using default= with key= to avoid conflict
-        if key in st.session_state:
-            try:
-                del st.session_state[key]
-            except Exception:
-                pass
         kwargs: dict[str, Any] = {
             "options": options,
-            "default": current_val,
             "key": key,
             "on_change": cb,
             "help": help,
@@ -537,20 +524,15 @@ class StateManager:
         type: str = "default",
         placeholder: str | None = None,
     ) -> None:
-        """Create a text_input with proper state management."""
+        """Create a text_input bound to st.session_state[key]."""
         csv_name = param_name or key
         self.initialize_key(key, default, param_name=csv_name)
 
-        current_val = str(st.session_state.get(key, default))
+        # Force string type for the binding (CSV may persist non-string defaults).
+        st.session_state[key] = str(st.session_state.get(key, default))
+
         cb = on_change or _make_on_change(csv_name, key)
-        # Delete key before using value= with key= to avoid conflict
-        if key in st.session_state:
-            try:
-                del st.session_state[key]
-            except Exception:
-                pass
         kwargs: dict[str, Any] = {
-            "value": current_val,
             "key": key,
             "on_change": cb,
             "help": help,
@@ -579,19 +561,15 @@ class StateManager:
         max_chars: int | None = None,
         label_visibility: str = "visible",
     ) -> None:
-        """Create a text_area with proper state management."""
+        """Create a text_area bound to st.session_state[key]."""
         csv_name = param_name or key
         self.initialize_key(key, default, param_name=csv_name)
 
-        current_val = str(st.session_state.get(key, default))
+        # Force string type for the binding (CSV may persist non-string defaults).
+        st.session_state[key] = str(st.session_state.get(key, default))
+
         cb = on_change or _make_on_change(csv_name, key)
-        if key in st.session_state:
-            try:
-                del st.session_state[key]
-            except Exception:
-                pass
         kwargs: dict[str, Any] = {
-            "value": current_val,
             "key": key,
             "on_change": cb,
             "help": help,
@@ -617,20 +595,16 @@ class StateManager:
         disabled: bool = False,
         label_visibility: str = "visible",
     ) -> None:
-        """Create a color_picker with proper state management."""
+        """Create a color_picker bound to st.session_state[key]."""
         csv_name = param_name or key
         self.initialize_key(key, default, param_name=csv_name)
 
-        current_val = str(st.session_state.get(key, default))
+        # Force string type for the binding (CSV may persist non-string defaults).
+        st.session_state[key] = str(st.session_state.get(key, default))
+
         cb = on_change or _make_on_change(csv_name, key)
-        if key in st.session_state:
-            try:
-                del st.session_state[key]
-            except Exception:
-                pass
         st.color_picker(
             label,
-            value=current_val,
             key=key,
             on_change=cb,
             help=help,

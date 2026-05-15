@@ -326,6 +326,18 @@ docs: update CLAUDE.md
 - [ ] No backwards-compatibility hacks
 - [ ] Tests if needed (not always)
 
+### Before Merging (CRITICAL)
+**Never merge a PR with open CodeRabbit comments or failing CI checks.**
+
+Before calling `gh pr merge`, verify:
+1. **CI is green**: `gh pr checks <PR#>` — every blocking check (Lint, Test (Linux), Test (Windows), Docs Build, Codecov) must pass. The `build-and-push` docker job is non-blocking; everything else is.
+2. **CodeRabbit feedback resolved**: `gh api repos/<owner>/<repo>/pulls/<PR#>/comments` and read every inline comment from `coderabbitai[bot]`. Each one must be either:
+   - Fixed in code with the fix pushed to the PR branch, or
+   - Explicitly dismissed with a reply explaining why it doesn't apply (e.g., false positive, out of scope).
+3. **Re-check CI** after pushing fixes — pushing new commits restarts the checks.
+
+Skipping this is how a PR ends up with an unfixed bug shipped to main and a follow-up "fix(...): address CodeRabbit findings from #N" PR. Don't do this. If the user says "merge it", check the above first; if anything is open, surface it and ask.
+
 ### GitHub Action
 Comment `@claude add to CLAUDE.md: [the pattern/issue]` on PRs to auto-update this file.
 

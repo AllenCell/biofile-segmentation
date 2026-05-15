@@ -1669,9 +1669,14 @@ def _process_csv_batch(
     if path_col is None:
         raise ValueError(f"CSV must have a path column. Found columns: {list(df.columns)}")
 
-    # Filter to selected files if 'selected' column exists
+    # Filter to selected files if 'selected' column exists. Use coerce_bool_series
+    # because Excel-round-tripped CSVs store bools as strings ("TRUE"/"FALSE"),
+    # and bool("FALSE") is True in Python — naive .astype(bool) would silently
+    # process every row.
     if "selected" in df.columns:
-        df = df[df["selected"]]
+        from bfs2.utils.scene_selection import coerce_bool_series
+
+        df = df.loc[coerce_bool_series(pd.Series(df["selected"]))].reset_index(drop=True)
 
     if len(df) == 0:
         raise ValueError("No files selected for processing in CSV")

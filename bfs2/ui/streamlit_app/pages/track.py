@@ -2252,6 +2252,17 @@ def run_tracking_action(params: dict):
                 st.warning("Tracking output exists. Skipping (disable 'Skip if exists' to override)")
                 return
 
+    # Filelist scene selection: pass selected scene-folder keys to the
+    # orchestrator so only selected positions are tracked.
+    from bfs2.utils.scene_selection import get_selected_scene_keys
+
+    selected_scene_keys = get_selected_scene_keys(get_state("dataset_paths"))
+    if selected_scene_keys is not None:
+        if not selected_scene_keys:
+            st.error("No rows are marked selected in the file list. Mark at least one row to run tracking.")
+            return
+        st.info(f"Filtering tracking to {len(selected_scene_keys)} selected scene(s)")
+
     with st.spinner("Running tracking..."):
         try:
             # Get nuclei channel index for filtering (only use nuclei masks, not cyto)
@@ -2334,6 +2345,8 @@ def run_tracking_action(params: dict):
                 # Debug mask export
                 save_merged_masks=get_param(params, "track_save_merged_masks", False),
                 save_mitosis_masks=get_param(params, "track_save_mitosis_masks", False),
+                # Filelist scene filter: only track positions in this set
+                selected_scene_keys=sorted(selected_scene_keys) if selected_scene_keys else None,
             )
 
             result = run_tracking(request)

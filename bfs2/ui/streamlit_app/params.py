@@ -105,6 +105,10 @@ def init_params() -> dict[str, str]:
     st.session_state["params_csv_path"] = csv_path
     st.session_state["params_project_root"] = str(project_root)
     st.session_state["_params_widget_reload_required"] = True
+    # Pause widget on_change writes for the upcoming render: spurious callbacks
+    # fired during the post-reload re-render must not overwrite the freshly
+    # loaded CSV. Cleared at the end of app.main().
+    st.session_state["_widget_callbacks_paused"] = True
     return params
 
 
@@ -148,6 +152,8 @@ def reload_params_from_csv() -> dict[str, str]:
     st.session_state["params_csv_path"] = csv_path
     st.session_state["params_project_root"] = str(project_root)
     st.session_state["_params_widget_reload_required"] = True
+    # Pause widget on_change writes for the upcoming render — see init_params.
+    st.session_state["_widget_callbacks_paused"] = True
     return params
 
 
@@ -246,6 +252,8 @@ def load_params_csv_simple(csv_path: str | Path) -> dict[str, str]:
     st.session_state["params"] = params
     st.session_state["params_csv_path"] = path
     st.session_state["_params_widget_reload_required"] = True
+    # Pause widget on_change writes for the upcoming render — see init_params.
+    st.session_state["_widget_callbacks_paused"] = True
     return params
 
 

@@ -2123,6 +2123,30 @@ def run_feature_extraction_pipeline(
             "output_path": output_dir / "features.csv",
         }
 
+    # Filelist scene selection: keep only scene subdirectories whose name
+    # matches the selected set. None = no filter (process all scenes).
+    selected_scene_keys = params.get("selected_scene_keys")
+    if selected_scene_keys:
+        selected_set = set(selected_scene_keys)
+        before = len(scenes)
+        scenes = [s for s in scenes if s in selected_set]
+        dropped = before - len(scenes)
+        if dropped:
+            sys.stderr.write(
+                f"[info] Filelist selection: kept {len(scenes)} of {before} scene(s) "
+                f"({dropped} not in selected scene set)\n"
+            )
+        if not scenes:
+            sys.stderr.write(
+                f"[warn] No scene subdirectories match the filelist 'selected' set ({sorted(selected_set)})\n"
+            )
+            return {
+                "num_objects": 0,
+                "num_features": 0,
+                "feature_names": [],
+                "output_path": output_dir / "features.csv",
+            }
+
     sys.stderr.write(f"[info] Detected {len(scenes)} scene(s): {scenes}\n")
 
     # Check for shape and percentile metrics - these require CellProfiler
