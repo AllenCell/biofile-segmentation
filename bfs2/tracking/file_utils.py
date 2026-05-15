@@ -5,15 +5,19 @@ This module provides functions for:
 - Grouping files by position and channel
 - Loading mask files with error handling
 - Estimating search radius from sample data
+- Comprehensive mask population analysis for auto-tuning
 
 Original implementation: track_pre_segmented_masks_gpu_optimized_async_9.py
 Lines: 2252-2360, 2429-2444, 3135-3158
 """
 
+from __future__ import annotations
+
 import logging
 import os
 import re
 from collections import defaultdict
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -84,25 +88,41 @@ def parse_filename(filename: str) -> dict[str, Any] | None:
             'full_position': full_position
         }
 
-    # Pattern 2: Try to extract P#, C#, and T# in any order
+    # Pattern 2: Try to extract S# (scene), P# (position), C# (channel), and T# (timepoint)
+    scene_match = re.search(r'_(S\d+)', basename)
     position_match = re.search(r'_(P\d+)', basename)
     channel_match = re.search(r'_(C\d+)', basename)
     timepoint_match = re.search(r'_[Tt](\d+)', basename)
 
     if timepoint_match:
         timepoint = int(timepoint_match.group(1))
-        position = position_match.group(1) if position_match else "P0"
+        # Use scene as position identifier if available, else P#
+        if scene_match:
+            position = scene_match.group(1)  # e.g., "S1"
+        elif position_match:
+            position = position_match.group(1)  # e.g., "P0"
+        else:
+            position = "P0"
         channel = channel_match.group(1) if channel_match else "C0"
 
-        # Full position: everything before the timepoint marker
-        tp_idx = basename.find(f"_T{timepoint_match.group(1)}")
-        if tp_idx == -1:
-            tp_idx = basename.find(f"_t{timepoint_match.group(1)}")
-
-        if tp_idx > 0:
-            full_position = basename[:tp_idx]
+        # Full position: everything before the channel marker (exclude channel from full_position)
+        # This prevents double-channel suffixes like _C1_C1
+        if channel_match:
+            chan_idx = basename.find(f"_{channel}")
+            if chan_idx > 0:
+                full_position = basename[:chan_idx]
+            else:
+                # Fallback: everything before timepoint
+                tp_idx = basename.find(f"_T{timepoint_match.group(1)}")
+                if tp_idx == -1:
+                    tp_idx = basename.find(f"_t{timepoint_match.group(1)}")
+                full_position = basename[:tp_idx] if tp_idx > 0 else basename
         else:
-            full_position = basename
+            # No channel found, use everything before timepoint
+            tp_idx = basename.find(f"_T{timepoint_match.group(1)}")
+            if tp_idx == -1:
+                tp_idx = basename.find(f"_t{timepoint_match.group(1)}")
+            full_position = basename[:tp_idx] if tp_idx > 0 else basename
 
         return {
             'position': position,
@@ -268,11 +288,18 @@ def load_single_mask(file_path: str, debug_mode: bool = False) -> np.ndarray | N
         return None
 
 
-def estimate_search_radius(mask_files: list[str], sample_size: int = 5) -> float:
+def estimate_search_radius(
+    mask_files: list[str],
+    sample_size: int = 5,
+    anisotropy_ratio: float | None = None,
+) -> float:
     """Estimate a reasonable search radius based on average nucleus diameter.
 
     Samples a few mask files and computes average nucleus diameter using
-    regionprops. Search radius is set to 2.5× the average diameter.
+    regionprops bounding box. Search radius is set to 2.5× the average diameter.
+
+    For 3D masks with anisotropic voxels, accounts for Z extent scaled by
+    anisotropy ratio to ensure search radius covers 3D movement.
 
     Parameters
     ----------
@@ -280,6 +307,10 @@ def estimate_search_radius(mask_files: list[str], sample_size: int = 5) -> float
         List of mask file paths.
     sample_size : int, optional
         Number of files to sample for estimation, by default 5.
+    anisotropy_ratio : float, optional
+        Z/XY anisotropy ratio (z_spacing / xy_pixel_size). If provided,
+        Z extent is scaled to XY-equivalent pixels for proper 3D tracking.
+        Typical values: 2-4 for confocal microscopy.
 
     Returns
     -------
@@ -294,7 +325,7 @@ def estimate_search_radius(mask_files: list[str], sample_size: int = 5) -> float
     Examples
     --------
     >>> mask_files = ["data_T001_cp_masks.tif", "data_T002_cp_masks.tif"]
-    >>> radius = estimate_search_radius(mask_files, sample_size=2)
+    >>> radius = estimate_search_radius(mask_files, sample_size=2, anisotropy_ratio=3.0)
     >>> print(f"Estimated radius: {radius:.2f} pixels")
     """
     try:
@@ -318,7 +349,42 @@ def estimate_search_radius(mask_files: list[str], sample_size: int = 5) -> float
             props = regionprops(mask)
 
             for p in props:
-                diameters.append(p.equivalent_diameter)
+                # For 3D masks (Z, Y, X), bbox is (min_z, min_y, min_x, max_z, max_y, max_x)
+                # For 2D masks (Y, X), bbox is (min_y, min_x, max_y, max_x)
+                bbox = p.bbox
+                if len(bbox) == 6:
+                    # 3D mask: extract extents
+                    z_extent = bbox[3] - bbox[0]  # max_z - min_z (in Z slices)
+                    y_extent = bbox[4] - bbox[1]  # max_y - min_y (in XY pixels)
+                    x_extent = bbox[5] - bbox[2]  # max_x - min_x (in XY pixels)
+
+                    # XY diameter is average of Y and X extents
+                    xy_diameter = (y_extent + x_extent) / 2.0
+
+                    # Convert Z extent to XY-equivalent pixels using anisotropy ratio
+                    # anisotropy_ratio = z_spacing / xy_spacing
+                    # z_physical = z_extent * z_spacing = z_extent * anisotropy_ratio * xy_spacing
+                    # z_in_xy_pixels = z_physical / xy_spacing = z_extent * anisotropy_ratio
+                    if anisotropy_ratio and anisotropy_ratio > 0:
+                        z_diameter_xy_equiv = z_extent * anisotropy_ratio
+                    else:
+                        # Without anisotropy info, assume isotropic (ratio=1)
+                        z_diameter_xy_equiv = z_extent
+
+                    # Use the maximum extent as the effective diameter for search radius
+                    # This ensures search radius covers movement in any direction
+                    effective_diameter = max(xy_diameter, z_diameter_xy_equiv)
+                    diameters.append(effective_diameter)
+
+                elif len(bbox) == 4:
+                    # 2D mask
+                    y_extent = bbox[2] - bbox[0]  # max_y - min_y
+                    x_extent = bbox[3] - bbox[1]  # max_x - min_x
+                    xy_diameter = (y_extent + x_extent) / 2.0
+                    diameters.append(xy_diameter)
+                else:
+                    # Fallback to equivalent_diameter
+                    diameters.append(p.equivalent_diameter)
 
         except Exception as e:
             logger.warning(f"Could not process {file_path} for search radius estimation: {e}")
@@ -328,18 +394,24 @@ def estimate_search_radius(mask_files: list[str], sample_size: int = 5) -> float
         logger.warning("Could not estimate search radius, using default value")
         return 20.0
 
-    avg_diameter = np.mean(diameters)
+    avg_diameter = np.median(diameters)  # Use median to be robust to outliers
 
     # A good search radius is typically 2-3x the average diameter
     search_radius = avg_diameter * 2.5
 
-    logger.info(f"Estimated average nucleus diameter: {avg_diameter:.2f} pixels. "
+    logger.info(f"Estimated average nucleus diameter: {avg_diameter:.2f} pixels "
+                f"(anisotropy_ratio={anisotropy_ratio}). "
                 f"Setting search_radius to {search_radius:.2f} pixels.")
 
     return float(search_radius)
 
 
-def find_mask_files(input_dir: Path, pattern: str = "*_cp_masks.tif*") -> list[Path]:
+def find_mask_files(
+    input_dir: Path,
+    pattern: str = "*_cp_masks.tif*",
+    recursive: bool = True,
+    channel_filter: int | str | None = None,
+) -> list[Path]:
     """Find all mask files in input directory matching pattern.
 
     Parameters
@@ -348,6 +420,13 @@ def find_mask_files(input_dir: Path, pattern: str = "*_cp_masks.tif*") -> list[P
         Directory to search for mask files.
     pattern : str, optional
         Glob pattern for mask files, by default "*_cp_masks.tif*".
+    recursive : bool, optional
+        If True, search recursively into subdirectories (scene folders).
+        Default is True to support scene-specific subfolders like *_S0, *_S1.
+    channel_filter : int or str, optional
+        If provided, only return masks from this channel.
+        Can be an integer (e.g., 1 for C1) or string pattern (e.g., "C1", "_C1_").
+        This is used to filter nuclei masks from cyto masks when both exist.
 
     Returns
     -------
@@ -356,8 +435,13 @@ def find_mask_files(input_dir: Path, pattern: str = "*_cp_masks.tif*") -> list[P
 
     Examples
     --------
+    >>> # Find all masks
     >>> mask_files = find_mask_files(Path("segment_output"))
     >>> print(f"Found {len(mask_files)} mask files")
+
+    >>> # Find only nuclei channel masks (channel 1)
+    >>> nuclei_masks = find_mask_files(Path("segment_output"), channel_filter=1)
+    >>> print(f"Found {len(nuclei_masks)} nuclei mask files")
     """
     input_dir = Path(input_dir)
 
@@ -369,10 +453,381 @@ def find_mask_files(input_dir: Path, pattern: str = "*_cp_masks.tif*") -> list[P
         logger.error(f"Input path is not a directory: {input_dir}")
         return []
 
-    # Search for mask files
-    mask_files = sorted(input_dir.glob(pattern))
+    # Search for mask files (recursively by default to find files in scene subfolders)
+    if recursive:
+        mask_files = sorted(input_dir.rglob(pattern))
+    else:
+        mask_files = sorted(input_dir.glob(pattern))
 
-    logger.info(f"Found {len(mask_files)} mask files in {input_dir}")
+    # Apply channel filter if specified
+    if channel_filter is not None:
+        # Build channel pattern to match in filename
+        if isinstance(channel_filter, int):
+            # Integer channel index - match patterns like _C1_ or _C01_
+            channel_patterns = [f"_C{channel_filter}_", f"_C{channel_filter:02d}_"]
+        else:
+            # String pattern - use as-is or wrap with underscores
+            channel_str = str(channel_filter)
+            if channel_str.startswith("_") or channel_str.endswith("_"):
+                channel_patterns = [channel_str]
+            else:
+                channel_patterns = [f"_{channel_str}_", channel_str]
+
+        # Filter files that match any of the channel patterns
+        filtered_files = []
+        for f in mask_files:
+            fname = f.name
+            if any(cp in fname for cp in channel_patterns):
+                filtered_files.append(f)
+
+        logger.info(
+            f"Found {len(mask_files)} mask files, filtered to {len(filtered_files)} "
+            f"for channel {channel_filter} in {input_dir}"
+        )
+        mask_files = filtered_files
+    else:
+        logger.info(f"Found {len(mask_files)} mask files in {input_dir} (recursive={recursive})")
 
     return mask_files
+
+
+@dataclass
+class MaskStatistics:
+    """Comprehensive statistics from mask analysis for auto-tuning.
+
+    Contains measurements from analyzing segmentation masks that can be used
+    to automatically estimate tracking parameters.
+
+    Attributes
+    ----------
+    sample_files : int
+        Number of mask files analyzed.
+    total_objects : int
+        Total number of objects across all analyzed frames.
+    objects_per_frame : float
+        Average number of objects per frame.
+    objects_per_frame_std : float
+        Standard deviation of objects per frame.
+
+    # Size statistics (in voxels for volume, pixels for 2D equivalent diameter)
+    median_volume : float
+        Median object volume in voxels.
+    mean_volume : float
+        Mean object volume in voxels.
+    std_volume : float
+        Standard deviation of volume.
+    volume_cv : float
+        Coefficient of variation of volume (std/mean).
+    volume_percentiles : dict[str, float]
+        Volume percentiles (5th, 25th, 50th, 75th, 95th).
+
+    # Diameter statistics (XY-equivalent diameter)
+    median_diameter : float
+        Median equivalent diameter in pixels.
+    mean_diameter : float
+        Mean equivalent diameter in pixels.
+    std_diameter : float
+        Standard deviation of diameter.
+
+    # 3D-specific statistics
+    median_z_extent : float
+        Median Z extent in slices.
+    mean_z_extent : float
+        Mean Z extent in slices.
+    median_xy_extent : float
+        Median XY extent in pixels.
+    effective_3d_diameter : float
+        Effective 3D diameter accounting for anisotropy.
+
+    # Spatial statistics
+    median_spacing : float
+        Median nearest-neighbor distance between objects.
+    mean_spacing : float
+        Mean nearest-neighbor distance.
+    density_per_volume : float
+        Objects per unit volume (approximate).
+
+    # Recommended parameters
+    recommended_search_radius : float
+        Recommended search radius (2.5 × median_diameter).
+    recommended_max_gap_distance : float
+        Recommended max gap distance (2 × search_radius).
+    estimated_anisotropy_ratio : float | None
+        Estimated Z/XY anisotropy ratio from object shapes.
+
+    # Metadata
+    is_3d : bool
+        Whether masks are 3D (have Z dimension).
+    mask_shape : tuple
+        Shape of the analyzed masks.
+    """
+
+    sample_files: int = 0
+    total_objects: int = 0
+    objects_per_frame: float = 0.0
+    objects_per_frame_std: float = 0.0
+
+    # Size statistics
+    median_volume: float = 0.0
+    mean_volume: float = 0.0
+    std_volume: float = 0.0
+    volume_cv: float = 0.0
+    volume_percentiles: dict[str, float] = field(default_factory=dict)
+
+    # Diameter statistics
+    median_diameter: float = 0.0
+    mean_diameter: float = 0.0
+    std_diameter: float = 0.0
+
+    # 3D-specific statistics
+    median_z_extent: float = 0.0
+    mean_z_extent: float = 0.0
+    median_xy_extent: float = 0.0
+    effective_3d_diameter: float = 0.0
+
+    # Spatial statistics
+    median_spacing: float = 0.0
+    mean_spacing: float = 0.0
+    density_per_volume: float = 0.0
+
+    # Recommended parameters
+    recommended_search_radius: float = 20.0
+    recommended_max_gap_distance: float = 40.0
+    estimated_anisotropy_ratio: float | None = None
+
+    # Metadata
+    is_3d: bool = False
+    mask_shape: tuple = ()
+
+
+def analyze_mask_population(
+    mask_files: list[str],
+    sample_size: int = 10,
+    anisotropy_ratio: float | None = None,
+) -> MaskStatistics:
+    """Analyze mask population to extract comprehensive statistics for auto-tuning.
+
+    Samples mask files and computes detailed statistics about object sizes,
+    shapes, and spatial distribution. These statistics can be used to
+    automatically estimate optimal tracking parameters.
+
+    Parameters
+    ----------
+    mask_files : List[str]
+        List of mask file paths.
+    sample_size : int, optional
+        Number of files to sample for analysis, by default 10.
+    anisotropy_ratio : float, optional
+        Z/XY anisotropy ratio. If provided, used for 3D diameter calculation.
+        If None, will be estimated from object shapes.
+
+    Returns
+    -------
+    MaskStatistics
+        Comprehensive statistics about the mask population.
+
+    Examples
+    --------
+    >>> mask_files = ["data_T001_cp_masks.tif", "data_T002_cp_masks.tif"]
+    >>> stats = analyze_mask_population(mask_files, sample_size=5)
+    >>> print(f"Median diameter: {stats.median_diameter:.1f} px")
+    >>> print(f"Recommended search radius: {stats.recommended_search_radius:.1f} px")
+    """
+    try:
+        from skimage.measure import regionprops
+    except ImportError:
+        logger.warning("scikit-image not available, returning default statistics")
+        return MaskStatistics()
+
+    if tifffile is None:
+        logger.warning("tifffile not available, returning default statistics")
+        return MaskStatistics()
+
+    if not mask_files:
+        logger.warning("No mask files provided")
+        return MaskStatistics()
+
+    # Sample files evenly across the dataset
+    if len(mask_files) > sample_size:
+        indices = np.linspace(0, len(mask_files) - 1, sample_size, dtype=int)
+        sample_files = [mask_files[i] for i in indices]
+    else:
+        sample_files = mask_files
+
+    # Collect statistics
+    volumes = []
+    xy_diameters = []
+    z_extents = []
+    xy_extents = []
+    centroids = []
+    objects_per_frame = []
+    mask_shape = None
+    is_3d = False
+
+    for file_path in sample_files:
+        try:
+            mask = tifffile.imread(file_path)
+            if mask_shape is None:
+                mask_shape = mask.shape
+                is_3d = len(mask.shape) == 3
+
+            props = regionprops(mask)
+            objects_per_frame.append(len(props))
+
+            for p in props:
+                volumes.append(p.area)  # In 3D, area is actually volume
+                bbox = p.bbox
+
+                if len(bbox) == 6:
+                    # 3D mask: (min_z, min_y, min_x, max_z, max_y, max_x)
+                    z_extent = bbox[3] - bbox[0]
+                    y_extent = bbox[4] - bbox[1]
+                    x_extent = bbox[5] - bbox[2]
+
+                    z_extents.append(z_extent)
+                    xy_extent = (y_extent + x_extent) / 2.0
+                    xy_extents.append(xy_extent)
+                    xy_diameters.append(xy_extent)
+
+                    # Store centroid for spacing calculation
+                    centroids.append(p.centroid)
+
+                elif len(bbox) == 4:
+                    # 2D mask: (min_y, min_x, max_y, max_x)
+                    y_extent = bbox[2] - bbox[0]
+                    x_extent = bbox[3] - bbox[1]
+                    xy_extent = (y_extent + x_extent) / 2.0
+                    xy_extents.append(xy_extent)
+                    xy_diameters.append(xy_extent)
+                    centroids.append(p.centroid)
+
+        except Exception as e:
+            logger.warning(f"Could not process {file_path}: {e}")
+            continue
+
+    if not volumes:
+        logger.warning("No objects found in sampled masks")
+        return MaskStatistics()
+
+    # Convert to numpy arrays
+    volumes = np.array(volumes, dtype=float)
+    xy_diameters = np.array(xy_diameters, dtype=float)
+    objects_per_frame = np.array(objects_per_frame, dtype=float)
+
+    # Calculate volume statistics
+    median_volume = float(np.median(volumes))
+    mean_volume = float(np.mean(volumes))
+    std_volume = float(np.std(volumes))
+    volume_cv = std_volume / mean_volume if mean_volume > 0 else 0.0
+
+    volume_percentiles = {
+        "5th": float(np.percentile(volumes, 5)),
+        "25th": float(np.percentile(volumes, 25)),
+        "50th": float(np.percentile(volumes, 50)),
+        "75th": float(np.percentile(volumes, 75)),
+        "95th": float(np.percentile(volumes, 95)),
+    }
+
+    # Calculate diameter statistics
+    median_diameter = float(np.median(xy_diameters))
+    mean_diameter = float(np.mean(xy_diameters))
+    std_diameter = float(np.std(xy_diameters))
+
+    # 3D-specific statistics
+    median_z_extent = 0.0
+    mean_z_extent = 0.0
+    median_xy_extent = float(np.median(xy_extents)) if xy_extents else 0.0
+    effective_3d_diameter = median_diameter
+
+    estimated_aniso = anisotropy_ratio
+
+    if z_extents:
+        z_extents = np.array(z_extents, dtype=float)
+        median_z_extent = float(np.median(z_extents))
+        mean_z_extent = float(np.mean(z_extents))
+
+        # Estimate anisotropy if not provided
+        # Assume nuclei are roughly spherical, so Z extent should equal XY extent
+        # in physical units. anisotropy_ratio = z_physical_per_voxel / xy_physical_per_pixel
+        if anisotropy_ratio is None and median_xy_extent > 0 and median_z_extent > 0:
+            # If nuclei are spherical, then: z_extent_pixels * z_spacing = xy_extent * xy_spacing
+            # So: anisotropy = z_spacing / xy_spacing = xy_extent / z_extent
+            estimated_aniso = median_xy_extent / median_z_extent
+            estimated_aniso = max(1.0, min(10.0, estimated_aniso))  # Clamp to reasonable range
+
+        # Calculate effective 3D diameter
+        if anisotropy_ratio is not None:
+            z_diameter_xy_equiv = median_z_extent * anisotropy_ratio
+        elif estimated_aniso is not None:
+            z_diameter_xy_equiv = median_z_extent * estimated_aniso
+        else:
+            z_diameter_xy_equiv = median_z_extent
+
+        effective_3d_diameter = max(median_xy_extent, z_diameter_xy_equiv)
+
+    # Calculate spacing statistics (nearest neighbor distances)
+    median_spacing = 0.0
+    mean_spacing = 0.0
+
+    if len(centroids) >= 2:
+        try:
+            from scipy.spatial import cKDTree
+            centroids_array = np.array(centroids)
+            tree = cKDTree(centroids_array)
+            # Find nearest neighbor for each point (excluding self)
+            distances, _ = tree.query(centroids_array, k=2)
+            nn_distances = distances[:, 1]  # Second closest (first is self with distance 0)
+            median_spacing = float(np.median(nn_distances))
+            mean_spacing = float(np.mean(nn_distances))
+        except ImportError:
+            pass
+        except Exception as e:
+            logger.debug(f"Could not calculate spacing: {e}")
+
+    # Calculate density
+    density_per_volume = 0.0
+    if mask_shape and np.prod(mask_shape) > 0:
+        total_volume = np.prod(mask_shape)
+        avg_objects = np.mean(objects_per_frame) if len(objects_per_frame) > 0 else 0
+        density_per_volume = avg_objects / total_volume * 1e6  # Objects per million voxels
+
+    # Recommended parameters
+    # Search radius: 2.5× median diameter for slow-moving cells
+    recommended_search_radius = effective_3d_diameter * 2.5
+
+    # Max gap distance: 2× search radius
+    recommended_max_gap_distance = recommended_search_radius * 2.0
+
+    return MaskStatistics(
+        sample_files=len(sample_files),
+        total_objects=len(volumes),
+        objects_per_frame=float(np.mean(objects_per_frame)),
+        objects_per_frame_std=float(np.std(objects_per_frame)),
+
+        median_volume=median_volume,
+        mean_volume=mean_volume,
+        std_volume=std_volume,
+        volume_cv=volume_cv,
+        volume_percentiles=volume_percentiles,
+
+        median_diameter=median_diameter,
+        mean_diameter=mean_diameter,
+        std_diameter=std_diameter,
+
+        median_z_extent=median_z_extent,
+        mean_z_extent=mean_z_extent,
+        median_xy_extent=median_xy_extent,
+        effective_3d_diameter=effective_3d_diameter,
+
+        median_spacing=median_spacing,
+        mean_spacing=mean_spacing,
+        density_per_volume=density_per_volume,
+
+        recommended_search_radius=recommended_search_radius,
+        recommended_max_gap_distance=recommended_max_gap_distance,
+        estimated_anisotropy_ratio=estimated_aniso,
+
+        is_3d=is_3d,
+        mask_shape=mask_shape or (),
+    )
 

@@ -10,6 +10,7 @@ scikit-image==0.22.0
 scikit-learn==1.6.1
 
 # Image I/O
+opencv-python-headless==4.10.0.84
 aicspylibczi==3.2.1
 bioio==3.1.0
 bioio-base==3.1.0

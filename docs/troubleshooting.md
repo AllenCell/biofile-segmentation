@@ -8,7 +8,7 @@ Solutions to common issues when using BFS2.
 - [Environment Issues](#environment-issues)
 - [Import Errors](#import-errors)
 - [GPU Issues](#gpu-issues)
-- [File I/O Issues](#file-i/o-issues)
+- [File I/O Issues](#file-io-issues)
 - [Segmentation Issues](#segmentation-issues)
 - [Memory Issues](#memory-issues)
 - [Performance Issues](#performance-issues)
@@ -536,8 +536,8 @@ Killed
 params["seg_workers"] = 2
 params["seg_batch_size"] = 8
 
-# Or process timepoints individually
-params["seg_timepoints"] = "0-5"  # Process subset
+# Or process timepoints individually (1-based indexing)
+params["seg_timepoints"] = "1-5"  # Process first 5 timepoints
 ```
 
 **Solution 2: Stack Overflow (Windows)**

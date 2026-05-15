@@ -154,15 +154,22 @@ def process_position_group(
     )
 
     # Determine output directory structure
-    # If output_dir already looks scene-specific (ends with _S#), use it directly
-    # Otherwise, create a position_channel subdirectory
+    # Check if we should use single-channel mode (omit _C# suffix)
+    single_channel = params.get('single_channel', False)
+
     import re
-    if re.search(r'_S\d+$', output_dir.name):
-        # output_dir is already scene-specific (e.g., .../3500006256_19_raw_converted_S0)
+    # Check if output_dir already contains scene identifier (_S#)
+    has_scene_id = re.search(r'_S\d+', output_dir.name) is not None
+
+    if has_scene_id:
+        # output_dir already has scene info (e.g., .../3500006256_S0_tracked)
         # Write directly to it without creating another subdirectory
         position_output_dir = output_dir
+    elif single_channel:
+        # Single channel mode: use position only (no channel suffix)
+        position_output_dir = output_dir / position
     else:
-        # Create position-specific output directory
+        # Multi-channel mode: create position_channel subdirectory
         position_output_dir = output_dir / f"{position}_{channel}"
 
     if write_outputs:
@@ -296,9 +303,15 @@ def process_position_group(
                 logger.debug(traceback.format_exc())
 
     # Save tracking data (JSON, pickle, CSV)
+    # Use the same directory logic as position_output_dir for consistency
     if write_outputs:
         try:
-            tracker.save_tracking_data(str(output_dir), f"{position}_{channel}")
+            if position_output_dir == output_dir:
+                # has_scene_id case - save directly to output_dir
+                tracker.save_tracking_data(str(output_dir.parent), output_dir.name)
+            else:
+                # Use position_output_dir.name to match mask output location
+                tracker.save_tracking_data(str(output_dir), position_output_dir.name)
         except Exception as e:
             logger.warning(f"Failed to save tracking data: {e}")
 
@@ -308,8 +321,11 @@ def process_position_group(
             num_splits = tracker.split_on_outlier_step(k_sigma=outlier_k_sigma)
             if num_splits > 0:
                 logger.info(f"Split {num_splits} tracks on outlier steps")
-                # Re-save tracking data after splitting
-                tracker.save_tracking_data(str(output_dir), f"{position}_{channel}")
+                # Re-save tracking data after splitting (use same directory logic)
+                if position_output_dir == output_dir:
+                    tracker.save_tracking_data(str(output_dir.parent), output_dir.name)
+                else:
+                    tracker.save_tracking_data(str(output_dir), position_output_dir.name)
         except Exception as e:
             logger.warning(f"Outlier splitting failed: {e}")
             if debug_mode:
@@ -335,6 +351,48 @@ def process_position_group(
 
     # Get statistics
     stats = tracker.get_tracking_statistics()
+
+    # Compute and save CellProfiler-compatible tracking statistics (GPU-optimized)
+    if write_outputs:
+        try:
+            import pandas as pd
+
+            from .tracking_statistics import (
+                compute_frame_statistics_gpu,
+                compute_track_statistics_gpu,
+                generate_statistics_dataframe,
+            )
+
+            # GPU-optimized batch computation
+            track_stats = compute_track_statistics_gpu(tracker.tracks, use_gpu=True)
+            frame_stats = compute_frame_statistics_gpu(
+                tracker.tracks, tracker.timepoint_nuclei, use_gpu=True
+            )
+
+            # Generate DataFrames
+            position_key_str = f"{position}_{channel}"
+            tracking_df = generate_statistics_dataframe(track_stats, position_id=position_key_str)
+
+            if not tracking_df.empty:
+                stats_path = position_output_dir / 'tracking_statistics.csv'
+                tracking_df.to_csv(stats_path, index=False)
+                logger.info(f"Saved tracking statistics ({len(tracking_df)} rows): {stats_path}")
+
+            # Frame statistics
+            if frame_stats:
+                frame_rows = [
+                    {**v, 'position': position_key_str}
+                    for v in frame_stats.values()
+                ]
+                frame_df = pd.DataFrame(frame_rows)
+                frame_path = position_output_dir / 'frame_statistics.csv'
+                frame_df.to_csv(frame_path, index=False)
+                logger.info(f"Saved frame statistics: {frame_path}")
+
+        except Exception as e:
+            logger.warning(f"Failed to compute tracking statistics: {e}")
+            if debug_mode:
+                logger.debug(traceback.format_exc())
 
     logger.info(f"Position {position}_{channel} completed: {stats.get('total_tracks', 0)} tracks, "
                 f"{stats.get('total_nuclei', 0)} nuclei")
@@ -529,6 +587,47 @@ def run_tracking(
 
         grouped_files = filtered_grouped_files
         logger.info(f"After filtering: {len(grouped_files)} groups")
+
+    # Skip-if-exists pre-filtering: remove position groups that already have tracking output
+    skip_if_exists = str(params.get("track_skip_if_exists", "False")).lower() in ("true", "1", "yes")
+    single_channel = params.get('single_channel', False)
+    if skip_if_exists:
+        original_count = len(grouped_files)
+        filtered_grouped_files = {}
+        skipped_groups = []
+
+        for (position, channel), file_list in grouped_files.items():
+            # Check if tracking output already exists for this position/channel
+            # Use same directory logic as process_position_group
+            if single_channel:
+                position_output_dir = output_dir / position
+            else:
+                position_output_dir = output_dir / f"{position}_{channel}"
+            tracking_json = position_output_dir / "tracking_data.json"
+            tracking_csv = position_output_dir / "object_id_to_track_id.csv"
+
+            # Skip if both tracking outputs exist
+            if tracking_json.exists() and tracking_csv.exists():
+                skipped_groups.append(position_output_dir.name)
+                continue
+            filtered_grouped_files[(position, channel)] = file_list
+
+        grouped_files = filtered_grouped_files
+        if skipped_groups:
+            logger.info(f"[SKIP] Pre-filtered {len(skipped_groups)}/{original_count} position groups (tracking output exists)")
+
+        if not grouped_files:
+            logger.info(f"[COMPLETE] All {original_count} tracking outputs already exist - nothing to track")
+            return {
+                'total_positions': 0,
+                'total_files': 0,
+                'total_tracks': 0,
+                'total_nuclei': 0,
+                'processing_time': 0,
+                'position_results': [],
+                'params': params,
+                'skipped': original_count
+            }
 
     # Process each position group
     max_workers = int(params.get('max_workers', 1))

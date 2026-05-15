@@ -183,6 +183,7 @@ def process_timepoint(
     channel_threads: int,
     gpu_sema,  # multiprocessing.BoundedSemaphore or None
     free_gpu_between_tp: bool,
+    mask_type: str = "nuclei",  # Compartment: nuclei, cytoplasm, cell
 ) -> pd.DataFrame | None:
     """
     Process a single timepoint: load data, compute measurements, return DataFrame.
@@ -215,14 +216,18 @@ def process_timepoint(
         Acquire before GPU computation, release after
     free_gpu_between_tp : bool
         If True, free all GPU memory blocks after processing this timepoint
+    mask_type : str
+        Compartment type for column naming: 'nuclei', 'cytoplasm', or 'cell'.
+        Results in column names like 'gpu_int_mean_C0_nuclei'.
 
     Returns
     -------
     pd.DataFrame or None
         DataFrame with columns:
         - 'timepoint' : int, constant for this timepoint
-        - 'track_id' : int64, original label IDs
-        - 'gpu_<metric>_C<channel>' : measurement columns
+        - 'object_id' : int64, original label IDs from segmentation mask
+        - 'gpu_<metric>_C<channel>_<mask_type>' : measurement columns
+          e.g., 'gpu_int_mean_C0_nuclei', 'gpu_voxels_C1_cytoplasm'
 
         Returns None if:
         - No channels requested
@@ -239,7 +244,7 @@ def process_timepoint(
     3. Find unique labels and create sequential relabeling
     4. Measure first channel (reuse loaded image)
     5. Measure remaining channels (parallel if channel_threads > 1)
-    6. Assemble DataFrame with timepoint and track_id columns
+    6. Assemble DataFrame with timepoint and object_id columns
 
     GPU Concurrency:
     - If gpu_sema provided, acquire before GPU ops, release after
@@ -326,9 +331,10 @@ def process_timepoint(
             try:
                 # Compute GPU measurements
                 g = gpu_label_reductions(msk_seq, img, labels_sorted, gpu_metrics)
-                # Add channel suffix to all metric keys
+                # Add channel and compartment suffix to all metric keys
+                # Format: gpu_<metric>_C<channel>_<compartment>
                 for k, v in g.items():
-                    results[f"{k}_C{ch}"] = v
+                    results[f"{k}_C{ch}_{mask_type}"] = v
             finally:
                 # Free GPU memory if requested
                 if free_gpu_between_tp and _CUPY_AVAILABLE:
@@ -367,7 +373,7 @@ def process_timepoint(
     # Assemble DataFrame
     # Note: voxels -> µm³ conversion is applied in batch_processor before CSV write
     df = pd.DataFrame(results)
-    df.insert(0, "track_id", labels_sorted.astype(np.int64))
+    df.insert(0, "object_id", labels_sorted.astype(np.int64))
     df.insert(0, "timepoint", int(t))
 
     return df

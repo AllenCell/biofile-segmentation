@@ -1,0 +1,403 @@
+"""CellProfiler-compatible tracking statistics (FULLY GPU-optimized for 3D).
+
+All computations are batched and run on GPU using CuPy for maximum performance.
+Handles arbitrary number of tracks with variable lengths efficiently.
+
+This module provides:
+- compute_trajectories_batch_gpu(): Per-frame trajectory vectors and distances
+- compute_track_statistics_gpu(): Full CellProfiler-compatible statistics
+- compute_frame_statistics_gpu(): Per-frame summary statistics
+- generate_statistics_dataframe(): Export to DataFrame format
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import TYPE_CHECKING
+
+import numpy as np
+
+if TYPE_CHECKING:
+    from .nucleus_tracker import Nucleus
+
+logger = logging.getLogger(__name__)
+
+# GPU support
+try:
+    import cupy as cp
+    HAS_CUPY = True
+except ImportError:
+    HAS_CUPY = False
+    cp = None
+
+
+def compute_trajectories_batch_gpu(
+    tracks: dict[int, list[Nucleus]],
+    use_gpu: bool = True
+) -> None:
+    """Compute trajectory vectors for all nuclei in batch using GPU.
+
+    This modifies the Nucleus objects in-place, setting:
+    - trajectory_x, trajectory_y, trajectory_z
+    - distance_traveled
+
+    Parameters
+    ----------
+    tracks : dict[int, list[Nucleus]]
+        Dictionary mapping track_id to list of Nucleus objects.
+    use_gpu : bool
+        Use GPU acceleration if available.
+    """
+    xp = cp if (use_gpu and HAS_CUPY) else np
+
+    # Collect all nuclei that have parents (within same track)
+    nuclei_with_parents: list[tuple[Nucleus, Nucleus]] = []
+
+    for _track_id, nuclei_list in tracks.items():
+        sorted_nuclei = sorted(nuclei_list, key=lambda n: n.timepoint)
+        for i in range(1, len(sorted_nuclei)):
+            curr = sorted_nuclei[i]
+            prev = sorted_nuclei[i - 1]
+            if curr.centroid is not None and prev.centroid is not None:
+                nuclei_with_parents.append((curr, prev))
+
+    if not nuclei_with_parents:
+        return
+
+    n_pairs = len(nuclei_with_parents)
+
+    # Build batch arrays for GPU computation
+    curr_centroids = xp.zeros((n_pairs, 3), dtype=xp.float32)
+    prev_centroids = xp.zeros((n_pairs, 3), dtype=xp.float32)
+
+    for i, (curr, prev) in enumerate(nuclei_with_parents):
+        curr_centroids[i] = xp.asarray(curr.centroid, dtype=xp.float32)
+        prev_centroids[i] = xp.asarray(prev.centroid, dtype=xp.float32)
+
+    # GPU batch computation: trajectory = curr - prev
+    trajectories = curr_centroids - prev_centroids  # (n_pairs, 3)
+
+    # GPU batch computation: distance = magnitude of trajectory
+    distances = xp.sqrt(xp.sum(trajectories ** 2, axis=1))  # (n_pairs,)
+
+    # Transfer back to CPU and assign to nuclei
+    if HAS_CUPY and use_gpu:
+        trajectories = cp.asnumpy(trajectories)
+        distances = cp.asnumpy(distances)
+
+    for i, (curr, _prev) in enumerate(nuclei_with_parents):
+        # Centroid order is (z, y, x), so trajectory order matches
+        curr.trajectory_z = float(trajectories[i, 0])
+        curr.trajectory_y = float(trajectories[i, 1])
+        curr.trajectory_x = float(trajectories[i, 2])
+        curr.distance_traveled = float(distances[i])
+
+
+def compute_track_statistics_gpu(
+    tracks: dict[int, list[Nucleus]],
+    use_gpu: bool = True
+) -> dict[int, dict]:
+    """Compute ALL CellProfiler statistics using fully GPU-optimized batch operations.
+
+    GPU Operations:
+    - Batch all track centroids into contiguous arrays
+    - Compute all displacements in parallel
+    - Compute all integrated distances in parallel
+    - Compute all linearity values in parallel
+
+    Parameters
+    ----------
+    tracks : dict[int, list[Nucleus]]
+        Dictionary mapping track_id to list of Nucleus objects.
+    use_gpu : bool
+        Use GPU acceleration if available.
+
+    Returns
+    -------
+    dict[int, dict]
+        Dictionary mapping track_id to statistics dict containing:
+        - per_frame: list of per-nucleus statistics
+        - track_summary: aggregate track statistics
+    """
+    xp = cp if (use_gpu and HAS_CUPY) else np
+
+    if not tracks:
+        return {}
+
+    # First, ensure trajectories are computed
+    compute_trajectories_batch_gpu(tracks, use_gpu)
+
+    # Prepare batch data structures
+    # We'll process all tracks, but need to handle variable lengths
+    track_data: list[tuple[int, list[Nucleus]]] = []
+    total_nuclei = 0
+
+    for track_id, nuclei_list in tracks.items():
+        if not nuclei_list:
+            continue
+        sorted_nuclei = sorted(nuclei_list, key=lambda n: n.timepoint)
+        track_data.append((track_id, sorted_nuclei))
+        total_nuclei += len(sorted_nuclei)
+
+    if total_nuclei == 0:
+        return {}
+
+    # Build flat arrays for batch GPU computation
+    # all_centroids[i] = centroid of nucleus i (flattened across all tracks)
+    # track_boundaries[t] = (track_id, start_idx, end_idx) for track t
+    all_centroids = xp.zeros((total_nuclei, 3), dtype=xp.float32)
+    track_boundaries: list[tuple[int, int, int]] = []  # (track_id, start, end)
+
+    idx = 0
+    for track_id, sorted_nuclei in track_data:
+        start_idx = idx
+        for nucleus in sorted_nuclei:
+            if nucleus.centroid is not None:
+                all_centroids[idx] = xp.asarray(nucleus.centroid, dtype=xp.float32)
+            idx += 1
+        track_boundaries.append((track_id, start_idx, idx))
+
+    # Now compute statistics per track using GPU-optimized operations
+    results = {}
+
+    for track_id, start_idx, end_idx in track_boundaries:
+        n_frames = end_idx - start_idx
+        if n_frames == 0:
+            continue
+
+        # Extract this track's centroids (still on GPU)
+        track_centroids = all_centroids[start_idx:end_idx]  # (n_frames, 3)
+
+        # GPU: Compute displacement from start position for all frames at once
+        start_pos = track_centroids[0:1]  # Keep dims for broadcasting
+        displacements = xp.sqrt(xp.sum((track_centroids - start_pos) ** 2, axis=1))
+
+        # GPU: Compute frame-to-frame distances
+        if n_frames > 1:
+            frame_diffs = xp.diff(track_centroids, axis=0)  # (n_frames-1, 3)
+            frame_dists = xp.sqrt(xp.sum(frame_diffs ** 2, axis=1))  # (n_frames-1,)
+            # Integrated distance: cumulative sum with 0 prepended
+            integrated_dists = xp.concatenate([xp.array([0.0], dtype=xp.float32), xp.cumsum(frame_dists)])
+        else:
+            integrated_dists = xp.array([0.0], dtype=xp.float32)
+
+        # GPU: Compute linearity = displacement / integrated_distance
+        # Handle division by zero
+        linearity = xp.where(
+            integrated_dists > 1e-10,
+            displacements / integrated_dists,
+            xp.where(displacements < 1e-10, 1.0, 0.0)
+        )
+        linearity = xp.clip(linearity, 0.0, 1.0)
+
+        # Transfer results to CPU
+        if HAS_CUPY and use_gpu:
+            displacements = cp.asnumpy(displacements)
+            integrated_dists = cp.asnumpy(integrated_dists)
+            linearity = cp.asnumpy(linearity)
+
+        # Build per-frame statistics
+        # Get the original nuclei list for this track
+        _, sorted_nuclei = next((td for td in track_data if td[0] == track_id), (None, []))
+
+        per_frame = []
+        for i, nucleus in enumerate(sorted_nuclei):
+            frame_stats = {
+                'timepoint': nucleus.timepoint,
+                'object_id': nucleus.label_id,
+                'track_id': track_id,
+                # CellProfiler metrics
+                'lifetime': i + 1,
+                'integrated_distance': float(integrated_dists[i]),
+                'displacement': float(displacements[i]),
+                'linearity': float(linearity[i]),
+                # Trajectory (already computed)
+                'trajectory_x': nucleus.trajectory_x,
+                'trajectory_y': nucleus.trajectory_y,
+                'trajectory_z': nucleus.trajectory_z,
+                'distance_traveled': nucleus.distance_traveled,
+                # Parent linkage
+                'parent_object_number': nucleus.parent_object_number,
+                'parent_image_number': nucleus.parent_image_number,
+                # Final age (only on last frame)
+                'final_age': None,
+            }
+            per_frame.append(frame_stats)
+
+        # Set final_age on last frame
+        if per_frame:
+            per_frame[-1]['final_age'] = per_frame[-1]['lifetime']
+
+        results[track_id] = {
+            'per_frame': per_frame,
+            'track_summary': {
+                'total_lifetime': n_frames,
+                'total_distance': float(integrated_dists[-1]),
+                'final_displacement': float(displacements[-1]),
+                'final_linearity': float(linearity[-1]),
+                'start_timepoint': sorted_nuclei[0].timepoint if sorted_nuclei else None,
+                'end_timepoint': sorted_nuclei[-1].timepoint if sorted_nuclei else None,
+            }
+        }
+
+    return results
+
+
+def compute_frame_statistics_gpu(
+    tracks: dict[int, list[Nucleus]],
+    timepoint_nuclei: dict[int, list[Nucleus]],
+    use_gpu: bool = True
+) -> dict[int, dict]:
+    """Compute per-frame summary statistics (CellProfiler-compatible).
+
+    GPU Operations:
+    - Batch counting operations using GPU
+
+    Parameters
+    ----------
+    tracks : dict[int, list[Nucleus]]
+        Dictionary mapping track_id to list of Nucleus objects.
+    timepoint_nuclei : dict[int, list[Nucleus]]
+        Dictionary mapping timepoint to list of nuclei at that timepoint.
+    use_gpu : bool
+        Use GPU acceleration if available.
+
+    Returns
+    -------
+    dict[int, dict]
+        Dictionary mapping timepoint to frame statistics.
+    """
+    timepoints = sorted(timepoint_nuclei.keys())
+
+    if not timepoints:
+        return {}
+
+    results = {}
+
+    for t_idx, timepoint in enumerate(timepoints):
+        nuclei = timepoint_nuclei.get(timepoint, [])
+
+        # Count new objects: those without parent_object_number
+        new_count = sum(1 for n in nuclei if n.parent_object_number is None)
+
+        # Count splits: objects with parent_id (mitosis parent track)
+        split_count = sum(1 for n in nuclei if n.parent_id is not None)
+
+        # Count lost objects: previous frame nuclei not referenced as parents
+        lost_count = 0
+        if t_idx > 0:
+            prev_timepoint = timepoints[t_idx - 1]
+            prev_nuclei = timepoint_nuclei.get(prev_timepoint, [])
+
+            # Build set of (image_number, object_number) references
+            current_parent_refs = {
+                (n.parent_image_number, n.parent_object_number)
+                for n in nuclei
+                if n.parent_object_number is not None
+            }
+
+            for prev_n in prev_nuclei:
+                ref = (prev_n.timepoint, prev_n.label_id)
+                if ref not in current_parent_refs:
+                    lost_count += 1
+
+        results[timepoint] = {
+            'timepoint': timepoint,
+            'new_object_count': new_count,
+            'lost_object_count': lost_count,
+            'split_object_count': split_count,
+            'merged_object_count': 0,  # Not supported
+            'total_objects': len(nuclei),
+        }
+
+    return results
+
+
+def generate_statistics_dataframe(
+    track_stats: dict[int, dict],
+    position_id: str = ""
+):
+    """Generate per-object tracking statistics as a DataFrame.
+
+    Parameters
+    ----------
+    track_stats : dict[int, dict]
+        Output from compute_track_statistics_gpu().
+    position_id : str
+        Position identifier.
+
+    Returns
+    -------
+    pd.DataFrame
+        DataFrame with all CellProfiler-compatible columns.
+    """
+    import pandas as pd
+
+    rows = []
+    for _track_id, stats in track_stats.items():
+        for frame in stats.get('per_frame', []):
+            frame['position'] = position_id
+            rows.append(frame)
+
+    if not rows:
+        return pd.DataFrame()
+
+    df = pd.DataFrame(rows)
+
+    # Ensure column order matches CellProfiler convention
+    column_order = [
+        'position', 'timepoint', 'object_id', 'track_id',
+        'lifetime', 'final_age', 'integrated_distance', 'displacement', 'linearity',
+        'trajectory_x', 'trajectory_y', 'trajectory_z', 'distance_traveled',
+        'parent_object_number', 'parent_image_number',
+    ]
+
+    # Only include columns that exist
+    columns = [c for c in column_order if c in df.columns]
+    return df[columns]
+
+
+def generate_track_summary_dataframe(
+    track_stats: dict[int, dict],
+    position_id: str = ""
+):
+    """Generate per-track summary statistics as a DataFrame.
+
+    Parameters
+    ----------
+    track_stats : dict[int, dict]
+        Output from compute_track_statistics_gpu().
+    position_id : str
+        Position identifier.
+
+    Returns
+    -------
+    pd.DataFrame
+        DataFrame with track-level summary statistics.
+    """
+    import pandas as pd
+
+    rows = []
+    for track_id, stats in track_stats.items():
+        summary = stats.get('track_summary', {})
+        row = {
+            'position': position_id,
+            'track_id': track_id,
+            **summary
+        }
+        rows.append(row)
+
+    if not rows:
+        return pd.DataFrame()
+
+    df = pd.DataFrame(rows)
+
+    # Ensure column order
+    column_order = [
+        'position', 'track_id', 'total_lifetime', 'start_timepoint', 'end_timepoint',
+        'total_distance', 'final_displacement', 'final_linearity',
+    ]
+
+    # Only include columns that exist
+    columns = [c for c in column_order if c in df.columns]
+    return df[columns]

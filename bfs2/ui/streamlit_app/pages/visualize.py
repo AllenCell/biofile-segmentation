@@ -1,0 +1,3366 @@
+"""
+Visualization Page for BFS2 Streamlit UI.
+
+Handles Napari viewer launch, quick preview, and export functions
+for creating publication-ready visualizations.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import streamlit as st
+
+from ..params import get_param, get_params, set_param
+from ..state import get_state
+
+# Conditional imports for optional dependencies
+try:
+    import imageio.v3 as iio
+    HAS_IMAGEIO = True
+except ImportError:
+    HAS_IMAGEIO = False
+
+
+# ==================== HELPER FUNCTIONS ====================
+
+
+def generate_shortcuts(class_names_list):
+    """Generate keyboard shortcuts for class names (letters only, no numbers).
+
+    Uses only keys that don't conflict with napari's default shortcuts.
+    Reserved by napari: 1-7 (tools), A, B, D, E, F, I, L, M, O, P, R, S, T, V, X, Y, Z
+    Safe keys: C, G, H, J, K, N, Q, U, W
+    """
+    fallback_keys = list("cghjknquw")
+    napari_reserved = set("1234567abdefilmoprstuvxyz")
+    used_shortcuts = set()
+    shortcuts = {}
+
+    for name in class_names_list:
+        first_letter = name[0].lower() if name else None
+        if first_letter and first_letter not in napari_reserved and first_letter not in used_shortcuts:
+            shortcut = first_letter
+        else:
+            shortcut = None
+            for key in fallback_keys:
+                if key not in used_shortcuts:
+                    shortcut = key
+                    break
+
+        if shortcut:
+            used_shortcuts.add(shortcut)
+            shortcuts[name] = shortcut
+        else:
+            shortcuts[name] = ""
+
+    return shortcuts
+
+
+def load_classes_from_annotation_file(file_path):
+    """Load class names from an existing annotation JSON or CSV file."""
+    file_path = Path(file_path)
+    try:
+        if file_path.suffix.lower() == ".csv":
+            import csv
+            with open(file_path, newline="") as f:
+                reader = csv.DictReader(f)
+                class_names = []
+                for row in reader:
+                    if "class_name" in row:
+                        class_names.append(row["class_name"])
+                    elif "name" in row:
+                        class_names.append(row["name"])
+                return class_names if class_names else None
+        else:
+            # JSON format
+            with open(file_path) as f:
+                data = json.load(f)
+            if "template" in data and "classes" in data["template"]:
+                return [c["name"] for c in data["template"]["classes"]]
+            return None
+    except Exception:
+        return None
+
+
+def get_default_mitotic_classes():
+    """Return default mitotic stage class names."""
+    return [
+        "interphase",
+        "prophase",
+        "prometaphase",
+        "metaphase",
+        "anaphase",
+        "telophase",
+        "cytokinesis",
+        "apoptosis",
+        "artifact",
+    ]
+
+
+def save_annotation_template(
+    template_name: str,
+    class_names: list[str],
+    output_dir: Path,
+    output_format: str = "json",
+) -> Path | None:
+    """Save annotation template to file.
+
+    Parameters
+    ----------
+    template_name : str
+        Descriptive name for the template (used as filename)
+    class_names : list[str]
+        List of class names to save
+    output_dir : Path
+        Directory to save template to
+    output_format : str
+        Either "json" or "csv"
+
+    Returns
+    -------
+    Path | None
+        Path to saved file, or None if failed
+    """
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    # Clean template name for filename
+    safe_name = "".join(c if c.isalnum() or c in "-_" else "_" for c in template_name)
+    if not safe_name:
+        safe_name = "annotation_template"
+
+    shortcuts = generate_shortcuts(class_names)
+
+    # Default colors
+    default_colors = [
+        "#FF0000", "#00FF00", "#0000FF", "#FFFF00", "#FF00FF",
+        "#00FFFF", "#FFA500", "#800080", "#008000", "#FFC0CB",
+        "#A52A2A", "#808080", "#000080", "#008080", "#800000"
+    ]
+
+    if output_format.lower() == "json":
+        output_file = output_dir / f"{safe_name}.json"
+        template_data = {
+            "template": {
+                "name": template_name,
+                "classes": [
+                    {
+                        "name": name,
+                        "shortcut": shortcuts.get(name, ""),
+                        "color": default_colors[i % len(default_colors)],
+                        "description": f"Class: {name}"
+                    }
+                    for i, name in enumerate(class_names)
+                ]
+            },
+            "annotations": {}
+        }
+        try:
+            with open(output_file, "w") as f:
+                json.dump(template_data, f, indent=2)
+            return output_file
+        except Exception:
+            return None
+
+    elif output_format.lower() == "csv":
+        output_file = output_dir / f"{safe_name}.csv"
+        try:
+            import csv
+            with open(output_file, "w", newline="") as f:
+                writer = csv.writer(f)
+                # Include class_id for classifier compatibility
+                writer.writerow(["class_name", "class_id", "shortcut", "color", "description"])
+                for i, name in enumerate(class_names):
+                    writer.writerow([
+                        name,
+                        i,  # class_id (0-indexed)
+                        shortcuts.get(name, ""),
+                        default_colors[i % len(default_colors)],
+                        f"Class: {name}"
+                    ])
+            return output_file
+        except Exception:
+            return None
+
+    return None
+
+
+def load_annotations_for_export(annotations_dir: Path) -> list[dict] | None:
+    """Load annotations from JSON files in directory for export.
+
+    Returns normalized annotation records with columns compatible with classifier training.
+    """
+    if not annotations_dir.exists():
+        return None
+
+    all_annotations = []
+    for json_file in annotations_dir.glob("*.json"):
+        try:
+            with open(json_file) as f:
+                data = json.load(f)
+
+            # Get class names for class_id mapping
+            class_names = []
+            if "class_names" in data:
+                class_names = data["class_names"]
+            elif "template" in data and "classes" in data["template"]:
+                class_names = [c["name"] for c in data["template"]["classes"]]
+
+            # Build class_name -> class_id mapping
+            class_to_id = {name: i for i, name in enumerate(class_names)}
+
+            # Extract annotations
+            for ann in data.get("annotations", []):
+                # Normalize field names for classifier compatibility
+                normalized = {
+                    # Use object_id (primary) or track_id (backwards compat)
+                    "object_id": ann.get("object_id", ann.get("track_id")),
+                    "timepoint": ann.get("timepoint"),
+                    # Use class_label (primary) or label (annotations.py format)
+                    "class_label": ann.get("class_label", ann.get("label")),
+                    # Use scene_id (primary) or position (backwards compat)
+                    "scene_id": ann.get("scene_id", ann.get("position", "")),
+                    "confidence": ann.get("confidence", 1.0),
+                    "source": ann.get("source", "manual"),
+                }
+                # Add class_id based on class_name lookup
+                if normalized["class_label"] and normalized["class_label"] in class_to_id:
+                    normalized["class_id"] = class_to_id[normalized["class_label"]]
+                else:
+                    normalized["class_id"] = -1  # Unknown class
+
+                all_annotations.append(normalized)
+
+        except Exception:
+            continue
+
+    return all_annotations if all_annotations else None
+
+
+def export_annotations_for_training(
+    annotations: list[dict],
+    output_path: Path,
+    output_format: str = "csv",
+) -> Path | None:
+    """Export annotations in format compatible with classifier training.
+
+    Parameters
+    ----------
+    annotations : list[dict]
+        List of normalized annotation records
+    output_path : Path
+        Output file path (without extension)
+    output_format : str
+        Either "csv" or "json"
+
+    Returns
+    -------
+    Path | None
+        Path to saved file, or None if failed
+    """
+    if not annotations:
+        return None
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    if output_format.lower() == "csv":
+        output_file = output_path.with_suffix(".csv")
+        try:
+            import csv
+            # Columns expected by classifier training
+            columns = ["object_id", "timepoint", "class_label", "class_id", "scene_id", "confidence", "source"]
+            with open(output_file, "w", newline="") as f:
+                writer = csv.DictWriter(f, fieldnames=columns, extrasaction="ignore")
+                writer.writeheader()
+                writer.writerows(annotations)
+            return output_file
+        except Exception:
+            return None
+
+    elif output_format.lower() == "json":
+        output_file = output_path.with_suffix(".json")
+        try:
+            # Get unique class labels
+            class_names = sorted({a["class_label"] for a in annotations if a.get("class_label")})
+
+            # Build output in annotation_manager.py format for best compatibility
+            data = {
+                "version": "1.0",
+                "class_names": class_names,
+                "annotations": annotations,
+                "metadata": {
+                    "exported_from": "visualize_tab",
+                    "n_annotations": len(annotations),
+                }
+            }
+            with open(output_file, "w") as f:
+                json.dump(data, f, indent=2)
+            return output_file
+        except Exception:
+            return None
+
+    return None
+
+
+def scan_mask_directories(project_root: Path) -> list[tuple[str, str]]:
+    """Scan project for available mask directories."""
+    available = []
+
+    # Check for tracked masks in tracked/ folder
+    tracked_root = project_root / "tracked"
+    if tracked_root.exists():
+        for subdir in tracked_root.iterdir():
+            if subdir.is_dir() and subdir.name.endswith("_tracked"):
+                available.append((f"Tracked - {subdir.name}", f"tracked/{subdir.name}"))
+
+    # Check segmented directory for mask subdirs
+    segmented = project_root / "segmented"
+    if segmented.exists():
+        for subdir in segmented.iterdir():
+            if subdir.is_dir():
+                if any(subdir.rglob("*_cp_masks*.tif")) or any(subdir.rglob("*_tracked.tif")):
+                    available.append((f"Segmentation - {subdir.name}", f"segmented/{subdir.name}"))
+
+    # Check for generic Masks directory (legacy)
+    masks_path = project_root / "Masks"
+    if masks_path.exists():
+        available.append(("Masks", "Masks"))
+
+    return available
+
+
+def scan_image_directories(project_root: Path) -> list[tuple[str, str]]:
+    """Scan project for available image/raw directories."""
+    available = []
+
+    # Check preprocessed directory for image subdirs
+    preprocessed = project_root / "preprocessed"
+    if preprocessed.exists():
+        for subdir in preprocessed.iterdir():
+            if subdir.is_dir() and any(subdir.rglob("*.tif")):
+                available.append((f"Preprocessed - {subdir.name}", f"preprocessed/{subdir.name}"))
+
+    # Check for common raw directories at project root
+    raw_candidates = [
+        ("Raw", "Raw"),
+        ("Raw_Denoised", "Raw_Denoised"),
+        ("FixedOffsetCorrected", "FixedOffsetCorrected"),
+        ("BROffsetCorrected", "BROffsetCorrected"),
+    ]
+    for display_name, dir_name in raw_candidates:
+        dir_path = project_root / dir_name
+        if dir_path.exists() and any(dir_path.rglob("*.tif")):
+            available.append((display_name, dir_name))
+
+    return available
+
+
+# ==================== MAIN RENDER FUNCTION ====================
+
+
+def render_visualize_page():
+    """Render the Visualization page."""
+    st.subheader("Visualization")
+
+    params = get_params()
+    project_root = Path(get_state("project_root", "project"))
+
+    # Create tabs
+    tabs = st.tabs(["Napari Viewer", "Quick Preview", "Export", "Figures"])
+
+    # ==================== NAPARI VIEWER ====================
+    with tabs[0]:
+        render_napari_tab(params, project_root)
+
+    # ==================== QUICK PREVIEW ====================
+    with tabs[1]:
+        render_preview_tab(params, project_root)
+
+    # ==================== EXPORT ====================
+    with tabs[2]:
+        render_export_tab(params, project_root)
+
+    # ==================== FIGURES ====================
+    with tabs[3]:
+        render_figures_tab(params, project_root)
+
+
+def render_napari_tab(params: dict, project_root: Path):
+    """Render Napari viewer tab."""
+    st.markdown("### Launch Napari Viewer")
+    st.caption("Uses the BFS2 visualization module with position selector and track filter widgets")
+
+    # ==================== DATA SOURCES ====================
+    st.markdown("**Data Sources**")
+    col_src1, col_src2 = st.columns(2)
+
+    with col_src1:
+        # Image/Raw source selector
+        available_image_dirs = scan_image_directories(project_root)
+
+        if available_image_dirs:
+            image_options = dict(available_image_dirs)
+            image_option_keys = list(image_options.keys())
+            # Get previously selected images (stored as comma-separated string)
+            current_image_sources = get_param(params, "viz_image_sources", "")
+            default_selections = [s for s in current_image_sources.split(",") if s in image_option_keys] if current_image_sources else []
+            # Default to first option if nothing selected
+            if not default_selections and image_option_keys:
+                default_selections = [image_option_keys[0]]
+            selected_images = st.multiselect(
+                "Image Sources",
+                options=image_option_keys,
+                default=default_selections,
+                key="viz_image_sources",
+                help="Select one or more directories containing raw/preprocessed images"
+            )
+            set_param("viz_image_sources", ",".join(selected_images), save=True)
+            image_dirs = [project_root / image_options[img] for img in selected_images]
+        else:
+            selected_images = []
+            image_dirs = []
+            st.warning("No image directories found")
+
+    with col_src2:
+        # Mask source selector - multiselect for multiple mask layers
+        available_mask_dirs = scan_mask_directories(project_root)
+
+        if available_mask_dirs:
+            mask_options = dict(available_mask_dirs)
+            mask_option_keys = list(mask_options.keys())
+            # Get previously selected masks (stored as comma-separated string)
+            current_mask_sources = get_param(params, "viz_mask_sources", "")
+            default_selections = [s for s in current_mask_sources.split(",") if s in mask_option_keys] if current_mask_sources else []
+            # Default to first option if nothing selected
+            if not default_selections and mask_option_keys:
+                default_selections = [mask_option_keys[0]]
+            selected_masks = st.multiselect(
+                "Mask Sources",
+                options=mask_option_keys,
+                default=default_selections,
+                key="viz_mask_sources",
+                help="Select one or more mask directories (tracked and/or segmented)"
+            )
+            set_param("viz_mask_sources", ",".join(selected_masks), save=True)
+            mask_dirs = [project_root / mask_options[msk] for msk in selected_masks]
+        else:
+            selected_masks = []
+            mask_dirs = []
+            st.warning("No mask directories found. Run segmentation or tracking first.")
+
+    if not mask_dirs:
+        st.error("Cannot launch visualization without mask data. Select at least one mask source.")
+        return
+
+    # Build selected_layers for compatibility - include all selected sources
+    selected_layers = []
+    for mask_dir in mask_dirs:
+        for image_dir in image_dirs if image_dirs else [None]:
+            selected_layers.append(("masks", str(mask_dir), str(image_dir) if image_dir else ""))
+
+    # ==================== ANNOTATION SETTINGS ====================
+    st.divider()
+    enable_annotations = st.checkbox(
+        "Enable Annotation Mode",
+        value=get_param(params, "viz_enable_annotations", False),
+        key="viz_enable_annotations",
+        help="Enable cell annotation widget for classification"
+    )
+    set_param("viz_enable_annotations", str(enable_annotations).lower(), save=True)
+
+    class_names = get_default_mitotic_classes()
+    shortcuts = {}
+    annotation_classes = ""
+
+    if enable_annotations:
+        st.markdown("**Annotation Template**")
+
+        # Check for existing annotation files and saved templates
+        annotations_dir = project_root / "annotations"
+        templates_dir = project_root / "annotation_templates"
+        existing_annotation_files = []
+        existing_template_files = []
+
+        if annotations_dir.exists():
+            existing_annotation_files = list(annotations_dir.glob("*.json"))
+        if templates_dir.exists():
+            existing_template_files = list(templates_dir.glob("*.json")) + list(templates_dir.glob("*.csv"))
+
+        # Template source selection
+        template_options = ["Mitotic Stages (Default)", "Custom Classes"]
+        if existing_template_files:
+            template_options.append("Load from Saved Template")
+        if existing_annotation_files:
+            template_options.append("Load from Annotation File")
+
+        current_template_source = get_param(params, "viz_template_source", "Mitotic Stages (Default)")
+        if current_template_source not in template_options:
+            current_template_source = "Mitotic Stages (Default)"
+        template_source = st.radio(
+            "Template Source",
+            options=template_options,
+            index=template_options.index(current_template_source),
+            key="viz_template_source",
+            horizontal=True,
+            help="Choose where to get class definitions from"
+        )
+        set_param("viz_template_source", template_source, save=True)
+
+        # Get class names based on source
+        if template_source == "Mitotic Stages (Default)":
+            class_names = get_default_mitotic_classes()
+            shortcuts = generate_shortcuts(class_names)
+
+        elif template_source == "Load from Saved Template":
+            template_file_names = [f.name for f in existing_template_files]
+            selected_template_file = st.selectbox(
+                "Select Saved Template",
+                options=template_file_names,
+                key="viz_load_template_file",
+                help="Load class definitions from a saved template (JSON or CSV)"
+            )
+            loaded_classes = load_classes_from_annotation_file(templates_dir / selected_template_file)
+            if loaded_classes:
+                class_names = loaded_classes
+                shortcuts = generate_shortcuts(class_names)
+                st.success(f"Loaded {len(class_names)} classes from {selected_template_file}")
+            else:
+                st.warning("Could not load classes from template, using defaults")
+                class_names = get_default_mitotic_classes()
+                shortcuts = generate_shortcuts(class_names)
+
+        elif template_source == "Load from Annotation File":
+            ann_file_names = [f.name for f in existing_annotation_files]
+            selected_ann_file = st.selectbox(
+                "Select Annotation File",
+                options=ann_file_names,
+                key="viz_load_ann_file",
+                help="Load class definitions from an existing annotation file"
+            )
+            loaded_classes = load_classes_from_annotation_file(annotations_dir / selected_ann_file)
+            if loaded_classes:
+                class_names = loaded_classes
+                shortcuts = generate_shortcuts(class_names)
+                st.success(f"Loaded {len(class_names)} classes from {selected_ann_file}")
+            else:
+                st.warning("Could not load classes from file, using defaults")
+                class_names = get_default_mitotic_classes()
+                shortcuts = generate_shortcuts(class_names)
+
+        else:  # Custom Classes
+            if "viz_custom_class_list" not in st.session_state:
+                st.session_state.viz_custom_class_list = ["healthy", "apoptotic", "mitotic", "other"]
+
+            current_shortcuts = generate_shortcuts(st.session_state.viz_custom_class_list)
+
+            st.markdown("**Edit Classes:**")
+
+            # Show classes with remove buttons
+            classes_to_remove = []
+            for i, cls_name in enumerate(st.session_state.viz_custom_class_list):
+                col_cls, col_rm = st.columns([4, 1])
+                with col_cls:
+                    shortcut = current_shortcuts.get(cls_name, "")
+                    st.text(f"  [{shortcut}] {cls_name}" if shortcut else f"  [ ] {cls_name}")
+                with col_rm:
+                    if st.button("✕", key=f"viz_remove_{i}", help=f"Remove {cls_name}"):
+                        classes_to_remove.append(cls_name)
+
+            for cls in classes_to_remove:
+                st.session_state.viz_custom_class_list.remove(cls)
+                st.rerun()
+
+            # Add new class
+            col_add1, col_add2 = st.columns([3, 1])
+            with col_add1:
+                new_class_name = st.text_input(
+                    "New Class Name",
+                    value="",
+                    key="viz_new_class_input",
+                    placeholder="Enter new class name...",
+                    label_visibility="collapsed"
+                )
+            with col_add2:
+                if st.button("Add", key="viz_add_class"):
+                    if new_class_name.strip():
+                        if new_class_name.strip() not in st.session_state.viz_custom_class_list:
+                            st.session_state.viz_custom_class_list.append(new_class_name.strip())
+                            st.rerun()
+                        else:
+                            st.warning("Class already exists")
+
+            class_names = st.session_state.viz_custom_class_list
+            shortcuts = current_shortcuts
+
+        # ==================== SAVE TEMPLATE ====================
+        st.markdown("**Save Annotation Template**")
+        col_save1, col_save2, col_save3 = st.columns([2, 1, 1])
+
+        with col_save1:
+            template_name = st.text_input(
+                "Template Name",
+                value=get_param(params, "viz_template_name", "custom_annotation_template"),
+                key="viz_template_name",
+                placeholder="Enter descriptive template name...",
+                help="Name for the saved template file"
+            )
+            set_param("viz_template_name", template_name, save=True)
+
+        with col_save2:
+            template_format = st.selectbox(
+                "Format",
+                options=["JSON", "CSV"],
+                index=0 if get_param(params, "viz_template_format", "JSON") == "JSON" else 1,
+                key="viz_template_format",
+                help="Output format for template file"
+            )
+            set_param("viz_template_format", template_format, save=True)
+
+        with col_save3:
+            st.markdown("")  # Spacer to align button
+            st.markdown("")
+            if st.button("Save Template", key="viz_save_template"):
+                if class_names:
+                    templates_dir = project_root / "annotation_templates"
+                    saved_path = save_annotation_template(
+                        template_name=template_name,
+                        class_names=class_names,
+                        output_dir=templates_dir,
+                        output_format=template_format.lower()
+                    )
+                    if saved_path:
+                        st.success(f"Template saved: {saved_path}")
+                    else:
+                        st.error("Failed to save template")
+                else:
+                    st.warning("No classes defined to save")
+
+        # Display all classes with shortcuts
+        st.markdown("**Annotation Classes & Keyboard Shortcuts:**")
+        num_cols = min(3, len(class_names)) if class_names else 1
+        cols = st.columns(num_cols)
+        for i, cls_name in enumerate(class_names):
+            col_idx = i % num_cols
+            shortcut = shortcuts.get(cls_name, "")
+            with cols[col_idx]:
+                if shortcut:
+                    st.markdown(f"**`[{shortcut}]`** {cls_name}")
+                else:
+                    st.markdown(f"**`[ ]`** {cls_name}")
+        st.caption(f"Total: {len(class_names)} classes. Press the shortcut key in Napari to quickly assign a class.")
+
+        # Annotation file settings
+        st.markdown("**Annotation File Settings**")
+        col_ann1, col_ann2 = st.columns(2)
+
+        with col_ann1:
+            annotations_save_name = st.text_input(
+                "Annotation File Name",
+                value=get_param(params, "viz_annotation_save_name", "annotations"),
+                key="viz_annotation_save_name",
+                help="Base name for saving annotations"
+            )
+            set_param("viz_annotation_save_name", annotations_save_name, save=True)
+
+        with col_ann2:
+            add_timestamp = st.checkbox(
+                "Add timestamp to filename",
+                value=get_param(params, "viz_ann_add_timestamp", True),
+                key="viz_ann_add_timestamp",
+                help="Append datetime to prevent overwriting existing files"
+            )
+            set_param("viz_ann_add_timestamp", str(add_timestamp).lower(), save=True)
+
+        # Build annotation_classes string for launch
+        annotation_classes = ",".join(class_names)
+        set_param("viz_custom_classes", annotation_classes, save=True)
+
+        # ==================== EXPORT ANNOTATIONS FOR TRAINING ====================
+        st.markdown("**Export Annotations for Classifier Training**")
+        st.caption("Export annotations in normalized format compatible with classification training")
+
+        col_exp1, col_exp2 = st.columns(2)
+
+        with col_exp1:
+            export_name = st.text_input(
+                "Export File Name",
+                value=get_param(params, "viz_export_name", "training_annotations"),
+                key="viz_export_name",
+                placeholder="training_annotations",
+                help="Name for the exported annotations file"
+            )
+            set_param("viz_export_name", export_name, save=True)
+
+        with col_exp2:
+            export_format = st.selectbox(
+                "Export Format",
+                options=["CSV", "JSON"],
+                index=0 if get_param(params, "viz_export_format", "CSV") == "CSV" else 1,
+                key="viz_export_format",
+                help="CSV recommended for classifier training"
+            )
+            set_param("viz_export_format", export_format, save=True)
+
+        col_exp3, col_exp4 = st.columns(2)
+
+        with col_exp3:
+            export_add_timestamp = st.checkbox(
+                "Add timestamp to export filename",
+                value=get_param(params, "viz_export_add_timestamp", True),
+                key="viz_export_add_timestamp",
+                help="Append datetime to prevent overwriting existing exports"
+            )
+            set_param("viz_export_add_timestamp", str(export_add_timestamp).lower(), save=True)
+
+        with col_exp4:
+            if st.button("Export for Training", key="viz_export_annotations"):
+                annotations_dir = project_root / "annotations"
+                annotations = load_annotations_for_export(annotations_dir)
+                if annotations:
+                    export_dir = project_root / "training_data"
+                    # Build export filename with optional timestamp
+                    from datetime import datetime
+                    if export_add_timestamp:
+                        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+                        export_filename = f"{export_name}_{timestamp}"
+                    else:
+                        export_filename = export_name
+                    export_path = export_dir / export_filename
+                    saved_path = export_annotations_for_training(
+                        annotations=annotations,
+                        output_path=export_path,
+                        output_format=export_format.lower()
+                    )
+                    if saved_path:
+                        st.success(f"Exported {len(annotations)} annotations to: {saved_path}")
+                        st.caption("Columns: object_id, timepoint, class_label, class_id, scene_id, confidence, source")
+                    else:
+                        st.error("Failed to export annotations")
+                else:
+                    st.warning("No annotations found in project. Create annotations in Napari first.")
+
+    # ==================== DISPLAY OPTIONS ====================
+    st.divider()
+    with st.expander("Display Options", expanded=False):
+        col1, col2 = st.columns(2)
+
+        with col1:
+            colormap_options = ["gray", "viridis", "plasma", "magma", "inferno", "green", "red", "blue", "cyan", "magenta"]
+            colormap = st.selectbox(
+                "Image Colormap",
+                options=colormap_options,
+                index=colormap_options.index(get_param(params, "viz_colormap", "gray")) if get_param(params, "viz_colormap", "gray") in colormap_options else 0,
+                key="viz_colormap",
+            )
+            set_param("viz_colormap", colormap, save=True)
+
+            contrast_auto = st.checkbox(
+                "Auto Contrast",
+                value=get_param(params, "viz_auto_contrast", True),
+                key="viz_auto_contrast",
+            )
+            set_param("viz_auto_contrast", str(contrast_auto).lower(), save=True)
+
+            show_3d = st.checkbox(
+                "3D View",
+                value=get_param(params, "viz_3d", False),
+                key="viz_3d",
+                help="Enable 3D rendering mode"
+            )
+            set_param("viz_3d", str(show_3d).lower(), save=True)
+
+        with col2:
+            label_cmap_options = ["default", "random", "glasbey", "direct"]
+            label_colormap = st.selectbox(
+                "Labels Colormap",
+                options=label_cmap_options,
+                index=label_cmap_options.index(get_param(params, "viz_label_colormap", "default")) if get_param(params, "viz_label_colormap", "default") in label_cmap_options else 0,
+                key="viz_label_colormap",
+            )
+            set_param("viz_label_colormap", label_colormap, save=True)
+
+            tracks_display_options = ["points", "lines", "both"]
+            show_tracks_as = st.selectbox(
+                "Show Tracks As",
+                options=tracks_display_options,
+                index=tracks_display_options.index(get_param(params, "viz_tracks_display", "both")) if get_param(params, "viz_tracks_display", "both") in tracks_display_options else 2,
+                key="viz_tracks_display",
+            )
+            set_param("viz_tracks_display", show_tracks_as, save=True)
+
+            show_outlines = st.checkbox(
+                "Show Label Outlines Only",
+                value=get_param(params, "viz_outlines", False),
+                key="viz_outlines",
+            )
+            set_param("viz_outlines", str(show_outlines).lower(), save=True)
+
+    # ==================== LAUNCH BUTTON ====================
+    st.divider()
+    if st.button("Launch Napari", type="primary", use_container_width=True):
+        # Get annotation filename settings
+        ann_save_name = get_param(params, "viz_annotation_save_name", "annotations")
+        ann_add_timestamp = get_param(params, "viz_ann_add_timestamp", "true").lower() == "true"
+        launch_napari_subprocess(
+            selected_layers,
+            params,
+            project_root,
+            enable_annotations=enable_annotations,
+            annotation_classes=annotation_classes,
+            annotation_save_name=ann_save_name,
+            annotation_add_timestamp=ann_add_timestamp,
+            image_dirs=image_dirs,
+            mask_dirs=mask_dirs,
+        )
+
+
+def render_preview_tab(params: dict, project_root: Path):
+    """Render quick preview tab."""
+    st.markdown("### Quick Preview")
+    st.info("View 2D slices without launching Napari")
+
+    available_data = get_available_data(params, project_root)
+
+    if not available_data:
+        st.warning("No data available for preview")
+        return
+
+    # Data source selection
+    preview_options = [name for _, name, _ in available_data]
+    current_preview = get_param(params, "preview_source", "")
+    preview_source = st.selectbox(
+        "Data Source",
+        options=preview_options,
+        index=preview_options.index(current_preview) if current_preview in preview_options else 0,
+        key="preview_source",
+    )
+    set_param("preview_source", preview_source, save=True)
+
+    # Find selected source
+    source_path = None
+    source_type = None
+    for data_id, name, path in available_data:
+        if name == preview_source:
+            source_path = path
+            source_type = data_id
+            break
+
+    if source_path:
+        col1, col2, col3 = st.columns(3)
+
+        with col1:
+            z_slice = st.number_input(
+                "Z Slice",
+                min_value=0,
+                max_value=200,
+                value=get_param(params, "preview_z", 50),
+                key="preview_z",
+            )
+            set_param("preview_z", z_slice, save=True)
+
+        with col2:
+            channel = st.number_input(
+                "Channel",
+                min_value=0,
+                max_value=max(0, get_param(params, "channel_count", 1) - 1),
+                value=get_param(params, "preview_channel", 0),
+                key="preview_channel",
+            )
+            set_param("preview_channel", channel, save=True)
+
+        with col3:
+            timepoint = st.number_input(
+                "Timepoint",
+                min_value=0,
+                max_value=max(0, get_param(params, "num_timepoints", 1) - 1),
+                value=get_param(params, "preview_timepoint", 0),
+                key="preview_timepoint",
+            )
+            set_param("preview_timepoint", timepoint, save=True)
+
+        col1, col2 = st.columns(2)
+
+        with col1:
+            show_colorbar = st.checkbox("Show Colorbar", value=get_param(params, "preview_colorbar", True), key="preview_colorbar")
+            set_param("preview_colorbar", str(show_colorbar).lower(), save=True)
+        with col2:
+            use_log_scale = st.checkbox("Log Scale", value=get_param(params, "preview_log", False), key="preview_log")
+            set_param("preview_log", str(use_log_scale).lower(), save=True)
+
+        if st.button("Load Preview", use_container_width=True):
+            render_preview_image(source_path, source_type, z_slice, channel, timepoint, show_colorbar, use_log_scale)
+
+
+def render_export_tab(params: dict, project_root: Path):
+    """Render export options tab."""
+    st.markdown("### Export Visualizations")
+
+    available_data = get_available_data(params, project_root)
+
+    if not available_data:
+        st.warning("No data available for export")
+        return
+
+    export_type_options = [
+        "Max Projection",
+        "Z-Stack Movie",
+        "Track Overlay Video",
+        "Feature Heatmap",
+        "Montage",
+        "Timepoint Series"
+    ]
+    current_export_type = get_param(params, "export_type", "Max Projection")
+    export_type = st.selectbox(
+        "Export Type",
+        options=export_type_options,
+        index=export_type_options.index(current_export_type) if current_export_type in export_type_options else 0,
+        key="export_type",
+    )
+    set_param("export_type", export_type, save=True)
+
+    st.divider()
+
+    # Common options
+    col1, col2 = st.columns(2)
+
+    with col1:
+        format_options = get_formats_for_type(export_type)
+        current_format = get_param(params, "export_format", "PNG")
+        export_format = st.selectbox(
+            "Format",
+            options=format_options,
+            index=format_options.index(current_format) if current_format in format_options else 0,
+            key="export_format",
+        )
+        set_param("export_format", export_format, save=True)
+
+        scale_options = ["1x", "2x", "0.5x", "0.25x", "4x"]
+        current_scale = get_param(params, "export_scale", "1x")
+        scale_factor = st.selectbox(
+            "Scale Factor",
+            options=scale_options,
+            index=scale_options.index(current_scale) if current_scale in scale_options else 0,
+            key="export_scale",
+        )
+        set_param("export_scale", scale_factor, save=True)
+
+    with col2:
+        add_scalebar = st.checkbox(
+            "Add Scale Bar",
+            value=get_param(params, "export_scalebar", True),
+            key="export_scalebar",
+        )
+        set_param("export_scalebar", str(add_scalebar).lower(), save=True)
+
+        default_timestamp = True if "Movie" in export_type or "Video" in export_type else get_param(params, "export_timestamp", False)
+        add_timestamp = st.checkbox(
+            "Add Timestamp",
+            value=default_timestamp,
+            key="export_timestamp",
+        )
+        set_param("export_timestamp", str(add_timestamp).lower(), save=True)
+
+    # Type-specific options
+    st.divider()
+
+    if export_type == "Max Projection":
+        render_max_projection_options(params)
+    elif export_type == "Z-Stack Movie":
+        render_zstack_movie_options(params)
+    elif export_type == "Track Overlay Video":
+        render_track_overlay_options(params)
+    elif export_type == "Feature Heatmap":
+        render_feature_heatmap_options(params, project_root)
+    elif export_type == "Montage":
+        render_montage_options(params)
+    elif export_type == "Timepoint Series":
+        render_timepoint_series_options(params)
+
+    # Output path
+    st.divider()
+    export_dir = project_root / "visualizations"
+    current_export_path = get_param(params, "export_path", "")
+
+    export_path = st.text_input(
+        "Export Directory",
+        value=current_export_path if current_export_path else str(export_dir),
+        key="export_path",
+    )
+    set_param("export_path", export_path, save=True)
+
+    default_export_name = f"{export_type.lower().replace(' ', '_')}_{datetime.now():%Y%m%d_%H%M%S}"
+    export_name = st.text_input(
+        "File Name (without extension)",
+        value=default_export_name,
+        key="export_name",
+    )
+    set_param("export_name", export_name, save=True)
+
+    if st.button("Export", type="primary", use_container_width=True):
+        run_export(export_type, export_format, export_path, export_name, params, project_root)
+
+
+def render_figures_tab(params: dict, project_root: Path):
+    """Render publication figures tab."""
+    st.markdown("### Publication Figures")
+
+    figure_type_options = [
+        "Cell Count Over Time",
+        "Track Statistics",
+        "Feature Distribution",
+        "Classification Summary",
+        "Spatial Distribution"
+    ]
+    current_figure_type = get_param(params, "figure_type", "Cell Count Over Time")
+    figure_type = st.selectbox(
+        "Figure Type",
+        options=figure_type_options,
+        index=figure_type_options.index(current_figure_type) if current_figure_type in figure_type_options else 0,
+        key="figure_type",
+    )
+    set_param("figure_type", figure_type, save=True)
+
+    st.divider()
+
+    # Figure dimensions
+    col1, col2, col3 = st.columns(3)
+
+    with col1:
+        fig_width = st.number_input(
+            "Width (inches)",
+            min_value=2.0,
+            max_value=20.0,
+            value=float(get_param(params, "fig_width", 8.0)),
+            step=0.5,
+            key="fig_width",
+        )
+        set_param("fig_width", fig_width, save=True)
+
+    with col2:
+        fig_height = st.number_input(
+            "Height (inches)",
+            min_value=2.0,
+            max_value=20.0,
+            value=float(get_param(params, "fig_height", 6.0)),
+            step=0.5,
+            key="fig_height",
+        )
+        set_param("fig_height", fig_height, save=True)
+
+    with col3:
+        fig_dpi = st.number_input(
+            "DPI",
+            min_value=72,
+            max_value=600,
+            value=get_param(params, "fig_dpi", 300),
+            step=50,
+            key="fig_dpi",
+        )
+        set_param("fig_dpi", fig_dpi, save=True)
+
+    # Style options
+    col1, col2 = st.columns(2)
+
+    with col1:
+        style_options = ["default", "seaborn", "ggplot", "bmh", "fivethirtyeight"]
+        current_style = get_param(params, "fig_style", "default")
+        style = st.selectbox(
+            "Style",
+            options=style_options,
+            index=style_options.index(current_style) if current_style in style_options else 0,
+            key="fig_style",
+        )
+        set_param("fig_style", style, save=True)
+
+    with col2:
+        font_size = st.number_input(
+            "Font Size",
+            min_value=6,
+            max_value=24,
+            value=get_param(params, "fig_fontsize", 12),
+            key="fig_fontsize",
+        )
+        set_param("fig_fontsize", font_size, save=True)
+
+    # Type-specific options
+    st.divider()
+
+    if figure_type == "Cell Count Over Time":
+        render_cell_count_figure_options(params)
+    elif figure_type == "Track Statistics":
+        render_track_stats_figure_options(params)
+    elif figure_type == "Feature Distribution":
+        render_feature_dist_figure_options(params, project_root)
+    elif figure_type == "Classification Summary":
+        render_classification_figure_options(params)
+    elif figure_type == "Spatial Distribution":
+        render_spatial_figure_options(params)
+
+    if st.button("Generate Figure", type="primary", use_container_width=True):
+        generate_figure(figure_type, params, project_root)
+
+
+# ==================== HELPER FUNCTIONS ====================
+
+def _resolve_path(path_str: str, project_root: Path) -> Path | None:
+    """Resolve a path string to an absolute Path, checking if it exists."""
+    if not path_str:
+        return None
+    path = Path(path_str)
+    if path.is_absolute():
+        return path if path.exists() else None
+    # Try relative to project root
+    rel_path = project_root / path_str
+    if rel_path.exists():
+        return rel_path
+    return None
+
+
+def get_available_data(params: dict, project_root: Path) -> list:
+    """Check if data is available for napari visualization.
+
+    Returns a simple list indicating what data types are available.
+    The actual data loading is handled by the bfs2.visualization module.
+
+    Uses the same path resolution logic as render_napari_tab:
+    - seg_output_folder is relative to project_root/segmented/
+    - preproc_output_folder is relative to project_root/preprocessed/
+    - track_masks_folder is relative to project_root
+    """
+    available_data = []
+
+    # Check for mask/tracking data (required for visualization)
+    track_masks = get_param(params, "track_masks_folder", "")
+    seg_output = get_param(params, "seg_output_folder", "")
+
+    mask_dir = None
+
+    # Check for tracked masks first
+    # track_masks_folder is relative to project_root
+    if track_masks:
+        track_path = _resolve_path(track_masks, project_root)
+        if track_path:
+            # Tracked folder is in tracked/ subfolder (like preprocessed/ and segmented/)
+            tracked_dir = project_root / "tracked" / f"{track_path.name}_tracked"
+            if tracked_dir.exists():
+                mask_dir = tracked_dir
+                available_data.append(("tracked", f"Tracked Masks: {tracked_dir.name}", str(tracked_dir)))
+            elif track_path.exists():
+                mask_dir = track_path
+                available_data.append(("masks", f"Masks: {track_path.name}", str(track_path)))
+
+    # Check segmentation output
+    # seg_output_folder is relative to project_root/segmented/
+    if not mask_dir and seg_output:
+        # First try as relative to segmented/
+        seg_path = project_root / "segmented" / seg_output
+        if seg_path.exists():
+            mask_dir = seg_path
+            available_data.append(("masks", f"Segmentation: {seg_path.name}", str(seg_path)))
+        else:
+            # Fall back to direct resolution
+            seg_path = _resolve_path(seg_output, project_root)
+            if seg_path:
+                mask_dir = seg_path
+                available_data.append(("masks", f"Segmentation: {seg_path.name}", str(seg_path)))
+
+    # Check for raw/preprocessed images
+    raw_path = get_param(params, "raw", "")
+    preprocess_output = get_param(params, "preproc_output_folder", "")
+
+    # preproc_output_folder is relative to project_root/preprocessed/
+    if preprocess_output:
+        # First try as relative to preprocessed/
+        preprocess_path = project_root / "preprocessed" / preprocess_output
+        if preprocess_path.exists():
+            available_data.append(("images", f"Preprocessed: {preprocess_path.name}", str(preprocess_path)))
+        else:
+            # Fall back to direct resolution
+            preprocess_path = _resolve_path(preprocess_output, project_root)
+            if preprocess_path:
+                available_data.append(("images", f"Preprocessed: {preprocess_path.name}", str(preprocess_path)))
+
+    if raw_path:
+        raw_path_obj = Path(raw_path)
+        if raw_path_obj.exists():
+            if raw_path_obj.suffix.lower() in ['.nd2']:
+                available_data.append(("raw", f"Raw: {raw_path_obj.name}", raw_path))
+            elif raw_path_obj.is_dir():
+                # Check if it contains image files (not just a CSV)
+                has_images = list(raw_path_obj.glob("**/*.tif"))[:1] or list(raw_path_obj.glob("**/*.nd2"))[:1]
+                if has_images:
+                    available_data.append(("raw", f"Raw: {raw_path_obj.name}", raw_path))
+
+    return available_data
+
+
+def get_formats_for_type(export_type: str) -> list:
+    """Get valid export formats for a given export type."""
+    if "Movie" in export_type or "Video" in export_type:
+        return ["MP4", "GIF", "AVI", "WebM"]
+    elif "Series" in export_type or "Montage" in export_type:
+        return ["PNG", "TIFF", "PDF"]
+    else:
+        return ["PNG", "TIFF", "SVG", "PDF"]
+
+
+def render_max_projection_options(params: dict):
+    """Render max projection export options."""
+    st.markdown("#### Max Projection Options")
+
+    col1, col2 = st.columns(2)
+
+    with col1:
+        proj_type_options = ["max", "mean", "sum", "std"]
+        current_proj_type = get_param(params, "proj_type", "max")
+        projection_type = st.selectbox(
+            "Projection Type",
+            options=proj_type_options,
+            index=proj_type_options.index(current_proj_type) if current_proj_type in proj_type_options else 0,
+            key="proj_type",
+        )
+        set_param("proj_type", projection_type, save=True)
+
+        z_range = st.text_input(
+            "Z Range (e.g., 10-50, empty for all)",
+            value=get_param(params, "proj_z_range", ""),
+            key="proj_z_range",
+        )
+        set_param("proj_z_range", z_range, save=True)
+
+    with col2:
+        overlay_masks = st.checkbox(
+            "Overlay Segmentation",
+            value=get_param(params, "proj_overlay_masks", False),
+            key="proj_overlay_masks",
+        )
+        set_param("proj_overlay_masks", str(overlay_masks).lower(), save=True)
+
+        if overlay_masks:
+            overlay_opacity = st.slider(
+                "Overlay Opacity",
+                min_value=0.0,
+                max_value=1.0,
+                value=float(get_param(params, "proj_opacity", 0.3)),
+                key="proj_opacity",
+            )
+            set_param("proj_opacity", overlay_opacity, save=True)
+
+
+def render_zstack_movie_options(params: dict):
+    """Render Z-stack movie options."""
+    st.markdown("#### Z-Stack Movie Options")
+
+    col1, col2 = st.columns(2)
+
+    with col1:
+        fps = st.number_input(
+            "FPS",
+            min_value=1,
+            max_value=60,
+            value=get_param(params, "zstack_fps", 10),
+            key="zstack_fps",
+        )
+        set_param("zstack_fps", fps, save=True)
+
+        bounce = st.checkbox(
+            "Bounce (play forward then backward)",
+            value=get_param(params, "zstack_bounce", False),
+            key="zstack_bounce",
+        )
+        set_param("zstack_bounce", str(bounce).lower(), save=True)
+
+    with col2:
+        loops = st.number_input(
+            "Number of Loops (0=infinite)",
+            min_value=0,
+            max_value=100,
+            value=get_param(params, "zstack_loops", 0),
+            key="zstack_loops",
+        )
+        set_param("zstack_loops", loops, save=True)
+
+
+def render_track_overlay_options(params: dict):
+    """Render track overlay video options."""
+    st.markdown("#### Track Overlay Options")
+
+    col1, col2 = st.columns(2)
+
+    with col1:
+        fps = st.number_input(
+            "FPS",
+            min_value=1,
+            max_value=60,
+            value=get_param(params, "track_fps", 10),
+            key="track_fps",
+        )
+        set_param("track_fps", fps, save=True)
+
+        tail_length = st.number_input(
+            "Track Tail Length (frames)",
+            min_value=1,
+            max_value=100,
+            value=get_param(params, "track_tail", 10),
+            key="track_tail",
+        )
+        set_param("track_tail", tail_length, save=True)
+
+    with col2:
+        track_color_options = ["track_id", "velocity", "class", "custom"]
+        current_track_color = get_param(params, "track_color_by", "track_id")
+        color_by = st.selectbox(
+            "Color Tracks By",
+            options=track_color_options,
+            index=track_color_options.index(current_track_color) if current_track_color in track_color_options else 0,
+            key="track_color_by",
+        )
+        set_param("track_color_by", color_by, save=True)
+
+        show_ids = st.checkbox(
+            "Show Track IDs",
+            value=get_param(params, "track_show_ids", False),
+            key="track_show_ids",
+        )
+        set_param("track_show_ids", str(show_ids).lower(), save=True)
+
+
+def render_feature_heatmap_options(params: dict, project_root: Path):
+    """Render feature heatmap options."""
+    st.markdown("#### Feature Heatmap Options")
+
+    # Try to load feature names
+    feature_names = []
+    metadata_cols = {"scene_id", "timepoint", "object_id", "label_id", "track_id",
+                     "scene", "t", "cp_channel", "cp_mask_type"}
+
+    # Try parquet first, then CSV
+    features_path = project_root / "features" / "features.parquet"
+    if not features_path.exists():
+        features_path = project_root / "features" / "features.csv"
+
+    if features_path.exists():
+        try:
+            import pandas as pd
+            if features_path.suffix == ".parquet":
+                df = pd.read_parquet(features_path)
+            else:
+                df = pd.read_csv(features_path, nrows=1)
+            # Get numeric columns excluding metadata
+            feature_names = [c for c in df.columns
+                           if c not in metadata_cols
+                           and df[c].dtype in ['float64', 'float32', 'int64', 'int32']]
+        except Exception:
+            pass
+
+    if not feature_names:
+        st.warning("No feature data found. Run feature extraction first.")
+        return
+
+    current_heatmap_feature = get_param(params, "heatmap_feature", "")
+    # Default to first feature if current selection is invalid
+    if current_heatmap_feature not in feature_names:
+        current_heatmap_feature = feature_names[0]
+
+    feature = st.selectbox(
+        "Feature to Visualize",
+        options=feature_names,
+        index=feature_names.index(current_heatmap_feature) if current_heatmap_feature in feature_names else 0,
+        key="heatmap_feature",
+    )
+    set_param("heatmap_feature", feature, save=True)
+
+    col1, col2 = st.columns(2)
+
+    with col1:
+        heatmap_cmap_options = ["viridis", "plasma", "coolwarm", "RdBu_r", "jet"]
+        current_heatmap_cmap = get_param(params, "heatmap_cmap", "viridis")
+        colormap = st.selectbox(
+            "Colormap",
+            options=heatmap_cmap_options,
+            index=heatmap_cmap_options.index(current_heatmap_cmap) if current_heatmap_cmap in heatmap_cmap_options else 0,
+            key="heatmap_cmap",
+        )
+        set_param("heatmap_cmap", colormap, save=True)
+
+    with col2:
+        normalize = st.checkbox(
+            "Normalize Values",
+            value=get_param(params, "heatmap_normalize", True),
+            key="heatmap_normalize",
+        )
+        set_param("heatmap_normalize", str(normalize).lower(), save=True)
+
+
+def render_montage_options(params: dict):
+    """Render montage options."""
+    st.markdown("#### Montage Options")
+
+    col1, col2 = st.columns(2)
+
+    with col1:
+        n_cols = st.number_input(
+            "Number of Columns",
+            min_value=1,
+            max_value=10,
+            value=get_param(params, "montage_cols", 4),
+            key="montage_cols",
+        )
+        set_param("montage_cols", n_cols, save=True)
+
+        spacing = st.number_input(
+            "Spacing (pixels)",
+            min_value=0,
+            max_value=50,
+            value=get_param(params, "montage_spacing", 5),
+            key="montage_spacing",
+        )
+        set_param("montage_spacing", spacing, save=True)
+
+    with col2:
+        montage_type_options = ["timepoints", "z_slices", "channels", "cells"]
+        current_montage_type = get_param(params, "montage_type", "timepoints")
+        montage_type = st.selectbox(
+            "Montage Type",
+            options=montage_type_options,
+            index=montage_type_options.index(current_montage_type) if current_montage_type in montage_type_options else 0,
+            key="montage_type",
+        )
+        set_param("montage_type", montage_type, save=True)
+
+
+def render_timepoint_series_options(params: dict):
+    """Render timepoint series options."""
+    st.markdown("#### Timepoint Series Options")
+
+    col1, col2 = st.columns(2)
+
+    with col1:
+        step = st.number_input(
+            "Timepoint Step",
+            min_value=1,
+            max_value=50,
+            value=get_param(params, "series_step", 1),
+            key="series_step",
+        )
+        set_param("series_step", step, save=True)
+
+    with col2:
+        num_frames = st.number_input(
+            "Number of Frames (0=all)",
+            min_value=0,
+            max_value=500,
+            value=get_param(params, "series_num", 0),
+            key="series_num",
+        )
+        set_param("series_num", num_frames, save=True)
+
+
+def render_cell_count_figure_options(params: dict):
+    """Render cell count figure options."""
+    st.markdown("#### Cell Count Options")
+
+    col1, col2 = st.columns(2)
+
+    with col1:
+        count_group_options = ["none", "class", "scene"]
+        current_count_group = get_param(params, "count_group", "none")
+        group_by = st.selectbox(
+            "Group By",
+            options=count_group_options,
+            index=count_group_options.index(current_count_group) if current_count_group in count_group_options else 0,
+            key="count_group",
+        )
+        set_param("count_group", group_by, save=True)
+
+    with col2:
+        show_error = st.checkbox(
+            "Show Error Bars",
+            value=get_param(params, "count_error", True),
+            key="count_error",
+        )
+        set_param("count_error", str(show_error).lower(), save=True)
+
+
+def render_track_stats_figure_options(params: dict):
+    """Render track statistics figure options."""
+    st.markdown("#### Track Statistics Options")
+
+    track_metrics_options = ["track_length", "displacement", "velocity", "msd", "directionality"]
+    metrics = st.multiselect(
+        "Metrics to Plot",
+        options=track_metrics_options,
+        default=["track_length", "velocity"],
+        key="track_metrics",
+    )
+    set_param("track_metrics", ",".join(metrics), save=True)
+
+
+def render_feature_dist_figure_options(params: dict, project_root: Path):
+    """Render feature distribution figure options."""
+    st.markdown("#### Feature Distribution Options")
+
+    # Load feature names if possible
+    feature_names = []
+    metadata_cols = {"scene_id", "timepoint", "object_id", "label_id", "track_id",
+                     "scene", "t", "cp_channel", "cp_mask_type"}
+
+    # Try parquet first, then CSV
+    features_path = project_root / "features" / "features.parquet"
+    if not features_path.exists():
+        features_path = project_root / "features" / "features.csv"
+
+    if features_path.exists():
+        try:
+            import pandas as pd
+            if features_path.suffix == ".parquet":
+                df = pd.read_parquet(features_path)
+            else:
+                df = pd.read_csv(features_path, nrows=1)  # Just need columns
+            # Get numeric columns excluding metadata
+            feature_names = [c for c in df.columns
+                           if c not in metadata_cols
+                           and df[c].dtype in ['float64', 'float32', 'int64', 'int32']][:50]
+        except Exception:
+            pass
+
+    if not feature_names:
+        st.warning("No feature data found. Run feature extraction first.")
+        return
+
+    # Get previously selected features that are still valid
+    prev_features = params.get("dist_features", "")
+    prev_list = [f.strip() for f in prev_features.split(",") if f.strip() and f.strip() in feature_names]
+    default_features = prev_list if prev_list else feature_names[:3]
+
+    features = st.multiselect(
+        "Features to Plot",
+        options=feature_names,
+        default=default_features,
+        key="dist_features",
+    )
+    set_param("dist_features", ",".join(features), save=True)
+
+    dist_plot_type_options = ["histogram", "violin", "box", "density"]
+    current_dist_plot_type = get_param(params, "dist_plot_type", "histogram")
+    plot_type = st.selectbox(
+        "Plot Type",
+        options=dist_plot_type_options,
+        index=dist_plot_type_options.index(current_dist_plot_type) if current_dist_plot_type in dist_plot_type_options else 0,
+        key="dist_plot_type",
+    )
+    set_param("dist_plot_type", plot_type, save=True)
+
+
+def render_classification_figure_options(params: dict):
+    """Render classification figure options."""
+    st.markdown("#### Classification Summary Options")
+
+    class_plot_options = ["pie", "bar", "stacked_bar", "confusion_matrix"]
+    current_class_plot = get_param(params, "class_plot_type", "pie")
+    plot_type = st.selectbox(
+        "Plot Type",
+        options=class_plot_options,
+        index=class_plot_options.index(current_class_plot) if current_class_plot in class_plot_options else 0,
+        key="class_plot_type",
+    )
+    set_param("class_plot_type", plot_type, save=True)
+
+
+def render_spatial_figure_options(params: dict):
+    """Render spatial distribution figure options."""
+    st.markdown("#### Spatial Distribution Options")
+
+    spatial_proj_options = ["xy", "xz", "yz", "3d"]
+    current_spatial_proj = get_param(params, "spatial_projection", "xy")
+    projection = st.selectbox(
+        "Projection",
+        options=spatial_proj_options,
+        index=spatial_proj_options.index(current_spatial_proj) if current_spatial_proj in spatial_proj_options else 0,
+        key="spatial_projection",
+    )
+    set_param("spatial_projection", projection, save=True)
+
+    spatial_color_options = ["density", "class", "timepoint", "track_id"]
+    current_spatial_color = get_param(params, "spatial_color", "density")
+    color_by = st.selectbox(
+        "Color By",
+        options=spatial_color_options,
+        index=spatial_color_options.index(current_spatial_color) if current_spatial_color in spatial_color_options else 0,
+        key="spatial_color",
+    )
+    set_param("spatial_color", color_by, save=True)
+
+
+def launch_napari_subprocess(
+    selected_layers: list,
+    params: dict,
+    project_root: Path,
+    enable_annotations: bool = False,
+    annotation_classes: str = "",
+    annotation_save_name: str = "annotations",
+    annotation_add_timestamp: bool = True,
+    image_dirs: list[Path] | None = None,
+    mask_dirs: list[Path] | None = None,
+):
+    """Launch Napari in a separate process using the BFS2 visualization module.
+
+    This is a direct copy of the BFS annotation tool (scripts/launch_annotator.py)
+    for proper multi-channel image, mask, and track loading with annotation support.
+
+    Parameters
+    ----------
+    selected_layers : list
+        Not used (kept for compatibility)
+    params : dict
+        Parameters dictionary
+    project_root : Path
+        Project root directory
+    enable_annotations : bool
+        If True, enables the annotation widget for cell classification
+    annotation_classes : str
+        Comma-separated list of custom annotation class names
+    annotation_save_name : str
+        Base name for annotation file (without extension)
+    annotation_add_timestamp : bool
+        If True, adds timestamp to annotation filename
+    image_dirs : list[Path], optional
+        List of image directories to load
+    mask_dirs : list[Path], optional
+        List of mask directories to load
+    """
+    import subprocess
+    import sys
+
+    # Use provided directories if available, otherwise fall back to params
+    if mask_dirs and len(mask_dirs) > 0:
+        # Use the first mask directory as primary for VisualizationState
+        mask_dir = str(mask_dirs[0])
+        additional_mask_dirs = [str(d) for d in mask_dirs[1:]] if len(mask_dirs) > 1 else []
+        st.info(f"Loading {len(mask_dirs)} mask source(s): {[d.name for d in mask_dirs]}")
+    else:
+        # Fall back to param-based discovery
+        track_masks = get_param(params, "track_masks_folder", "")
+        seg_output = get_param(params, "seg_output_folder", "")
+        mask_dir = ""
+        additional_mask_dirs = []
+
+        if track_masks:
+            track_path = _resolve_path(track_masks, project_root)
+            if track_path:
+                tracked_dir = project_root / "tracked" / f"{track_path.name}_tracked"
+                if tracked_dir.exists():
+                    mask_dir = str(tracked_dir)
+                elif track_path.exists():
+                    mask_dir = str(track_path)
+
+        if not mask_dir and seg_output:
+            seg_path = project_root / "segmented" / seg_output
+            if seg_path.exists():
+                mask_dir = str(seg_path)
+            else:
+                seg_path = _resolve_path(seg_output, project_root)
+                if seg_path:
+                    mask_dir = str(seg_path)
+
+    if image_dirs and len(image_dirs) > 0:
+        # Use the first image directory as primary for VisualizationState
+        raw_dir = str(image_dirs[0])
+        additional_raw_dirs = [str(d) for d in image_dirs[1:]] if len(image_dirs) > 1 else []
+        st.info(f"Loading {len(image_dirs)} image source(s): {[d.name for d in image_dirs]}")
+    else:
+        # Fall back to param-based discovery
+        raw_path_param = get_param(params, "raw", "")
+        preprocess_output = get_param(params, "preproc_output_folder", "")
+        raw_dir = ""
+        additional_raw_dirs = []
+
+        if preprocess_output:
+            preprocess_path = project_root / "preprocessed" / preprocess_output
+            if preprocess_path.exists():
+                raw_dir = str(preprocess_path)
+            else:
+                preprocess_path = _resolve_path(preprocess_output, project_root)
+                if preprocess_path:
+                    raw_dir = str(preprocess_path)
+
+        # Auto-discover preprocessed folder if not set but mask_dir is available
+        if not raw_dir and mask_dir:
+            preprocessed_root = project_root / "preprocessed"
+            if preprocessed_root.exists():
+                mask_dir_path = Path(mask_dir)
+                mask_positions = {d.name for d in mask_dir_path.iterdir() if d.is_dir()}
+                for preproc_candidate in preprocessed_root.iterdir():
+                    if preproc_candidate.is_dir():
+                        preproc_positions = {d.name for d in preproc_candidate.iterdir() if d.is_dir()}
+                        if mask_positions & preproc_positions:
+                            sample_pos = list(mask_positions & preproc_positions)[0]
+                            sample_path = preproc_candidate / sample_pos
+                            if list(sample_path.glob("*.tif"))[:1]:
+                                raw_dir = str(preproc_candidate)
+                                break
+
+        if not raw_dir and raw_path_param:
+            raw_path_obj = Path(raw_path_param)
+            if raw_path_obj.exists() and raw_path_obj.is_dir():
+                has_images = list(raw_path_obj.glob("*/*.tif"))[:1] or list(raw_path_obj.glob("*/*.tiff"))[:1]
+                if has_images:
+                    raw_dir = str(raw_path_obj)
+
+    # Get voxel sizes
+    voxel_z = float(get_param(params, "voxel_z_um", 0.50))
+    voxel_xy = float(get_param(params, "voxel_xy_um", 0.16))
+
+    # Convert paths for safe embedding (handle Windows backslashes)
+    safe_raw_dir = str(raw_dir).replace('\\', '/') if raw_dir else ""
+    safe_mask_dir = str(mask_dir).replace('\\', '/') if mask_dir else ""
+    safe_project_root = str(project_root).replace('\\', '/')
+
+    # Convert additional directories (initialized above based on provided lists)
+    try:
+        safe_additional_raw_dirs = [d.replace('\\', '/') for d in additional_raw_dirs] if additional_raw_dirs else []
+    except NameError:
+        safe_additional_raw_dirs = []
+    try:
+        safe_additional_mask_dirs = [d.replace('\\', '/') for d in additional_mask_dirs] if additional_mask_dirs else []
+    except NameError:
+        safe_additional_mask_dirs = []
+
+    if not safe_mask_dir:
+        st.error("No mask directory found. Run segmentation or tracking first.")
+        return
+
+    # Annotations file path - build from save_name with optional timestamp
+    from datetime import datetime
+    if annotation_add_timestamp:
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        annotations_filename = f"{annotation_save_name}_{timestamp}.json"
+    else:
+        annotations_filename = f"{annotation_save_name}.json"
+    annotations_file = str(project_root / "annotations" / annotations_filename).replace('\\', '/')
+
+    # Safe annotation classes string
+    safe_annotation_classes = annotation_classes.replace('"', '\\"') if annotation_classes else ""
+
+    # Build the script - supports multiple image and mask directories
+    script = rf'''#!/usr/bin/env python
+"""
+Napari visualization launched from BFS2 Streamlit UI.
+Supports multiple image and mask sources loaded as separate layers.
+"""
+import os
+import sys
+
+# Enable napari async mode for proper slicing of 4D Dask arrays in 3D view
+os.environ["NAPARI_ASYNC"] = "1"
+
+# Add BFS2 to path
+sys.path.insert(0, r"{safe_project_root}")
+
+import napari
+from pathlib import Path
+
+from bfs2.visualization import (
+    VisualizationState,
+    create_position_selector_widget,
+    create_track_filter_widget,
+    discover_positions,
+)
+
+# Configuration - primary directories for VisualizationState
+raw_dir = r"{safe_raw_dir}"
+mask_dir = r"{safe_mask_dir}"
+voxel_size = ({voxel_z}, {voxel_xy}, {voxel_xy})
+enable_annotations = {str(enable_annotations)}
+annotations_file = r"{annotations_file}"
+annotation_classes_str = "{safe_annotation_classes}"
+
+# Additional directories to load as extra layers
+additional_raw_dirs = {safe_additional_raw_dirs}
+additional_mask_dirs = {safe_additional_mask_dirs}
+
+print(f"[INFO] Primary raw dir: {{raw_dir}}")
+print(f"[INFO] Primary mask dir: {{mask_dir}}")
+if additional_raw_dirs:
+    print(f"[INFO] Additional raw dirs: {{additional_raw_dirs}}")
+if additional_mask_dirs:
+    print(f"[INFO] Additional mask dirs: {{additional_mask_dirs}}")
+print(f"[INFO] Voxel size: {{voxel_size}}")
+print(f"[INFO] Annotations enabled: {{enable_annotations}}")
+if annotation_classes_str:
+    print(f"[INFO] Custom annotation classes: {{annotation_classes_str}}")
+
+# Debug: Check for tracking_data.json files
+print("[DEBUG] Searching for tracking_data.json files...")
+import glob
+json_files = glob.glob(os.path.join(mask_dir, "**/tracking_data.json"), recursive=True)
+if json_files:
+    print(f"[INFO] Found {{len(json_files)}} tracking_data.json files:")
+    for jf in json_files[:5]:
+        print(f"  - {{jf}}")
+else:
+    print("[WARN] No tracking_data.json files found in mask_dir")
+    # List structure to help debug
+    try:
+        for pos_dir in os.listdir(mask_dir)[:3]:
+            pos_path = os.path.join(mask_dir, pos_dir)
+            if os.path.isdir(pos_path):
+                contents = os.listdir(pos_path)[:10]
+                print(f"[DEBUG] {{pos_dir}}/: {{contents}}")
+    except Exception as e:
+        print(f"[DEBUG] Error listing directories: {{e}}")
+
+# Initialize state (line 196-200 of launch_annotator.py)
+state = VisualizationState(voxel_size=voxel_size)
+state.raw_dir = raw_dir
+state.mask_dir = mask_dir
+state.image_channels = None  # Load all
+state.mask_channels = None   # Load all
+
+# Discover available positions (line 225 of launch_annotator.py)
+all_positions = discover_positions(mask_dir)
+
+if not all_positions:
+    print(f"[ERROR] No valid positions found in {{mask_dir}}")
+    print("[INFO] Looking for subdirectories with *_tracked.tif, *_cp_masks.tif, or *.tif files")
+    # List contents of mask_dir for debugging
+    try:
+        contents = os.listdir(mask_dir)
+        print(f"[DEBUG] Contents of mask_dir: {{contents[:20]}}")
+        for item in contents[:5]:
+            item_path = os.path.join(mask_dir, item)
+            if os.path.isdir(item_path):
+                subcontents = os.listdir(item_path)[:10]
+                print(f"[DEBUG] Contents of {{item}}: {{subcontents}}")
+    except Exception as e:
+        print(f"[DEBUG] Could not list mask_dir: {{e}}")
+    sys.exit(1)
+
+state.available_positions = all_positions
+print(f"[INFO] Found {{len(all_positions)}} positions: {{all_positions}}")
+
+# Create viewer (line 242 of launch_annotator.py)
+state.viewer = napari.Viewer(title="BFS2 Visualization")
+
+# Create the position selector widget (line 246 of launch_annotator.py)
+print(f"[INFO] Creating position selector widget with {{len(state.available_positions)}} positions")
+position_selector_widget = create_position_selector_widget(state, state.available_positions)
+
+# Create the track filter widget (line 252 of launch_annotator.py)
+print("[INFO] Creating track filter widget")
+track_filter_widget = create_track_filter_widget(state)
+state.track_filter_widget = track_filter_widget
+
+# Add the widgets to viewer (line 256-261 of launch_annotator.py)
+state.viewer.window.add_dock_widget(position_selector_widget, area="left", name="Position Selector")
+state.viewer.window.add_dock_widget(track_filter_widget, area="left", name="Track Filter")
+
+# Load the first position by default (line 264-272 of launch_annotator.py)
+if state.available_positions:
+    print(f"[INFO] Loading default position: {{state.available_positions[0]}}")
+    try:
+        position_selector_widget()
+        print("[DEBUG] Default position loaded successfully")
+        # Check if tracks were loaded
+        if state.current_track_data is not None:
+            print(f"[INFO] Tracks loaded: {{len(state.current_track_data)}} track points")
+        else:
+            print("[WARN] No track data loaded - check for tracking_data.json in position folder")
+    except Exception as e:
+        print(f"[ERROR] Failed to load default position: {{e}}")
+        import traceback
+        traceback.print_exc()
+
+# Load additional mask directories as extra labels layers
+def load_additional_masks(additional_dirs, current_position):
+    import tifffile
+    import numpy as np
+    import re
+    for add_mask_dir in additional_dirs:
+        add_mask_path = Path(add_mask_dir)
+        layer_name_base = add_mask_path.name
+        pos_dir = add_mask_path / current_position
+        if not pos_dir.exists():
+            print(f"[WARN] Position {{current_position}} not found in {{add_mask_dir}}")
+            continue
+
+        # Find all mask files
+        all_mask_files = sorted(pos_dir.glob("*_tracked.tif")) or sorted(pos_dir.glob("*_cp_masks.tif")) or sorted(pos_dir.glob("*.tif"))
+        if not all_mask_files:
+            print(f"[WARN] No mask files found in {{pos_dir}}")
+            continue
+
+        # Group files by channel (C0, C1, etc.)
+        channel_files = {{}}
+        for mf in all_mask_files:
+            # Look for channel pattern like _C0_ or _C1_
+            match = re.search(r'_C(\d+)[_.]', mf.name)
+            if match:
+                channel = int(match.group(1))
+            else:
+                channel = 0  # Default to C0 if no channel found
+            if channel not in channel_files:
+                channel_files[channel] = []
+            channel_files[channel].append(mf)
+
+        print(f"[DEBUG] Found channels in {{pos_dir}}: {{list(channel_files.keys())}}")
+
+        # Load each channel as a separate layer
+        for channel, mask_files in sorted(channel_files.items()):
+            masks_data = []
+            for mf in mask_files:
+                try:
+                    masks_data.append(tifffile.imread(str(mf)))
+                except Exception as e:
+                    print(f"[WARN] Could not load {{mf}}: {{e}}")
+            if masks_data:
+                masks_stack = np.stack(masks_data, axis=0) if len(masks_data) > 1 else masks_data[0][np.newaxis, ...]
+                # Layer name format: position folder_name C# (suffix style like other layers)
+                layer_name = f"{{current_position}} {{layer_name_base}} C{{channel}}"
+                state.viewer.add_labels(masks_stack, name=layer_name, scale=voxel_size, blending='additive')
+                print(f"[INFO] Added mask layer: {{layer_name}} with shape {{masks_stack.shape}}")
+
+# Load additional image directories as extra image layers
+def load_additional_images(additional_dirs, current_position):
+    import tifffile
+    import numpy as np
+    import re
+    for add_raw_dir in additional_dirs:
+        add_raw_path = Path(add_raw_dir)
+        layer_name_base = add_raw_path.name
+        pos_dir = add_raw_path / current_position
+        if not pos_dir.exists():
+            print(f"[WARN] Position {{current_position}} not found in {{add_raw_dir}}")
+            continue
+
+        # Find image files
+        img_files = sorted(pos_dir.glob("*.tif"))
+        if not img_files:
+            print(f"[WARN] No image files found in {{pos_dir}}")
+            continue
+
+        # Group files by channel (C0, C1, etc.) if present
+        channel_files = {{}}
+        for imf in img_files:
+            # Look for channel pattern like _C0_ or _C1_
+            match = re.search(r'_C(\d+)[_.]', imf.name)
+            if match:
+                channel = int(match.group(1))
+            else:
+                channel = -1  # No channel info, load all together
+            if channel not in channel_files:
+                channel_files[channel] = []
+            channel_files[channel].append(imf)
+
+        # Load each channel as a separate layer (or all together if no channel info)
+        for channel, files in sorted(channel_files.items()):
+            images_data = []
+            for imf in files:
+                try:
+                    images_data.append(tifffile.imread(str(imf)))
+                except Exception as e:
+                    print(f"[WARN] Could not load {{imf}}: {{e}}")
+            if images_data:
+                images_stack = np.stack(images_data, axis=0) if len(images_data) > 1 else images_data[0][np.newaxis, ...]
+                # Layer name format: position folder_name [C#] (suffix style like other layers)
+                if channel >= 0:
+                    layer_name = f"{{current_position}} {{layer_name_base}} C{{channel}}"
+                else:
+                    layer_name = f"{{current_position}} {{layer_name_base}}"
+                state.viewer.add_image(images_stack, name=layer_name, scale=voxel_size, colormap='gray', blending='additive')
+                print(f"[INFO] Added image layer: {{layer_name}} with shape {{images_stack.shape}}")
+
+# Load additional layers for the current position
+if state.available_positions and (additional_mask_dirs or additional_raw_dirs):
+    current_pos = state.available_positions[0]
+    if additional_mask_dirs:
+        print(f"[INFO] Loading {{len(additional_mask_dirs)}} additional mask source(s)...")
+        load_additional_masks(additional_mask_dirs, current_pos)
+    if additional_raw_dirs:
+        print(f"[INFO] Loading {{len(additional_raw_dirs)}} additional image source(s)...")
+        load_additional_images(additional_raw_dirs, current_pos)
+
+# Add annotation widget if enabled (line 275-317 of launch_annotator.py)
+if enable_annotations:
+    from bfs2.classification.annotations import AnnotationTemplate, AnnotationClass
+    from bfs2.classification.annotation_manager import AnnotationManager
+    from bfs2.visualization import create_full_annotation_interface
+
+    # Function to create template from custom classes (copied from launch_annotator.py)
+    def create_template_from_classes(class_names, class_colors=None):
+        default_colors = [
+            "#FF0000", "#00FF00", "#0000FF", "#FFFF00", "#FF00FF",
+            "#00FFFF", "#FFA500", "#800080", "#008000", "#FFC0CB"
+        ]
+        fallback_keys = list("cghjknquw")
+        napari_reserved = set("1234567abdefilmoprstuvxyz")
+        used_shortcuts = set()
+
+        custom_classes = []
+        for i, name in enumerate(class_names):
+            first_letter = name[0].lower() if name else None
+            if first_letter and first_letter not in napari_reserved and first_letter not in used_shortcuts:
+                shortcut = first_letter
+            else:
+                shortcut = None
+                for key in fallback_keys:
+                    if key not in used_shortcuts:
+                        shortcut = key
+                        break
+            if shortcut:
+                used_shortcuts.add(shortcut)
+            color = default_colors[i % len(default_colors)]
+            if class_colors and name in class_colors:
+                color = class_colors[name]
+            custom_classes.append(AnnotationClass(
+                name=name,
+                description=f"Class: {{name}}",
+                color=color,
+                shortcut=shortcut,
+            ))
+        return AnnotationTemplate(classes=custom_classes)
+
+    # Check for existing annotations to get saved class colors
+    existing_class_colors = None
+    existing_class_names = None
+    annotations_path = Path(annotations_file)
+    if annotations_path.exists():
+        try:
+            existing_manager = AnnotationManager.load(annotations_path)
+            existing_class_names = [c for c in existing_manager.class_names if c != "unlabeled"]
+            if existing_class_names:
+                print(f"[INFO] Found existing annotations with classes: {{existing_class_names}}")
+            if existing_manager.class_colors:
+                existing_class_colors = existing_manager.class_colors.copy()
+                print(f"[INFO] Found existing class colors")
+        except Exception as e:
+            print(f"[WARN] Could not load existing annotations: {{e}}")
+
+    # Create template - priority: custom classes > existing annotations > default
+    if annotation_classes_str:
+        class_list = [c.strip() for c in annotation_classes_str.split(",") if c.strip()]
+        print(f"[INFO] Creating template with custom classes: {{class_list}}")
+        template = create_template_from_classes(class_list, existing_class_colors)
+    elif existing_class_names:
+        print(f"[INFO] Using classes from existing annotations: {{existing_class_names}}")
+        template = create_template_from_classes(existing_class_names, existing_class_colors)
+    else:
+        print("[INFO] Using default mitotic stages template")
+        template = AnnotationTemplate()
+
+    print(f"[INFO] Template has {{len(template.classes)}} classes: {{template.class_names}}")
+
+    # Ensure annotations directory exists
+    Path(annotations_file).parent.mkdir(parents=True, exist_ok=True)
+
+    def add_annotation_widget():
+        import napari.layers
+        for layer in state.viewer.layers:
+            is_labels_layer = isinstance(layer, napari.layers.Labels)
+            has_labels_name = 'labels' in layer.name.lower() or 'tracked' in layer.name.lower()
+            if is_labels_layer or has_labels_name:
+                print(f"[INFO] Adding annotation widget for layer: {{layer.name}}")
+                create_full_annotation_interface(
+                    viewer=state.viewer,
+                    labels_layer=layer,
+                    template=template,
+                    save_path=annotations_file,
+                    visualization_state=state,
+                    predictions_df=None,
+                )
+                print(f"[INFO] Annotations will be saved to: {{annotations_file}}")
+                return True
+        return False
+
+    if not add_annotation_widget():
+        print("[WARN] No labels layer found yet. Annotation widget will be added when available.")
+        @state.viewer.layers.events.inserted.connect
+        def on_layer_inserted(event):
+            import napari.layers
+            layer = event.value
+            is_labels_layer = isinstance(layer, napari.layers.Labels)
+            has_labels_name = 'labels' in layer.name.lower() or 'tracked' in layer.name.lower()
+            if is_labels_layer or has_labels_name:
+                add_annotation_widget()
+
+napari.run()
+'''
+
+    try:
+        subprocess.Popen([sys.executable, "-c", script], start_new_session=True)
+        st.success("Napari launched in separate process")
+        st.info(f"Mask directory: {mask_dir}")
+        if raw_dir:
+            st.info(f"Image directory: {raw_dir}")
+        if enable_annotations:
+            st.info(f"Annotations will be saved to: {annotations_file}")
+    except Exception as e:
+        st.error(f"Failed to launch Napari subprocess: {e}")
+
+
+def render_preview_image(source_path: str, source_type: str, z_slice: int, channel: int, timepoint: int,
+                         show_colorbar: bool, use_log: bool):
+    """Render a 2D preview image."""
+    try:
+        import numpy as np
+
+        path = Path(source_path)
+
+        # Try to load data
+        if path.is_dir():
+            tiff_files = list(path.glob("*.tif*"))
+            if tiff_files:
+                import tifffile
+                data = tifffile.imread(str(tiff_files[0]))
+            else:
+                st.error("No TIFF files found in directory")
+                return
+        else:
+            import tifffile
+            data = tifffile.imread(str(path))
+
+        # Extract slice based on data shape
+        if data.ndim == 2:
+            slice_data = data
+        elif data.ndim == 3:
+            z_idx = min(z_slice, data.shape[0] - 1)
+            slice_data = data[z_idx]
+        elif data.ndim == 4:
+            z_idx = min(z_slice, data.shape[1] - 1)
+            c_idx = min(channel, data.shape[0] - 1)
+            slice_data = data[c_idx, z_idx]
+        elif data.ndim == 5:
+            t_idx = min(timepoint, data.shape[0] - 1)
+            c_idx = min(channel, data.shape[1] - 1)
+            z_idx = min(z_slice, data.shape[2] - 1)
+            slice_data = data[t_idx, c_idx, z_idx]
+        else:
+            st.error(f"Unsupported data shape: {data.shape}")
+            return
+
+        if use_log:
+            slice_data = np.log1p(slice_data.astype(float))
+
+        # Normalize for display
+        slice_normalized = ((slice_data - slice_data.min()) /
+                           (slice_data.max() - slice_data.min() + 1e-8) * 255).astype(np.uint8)
+
+        st.image(slice_normalized, caption=f"Z={z_slice}, C={channel}, T={timepoint}")
+        st.caption(f"Shape: {data.shape} | Slice range: [{slice_data.min():.1f}, {slice_data.max():.1f}]")
+
+    except ImportError:
+        st.error("tifffile not installed. Install with: pip install tifffile")
+    except Exception as e:
+        st.error(f"Preview error: {e}")
+
+
+# ==================== EXPORT/FIGURE HELPER FUNCTIONS ====================
+
+
+def load_tracking_data(project_root: Path) -> dict | None:
+    """Load tracking_data.json from tracked/ subdirectories."""
+    tracked_dir = project_root / "tracked"
+    if not tracked_dir.exists():
+        return None
+
+    # Look for tracking_data.json in any tracked subdirectory
+    for subdir in tracked_dir.iterdir():
+        if subdir.is_dir() and subdir.name.endswith("_tracked"):
+            tracking_file = subdir / "tracking_data.json"
+            if tracking_file.exists():
+                with open(tracking_file) as f:
+                    return json.load(f)
+    return None
+
+
+def load_feature_data(project_root: Path) -> pd.DataFrame | None:
+    """Load features from Parquet or CSV."""
+    import pandas as pd
+
+    # Try parquet first
+    parquet_path = project_root / "features" / "features.parquet"
+    if parquet_path.exists():
+        return pd.read_parquet(parquet_path)
+
+    # Fall back to CSV
+    csv_path = project_root / "features" / "features.csv"
+    if csv_path.exists():
+        return pd.read_csv(csv_path)
+
+    # Try any parquet in features/
+    features_dir = project_root / "features"
+    if features_dir.exists():
+        parquet_files = list(features_dir.glob("*.parquet"))
+        if parquet_files:
+            return pd.read_parquet(parquet_files[0])
+
+    return None
+
+
+def find_image_files(project_root: Path, data_type: str) -> list[Path]:
+    """Find and sort TIFF files by timepoint.
+
+    Parameters
+    ----------
+    data_type : str
+        One of: 'preprocessed', 'segmented', 'tracked'
+    """
+    import re
+
+    base_dir = project_root / data_type
+    if not base_dir.exists():
+        return []
+
+    # Find subdirectories
+    subdirs = [d for d in base_dir.iterdir() if d.is_dir()]
+    if not subdirs:
+        # No subdirs, check for files directly
+        tiff_files = list(base_dir.glob("*.tif*"))
+    else:
+        # Use first subdir
+        tiff_files = list(subdirs[0].glob("*.tif*"))
+
+    # Sort by numeric suffix (e.g., _t001.tif)
+    def extract_number(p: Path) -> int:
+        match = re.search(r'_t?(\d+)\.tif', p.name, re.IGNORECASE)
+        if match:
+            return int(match.group(1))
+        return 0
+
+    return sorted(tiff_files, key=extract_number)
+
+
+def get_scale_factor(scale_str: str) -> float:
+    """Convert '2x' to 2.0, '0.5x' to 0.5, etc."""
+    if not scale_str:
+        return 1.0
+    scale_str = str(scale_str).lower().replace("x", "").strip()
+    try:
+        return float(scale_str)
+    except ValueError:
+        return 1.0
+
+
+def normalize_image(data: np.ndarray, percentile_low: float = 1, percentile_high: float = 99) -> np.ndarray:
+    """Normalize to 0-255 range using percentile clipping."""
+    import numpy as np
+
+    data = data.astype(np.float32)
+    p_low = np.percentile(data, percentile_low)
+    p_high = np.percentile(data, percentile_high)
+
+    if p_high - p_low < 1e-8:
+        return np.zeros_like(data, dtype=np.uint8)
+
+    normalized = (data - p_low) / (p_high - p_low)
+    normalized = np.clip(normalized, 0, 1)
+    return (normalized * 255).astype(np.uint8)
+
+
+def setup_figure(params: dict) -> tuple:
+    """Create figure with user-specified width, height, DPI, style, fontsize.
+
+    Returns
+    -------
+    tuple
+        (fig, ax) matplotlib figure and axes
+    """
+    import matplotlib.pyplot as plt
+
+    width = float(params.get("fig_width", 8.0))
+    height = float(params.get("fig_height", 6.0))
+    dpi = int(params.get("fig_dpi", 300))
+    style = params.get("fig_style", "default")
+    fontsize = int(params.get("fig_fontsize", 12))
+
+    # Apply style
+    if style != "default" and style in plt.style.available:
+        plt.style.use(style)
+    else:
+        plt.style.use("default")
+
+    # Set font size
+    plt.rcParams.update({"font.size": fontsize})
+
+    fig, ax = plt.subplots(figsize=(width, height), dpi=dpi)
+    return fig, ax
+
+
+def get_distinct_colors(n: int) -> list:
+    """Generate n visually distinct colors."""
+    import matplotlib.pyplot as plt
+
+    if n <= 10:
+        cmap = plt.cm.tab10
+    elif n <= 20:
+        cmap = plt.cm.tab20
+    else:
+        cmap = plt.cm.nipy_spectral
+
+    return [cmap(i / max(n - 1, 1)) for i in range(n)]
+
+
+def run_export(export_type: str, export_format: str, export_path: str, export_name: str,
+               params: dict, project_root: Path):
+    """Run visualization export."""
+    with st.spinner(f"Exporting {export_type}..."):
+        try:
+            export_dir = Path(export_path)
+            export_dir.mkdir(parents=True, exist_ok=True)
+
+            output_file = export_dir / f"{export_name}.{export_format.lower()}"
+
+            if export_type == "Max Projection":
+                export_max_projection(output_file, params, project_root)
+            elif export_type == "Z-Stack Movie":
+                export_zstack_movie(output_file, params, project_root)
+            elif export_type == "Track Overlay Video":
+                export_track_overlay(output_file, params, project_root)
+            elif export_type == "Feature Heatmap":
+                export_feature_heatmap(output_file, params, project_root)
+            elif export_type == "Montage":
+                export_montage(output_file, params, project_root)
+            elif export_type == "Timepoint Series":
+                export_timepoint_series(output_file, params, project_root)
+
+            st.success(f"Exported to: {output_file}")
+
+        except Exception as e:
+            st.error(f"Export error: {e}")
+
+
+def export_max_projection(output_file: Path, params: dict, project_root: Path):
+    """Export max projection image."""
+    import tifffile
+
+    # Load preprocessed data
+    preprocessed_dir = project_root / "preprocessed"
+    if preprocessed_dir.exists():
+        tiff_files = list(preprocessed_dir.glob("*.tif*"))
+        if tiff_files:
+            data = tifffile.imread(str(tiff_files[0]))
+            if data.ndim >= 3:
+                # Max project along Z axis (assuming TZCYX or ZCYX)
+                max_proj = data.max(axis=-3 if data.ndim > 3 else 0)
+            else:
+                max_proj = data
+
+            tifffile.imwrite(str(output_file), max_proj)
+
+
+def export_zstack_movie(output_file: Path, params: dict, project_root: Path):
+    """Export Z-stack as movie.
+
+    Parameters used: zstack_fps, zstack_bounce, zstack_loops, export_scale
+    """
+    import numpy as np
+    import tifffile
+
+    if not HAS_IMAGEIO:
+        st.error("imageio not installed. Install with: pip install imageio[ffmpeg]")
+        return
+
+    # Get parameters
+    fps = int(params.get("zstack_fps", 10))
+    bounce = str(params.get("zstack_bounce", "false")).lower() == "true"
+    loops = int(params.get("zstack_loops", 0))
+    scale_factor = get_scale_factor(params.get("export_scale", "1x"))
+
+    # Find 3D data
+    tiff_files = find_image_files(project_root, "preprocessed")
+    if not tiff_files:
+        st.error("No preprocessed images found.")
+        return
+
+    # Load the first file (should be 3D)
+    data = tifffile.imread(str(tiff_files[0]))
+
+    # Handle different dimensionalities
+    if data.ndim < 3:
+        st.error("Data must be 3D (Z-stack) for Z-stack movie.")
+        return
+
+    # Assume Z is the first axis for 3D, or handle TZCYX
+    if data.ndim == 3:
+        z_stack = data  # ZYX
+    elif data.ndim == 4:
+        # Assume ZCYX or TZYX - take first time/channel
+        z_stack = data[0]  # YX slices along first axis
+        if z_stack.ndim == 3:
+            z_stack = z_stack  # ZYX
+    else:
+        # 5D+ data - take first T and C
+        z_stack = data[0, :, 0] if data.ndim == 5 else data[0, 0]
+
+    # Create frames from Z slices
+    frames = []
+    for z in range(z_stack.shape[0]):
+        slice_2d = z_stack[z]
+        if slice_2d.ndim > 2:
+            slice_2d = slice_2d[0]  # Take first channel if multi-channel
+
+        # Normalize
+        frame = normalize_image(slice_2d)
+
+        # Scale if needed
+        if scale_factor != 1.0:
+            from scipy.ndimage import zoom
+            frame = zoom(frame, scale_factor, order=1)
+
+        # Convert to RGB for video
+        frame_rgb = np.stack([frame, frame, frame], axis=-1)
+        frames.append(frame_rgb)
+
+    # Add bounce (reversed frames)
+    if bounce and len(frames) > 1:
+        frames = frames + frames[-2:0:-1]
+
+    # Determine format and write
+    suffix = output_file.suffix.lower()
+    if suffix == ".gif":
+        iio.imwrite(str(output_file), frames, fps=fps, loop=loops)
+    else:
+        # MP4, AVI, WebM
+        iio.imwrite(str(output_file), frames, fps=fps)
+
+
+def export_track_overlay(output_file: Path, params: dict, project_root: Path):
+    """Export track overlay video.
+
+    Parameters used: track_fps, track_tail, track_color_by, track_show_ids
+    """
+    import numpy as np
+    import tifffile
+
+    if not HAS_IMAGEIO:
+        st.error("imageio not installed. Install with: pip install imageio[ffmpeg]")
+        return
+
+    # Get parameters
+    fps = int(params.get("track_fps", 10))
+    tail_length = int(params.get("track_tail", 10))
+
+    # Load tracking data
+    tracking_data = load_tracking_data(project_root)
+    if not tracking_data:
+        st.error("No tracking data found. Run tracking first.")
+        return
+
+    # Load images
+    image_files = find_image_files(project_root, "preprocessed")
+    if not image_files:
+        st.error("No preprocessed images found.")
+        return
+
+    # Parse tracks into a more usable format: {track_id: [(t, z, y, x), ...]}
+    tracks = {}
+    if "tracks" in tracking_data:
+        for track in tracking_data["tracks"]:
+            tid = track.get("track_id", track.get("id"))
+            if tid is not None:
+                tracks[tid] = []
+                for point in track.get("points", []):
+                    t = point.get("t", point.get("timepoint", 0))
+                    z = point.get("z", 0)
+                    y = point.get("y", point.get("centroid_y", 0))
+                    x = point.get("x", point.get("centroid_x", 0))
+                    tracks[tid].append((t, z, y, x))
+    elif "objects" in tracking_data:
+        # Alternative format: list of objects with track assignments
+        for obj in tracking_data["objects"]:
+            tid = obj.get("track_id")
+            if tid is not None:
+                if tid not in tracks:
+                    tracks[tid] = []
+                t = obj.get("timepoint", obj.get("t", 0))
+                z = obj.get("z", 0)
+                y = obj.get("centroid_y", obj.get("y", 0))
+                x = obj.get("centroid_x", obj.get("x", 0))
+                tracks[tid].append((t, z, y, x))
+
+    if not tracks:
+        st.error("No tracks found in tracking data.")
+        return
+
+    # Assign colors to tracks
+    track_ids = sorted(tracks.keys())
+    colors = get_distinct_colors(len(track_ids))
+    track_colors = {tid: colors[i] for i, tid in enumerate(track_ids)}
+
+    # Determine number of timepoints
+    max_t = max(max(pt[0] for pt in pts) for pts in tracks.values()) + 1
+    n_frames = min(len(image_files), max_t)
+
+    frames = []
+    for t in range(n_frames):
+        # Load and max-project image
+        img_data = tifffile.imread(str(image_files[t]))
+        if img_data.ndim > 2:
+            img_2d = img_data.max(axis=tuple(range(img_data.ndim - 2)))
+        else:
+            img_2d = img_data
+
+        # Normalize to RGB
+        img_norm = normalize_image(img_2d)
+        frame = np.stack([img_norm, img_norm, img_norm], axis=-1).astype(np.float32)
+
+        # Draw tracks
+        for tid, points in tracks.items():
+            # Filter points for this timepoint and tail
+            relevant = [(pt[2], pt[3]) for pt in points if t - tail_length <= pt[0] <= t]
+            if len(relevant) < 1:
+                continue
+
+            color = track_colors[tid]
+            color_rgb = [int(c * 255) for c in color[:3]]
+
+            # Draw trail
+            for i in range(len(relevant) - 1):
+                y1, x1 = int(relevant[i][0]), int(relevant[i][1])
+                y2, x2 = int(relevant[i + 1][0]), int(relevant[i + 1][1])
+
+                # Simple line drawing (Bresenham-like)
+                dy, dx = abs(y2 - y1), abs(x2 - x1)
+                steps = max(dy, dx, 1)
+                for s in range(steps + 1):
+                    yy = int(y1 + (y2 - y1) * s / steps)
+                    xx = int(x1 + (x2 - x1) * s / steps)
+                    if 0 <= yy < frame.shape[0] and 0 <= xx < frame.shape[1]:
+                        frame[yy, xx] = color_rgb
+
+            # Draw current position marker (circle)
+            current = [(pt[2], pt[3]) for pt in points if pt[0] == t]
+            if current:
+                cy, cx = int(current[0][0]), int(current[0][1])
+                for dy in range(-3, 4):
+                    for dx in range(-3, 4):
+                        if dy * dy + dx * dx <= 9:  # Circle radius 3
+                            yy, xx = cy + dy, cx + dx
+                            if 0 <= yy < frame.shape[0] and 0 <= xx < frame.shape[1]:
+                                frame[yy, xx] = color_rgb
+
+        frames.append(frame.astype(np.uint8))
+
+    # Write video
+    suffix = output_file.suffix.lower()
+    if suffix == ".gif":
+        iio.imwrite(str(output_file), frames, fps=fps, loop=0)
+    else:
+        iio.imwrite(str(output_file), frames, fps=fps)
+
+
+def export_feature_heatmap(output_file: Path, params: dict, project_root: Path):
+    """Export feature heatmap.
+
+    Parameters used: heatmap_feature, heatmap_cmap, heatmap_normalize
+    """
+    import matplotlib.pyplot as plt
+    import numpy as np
+    import tifffile
+
+    # Get parameters
+    feature_name = params.get("heatmap_feature", "")
+    cmap_name = params.get("heatmap_cmap", "viridis")
+    normalize = str(params.get("heatmap_normalize", "true")).lower() == "true"
+
+    # Load feature data
+    features_df = load_feature_data(project_root)
+    if features_df is None:
+        st.error("No feature data found. Run feature extraction first.")
+        return
+
+    # Get numeric feature columns (exclude metadata columns)
+    metadata_cols = {"scene_id", "timepoint", "object_id", "label_id", "track_id",
+                     "scene", "t", "cp_channel", "cp_mask_type"}
+    numeric_cols = [c for c in features_df.columns
+                    if c not in metadata_cols and features_df[c].dtype in ['float64', 'float32', 'int64', 'int32']]
+
+    if feature_name not in features_df.columns:
+        if numeric_cols:
+            feature_name = numeric_cols[0]
+            st.info(f"Using first numeric feature: {feature_name}")
+        else:
+            st.error(f"No numeric features found in data. Available columns: {list(features_df.columns)[:10]}")
+            return
+
+    # Find segmentation mask
+    mask_files = find_image_files(project_root, "segmented")
+    if not mask_files:
+        # Try tracked
+        mask_files = find_image_files(project_root, "tracked")
+    if not mask_files:
+        st.error("No segmentation masks found.")
+        return
+
+    # Load first mask
+    mask = tifffile.imread(str(mask_files[0]))
+    if mask.ndim > 2:
+        mask = mask.max(axis=tuple(range(mask.ndim - 2)))
+
+    # Build lookup: label_id -> feature_value
+    label_col = "label_id" if "label_id" in features_df.columns else features_df.columns[0]
+    feature_lookup = dict(zip(features_df[label_col], features_df[feature_name]))
+
+    # Map values onto mask
+    heatmap = np.zeros(mask.shape, dtype=np.float32)
+    for label_id, value in feature_lookup.items():
+        if np.isfinite(value):
+            heatmap[mask == label_id] = value
+
+    # Normalize if requested
+    if normalize:
+        valid = heatmap[mask > 0]
+        if len(valid) > 0:
+            vmin, vmax = np.percentile(valid, [2, 98])
+            if vmax > vmin:
+                heatmap = (heatmap - vmin) / (vmax - vmin)
+                heatmap = np.clip(heatmap, 0, 1)
+
+    # Apply colormap
+    cmap = plt.get_cmap(cmap_name)
+    colored = cmap(heatmap)[:, :, :3]  # RGB only
+    colored[mask == 0] = 0  # Background black
+
+    # Save
+    colored_uint8 = (colored * 255).astype(np.uint8)
+    if output_file.suffix.lower() in [".tif", ".tiff"]:
+        tifffile.imwrite(str(output_file), colored_uint8)
+    else:
+        iio.imwrite(str(output_file), colored_uint8)
+
+
+def export_montage(output_file: Path, params: dict, project_root: Path):
+    """Export montage image.
+
+    Parameters used: montage_cols, montage_spacing, montage_type
+    """
+    import numpy as np
+    import tifffile
+
+    # Get parameters
+    n_cols = int(params.get("montage_cols", 4))
+    spacing = int(params.get("montage_spacing", 5))
+    montage_type = params.get("montage_type", "timepoints")
+
+    # Collect panels based on montage_type
+    panels = []
+
+    if montage_type == "timepoints":
+        image_files = find_image_files(project_root, "preprocessed")
+        if not image_files:
+            st.error("No preprocessed images found.")
+            return
+
+        # Sample evenly across timepoints
+        n_panels = min(len(image_files), n_cols * 4)  # Max 4 rows
+        indices = np.linspace(0, len(image_files) - 1, n_panels, dtype=int)
+
+        for idx in indices:
+            data = tifffile.imread(str(image_files[idx]))
+            if data.ndim > 2:
+                panel = data.max(axis=tuple(range(data.ndim - 2)))
+            else:
+                panel = data
+            panels.append(normalize_image(panel))
+
+    elif montage_type == "z_slices":
+        tiff_files = find_image_files(project_root, "preprocessed")
+        if not tiff_files:
+            st.error("No preprocessed images found.")
+            return
+
+        data = tifffile.imread(str(tiff_files[0]))
+        if data.ndim < 3:
+            st.error("Data must be 3D for Z-slice montage.")
+            return
+
+        # Extract Z slices
+        if data.ndim == 3:
+            z_stack = data
+        else:
+            z_stack = data[0] if data.ndim == 4 else data[0, :, 0]
+
+        n_slices = z_stack.shape[0]
+        n_panels = min(n_slices, n_cols * 4)
+        indices = np.linspace(0, n_slices - 1, n_panels, dtype=int)
+
+        for idx in indices:
+            slice_2d = z_stack[idx]
+            if slice_2d.ndim > 2:
+                slice_2d = slice_2d[0]
+            panels.append(normalize_image(slice_2d))
+
+    elif montage_type == "channels":
+        tiff_files = find_image_files(project_root, "preprocessed")
+        if not tiff_files:
+            st.error("No preprocessed images found.")
+            return
+
+        data = tifffile.imread(str(tiff_files[0]))
+        # Assume channels are in a specific axis - common formats: ZCYX, TZCYX
+        if data.ndim < 4:
+            st.warning("Single channel data - showing single panel.")
+            if data.ndim > 2:
+                panel = data.max(axis=tuple(range(data.ndim - 2)))
+            else:
+                panel = data
+            panels.append(normalize_image(panel))
+        else:
+            # Find channel axis (usually second to last or after T,Z)
+            if data.ndim == 4:
+                # ZCYX or TCYX
+                n_channels = data.shape[-3]
+                for c in range(n_channels):
+                    channel_data = data[:, c] if data.shape[0] < data.shape[-3] else data[..., c, :, :]
+                    panel = channel_data.max(axis=tuple(range(channel_data.ndim - 2)))
+                    panels.append(normalize_image(panel))
+            else:
+                # TZCYX
+                n_channels = data.shape[2]
+                for c in range(n_channels):
+                    channel_data = data[0, :, c]
+                    panel = channel_data.max(axis=0)
+                    panels.append(normalize_image(panel))
+
+    elif montage_type == "cells":
+        st.warning("Cell montage requires cell crops - using timepoints instead.")
+        # Fall back to timepoints
+        return export_montage(output_file, {**params, "montage_type": "timepoints"}, project_root)
+
+    if not panels:
+        st.error("No panels to create montage.")
+        return
+
+    # Ensure all panels are the same size
+    max_h = max(p.shape[0] for p in panels)
+    max_w = max(p.shape[1] for p in panels)
+
+    padded = []
+    for p in panels:
+        if p.shape[0] < max_h or p.shape[1] < max_w:
+            new_p = np.zeros((max_h, max_w), dtype=p.dtype)
+            new_p[: p.shape[0], : p.shape[1]] = p
+            padded.append(new_p)
+        else:
+            padded.append(p)
+
+    # Create montage grid
+    n_panels = len(padded)
+    n_rows = (n_panels + n_cols - 1) // n_cols
+
+    montage_h = n_rows * max_h + (n_rows - 1) * spacing
+    montage_w = n_cols * max_w + (n_cols - 1) * spacing
+    montage = np.zeros((montage_h, montage_w), dtype=np.uint8)
+
+    for i, panel in enumerate(padded):
+        row = i // n_cols
+        col = i % n_cols
+        y = row * (max_h + spacing)
+        x = col * (max_w + spacing)
+        montage[y : y + max_h, x : x + max_w] = panel
+
+    # Save
+    if output_file.suffix.lower() in [".tif", ".tiff"]:
+        tifffile.imwrite(str(output_file), montage)
+    else:
+        iio.imwrite(str(output_file), montage)
+
+
+def export_timepoint_series(output_file: Path, params: dict, project_root: Path):
+    """Export timepoint series as individual files.
+
+    Parameters used: series_step, series_num
+    """
+    import tifffile
+
+    # Get parameters
+    step = int(params.get("series_step", 1))
+    num_frames = int(params.get("series_num", 0))  # 0 = all
+
+    # Find images
+    image_files = find_image_files(project_root, "preprocessed")
+    if not image_files:
+        st.error("No preprocessed images found.")
+        return
+
+    # Select timepoints
+    indices = list(range(0, len(image_files), step))
+    if num_frames > 0:
+        indices = indices[:num_frames]
+
+    # Create output directory (use output_file as base, create subdir)
+    output_dir = output_file.parent / output_file.stem
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    # Export each frame
+    suffix = output_file.suffix if output_file.suffix else ".png"
+    for i, idx in enumerate(indices):
+        data = tifffile.imread(str(image_files[idx]))
+
+        # Max project if 3D+
+        if data.ndim > 2:
+            frame = data.max(axis=tuple(range(data.ndim - 2)))
+        else:
+            frame = data
+
+        # Normalize
+        frame_norm = normalize_image(frame)
+
+        # Save
+        frame_path = output_dir / f"frame_{i:04d}{suffix}"
+        if suffix.lower() in [".tif", ".tiff"]:
+            tifffile.imwrite(str(frame_path), frame_norm)
+        else:
+            iio.imwrite(str(frame_path), frame_norm)
+
+    st.info(f"Exported {len(indices)} frames to: {output_dir}")
+
+
+def generate_figure(figure_type: str, params: dict, project_root: Path):
+    """Generate publication figure with user-specified settings."""
+    with st.spinner(f"Generating {figure_type} figure..."):
+        try:
+            import matplotlib.pyplot as plt
+
+            # Use setup_figure to apply user settings
+            fig, ax = setup_figure(params)
+            dpi = int(params.get("fig_dpi", 300))
+
+            # Dispatch to specific figure generators
+            if figure_type == "Cell Count Over Time":
+                _generate_cell_count_figure(fig, ax, params, project_root)
+            elif figure_type == "Track Statistics":
+                _generate_track_stats_figure(fig, ax, params, project_root)
+            elif figure_type == "Feature Distribution":
+                _generate_feature_dist_figure(fig, ax, params, project_root)
+            elif figure_type == "Classification Summary":
+                _generate_classification_figure(fig, ax, params, project_root)
+            elif figure_type == "Spatial Distribution":
+                _generate_spatial_figure(fig, ax, params, project_root)
+            else:
+                ax.text(0.5, 0.5, f"Unknown figure type: {figure_type}",
+                        ha="center", va="center", transform=ax.transAxes)
+
+            plt.tight_layout()
+            st.pyplot(fig)
+
+            # Save figure
+            save_path = project_root / "figures" / f"{figure_type.lower().replace(' ', '_')}.png"
+            save_path.parent.mkdir(parents=True, exist_ok=True)
+            fig.savefig(str(save_path), dpi=dpi, bbox_inches="tight")
+            st.success(f"Figure saved to: {save_path}")
+
+            plt.close(fig)
+
+        except ImportError as e:
+            st.error(f"Missing dependency: {e}. Install with: pip install matplotlib")
+        except Exception as e:
+            st.error(f"Figure generation error: {e}")
+            import traceback
+            st.code(traceback.format_exc())
+
+
+def _generate_cell_count_figure(fig, ax, params: dict, project_root: Path):
+    """Generate cell count over time figure.
+
+    Parameters used: count_group, count_error
+    """
+
+    group_by = params.get("count_group", "none")
+    show_error = str(params.get("count_error", "true")).lower() == "true"
+
+    # Try to load data from features or tracking
+    features_df = load_feature_data(project_root)
+    tracking_data = load_tracking_data(project_root)
+
+    if features_df is not None and "timepoint" in features_df.columns:
+        # Count from features
+        if group_by == "class" and "class" in features_df.columns:
+            # Group by class
+            classes = features_df["class"].unique()
+            colors = get_distinct_colors(len(classes))
+            for i, cls in enumerate(classes):
+                cls_df = features_df[features_df["class"] == cls]
+                counts = cls_df.groupby("timepoint").size()
+                ax.plot(counts.index, counts.values, label=str(cls), color=colors[i], marker="o")
+            ax.legend()
+        elif group_by == "scene" and "scene" in features_df.columns:
+            # Group by scene
+            scenes = features_df["scene"].unique()
+            colors = get_distinct_colors(len(scenes))
+            for i, scene in enumerate(scenes):
+                scene_df = features_df[features_df["scene"] == scene]
+                counts = scene_df.groupby("timepoint").size()
+                ax.plot(counts.index, counts.values, label=f"Scene {scene}", color=colors[i], marker="o")
+            ax.legend()
+        else:
+            # No grouping
+            counts = features_df.groupby("timepoint").size()
+            ax.plot(counts.index, counts.values, marker="o", color="steelblue")
+
+            if show_error and "scene" in features_df.columns:
+                # Show error bars from scene variation
+                scene_counts = features_df.groupby(["timepoint", "scene"]).size().unstack(fill_value=0)
+                means = scene_counts.mean(axis=1)
+                stds = scene_counts.std(axis=1)
+                ax.fill_between(means.index, means - stds, means + stds, alpha=0.3, color="steelblue")
+
+    elif tracking_data:
+        # Count from tracking data
+        if "objects" in tracking_data:
+            # Count unique labels per timepoint
+            timepoint_counts = {}
+            for obj in tracking_data["objects"]:
+                t = obj.get("timepoint", obj.get("t", 0))
+                timepoint_counts[t] = timepoint_counts.get(t, 0) + 1
+
+            timepoints = sorted(timepoint_counts.keys())
+            counts = [timepoint_counts[t] for t in timepoints]
+            ax.plot(timepoints, counts, marker="o", color="steelblue")
+        else:
+            ax.text(0.5, 0.5, "No object data in tracking file",
+                    ha="center", va="center", transform=ax.transAxes)
+    else:
+        ax.text(0.5, 0.5, "No feature or tracking data found.\nRun feature extraction or tracking first.",
+                ha="center", va="center", transform=ax.transAxes)
+
+    ax.set_xlabel("Timepoint")
+    ax.set_ylabel("Cell Count")
+    ax.set_title("Cell Count Over Time")
+
+
+def _generate_track_stats_figure(fig, ax, params: dict, project_root: Path):
+    """Generate track statistics figure.
+
+    Parameters used: track_metrics
+    """
+    import numpy as np
+
+    metrics_str = params.get("track_metrics", "track_length,velocity")
+    metrics = [m.strip() for m in metrics_str.split(",") if m.strip()]
+
+    if not metrics:
+        metrics = ["track_length"]
+
+    tracking_data = load_tracking_data(project_root)
+    if not tracking_data:
+        ax.text(0.5, 0.5, "No tracking data found.\nRun tracking first.",
+                ha="center", va="center", transform=ax.transAxes)
+        return
+
+    # Parse tracks
+    tracks = {}
+    if "tracks" in tracking_data:
+        for track in tracking_data["tracks"]:
+            tid = track.get("track_id", track.get("id"))
+            if tid is not None:
+                tracks[tid] = []
+                for point in track.get("points", []):
+                    t = point.get("t", point.get("timepoint", 0))
+                    z = point.get("z", 0)
+                    y = point.get("y", point.get("centroid_y", 0))
+                    x = point.get("x", point.get("centroid_x", 0))
+                    tracks[tid].append((t, z, y, x))
+    elif "objects" in tracking_data:
+        for obj in tracking_data["objects"]:
+            tid = obj.get("track_id")
+            if tid is not None:
+                if tid not in tracks:
+                    tracks[tid] = []
+                t = obj.get("timepoint", obj.get("t", 0))
+                z = obj.get("z", 0)
+                y = obj.get("centroid_y", obj.get("y", 0))
+                x = obj.get("centroid_x", obj.get("x", 0))
+                tracks[tid].append((t, z, y, x))
+
+    if not tracks:
+        ax.text(0.5, 0.5, "No tracks found in data.",
+                ha="center", va="center", transform=ax.transAxes)
+        return
+
+    # Compute metrics for each track
+    computed_metrics = {m: [] for m in metrics}
+
+    for _tid, points in tracks.items():
+        points = sorted(points, key=lambda p: p[0])  # Sort by time
+
+        if len(points) < 2:
+            continue
+
+        # Track length (number of timepoints)
+        if "track_length" in metrics:
+            computed_metrics["track_length"].append(len(points))
+
+        # Displacement (start to end)
+        if "displacement" in metrics:
+            start = np.array(points[0][1:])  # z, y, x
+            end = np.array(points[-1][1:])
+            disp = np.linalg.norm(end - start)
+            computed_metrics["displacement"].append(disp)
+
+        # Velocity (total path / time)
+        if "velocity" in metrics or "msd" in metrics or "directionality" in metrics:
+            total_dist = 0
+            for i in range(len(points) - 1):
+                p1 = np.array(points[i][1:])
+                p2 = np.array(points[i + 1][1:])
+                total_dist += np.linalg.norm(p2 - p1)
+
+            duration = points[-1][0] - points[0][0]
+            if duration > 0:
+                if "velocity" in metrics:
+                    computed_metrics["velocity"].append(total_dist / duration)
+
+        # MSD (mean squared displacement)
+        if "msd" in metrics and len(points) >= 3:
+            coords = np.array([p[1:] for p in points])
+            displacements = []
+            for lag in range(1, min(len(coords), 10)):
+                for i in range(len(coords) - lag):
+                    d = np.linalg.norm(coords[i + lag] - coords[i])
+                    displacements.append(d ** 2)
+            if displacements:
+                computed_metrics["msd"].append(np.mean(displacements))
+
+        # Directionality (displacement / total path)
+        if "directionality" in metrics and total_dist > 0:
+            start = np.array(points[0][1:])
+            end = np.array(points[-1][1:])
+            disp = np.linalg.norm(end - start)
+            computed_metrics["directionality"].append(disp / total_dist)
+
+    # Create subplots if multiple metrics
+    n_metrics = len([m for m in metrics if computed_metrics.get(m)])
+    if n_metrics == 0:
+        ax.text(0.5, 0.5, "No data for selected metrics.",
+                ha="center", va="center", transform=ax.transAxes)
+        return
+
+    # Remove the main axis and create subplots
+    ax.remove()
+    axes = fig.subplots(1, n_metrics, squeeze=False)[0]
+
+    metric_labels = {
+        "track_length": "Track Length (frames)",
+        "displacement": "Displacement (pixels)",
+        "velocity": "Velocity (pixels/frame)",
+        "msd": "MSD (pixels²)",
+        "directionality": "Directionality Ratio"
+    }
+
+    plot_idx = 0
+    for metric in metrics:
+        values = computed_metrics.get(metric, [])
+        if not values:
+            continue
+
+        ax_sub = axes[plot_idx]
+        ax_sub.hist(values, bins=20, color="steelblue", edgecolor="white", alpha=0.7)
+        ax_sub.axvline(np.mean(values), color="red", linestyle="--", label=f"Mean: {np.mean(values):.2f}")
+        ax_sub.axvline(np.median(values), color="orange", linestyle=":", label=f"Median: {np.median(values):.2f}")
+        ax_sub.set_xlabel(metric_labels.get(metric, metric))
+        ax_sub.set_ylabel("Count")
+        ax_sub.legend(fontsize=8)
+        plot_idx += 1
+
+
+def _generate_feature_dist_figure(fig, ax, params: dict, project_root: Path):
+    """Generate feature distribution figure.
+
+    Parameters used: dist_features, dist_plot_type
+    """
+    import numpy as np
+
+    features_str = params.get("dist_features", "")
+    feature_names = [f.strip() for f in features_str.split(",") if f.strip()]
+    plot_type = params.get("dist_plot_type", "histogram")
+
+    features_df = load_feature_data(project_root)
+    if features_df is None:
+        ax.text(0.5, 0.5, "No feature data found.\nRun feature extraction first.",
+                ha="center", va="center", transform=ax.transAxes)
+        return
+
+    # Get numeric feature columns (exclude metadata columns)
+    metadata_cols = {"scene_id", "timepoint", "object_id", "label_id", "track_id",
+                     "scene", "t", "cp_channel", "cp_mask_type"}
+    numeric_cols = [c for c in features_df.columns
+                    if c not in metadata_cols and features_df[c].dtype in ['float64', 'float32', 'int64', 'int32']]
+
+    # Filter to valid features or use defaults
+    valid_features = [f for f in feature_names if f in features_df.columns]
+    if not valid_features:
+        # Fall back to first few numeric columns
+        valid_features = numeric_cols[:3] if numeric_cols else []
+
+    if not valid_features:
+        ax.text(0.5, 0.5, f"No numeric features found.\nAvailable columns: {list(features_df.columns)[:10]}",
+                ha="center", va="center", transform=ax.transAxes)
+        return
+
+    # Create subplots
+    n_features = len(valid_features)
+    ax.remove()
+    axes = fig.subplots(1, n_features, squeeze=False)[0]
+
+    colors = get_distinct_colors(n_features)
+
+    for i, feature in enumerate(valid_features):
+        ax_sub = axes[i]
+        data = features_df[feature].dropna()
+
+        if plot_type == "histogram":
+            ax_sub.hist(data, bins=30, color=colors[i], edgecolor="white", alpha=0.7)
+            ax_sub.set_ylabel("Count")
+        elif plot_type == "violin":
+            parts = ax_sub.violinplot([data], showmeans=True, showmedians=True)
+            for pc in parts["bodies"]:
+                pc.set_facecolor(colors[i])
+                pc.set_alpha(0.7)
+            ax_sub.set_xticks([1])
+            ax_sub.set_xticklabels([feature])
+        elif plot_type == "box":
+            bp = ax_sub.boxplot([data], patch_artist=True)
+            bp["boxes"][0].set_facecolor(colors[i])
+            bp["boxes"][0].set_alpha(0.7)
+            ax_sub.set_xticks([1])
+            ax_sub.set_xticklabels([feature])
+        elif plot_type == "density":
+            try:
+                from scipy.stats import gaussian_kde
+                kde = gaussian_kde(data)
+                x_range = np.linspace(data.min(), data.max(), 200)
+                ax_sub.fill_between(x_range, kde(x_range), alpha=0.7, color=colors[i])
+                ax_sub.set_ylabel("Density")
+            except Exception:
+                ax_sub.hist(data, bins=30, density=True, color=colors[i], edgecolor="white", alpha=0.7)
+                ax_sub.set_ylabel("Density")
+
+        ax_sub.set_xlabel(feature)
+        ax_sub.set_title(feature)
+
+
+def _generate_classification_figure(fig, ax, params: dict, project_root: Path):
+    """Generate classification summary figure.
+
+    Parameters used: class_plot_type
+    """
+
+    plot_type = params.get("class_plot_type", "pie")
+
+    # Load classification data
+    features_df = load_feature_data(project_root)
+
+    class_column = None
+    if features_df is not None:
+        for col in ["class", "classification", "label", "category", "predicted_class"]:
+            if col in features_df.columns:
+                class_column = col
+                break
+
+    if class_column is None:
+        ax.text(0.5, 0.5, "No classification data found.\nRun classification first or ensure 'class' column exists.",
+                ha="center", va="center", transform=ax.transAxes)
+        return
+
+    # Count per class
+    class_counts = features_df[class_column].value_counts()
+    classes = class_counts.index.tolist()
+    counts = class_counts.values.tolist()
+    colors = get_distinct_colors(len(classes))
+
+    if plot_type == "pie":
+        ax.pie(counts, labels=classes, autopct="%1.1f%%", colors=colors)
+        ax.set_title("Classification Distribution")
+    elif plot_type == "bar":
+        ax.bar(range(len(classes)), counts, color=colors)
+        ax.set_xticks(range(len(classes)))
+        ax.set_xticklabels(classes, rotation=45, ha="right")
+        ax.set_ylabel("Count")
+        ax.set_title("Classification Distribution")
+    elif plot_type == "stacked_bar":
+        if "timepoint" in features_df.columns:
+            # Stacked by timepoint
+            pivot = features_df.groupby(["timepoint", class_column]).size().unstack(fill_value=0)
+            pivot.plot(kind="bar", stacked=True, ax=ax, color=colors[:len(pivot.columns)])
+            ax.set_xlabel("Timepoint")
+            ax.set_ylabel("Count")
+            ax.legend(title="Class")
+        else:
+            ax.bar(range(len(classes)), counts, color=colors)
+            ax.set_xticks(range(len(classes)))
+            ax.set_xticklabels(classes, rotation=45, ha="right")
+        ax.set_title("Classification Distribution")
+    elif plot_type == "confusion_matrix":
+        # Need ground truth and predictions
+        if "true_class" in features_df.columns and class_column in features_df.columns:
+            from sklearn.metrics import confusion_matrix
+
+            true = features_df["true_class"]
+            pred = features_df[class_column]
+            labels = sorted(set(true) | set(pred))
+            cm = confusion_matrix(true, pred, labels=labels)
+
+            im = ax.imshow(cm, cmap="Blues")
+            ax.set_xticks(range(len(labels)))
+            ax.set_yticks(range(len(labels)))
+            ax.set_xticklabels(labels, rotation=45, ha="right")
+            ax.set_yticklabels(labels)
+            ax.set_xlabel("Predicted")
+            ax.set_ylabel("True")
+            ax.set_title("Confusion Matrix")
+
+            # Add text annotations
+            for i in range(len(labels)):
+                for j in range(len(labels)):
+                    ax.text(j, i, str(cm[i, j]), ha="center", va="center",
+                            color="white" if cm[i, j] > cm.max() / 2 else "black")
+
+            fig.colorbar(im, ax=ax)
+        else:
+            ax.text(0.5, 0.5, "Confusion matrix requires 'true_class' column.",
+                    ha="center", va="center", transform=ax.transAxes)
+
+
+def _generate_spatial_figure(fig, ax, params: dict, project_root: Path):
+    """Generate spatial distribution figure.
+
+    Parameters used: spatial_projection, spatial_color
+    """
+    import numpy as np
+
+    projection = params.get("spatial_projection", "xy")
+    color_by = params.get("spatial_color", "density")
+
+    # Load coordinate data
+    features_df = load_feature_data(project_root)
+    tracking_data = load_tracking_data(project_root)
+
+    coords = []
+    metadata = []  # For coloring
+
+    if features_df is not None:
+        # Get centroid columns
+        x_col = next((c for c in ["centroid_x", "x", "X"] if c in features_df.columns), None)
+        y_col = next((c for c in ["centroid_y", "y", "Y"] if c in features_df.columns), None)
+        z_col = next((c for c in ["centroid_z", "z", "Z"] if c in features_df.columns), None)
+
+        if x_col and y_col:
+            for _, row in features_df.iterrows():
+                x = row[x_col]
+                y = row[y_col]
+                z = row.get(z_col, 0) if z_col else 0
+                coords.append((x, y, z))
+
+                # Metadata for coloring
+                meta = {
+                    "class": row.get("class", row.get("classification", "unknown")),
+                    "timepoint": row.get("timepoint", 0),
+                    "track_id": row.get("track_id", 0)
+                }
+                metadata.append(meta)
+
+    elif tracking_data:
+        if "objects" in tracking_data:
+            for obj in tracking_data["objects"]:
+                x = obj.get("centroid_x", obj.get("x", 0))
+                y = obj.get("centroid_y", obj.get("y", 0))
+                z = obj.get("centroid_z", obj.get("z", 0))
+                coords.append((x, y, z))
+
+                meta = {
+                    "class": obj.get("class", "unknown"),
+                    "timepoint": obj.get("timepoint", obj.get("t", 0)),
+                    "track_id": obj.get("track_id", 0)
+                }
+                metadata.append(meta)
+
+    if not coords:
+        ax.text(0.5, 0.5, "No coordinate data found.\nRun feature extraction or tracking first.",
+                ha="center", va="center", transform=ax.transAxes)
+        return
+
+    coords = np.array(coords)
+
+    # Select projection axes
+    if projection == "xy":
+        plot_x, plot_y = coords[:, 0], coords[:, 1]
+        xlabel, ylabel = "X", "Y"
+    elif projection == "xz":
+        plot_x, plot_y = coords[:, 0], coords[:, 2]
+        xlabel, ylabel = "X", "Z"
+    elif projection == "yz":
+        plot_x, plot_y = coords[:, 1], coords[:, 2]
+        xlabel, ylabel = "Y", "Z"
+    elif projection == "3d":
+        # Convert to 3D axes
+        ax.remove()
+        ax = fig.add_subplot(111, projection="3d")
+        plot_x, plot_y, plot_z = coords[:, 0], coords[:, 1], coords[:, 2]
+    else:
+        plot_x, plot_y = coords[:, 0], coords[:, 1]
+        xlabel, ylabel = "X", "Y"
+
+    # Determine colors
+    if color_by == "density":
+        try:
+            from scipy.stats import gaussian_kde
+            if projection == "3d":
+                xy = np.vstack([plot_x, plot_y, plot_z])
+            else:
+                xy = np.vstack([plot_x, plot_y])
+            kde = gaussian_kde(xy)
+            colors = kde(xy)
+            cmap = "viridis"
+        except Exception:
+            colors = "steelblue"
+            cmap = None
+    elif color_by == "class":
+        class_values = [m["class"] for m in metadata]
+        unique_classes = sorted(set(class_values))
+        class_colors = get_distinct_colors(len(unique_classes))
+        class_map = {c: i for i, c in enumerate(unique_classes)}
+        colors = [class_colors[class_map[c]] for c in class_values]
+        cmap = None
+    elif color_by == "timepoint":
+        colors = [m["timepoint"] for m in metadata]
+        cmap = "viridis"
+    elif color_by == "track_id":
+        track_values = [m["track_id"] for m in metadata]
+        unique_tracks = sorted(set(track_values))
+        track_colors = get_distinct_colors(len(unique_tracks))
+        track_map = {t: i for i, t in enumerate(unique_tracks)}
+        colors = [track_colors[track_map[t]] for t in track_values]
+        cmap = None
+    else:
+        colors = "steelblue"
+        cmap = None
+
+    # Plot
+    if projection == "3d":
+        if isinstance(colors, str):
+            sc = ax.scatter(plot_x, plot_y, plot_z, c=colors, alpha=0.6, s=10)
+        elif cmap:
+            sc = ax.scatter(plot_x, plot_y, plot_z, c=colors, cmap=cmap, alpha=0.6, s=10)
+            fig.colorbar(sc, ax=ax, label=color_by)
+        else:
+            sc = ax.scatter(plot_x, plot_y, plot_z, c=colors, alpha=0.6, s=10)
+        ax.set_xlabel("X")
+        ax.set_ylabel("Y")
+        ax.set_zlabel("Z")
+    else:
+        if isinstance(colors, str):
+            sc = ax.scatter(plot_x, plot_y, c=colors, alpha=0.6, s=10)
+        elif cmap:
+            sc = ax.scatter(plot_x, plot_y, c=colors, cmap=cmap, alpha=0.6, s=10)
+            fig.colorbar(sc, ax=ax, label=color_by)
+        else:
+            sc = ax.scatter(plot_x, plot_y, c=colors, alpha=0.6, s=10)
+        ax.set_xlabel(xlabel)
+        ax.set_ylabel(ylabel)
+
+    ax.set_title(f"Spatial Distribution ({projection.upper()}, colored by {color_by})")

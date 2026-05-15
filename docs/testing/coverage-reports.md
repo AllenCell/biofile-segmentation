@@ -196,7 +196,7 @@ bfs2/features/measurements.py: 65%
 
 After pushing to GitHub, view coverage on Codecov:
 
-**URL:** `https://codecov.io/gh/your-org/bfs2`
+**URL:** `https://codecov.io/gh/AllenCell/biofile-segmentation`
 
 **[SCREENSHOT PLACEHOLDER: Codecov dashboard]**
 

@@ -33,6 +33,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+# Import cross-platform path utilities
+from bfs2.utils.path_utils import (
+    join_paths,
+    to_posix_path,
+)
+
 logger = logging.getLogger(__name__)
 
 try:
@@ -152,10 +158,10 @@ def generate_manifest(
     for item in zarr_items:
         name = item["name"]
         if network_base_path:
-            # Replace local path with network path
-            full_path = f"{network_base_path}/{item['relative_path']}"
-            # Normalize path separators for network paths
-            full_path = full_path.replace("\\", "/")
+            # Replace local path with network path (cross-platform)
+            full_path = join_paths(network_base_path, item['relative_path'])
+            # Normalize to POSIX style for consistent manifest format
+            full_path = to_posix_path(full_path)
         else:
             full_path = item["path"]
 
@@ -199,8 +205,8 @@ def generate_manifest(
 
             for item in zarr_items:
                 if network_base_path:
-                    path = f"{network_base_path}/{item['relative_path']}"
-                    path = path.replace("\\", "/")
+                    # Cross-platform path joining with POSIX output
+                    path = to_posix_path(join_paths(network_base_path, item['relative_path']))
                 else:
                     path = item["path"]
                 writer.writerow([item["name"], path, item["size_mb"], voxel_xy, voxel_z])

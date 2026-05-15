@@ -1,0 +1,131 @@
+# BFS2 Conda Environment
+# Creates a clean environment with compatible package versions
+#
+# Usage:
+#   conda env create -f environment.yml
+#   conda activate bfs2
+#
+# To update existing environment:
+#   conda env update -f environment.yml --prune
+
+name: bfs2
+channels:
+  - pytorch
+  - nvidia
+  - conda-forge
+  - defaults
+
+dependencies:
+  # Python version
+  - python=3.12
+
+  # PyTorch with CUDA (from pytorch channel)
+  - pytorch>=2.0
+  - torchvision>=0.15
+  - pytorch-cuda=12.4
+
+  # Core scientific packages (conda versions are well-tested)
+  - numpy>=2.0
+  - scipy>=1.10
+  - pandas>=2.0
+  - scikit-image>=0.24
+  - scikit-learn>=1.3
+  - matplotlib>=3.7
+
+  # Image I/O base packages
+  - tifffile>=2023.0
+  - imagecodecs>=2023.0
+  - h5py>=3.9
+
+  # Data processing
+  - dask>=2024.0
+  - xarray>=2024.0
+  - zarr>=3.0  # Use zarr 3.x for bioio-ome-zarr 3.x compatibility
+  - numcodecs>=0.14
+
+  # GUI frameworks
+  - pyqt>=6.5
+
+  # Utilities
+  - pyyaml>=6.0
+  - tqdm>=4.65
+  - psutil>=5.9
+  - joblib>=1.3
+  - networkx>=3.0
+  - natsort>=8.0
+
+  # Development tools
+  - pytest>=7.4
+  - pytest-cov>=4.1
+  - ruff>=0.1
+
+  # Documentation
+  - mkdocs>=1.5
+
+  # Install remaining packages via pip
+  - pip
+  - pip:
+      # Segmentation
+      - cellpose>=4.0.7
+
+      # CuPy for GPU (CUDA 13.x)
+      - cupy-cuda13x
+
+      # Image I/O (bioio ecosystem - zarr 3.x compatible)
+      - bioio>=3.0.0
+      - bioio-nd2>=1.0.0
+      - bioio-czi>=2.0.0
+      - bioio-tifffile>=1.0.0
+      - bioio-ome-zarr>=3.0.0
+      - ome-zarr>=0.10.0
+      - ome-types>=0.6.0
+
+      # Visualization (latest versions)
+      - napari>=0.6.6
+      - napari-ome-zarr>=0.6.0
+      - magicgui>=0.10.0
+      - vispy>=0.14.0
+
+      # Feature extraction
+      - cp_measure>=0.1.10
+      - centrosome>=1.2.0
+      - mahotas>=1.4.0
+
+      # GUI (latest streamlit)
+      - streamlit>=1.50.0
+
+      # Tracking
+      - btrack>=0.6.0
+
+      # Pydantic (required by many packages)
+      - pydantic>=2.0.0
+
+      # CLI and utilities
+      - fire>=0.5.0
+      - typer>=0.9.0
+
+      # FastAPI (optional service layer)
+      - fastapi>=0.110.0
+      - uvicorn>=0.27.0
+
+      # Analytics
+      - duckdb>=0.9.0
+      - pyarrow>=14.0.0
+
+      # AWS/S3 support
+      - s3fs>=2024.0
+      - aiobotocore>=2.5
+
+      # Documentation extras
+      - mkdocs-material>=9.0
+      - pymdown-extensions>=10.0
+      - mkdocs-with-pdf>=0.9.0
+
+      # Development extras
+      - pytest-xdist>=3.3.1
+      - pytest-timeout>=2.1.0
+      - mypy>=1.5.0
+      - pre-commit>=3.0.0
+
+      # Install the project itself in editable mode
+      - -e .

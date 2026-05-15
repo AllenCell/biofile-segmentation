@@ -104,7 +104,6 @@ class TestTrackFilterUpdate:
         class MockChoices:
             def __init__(self):
                 self._value = None
-                self._choices = []
                 self.enabled = False
 
             @property
@@ -114,14 +113,6 @@ class TestTrackFilterUpdate:
             @value.setter
             def value(self, val):
                 self._value = val
-
-            @property
-            def choices(self):
-                return self._choices
-
-            @choices.setter
-            def choices(self, val):
-                self._choices = val
 
         class MockWidget:
             def __init__(self):
@@ -133,10 +124,11 @@ class TestTrackFilterUpdate:
         # Update choices
         update_track_filter_choices(state)
 
-        # Verify widget was updated
-        assert state.track_filter_widget.track_id.choices == [1, 2, 3, 5, 8]
-        assert state.track_filter_widget.track_id.value == 1
+        # Verify widget was updated - track_id value is cleared (empty string)
+        # and widgets are enabled
+        assert state.track_filter_widget.track_id.value == ""
         assert state.track_filter_widget.track_id.enabled is True
+        assert state.track_filter_widget.show_selected.value is False
         assert state.track_filter_widget.show_selected.enabled is True
 
     def test_update_track_filter_choices_no_tracks(self):
@@ -148,7 +140,6 @@ class TestTrackFilterUpdate:
         class MockChoices:
             def __init__(self):
                 self._value = None
-                self._choices = []
                 self.enabled = True
 
             @property
@@ -158,14 +149,6 @@ class TestTrackFilterUpdate:
             @value.setter
             def value(self, val):
                 self._value = val
-
-            @property
-            def choices(self):
-                return self._choices
-
-            @choices.setter
-            def choices(self, val):
-                self._choices = val
 
         class MockWidget:
             def __init__(self):
@@ -178,9 +161,9 @@ class TestTrackFilterUpdate:
         update_track_filter_choices(state)
 
         # Verify widget was disabled
-        assert state.track_filter_widget.track_id.choices == []
-        assert state.track_filter_widget.track_id.value is None
+        assert state.track_filter_widget.track_id.value == ""
         assert state.track_filter_widget.track_id.enabled is False
+        assert state.track_filter_widget.show_selected.value is False
         assert state.track_filter_widget.show_selected.enabled is False
 
     def test_update_track_filter_choices_no_widget(self):

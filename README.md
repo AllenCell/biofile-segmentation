@@ -3,7 +3,7 @@
 [![Tests](https://github.com/AllenCell/biofile-segmentation/workflows/Tests/badge.svg)](https://github.com/AllenCell/biofile-segmentation/actions)
 [![Coverage](https://codecov.io/gh/AllenCell/biofile-segmentation/branch/main/graph/badge.svg)](https://codecov.io/gh/AllenCell/biofile-segmentation)
 [![Documentation](https://github.com/AllenCell/biofile-segmentation/workflows/Deploy%20Documentation/badge.svg)](https://allencell.github.io/biofile-segmentation/)
-[![Python](https://img.shields.io/badge/python-3.12-blue)](https://www.python.org)
+[![Python](https://img.shields.io/badge/python-3.12--3.14-blue)](https://www.python.org)
 [![License](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](LICENSE)
 
 **BFS2** is a comprehensive pipeline for 3D bioimage analysis, specializing in nuclei and cell segmentation, tracking, and feature extraction from microscopy data.
@@ -27,26 +27,227 @@
 
 ##  Quick Start
 
-### Installation (Recommended: Conda)
+### First-Time Installation
 
-BFS2 requires **two separate conda environments** for optimal performance:
+The installer will automatically download Python and all required packages. No programming experience required!
 
-**1. Create Cellpose 3 environment (for denoising):**
+#### Prerequisites
+- **Git** must be installed ([Download Git](https://git-scm.com/downloads))
+- **Windows**: Install "Git for Windows" which includes Git Bash
+- **Linux**: Install via `sudo apt install git` (Ubuntu/Debian) or `sudo yum install git` (CentOS/RHEL)
+
+---
+
+#### Windows Installation (Step-by-Step)
+
+**Step 1: Open Git Bash**
+- Search for **"Git Bash"** in the Start menu and open it
+- (Alternatively, right-click in a folder and select "Git Bash Here")
+
+**Step 2: Choose where to install and clone the repository**
 ```bash
-conda env create -f environment-cp3.yml
+cd /c/Users/YourName
+git clone https://github.com/AllenCell/biofile-segmentation.git
+cd BFS
+git checkout refactor/unified-architecture-v1
+```
+*Replace `YourName` with your Windows username*
+
+**Step 3: Open PowerShell in the BFS folder**
+- Close Git Bash
+- Open **File Explorer** and navigate to the BFS folder you just cloned
+- Hold `Shift` and right-click in the folder, then select **"Open PowerShell window here"**
+- Or open PowerShell and type:
+```powershell
+cd C:\Users\YourName\BFS
 ```
 
-**2. Create BFS2 main environment:**
-```bash
-# For CPU-only
-conda env create -f environment-bfs2.yml
-
-# For GPU support (recommended)
-conda env create -f environment-bfs2-gpu.yml
+**Step 4: Run the installer**
+```powershell
+.\install.bat
 ```
 
-**3. Launch the GUI:**
+> **If you get a "scripts disabled" error:** Windows may block PowerShell scripts by default. Use `install.bat` instead (shown above), or run this command first:
+> ```powershell
+> Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser
+> ```
+> Then try `.\install.ps1` again.
+
+**Step 5: Follow the prompts**
+- Select Python version (press `2` for recommended, then Enter)
+- Select GPU support (press `1` for GPU, `2` for CPU-only, then Enter)
+- Wait for installation to complete (5-10 minutes)
+
+**Step 6: Launch BFS2**
+```powershell
+.\.venv\Scripts\Activate.ps1
+bfs-ui
+```
+A browser window will open with the BFS2 interface.
+
+---
+
+#### Linux/WSL Installation (Step-by-Step)
+
+**Step 1: Open a Terminal**
+- Press `Ctrl + Alt + T` or search for "Terminal" in applications
+
+**Step 2: Choose where to install and clone the repository**
 ```bash
+cd ~
+git clone https://github.com/AllenCell/biofile-segmentation.git
+cd BFS
+git checkout refactor/unified-architecture-v1
+```
+*This will create a BFS folder in your home directory*
+
+**Step 3: Make the installer executable**
+```bash
+chmod +x install.sh
+```
+
+**Step 4: Run the installer**
+```bash
+./install.sh
+```
+
+**Step 5: Follow the prompts**
+- Select Python version (press `2` for recommended, then Enter)
+- Select GPU support (press `1` for GPU, `2` for CPU-only, then Enter)
+- Wait for installation to complete (5-10 minutes)
+
+**Step 6: Launch BFS2**
+```bash
+source .venv/bin/activate
+bfs-ui
+```
+A browser window will open with the BFS2 interface.
+
+---
+
+### Launching BFS2 (After Installation)
+
+Once installed, you only need these commands to start BFS2 each time:
+
+#### Windows
+Open **Command Prompt** or **PowerShell** and run:
+```cmd
+cd C:\Users\YourName\BFS
+.venv\Scripts\activate.bat
+bfs-ui
+```
+*Replace `YourName` with your Windows username*
+
+> **PowerShell users:** If activation fails, use `.\.venv\Scripts\Activate.ps1` instead, or run Command Prompt (`cmd`).
+
+#### Linux/WSL
+Open a Terminal and run:
+```bash
+cd ~/BFS
+source .venv/bin/activate
+bfs-ui
+```
+
+> **Tip:** Your browser will open automatically at http://localhost:8501. If it doesn't open, copy this URL into your browser.
+
+---
+
+### Updating BFS2
+
+To get the latest version:
+
+#### Windows (Git Bash)
+```bash
+cd /c/Users/YourName/BFS
+git pull origin refactor/unified-architecture-v1
+```
+Then run the installer again if dependencies changed.
+
+#### Linux/WSL
+```bash
+cd ~/BFS
+git pull origin refactor/unified-architecture-v1
+```
+Then run the installer again if dependencies changed.
+
+> **Note:** This project is currently on the `refactor/unified-architecture-v1` branch. Once merged to `main`, you can use `git pull` without specifying the branch.
+
+---
+
+### Installation Options
+
+For advanced users or automated deployments:
+
+| Option | Windows | Linux | Description |
+|--------|---------|-------|-------------|
+| Specific Python | `.\install.ps1 -PythonVersion 3.13` | `./install.sh --python 3.13` | Choose Python version |
+| CPU only | `.\install.ps1 -NoGpu` | `./install.sh --no-gpu` | Skip GPU support |
+| Non-interactive | `.\install.ps1 -NoPrompt` | `./install.sh --no-prompt` | Use defaults (CI/CD) |
+| With dev tools | `.\install.ps1 -Dev` | `./install.sh --dev` | Include testing tools |
+
+See [DEPLOY.md](DEPLOY.md) for full deployment options including CI/CD integration.
+
+### Alternative: UV Installation (Recommended for Speed)
+
+UV is a fast Python package installer (~10-100x faster than pip/conda). This is the recommended method for experienced users.
+
+**Prerequisites:**
+- Python 3.12+ installed (via conda: `conda create -n py312 python=3.12 -y`)
+- CUDA 13.x drivers (for GPU support)
+- Git
+
+**Step 1: Install UV**
+```bash
+pip install uv
+```
+
+**Step 2: Clone the repository**
+```bash
+git clone https://github.com/AllenCell/biofile-segmentation.git
+cd BFS
+```
+
+**Step 3: Create virtual environment with UV**
+
+Use your Python 3.12 path (do NOT name the venv `bfs2` as it will overwrite the package folder):
+
+```bash
+# Windows (use your conda Python 3.12 path)
+uv venv bfs-py3.12 --python "C:\Users\YourName\.conda\envs\py312\python.exe"
+
+# Linux/Mac
+uv venv bfs-py3.12 --python ~/.conda/envs/py312/bin/python
+```
+
+**Step 4: Activate the environment**
+```bash
+# Windows CMD
+bfs-py3.12\Scripts\activate
+
+# Windows PowerShell
+.\bfs-py3.12\Scripts\Activate.ps1
+
+# Linux/Mac
+source bfs-py3.12/bin/activate
+```
+
+**Step 5: Install all packages**
+```bash
+uv pip install -r requirements-uv.txt --index-strategy unsafe-best-match
+uv pip install -e .
+```
+
+**Step 6: Launch BFS2**
+```bash
+streamlit run bfs.py
+```
+
+### Alternative: Conda Installation
+
+For environments requiring Conda:
+
+```bash
+conda env create -f environment-bfs2-gpu.yml   # GPU support
 conda activate bfs2
 streamlit run BFS.py
 ```
@@ -88,18 +289,25 @@ tracks = tracker.track(
 
 ### Minimum Requirements
 - **OS**: Windows 10+, Ubuntu 20.04+, or macOS 11+
-- **Python**: 3.12
+- **Python**: 3.12 - 3.14 (installer downloads automatically)
 - **RAM**: 32GB recommended for large datasets
 - **Storage**: 10GB+ for software and models
 
+### Supported Python Versions
+| Version | Status | Notes |
+|---------|--------|-------|
+| 3.12 | Stable | Maximum compatibility |
+| 3.13 | Recommended | Best balance of features and stability |
+| 3.14 | Supported | Latest Python features |
+| 3.14t | Experimental | Free-threading (GIL disabled) |
+
 ### GPU Requirements (Recommended)
 - **GPU**: NVIDIA GPU with 6GB+ VRAM (compute capability >= 6.0)
-- **CUDA**: 13.x recommended (12.x also supported)
-- **CuPy**: `uv pip install cupy-cuda13x` (or `cupy-cuda12x` for CUDA 12.x)
+- **CUDA**: 12.x or 13.x
 - **Drivers**: Latest NVIDIA drivers
 
-### Conda/Miniforge
-- **Anaconda** or **Miniforge** (recommended for arm64 macOS)
+### No Pre-installed Python Required
+The installer uses `uv` which automatically downloads and manages Python versions.
 
 ---
 
@@ -339,15 +547,15 @@ We welcome contributions! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for guid
 git clone https://github.com/AllenCell/biofile-segmentation.git
 cd BFS
 
-# Create development environment
-conda env create -f environment-bfs2-gpu.yml
-conda activate bfs2
+# Run installer with dev dependencies
+./install.sh --dev              # Linux/WSL
+# or
+.\install.ps1 -Dev              # Windows
 
-# Install uv for fast package management
-pip install uv
-
-# Install in editable mode
-uv pip install --system -e ".[dev]"
+# Activate environment
+source .venv/bin/activate       # Linux/WSL
+# or
+.\.venv\Scripts\Activate.ps1    # Windows
 
 # Install pre-commit hooks
 pre-commit install
@@ -355,6 +563,140 @@ pre-commit install
 # Run tests
 pytest tests/ -v
 ```
+
+---
+
+## Claude Code Development Setup
+
+This project uses **Claude Code CLI** for AI-assisted development with custom slash commands that ensure consistent quality across all machines and contributors.
+
+### What's Version Controlled
+
+All Claude Code configuration is checked into git:
+
+```
+.claude/
+├── commands/               # Slash commands (version controlled)
+│   ├── verify.md          # /verify - tests, linting, type checking
+│   ├── verify-app.md      # /verify-app - runtime app testing
+│   ├── simplify.md        # /simplify - code cleanup
+│   ├── commit-push-pr.md  # /commit-push-pr - git workflow
+│   ├── audit-deadcode.md  # /audit-deadcode - find unused code
+│   └── repo-hygiene.md    # /repo-hygiene - codebase sweep
+├── hooks/                  # Auto-formatting hooks
+│   └── auto_format.py     # Runs ruff format after edits
+├── settings.json          # Team settings (permissions, hooks)
+├── settings.local.json    # Personal overrides (gitignored)
+└── WORKFLOW.md            # Detailed workflow documentation
+```
+
+### Installing Claude Code CLI
+
+**Step 1: Install Claude Code**
+```bash
+# npm (recommended)
+npm install -g @anthropic-ai/claude-code
+
+# or yarn
+yarn global add @anthropic-ai/claude-code
+
+# or pnpm
+pnpm add -g @anthropic-ai/claude-code
+```
+
+**Step 2: Authenticate**
+```bash
+claude login
+```
+
+**Step 3: Clone the repository (if not already done)**
+```bash
+git clone https://github.com/AllenCell/biofile-segmentation.git
+cd BFS
+```
+
+**Step 4: Verify setup**
+```bash
+# Start Claude Code in the project directory
+claude
+
+# Test that slash commands work
+/verify
+```
+
+That's it! All slash commands, permissions, and hooks are automatically loaded from `.claude/` in the repository.
+
+### Available Slash Commands
+
+| Command | Purpose | When to Use |
+|---------|---------|-------------|
+| `/verify` | Run tests, linting, type checking | Before every commit |
+| `/verify-app` | Actually use the Streamlit app | After UI/state changes |
+| `/simplify` | Clean up and refactor code | After feature complete |
+| `/commit-push-pr` | Commit and create/update PR | When ready to submit |
+| `/audit-deadcode` | Find unused code (4-phase workflow) | Before refactors, quarterly |
+| `/repo-hygiene` | Sweep for redundant code | Quarterly maintenance |
+
+### Standard Development Workflow
+
+Every commit and PR should go through the same process:
+
+```bash
+# 1. Make your changes
+# 2. Verify everything works
+/verify
+
+# 3. If you changed UI/Streamlit code
+/verify-app
+
+# 4. Clean up if needed
+/simplify
+/verify  # Re-verify after simplification
+
+# 5. Commit and create PR
+/commit-push-pr
+```
+
+### Syncing Between Machines
+
+Since all configuration is in git, syncing is automatic:
+
+```bash
+# On your other machine
+cd BFS
+git pull origin main  # or your feature branch
+
+# Start Claude Code - commands are ready
+claude
+```
+
+**Personal settings** (in `.claude/settings.local.json`) are gitignored and won't sync. This is intentional - use this file for machine-specific paths or personal preferences.
+
+### Workflow Documentation
+
+See **[.claude/WORKFLOW.md](.claude/WORKFLOW.md)** for:
+- Detailed command descriptions
+- Recommended workflows for different scenarios
+- Decision tree for which command to use
+- Command dependency diagrams
+- Common mistakes to avoid
+
+### Pre-Configured Permissions
+
+Team-shared permissions in `.claude/settings.json` allow common safe commands without prompts:
+- `pytest`, `ruff`, `mypy` - Testing and linting
+- `git add/commit/push` - Version control
+- `streamlit run` - App testing
+- All slash commands
+
+You won't be prompted for these operations, ensuring consistent workflow across all machines.
+
+### Auto-Formatting Hook
+
+A PostToolUse hook automatically runs `ruff format` after Claude edits Python files. This ensures:
+- Consistent formatting without manual intervention
+- No CI failures due to formatting issues
+- Team consistency across all contributors
 
 ---
 
@@ -379,7 +721,7 @@ pytest -m gui           # GUI tests
 - **Total Tests**: 151
 - **Coverage**: 92%
 - **Test Types**: Unit, Integration, GUI (AppTest + Selenium)
-- **CI/CD**: Multi-OS (Ubuntu, Windows, macOS), Python 3.12
+- **CI/CD**: Multi-OS (Ubuntu, Windows, macOS), Python 3.12-3.14
 
 See [TESTING.md](TESTING.md) for detailed testing documentation.
 

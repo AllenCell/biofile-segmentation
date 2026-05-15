@@ -1,0 +1,2204 @@
+"""
+Tracking Page for BFS2 Streamlit UI.
+
+Handles GPU-accelerated cell tracking with LAP solver configuration,
+mitosis detection, and comprehensive track filtering options.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import streamlit as st
+
+from ..params import get_param, get_params, set_param
+from ..state import add_completed_stage, get_state, is_stage_completed, set_state
+
+
+def render_parameter_guide():
+    """Render comprehensive tracking parameter tuning guide."""
+    st.markdown("""
+## Tracking Parameter Tuning Guide
+
+Tracking links segmented nuclei across timepoints using the **Linear Assignment Problem (LAP)**
+framework with IoU (Intersection over Union) matching. This guide explains each parameter
+and provides recommendations for different scenarios.
+
+---
+
+### Quick Start: Recommended Defaults
+
+For most 3D timelapse microscopy of nuclei:
+
+| Parameter | Recommended | Notes |
+|-----------|-------------|-------|
+| Search Radius | 20-50 px | ~2× typical nucleus diameter |
+| Gap Frames | 2-3 | Allow brief disappearances |
+| Solver Type | `gpu_lap` | Fastest for >64 nuclei/frame |
+| Distance Weight | 1.0 | Standard weighting |
+| Size Weight | 0.3-0.5 | Nuclei maintain size |
+| Allow Division | True | For proliferating cells |
+| Min Track Length | 3-5 | Remove spurious tracks |
+
+---
+
+### 1. LINKING TAB - Core Tracking Parameters
+
+#### Search Radius (pixels)
+**What it does:** Maximum distance (in pixels) to search for matching nuclei between frames.
+
+**How to set it:**
+- Measure typical nucleus diameter in your images (e.g., 15-25 pixels for 40x)
+- Set search radius to **1.5-2× nucleus diameter**
+- Too small → loses fast-moving cells, breaks tracks
+- Too large → incorrect matches between distant nuclei, slower processing
+
+**Typical values:**
+- Slow-moving cells (adherent): 15-30 px
+- Fast-moving cells (suspension): 40-80 px
+- Dense populations: Use smaller values to avoid cross-linking
+
+#### Gap Frames
+**What it does:** Maximum number of frames a nucleus can disappear and still be re-linked.
+
+**Why nuclei disappear:**
+- Z-drift moves nucleus out of focal plane temporarily
+- Segmentation fails for 1-2 frames (low contrast, noise)
+- Mitosis intermediate states
+
+**How to set it:**
+- 0 = No gap closing (strict frame-to-frame only)
+- 2-3 = Standard (handles brief segmentation failures)
+- 5+ = For very sparse data or large Z-drift
+
+**Trade-offs:**
+- Higher values → better track continuity, but risk incorrect re-linking
+- Lower values → more fragmented tracks, but higher confidence
+
+#### Max Gap Distance (pixels)
+**What it does:** Maximum distance for gap-closing links (can be larger than search radius).
+
+**How to set it:**
+- Typically 1.5-2× search radius
+- Accounts for displacement during gap period
+- Example: Search radius 30px, gap frames 3 → Max gap distance ~60-90px
+
+#### Use Physical Units
+**What it does:** Specify search radius in micrometers instead of pixels.
+
+**When to enable:**
+- Comparing datasets with different magnifications
+- Ensures consistent physical search distance regardless of pixel size
+- Requires correct pixel size metadata from Load Data stage
+
+#### Anisotropy Correction
+**What it does:** Accounts for different XY vs Z resolution (3D distance calculations).
+
+**Anisotropy Ratio = Z spacing / XY pixel size**
+
+**Typical values:**
+- 40x water immersion, 0.5µm Z-step, 0.16µm/px → ratio ≈ 3.1
+- 20x air, 1µm Z-step, 0.32µm/px → ratio ≈ 3.1
+- 60x oil, 0.3µm Z-step, 0.11µm/px → ratio ≈ 2.7
+
+**Effect:**
+- Enabled (correct ratio) → proper 3D distance weighting
+- Disabled → Z-movement weighted equally to XY (usually wrong)
+
+#### LAP Solver Configuration
+
+**Solver Types:**
+
+| Solver | When to Use | Speed |
+|--------|-------------|-------|
+| `lap` | Default CPU solver (lapjv package) | Fast for <100 nuclei |
+| `scipy` | Fallback if lapjv unavailable | Slower but reliable |
+| `gpu_lap` | GPU acceleration via CuPy | **Fastest for >64 nuclei** |
+
+**Block Size:**
+- How many objects to solve in one LAP block
+- Default 1000 is fine for most cases
+- Reduce if running out of GPU memory
+
+**Alternative Cost Factor:**
+- Penalty multiplier for starting/ending tracks vs. linking
+- 1.05 (default) = slight preference for continuing tracks
+- Higher (1.2-1.5) = stronger preference for track continuity
+- Lower (1.0) = no preference, more track fragmentation allowed
+
+---
+
+### 2. COST WEIGHTS TAB - Matching Criteria
+
+The tracker computes a **cost** for each potential link. Lower cost = better match.
+
+**Cost Formula:**
+```
+Total Cost = distance_weight × distance_cost
+           + size_weight × size_difference_cost
+           + intensity_weight × intensity_difference_cost
+           + shape_weight × shape_difference_cost
+           + overlap_weight × (1 - IoU)
+           + motion_weight × motion_prediction_error
+```
+
+#### Distance Weight (default: 1.0)
+**What it does:** How much spatial distance matters in matching.
+
+**Tuning:**
+- Higher (1.5-2.0) → Strongly prefer nearby matches
+- Lower (0.5) → Allow more distant matches if other features match
+- For dense populations, increase to prevent cross-linking
+
+#### Size Weight (default: 0.5)
+**What it does:** How much nucleus volume/area similarity matters.
+
+**Tuning:**
+- Higher (0.8-1.0) → Nuclei must be similar size to link
+- Lower (0.2-0.3) → Allow size changes (growth, cell cycle)
+- For dividing cells, keep moderate (daughters are smaller)
+
+#### Intensity Weight (default: 0.2)
+**What it does:** How much mean intensity similarity matters.
+
+**Tuning:**
+- Higher (0.5-0.8) → Nuclei must have similar brightness
+- Lower (0.1) → Ignore intensity variations
+- Useful when intensity is stable (constitutive marker)
+- Reduce if photobleaching or expression changes expected
+
+#### Shape Weight (default: 0.0)
+**What it does:** How much shape similarity matters (requires features).
+
+**When to enable:**
+- Nuclei have distinctive shapes
+- Shape is consistent across frames
+- Usually leave at 0 unless shapes are highly informative
+
+#### Overlap Weight (default: 0.0)
+**What it does:** Direct IoU (Intersection over Union) contribution.
+
+**Note:** IoU is already the primary matching criterion internally.
+This weight adds explicit IoU to the cost function for fine-tuning.
+
+**Tuning:**
+- 0.0 (default) = IoU used internally but not in explicit cost
+- 0.3-0.5 = Add explicit IoU preference to cost
+
+#### Motion Prediction Weight (default: 0.0)
+**What it does:** Uses velocity history to predict next position.
+
+**When to enable:**
+- Cells move in consistent directions (migration assays)
+- Reduces errors when cells cross paths
+- Requires track history (not useful for first few frames)
+
+#### Normalize Costs
+**What it does:** Scales each cost component to [0,1] before weighting.
+
+**Keep enabled (default)** to ensure weights are comparable across components.
+
+---
+
+### 3. DIVISION & MERGE TAB - Mitosis Detection
+
+#### Allow Cell Division
+**What it does:** Enables detection of mother→daughter cell divisions.
+
+**Enable for:**
+- Proliferating cell populations
+- Cell cycle studies
+- Lineage tracing
+
+**Disable for:**
+- Non-dividing cells (neurons, etc.)
+- Short timelapses where division is rare
+
+#### Division Penalty
+**What it does:** Cost added for division events (higher = fewer divisions detected).
+
+**Tuning:**
+- Lower (5-10) → More sensitive, detects more divisions (may include false positives)
+- Higher (15-25) → More conservative, only obvious divisions
+- Default 10.0 works for most cases
+
+#### Min Division Interval (frames)
+**What it does:** Minimum frames between successive divisions of same cell.
+
+**Biology:**
+- Most cells need 12-24 hours to divide again
+- At 5-min intervals: 144-288 frames
+- At 15-min intervals: 48-96 frames
+
+**Tuning:**
+- Set based on your imaging interval and expected cell cycle
+- Too low → false division chains
+- Too high → misses rapid dividers
+
+#### Max Daughter Cells
+**What it does:** Maximum daughters per division event.
+
+**Values:**
+- 2 (default) = Normal binary division
+- 3-4 = For multi-polar divisions (rare, usually errors)
+
+#### Division Size Ratio (min)
+**What it does:** Minimum daughter/mother size ratio to accept division.
+
+**Biology:**
+- Symmetric division → daughters ~50% of mother each (ratio ~0.4-0.5)
+- Asymmetric division → one daughter larger (ratio ~0.3)
+
+**Tuning:**
+- 0.3 (default) = Allow asymmetric divisions
+- 0.4-0.5 = Require more symmetric divisions
+
+#### Division Distance Factor
+**What it does:** Max daughter distance as multiple of mother radius.
+
+**Tuning:**
+- 1.5 (default) = Daughters must be close to mother position
+- 2.0-2.5 = Allow daughters to move further apart
+- For fast-moving cells, increase this value
+
+#### Detect Intensity Drop
+**What it does:** Use intensity decrease as division signal.
+
+**When to enable:**
+- Histone markers (H2B-GFP) where daughters are dimmer
+- DNA content markers that halve at division
+
+**When to disable:**
+- Membrane markers
+- Photobleaching present
+
+#### Allow Cell Merge
+**What it does:** Enables detection of two cells merging into one.
+
+**Rarely needed:**
+- Cell fusion events
+- Segmentation error correction
+
+**Usually disable** - true cell merges are rare in most assays.
+
+---
+
+### 4. POST-FILTERING TAB - Track Quality Control
+
+These filters run **after** tracking to remove poor-quality tracks.
+
+#### Minimum Track Length (frames)
+**What it does:** Remove tracks shorter than this duration.
+
+**Tuning:**
+- 3 (default) = Remove very transient tracks
+- 5-10 = For cleaner data, remove short artifacts
+- Higher = Only keep long, confident tracks
+
+**Trade-off:** Higher values lose real short-lived cells (apoptosis, leaving FOV)
+
+#### Maximum Track Length
+**What it does:** Remove suspiciously long tracks (0 = no limit).
+
+**When to use:**
+- Known artifact of tracking through dense regions
+- Usually leave at 0
+
+#### Min/Max Total Displacement
+**What it does:** Filter by how far the cell moved total.
+
+**Use cases:**
+- Remove stationary debris (min displacement > 5-10 px)
+- Remove erratically jumping tracks (max displacement)
+
+#### Must Start Before / Must End After Frame
+**What it does:** Keep only tracks present at specific timepoints.
+
+**Use cases:**
+- Ensure tracks span your analysis window
+- Must start before frame 5 = cells present from beginning
+- Must end after frame 95 = cells survive to end
+
+#### Max Gap Fraction
+**What it does:** Maximum fraction of track that can be gaps (missing detections).
+
+**Tuning:**
+- 0.2 (default) = 20% gaps allowed
+- 0.1 = Stricter, more continuous tracks required
+- 0.3-0.4 = More permissive for difficult data
+
+#### Remove Edge Tracks
+**What it does:** Remove tracks that touch image boundaries.
+
+**Enable for:**
+- Cells entering/leaving FOV cause artifacts
+- Clean lineage analysis
+
+**Disable for:**
+- When edge cells are scientifically relevant
+
+#### Remove Incomplete Tracks
+**What it does:** Remove tracks not spanning full time series.
+
+**Very strict** - only use for continuous lineage analysis.
+
+#### Remove Division Artifacts
+**What it does:** Remove very short daughter tracks after division.
+
+**Enable (default)** - catches segmentation errors near divisions.
+
+---
+
+### 5. PERFORMANCE TAB - Speed & Output
+
+#### Use GPU
+**What it does:** GPU acceleration for distance calculations and LAP solving.
+
+**Enable when:**
+- NVIDIA GPU with CuPy installed
+- >50 nuclei per frame
+- Large datasets
+
+**Disable when:**
+- No GPU available
+- Very small datasets (<50 nuclei)
+- Debugging (CPU easier to trace)
+
+#### GPU Device ID
+**What it does:** Which GPU to use (0 = first GPU).
+
+**For multi-GPU systems** - select GPU with most free memory.
+
+#### Worker Threads
+**What it does:** CPU parallelism for I/O and preprocessing.
+
+**Tuning:**
+- 4-8 for most systems
+- Match to CPU core count
+- Too high → memory contention
+
+#### Frames Per Chunk
+**What it does:** Batch size for processing frames together.
+
+**Tuning:**
+- 100 (default) for most datasets
+- Reduce for very large frames (>2000×2000×50)
+- Increase for small frames to reduce overhead
+
+#### Output Format
+**Options:**
+- `parquet` (default) - Fast, compressed, good for pandas
+- `csv` - Universal compatibility
+- `hdf5` - Large dataset support
+
+#### Save Lineage Tree
+**What it does:** Saves parent-daughter relationships.
+
+**Enable for:** Cell division analysis, lineage tracing
+**Disable for:** Simple tracking without division analysis
+
+---
+
+### Troubleshooting Common Issues
+
+| Problem | Likely Cause | Solution |
+|---------|--------------|----------|
+| Tracks break frequently | Search radius too small | Increase search radius |
+| Wrong nuclei linked | Search radius too large | Decrease search radius, increase distance weight |
+| Missing divisions | Division penalty too high | Lower division penalty |
+| False divisions | Division penalty too low | Increase division penalty, increase size ratio |
+| Tracks jump between cells | Dense population | Decrease search radius, increase distance weight |
+| Many short tracks | Noisy segmentation | Increase gap frames, lower min track length |
+| Slow processing | Too many nuclei for CPU | Enable GPU, use gpu_lap solver |
+
+---
+
+### Workflow for Parameter Optimization
+
+1. **Start with defaults** - they work for most nuclear tracking
+
+2. **Check search radius first:**
+   - Measure typical nucleus diameter
+   - Set search radius = 1.5-2× diameter
+   - Run on subset, check if tracks break
+
+3. **Adjust gap closing:**
+   - If tracks break during blur/drift → increase gap frames
+   - If wrong re-linking → decrease gap frames
+
+4. **Tune division detection (if needed):**
+   - Run, count detected divisions
+   - Too few → lower division penalty
+   - Too many → increase penalty, check size ratio
+
+5. **Apply post-filters:**
+   - Start permissive (low min length)
+   - Tighten based on track quality
+
+6. **Validate visually:**
+   - Use napari or other viewer to overlay tracks
+   - Check 10-20 random tracks for correctness
+    """)
+
+
+def render_track_page():
+    """Render the Tracking page."""
+    st.subheader("Tracking")
+
+    params = get_params()
+
+    # Check prerequisites
+    if not is_stage_completed("segmentation"):
+        st.warning("Please run segmentation first (Segment tab)")
+        st.info("Tracking requires segmentation masks.")
+        return
+
+    st.success("Segmentation complete - ready for tracking")
+
+    # ==================== PARAMETER TUNING GUIDE ====================
+    with st.expander("Parameter Tuning Guide", expanded=False):
+        render_parameter_guide()
+
+    # ==================== INPUT MASK SELECTION ====================
+    project_root = Path(get_state("project_root", "project"))
+    render_mask_folder_selection(params, project_root)
+
+    st.divider()
+
+    # ==================== AUTO-TUNE SECTION ====================
+    render_auto_tune_section(params, project_root)
+
+    st.divider()
+
+    # Create tabs for organized settings
+    tabs = st.tabs([
+        "Linking",
+        "Cost Weights",
+        "Division & Merge",
+        "Post-Filtering",
+        "Performance"
+    ])
+
+    # ==================== LINKING ====================
+    with tabs[0]:
+        render_linking_tab(params)
+
+    # ==================== COST WEIGHTS ====================
+    with tabs[1]:
+        render_cost_weights_tab(params)
+
+    # ==================== DIVISION & MERGE ====================
+    with tabs[2]:
+        render_division_merge_tab(params)
+
+    # ==================== POST-FILTERING ====================
+    with tabs[3]:
+        render_postfilter_tab(params)
+
+    # ==================== PERFORMANCE ====================
+    with tabs[4]:
+        render_performance_tab(params)
+
+    # ==================== RUN BUTTON ====================
+    st.divider()
+
+    project_root = Path(get_state("project_root", "project"))
+
+    col1, col2, col3, col4, col5 = st.columns(5)
+
+    with col1:
+        if st.button("Save Parameters", key="save_params_track", use_container_width=True):
+            from ..params import save_params_csv_simple
+            save_params_csv_simple()
+            st.success("Parameters saved")
+
+    with col2:
+        if st.button("Save & Run Tracking", type="primary", use_container_width=True):
+            from bfs2.utils.stop_flag import clear_stop
+
+            from ..params import save_params_csv_simple
+            save_params_csv_simple()
+            clear_stop(project_root)  # Clear any stale stop flag
+            run_tracking_action(params)
+
+    with col3:
+        if st.button("Stop Processing", key="stop_track", use_container_width=True):
+            from bfs2.utils.stop_flag import request_stop
+            request_stop(project_root)
+            st.warning("Stop requested - processing will stop after current task completes")
+
+    with col4:
+        skip_existing = st.checkbox(
+            "Skip if exists",
+            value=get_param(params, "track_skip_existing", False),
+            key="track_skip_existing",
+            help="Skip if tracking output already exists"
+        )
+        if skip_existing != get_param(params, "track_skip_existing", False):
+            set_param("track_skip_existing", str(skip_existing).lower(), save=True)
+
+    with col5:
+        debug_mode = st.checkbox(
+            "Debug Mode",
+            value=get_param(params, "track_debug", False),
+            key="track_debug",
+            help="Save intermediate outputs for debugging"
+        )
+        if debug_mode != get_param(params, "track_debug", False):
+            set_param("track_debug", str(debug_mode).lower(), save=True)
+
+
+def render_mask_folder_selection(params: dict, project_root: Path):
+    """Render the input mask folder selection UI."""
+    from bfs2.utils.folder_naming import scan_mask_directories
+
+    st.markdown("### Input Mask Selection")
+    st.caption("Select which segmentation output to use for tracking")
+
+    # Scan for available mask directories
+    available_masks = scan_mask_directories(project_root)
+
+    if not available_masks:
+        st.warning("No segmentation masks found in `segmented/` folder. Please run segmentation first.")
+        return
+
+    # Get current selection
+    current_selection = get_param(params, "track_masks_folder", None)
+
+    # Build options list
+    display_names = [name for name, _ in available_masks]
+    folder_paths = [path for _, path in available_masks]
+
+    # Try to find current selection in available options
+    try:
+        if current_selection and current_selection in folder_paths:
+            current_index = folder_paths.index(current_selection)
+        else:
+            # Default to first available option
+            current_index = 0
+    except ValueError:
+        current_index = 0
+
+    # Dropdown for mask folder selection
+    selected_display = st.selectbox(
+        "Segmentation Output",
+        options=display_names,
+        index=current_index,
+        key="track_masks_folder_select",
+        help="Select the segmentation output folder containing masks to track"
+    )
+
+    # Map display name back to folder path
+    selected_index = display_names.index(selected_display)
+    selected_path = folder_paths[selected_index]
+
+    # Save if changed
+    if selected_path != current_selection:
+        set_param("track_masks_folder", selected_path, save=True)
+
+    # Show the selected path
+    st.caption(f"Masks path: `{selected_path}`")
+
+    # Get nuclei channel index for filtering
+    nuclei_ch_idx = get_param(params, "nuclei_channel_index", None)
+    if nuclei_ch_idx is not None:
+        try:
+            nuclei_ch_idx = int(nuclei_ch_idx)
+        except (ValueError, TypeError):
+            nuclei_ch_idx = None
+
+    # Count mask files in the selected folder (filtered by nuclei channel)
+    masks_dir = project_root / selected_path
+    if masks_dir.exists():
+        from bfs2.tracking.file_utils import find_mask_files
+        mask_files = find_mask_files(masks_dir, channel_filter=nuclei_ch_idx)
+        mask_count = len(mask_files)
+
+        if mask_count > 0:
+            channel_info = f" (channel C{nuclei_ch_idx})" if nuclei_ch_idx is not None else " (all channels)"
+            st.info(f"Found {mask_count} nuclei mask files{channel_info}")
+        else:
+            if nuclei_ch_idx is not None:
+                st.warning(f"No mask files found for channel C{nuclei_ch_idx}. Check nuclei_channel_index in Load Data.")
+            else:
+                st.warning("No mask files found in selected folder")
+
+
+def render_auto_tune_section(params: dict, project_root: Path):
+    """Render the auto-tuning parameter estimation UI section."""
+    with st.expander("Auto-Tune Tracking Parameters", expanded=False):
+        st.markdown("""
+        **Automatically estimate optimal tracking parameters** from your data.
+
+        - **Static analysis** (~5 seconds): Estimates parameters from mask properties
+        - **Dynamic analysis** (~30 seconds): Runs fast first-pass tracking for motion statistics
+        """)
+
+        # Profile selection
+        profile_options = [
+            "auto - Auto-detect from data",
+            "slow_moving - Adherent cells, organoids",
+            "fast_moving - Suspension, migrating cells",
+            "dividing - Proliferating populations",
+            "non_dividing - Neurons, differentiated",
+            "dense - High cell density",
+            "sparse - Low cell density",
+        ]
+
+        col1, col2 = st.columns([2, 1])
+
+        with col1:
+            selected_profile_display = st.selectbox(
+                "Data Profile",
+                options=profile_options,
+                index=0,
+                key="autotune_profile_select",
+                help="Select a profile that matches your data type, or 'auto' to detect automatically"
+            )
+            # Extract profile name from display string
+            selected_profile = selected_profile_display.split(" - ")[0]
+
+        with col2:
+            run_dynamic = st.checkbox(
+                "Run Dynamic Tuning",
+                value=True,
+                key="autotune_run_dynamic",
+                help="Run first-pass tracking for motion statistics (more accurate but slower)"
+            )
+
+        # Get mask folder and channel info
+        track_masks_folder = get_param(params, "track_masks_folder", None)
+        nuclei_ch_idx = get_param(params, "nuclei_channel_index", None)
+        if nuclei_ch_idx is not None:
+            try:
+                nuclei_ch_idx = int(nuclei_ch_idx)
+            except (ValueError, TypeError):
+                nuclei_ch_idx = None
+
+        anisotropy_ratio = get_param(params, "anisotropy_ratio", None)
+        if anisotropy_ratio:
+            try:
+                anisotropy_ratio = float(anisotropy_ratio)
+            except (ValueError, TypeError):
+                anisotropy_ratio = None
+
+        # Auto-tune button
+        col_btn1, col_btn2 = st.columns([1, 2])
+        with col_btn1:
+            run_autotune = st.button(
+                "Auto-Tune",
+                type="primary",
+                use_container_width=True,
+                key="autotune_run_btn",
+            )
+
+        if run_autotune:
+            if not track_masks_folder:
+                st.error("Please select a mask folder first")
+            else:
+                masks_dir = project_root / track_masks_folder
+                if not masks_dir.exists():
+                    st.error(f"Mask folder not found: {masks_dir}")
+                else:
+                    _run_auto_tuning(
+                        masks_dir=masks_dir,
+                        profile=selected_profile,
+                        run_dynamic=run_dynamic,
+                        anisotropy_ratio=anisotropy_ratio,
+                        channel_filter=nuclei_ch_idx,
+                        params=params,
+                    )
+
+        # Display results if available
+        if "autotune_result" in st.session_state:
+            _render_autotune_results(params)
+
+        # Always show the refine from results section (independent of auto-tuning)
+        st.divider()
+        _render_refine_from_results_section(params, project_root)
+
+
+def _run_auto_tuning(
+    masks_dir: Path,
+    profile: str,
+    run_dynamic: bool,
+    anisotropy_ratio: float | None,
+    channel_filter: int | None,
+    params: dict,
+):
+    """Run auto-tuning and store results in session state."""
+    from bfs2.tracking.auto_tuner import run_auto_tuning
+
+    progress_bar = st.progress(0, text="Starting auto-tuning...")
+
+    def progress_callback(current: int, total: int, message: str):
+        progress_bar.progress(current / total, text=message)
+
+    try:
+        with st.spinner("Running auto-tuning..."):
+            result = run_auto_tuning(
+                mask_dir=masks_dir,
+                profile=profile,
+                run_dynamic=run_dynamic,
+                anisotropy_ratio=anisotropy_ratio,
+                channel_filter=channel_filter,
+                progress_callback=progress_callback,
+            )
+
+        # Store result in session state
+        st.session_state["autotune_result"] = result
+        progress_bar.progress(1.0, text="Auto-tuning complete!")
+
+        st.success(
+            f"Auto-tuning complete in {result.processing_time_seconds:.1f}s | "
+            f"Detected profile: **{result.detected_profile}** | "
+            f"Quality score: **{result.quality_score:.2f}**"
+        )
+
+    except Exception as e:
+        st.error(f"Auto-tuning failed: {e}")
+        import traceback
+        with st.expander("Error details"):
+            st.code(traceback.format_exc())
+
+
+def _render_autotune_results(params: dict):
+    """Render auto-tuning results with apply button."""
+
+    result = st.session_state.get("autotune_result")
+    if result is None:
+        return
+
+    # Get pixel size for display
+    voxel_xy_um = get_param(params, "voxel_xy_um", None)
+    if voxel_xy_um:
+        try:
+            voxel_xy_um = float(voxel_xy_um)
+        except (ValueError, TypeError):
+            voxel_xy_um = None
+
+    st.markdown("---")
+    st.markdown("### Estimated Parameters")
+
+    # Organize parameters by source
+    static_params = []
+    dynamic_params = []
+    profile_params = []
+    default_params = []
+
+    for name, est in result.parameters.items():
+        if name.startswith("_"):
+            continue  # Skip internal parameters
+        if est.source == "static":
+            static_params.append((name, est))
+        elif est.source == "dynamic":
+            dynamic_params.append((name, est))
+        elif est.source == "profile":
+            profile_params.append((name, est))
+        else:
+            default_params.append((name, est))
+
+    # Display parameters in columns
+    col1, col2 = st.columns(2)
+
+    with col1:
+        if static_params:
+            st.markdown("**From Mask Analysis (Static)**")
+            for name, est in static_params:
+                _render_parameter_estimate(name, est, voxel_xy_um)
+
+        if dynamic_params:
+            st.markdown("**From Motion Analysis (Dynamic)**")
+            for name, est in dynamic_params:
+                _render_parameter_estimate(name, est, voxel_xy_um)
+
+    with col2:
+        if profile_params:
+            st.markdown(f"**From Profile: {result.detected_profile}**")
+            for name, est in profile_params:
+                _render_parameter_estimate(name, est, voxel_xy_um)
+
+        if default_params:
+            with st.expander(f"**Defaults** ({len(default_params)} parameters)", expanded=False):
+                for name, est in default_params:
+                    _render_parameter_estimate(name, est, voxel_xy_um)
+
+    # Quality metrics
+    if result.quality_metrics:
+        with st.expander("Quality Metrics"):
+            metrics = result.quality_metrics
+            mcol1, mcol2, mcol3 = st.columns(3)
+            with mcol1:
+                st.metric("Track Continuity", f"{metrics.track_continuity:.2f}")
+                st.metric("Linked Fraction", f"{metrics.linked_fraction:.2f}")
+            with mcol2:
+                st.metric("Long Track Frac", f"{metrics.long_track_fraction:.2f}")
+                st.metric("Area Stability", f"{metrics.area_stability:.2f}")
+            with mcol3:
+                st.metric("Match Rate", f"{metrics.match_rate:.2f}")
+                st.metric("Quality Score", f"{result.quality_score:.2f}")
+
+    # Mask statistics
+    if result.mask_stats and result.mask_stats.total_objects > 0:
+        with st.expander("Mask Statistics"):
+            stats = result.mask_stats
+            scol1, scol2, scol3 = st.columns(3)
+            with scol1:
+                st.metric("Median Diameter", f"{stats.median_diameter:.1f} px")
+                st.metric("Effective 3D Diam", f"{stats.effective_3d_diameter:.1f} px")
+            with scol2:
+                st.metric("Objects/Frame", f"{stats.objects_per_frame:.1f}")
+                st.metric("Median Spacing", f"{stats.median_spacing:.1f} px")
+            with scol3:
+                st.metric("Volume CV", f"{stats.volume_cv:.2f}")
+                if stats.estimated_anisotropy_ratio:
+                    st.metric("Est. Anisotropy", f"{stats.estimated_anisotropy_ratio:.2f}")
+
+    # Motion statistics
+    if result.motion_stats and result.motion_stats.median_displacement > 0:
+        with st.expander("Motion Statistics"):
+            motion = result.motion_stats
+            mcol1, mcol2, mcol3 = st.columns(3)
+            with mcol1:
+                st.metric("Median Displacement", f"{motion.median_displacement:.2f} px")
+                st.metric("Mean Displacement", f"{motion.mean_displacement:.2f} px")
+            with mcol2:
+                st.metric("Displacement CV", f"{motion.displacement_cv:.2f}")
+                st.metric("95th %ile Disp", f"{motion.percentile_95_displacement:.2f} px")
+            with mcol3:
+                st.metric("Median Z Disp", f"{motion.median_z_displacement:.2f} slices")
+                st.metric("Directional Motion", "Yes" if motion.has_directional_motion else "No")
+
+    # Warnings
+    if result.warnings:
+        for warning in result.warnings:
+            st.warning(warning)
+
+    # Apply button
+    st.markdown("---")
+
+    # Show unit conversion info
+    voxel_xy_um = get_param(params, "voxel_xy_um", None)
+    if voxel_xy_um:
+        try:
+            voxel_xy_um = float(voxel_xy_um)
+            st.info(f"Pixel size: {voxel_xy_um:.4f} µm/px - values will be converted to physical units")
+        except (ValueError, TypeError):
+            st.warning("Pixel size not set - values will be in pixels only")
+    else:
+        st.warning("Pixel size not set - values will be in pixels only. Load an image with metadata to get µm conversion.")
+
+    col_apply1, col_apply2, col_apply3 = st.columns([1, 1, 2])
+
+    with col_apply1:
+        if st.button("Apply All Parameters", type="primary", use_container_width=True):
+            count = _apply_autotune_params(result, params, high_confidence_only=False)
+            st.success(f"Applied {count} parameters!")
+            st.rerun()
+
+    with col_apply2:
+        if st.button("Apply High-Confidence Only", use_container_width=True):
+            count = _apply_autotune_params(result, params, high_confidence_only=True)
+            st.success(f"Applied {count} high-confidence parameters!")
+            st.rerun()
+
+    with col_apply3:
+        if st.button("Clear Results", use_container_width=True):
+            if "autotune_result" in st.session_state:
+                del st.session_state["autotune_result"]
+            st.rerun()
+
+
+def _render_refine_from_results_section(params: dict, project_root: Path):
+    """Render the section to refine parameters from completed tracking results."""
+    st.markdown("### 🔄 Refine from Tracking Results")
+    st.markdown("""
+    After tracking completes, analyze the results to find parameter improvements.
+    This identifies patterns like:
+    - Objects that were close but not matched (suggests size weight is too high)
+    - High track fragmentation (suggests distance weight needs adjustment)
+    - Large displacement variability (suggests max jump factor adjustment)
+    """)
+
+    # Check for tracking output
+    track_masks_folder = get_param(params, "track_masks_folder", None)
+    track_output_folder = get_param(params, "track_output_folder", None)
+
+    # Find tracking JSON files - search multiple potential locations
+    tracking_jsons = []
+
+    # 1. Check explicit track output folder if set
+    if track_output_folder:
+        output_dir = project_root / track_output_folder
+        if output_dir.exists():
+            tracking_jsons.extend(output_dir.rglob("tracking_data.json"))
+
+    # 2. Check tracked/{masks_folder}_tracked pattern (tracking output in tracked/ subfolder)
+    if track_masks_folder and not tracking_jsons:
+        masks_path = project_root / track_masks_folder
+        # Tracked folder is in tracked/ subfolder (like preprocessed/ and segmented/)
+        tracked_dir = project_root / "tracked" / f"{masks_path.name}_tracked"
+        if tracked_dir.exists():
+            # Check for old structure with nested tracks/ subdir (backwards compatibility)
+            tracks_subdir = tracked_dir / "tracks"
+            if tracks_subdir.exists():
+                tracking_jsons.extend(tracks_subdir.rglob("tracking_data.json"))
+            else:
+                tracking_jsons.extend(tracked_dir.rglob("tracking_data.json"))
+
+    # 3. Check sibling "tracks" folder
+    if track_masks_folder and not tracking_jsons:
+        masks_path = project_root / track_masks_folder
+        tracks_dir = masks_path.parent / "tracks"
+        if tracks_dir.exists():
+            tracking_jsons.extend(tracks_dir.rglob("tracking_data.json"))
+
+    # 4. Broader search in project root for any tracking results
+    if not tracking_jsons:
+        # Search for any tracking_data.json in subdirectories containing "track"
+        for subdir in project_root.iterdir():
+            if subdir.is_dir() and "track" in subdir.name.lower():
+                tracking_jsons.extend(subdir.rglob("tracking_data.json"))
+
+    # Deduplicate
+    tracking_jsons = list(set(tracking_jsons))
+
+    if not tracking_jsons:
+        st.info("No tracking results found. Run tracking first, then analyze results here.")
+        return
+
+    # Select which tracking result to analyze
+    json_options = [str(p.relative_to(project_root)) for p in tracking_jsons]
+    selected_json = st.selectbox(
+        "Select Tracking Results",
+        options=json_options,
+        key="refine_tracking_json",
+        help="Choose which tracking output to analyze for refinement suggestions"
+    )
+
+    if st.button("Analyze and Suggest Refinements", type="secondary", use_container_width=True):
+        if selected_json:
+            json_path = project_root / selected_json
+            _run_refinement_analysis(json_path, params)
+
+    # Display refinement results if available
+    if "refinement_result" in st.session_state:
+        _render_refinement_results(st.session_state["refinement_result"], params)
+
+
+def _run_refinement_analysis(json_path: Path, params: dict):
+    """Run refinement analysis on tracking results."""
+    from bfs2.tracking.auto_tuner import refine_from_tracking_results
+
+    with st.spinner("Analyzing tracking results..."):
+        try:
+            # Build current params dict for comparison
+            current_params = {
+                "track_search_radius": get_param(params, "track_search_radius", 50.0),
+                "track_distance_weight": get_param(params, "track_distance_weight", 1.0),
+                "track_size_weight": get_param(params, "track_size_weight", 0.5),
+                "track_max_jump_factor": get_param(params, "track_max_jump_factor", 2.0),
+                "track_iou_threshold": get_param(params, "track_iou_threshold", 0.3),
+            }
+
+            result = refine_from_tracking_results(json_path, current_params)
+            st.session_state["refinement_result"] = result
+
+            if result.suggestions:
+                st.success(f"Found {len(result.suggestions)} refinement suggestions!")
+            else:
+                st.info("No refinements needed - tracking parameters look good!")
+
+        except Exception as e:
+            st.error(f"Analysis failed: {e}")
+            import traceback
+            with st.expander("Error details"):
+                st.code(traceback.format_exc())
+
+
+def _render_refinement_results(result, params: dict):
+    """Render refinement analysis results."""
+    st.markdown("---")
+
+    # Get pixel size for unit conversion
+    voxel_xy_um = get_param(params, "voxel_xy_um", None)
+    if voxel_xy_um:
+        try:
+            voxel_xy_um = float(voxel_xy_um)
+        except (ValueError, TypeError):
+            voxel_xy_um = None
+
+    # Quality assessment
+    assessment_color = "green" if "Good" in result.quality_assessment else (
+        "orange" if "Moderate" in result.quality_assessment else "red"
+    )
+    st.markdown(f"**Quality Assessment:** :{assessment_color}[{result.quality_assessment}]")
+
+    # Diagnostics
+    if result.diagnostics:
+        with st.expander("Tracking Diagnostics", expanded=False):
+            cols = st.columns(3)
+            diag = result.diagnostics
+            with cols[0]:
+                st.metric("Total Tracks", diag.get('total_tracks', 'N/A'))
+                st.metric("Avg Track Length", f"{diag.get('avg_track_length', 0):.1f}")
+            with cols[1]:
+                st.metric("Track Coverage", f"{diag.get('coverage', 0):.1%}" if 'coverage' in diag else "N/A")
+                st.metric("Fragmentation", f"{diag.get('track_fragmentation', 0):.1f}x" if 'track_fragmentation' in diag else "N/A")
+            with cols[2]:
+                # Show displacement in both px and µm
+                median_disp_px = diag.get('median_displacement', 0)
+                if voxel_xy_um:
+                    st.metric("Median Displacement", f"{median_disp_px * voxel_xy_um:.1f} µm ({median_disp_px:.1f} px)")
+                else:
+                    st.metric("Median Displacement", f"{median_disp_px:.1f} px")
+                st.metric("Median Area CV", f"{diag.get('median_area_cv', 0):.2f}")
+
+    # Suggestions
+    if result.suggestions:
+        st.markdown("**Suggested Parameter Changes:**")
+
+        for suggestion in result.suggestions:
+            priority_icon = "[HIGH]" if suggestion.priority == "high" else (
+                "[MED]" if suggestion.priority == "medium" else "[LOW]"
+            )
+
+            # Clean parameter name
+            display_name = suggestion.parameter.replace("track_", "").replace("_", " ").title()
+
+            # Format values - convert distance parameters to µm for display
+            current_val = suggestion.current_value
+            suggested_val = suggestion.suggested_value
+            unit = ""
+
+            if suggestion.parameter == "track_search_radius" and voxel_xy_um:
+                # Convert px to µm for display
+                current_val = current_val * voxel_xy_um if current_val else 0
+                suggested_val = suggested_val * voxel_xy_um if suggested_val else 0
+                unit = " µm"
+
+            # Format the values
+            if isinstance(suggested_val, float):
+                current_str = f"{current_val:.1f}{unit}"
+                suggested_str = f"{suggested_val:.1f}{unit}"
+            else:
+                current_str = f"{current_val}{unit}"
+                suggested_str = f"{suggested_val}{unit}"
+
+            with st.container():
+                st.markdown(f"{priority_icon} **{display_name}**: "
+                           f"`{current_str}` → `{suggested_str}`")
+                st.caption(f"_{suggestion.reason}_")
+                if suggestion.expected_impact:
+                    st.caption(f"Expected: _{suggestion.expected_impact}_")
+                st.markdown("")
+
+        # Apply refinements button
+        col1, col2 = st.columns([1, 1])
+        with col1:
+            if st.button("Apply All Refinements", type="primary", use_container_width=True):
+                _apply_refinement_suggestions(result.suggestions, params, voxel_xy_um)
+                st.success(f"Applied {len(result.suggestions)} refinements!")
+                st.rerun()
+        with col2:
+            if st.button("Clear Analysis", use_container_width=True):
+                if "refinement_result" in st.session_state:
+                    del st.session_state["refinement_result"]
+                st.rerun()
+    else:
+        st.success("No refinements needed - current parameters appear optimal for this data!")
+
+        if st.button("Clear Analysis", use_container_width=True):
+            if "refinement_result" in st.session_state:
+                del st.session_state["refinement_result"]
+            st.rerun()
+
+
+def _apply_refinement_suggestions(suggestions: list, params: dict, voxel_xy_um: float | None = None):
+    """Apply refinement suggestions to tracking parameters.
+
+    Parameters
+    ----------
+    suggestions : list
+        List of RefinementSuggestion objects.
+    params : dict
+        Current parameters dict.
+    voxel_xy_um : float | None
+        Pixel size in µm for unit conversion.
+    """
+    for suggestion in suggestions:
+        param_name = suggestion.parameter
+        value = suggestion.suggested_value  # This is in pixels from the analyzer
+
+        # Handle special cases for distance parameters
+        if param_name == "track_search_radius":
+            # The analyzer gives us pixels, but the UI uses µm
+            # Set the µm version (primary) and px version
+            if voxel_xy_um and voxel_xy_um > 0:
+                um_value = float(value) * voxel_xy_um
+                set_param("track_search_radius_um", um_value, save=True)
+                st.session_state["track_search_radius_um"] = um_value
+
+            # Also set pixel version
+            set_param("track_search_radius", float(value), save=True)
+            st.session_state["track_search_radius"] = float(value)
+            continue
+
+        if param_name == "track_distance_weight":
+            set_param("track_distance_weight", float(value), save=True)
+            st.session_state["track_distance_weight"] = float(value)
+            continue
+
+        if param_name == "track_size_weight":
+            set_param("track_size_weight", float(value), save=True)
+            st.session_state["track_size_weight"] = float(value)
+            continue
+
+        if param_name == "track_max_jump_factor":
+            set_param("track_max_jump_factor", float(value), save=True)
+            st.session_state["track_max_jump_factor"] = float(value)
+            continue
+
+        if param_name == "track_iou_threshold":
+            set_param("track_iou_threshold", float(value), save=True)
+            st.session_state["track_iou_threshold"] = float(value)
+            continue
+
+        # Generic case for other parameters
+        set_param(param_name, value, save=True)
+        st.session_state[param_name] = value
+
+
+def _render_parameter_estimate(name: str, est, voxel_xy_um: float | None = None):
+    """Render a single parameter estimate with confidence indicator."""
+    from bfs2.tracking.auto_tuner import Confidence
+
+    # Confidence indicators
+    if est.confidence == Confidence.HIGH:
+        conf_icon = "[HIGH]"
+    elif est.confidence == Confidence.MEDIUM:
+        conf_icon = "[MED]"
+    else:
+        conf_icon = "[LOW]"
+
+    # Format value - show both px and µm for distance parameters
+    if isinstance(est.value, float):
+        # Check if this is a distance parameter that should show µm
+        is_distance_param = name in ("track_search_radius", "track_max_gap_dist", "track_min_displacement", "track_max_displacement")
+        if is_distance_param and voxel_xy_um and voxel_xy_um > 0:
+            um_value = est.value * voxel_xy_um
+            value_str = f"{est.value:.1f} px ({um_value:.1f} µm)"
+        else:
+            value_str = f"{est.value:.2f}"
+    else:
+        value_str = str(est.value)
+
+    # Clean parameter name for display
+    display_name = name.replace("track_", "").replace("_", " ").title()
+
+    st.markdown(f"{conf_icon} **{display_name}**: `{value_str}`")
+    st.caption(f"    _{est.rationale}_")
+
+
+def _apply_autotune_params(result, params: dict, high_confidence_only: bool = False):
+    """Apply auto-tuned parameters to tracking settings."""
+    from bfs2.tracking.auto_tuner import Confidence
+
+    # Get pixel size for physical units conversion
+    voxel_xy_um = get_param(params, "voxel_xy_um", None)
+    if voxel_xy_um:
+        try:
+            voxel_xy_um = float(voxel_xy_um)
+        except (ValueError, TypeError):
+            voxel_xy_um = None
+
+    # Check if physical units mode is enabled
+    use_physical = get_param(params, "track_physical_units", False)
+    if isinstance(use_physical, str):
+        use_physical = use_physical.lower() == "true"
+
+    applied_count = 0
+
+    for name, est in result.parameters.items():
+        if name.startswith("_"):
+            continue  # Skip internal parameters
+
+        if high_confidence_only and est.confidence != Confidence.HIGH:
+            continue
+
+        value = est.value
+
+        # Handle special cases for distance parameters that need unit conversion
+        if name == "track_search_radius":
+            # Always set both pixel and µm versions
+            set_param("track_search_radius", float(value), save=True)
+            st.session_state["track_search_radius"] = float(value)
+
+            if voxel_xy_um and voxel_xy_um > 0:
+                search_radius_um = float(value) * voxel_xy_um
+                set_param("track_search_radius_um", search_radius_um, save=True)
+                st.session_state["track_search_radius_um"] = search_radius_um
+            applied_count += 1
+            continue
+
+        if name == "track_max_gap_dist":
+            # Always set both pixel and µm versions
+            set_param("track_max_gap_dist", float(value), save=True)
+            st.session_state["track_max_gap_dist"] = float(value)
+
+            if voxel_xy_um and voxel_xy_um > 0:
+                max_gap_um = float(value) * voxel_xy_um
+                set_param("track_max_gap_dist_um", max_gap_um, save=True)
+                st.session_state["track_max_gap_dist_um"] = max_gap_um
+            applied_count += 1
+            continue
+
+        # Convert value to appropriate type for storage
+        if isinstance(value, bool):
+            str_value = str(value)
+        elif isinstance(value, float):
+            str_value = str(value)
+        elif isinstance(value, int):
+            str_value = str(value)
+        else:
+            str_value = str(value)
+
+        # Set the parameter
+        set_param(name, str_value, save=True)
+
+        # Update session state for immediate UI update
+        # Use the actual value type for session state (widgets expect proper types)
+        st.session_state[name] = value
+        applied_count += 1
+
+    return applied_count
+
+
+def render_linking_tab(params: dict):
+    """Render linking parameters tab."""
+    st.markdown("### Basic Linking Parameters")
+
+    # Auto-estimate button
+    project_root = Path(get_state("project_root", "project"))
+    track_masks_folder = get_param(params, "track_masks_folder", None)
+    nuclei_ch_idx = get_param(params, "nuclei_channel_index", None)
+    if nuclei_ch_idx is not None:
+        try:
+            nuclei_ch_idx = int(nuclei_ch_idx)
+        except (ValueError, TypeError):
+            nuclei_ch_idx = None
+
+    # Get anisotropy ratio for 3D-aware estimation
+    anisotropy_ratio = get_param(params, "anisotropy_ratio", None)
+    if anisotropy_ratio:
+        try:
+            anisotropy_ratio = float(anisotropy_ratio)
+        except (ValueError, TypeError):
+            anisotropy_ratio = None
+
+    if st.button("Auto-estimate Search Radius", help="Estimate optimal search radius from nucleus sizes in masks (accounts for 3D anisotropy)"):
+        if track_masks_folder:
+            masks_dir = project_root / track_masks_folder
+            if masks_dir.exists():
+                with st.spinner("Analyzing nucleus sizes (3D with anisotropy correction)..."):
+                    try:
+                        from bfs2.tracking.file_utils import estimate_search_radius, find_mask_files
+                        mask_files = find_mask_files(masks_dir, channel_filter=nuclei_ch_idx)
+                        if mask_files:
+                            # Pass anisotropy_ratio for proper 3D estimation
+                            estimated_px = estimate_search_radius(
+                                [str(f) for f in mask_files[:3]],  # Use first 3 files
+                                anisotropy_ratio=anisotropy_ratio
+                            )
+                            if estimated_px:
+                                # Estimate avg_diameter from search_radius (search_radius = 2.5 * avg_diameter)
+                                avg_diameter_px = estimated_px / 2.5
+
+                                # Get pixel size for physical units conversion
+                                voxel_xy_um = get_param(params, "voxel_xy_um", None)
+                                if voxel_xy_um:
+                                    try:
+                                        voxel_xy_um = float(voxel_xy_um)
+                                    except (ValueError, TypeError):
+                                        voxel_xy_um = None
+
+                                # Calculate physical units values
+                                if voxel_xy_um and voxel_xy_um > 0:
+                                    avg_diameter_um = avg_diameter_px * voxel_xy_um
+                                    estimated_um = estimated_px * voxel_xy_um
+                                    max_gap_um = estimated_um * 2
+
+                                    aniso_info = f" (anisotropy={anisotropy_ratio:.2f})" if anisotropy_ratio else " (no anisotropy)"
+                                    st.success(f"Estimated effective 3D diameter: {avg_diameter_px:.1f} px ({avg_diameter_um:.1f} µm){aniso_info}")
+                                    st.info(f"Recommended search_radius: {estimated_px:.0f} px / {estimated_um:.1f} µm (2.5× diameter)")
+                                    st.info(f"Recommended max_gap_distance: {estimated_px * 2:.0f} px / {max_gap_um:.1f} µm")
+
+                                    # Update physical units params
+                                    set_param("track_search_radius_um", float(estimated_um), save=True)
+                                    set_param("track_max_gap_dist_um", float(max_gap_um), save=True)
+                                    # Directly set widget session state for immediate UI refresh
+                                    st.session_state["track_search_radius_um"] = float(estimated_um)
+                                    st.session_state["track_max_gap_dist_um"] = float(max_gap_um)
+                                else:
+                                    aniso_info = f" (anisotropy={anisotropy_ratio:.2f})" if anisotropy_ratio else " (no anisotropy)"
+                                    st.success(f"Estimated effective 3D diameter: {avg_diameter_px:.1f} px{aniso_info}")
+                                    st.info(f"Recommended search_radius: {estimated_px:.0f} px (2.5× diameter)")
+                                    st.info(f"Recommended max_gap_distance: {estimated_px * 2:.0f} px")
+                                    st.warning("Pixel size not set - cannot calculate µm values. Load an image with metadata to auto-populate voxel_xy_um.")
+
+                                # Update pixel params
+                                set_param("track_search_radius", float(estimated_px), save=True)
+                                set_param("track_max_gap_dist", float(estimated_px * 2), save=True)
+                                # Directly set widget session state for immediate UI refresh
+                                st.session_state["track_search_radius"] = float(estimated_px)
+                                st.session_state["track_max_gap_dist"] = float(estimated_px * 2)
+                                st.rerun()
+                            else:
+                                st.warning("Could not estimate - check mask files")
+                        else:
+                            st.warning("No mask files found")
+                    except Exception as e:
+                        st.error(f"Estimation failed: {e}")
+            else:
+                st.warning("Masks folder not found")
+        else:
+            st.warning("Select a mask folder first")
+
+    # Get pixel size for unit conversion
+    voxel_xy_um = get_param(params, "voxel_xy_um", None)
+    if voxel_xy_um:
+        try:
+            voxel_xy_um = float(voxel_xy_um)
+        except (ValueError, TypeError):
+            voxel_xy_um = None
+
+    # Physical units checkbox first
+    use_physical = st.checkbox(
+        "Use Physical Units (µm)",
+        value=get_param(params, "track_physical_units", False),
+        key="track_physical_units",
+        help="Use micrometers instead of pixels - scales with objective magnification"
+    )
+    if use_physical != get_param(params, "track_physical_units", False):
+        set_param("track_physical_units", str(use_physical).lower(), save=True)
+
+    if use_physical and not voxel_xy_um:
+        st.warning("Pixel size not set. Load an image with metadata to auto-populate voxel_xy_um for physical units.")
+
+    col1, col2 = st.columns(2)
+
+    with col1:
+        if use_physical:
+            # Physical units mode - µm inputs are primary
+            search_radius_um = st.number_input(
+                "Search Radius (µm)",
+                min_value=0.1,
+                max_value=500.0,
+                value=get_param(params, "track_search_radius_um", 25.0),
+                step=1.0,
+                key="track_search_radius_um",
+                help="Maximum distance to search for matching objects. Recommended: 1.5-2.5× nucleus diameter"
+            )
+            if search_radius_um != get_param(params, "track_search_radius_um", 25.0):
+                set_param("track_search_radius_um", search_radius_um, save=True)
+
+            # Show calculated pixel value (read-only)
+            if voxel_xy_um and voxel_xy_um > 0:
+                search_radius_px = search_radius_um / voxel_xy_um
+                st.caption(f"= {search_radius_px:.1f} pixels (at {voxel_xy_um} µm/px)")
+        else:
+            # Pixel mode
+            search_radius = st.number_input(
+                "Search Radius (pixels)",
+                min_value=1.0,
+                max_value=2000.0,
+                value=get_param(params, "track_search_radius", 50.0),
+                step=5.0,
+                key="track_search_radius",
+                help="Maximum distance to search for matching objects. Recommended: 1.5-2.5× nucleus diameter"
+            )
+            if search_radius != get_param(params, "track_search_radius", 50.0):
+                set_param("track_search_radius", search_radius, save=True)
+
+        # Gap frames (always in frames, not distance)
+        gap_frames = st.number_input(
+            "Gap Frames",
+            min_value=0,
+            max_value=20,
+            value=get_param(params, "track_gap_frames", 2),
+            key="track_gap_frames",
+            help="Maximum frames to skip when linking"
+        )
+        if gap_frames != get_param(params, "track_gap_frames", 2):
+            set_param("track_gap_frames", gap_frames, save=True)
+
+    with col2:
+        if use_physical:
+            # Physical units mode - µm inputs are primary
+            max_gap_dist_um = st.number_input(
+                "Max Gap Distance (µm)",
+                min_value=0.1,
+                max_value=1000.0,
+                value=get_param(params, "track_max_gap_dist_um", 50.0),
+                step=5.0,
+                key="track_max_gap_dist_um",
+                help="Maximum distance for gap closing. Recommended: 2-4× search radius"
+            )
+            if max_gap_dist_um != get_param(params, "track_max_gap_dist_um", 50.0):
+                set_param("track_max_gap_dist_um", max_gap_dist_um, save=True)
+
+            # Show calculated pixel value (read-only)
+            if voxel_xy_um and voxel_xy_um > 0:
+                max_gap_dist_px = max_gap_dist_um / voxel_xy_um
+                st.caption(f"= {max_gap_dist_px:.1f} pixels (at {voxel_xy_um} µm/px)")
+        else:
+            # Pixel mode
+            max_gap_distance = st.number_input(
+                "Max Gap Distance (pixels)",
+                min_value=1.0,
+                max_value=5000.0,
+                value=get_param(params, "track_max_gap_dist", 100.0),
+                step=10.0,
+                key="track_max_gap_dist",
+                help="Maximum distance for gap closing. Recommended: 2-4× search radius"
+            )
+            if max_gap_distance != get_param(params, "track_max_gap_dist", 100.0):
+                set_param("track_max_gap_dist", max_gap_distance, save=True)
+
+    st.divider()
+    st.markdown("### Anisotropy Correction")
+
+    anisotropy_enabled = st.checkbox(
+        "Enable Anisotropy Correction",
+        value=get_param(params, "track_anisotropy", True),
+        key="track_anisotropy",
+        help="Account for different XY vs Z resolution"
+    )
+    if anisotropy_enabled != get_param(params, "track_anisotropy", True):
+        set_param("track_anisotropy", str(anisotropy_enabled).lower(), save=True)
+
+    if anisotropy_enabled:
+        # Use anisotropy from load data metadata
+        aniso_ratio = float(get_param(params, "anisotropy_ratio", 3.077))
+        st.number_input(
+            "Anisotropy Ratio (Z/XY)",
+            value=aniso_ratio,
+            format="%.3f",
+            key="track_aniso_display",
+            disabled=True,
+            help="From Load Data metadata"
+        )
+        st.caption(f"Auto-populated from metadata: {aniso_ratio:.3f}")
+
+    st.divider()
+    st.markdown("### LAP Solver Configuration")
+
+    solver_type = st.selectbox(
+        "Solver Type",
+        options=["lap", "scipy", "gpu_lap"],
+        index=["lap", "scipy", "gpu_lap"].index(
+            get_param(params, "track_solver", "lap")
+        ),
+        key="track_solver",
+        help="lap: CPU Hungarian (lapjv), scipy: CPU fallback, gpu_lap: GPU-accelerated (faster for >64 nuclei)"
+    )
+    if solver_type != get_param(params, "track_solver", "lap"):
+        set_param("track_solver", solver_type, save=True)
+
+    col5, col6 = st.columns(2)
+
+    with col5:
+        block_size = st.number_input(
+            "Block Size",
+            min_value=100,
+            max_value=10000,
+            value=get_param(params, "track_block_size", 1000),
+            step=100,
+            key="track_block_size",
+            help="Objects per LAP solve block"
+        )
+        if block_size != get_param(params, "track_block_size", 1000):
+            set_param("track_block_size", block_size, save=True)
+
+    with col6:
+        alternative_cost = st.number_input(
+            "Alternative Cost Factor",
+            min_value=1.0,
+            max_value=10.0,
+            value=get_param(params, "track_alt_cost", 1.05),
+            step=0.05,
+            format="%.2f",
+            key="track_alt_cost",
+            help="Penalty for starting/ending tracks"
+        )
+        if alternative_cost != get_param(params, "track_alt_cost", 1.05):
+            set_param("track_alt_cost", alternative_cost, save=True)
+
+
+def render_cost_weights_tab(params: dict):
+    """Render cost weight configuration tab."""
+    st.markdown("### Linking Cost Weights")
+    st.caption("Adjust weights to prioritize different matching criteria")
+
+    col1, col2 = st.columns(2)
+
+    with col1:
+        distance_weight = st.slider(
+            "Distance Weight",
+            min_value=0.0,
+            max_value=5.0,
+            value=get_param(params, "track_distance_weight", 1.0),
+            step=0.1,
+            key="track_distance_weight",
+            help="Weight for spatial distance"
+        )
+        if distance_weight != get_param(params, "track_distance_weight", 1.0):
+            set_param("track_distance_weight", distance_weight, save=True)
+
+        size_weight = st.slider(
+            "Size Weight",
+            min_value=0.0,
+            max_value=5.0,
+            value=get_param(params, "track_size_weight", 0.5),
+            step=0.1,
+            key="track_size_weight",
+            help="Weight for size similarity"
+        )
+        if size_weight != get_param(params, "track_size_weight", 0.5):
+            set_param("track_size_weight", size_weight, save=True)
+
+        intensity_weight = st.slider(
+            "Intensity Weight",
+            min_value=0.0,
+            max_value=5.0,
+            value=get_param(params, "track_intensity_weight", 0.2),
+            step=0.1,
+            key="track_intensity_weight",
+            help="Weight for intensity similarity"
+        )
+        if intensity_weight != get_param(params, "track_intensity_weight", 0.2):
+            set_param("track_intensity_weight", intensity_weight, save=True)
+
+    with col2:
+        shape_weight = st.slider(
+            "Shape Weight",
+            min_value=0.0,
+            max_value=5.0,
+            value=get_param(params, "track_shape_weight", 0.0),
+            step=0.1,
+            key="track_shape_weight",
+            help="Weight for shape similarity (requires features)"
+        )
+        if shape_weight != get_param(params, "track_shape_weight", 0.0):
+            set_param("track_shape_weight", shape_weight, save=True)
+
+        overlap_weight = st.slider(
+            "Overlap Weight",
+            min_value=0.0,
+            max_value=5.0,
+            value=get_param(params, "track_overlap_weight", 0.0),
+            step=0.1,
+            key="track_overlap_weight",
+            help="Weight for mask overlap (IoU)"
+        )
+        if overlap_weight != get_param(params, "track_overlap_weight", 0.0):
+            set_param("track_overlap_weight", overlap_weight, save=True)
+
+        motion_weight = st.slider(
+            "Motion Prediction Weight",
+            min_value=0.0,
+            max_value=5.0,
+            value=get_param(params, "track_motion_weight", 0.0),
+            step=0.1,
+            key="track_motion_weight",
+            help="Weight for predicted motion (requires history)"
+        )
+        if motion_weight != get_param(params, "track_motion_weight", 0.0):
+            set_param("track_motion_weight", motion_weight, save=True)
+
+    st.divider()
+    st.markdown("### Cost Normalization")
+
+    normalize_costs = st.checkbox(
+        "Normalize Costs Per Feature",
+        value=get_param(params, "track_normalize_costs", True),
+        key="track_normalize_costs",
+        help="Normalize each cost component to [0,1] before weighting"
+    )
+    if normalize_costs != get_param(params, "track_normalize_costs", True):
+        set_param("track_normalize_costs", str(normalize_costs).lower(), save=True)
+
+    st.divider()
+    st.markdown("### Plausibility Gates")
+    st.caption("Constraints to reject implausible matches")
+
+    col1, col2 = st.columns(2)
+
+    with col1:
+        max_jump_factor = st.slider(
+            "Max Jump Factor",
+            min_value=1.0,
+            max_value=5.0,
+            value=float(get_param(params, "track_max_jump_factor", 2.0)),
+            step=0.1,
+            key="track_max_jump_factor",
+            help="Maximum displacement as multiple of search radius. Higher values allow larger jumps."
+        )
+        if max_jump_factor != float(get_param(params, "track_max_jump_factor", 2.0)):
+            set_param("track_max_jump_factor", max_jump_factor, save=True)
+
+        max_z_step_val = get_param(params, "track_max_z_step", None)
+        max_z_step_int = int(max_z_step_val) if max_z_step_val is not None else 5
+        max_z_step = st.number_input(
+            "Max Z Step",
+            min_value=1,
+            max_value=50,
+            value=max_z_step_int,
+            key="track_max_z_step",
+            help="Maximum Z-slice change per frame. Prevents matching across large Z jumps."
+        )
+        if max_z_step != max_z_step_int:
+            set_param("track_max_z_step", int(max_z_step), save=True)
+
+    with col2:
+        dist_weight = st.slider(
+            "Overlap Cost Distance Weight",
+            min_value=0.0,
+            max_value=1.0,
+            value=float(get_param(params, "track_dist_weight_in_cost", 0.5)),
+            step=0.05,
+            key="track_dist_weight_in_cost",
+            help="Weight for distance term in overlap cost: cost = (1-IoU) + w*(d/R). Lower values favor IoU."
+        )
+        if dist_weight != float(get_param(params, "track_dist_weight_in_cost", 0.5)):
+            set_param("track_dist_weight_in_cost", dist_weight, save=True)
+
+        z_scale = st.slider(
+            "Z-Scale (Anisotropy)",
+            min_value=1.0,
+            max_value=10.0,
+            value=float(get_param(params, "track_z_scale", 1.0)),
+            step=0.1,
+            key="track_z_scale",
+            help="Weight for Z-distance (anisotropy correction). Higher = Z movements cost more."
+        )
+        if z_scale != float(get_param(params, "track_z_scale", 1.0)):
+            set_param("track_z_scale", z_scale, save=True)
+
+
+def render_division_merge_tab(params: dict):
+    """Render division and merge handling tab."""
+    st.markdown("### Cell Division (Mitosis)")
+
+    allow_division = st.checkbox(
+        "Allow Cell Division",
+        value=get_param(params, "track_allow_division", True),
+        key="track_allow_division",
+        help="Enable tracking of dividing cells"
+    )
+    if allow_division != get_param(params, "track_allow_division", True):
+        set_param("track_allow_division", str(allow_division).lower(), save=True)
+
+    if allow_division:
+        col1, col2 = st.columns(2)
+
+        with col1:
+            division_penalty = st.number_input(
+                "Division Penalty",
+                min_value=0.0,
+                max_value=100.0,
+                value=get_param(params, "track_division_penalty", 10.0),
+                step=1.0,
+                key="track_division_penalty",
+                help="Cost penalty for division events"
+            )
+            if division_penalty != get_param(params, "track_division_penalty", 10.0):
+                set_param("track_division_penalty", division_penalty, save=True)
+
+            min_division_interval = st.number_input(
+                "Min Division Interval (frames)",
+                min_value=1,
+                max_value=100,
+                value=get_param(params, "track_min_div_interval", 5),
+                key="track_min_div_interval",
+                help="Minimum frames between divisions"
+            )
+            if min_division_interval != get_param(params, "track_min_div_interval", 5):
+                set_param("track_min_div_interval", min_division_interval, save=True)
+
+            max_daughters = st.number_input(
+                "Max Daughter Cells",
+                min_value=2,
+                max_value=4,
+                value=get_param(params, "track_max_daughters", 2),
+                key="track_max_daughters",
+                help="Maximum number of daughter cells per division"
+            )
+            if max_daughters != get_param(params, "track_max_daughters", 2):
+                set_param("track_max_daughters", max_daughters, save=True)
+
+        with col2:
+            division_size_ratio = st.slider(
+                "Division Size Ratio (min)",
+                min_value=0.1,
+                max_value=0.9,
+                value=get_param(params, "track_div_size_ratio", 0.3),
+                step=0.05,
+                key="track_div_size_ratio",
+                help="Min daughter/parent size ratio"
+            )
+            if division_size_ratio != get_param(params, "track_div_size_ratio", 0.3):
+                set_param("track_div_size_ratio", division_size_ratio, save=True)
+
+            division_distance_factor = st.slider(
+                "Division Distance Factor",
+                min_value=0.5,
+                max_value=3.0,
+                value=get_param(params, "track_div_dist_factor", 1.5),
+                step=0.1,
+                key="track_div_dist_factor",
+                help="Max daughter distance as factor of parent radius"
+            )
+            if division_distance_factor != get_param(params, "track_div_dist_factor", 1.5):
+                set_param("track_div_dist_factor", division_distance_factor, save=True)
+
+            use_intensity_drop = st.checkbox(
+                "Detect Intensity Drop",
+                value=get_param(params, "track_div_intensity_drop", False),
+                key="track_div_intensity_drop",
+                help="Use intensity decrease as division signal"
+            )
+            if use_intensity_drop != get_param(params, "track_div_intensity_drop", False):
+                set_param("track_div_intensity_drop", str(use_intensity_drop).lower(), save=True)
+
+    st.divider()
+    st.markdown("### Cell Merge")
+
+    allow_merge = st.checkbox(
+        "Allow Cell Merge",
+        value=get_param(params, "track_allow_merge", False),
+        key="track_allow_merge",
+        help="Enable tracking of merging cells"
+    )
+    if allow_merge != get_param(params, "track_allow_merge", False):
+        set_param("track_allow_merge", str(allow_merge).lower(), save=True)
+
+    if allow_merge:
+        col3, col4 = st.columns(2)
+
+        with col3:
+            merge_penalty = st.number_input(
+                "Merge Penalty",
+                min_value=0.0,
+                max_value=100.0,
+                value=get_param(params, "track_merge_penalty", 20.0),
+                step=1.0,
+                key="track_merge_penalty",
+            )
+            if merge_penalty != get_param(params, "track_merge_penalty", 20.0):
+                set_param("track_merge_penalty", merge_penalty, save=True)
+
+        with col4:
+            max_merge_parents = st.number_input(
+                "Max Merge Parents",
+                min_value=2,
+                max_value=4,
+                value=get_param(params, "track_max_merge_parents", 2),
+                key="track_max_merge_parents",
+            )
+            if max_merge_parents != get_param(params, "track_max_merge_parents", 2):
+                set_param("track_max_merge_parents", max_merge_parents, save=True)
+
+
+def render_postfilter_tab(params: dict):
+    """Render post-filtering options tab."""
+    st.markdown("### Track Length Filtering")
+
+    col1, col2 = st.columns(2)
+
+    with col1:
+        min_length = st.number_input(
+            "Minimum Track Length (frames)",
+            min_value=1,
+            max_value=100,
+            value=get_param(params, "track_min_length", 3),
+            key="track_min_length",
+            help="Remove tracks shorter than this"
+        )
+        if min_length != get_param(params, "track_min_length", 3):
+            set_param("track_min_length", min_length, save=True)
+
+        max_length = st.number_input(
+            "Maximum Track Length (0=unlimited)",
+            min_value=0,
+            max_value=10000,
+            value=get_param(params, "track_max_length", 0),
+            key="track_max_length",
+            help="Remove tracks longer than this (0 = no limit)"
+        )
+        if max_length != get_param(params, "track_max_length", 0):
+            set_param("track_max_length", max_length, save=True)
+
+    with col2:
+        min_displacement = st.number_input(
+            "Min Total Displacement (pixels)",
+            min_value=0.0,
+            max_value=1000.0,
+            value=get_param(params, "track_min_displacement", 0.0),
+            step=5.0,
+            key="track_min_displacement",
+            help="Remove stationary tracks"
+        )
+        if min_displacement != get_param(params, "track_min_displacement", 0.0):
+            set_param("track_min_displacement", min_displacement, save=True)
+
+        max_displacement = st.number_input(
+            "Max Total Displacement (0=unlimited)",
+            min_value=0.0,
+            max_value=10000.0,
+            value=get_param(params, "track_max_displacement", 0.0),
+            step=50.0,
+            key="track_max_displacement",
+            help="Remove fast-moving tracks (0 = no limit)"
+        )
+        if max_displacement != get_param(params, "track_max_displacement", 0.0):
+            set_param("track_max_displacement", max_displacement, save=True)
+
+    st.divider()
+    st.markdown("### Temporal Filtering")
+
+    col3, col4 = st.columns(2)
+
+    with col3:
+        must_start_before = st.number_input(
+            "Must Start Before Frame",
+            min_value=0,
+            max_value=1000,
+            value=get_param(params, "track_start_before", 0),
+            key="track_start_before",
+            help="Only keep tracks starting before this frame (0 = disabled)"
+        )
+        if must_start_before != get_param(params, "track_start_before", 0):
+            set_param("track_start_before", must_start_before, save=True)
+
+        must_end_after = st.number_input(
+            "Must End After Frame",
+            min_value=0,
+            max_value=1000,
+            value=get_param(params, "track_end_after", 0),
+            key="track_end_after",
+            help="Only keep tracks ending after this frame (0 = disabled)"
+        )
+        if must_end_after != get_param(params, "track_end_after", 0):
+            set_param("track_end_after", must_end_after, save=True)
+
+    with col4:
+        max_gap_fraction = st.slider(
+            "Max Gap Fraction",
+            min_value=0.0,
+            max_value=0.5,
+            value=get_param(params, "track_max_gap_frac", 0.2),
+            step=0.05,
+            key="track_max_gap_frac",
+            help="Max fraction of track that can be gaps"
+        )
+        if max_gap_fraction != get_param(params, "track_max_gap_frac", 0.2):
+            set_param("track_max_gap_frac", max_gap_fraction, save=True)
+
+    st.divider()
+    st.markdown("### Quality Filtering")
+
+    col5, col6 = st.columns(2)
+
+    with col5:
+        remove_edge_tracks = st.checkbox(
+            "Remove Edge Tracks",
+            value=get_param(params, "track_remove_edge", True),
+            key="track_remove_edge",
+            help="Remove tracks touching image edges"
+        )
+        if remove_edge_tracks != get_param(params, "track_remove_edge", True):
+            set_param("track_remove_edge", str(remove_edge_tracks).lower(), save=True)
+
+        remove_incomplete = st.checkbox(
+            "Remove Incomplete Tracks",
+            value=get_param(params, "track_remove_incomplete", False),
+            key="track_remove_incomplete",
+            help="Remove tracks not spanning full time series"
+        )
+        if remove_incomplete != get_param(params, "track_remove_incomplete", False):
+            set_param("track_remove_incomplete", str(remove_incomplete).lower(), save=True)
+
+    with col6:
+        remove_division_artifacts = st.checkbox(
+            "Remove Division Artifacts",
+            value=get_param(params, "track_remove_div_artifacts", True),
+            key="track_remove_div_artifacts",
+            help="Remove very short daughter tracks"
+        )
+        if remove_division_artifacts != get_param(params, "track_remove_div_artifacts", True):
+            set_param("track_remove_div_artifacts", str(remove_division_artifacts).lower(), save=True)
+
+
+def render_performance_tab(params: dict):
+    """Render performance settings tab."""
+    st.markdown("### GPU Settings")
+
+    col1, col2 = st.columns(2)
+
+    with col1:
+        use_gpu = st.checkbox(
+            "Use GPU",
+            value=get_param(params, "track_use_gpu", True),
+            key="track_use_gpu",
+            help="GPU acceleration for tracking"
+        )
+        if use_gpu != get_param(params, "track_use_gpu", True):
+            set_param("track_use_gpu", str(use_gpu).lower(), save=True)
+
+        if use_gpu:
+            gpu_device = st.number_input(
+                "GPU Device ID",
+                min_value=0,
+                max_value=7,
+                value=get_param(params, "track_gpu_device", 0),
+                key="track_gpu_device",
+            )
+            if gpu_device != get_param(params, "track_gpu_device", 0):
+                set_param("track_gpu_device", gpu_device, save=True)
+
+    with col2:
+        use_features = st.checkbox(
+            "Use Pre-computed Features",
+            value=get_param(params, "track_use_features", False),
+            key="track_use_features",
+            help="Use features from feature extraction stage"
+        )
+        if use_features != get_param(params, "track_use_features", False):
+            set_param("track_use_features", str(use_features).lower(), save=True)
+
+    st.divider()
+    st.markdown("### CPU Parallelism")
+
+    col3, col4 = st.columns(2)
+
+    with col3:
+        num_workers = st.number_input(
+            "Worker Threads",
+            min_value=1,
+            max_value=32,
+            value=get_param(params, "track_workers", 8),
+            key="track_workers",
+        )
+        if num_workers != get_param(params, "track_workers", 8):
+            set_param("track_workers", num_workers, save=True)
+
+        chunk_frames = st.number_input(
+            "Frames Per Chunk",
+            min_value=10,
+            max_value=1000,
+            value=get_param(params, "track_chunk_frames", 100),
+            step=10,
+            key="track_chunk_frames",
+            help="Frames to process together for efficiency"
+        )
+        if chunk_frames != get_param(params, "track_chunk_frames", 100):
+            set_param("track_chunk_frames", chunk_frames, save=True)
+
+    with col4:
+        prefetch = st.number_input(
+            "Prefetch Factor",
+            min_value=1,
+            max_value=10,
+            value=get_param(params, "track_prefetch", 2),
+            key="track_prefetch",
+        )
+        if prefetch != get_param(params, "track_prefetch", 2):
+            set_param("track_prefetch", prefetch, save=True)
+
+    st.divider()
+    st.markdown("### Output Options")
+
+    col5, col6 = st.columns(2)
+
+    with col5:
+        output_format = st.selectbox(
+            "Output Format",
+            options=["parquet", "csv", "hdf5"],
+            index=["parquet", "csv", "hdf5"].index(
+                get_param(params, "track_output_format", "parquet")
+            ),
+            key="track_output_format",
+        )
+        if output_format != get_param(params, "track_output_format", "parquet"):
+            set_param("track_output_format", output_format, save=True)
+
+        save_lineage = st.checkbox(
+            "Save Lineage Tree",
+            value=get_param(params, "track_save_lineage", True),
+            key="track_save_lineage",
+            help="Save parent-daughter relationships"
+        )
+        if save_lineage != get_param(params, "track_save_lineage", True):
+            set_param("track_save_lineage", str(save_lineage).lower(), save=True)
+
+    with col6:
+        save_cost_matrix = st.checkbox(
+            "Save Cost Matrices (Debug)",
+            value=get_param(params, "track_save_costs", False),
+            key="track_save_costs",
+            help="Save LAP cost matrices for debugging"
+        )
+        if save_cost_matrix != get_param(params, "track_save_costs", False):
+            set_param("track_save_costs", str(save_cost_matrix).lower(), save=True)
+
+
+def run_tracking_action(params: dict):
+    """Run tracking with current parameters."""
+    import traceback
+
+    from bfs2.api import run_tracking
+    from bfs2.types import TrackingRequest
+
+    project_root = Path(get_state("project_root", "project"))
+
+    # Get the mask folder from user selection (new parameter)
+    # Falls back to seg_output_folder for backwards compatibility
+    track_masks_folder = get_param(params, "track_masks_folder", None)
+    if track_masks_folder:
+        # Use the selected masks folder
+        masks_folder = track_masks_folder
+    else:
+        # Backwards compatibility: use seg_output_folder
+        seg_output_folder = get_param(params, "seg_output_folder", None) or get_state("seg_output_folder", "masks")
+        masks_folder = f"segmented/{seg_output_folder}" if not seg_output_folder.startswith("segmented/") else seg_output_folder
+
+    # Build tracking output folder name from masks folder (needed for skip-existing check)
+    from bfs2.utils.folder_naming import get_track_folder_name
+    # Extract the folder name (without segmented/ prefix) for output folder naming
+    masks_folder_name = masks_folder.replace("segmented/", "") if masks_folder.startswith("segmented/") else masks_folder
+    track_output_folder = get_track_folder_name(masks_folder_name)
+    # Tracking output goes to tracked/ subfolder (like preprocessed/ and segmented/)
+    track_output_dir = project_root / "tracked" / track_output_folder
+
+    # Check skip existing (using proper track folder name)
+    if get_param(params, "track_skip_existing", False):
+        # Check if any tracking_data.json exists in the track output folder
+        if track_output_dir.exists():
+            tracking_files = list(track_output_dir.rglob("tracking_data.json"))
+            if tracking_files:
+                st.warning("Tracking output exists. Skipping (disable 'Skip if exists' to override)")
+                return
+
+    with st.spinner("Running tracking..."):
+        try:
+            # Get nuclei channel index for filtering (only use nuclei masks, not cyto)
+            nuclei_ch_idx = get_param(params, "nuclei_channel_index", None)
+            if nuclei_ch_idx is not None:
+                try:
+                    nuclei_ch_idx = int(nuclei_ch_idx)
+                except (ValueError, TypeError):
+                    nuclei_ch_idx = None
+
+            # Handle physical units mode - convert µm to pixels
+            use_physical_units = get_param(params, "track_physical_units", False)
+            voxel_xy_um = get_param(params, "voxel_xy_um", None)
+            if voxel_xy_um:
+                try:
+                    voxel_xy_um = float(voxel_xy_um)
+                except (ValueError, TypeError):
+                    voxel_xy_um = None
+
+            if use_physical_units and voxel_xy_um and voxel_xy_um > 0:
+                # Convert µm values to pixels
+                search_radius_um = get_param(params, "track_search_radius_um", 25.0)
+                max_gap_dist_um = get_param(params, "track_max_gap_dist_um", 50.0)
+                search_radius_px = float(search_radius_um) / voxel_xy_um
+                max_gap_dist_px = float(max_gap_dist_um) / voxel_xy_um
+                st.info(f"Using physical units: search_radius={search_radius_um}µm ({search_radius_px:.1f}px), max_gap_dist={max_gap_dist_um}µm ({max_gap_dist_px:.1f}px)")
+            else:
+                # Use pixel values directly
+                search_radius_px = get_param(params, "track_search_radius", 50.0)
+                max_gap_dist_px = get_param(params, "track_max_gap_dist", 100.0)
+
+            request = TrackingRequest(
+                masks_dir=project_root / masks_folder,  # Use selected masks folder
+                output_dir=track_output_dir,  # Use named tracking output folder
+                nuclei_channel_index=nuclei_ch_idx,  # Filter to only nuclei channel masks
+                # Linking parameters (converted to pixels if physical units mode)
+                search_radius=float(search_radius_px),
+                max_displacement=float(max_gap_dist_px),
+                gap_frames=get_param(params, "track_gap_frames", 2),
+                min_track_length=get_param(params, "track_min_length", 3),
+                max_gap_distance=float(max_gap_dist_px),
+                physical_units=use_physical_units,
+                search_radius_um=get_param(params, "track_search_radius_um", 25.0),
+                # Anisotropy (from load data metadata)
+                anisotropy_enabled=get_param(params, "track_anisotropy", True),
+                anisotropy_ratio=float(get_param(params, "anisotropy_ratio", 3.077)),
+                auto_anisotropy=True,  # Always use metadata value
+                # Plausibility gates (used by overlap matcher)
+                max_jump_factor=float(get_param(params, "track_max_jump_factor", 2.0)),
+                max_z_step=get_param(params, "track_max_z_step", None),
+                z_scale=float(get_param(params, "track_z_scale", 1.0)),
+                dist_weight_in_cost=float(get_param(params, "track_dist_weight_in_cost", 0.5)),
+                # LAP Solver
+                solver_type=get_param(params, "track_solver", "lap"),
+                block_size=get_param(params, "track_block_size", 1000),
+                alternative_cost=get_param(params, "track_alt_cost", 1.05),
+                # Cost weights
+                distance_weight=get_param(params, "track_distance_weight", 1.0),
+                size_weight=get_param(params, "track_size_weight", 0.5),
+                intensity_weight=get_param(params, "track_intensity_weight", 0.2),
+                shape_weight=get_param(params, "track_shape_weight", 0.0),
+                overlap_weight=get_param(params, "track_overlap_weight", 0.0),
+                motion_weight=get_param(params, "track_motion_weight", 0.0),
+                normalize_costs=get_param(params, "track_normalize_costs", True),
+                # Division handling
+                allow_division=get_param(params, "track_allow_division", True),
+                division_penalty=get_param(params, "track_division_penalty", 10.0),
+                min_division_interval=get_param(params, "track_min_div_interval", 5),
+                max_daughters=get_param(params, "track_max_daughters", 2),
+                division_size_ratio=get_param(params, "track_div_size_ratio", 0.3),
+                division_distance_factor=get_param(params, "track_div_dist_factor", 1.5),
+                use_intensity_drop=get_param(params, "track_div_intensity_drop", False),
+                # Merge handling
+                allow_merge=get_param(params, "track_allow_merge", False),
+                merge_penalty=get_param(params, "track_merge_penalty", 20.0),
+                max_merge_parents=get_param(params, "track_max_merge_parents", 2),
+                # Post-filtering
+                max_track_length=get_param(params, "track_max_length", 0),
+                min_displacement=get_param(params, "track_min_displacement", 0.0),
+                max_displacement_filter=get_param(params, "track_max_displacement", 0.0),
+                must_start_before=get_param(params, "track_start_before", 0),
+                must_end_after=get_param(params, "track_end_after", 0),
+                max_gap_fraction=get_param(params, "track_max_gap_frac", 0.2),
+                remove_edge=get_param(params, "track_remove_edge", True),
+                remove_incomplete=get_param(params, "track_remove_incomplete", False),
+                remove_division_artifacts=get_param(params, "track_remove_div_artifacts", True),
+                # Processing options
+                use_gpu=get_param(params, "track_use_gpu", True),
+                gpu_device=get_param(params, "track_gpu_device", 0),
+                use_features=get_param(params, "track_use_features", False),
+                num_workers=get_param(params, "track_workers", 8),
+                chunk_frames=get_param(params, "track_chunk_frames", 100),
+                prefetch=get_param(params, "track_prefetch", 2),
+                # Output options
+                output_format=get_param(params, "track_output_format", "parquet"),
+                save_lineage=get_param(params, "track_save_lineage", True),
+                save_cost_matrix=get_param(params, "track_save_costs", False),
+            )
+
+            result = run_tracking(request)
+
+            if result.success:
+                st.success(f"Tracking complete! {result.num_tracks} tracks found")
+                set_state("tracking_result", result.to_dict())
+                add_completed_stage("tracking")
+            else:
+                st.error(f"Tracking failed: {result.error_message}")
+
+        except Exception as e:
+            st.error(f"Tracking error: {e}")
+            with st.expander("Error details"):
+                st.code(traceback.format_exc())

@@ -24,6 +24,7 @@ logger = logging.getLogger(__name__)
 try:
     from sklearn.impute import SimpleImputer
     from sklearn.preprocessing import MinMaxScaler, RobustScaler, StandardScaler
+
     HAS_SKLEARN = True
 except ImportError:
     HAS_SKLEARN = False
@@ -47,25 +48,53 @@ DEFAULT_EXCLUDE_PATTERNS = [
 # Feature groups for organization
 FEATURE_GROUPS = {
     "intensity": [
-        "int_mean", "int_std", "int_min", "int_max", "int_median",
-        "gpu_int_mean", "gpu_int_std", "gpu_int_min", "gpu_int_max",
+        "int_mean",
+        "int_std",
+        "int_min",
+        "int_max",
+        "int_median",
+        "gpu_int_mean",
+        "gpu_int_std",
+        "gpu_int_min",
+        "gpu_int_max",
     ],
     "morphology": [
-        "voxels", "area", "volume", "gpu_voxels",
-        "sphericity", "eccentricity", "compactness",
+        "voxels",
+        "area",
+        "volume",
+        "gpu_voxels",
+        "sphericity",
+        "eccentricity",
+        "compactness",
     ],
     "location": [
-        "centroid_z", "centroid_y", "centroid_x",
-        "gpu_centroid_z", "gpu_centroid_y", "gpu_centroid_x",
+        "centroid_z",
+        "centroid_y",
+        "centroid_x",
+        "gpu_centroid_z",
+        "gpu_centroid_y",
+        "gpu_centroid_x",
     ],
     "bounding_box": [
-        "bbox_zmin", "bbox_zmax", "bbox_ymin", "bbox_ymax", "bbox_xmin", "bbox_xmax",
-        "gpu_bbox_zmin", "gpu_bbox_zmax", "gpu_bbox_ymin", "gpu_bbox_ymax",
-        "gpu_bbox_xmin", "gpu_bbox_xmax",
+        "bbox_zmin",
+        "bbox_zmax",
+        "bbox_ymin",
+        "bbox_ymax",
+        "bbox_xmin",
+        "bbox_xmax",
+        "gpu_bbox_zmin",
+        "gpu_bbox_zmax",
+        "gpu_bbox_ymin",
+        "gpu_bbox_ymax",
+        "gpu_bbox_xmin",
+        "gpu_bbox_xmax",
     ],
     "texture": [
-        "texture_asm", "texture_contrast", "texture_correlation",
-        "texture_entropy", "texture_homogeneity",
+        "texture_asm",
+        "texture_contrast",
+        "texture_correlation",
+        "texture_entropy",
+        "texture_homogeneity",
     ],
 }
 
@@ -130,15 +159,21 @@ class FeatureLoader:
         else:
             self.feature_columns = [c for c in feature_columns if c in self.data.columns]
 
-        logger.info(
-            f"Loaded {len(self.data)} samples with {len(self.feature_columns)} features"
-        )
+        logger.info(f"Loaded {len(self.data)} samples with {len(self.feature_columns)} features")
 
     def _detect_id_columns(self) -> list[str]:
         """Auto-detect identifier columns."""
         id_patterns = [
-            "track_id", "object_id", "label_id", "timepoint", "position",
-            "scene_id", "channel", "file", "source", "image"
+            "track_id",
+            "object_id",
+            "label_id",
+            "timepoint",
+            "position",
+            "scene_id",
+            "channel",
+            "file",
+            "source",
+            "image",
         ]
         id_cols = []
         for col in self.data.columns:
@@ -150,28 +185,29 @@ class FeatureLoader:
     def get_primary_id_column(self) -> str:
         """Get the primary object identifier column name.
 
-        Returns 'track_id' if available (tracked data), otherwise 'object_id'
-        or 'label_id' for non-tracked segmentation data.
+        Returns 'object_id' (the mask label ID) which is the primary identifier.
+        Falls back to 'label_id' for legacy data. Note: 'track_id' is now only
+        available via a separate LUT from the tracking step.
 
         Returns
         -------
         str
             Column name to use as primary object identifier
         """
-        # Priority order: track_id (tracked) > object_id > label_id
-        for col in ["track_id", "object_id", "label_id"]:
+        # Priority order: object_id (mask label) > label_id (legacy) > track_id (backwards compat)
+        for col in ["object_id", "label_id", "track_id"]:
             if col in self.data.columns:
                 return col
         # Fallback - look for any column containing these patterns
         for col in self.data.columns:
             col_lower = col.lower()
-            if "track_id" in col_lower:
-                return col
             if "object_id" in col_lower:
                 return col
             if "label_id" in col_lower:
                 return col
-        raise ValueError("No object identifier column found (track_id, object_id, or label_id)")
+            if "track_id" in col_lower:
+                return col
+        raise ValueError("No object identifier column found (object_id, label_id, or track_id)")
 
     def _detect_feature_columns(self) -> list[str]:
         """Auto-detect feature columns (numeric, non-ID)."""
@@ -313,10 +349,7 @@ class FeatureLoader:
             For method chaining
         """
         if not HAS_SKLEARN:
-            raise ImportError(
-                "scikit-learn is required for imputation. "
-                "Install with: pip install scikit-learn"
-            )
+            raise ImportError("scikit-learn is required for imputation. Install with: pip install scikit-learn")
 
         logger.info(f"Imputing missing values with strategy='{strategy}'")
 
@@ -354,10 +387,7 @@ class FeatureLoader:
             For method chaining
         """
         if not HAS_SKLEARN:
-            raise ImportError(
-                "scikit-learn is required for normalization. "
-                "Install with: pip install scikit-learn"
-            )
+            raise ImportError("scikit-learn is required for normalization. Install with: pip install scikit-learn")
 
         logger.info(f"Normalizing features with method='{method}'")
 
@@ -419,7 +449,7 @@ class FeatureLoader:
 
         self.data = self.data[mask].reset_index(drop=True)
         n_removed = n_before - len(self.data)
-        logger.info(f"Removed {n_removed} outlier samples ({n_removed/n_before*100:.1f}%)")
+        logger.info(f"Removed {n_removed} outlier samples ({n_removed / n_before * 100:.1f}%)")
 
         return self
 
@@ -490,11 +520,13 @@ class FeatureLoader:
     def get_training_data(
         self,
         annotations,  # AnnotationManager or DataFrame
-        track_id_col: str = "track_id",
+        object_id_col: str = None,
         timepoint_col: str = "timepoint",
         scene_id_col: str = "scene_id",
         exclude_unlabeled: bool = True,
         timepoint_offset: int | None = None,
+        # Backwards compatibility alias
+        track_id_col: str = None,
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """
         Get training data by joining features with annotations.
@@ -503,8 +535,8 @@ class FeatureLoader:
         ----------
         annotations : AnnotationManager or DataFrame
             Annotations with class labels
-        track_id_col : str
-            Column name for track ID in features
+        object_id_col : str
+            Column name for object ID in features (auto-detect if None)
         timepoint_col : str
             Column name for timepoint in features
         scene_id_col : str
@@ -515,6 +547,8 @@ class FeatureLoader:
             Offset to add to annotation timepoints to match feature timepoints.
             If None, auto-detect based on min timepoint difference.
             Use 1 if features are 1-based and annotations are 0-based.
+        track_id_col : str, optional
+            Deprecated alias for object_id_col
 
         Returns
         -------
@@ -523,7 +557,7 @@ class FeatureLoader:
         y : np.ndarray
             Class labels (n_samples,)
         sample_ids : np.ndarray
-            Sample identifiers (n_samples, 2) with [track_id, timepoint]
+            Sample identifiers (n_samples, 2) with [object_id, timepoint]
         """
         # Convert annotations to DataFrame if needed
         if hasattr(annotations, "to_dataframe"):
@@ -531,13 +565,28 @@ class FeatureLoader:
         else:
             ann_df = annotations
 
+        # Determine object_id column - handle backwards compatibility
+        if object_id_col is None and track_id_col is not None:
+            object_id_col = track_id_col
+        elif object_id_col is None:
+            # Auto-detect from feature data
+            if "object_id" in self.data.columns:
+                object_id_col = "object_id"
+            elif "track_id" in self.data.columns:
+                object_id_col = "track_id"
+            else:
+                object_id_col = self.get_primary_id_column()
+
+        # Determine which column is in annotation data
+        ann_id_col = "object_id" if "object_id" in ann_df.columns else "track_id"
+
         # Ensure column types match
-        if track_id_col in self.data.columns:
-            self.data[track_id_col] = self.data[track_id_col].astype(int)
+        if object_id_col in self.data.columns:
+            self.data[object_id_col] = self.data[object_id_col].astype(int)
         if timepoint_col in self.data.columns:
             self.data[timepoint_col] = self.data[timepoint_col].astype(int)
-        if track_id_col in ann_df.columns:
-            ann_df[track_id_col] = ann_df[track_id_col].astype(int)
+        if ann_id_col in ann_df.columns:
+            ann_df[ann_id_col] = ann_df[ann_id_col].astype(int)
         if timepoint_col in ann_df.columns:
             ann_df[timepoint_col] = ann_df[timepoint_col].astype(int)
 
@@ -562,7 +611,11 @@ class FeatureLoader:
             logger.debug(f"Applied timepoint offset {timepoint_offset} to annotations")
 
         # Determine join columns - include scene_id if available in both
-        join_cols = [track_id_col, timepoint_col]
+        # Need to rename annotation ID column to match feature ID column for join
+        if ann_id_col != object_id_col and ann_id_col in ann_df.columns:
+            ann_df = ann_df.rename(columns={ann_id_col: object_id_col})
+
+        join_cols = [object_id_col, timepoint_col]
         use_scene_id = (
             scene_id_col in self.data.columns
             and scene_id_col in ann_df.columns
@@ -573,25 +626,22 @@ class FeatureLoader:
             join_cols.append(scene_id_col)
             logger.debug(f"Including scene_id column '{scene_id_col}' in join")
 
-        # Handle track-level annotations (timepoint=-1)
-        # Expand to all timepoints for that track
-        track_level = ann_df[ann_df[timepoint_col] == -1].copy()
+        # Handle object-level annotations (timepoint=-1)
+        # Expand to all timepoints for that object
+        object_level = ann_df[ann_df[timepoint_col] == -1].copy()
         timepoint_level = ann_df[ann_df[timepoint_col] != -1].copy()
 
-        if len(track_level) > 0:
-            # Get all timepoints for each track (optionally filtered by scene_id)
+        if len(object_level) > 0:
+            # Get all timepoints for each object (optionally filtered by scene_id)
             expanded_rows = []
-            for _, row in track_level.iterrows():
-                track_id = row[track_id_col]
+            for _, row in object_level.iterrows():
+                obj_id = row[object_id_col]
                 if use_scene_id:
                     scene_id = row[scene_id_col]
-                    track_data = self.data[
-                        (self.data[track_id_col] == track_id)
-                        & (self.data[scene_id_col] == scene_id)
-                    ]
+                    obj_data = self.data[(self.data[object_id_col] == obj_id) & (self.data[scene_id_col] == scene_id)]
                 else:
-                    track_data = self.data[self.data[track_id_col] == track_id]
-                for tp in track_data[timepoint_col].unique():
+                    obj_data = self.data[self.data[object_id_col] == obj_id]
+                for tp in obj_data[timepoint_col].unique():
                     new_row = row.copy()
                     new_row[timepoint_col] = tp
                     expanded_rows.append(new_row)
@@ -625,14 +675,18 @@ class FeatureLoader:
         # Debug logging
         logger.debug(f"Feature columns: {list(self.data.columns[:10])}...")
         logger.debug(f"Annotation columns: {list(ann_df.columns)}")
-        logger.debug(f"Feature track_ids sample: {self.data[track_id_col].head().tolist()}")
-        logger.debug(f"Annotation track_ids sample: {ann_df[track_id_col].head().tolist()}")
+        logger.debug(f"Feature object_ids sample: {self.data[object_id_col].head().tolist()}")
+        logger.debug(f"Annotation object_ids sample: {ann_df[object_id_col].head().tolist()}")
         logger.debug(f"Join columns: {join_cols}")
 
         # More detailed debug: show actual values being joined
         logger.info(f"Attempting join on columns: {join_cols}")
-        logger.info(f"Feature timepoint range (after any adjustments): {self.data[timepoint_col].min()}-{self.data[timepoint_col].max()}")
-        logger.info(f"Annotation timepoint range (after offset): {ann_df[timepoint_col].min()}-{ann_df[timepoint_col].max()}")
+        logger.info(
+            f"Feature timepoint range (after any adjustments): {self.data[timepoint_col].min()}-{self.data[timepoint_col].max()}"
+        )
+        logger.info(
+            f"Annotation timepoint range (after offset): {ann_df[timepoint_col].min()}-{ann_df[timepoint_col].max()}"
+        )
         if use_scene_id:
             logger.info(f"Feature scene_ids: {self.data[scene_id_col].unique().tolist()}")
             logger.info(f"Annotation scene_ids: {ann_df[scene_id_col].unique().tolist()}")
@@ -657,30 +711,23 @@ class FeatureLoader:
         if len(merged) == 0:
             logger.warning("No matching samples found between features and annotations")
             logger.warning(
-                f"Feature data has {len(self.data)} rows with {track_id_col} "
-                f"range [{self.data[track_id_col].min()}-{self.data[track_id_col].max()}]"
+                f"Feature data has {len(self.data)} rows with {object_id_col} "
+                f"range [{self.data[object_id_col].min()}-{self.data[object_id_col].max()}]"
             )
             logger.warning(
-                f"Annotation data has {len(ann_df)} rows with {track_id_col} "
-                f"range [{ann_df[track_id_col].min()}-{ann_df[track_id_col].max()}]"
+                f"Annotation data has {len(ann_df)} rows with {object_id_col} "
+                f"range [{ann_df[object_id_col].min()}-{ann_df[object_id_col].max()}]"
             )
             if use_scene_id:
-                logger.warning(
-                    f"Feature scene_ids: {self.data[scene_id_col].unique().tolist()}"
-                )
-                logger.warning(
-                    f"Annotation scene_ids: {ann_df[scene_id_col].unique().tolist()}"
-                )
+                logger.warning(f"Feature scene_ids: {self.data[scene_id_col].unique().tolist()}")
+                logger.warning(f"Annotation scene_ids: {ann_df[scene_id_col].unique().tolist()}")
             return np.array([]), np.array([]), np.array([])
 
         X = merged[self.feature_columns].values
         y = merged["class_id"].values.astype(int)
-        sample_ids = merged[[track_id_col, timepoint_col]].values
+        sample_ids = merged[[object_id_col, timepoint_col]].values
 
-        logger.info(
-            f"Created training data: {len(X)} samples, "
-            f"{len(np.unique(y))} classes"
-        )
+        logger.info(f"Created training data: {len(X)} samples, {len(np.unique(y))} classes")
 
         return X, y, sample_ids
 
@@ -695,9 +742,7 @@ class FeatureLoader:
         in the order corresponding to class_id values 0, 1, 2, etc.
         """
         if not hasattr(self, "_training_class_names"):
-            raise RuntimeError(
-                "get_training_class_names() must be called after get_training_data()"
-            )
+            raise RuntimeError("get_training_class_names() must be called after get_training_data()")
         return self._training_class_names.copy()
 
     def describe(self) -> pd.DataFrame:
@@ -714,7 +759,4 @@ class FeatureLoader:
 
     def __repr__(self) -> str:
         """String representation."""
-        return (
-            f"FeatureLoader({len(self.data)} samples, "
-            f"{len(self.feature_columns)} features)"
-        )
+        return f"FeatureLoader({len(self.data)} samples, {len(self.feature_columns)} features)"

@@ -267,10 +267,10 @@ def test_build_denoise_command_constant_mode(temp_output_dir, tmp_path):
         "denoise_black_offset": 100,
         "denoise_eval_mode": "slice",
         "save_raw": "False",
-        "const_raw_max": 2000,
-        "const_p99": 8000,
-        "const_out_min": 0,
-        "const_out_max": 65535,
+        "const_ch0_raw_max": 2000,
+        "const_ch0_p99": 8000,
+        "const_ch0_out_min": 0,
+        "const_ch0_out_max": 65535,
     }
 
     cmd = build_denoise_command(
@@ -283,10 +283,13 @@ def test_build_denoise_command_constant_mode(temp_output_dir, tmp_path):
     assert cmd is not None
     assert "--mode" in cmd
     assert "constant" in cmd
-    assert "--raw_max" in cmd
+    # Channel-specific flags (--ch0_raw_max instead of --raw_max)
+    assert "--ch0_raw_max" in cmd
     assert "2000" in cmd
-    assert "--p99" in cmd
-    assert "8000" in cmd
+    assert "--ch0_out_min" in cmd
+    assert "0" in cmd or "0.0" in cmd
+    assert "--ch0_out_max" in cmd
+    assert "65535" in cmd or "65535.0" in cmd
 
 
 @pytest.mark.unit

@@ -1,0 +1,681 @@
+"""
+Unified NumPy/CuPy Array Operations for BFS2.
+
+This module provides a unified interface for array operations that can
+run on either CPU (NumPy) or GPU (CuPy). It enables seamless switching
+between backends without code changes.
+
+Key Features:
+- Backend detection and selection
+- Array conversion between backends
+- Memory-efficient operations
+- Automatic fallback when GPU unavailable
+
+Usage:
+    from bfs2.utils.xp import get_array_module, asnumpy, to_backend
+
+    # Get array module for backend
+    xp = get_array_module("gpu")  # Returns cupy if available, else numpy
+
+    # Create array on appropriate backend
+    arr = xp.zeros((100, 100))
+
+    # Convert between backends
+    numpy_arr = asnumpy(arr)
+    gpu_arr = to_backend(arr, "gpu")
+"""
+
+from __future__ import annotations
+
+from typing import Any, Literal, TypeVar, Union
+
+import numpy as np
+
+__all__ = [
+    "HAS_CUPY",
+    "CUPY_AVAILABLE",  # Alias for HAS_CUPY
+    "get_array_module",
+    "get_array_module_from_array",
+    "get_scipy_ndimage",
+    "asnumpy",
+    "ascupy",
+    "to_backend",
+    "get_backend",
+    "Backend",
+    "ArrayLike",
+    "ensure_numpy_contiguous",
+    "ensure_gpu_contiguous",
+    "sync_gpu",
+    "get_gpu_memory_info",
+    "free_gpu_memory",
+    "ArrayBackend",
+    # GPU-aware convenience functions
+    "xp_percentile",
+    "xp_median",
+    "xp_mean",
+    "xp_std",
+    "xp_clip",
+    "xp_unique",
+    "xp_bincount",
+    "xp_ndimage_label",
+    "xp_any",
+    "xp_sum",
+    "xp_max",
+    "xp_min",
+]
+
+# Type definitions
+Backend = Literal["numpy", "cupy", "cpu", "gpu"]
+T = TypeVar("T")
+
+# Check for CuPy availability
+try:
+    import cupy as cp
+    HAS_CUPY = True
+
+    # Set up memory pool for better memory management
+    _mempool = cp.get_default_memory_pool()
+    _pinned_mempool = cp.get_default_pinned_memory_pool()
+
+except ImportError:
+    cp = None  # type: ignore
+    HAS_CUPY = False
+    _mempool = None
+    _pinned_mempool = None
+
+# Type alias that works with or without cupy
+if HAS_CUPY:
+    ArrayLike = Union[np.ndarray, "cp.ndarray"]
+else:
+    ArrayLike = np.ndarray
+
+
+def get_array_module(backend: Backend = "numpy") -> Any:
+    """
+    Get the array module for the specified backend.
+
+    Args:
+        backend: Backend to use ("numpy", "cupy", "cpu", "gpu")
+
+    Returns:
+        Array module (numpy or cupy)
+
+    Raises:
+        ImportError: If GPU requested but CuPy not available
+    """
+    backend = backend.lower()
+
+    if backend in ("cupy", "gpu"):
+        if not HAS_CUPY:
+            raise ImportError(
+                "CuPy not available. Install with: pip install cupy-cuda12x"
+            )
+        return cp
+    return np
+
+
+def get_backend(arr: ArrayLike) -> Backend:
+    """
+    Determine which backend an array is on.
+
+    Args:
+        arr: Input array
+
+    Returns:
+        Backend name ("numpy" or "cupy")
+    """
+    if HAS_CUPY and isinstance(arr, cp.ndarray):
+        return "cupy"
+    return "numpy"
+
+
+def get_array_module_from_array(arr: ArrayLike) -> Any:
+    """
+    Get the array module (numpy or cupy) based on the input array's type.
+
+    This inspects the array to determine which backend it's on and returns
+    the appropriate module. Useful for writing backend-agnostic code.
+
+    Args:
+        arr: Input array (NumPy or CuPy)
+
+    Returns:
+        numpy or cupy module
+
+    Example:
+        xp = get_array_module_from_array(arr)
+        result = xp.sum(arr)  # Uses cp.sum if arr is CuPy, np.sum otherwise
+    """
+    if HAS_CUPY and hasattr(arr, '__cuda_array_interface__'):
+        return cp
+    return np
+
+
+def get_scipy_ndimage(arr: ArrayLike) -> Any:
+    """
+    Get the appropriate scipy.ndimage module based on array backend.
+
+    Returns cupyx.scipy.ndimage for CuPy arrays, scipy.ndimage for NumPy.
+
+    Args:
+        arr: Input array to determine backend
+
+    Returns:
+        scipy.ndimage or cupyx.scipy.ndimage module
+    """
+    if HAS_CUPY and hasattr(arr, '__cuda_array_interface__'):
+        from cupyx.scipy import ndimage as cp_ndimage
+        return cp_ndimage
+    from scipy import ndimage
+    return ndimage
+
+
+def asnumpy(arr: ArrayLike) -> np.ndarray:
+    """
+    Convert array to NumPy (CPU).
+
+    This is a no-op if array is already NumPy.
+
+    Args:
+        arr: Input array (NumPy or CuPy)
+
+    Returns:
+        NumPy array
+    """
+    if HAS_CUPY and isinstance(arr, cp.ndarray):
+        return cp.asnumpy(arr)
+    return np.asarray(arr)
+
+
+def ascupy(arr: ArrayLike) -> Any:
+    """
+    Convert array to CuPy (GPU).
+
+    Args:
+        arr: Input array (NumPy or CuPy)
+
+    Returns:
+        CuPy array
+
+    Raises:
+        ImportError: If CuPy not available
+    """
+    if not HAS_CUPY:
+        raise ImportError("CuPy not available")
+
+    if isinstance(arr, cp.ndarray):
+        return arr
+    return cp.asarray(arr)
+
+
+def to_backend(arr: ArrayLike, backend: Backend) -> ArrayLike:
+    """
+    Convert array to specified backend.
+
+    Args:
+        arr: Input array
+        backend: Target backend ("numpy", "cupy", "cpu", "gpu")
+
+    Returns:
+        Array on target backend
+    """
+    backend = backend.lower()
+
+    if backend in ("cupy", "gpu"):
+        return ascupy(arr)
+    return asnumpy(arr)
+
+
+def ensure_numpy_contiguous(arr: ArrayLike) -> np.ndarray:
+    """
+    Ensure array is contiguous NumPy array.
+
+    Args:
+        arr: Input array
+
+    Returns:
+        Contiguous NumPy array
+    """
+    arr = asnumpy(arr)
+    if not arr.flags["C_CONTIGUOUS"]:
+        arr = np.ascontiguousarray(arr)
+    return arr
+
+
+def ensure_gpu_contiguous(arr: ArrayLike) -> Any:
+    """
+    Ensure array is contiguous GPU array.
+
+    Args:
+        arr: Input array
+
+    Returns:
+        Contiguous CuPy array
+    """
+    if not HAS_CUPY:
+        raise ImportError("CuPy not available")
+
+    arr = ascupy(arr)
+    if not arr.flags["C_CONTIGUOUS"]:
+        arr = cp.ascontiguousarray(arr)
+    return arr
+
+
+def sync_gpu() -> None:
+    """
+    Synchronize GPU stream.
+
+    Waits for all GPU operations to complete.
+    No-op if CuPy not available.
+    """
+    if HAS_CUPY:
+        cp.cuda.Stream.null.synchronize()
+
+
+def get_gpu_memory_info() -> dict:
+    """
+    Get GPU memory information.
+
+    Returns:
+        Dictionary with memory info:
+        - used_bytes: Memory currently in use
+        - total_bytes: Total GPU memory
+        - free_bytes: Available memory
+        - pool_used_bytes: Memory pool usage
+    """
+    if not HAS_CUPY:
+        return {
+            "available": False,
+            "used_bytes": 0,
+            "total_bytes": 0,
+            "free_bytes": 0,
+            "pool_used_bytes": 0,
+        }
+
+    try:
+        device = cp.cuda.Device()
+        free, total = device.mem_info
+
+        return {
+            "available": True,
+            "used_bytes": total - free,
+            "total_bytes": total,
+            "free_bytes": free,
+            "pool_used_bytes": _mempool.used_bytes() if _mempool else 0,
+        }
+    except Exception:
+        return {
+            "available": False,
+            "used_bytes": 0,
+            "total_bytes": 0,
+            "free_bytes": 0,
+            "pool_used_bytes": 0,
+        }
+
+
+def free_gpu_memory(full: bool = False) -> None:
+    """
+    Free GPU memory.
+
+    Args:
+        full: If True, free all cached memory. If False, free only unused blocks.
+    """
+    if not HAS_CUPY:
+        return
+
+    if _mempool:
+        if full:
+            _mempool.free_all_blocks()
+        else:
+            _mempool.free_all_free()
+
+    if _pinned_mempool and full:
+        _pinned_mempool.free_all_blocks()
+
+
+class ArrayBackend:
+    """
+    Context manager for temporarily switching array backend.
+
+    Usage:
+        with ArrayBackend("gpu") as xp:
+            arr = xp.zeros((100, 100))
+            result = some_operation(arr)
+    """
+
+    def __init__(self, backend: Backend):
+        self.backend = backend
+        self.xp = None
+
+    def __enter__(self) -> Any:
+        self.xp = get_array_module(self.backend)
+        return self.xp
+
+    def __exit__(self, *args) -> None:
+        # Sync GPU on exit if using GPU
+        if self.backend in ("gpu", "cupy"):
+            sync_gpu()
+
+
+def array_like_to_numpy(arr: Any) -> np.ndarray:
+    """
+    Convert any array-like to numpy.
+
+    Handles: NumPy arrays, CuPy arrays, lists, tuples, pandas Series
+
+    Args:
+        arr: Array-like object
+
+    Returns:
+        NumPy array
+    """
+    if isinstance(arr, np.ndarray):
+        return arr
+
+    if HAS_CUPY and isinstance(arr, cp.ndarray):
+        return cp.asnumpy(arr)
+
+    # Try pandas
+    try:
+        import pandas as pd
+        if isinstance(arr, (pd.Series, pd.DataFrame)):
+            return arr.values
+    except ImportError:
+        pass
+
+    return np.asarray(arr)
+
+
+def batch_to_gpu(
+    arrays: list,
+    max_memory_fraction: float = 0.8,
+) -> tuple:
+    """
+    Transfer multiple arrays to GPU with memory checking.
+
+    Args:
+        arrays: List of NumPy arrays to transfer
+        max_memory_fraction: Maximum fraction of GPU memory to use
+
+    Returns:
+        Tuple of (gpu_arrays, success)
+
+    Note:
+        Returns original arrays if transfer fails or GPU unavailable.
+    """
+    if not HAS_CUPY:
+        return arrays, False
+
+    # Check memory requirements
+    total_bytes = sum(arr.nbytes for arr in arrays)
+    mem_info = get_gpu_memory_info()
+
+    if total_bytes > mem_info["free_bytes"] * max_memory_fraction:
+        return arrays, False
+
+    try:
+        gpu_arrays = [cp.asarray(arr) for arr in arrays]
+        return gpu_arrays, True
+    except Exception:
+        return arrays, False
+
+
+def batch_to_cpu(arrays: list) -> list:
+    """
+    Transfer multiple arrays from GPU to CPU.
+
+    Args:
+        arrays: List of arrays (NumPy or CuPy)
+
+    Returns:
+        List of NumPy arrays
+    """
+    return [asnumpy(arr) for arr in arrays]
+
+
+# =============================================================================
+# GPU-Aware Convenience Functions
+# =============================================================================
+# These functions automatically use CuPy if the input array is on GPU,
+# otherwise fall back to NumPy. This enables writing backend-agnostic code.
+
+
+def xp_percentile(
+    arr: ArrayLike,
+    q: float | list | np.ndarray,
+    axis: int | tuple | None = None,
+) -> ArrayLike:
+    """
+    Compute percentile using appropriate backend based on input array.
+
+    Uses CuPy if input is a CuPy array, NumPy otherwise.
+
+    Args:
+        arr: Input array
+        q: Percentile(s) to compute (0-100)
+        axis: Axis or axes along which to compute
+
+    Returns:
+        Percentile value(s), on same backend as input
+    """
+    xp = get_array_module_from_array(arr)
+    return xp.percentile(arr, q, axis=axis)
+
+
+def xp_median(
+    arr: ArrayLike,
+    axis: int | tuple | None = None,
+) -> ArrayLike:
+    """
+    Compute median using appropriate backend based on input array.
+
+    Args:
+        arr: Input array
+        axis: Axis or axes along which to compute median
+
+    Returns:
+        Median value(s), on same backend as input
+    """
+    xp = get_array_module_from_array(arr)
+    return xp.median(arr, axis=axis)
+
+
+def xp_mean(
+    arr: ArrayLike,
+    axis: int | tuple | None = None,
+    dtype: Any | None = None,
+) -> ArrayLike:
+    """
+    Compute mean using appropriate backend based on input array.
+
+    Args:
+        arr: Input array
+        axis: Axis or axes along which to compute mean
+        dtype: Type to use for computing mean
+
+    Returns:
+        Mean value(s), on same backend as input
+    """
+    xp = get_array_module_from_array(arr)
+    return xp.mean(arr, axis=axis, dtype=dtype)
+
+
+def xp_std(
+    arr: ArrayLike,
+    axis: int | tuple | None = None,
+    ddof: int = 0,
+) -> ArrayLike:
+    """
+    Compute standard deviation using appropriate backend based on input array.
+
+    Args:
+        arr: Input array
+        axis: Axis or axes along which to compute std
+        ddof: Delta degrees of freedom
+
+    Returns:
+        Std value(s), on same backend as input
+    """
+    xp = get_array_module_from_array(arr)
+    return xp.std(arr, axis=axis, ddof=ddof)
+
+
+def xp_sum(
+    arr: ArrayLike,
+    axis: int | tuple | None = None,
+    dtype: Any | None = None,
+) -> ArrayLike:
+    """
+    Compute sum using appropriate backend based on input array.
+
+    Args:
+        arr: Input array
+        axis: Axis or axes along which to compute sum
+        dtype: Type for the output
+
+    Returns:
+        Sum value(s), on same backend as input
+    """
+    xp = get_array_module_from_array(arr)
+    return xp.sum(arr, axis=axis, dtype=dtype)
+
+
+def xp_min(
+    arr: ArrayLike,
+    axis: int | tuple | None = None,
+) -> ArrayLike:
+    """
+    Compute minimum using appropriate backend based on input array.
+
+    Args:
+        arr: Input array
+        axis: Axis or axes along which to find minimum
+
+    Returns:
+        Min value(s), on same backend as input
+    """
+    xp = get_array_module_from_array(arr)
+    return xp.min(arr, axis=axis)
+
+
+def xp_max(
+    arr: ArrayLike,
+    axis: int | tuple | None = None,
+) -> ArrayLike:
+    """
+    Compute maximum using appropriate backend based on input array.
+
+    Args:
+        arr: Input array
+        axis: Axis or axes along which to find maximum
+
+    Returns:
+        Max value(s), on same backend as input
+    """
+    xp = get_array_module_from_array(arr)
+    return xp.max(arr, axis=axis)
+
+
+def xp_any(
+    arr: ArrayLike,
+    axis: int | tuple | None = None,
+) -> ArrayLike:
+    """
+    Test whether any array element evaluates to True using appropriate backend.
+
+    Args:
+        arr: Input array
+        axis: Axis or axes along which to test
+
+    Returns:
+        Boolean result, on same backend as input
+    """
+    xp = get_array_module_from_array(arr)
+    return xp.any(arr, axis=axis)
+
+
+def xp_clip(
+    arr: ArrayLike,
+    a_min: float | int | ArrayLike | None,
+    a_max: float | int | ArrayLike | None,
+    out: ArrayLike | None = None,
+) -> ArrayLike:
+    """
+    Clip array values using appropriate backend based on input array.
+
+    Args:
+        arr: Input array
+        a_min: Minimum value (or None for no minimum)
+        a_max: Maximum value (or None for no maximum)
+        out: Output array (must be same backend as input)
+
+    Returns:
+        Clipped array, on same backend as input
+    """
+    xp = get_array_module_from_array(arr)
+    return xp.clip(arr, a_min, a_max, out=out)
+
+
+def xp_unique(
+    arr: ArrayLike,
+    return_counts: bool = False,
+    return_inverse: bool = False,
+) -> ArrayLike | tuple:
+    """
+    Find unique elements using appropriate backend based on input array.
+
+    Args:
+        arr: Input array
+        return_counts: If True, also return counts of each unique value
+        return_inverse: If True, also return indices to reconstruct arr
+
+    Returns:
+        Unique values (and optionally counts/inverse), on same backend as input
+    """
+    xp = get_array_module_from_array(arr)
+    return xp.unique(arr, return_counts=return_counts, return_inverse=return_inverse)
+
+
+def xp_bincount(
+    arr: ArrayLike,
+    weights: ArrayLike | None = None,
+    minlength: int = 0,
+) -> ArrayLike:
+    """
+    Count occurrences of each value using appropriate backend.
+
+    Args:
+        arr: Input array of non-negative integers
+        weights: Weights for each value (optional)
+        minlength: Minimum number of bins
+
+    Returns:
+        Bin counts, on same backend as input
+    """
+    xp = get_array_module_from_array(arr)
+    return xp.bincount(arr, weights=weights, minlength=minlength)
+
+
+def xp_ndimage_label(
+    binary_arr: ArrayLike,
+    structure: ArrayLike | None = None,
+) -> tuple:
+    """
+    Label connected components using appropriate backend.
+
+    Uses cupyx.scipy.ndimage.label for CuPy arrays (GPU-accelerated),
+    scipy.ndimage.label for NumPy arrays.
+
+    Args:
+        binary_arr: Binary input array
+        structure: Structuring element defining connectivity
+
+    Returns:
+        Tuple of (labeled_array, num_features)
+    """
+    ndimage = get_scipy_ndimage(binary_arr)
+    return ndimage.label(binary_arr, structure=structure)
+
+
+# Alias for backward compatibility
+CUPY_AVAILABLE = HAS_CUPY

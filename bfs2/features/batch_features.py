@@ -8,6 +8,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import numpy as np
 import pandas as pd
 
 if TYPE_CHECKING:
@@ -203,6 +204,11 @@ def features_batch_from_csv(
 
         return scene_folders
 
+    def _extract_scene_number(subfolder_name: str) -> int | None:
+        """Extract scene number from subfolder name like 'filename_S0' -> 0."""
+        match = re.search(r'_[Ss](\d+)$', subfolder_name)
+        return int(match.group(1)) if match else None
+
     # Initialize batch logger
     logger_obj = BatchProcessingLogger(log_dir=str(output_base_dir.parent / "logs"))
 
@@ -232,24 +238,40 @@ def features_batch_from_csv(
 
     project_root = output_base_dir.parent
 
-    # Determine the tracked directory
-    # Priority: 1) {track_input_source}_tracked, 2) TRACK (legacy), 3) auto-detect
+    # Determine the tracked directory (now in tracked/ subfolder)
+    # Priority: 1) tracked/{track_input_source}_tracked, 2) auto-detect in tracked/, 3) legacy locations
+    tracked_root = project_root / "tracked"
     if track_input_source:
-        track_base_dir = project_root / f"{track_input_source}_tracked"
+        track_base_dir = tracked_root / f"{track_input_source}_tracked"
     else:
-        # Try to auto-detect tracked directory
-        track_base_dir = project_root / "TRACK"  # Legacy fallback
+        # Try to auto-detect tracked directory in tracked/ folder
+        track_base_dir = None
 
-        # Look for *_tracked directories
-        if not track_base_dir.exists():
+        if tracked_root.exists():
             tracked_dirs = sorted([
-                d for d in project_root.iterdir()
+                d for d in tracked_root.iterdir()
                 if d.is_dir() and d.name.endswith("_tracked")
             ])
             if tracked_dirs:
                 track_base_dir = tracked_dirs[-1]  # Use most recent/last one
                 if output_callback:
                     output_callback(f"[Batch Features] Auto-detected track dir: {track_base_dir.name}")
+
+        # Legacy fallback: check project root for *_tracked or TRACK
+        if not track_base_dir or not track_base_dir.exists():
+            legacy_track = project_root / "TRACK"
+            if legacy_track.exists():
+                track_base_dir = legacy_track
+            else:
+                # Look for *_tracked directories at project root (legacy)
+                tracked_dirs = sorted([
+                    d for d in project_root.iterdir()
+                    if d.is_dir() and d.name.endswith("_tracked")
+                ])
+                if tracked_dirs:
+                    track_base_dir = tracked_dirs[-1]
+                    if output_callback:
+                        output_callback(f"[Batch Features] Using legacy track dir: {track_base_dir.name}")
 
     # Determine the preprocessing directory to search for scene subfolders
     if input_dir_name:
@@ -288,6 +310,21 @@ def features_batch_from_csv(
             if not scene_subfolders:
                 # Try FEATURES directory (in case it was already partially processed)
                 scene_subfolders = detect_scene_subfolders(output_base_dir, file_dirname)
+
+            # Filter to only the scene specified in this row (if row.scene exists)
+            row_scene = getattr(row, 'scene', None)
+            if row_scene is not None and scene_subfolders:
+                try:
+                    # Handle both numeric and string scene values, and NaN
+                    if not (isinstance(row_scene, float) and np.isnan(row_scene)):
+                        scene_num = int(row_scene)
+                        filtered = [sf for sf in scene_subfolders if _extract_scene_number(sf) == scene_num]
+                        if filtered:
+                            scene_subfolders = filtered
+                            if output_callback:
+                                output_callback(f"  Filtering to scene {scene_num}: {scene_subfolders}")
+                except (ValueError, TypeError):
+                    pass  # Fall back to processing all scenes if scene value is invalid
 
             if output_callback:
                 output_callback(f"  Base dirname: {file_dirname}")
@@ -333,7 +370,7 @@ def features_batch_from_csv(
                     )
 
                     if output_callback:
-                        output_callback(f"  [{scene_subfolder}] ✓ Success")
+                        output_callback(f"  [{scene_subfolder}] OK")
 
                 logger_obj.add_record(
                     filepath=filepath,
@@ -342,7 +379,7 @@ def features_batch_from_csv(
                     output_dir=str(output_base_dir)
                 )
                 if output_callback:
-                    output_callback(f"  ✓ All {len(scene_subfolders)} scenes processed successfully")
+                    output_callback(f"  All {len(scene_subfolders)} scenes processed successfully")
 
             else:
                 # No scene subfolders - process file directly
@@ -383,7 +420,7 @@ def features_batch_from_csv(
                     output_dir=str(output_base_dir)
                 )
                 if output_callback:
-                    output_callback("  ✓ Success: Feature extraction complete")
+                    output_callback("  OK:: Feature extraction complete")
 
         except Exception as e:
             logger_obj.add_record(
@@ -393,7 +430,7 @@ def features_batch_from_csv(
                 error_message=str(e)
             )
             if output_callback:
-                output_callback(f"  ✗ Error: {e}")
+                output_callback(f"  ERROR:: {e}")
 
     # Save batch processing log
     logger_obj.save_to_csv()

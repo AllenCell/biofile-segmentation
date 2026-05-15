@@ -1,0 +1,376 @@
+"""
+Run Logger for BFS2 Pipeline.
+
+Tracks execution times per step and per file for progress estimation
+and performance analysis. Saves logs to manifest_logs subfolder.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+
+@dataclass
+class FileRunInfo:
+    """Information about a single file's processing."""
+    filename: str
+    start_time: float = 0.0
+    end_time: float = 0.0
+    duration_seconds: float = 0.0
+    status: str = "pending"  # pending, running, completed, failed
+    error_message: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def start(self):
+        """Mark file processing as started."""
+        self.start_time = time.time()
+        self.status = "running"
+
+    def complete(self, metadata: dict | None = None):
+        """Mark file processing as completed."""
+        self.end_time = time.time()
+        self.duration_seconds = self.end_time - self.start_time
+        self.status = "completed"
+        if metadata:
+            self.metadata.update(metadata)
+
+    def fail(self, error: str):
+        """Mark file processing as failed."""
+        self.end_time = time.time()
+        self.duration_seconds = self.end_time - self.start_time
+        self.status = "failed"
+        self.error_message = error
+
+
+@dataclass
+class StepRunInfo:
+    """Information about a pipeline step's execution."""
+    step_name: str
+    start_time: float = 0.0
+    end_time: float = 0.0
+    duration_seconds: float = 0.0
+    status: str = "pending"
+    files_processed: int = 0
+    files_failed: int = 0
+    file_runs: list[FileRunInfo] = field(default_factory=list)
+    error_message: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def start(self):
+        """Mark step as started."""
+        self.start_time = time.time()
+        self.status = "running"
+
+    def complete(self, metadata: dict | None = None):
+        """Mark step as completed."""
+        self.end_time = time.time()
+        self.duration_seconds = self.end_time - self.start_time
+        self.status = "completed"
+        self.files_processed = sum(1 for f in self.file_runs if f.status == "completed")
+        self.files_failed = sum(1 for f in self.file_runs if f.status == "failed")
+        if metadata:
+            self.metadata.update(metadata)
+
+    def fail(self, error: str):
+        """Mark step as failed."""
+        self.end_time = time.time()
+        self.duration_seconds = self.end_time - self.start_time
+        self.status = "failed"
+        self.error_message = error
+
+    def add_file_run(self, filename: str) -> FileRunInfo:
+        """Add a file run tracker."""
+        file_run = FileRunInfo(filename=filename)
+        self.file_runs.append(file_run)
+        return file_run
+
+    def get_average_file_time(self) -> float:
+        """Get average processing time per file."""
+        completed = [f for f in self.file_runs if f.status == "completed"]
+        if not completed:
+            return 0.0
+        return sum(f.duration_seconds for f in completed) / len(completed)
+
+
+@dataclass
+class RunLog:
+    """Complete log of a pipeline run."""
+    run_id: str
+    analysis_id: str
+    start_time: str
+    end_time: str | None = None
+    total_duration_seconds: float = 0.0
+    status: str = "running"
+    steps: list[StepRunInfo] = field(default_factory=list)
+    config_hash: str | None = None
+    input_file: str | None = None
+    output_dir: str | None = None
+    error_message: str | None = None
+
+    def add_step(self, step_name: str) -> StepRunInfo:
+        """Add a step tracker."""
+        step = StepRunInfo(step_name=step_name)
+        self.steps.append(step)
+        return step
+
+    def get_step(self, step_name: str) -> StepRunInfo | None:
+        """Get a step by name."""
+        for step in self.steps:
+            if step.step_name == step_name:
+                return step
+        return None
+
+    def complete(self):
+        """Mark run as completed."""
+        self.end_time = datetime.now().isoformat()
+        start = datetime.fromisoformat(self.start_time)
+        end = datetime.fromisoformat(self.end_time)
+        self.total_duration_seconds = (end - start).total_seconds()
+        self.status = "completed"
+
+    def fail(self, error: str):
+        """Mark run as failed."""
+        self.end_time = datetime.now().isoformat()
+        start = datetime.fromisoformat(self.start_time)
+        end = datetime.fromisoformat(self.end_time)
+        self.total_duration_seconds = (end - start).total_seconds()
+        self.status = "failed"
+        self.error_message = error
+
+    def to_dict(self) -> dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        return {
+            "run_id": self.run_id,
+            "analysis_id": self.analysis_id,
+            "start_time": self.start_time,
+            "end_time": self.end_time,
+            "total_duration_seconds": self.total_duration_seconds,
+            "status": self.status,
+            "config_hash": self.config_hash,
+            "input_file": self.input_file,
+            "output_dir": self.output_dir,
+            "error_message": self.error_message,
+            "steps": [
+                {
+                    "step_name": s.step_name,
+                    "start_time": s.start_time,
+                    "end_time": s.end_time,
+                    "duration_seconds": s.duration_seconds,
+                    "status": s.status,
+                    "files_processed": s.files_processed,
+                    "files_failed": s.files_failed,
+                    "average_file_time": s.get_average_file_time(),
+                    "error_message": s.error_message,
+                    "metadata": s.metadata,
+                    "file_runs": [
+                        {
+                            "filename": f.filename,
+                            "duration_seconds": f.duration_seconds,
+                            "status": f.status,
+                            "error_message": f.error_message,
+                            "metadata": f.metadata,
+                        }
+                        for f in s.file_runs
+                    ]
+                }
+                for s in self.steps
+            ],
+            "summary": self.get_summary()
+        }
+
+    def get_summary(self) -> dict[str, Any]:
+        """Get a summary of the run."""
+        return {
+            "total_steps": len(self.steps),
+            "completed_steps": sum(1 for s in self.steps if s.status == "completed"),
+            "failed_steps": sum(1 for s in self.steps if s.status == "failed"),
+            "total_files_processed": sum(s.files_processed for s in self.steps),
+            "total_files_failed": sum(s.files_failed for s in self.steps),
+            "step_times": {s.step_name: s.duration_seconds for s in self.steps},
+        }
+
+
+class RunLogger:
+    """Singleton run logger for tracking pipeline execution."""
+
+    _instance = None
+    _lock = threading.Lock()
+
+    def __new__(cls):
+        if cls._instance is None:
+            with cls._lock:
+                if cls._instance is None:
+                    cls._instance = super().__new__(cls)
+                    cls._instance._initialized = False
+        return cls._instance
+
+    def __init__(self):
+        if self._initialized:
+            return
+        self._initialized = True
+        self._current_run: RunLog | None = None
+        self._log_dir: Path | None = None
+
+    def start_run(
+        self,
+        run_id: str,
+        analysis_id: str,
+        output_dir: Path,
+        input_file: str | None = None,
+        config_hash: str | None = None,
+    ) -> RunLog:
+        """Start a new run log."""
+        self._log_dir = output_dir / "manifest_logs"
+        self._log_dir.mkdir(parents=True, exist_ok=True)
+
+        self._current_run = RunLog(
+            run_id=run_id,
+            analysis_id=analysis_id,
+            start_time=datetime.now().isoformat(),
+            input_file=input_file,
+            output_dir=str(output_dir),
+            config_hash=config_hash,
+        )
+        return self._current_run
+
+    def get_current_run(self) -> RunLog | None:
+        """Get the current run log."""
+        return self._current_run
+
+    def has_active_run(self) -> bool:
+        """Check if there is an active run in progress."""
+        return self._current_run is not None and self._current_run.status == "running"
+
+    def start_step(self, step_name: str) -> StepRunInfo | None:
+        """Start tracking a new step."""
+        if self._current_run is None:
+            return None
+        step = self._current_run.add_step(step_name)
+        step.start()
+        self._save_log()  # Save progress
+        return step
+
+    def complete_step(self, step_name: str, metadata: dict | None = None):
+        """Mark a step as completed."""
+        if self._current_run is None:
+            return
+        step = self._current_run.get_step(step_name)
+        if step:
+            step.complete(metadata)
+            self._save_log()
+
+    def fail_step(self, step_name: str, error: str):
+        """Mark a step as failed."""
+        if self._current_run is None:
+            return
+        step = self._current_run.get_step(step_name)
+        if step:
+            step.fail(error)
+            self._save_log()
+
+    def start_file(self, step_name: str, filename: str) -> FileRunInfo | None:
+        """Start tracking a file in a step."""
+        if self._current_run is None:
+            return None
+        step = self._current_run.get_step(step_name)
+        if step is None:
+            return None
+        file_run = step.add_file_run(filename)
+        file_run.start()
+        return file_run
+
+    def complete_file(self, step_name: str, filename: str, metadata: dict | None = None):
+        """Mark a file as completed."""
+        if self._current_run is None:
+            return
+        step = self._current_run.get_step(step_name)
+        if step is None:
+            return
+        for file_run in step.file_runs:
+            if file_run.filename == filename:
+                file_run.complete(metadata)
+                break
+        self._save_log()  # Save after each file
+
+    def fail_file(self, step_name: str, filename: str, error: str):
+        """Mark a file as failed."""
+        if self._current_run is None:
+            return
+        step = self._current_run.get_step(step_name)
+        if step is None:
+            return
+        for file_run in step.file_runs:
+            if file_run.filename == filename:
+                file_run.fail(error)
+                break
+        self._save_log()
+
+    def complete_run(self):
+        """Mark the run as completed and save final log."""
+        if self._current_run is None:
+            return
+        self._current_run.complete()
+        self._save_log()
+
+    def fail_run(self, error: str):
+        """Mark the run as failed and save final log."""
+        if self._current_run is None:
+            return
+        self._current_run.fail(error)
+        self._save_log()
+
+    def _save_log(self):
+        """Save the current log to disk."""
+        if self._current_run is None or self._log_dir is None:
+            return
+
+        log_file = self._log_dir / f"run_{self._current_run.run_id}.json"
+        try:
+            with open(log_file, "w") as f:
+                json.dump(self._current_run.to_dict(), f, indent=2)
+        except Exception as e:
+            print(f"Warning: Failed to save run log: {e}")
+
+    def get_estimated_time(self, step_name: str, num_files: int) -> float:
+        """Estimate time for a step based on historical data."""
+        if self._log_dir is None:
+            return 0.0
+
+        # Look at recent logs for average times
+        try:
+            log_files = sorted(self._log_dir.glob("run_*.json"), reverse=True)[:10]
+            times = []
+
+            for log_file in log_files:
+                with open(log_file) as f:
+                    log_data = json.load(f)
+
+                for step in log_data.get("steps", []):
+                    if step["step_name"] == step_name and step["status"] == "completed":
+                        avg_time = step.get("average_file_time", 0)
+                        if avg_time > 0:
+                            times.append(avg_time)
+
+            if times:
+                avg_per_file = sum(times) / len(times)
+                return avg_per_file * num_files
+
+        except Exception:
+            pass
+
+        return 0.0
+
+
+# Global logger instance
+run_logger = RunLogger()
+
+
+def get_run_logger() -> RunLogger:
+    """Get the global run logger instance."""
+    return run_logger

@@ -171,15 +171,38 @@ def _filter_small_objects_gpu_impl(
         return masks
 
     # Per-label volumes (vectorized bincount)
-    counts = cp.bincount(masks_gpu.ravel().astype(cp.int32), minlength=num_labels)
+    masks_flat = masks_gpu.ravel().astype(cp.int32)
+    counts = cp.bincount(masks_flat, minlength=num_labels)
     counts = counts.astype(cp.int64)
 
-    # Per-label z-span: count how many slices contain each label
-    z_counts = []
-    for z in range(masks_gpu.shape[0]):
-        z_counts.append(cp.bincount(masks_gpu[z].ravel().astype(cp.int32), minlength=num_labels))
-    z_counts = cp.stack(z_counts, axis=0)
-    z_span = (z_counts[:, 1:] > 0).sum(axis=0)  # exclude background (label 0)
+    # Per-label z-span using vectorized (label, z) pair encoding
+    # This avoids the per-slice loop that caused O(Z) GPU operations
+    Z, Y, X = masks_gpu.shape
+
+    # Get foreground voxel indices and their labels
+    fg_indices = cp.nonzero(masks_flat)[0]
+    if fg_indices.size == 0:
+        # No foreground voxels, return original
+        return masks
+
+    labels_fg = masks_flat[fg_indices]
+
+    # Compute z-coordinates from flat indices
+    z_fg = (fg_indices // (Y * X)).astype(cp.int64)
+
+    # Encode (label, z) pairs as single integer: pair = label * (Z+1) + z
+    key_base = Z + 1
+    pairs = labels_fg.astype(cp.int64) * key_base + z_fg
+
+    # Find unique (label, z) pairs - each unique pair means label appears in that z-slice
+    unique_pairs = cp.unique(pairs)
+
+    # Decode labels from pairs: label = pair // key_base
+    pair_labels = (unique_pairs // key_base).astype(cp.int32)
+
+    # Count how many z-slices each label appears in (z-span)
+    z_span_full = cp.bincount(pair_labels, minlength=num_labels)
+    z_span = z_span_full[1:]  # exclude background (label 0)
 
     # Keep criteria for labels 1..N-1 (background label 0 excluded)
     keep = (z_span >= int(min_z_slices)) & (counts[1:] >= int(min_volume))

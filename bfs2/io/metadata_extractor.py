@@ -2,6 +2,7 @@
 Automatic metadata extraction from microscopy files.
 Extracts voxel sizes, dimensions, channel names, etc.
 """
+
 from __future__ import annotations
 
 import os
@@ -12,57 +13,26 @@ from typing import Any
 
 try:
     from bioio import BioImage
+
     BIOIO_AVAILABLE = True
 except ImportError:
     BIOIO_AVAILABLE = False
-    warnings.warn("bioio not available. Install with: pip install bioio bioio-nd2 bioio-czi bioio-ome-tiff", stacklevel=2)
+    warnings.warn(
+        "bioio not available. Install with: pip install bioio bioio-nd2 bioio-czi bioio-ome-tiff", stacklevel=2
+    )
 
-
-# ==================== UNC PATH HELPERS (Python 3.13 Compatibility) ====================
-
-def is_unc_path(path: str) -> bool:
-    """Detect UNC paths (Windows network shares like \\\\server\\share)."""
-    path_str = str(path)
-    return path_str.startswith(r'\\') or path_str.startswith('//')
-
-
-def safe_is_dir(path: str) -> bool:
-    """
-    Check if path is a directory - works with UNC paths in Python 3.13.
-    Python 3.13 has a regression where pathlib.Path().is_dir() fails on UNC paths.
-    """
-    if is_unc_path(path):
-        return os.path.isdir(path)
-    return Path(path).is_dir()
-
-
-def safe_glob(directory: str, pattern: str) -> list:
-    """
-    Glob that works with UNC paths in Python 3.13.
-    Python 3.13 has issues with Path.glob() on UNC paths.
-    """
-    import fnmatch
-
-    if is_unc_path(directory):
-        # Use os.listdir for UNC paths
-        matches = []
-        try:
-            for item in os.listdir(directory):
-                if fnmatch.fnmatch(item, pattern):
-                    matches.append(os.path.join(directory, item))
-        except Exception:
-            pass
-        return matches
-    else:
-        # Use pathlib for local paths
-        return [str(p) for p in Path(directory).glob(pattern)]
-
-
-def safe_path_exists(path: str) -> bool:
-    """Check if path exists - works with UNC paths in Python 3.13."""
-    if is_unc_path(path):
-        return os.path.exists(path)
-    return Path(path).exists()
+# Import cross-platform path utilities
+from bfs2.io.remote_file_utils import get_bioimage_kwargs, get_file_extension
+from bfs2.utils.path_utils import (
+    get_path_name,
+    get_path_parent,
+    is_unc_path,
+    is_url_path,
+    join_paths,
+    safe_glob,
+    safe_is_dir,
+    safe_path_exists,
+)
 
 
 def is_zarr_directory(path: str) -> bool:
@@ -87,11 +57,11 @@ def is_zarr_directory(path: str) -> bool:
         if is_unc_path(path):
             # Use os.walk for UNC paths
             for _root, _dirs, files in os.walk(path):
-                if '.zarray' in files:
+                if ".zarray" in files:
                     return True
         else:
             # Use pathlib for local paths
-            zarr_files = list(Path(path).rglob('.zarray'))
+            zarr_files = list(Path(path).rglob(".zarray"))
             if zarr_files:
                 return True
     except Exception:
@@ -123,22 +93,17 @@ def get_zarr_parent_if_resolution_level(path: str) -> str:
 
     try:
         # Check if this directory is a numeric resolution level (0, 1, 2, etc.)
-        dir_name = os.path.basename(path.rstrip('/\\'))
+        dir_name = get_path_name(path)
 
         # OME-Zarr resolution levels are typically named '0', '1', '2', etc.
         if dir_name.isdigit():
-            parent_path = os.path.dirname(path)
+            parent_path = get_path_parent(path)
 
             # Check if parent has .zattrs or .zgroup (OME-Zarr indicators)
             # and if current dir has .zarray (resolution level indicator)
-            if is_unc_path(path):
-                parent_has_zattrs = os.path.exists(os.path.join(parent_path, '.zattrs'))
-                parent_has_zgroup = os.path.exists(os.path.join(parent_path, '.zgroup'))
-                current_has_zarray = os.path.exists(os.path.join(path, '.zarray'))
-            else:
-                parent_has_zattrs = (Path(parent_path) / '.zattrs').exists()
-                parent_has_zgroup = (Path(parent_path) / '.zgroup').exists()
-                current_has_zarray = (Path(path) / '.zarray').exists()
+            parent_has_zattrs = safe_path_exists(join_paths(parent_path, ".zattrs"))
+            parent_has_zgroup = safe_path_exists(join_paths(parent_path, ".zgroup"))
+            current_has_zarray = safe_path_exists(join_paths(path, ".zarray"))
 
             # If parent has OME-Zarr metadata and current has .zarray, this is a resolution level
             if (parent_has_zattrs or parent_has_zgroup) and current_has_zarray:
@@ -176,7 +141,11 @@ class ImageMetadata:
     channel_names : List[str]
         Channel names if available
     scene_names : List[str]
-        Scene/position names if available
+        Scene/position names if available (with XY positions for ND2)
+    scene_positions : List[Tuple[float, float]]
+        XY stage positions in µm for each scene
+    time_interval_ms : Optional[float]
+        Time interval between timepoints in milliseconds
     objective_na : Optional[float]
         Objective numerical aperture
     objective_mag : Optional[float]
@@ -184,6 +153,7 @@ class ImageMetadata:
     file_type : str
         Detected file type
     """
+
     # Physical dimensions
     voxel_size_x_um: float
     voxel_size_y_um: float
@@ -200,6 +170,15 @@ class ImageMetadata:
     channel_names: list[str]
     scene_names: list[str]
 
+    # Scene positions (XY stage coordinates in µm)
+    scene_positions: list[tuple[float, float]] | None = None
+
+    # Estimated well IDs (e.g., ["D9", "E10"]) from XY positions
+    estimated_well_ids: list[str] | None = None
+
+    # Time info
+    time_interval_ms: float | None = None
+
     # Microscope info
     objective_na: float | None = None
     objective_mag: float | None = None
@@ -213,17 +192,28 @@ class ImageMetadata:
             "Image Metadata:",
             f"  File type: {self.file_type}",
             f"  Dimensions: {self.dims} = {self.shape}",
-            f"  Voxel size: {self.voxel_size_x_um:.3f} × {self.voxel_size_y_um:.3f} × {self.voxel_size_z_um:.3f} µm (X×Y×Z)",
+            f"  Voxel size: {self.voxel_size_x_um:.3f} x {self.voxel_size_y_um:.3f} x {self.voxel_size_z_um:.3f} um (XxYxZ)",
             f"  Timepoints: {self.n_timepoints}",
             f"  Channels: {self.n_channels}",
             f"  Scenes: {self.n_scenes}",
         ]
 
+        if self.time_interval_ms is not None:
+            # Convert to appropriate unit for display
+            if self.time_interval_ms >= 60000:
+                lines.append(f"  Time interval: {self.time_interval_ms / 60000:.1f} min")
+            elif self.time_interval_ms >= 1000:
+                lines.append(f"  Time interval: {self.time_interval_ms / 1000:.1f} s")
+            else:
+                lines.append(f"  Time interval: {self.time_interval_ms:.1f} ms")
+
         if self.channel_names and any(self.channel_names):
             lines.append(f"  Channel names: {', '.join(self.channel_names)}")
 
         if self.scene_names and any(self.scene_names):
-            lines.append(f"  Scene names: {', '.join(self.scene_names[:3])}{'...' if len(self.scene_names) > 3 else ''}")
+            lines.append(
+                f"  Scene names: {', '.join(self.scene_names[:3])}{'...' if len(self.scene_names) > 3 else ''}"
+            )
 
         if self.objective_mag:
             lines.append(f"  Objective: {self.objective_mag}x")
@@ -266,11 +256,18 @@ def extract_metadata(path: str, scene: int | None = None) -> ImageMetadata:
     >>> params.voxel_size_xy_um = meta.voxel_size_x_um
     >>> params.voxel_size_z_um = meta.voxel_size_z_um
     """
-    if not BIOIO_AVAILABLE:
-        raise ImportError("bioio is required for metadata extraction. Install with: pip install bioio bioio-nd2 bioio-czi bioio-ome-tiff")
-
     # Check if path is a URL (HTTP/HTTPS/S3)
-    is_url = path.startswith(('http://', 'https://', 's3://'))
+    is_url = is_url_path(path)
+
+    # Use RemoteND2Reader for ALL ND2 files (local and remote) - much faster than BioImage
+    if get_file_extension(path) == "nd2":
+        return _extract_metadata_remote_nd2(path)
+
+    # For all other files, BioImage is required
+    if not BIOIO_AVAILABLE:
+        raise ImportError(
+            "bioio is required for metadata extraction. Install with: pip install bioio bioio-nd2 bioio-czi bioio-ome-tiff"
+        )
 
     # Only use Path operations for local files
     if not is_url:
@@ -291,10 +288,14 @@ def extract_metadata(path: str, scene: int | None = None) -> ImageMetadata:
 
                 # If ND2 or CZI files found, extract metadata from first file
                 if nd2_files:
-                    print(f"Directory contains ND2 files. Using first file for metadata: {os.path.basename(nd2_files[0])}")
+                    print(
+                        f"Directory contains ND2 files. Using first file for metadata: {os.path.basename(nd2_files[0])}"
+                    )
                     path = nd2_files[0]  # Use first ND2 file
                 elif czi_files:
-                    print(f"Directory contains CZI files. Using first file for metadata: {os.path.basename(czi_files[0])}")
+                    print(
+                        f"Directory contains CZI files. Using first file for metadata: {os.path.basename(czi_files[0])}"
+                    )
                     path = czi_files[0]  # Use first CZI file
                 else:
                     # No ND2/CZI/Zarr - treat as TIFF folder
@@ -303,18 +304,11 @@ def extract_metadata(path: str, scene: int | None = None) -> ImageMetadata:
     # Detect file type
     file_type = _detect_file_type(path)
 
-    # Load with BioImage
+    # Load with BioImage - use appropriate kwargs for remote files (CZI, etc.)
+    # Note: Remote ND2 is handled at the top of this function via RemoteND2Reader
     try:
-        # For remote URLs
-        if is_url:
-            # Only pass anon=True for s3:// URLs, not https:// URLs
-            if path.startswith('s3://'):
-                bio = BioImage(path, fs_kwargs={"anon": True})
-            else:
-                # HTTPS URLs don't need fs_kwargs for public buckets
-                bio = BioImage(path)
-        else:
-            bio = BioImage(path)
+        remote_kwargs = get_bioimage_kwargs(path)
+        bio = BioImage(path, **remote_kwargs)
     except Exception as e:
         raise ValueError(f"Could not open file {path}: {e}") from e
 
@@ -325,27 +319,27 @@ def extract_metadata(path: str, scene: int | None = None) -> ImageMetadata:
     dims_info = _extract_dimensions(bio, scene)
 
     # Extract channel names
-    channel_names = _extract_channel_names(bio, dims_info['n_channels'])
+    channel_names = _extract_channel_names(bio, dims_info["n_channels"])
 
     # Extract scene names
-    scene_names = _extract_scene_names(bio, dims_info['n_scenes'])
+    scene_names = _extract_scene_names(bio, dims_info["n_scenes"])
 
     # Extract microscope info
     microscope_info = _extract_microscope_info(bio, file_type)
 
     return ImageMetadata(
-        voxel_size_x_um=voxel_sizes['x'],
-        voxel_size_y_um=voxel_sizes['y'],
-        voxel_size_z_um=voxel_sizes['z'],
-        shape=dims_info['shape'],
-        dims=dims_info['dims'],
-        n_timepoints=dims_info['n_timepoints'],
-        n_channels=dims_info['n_channels'],
-        n_scenes=dims_info['n_scenes'],
+        voxel_size_x_um=voxel_sizes["x"],
+        voxel_size_y_um=voxel_sizes["y"],
+        voxel_size_z_um=voxel_sizes["z"],
+        shape=dims_info["shape"],
+        dims=dims_info["dims"],
+        n_timepoints=dims_info["n_timepoints"],
+        n_channels=dims_info["n_channels"],
+        n_scenes=dims_info["n_scenes"],
         channel_names=channel_names,
         scene_names=scene_names,
-        objective_na=microscope_info.get('na'),
-        objective_mag=microscope_info.get('mag'),
+        objective_na=microscope_info.get("na"),
+        objective_mag=microscope_info.get("mag"),
         file_type=file_type,
     )
 
@@ -353,23 +347,105 @@ def extract_metadata(path: str, scene: int | None = None) -> ImageMetadata:
 def _detect_file_type(path: str) -> str:
     """Detect file type from extension or directory structure."""
     p = path.lower()
-    if p.endswith('.nd2'):
-        return 'nd2'
-    elif p.endswith('.czi'):
-        return 'czi'
-    elif '.ome.zarr' in p or p.endswith('.ome.zarr'):
-        return 'ome_zarr'
-    elif p.endswith('.zarr'):
-        return 'zarr'
-    elif p.endswith('.ome.tif') or p.endswith('.ome.tiff'):
-        return 'ome_tiff'
-    elif p.endswith('.tif') or p.endswith('.tiff'):
-        return 'tiff'
+    if p.endswith(".nd2"):
+        return "nd2"
+    elif p.endswith(".czi"):
+        return "czi"
+    elif ".ome.zarr" in p or p.endswith(".ome.zarr"):
+        return "ome_zarr"
+    elif p.endswith(".zarr"):
+        return "zarr"
+    elif p.endswith(".ome.tif") or p.endswith(".ome.tiff"):
+        return "ome_tiff"
+    elif p.endswith(".tif") or p.endswith(".tiff"):
+        return "tiff"
     # Check if it's a zarr directory without .zarr extension
     elif is_zarr_directory(path):
-        return 'zarr'
+        return "zarr"
     else:
-        return 'unknown'
+        return "unknown"
+
+
+def _extract_metadata_remote_nd2(url: str) -> ImageMetadata:
+    """
+    Extract metadata from a remote ND2 file using RemoteND2Reader.
+
+    This bypasses BioImage/bioio-nd2 which requires mmap (local file only).
+    Uses HTTP byte-range requests to read only metadata chunks.
+
+    The RemoteND2Reader parses multiple metadata sources to accurately
+    determine T, Z, and scene counts:
+    - JobrunFrameLoopInfoZJSON for timepoints
+    - CustomData|X/Y/Z! position arrays for Z-slices and scenes
+    - ImageMetadataLV! as fallback
+
+    Parameters
+    ----------
+    url : str
+        HTTP/HTTPS/S3 URL to the ND2 file
+
+    Returns
+    -------
+    ImageMetadata
+        Extracted metadata from the remote ND2 file
+    """
+    from bfs2.io.remote_file_utils import RemoteND2Reader, get_nd2_metadata_remote
+
+    try:
+        # Use RemoteND2Reader for accurate dimension parsing
+        # It analyzes position arrays and loop info for T/Z/scene counts
+        with RemoteND2Reader(url) as reader:
+            # Ensure all dimension values are native Python ints (not np.int64)
+            width = int(reader.width)
+            height = int(reader.height)
+            num_z = int(reader.num_z)
+            num_channels = int(reader.num_channels)
+            num_timepoints = int(reader.num_timepoints)
+            num_scenes = int(reader.num_scenes)
+            channel_names = reader.channels if reader.channels else [f"Channel_{i}" for i in range(num_channels)]
+
+            # Get scene names and positions (with XY coordinates)
+            # These come from _parse_position_arrays() which uses actual frame data
+            scene_names = reader.scene_names if reader.scene_names else [f"Scene_{i}" for i in range(num_scenes)]
+            scene_positions = reader.scene_positions if reader.scene_positions else None
+
+            # Get estimated well IDs from XY positions
+            estimated_well_ids = reader.estimated_well_ids if reader.estimated_well_ids else None
+
+            # Get time interval between timepoints
+            time_interval_ms = reader.time_interval_ms
+
+        # Get voxel sizes from the simpler metadata function
+        # (RemoteND2Reader doesn't parse voxel sizes)
+        meta = get_nd2_metadata_remote(url)
+        voxel_x = meta.get("voxel_size_x_um") or 1.0  # Default to 1.0 if missing
+        voxel_y = meta.get("voxel_size_y_um") or 1.0
+        voxel_z = meta.get("voxel_size_z_um") or 1.0
+
+        # Build shape tuple (TCZYX order) - use native Python ints
+        shape = (num_timepoints, num_channels, num_z, height, width)
+
+        return ImageMetadata(
+            voxel_size_x_um=voxel_x,
+            voxel_size_y_um=voxel_y,
+            voxel_size_z_um=voxel_z,
+            shape=shape,
+            dims="TCZYX",
+            n_timepoints=num_timepoints,
+            n_channels=num_channels,
+            n_scenes=num_scenes,
+            channel_names=channel_names,
+            scene_names=scene_names,
+            scene_positions=scene_positions,
+            estimated_well_ids=estimated_well_ids,
+            time_interval_ms=time_interval_ms,
+            objective_na=None,
+            objective_mag=None,
+            file_type="nd2",
+        )
+
+    except Exception as e:
+        raise ValueError(f"Could not read remote ND2 metadata from {url}: {e}") from e
 
 
 def _extract_voxel_sizes(bio: BioImage, file_type: str) -> dict[str, float]:
@@ -382,7 +458,7 @@ def _extract_voxel_sizes(bio: BioImage, file_type: str) -> dict[str, float]:
         {'x': float, 'y': float, 'z': float} in micrometers
     """
     # Default fallback (40x widefield typical)
-    defaults = {'x': 0.16, 'y': 0.16, 'z': 0.5}
+    defaults = {"x": 0.16, "y": 0.16, "z": 0.5}
 
     try:
         # BioImage provides physical_pixel_sizes (NamedTuple with X, Y, Z)
@@ -394,24 +470,24 @@ def _extract_voxel_sizes(bio: BioImage, file_type: str) -> dict[str, float]:
             return defaults
 
         # Extract sizes (in micrometers)
-        x = float(pps.X) if pps.X is not None else defaults['x']
-        y = float(pps.Y) if pps.Y is not None else defaults['y']
-        z = float(pps.Z) if pps.Z is not None else defaults['z']
+        x = float(pps.X) if pps.X is not None else defaults["x"]
+        y = float(pps.Y) if pps.Y is not None else defaults["y"]
+        z = float(pps.Z) if pps.Z is not None else defaults["z"]
 
         # Sanity check (should be in reasonable range for microscopy)
         if not (0.01 < x < 100):  # 0.01 to 100 µm is reasonable
             print(f"Warning: X pixel size {x} µm seems unreasonable. Using default {defaults['x']}")
-            x = defaults['x']
+            x = defaults["x"]
 
         if not (0.01 < y < 100):
             print(f"Warning: Y pixel size {y} µm seems unreasonable. Using default {defaults['y']}")
-            y = defaults['y']
+            y = defaults["y"]
 
         if not (0.01 < z < 100):
             print(f"Warning: Z step size {z} µm seems unreasonable. Using default {defaults['z']}")
-            z = defaults['z']
+            z = defaults["z"]
 
-        return {'x': x, 'y': y, 'z': z}
+        return {"x": x, "y": y, "z": z}
 
     except Exception as e:
         print(f"Warning: Could not extract voxel sizes: {e}. Using defaults: {defaults}")
@@ -432,20 +508,20 @@ def _extract_dimensions(bio: BioImage, scene: int | None) -> dict[str, Any]:
         data = bio.dask_data
 
         # Get dimension info
-        if hasattr(data, 'dims'):
+        if hasattr(data, "dims"):
             dims = str(data.dims)
             shape = tuple(int(data.sizes[d]) for d in data.dims)
 
-            n_timepoints = int(data.sizes.get('T', 1))
-            n_channels = int(data.sizes.get('C', 1))
+            n_timepoints = int(data.sizes.get("T", 1))
+            n_channels = int(data.sizes.get("C", 1))
 
             # Scene handling
-            if 'S' in data.dims:
-                n_scenes = int(data.sizes['S'])
+            if "S" in data.dims:
+                n_scenes = int(data.sizes["S"])
             else:
                 # Check OME metadata for scenes
                 try:
-                    if hasattr(bio, 'scenes') and bio.scenes:
+                    if hasattr(bio, "scenes") and bio.scenes:
                         # Force evaluation with explicit iteration for UNC path compatibility (Python 3.13)
                         # bio.scenes can be a lazy/proxy object on UNC paths
                         scenes_list = [str(s) for s in bio.scenes]
@@ -478,21 +554,21 @@ def _extract_dimensions(bio: BioImage, scene: int | None) -> dict[str, Any]:
             n_scenes = 1
 
         return {
-            'shape': shape,
-            'dims': dims,
-            'n_timepoints': n_timepoints,
-            'n_channels': n_channels,
-            'n_scenes': n_scenes,
+            "shape": shape,
+            "dims": dims,
+            "n_timepoints": n_timepoints,
+            "n_channels": n_channels,
+            "n_scenes": n_scenes,
         }
 
     except Exception as e:
         print(f"Warning: Could not extract dimensions: {e}")
         return {
-            'shape': (1, 1, 1, 512, 512),
-            'dims': 'TCZYX',
-            'n_timepoints': 1,
-            'n_channels': 1,
-            'n_scenes': 1,
+            "shape": (1, 1, 1, 512, 512),
+            "dims": "TCZYX",
+            "n_timepoints": 1,
+            "n_channels": 1,
+            "n_scenes": 1,
         }
 
 
@@ -500,13 +576,15 @@ def _extract_channel_names(bio: BioImage, n_channels: int) -> list[str]:
     """Extract channel names if available."""
     try:
         print(f"DEBUG _extract_channel_names: Extracting channel names for {n_channels} channels")
-        print(f"DEBUG _extract_channel_names: bio.channel_names = {bio.channel_names if hasattr(bio, 'channel_names') else 'ATTRIBUTE MISSING'}")
+        print(
+            f"DEBUG _extract_channel_names: bio.channel_names = {bio.channel_names if hasattr(bio, 'channel_names') else 'ATTRIBUTE MISSING'}"
+        )
 
         print("DEBUG _extract_channel_names: About to check OME metadata...")
         # Try to get from OME metadata
         # Wrap in try-except because some readers raise NotImplementedError for ome_metadata
         try:
-            if hasattr(bio, 'ome_metadata') and bio.ome_metadata:
+            if hasattr(bio, "ome_metadata") and bio.ome_metadata:
                 # Parse OME-XML for channel names
                 # This is complex, so we'll use a simplified approach
                 print("DEBUG _extract_channel_names: OME metadata exists but not parsing it")
@@ -516,8 +594,10 @@ def _extract_channel_names(bio: BioImage, n_channels: int) -> list[str]:
         print("DEBUG _extract_channel_names: Passed OME metadata check")
 
         # Try BioImage channel_names attribute
-        print(f"DEBUG _extract_channel_names: Checking if hasattr(bio, 'channel_names'): {hasattr(bio, 'channel_names')}")
-        if hasattr(bio, 'channel_names'):
+        print(
+            f"DEBUG _extract_channel_names: Checking if hasattr(bio, 'channel_names'): {hasattr(bio, 'channel_names')}"
+        )
+        if hasattr(bio, "channel_names"):
             print(f"DEBUG _extract_channel_names: bio.channel_names is truthy: {bool(bio.channel_names)}")
             if bio.channel_names:
                 print(f"DEBUG _extract_channel_names: Type of bio.channel_names: {type(bio.channel_names)}")
@@ -533,11 +613,13 @@ def _extract_channel_names(bio: BioImage, n_channels: int) -> list[str]:
                 # Try treating as dict-like even if not strictly a dict
                 try:
                     # Check if it has keys() method (dict-like)
-                    if hasattr(bio.channel_names, 'keys'):
+                    if hasattr(bio.channel_names, "keys"):
                         keys = list(bio.channel_names.keys())
                         print(f"DEBUG _extract_channel_names: Has keys() method, keys: {keys}")
                         # If keys are numeric, sort and extract values
-                        if keys and all(isinstance(k, (int, float)) or (isinstance(k, str) and k.isdigit()) for k in keys):
+                        if keys and all(
+                            isinstance(k, (int, float)) or (isinstance(k, str) and k.isdigit()) for k in keys
+                        ):
                             sorted_keys = sorted(keys, key=lambda x: int(x) if isinstance(x, str) else x)
                             result = [bio.channel_names[k] for k in sorted_keys]
                             print(f"DEBUG _extract_channel_names: SUCCESS - Extracted using keys: {result}")
@@ -556,7 +638,7 @@ def _extract_channel_names(bio: BioImage, n_channels: int) -> list[str]:
                 print(f"DEBUG _extract_channel_names: Result after list(): {result}")
 
                 # Check if result contains actual names or generic placeholders
-                if result and not all('Channel:' in str(ch) for ch in result):
+                if result and not all("Channel:" in str(ch) for ch in result):
                     print(f"DEBUG _extract_channel_names: SUCCESS - Using bio.channel_names: {result}")
                     return result
                 else:
@@ -567,11 +649,11 @@ def _extract_channel_names(bio: BioImage, n_channels: int) -> list[str]:
         # Try from xarray data (use dask_data for lazy loading)
         print("DEBUG _extract_channel_names: bio.channel_names not available, trying xarray coords...")
         data = bio.dask_data
-        if hasattr(data, 'coords') and 'C' in data.coords:
-            coords = data.coords['C']
-            if hasattr(coords, 'values'):
+        if hasattr(data, "coords") and "C" in data.coords:
+            coords = data.coords["C"]
+            if hasattr(coords, "values"):
                 names = [str(v) for v in coords.values]
-                if names and names[0] != '0':  # Not just indices
+                if names and names[0] != "0":  # Not just indices
                     print(f"DEBUG _extract_channel_names: SUCCESS - Using xarray coords: {names}")
                     return names
                 else:
@@ -586,6 +668,7 @@ def _extract_channel_names(bio: BioImage, n_channels: int) -> list[str]:
 
     except Exception as e:
         import traceback
+
         fallback = [f"Channel_{i}" for i in range(n_channels)]
         print(f"WARNING _extract_channel_names: Exception occurred: {e}")
         print(f"WARNING _extract_channel_names: Exception type: {type(e).__name__}")
@@ -599,7 +682,7 @@ def _extract_scene_names(bio: BioImage, n_scenes: int) -> list[str]:
     """Extract scene/position names if available."""
     try:
         # Try BioImage scenes attribute
-        if hasattr(bio, 'scenes') and bio.scenes:
+        if hasattr(bio, "scenes") and bio.scenes:
             # Force evaluation with explicit iteration for UNC path compatibility (Python 3.13)
             # bio.scenes can be a lazy/proxy object on UNC paths that doesn't support list()
             try:
@@ -632,25 +715,25 @@ def _extract_microscope_info(bio: BioImage, file_type: str) -> dict[str, float |
     dict
         {'na': Optional[float], 'mag': Optional[float]}
     """
-    info = {'na': None, 'mag': None}
+    info = {"na": None, "mag": None}
 
     try:
         # ND2 files often have metadata in different locations
-        if file_type == 'nd2':
+        if file_type == "nd2":
             # Try to access ND2-specific metadata
-            if hasattr(bio, 'metadata') and bio.metadata:
+            if hasattr(bio, "metadata") and bio.metadata:
                 # This is file-format specific
                 # We'd need to parse the metadata dict
                 pass
 
         # CZI files have structured metadata
-        elif file_type == 'czi':
+        elif file_type == "czi":
             # Similar approach
             pass
 
         # OME-TIFF has standardized metadata
-        elif file_type in ['ome_tiff', 'tiff']:
-            if hasattr(bio, 'ome_metadata') and bio.ome_metadata:
+        elif file_type in ["ome_tiff", "tiff"]:
+            if hasattr(bio, "ome_metadata") and bio.ome_metadata:
                 # Parse OME-XML
                 pass
 
@@ -712,15 +795,15 @@ def auto_populate_config_from_file(config, file_path: str, scene: int | None = N
     meta = extract_metadata(file_path, scene)
 
     # Print summary
-    print("\n" + "="*60)
+    print("\n" + "=" * 60)
     print("AUTO-DETECTED METADATA")
-    print("="*60)
+    print("=" * 60)
     print(meta)
-    print("="*60 + "\n")
+    print("=" * 60 + "\n")
 
     # Populate config
     # Handle both BFS2Configuration and InputParameters
-    if hasattr(config, 'input'):
+    if hasattr(config, "input"):
         # Full BFS2Configuration
         params = config.input
     else:
@@ -747,7 +830,7 @@ def auto_populate_config_from_file(config, file_path: str, scene: int | None = N
     if meta.channel_names and any(name != f"Channel_{i}" for i, name in enumerate(meta.channel_names)):
         params.channel_names = meta.channel_names
 
-    print("✓ Configuration auto-populated with detected metadata")
+    print("Configuration auto-populated with detected metadata")
     print(f"  Voxel XY: {params.voxel_size_xy_um} µm")
     print(f"  Voxel Z:  {params.voxel_size_z_um} µm")
     print(f"  Channels: {params.channels}")

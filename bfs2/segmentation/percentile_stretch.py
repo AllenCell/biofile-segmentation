@@ -12,6 +12,13 @@ import logging
 
 import numpy as np
 
+from bfs2.utils.xp import (
+    get_array_module_from_array,
+    xp_clip,
+    xp_median,
+    xp_percentile,
+)
+
 logger = logging.getLogger(__name__)
 
 
@@ -64,52 +71,53 @@ def compute_background_noise_floor(
     >>> print(f"Noise floor: {noise_floor:.1f} (median={median:.1f}, MAD={mad:.1f})")
     """
     if roi_bounds is not None:
-        # Sample background from OUTSIDE the ROI region
+        # Sample background from OUTSIDE the ROI region using vectorized operations
         z_min, z_max, y_min, y_max, x_min, x_max = roi_bounds
+        xp = get_array_module_from_array(volume)
 
-        # Create a mask for background (outside ROI)
-        # Sample every 3rd z, 4th y, 4th x for efficiency
-        z_indices = np.arange(0, volume.shape[0], 3)
-        y_indices = np.arange(0, volume.shape[1], 4)
-        x_indices = np.arange(0, volume.shape[2], 4)
+        # Create sampling indices (every 3rd z, 4th y, 4th x for efficiency)
+        z_indices = xp.arange(0, volume.shape[0], 3)
+        y_indices = xp.arange(0, volume.shape[1], 4)
+        x_indices = xp.arange(0, volume.shape[2], 4)
 
-        background_values = []
+        # Create 3D coordinate grids using meshgrid (vectorized)
+        zz, yy, xx = xp.meshgrid(z_indices, y_indices, x_indices, indexing='ij')
 
-        # Sample from regions outside the ROI
-        for z in z_indices:
-            in_z_roi = z_min <= z < z_max
-            for y in y_indices:
-                in_y_roi = y_min <= y < y_max
-                for x in x_indices:
-                    in_x_roi = x_min <= x < x_max
-                    # Only include if OUTSIDE the ROI (not in all 3 dimensions)
-                    if not (in_z_roi and in_y_roi and in_x_roi):
-                        background_values.append(float(volume[z, y, x]))
+        # Boolean mask for points OUTSIDE the ROI
+        # A point is outside ROI if it's NOT (in_z AND in_y AND in_x)
+        in_z = (zz >= z_min) & (zz < z_max)
+        in_y = (yy >= y_min) & (yy < y_max)
+        in_x = (xx >= x_min) & (xx < x_max)
+        outside_roi = ~(in_z & in_y & in_x)
+
+        # Extract background values using advanced indexing (single operation)
+        background_values = volume[zz[outside_roi], yy[outside_roi], xx[outside_roi]]
 
         if len(background_values) > 100:  # Need enough samples
-            background_values = np.array(background_values, dtype=np.float64)
-            bg_median = float(np.median(background_values))
-            bg_mad = float(np.median(np.abs(background_values - bg_median)))
+            background_values = background_values.astype(xp.float64)
+            bg_median = float(xp_median(background_values))
+            bg_mad = float(xp_median(xp.abs(background_values - bg_median)))
             noise_floor = scale_factor * bg_median
             return noise_floor, bg_median, bg_mad
         else:
             logger.warning(f"Not enough background samples outside ROI ({len(background_values)}), falling back to intensity-based estimation")
 
     # Fallback: Sample ~2% of voxels and estimate background from lower 50% of intensities
-    samp = volume[::3, ::4, ::4].ravel().astype(np.float64)
+    xp = get_array_module_from_array(volume)
+    samp = volume[::3, ::4, ::4].ravel().astype(xp.float64)
 
     if len(samp) == 0:
         return 0.0, 0.0, 0.0
 
     # Estimate background from lower 50% of intensities
-    p50 = float(np.percentile(samp, 50))
+    p50 = float(xp_percentile(samp, 50))
     background_mask = samp <= p50
     background_values = samp[background_mask]
 
     if len(background_values) > 0:
-        bg_median = float(np.median(background_values))
+        bg_median = float(xp_median(background_values))
         # MAD = median absolute deviation (for informational logging)
-        bg_mad = float(np.median(np.abs(background_values - bg_median)))
+        bg_mad = float(xp_median(xp.abs(background_values - bg_median)))
         noise_floor = scale_factor * bg_median
     else:
         bg_median = p50
@@ -198,7 +206,7 @@ def minmax_stretch(
 
         # Apply min/max stretch to [0, 1]
         vol_f32 = (vol_f32 - vmin) / (vmax - vmin)
-        vol_f32 = np.clip(vol_f32, 0.0, 1.0)
+        vol_f32 = xp_clip(vol_f32, 0.0, 1.0)
 
         # Optional post-normalization filtering
         if (smooth_radius or 0) > 0 or (sharpen_radius or 0) > 0:
@@ -305,8 +313,8 @@ def normalize_then_filter(
         if percentile_values is not None:
             pix_low, pix_high = percentile_values
         else:
-            pix_low = float(np.percentile(volume, p_low))
-            pix_high = float(np.percentile(volume, p_high))
+            pix_low = float(xp_percentile(volume, p_low))
+            pix_high = float(xp_percentile(volume, p_high))
         logger.info(
             f"Contrast stretch: percentile=[{p_low}, {p_high}] -> "
             f"pixel_values=[{pix_low:.1f}, {pix_high:.1f}]"
@@ -321,7 +329,7 @@ def normalize_then_filter(
                 vol_f32 = vol_f32.max() - vol_f32
             # Apply percentile stretch using pre-computed values
             vol_f32 = (vol_f32 - pix_low) / (pix_high - pix_low + 1e-10)
-            vol_f32 = np.clip(vol_f32, 0.0, 1.0)
+            vol_f32 = xp_clip(vol_f32, 0.0, 1.0)
         else:
             # Use Cellpose's normalize_img (computes percentiles from volume)
             vol_f32 = transforms.normalize_img(
@@ -463,8 +471,8 @@ def preprocess_flow_volume(
             pix_low, pix_high = percentile_values
             logger.info(f"Using pre-computed percentile values from ROI: [{pix_low:.1f}, {pix_high:.1f}]")
         else:
-            pix_low = float(np.percentile(volume, p_low))
-            pix_high = float(np.percentile(volume, p_high))
+            pix_low = float(xp_percentile(volume, p_low))
+            pix_high = float(xp_percentile(volume, p_high))
 
         # Apply auto noise floor clamping if enabled
         volume_to_process = volume
@@ -493,7 +501,7 @@ def preprocess_flow_volume(
                     f"Clamping low percentile from {pix_low:.1f} to noise floor {noise_floor:.1f}"
                 )
                 # Clip volume values below noise floor to prevent background noise from affecting normalization
-                volume_to_process = np.clip(volume, noise_floor, None)
+                volume_to_process = xp_clip(volume, noise_floor, None)
                 pix_low = noise_floor
 
         logger.info(
@@ -625,8 +633,8 @@ def preprocess_stitched_volume(
             pix_low, pix_high = percentile_values
             logger.info(f"Using pre-computed percentile values from ROI: [{pix_low:.1f}, {pix_high:.1f}]")
         else:
-            pix_low = float(np.percentile(volume, p_low))
-            pix_high = float(np.percentile(volume, p_high))
+            pix_low = float(xp_percentile(volume, p_low))
+            pix_high = float(xp_percentile(volume, p_high))
 
         # Apply auto noise floor clamping if enabled
         volume_to_process = volume
@@ -655,7 +663,7 @@ def preprocess_stitched_volume(
                     f"Clamping low percentile from {pix_low:.1f} to noise floor {noise_floor:.1f}"
                 )
                 # Clip volume values below noise floor to prevent background noise from affecting normalization
-                volume_to_process = np.clip(volume, noise_floor, None)
+                volume_to_process = xp_clip(volume, noise_floor, None)
                 pix_low = noise_floor
 
         logger.info(
@@ -759,8 +767,8 @@ def preprocess_merged_nucleus_crop(
 
         # Compute and log the actual pixel values corresponding to percentiles
         p_low, p_high = percentile
-        pix_low = float(np.percentile(volume_crop, p_low))
-        pix_high = float(np.percentile(volume_crop, p_high))
+        pix_low = float(xp_percentile(volume_crop, p_low))
+        pix_high = float(xp_percentile(volume_crop, p_high))
         logger.info(
             f"Crop preprocessing: percentile=[{p_low}, {p_high}] -> "
             f"pixel_values=[{pix_low:.1f}, {pix_high:.1f}]"
@@ -821,3 +829,91 @@ def preprocess_merged_nucleus_crop(
     except Exception as e:
         logger.warning(f"Crop preprocessing failed: {e}, using original crop")
         return volume_crop
+
+
+def contrast_stretch_uint16(
+    volume: np.ndarray,
+    *,
+    percentile: tuple[float, float] = (1.0, 99.0),
+    percentile_values: tuple[float, float] | None = None,
+    invert: bool = False,
+) -> np.ndarray:
+    """
+    Apply percentile contrast stretching and output uint16 values.
+
+    This function performs the same percentile-based contrast stretching as
+    normalize_then_filter, but outputs uint16 values (0-65535) instead of
+    float32 [0,1]. This is useful when you want to pass pre-stretched data
+    to Cellpose with normalize=False.
+
+    Parameters
+    ----------
+    volume : np.ndarray
+        Input volume (Z,Y,X) - should be uint16 or compatible
+    percentile : tuple of float, optional
+        (low, high) percentiles for stretching (default: (1.0, 99.0))
+    percentile_values : tuple of float, optional
+        Pre-computed (pix_low, pix_high) pixel values. If provided, these exact
+        values are used for stretching instead of computing from volume.
+    invert : bool, optional
+        Invert intensities before stretching (default: False)
+
+    Returns
+    -------
+    stretched_volume : np.ndarray
+        Contrast-stretched volume in uint16, range [0, 65535]
+
+    Notes
+    -----
+    The stretching formula is:
+    1. Clip values to [pix_low, pix_high]
+    2. Scale to [0, 65535]: (val - pix_low) / (pix_high - pix_low) * 65535
+
+    Examples
+    --------
+    >>> vol = np.random.randint(100, 10000, (50, 512, 512), dtype=np.uint16)
+    >>> stretched = contrast_stretch_uint16(vol, percentile=(1, 99))
+    >>> stretched.dtype
+    dtype('uint16')
+    >>> stretched.min(), stretched.max()  # Will be close to 0 and 65535
+    (0, 65535)
+    """
+    # Get percentile values
+    p_low, p_high = percentile
+    if percentile_values is not None:
+        pix_low, pix_high = percentile_values
+    else:
+        pix_low = float(xp_percentile(volume, p_low))
+        pix_high = float(xp_percentile(volume, p_high))
+
+    logger.info(
+        f"Contrast stretch (uint16 output): percentile=[{p_low}, {p_high}] -> "
+        f"pixel_values=[{pix_low:.1f}, {pix_high:.1f}], invert={invert}"
+    )
+
+    # Convert to float for math operations
+    vol_f = volume.astype(np.float64)
+
+    # Invert if requested (before stretching)
+    if invert:
+        vol_f = vol_f.max() - vol_f
+
+    # Clip to percentile range
+    vol_f = xp_clip(vol_f, pix_low, pix_high)
+
+    # Stretch to 0-65535 range
+    range_val = pix_high - pix_low
+    if range_val < 1e-10:
+        logger.warning(f"Percentile range too small ({pix_low} to {pix_high}), returning zeros")
+        xp = get_array_module_from_array(volume)
+        return xp.zeros_like(volume, dtype=xp.uint16)
+
+    vol_f = (vol_f - pix_low) / range_val * 65535.0
+
+    # Clip and convert to uint16
+    vol_f = xp_clip(vol_f, 0, 65535)
+    xp = get_array_module_from_array(vol_f)
+    result = vol_f.astype(xp.uint16)
+
+    logger.info(f"Contrast stretch complete: output range [{result.min()}, {result.max()}]")
+    return result

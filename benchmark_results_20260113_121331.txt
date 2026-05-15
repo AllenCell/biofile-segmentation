@@ -1,0 +1,157 @@
+ND2 Read Throughput Benchmark Results
+======================================================================
+Timestamp: 2026-01-13 12:21:09
+Thread counts: [32, 64, 96, 128]
+Sequential reads: 2
+Parallel jobs: 4
+Local path: \\allen\programs\allencell\data\proj0\1ec\c24\341\f2b\c8a\3a9\e45\760\02a\524\76\3500008049_20251125_NIKON1_3.1_5.1.nd2
+S3 URL: https://s3.us-west-2.amazonaws.com/production.files.allencell.org/1ec/c24/341/f2b/c8a/3a9/e45/760/02a/524/76/3500008049_20251125_NIKON1_3.1_5.1.nd2
+
+DETAILED RESULTS
+----------------------------------------------------------------------
+
+LOCAL - BioIO (dask) (sequential)
+  Threads: N/A
+  Reads: 2
+  Total bytes: 2194.8 MB
+  Total time: 7.51 s
+  Throughput: 292.4 MB/s (2.45 Gbit/s)
+
+LOCAL - BioIO (dask) (parallel_x4)
+  Threads: N/A
+  Reads: 4
+  Total bytes: 4389.6 MB
+  Total time: 44.23 s
+  Throughput: 99.3 MB/s (0.83 Gbit/s)
+
+LOCAL - ND2Reader (sequential)
+  Threads: 32
+  Reads: 2
+  Total bytes: 2194.8 MB
+  Total time: 10.44 s
+  Throughput: 210.3 MB/s (1.76 Gbit/s)
+
+LOCAL - ND2Reader (sequential)
+  Threads: 64
+  Reads: 2
+  Total bytes: 2194.8 MB
+  Total time: 11.01 s
+  Throughput: 199.3 MB/s (1.67 Gbit/s)
+
+LOCAL - ND2Reader (sequential)
+  Threads: 96
+  Reads: 2
+  Total bytes: 2194.8 MB
+  Total time: 10.90 s
+  Throughput: 201.3 MB/s (1.69 Gbit/s)
+
+LOCAL - ND2Reader (sequential)
+  Threads: 128
+  Reads: 2
+  Total bytes: 2194.8 MB
+  Total time: 10.85 s
+  Throughput: 202.3 MB/s (1.70 Gbit/s)
+
+LOCAL - ND2Reader (parallel_x4)
+  Threads: 8x4
+  Reads: 4
+  Total bytes: 4389.6 MB
+  Total time: 11.38 s
+  Throughput: 385.7 MB/s (3.24 Gbit/s)
+
+LOCAL - ND2Reader (parallel_x4)
+  Threads: 16x4
+  Reads: 4
+  Total bytes: 4389.6 MB
+  Total time: 11.86 s
+  Throughput: 370.2 MB/s (3.11 Gbit/s)
+
+LOCAL - ND2Reader (parallel_x4)
+  Threads: 32x4
+  Reads: 4
+  Total bytes: 4389.6 MB
+  Total time: 11.87 s
+  Throughput: 369.8 MB/s (3.10 Gbit/s)
+
+S3 - RemoteND2Reader (sequential)
+  Threads: 32
+  Reads: 2
+  Total bytes: 2194.8 MB
+  Total time: 32.53 s
+  Throughput: 67.5 MB/s (0.57 Gbit/s)
+
+S3 - RemoteND2Reader (sequential)
+  Threads: 64
+  Reads: 2
+  Total bytes: 2194.8 MB
+  Total time: 35.68 s
+  Throughput: 61.5 MB/s (0.52 Gbit/s)
+
+S3 - RemoteND2Reader (sequential)
+  Threads: 96
+  Reads: 2
+  Total bytes: 2194.8 MB
+  Total time: 38.52 s
+  Throughput: 57.0 MB/s (0.48 Gbit/s)
+
+S3 - RemoteND2Reader (sequential)
+  Threads: 128
+  Reads: 2
+  Total bytes: 2194.8 MB
+  Total time: 44.41 s
+  Throughput: 49.4 MB/s (0.41 Gbit/s)
+
+S3 - RemoteND2Reader (parallel_x4)
+  Threads: 8x4
+  Reads: 4
+  Total bytes: 4389.6 MB
+  Total time: 51.44 s
+  Throughput: 85.3 MB/s (0.72 Gbit/s)
+
+S3 - RemoteND2Reader (parallel_x4)
+  Threads: 16x4
+  Reads: 4
+  Total bytes: 4389.6 MB
+  Total time: 55.26 s
+  Throughput: 79.4 MB/s (0.67 Gbit/s)
+
+S3 - RemoteND2Reader (parallel_x4)
+  Threads: 32x4
+  Reads: 4
+  Total bytes: 4389.6 MB
+  Total time: 56.27 s
+  Throughput: 78.0 MB/s (0.65 Gbit/s)
+
+======================================================================
+SUMMARY COMPARISON
+======================================================================
+Source   Reader           Mode           Threads    Gbit/s    
+----------------------------------------------------------------------
+LOCAL    BioIO (dask)     sequential     N/A        2.45      
+LOCAL    BioIO (dask)     parallel_x4    N/A        0.83      
+LOCAL    ND2Reader        sequential     32         1.76      
+LOCAL    ND2Reader        sequential     64         1.67      
+LOCAL    ND2Reader        sequential     96         1.69      
+LOCAL    ND2Reader        sequential     128        1.70      
+LOCAL    ND2Reader        parallel_x4    8x4        3.24      
+LOCAL    ND2Reader        parallel_x4    16x4       3.11      
+LOCAL    ND2Reader        parallel_x4    32x4       3.10      
+----------------------------------------------------------------------
+S3       RemoteND2Reader  sequential     32         0.57      
+S3       RemoteND2Reader  sequential     64         0.52      
+S3       RemoteND2Reader  sequential     96         0.48      
+S3       RemoteND2Reader  sequential     128        0.41      
+S3       RemoteND2Reader  parallel_x4    8x4        0.72      
+S3       RemoteND2Reader  parallel_x4    16x4       0.67      
+S3       RemoteND2Reader  parallel_x4    32x4       0.65      
+======================================================================
+
+BEST RESULTS:
+  LOCAL: ND2Reader (parallel_x4) = 3.24 Gbit/s
+  S3:    RemoteND2Reader (parallel_x4) = 0.72 Gbit/s
+
+  Local is 4.5x faster than S3
+
+NOTE: Throughput = decompressed_bytes / total_time (includes decode overhead).
+      Raw network throughput is ~3-5x higher (data is zlib compressed).
+      Task Manager shows raw bytes; this benchmark shows effective throughput.

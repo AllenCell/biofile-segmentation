@@ -272,12 +272,12 @@ C:/data/experiment1/control.nd2,False,0,1,20,0,skip
 
 The implementation is successful if:
 
-1. ✅ CLI accepts two arguments (params CSV and paths CSV)
-2. ✅ All GUI options are read from processing parameters CSV
-3. ✅ Pipeline stage checkboxes are recorded in parameters CSV
-4. ✅ Batch preprocessing (BR → Atten → Denoise) works for multiple files
-5. ✅ Both CLI entry points work (BFS_cli.py and BFS.py)
-6. ✅ GUI remains fully functional after refactoring
-7. ✅ Progress and errors are properly logged
-8. ✅ Exit codes indicate success/failure correctly
+1. [x]CLI accepts two arguments (params CSV and paths CSV)
+2. [x]All GUI options are read from processing parameters CSV
+3. [x]Pipeline stage checkboxes are recorded in parameters CSV
+4. [x]Batch preprocessing (BR → Atten → Denoise) works for multiple files
+5. [x]Both CLI entry points work (BFS_cli.py and BFS.py)
+6. [x]GUI remains fully functional after refactoring
+7. [x]Progress and errors are properly logged
+8. [x]Exit codes indicate success/failure correctly
 

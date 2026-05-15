@@ -1,12 +1,12 @@
 # MkDocs configuration for BFS2 Documentation
-site_name: BFS2 Parameter Guide
-site_description: Comprehensive reference for BFS2 image processing parameters
+site_name: BFS2 Documentation
+site_description: Comprehensive documentation for BFS2 bioimage analysis pipeline
 site_author: BFS2 Development Team
-site_url: https://your-username.github.io/bfs2_refactor/
+site_url: https://allencell.github.io/biofile-segmentation/
 
 # Repository
-repo_name: bfs2_refactor
-repo_url: https://github.com/your-username/bfs2_refactor
+repo_name: BFS
+repo_url: https://github.com/AllenCell/biofile-segmentation
 edit_uri: edit/main/docs/
 
 # Plugins
@@ -28,19 +28,28 @@ theme:
 # Navigation structure
 nav:
   - Home: index.md
-  - Parameter Guide: BFS2_Parameter_Guide.md
-  - Testing:
-      - Overview: testing/index.md
-      - Running Tests: testing/running-tests.md
-      - Test Types: testing/test-types.md
-      - Coverage Reports: testing/coverage-reports.md
-      - GUI Testing: testing/gui-testing.md
-      - Writing Tests: testing/writing-tests.md
-      - Test Fixtures: testing/test-fixtures.md
-      - CI/CD Integration: testing/ci-cd.md
-      - Performance: testing/performance.md
-      - Troubleshooting: testing/troubleshooting.md
-      - Examples: testing/examples.md
+  - Getting Started:
+      - Installation: installation.md
+      - Quick Start: quickstart.md
+      - Troubleshooting: troubleshooting.md
+  - User Guide:
+      - Parameter Guide: BFS2_Parameter_Guide.md
+      - CLI Usage: cli.md
+  - Developer Guide:
+      - Testing:
+          - Overview: testing/index.md
+          - Running Tests: testing/running-tests.md
+          - Test Types: testing/test-types.md
+          - Coverage Reports: testing/coverage-reports.md
+          - GUI Testing: testing/gui-testing.md
+          - Writing Tests: testing/writing-tests.md
+          - Test Fixtures: testing/test-fixtures.md
+          - CI/CD Integration: testing/ci-cd.md
+          - Performance: testing/performance.md
+          - Troubleshooting: testing/troubleshooting.md
+          - Examples: testing/examples.md
+      - Environment Setup: environment-setup.md
+      - Contributing: contributing.md
   - About: about.md
 
 # Extensions

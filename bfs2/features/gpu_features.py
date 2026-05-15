@@ -15,13 +15,23 @@ from typing import Any
 
 import numpy as np
 
+from bfs2.utils.xp import (
+    HAS_CUPY,
+    get_array_module_from_array,
+    xp_max,
+    xp_mean,
+    xp_median,
+    xp_min,
+    xp_std,
+    xp_sum,
+    xp_unique,
+)
+
 # Try to import CuPy for GPU acceleration
 try:
     import cupy as cp
-    HAS_CUPY = True
 except ImportError:
     cp = None
-    HAS_CUPY = False
 
 
 @dataclass
@@ -99,7 +109,7 @@ def compute_gpu_metrics(
     results = {}
 
     # Get unique labels (excluding background 0)
-    labels = np.unique(mask)
+    labels = xp_unique(mask)
     labels = labels[labels > 0]
 
     if len(labels) == 0:
@@ -177,7 +187,7 @@ def compute_gpu_metrics(
         cp.get_default_memory_pool().free_all_blocks()
 
     else:
-        # CPU fallback
+        # CPU fallback (with GPU-ready xp_ functions for when data is on GPU)
         for label in labels:
             label_mask = mask == label
             label_int = int(label)
@@ -185,52 +195,54 @@ def compute_gpu_metrics(
             obj_metrics = {}
 
             if "voxels" in metrics or "gpu_volume" in metrics:
-                voxel_count = int(np.sum(label_mask))
+                voxel_count = int(xp_sum(label_mask))
                 obj_metrics["gpu_voxels"] = voxel_count
                 obj_metrics["gpu_volume_um3"] = voxel_count * voxel_volume_um3
 
             masked_intensities = image[label_mask]
 
             if "int_mean" in metrics:
-                obj_metrics["gpu_int_mean"] = float(np.mean(masked_intensities))
+                obj_metrics["gpu_int_mean"] = float(xp_mean(masked_intensities))
 
             if "int_std" in metrics:
-                obj_metrics["gpu_int_std"] = float(np.std(masked_intensities))
+                obj_metrics["gpu_int_std"] = float(xp_std(masked_intensities))
 
             if "int_median" in metrics:
-                obj_metrics["gpu_int_median"] = float(np.median(masked_intensities))
+                obj_metrics["gpu_int_median"] = float(xp_median(masked_intensities))
 
             if "int_sum" in metrics:
-                obj_metrics["gpu_int_sum"] = float(np.sum(masked_intensities))
+                obj_metrics["gpu_int_sum"] = float(xp_sum(masked_intensities))
 
             if "int_min" in metrics or "min" in metrics:
-                obj_metrics["gpu_int_min"] = float(np.min(masked_intensities))
+                obj_metrics["gpu_int_min"] = float(xp_min(masked_intensities))
 
             if "int_max" in metrics or "max" in metrics:
-                obj_metrics["gpu_int_max"] = float(np.max(masked_intensities))
+                obj_metrics["gpu_int_max"] = float(xp_max(masked_intensities))
 
             if "centroid" in metrics:
-                z_coords, y_coords, x_coords = np.where(label_mask)
+                xp = get_array_module_from_array(label_mask)
+                z_coords, y_coords, x_coords = xp.where(label_mask)
                 intensities = image[label_mask]
-                total_intensity = np.sum(intensities)
+                total_intensity = xp_sum(intensities)
 
                 if total_intensity > 0:
-                    obj_metrics["gpu_centroid_z"] = float(np.sum(z_coords * intensities) / total_intensity)
-                    obj_metrics["gpu_centroid_y"] = float(np.sum(y_coords * intensities) / total_intensity)
-                    obj_metrics["gpu_centroid_x"] = float(np.sum(x_coords * intensities) / total_intensity)
+                    obj_metrics["gpu_centroid_z"] = float(xp_sum(z_coords * intensities) / total_intensity)
+                    obj_metrics["gpu_centroid_y"] = float(xp_sum(y_coords * intensities) / total_intensity)
+                    obj_metrics["gpu_centroid_x"] = float(xp_sum(x_coords * intensities) / total_intensity)
                 else:
-                    obj_metrics["gpu_centroid_z"] = float(np.mean(z_coords))
-                    obj_metrics["gpu_centroid_y"] = float(np.mean(y_coords))
-                    obj_metrics["gpu_centroid_x"] = float(np.mean(x_coords))
+                    obj_metrics["gpu_centroid_z"] = float(xp_mean(z_coords))
+                    obj_metrics["gpu_centroid_y"] = float(xp_mean(y_coords))
+                    obj_metrics["gpu_centroid_x"] = float(xp_mean(x_coords))
 
             if "bbox" in metrics:
-                z_coords, y_coords, x_coords = np.where(label_mask)
-                obj_metrics["gpu_bbox_z_min"] = int(np.min(z_coords))
-                obj_metrics["gpu_bbox_z_max"] = int(np.max(z_coords))
-                obj_metrics["gpu_bbox_y_min"] = int(np.min(y_coords))
-                obj_metrics["gpu_bbox_y_max"] = int(np.max(y_coords))
-                obj_metrics["gpu_bbox_x_min"] = int(np.min(x_coords))
-                obj_metrics["gpu_bbox_x_max"] = int(np.max(x_coords))
+                xp = get_array_module_from_array(label_mask)
+                z_coords, y_coords, x_coords = xp.where(label_mask)
+                obj_metrics["gpu_bbox_z_min"] = int(xp_min(z_coords))
+                obj_metrics["gpu_bbox_z_max"] = int(xp_max(z_coords))
+                obj_metrics["gpu_bbox_y_min"] = int(xp_min(y_coords))
+                obj_metrics["gpu_bbox_y_max"] = int(xp_max(y_coords))
+                obj_metrics["gpu_bbox_x_min"] = int(xp_min(x_coords))
+                obj_metrics["gpu_bbox_x_max"] = int(xp_max(x_coords))
 
             results[label_int] = obj_metrics
 
@@ -287,7 +299,7 @@ def run_feature_extraction(args) -> str | None:
     # Open output CSV
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
-    fieldnames = ["track_id", "timepoint"]
+    fieldnames = ["object_id", "timepoint"]
 
     # Add metric columns based on selected metrics
     if "voxels" in metrics or "gpu_volume" in metrics:
@@ -315,8 +327,8 @@ def run_feature_extraction(args) -> str | None:
 
     # Add channel suffix for multi-channel
     if len(channels) > 1:
-        base_fields = fieldnames[2:]  # Skip track_id, timepoint
-        fieldnames = ["track_id", "timepoint"]
+        base_fields = fieldnames[2:]  # Skip object_id, timepoint
+        fieldnames = ["object_id", "timepoint"]
         for ch in channels:
             for f in base_fields:
                 fieldnames.append(f"{f}_ch{ch}")
@@ -404,7 +416,7 @@ def run_feature_extraction(args) -> str | None:
                 # Store with channel suffix if multi-channel
                 for label, mets in obj_metrics.items():
                     if label not in all_metrics:
-                        all_metrics[label] = {"track_id": label, "timepoint": t}
+                        all_metrics[label] = {"object_id": label, "timepoint": t}
 
                     for key, value in mets.items():
                         if len(channels) > 1:

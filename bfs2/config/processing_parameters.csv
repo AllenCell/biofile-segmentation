@@ -5,6 +5,9 @@ scene,0,io,"Scene selection (name, index, range, or 'all')"
 tp_range,1-2,io,"Timepoint range (e.g., '1-10' or '5')"
 nuclei_channel_index,1,io,"Nuclei channel index (e.g., 0 for DAPI)"
 cyto_channel_index,0,io,"Cytoplasm channel index (e.g., 1 for GFP)"
+io_workers,8,preprocessing,I/O workers for downloads/file operations
+cpu_workers,4,preprocessing,CPU workers for black ref/z-attenuation
+gpu_workers,2,preprocessing,GPU workers for denoising
 denoise_save_raw,True,preprocessing,Save raw image data to project/Raw
 denoise_enabled,False,denoise,Run CP3 denoising
 denoise_skip_if_exists,True,denoise,Skip denoising if output already exists
@@ -21,8 +24,10 @@ const_raw_max,2000,denoise,Raw max (constant mode)
 const_p99,8000,denoise,99th percentile (constant mode)
 const_out_min,0,denoise,Output min (constant mode)
 const_out_max,65535,denoise,Output max (constant mode)
-cp3_python,C:\Users\derekt\.conda\envs\cp3\python.exe,denoise,CP3 Python executable path
-cp3_env_name,cp3,denoise,CP3 Conda environment name
+cp3_env_type,uv,denoise,Environment type: conda|uv|venv|direct
+cp3_env_name,bfs2-cp3,denoise,CP3 Conda environment name (if env_type=conda)
+cp3_env_path,.venv-cp3,denoise,CP3 venv/uv path (if env_type=uv or venv)
+cp3_python,,denoise,CP3 Python executable path (if env_type=direct)
 seg_use_denoised,False,segment,Use denoised output as input
 seg_use_raw,True,segment,Use raw output directory as input
 seg_model_nuc,D:\CAAX_488_H2B_640\CAAX_488_H2B_640_BF_1Timepoint\NucSeg_H2B_640\NewZNormH2B640Model\Images\models\cpsam_20250926_160202,segment,Cellpose nuclei model path

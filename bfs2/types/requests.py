@@ -1,0 +1,662 @@
+"""
+API Request Dataclasses for BFS2.
+
+These dataclasses define the input contracts for all pipeline operations.
+They use standard library dataclasses for zero-dependency operation,
+with optional Pydantic validation available at boundaries.
+
+Design Principles:
+- All fields have sensible defaults where possible
+- Required fields (like paths) have sentinel defaults for IDE support
+- run_id is auto-generated if not provided
+- config_hash enables reproducibility tracking
+"""
+
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Literal
+
+from bfs2.utils.path_utils import is_url_path
+
+__all__ = [
+    "BaseRequest",
+    "PreprocessRequest",
+    "SegmentationRequest",
+    "TrackingRequest",
+    "FeatureRequest",
+    "ClassificationRequest",
+    "PipelineRequest",
+]
+
+
+def _generate_run_id() -> str:
+    """Generate a unique run identifier."""
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    unique = uuid.uuid4().hex[:8]
+    return f"run_{timestamp}_{unique}"
+
+
+def _generate_analysis_id() -> str:
+    """Generate a unique analysis identifier."""
+    return f"analysis_{uuid.uuid4().hex[:12]}"
+
+
+@dataclass
+class BaseRequest:
+    """
+    Common fields for all API requests.
+
+    Attributes:
+        analysis_id: Unique identifier for the analysis session
+        run_id: Unique identifier for this specific run
+        config_path: Path to configuration file (for reproducibility)
+        config_hash: Hash of configuration (auto-computed if config_path provided)
+        output_dir: Root directory for outputs
+        dry_run: If True, validate inputs without processing
+    """
+
+    analysis_id: str = field(default_factory=_generate_analysis_id)
+    run_id: str = field(default_factory=_generate_run_id)
+    config_path: Path | None = None
+    config_hash: str | None = None
+    output_dir: Path = field(default_factory=lambda: Path("project"))
+    dry_run: bool = False
+
+    def __post_init__(self):
+        """Ensure paths are Path objects."""
+        if isinstance(self.output_dir, str):
+            self.output_dir = Path(self.output_dir)
+        if isinstance(self.config_path, str):
+            self.config_path = Path(self.config_path)
+
+
+@dataclass
+class PreprocessRequest(BaseRequest):
+    """
+    Request for preprocessing pipeline.
+
+    Preprocessing includes:
+    - Denoising (Cellpose 3 restoration)
+    - Black reference subtraction
+    - Z-attenuation correction
+    - Cropping to ROI
+
+    Attributes:
+        input_path: Path to input file (ND2, CZI, TIFF)
+        channels: List of channel names to process
+        scenes: Scene indices to process (None = all)
+        timepoints: Timepoint indices to process (None = all)
+        denoise: Enable Cellpose 3 denoising
+        denoise_model: Denoising model type
+        black_reference: Enable black reference subtraction
+        black_reference_mode: Mode for black reference (offset or image)
+        black_reference_offset: Fixed pixel offset value for black reference
+        black_reference_path: Path to black reference file
+        z_attenuation: Enable z-attenuation correction
+        z_attenuation_method: Method for z-attenuation correction
+        crop_enabled: Enable cropping to ROI
+        crop_percentage: Percentage of detected ROI to keep
+        crop_roi_channel: Channel index for ROI detection
+        crop_use_gpu: Use GPU for ROI detection
+        save_intermediate: Save intermediate outputs
+    """
+
+    # input_path can be a local Path or a URL string (for cloud files)
+    input_path: Path | str = field(default_factory=Path)
+    channels: list[str] = field(default_factory=list)
+    scenes: list[int] | None = None
+    timepoints: list[int] | None = None
+
+    # Denoising
+    denoise: bool = True
+    denoise_model: Literal["denoise_cyto3", "deblur_cyto3", "upsample_cyto3"] = "denoise_cyto3"
+
+    # Black reference
+    black_reference: bool = True
+    black_reference_mode: Literal["offset", "image"] = "offset"
+    black_reference_offset: int = 100
+    black_reference_path: Path | None = None
+
+    # Z-attenuation
+    z_attenuation: bool = True
+    z_attenuation_method: Literal["exponential", "linear", "polynomial", "exp", "ma", "none"] = "exponential"
+
+    # Cropping
+    crop_enabled: bool = False
+    crop_percentage: int = 100
+    crop_roi_channel: int = 0
+    crop_use_gpu: bool = True
+
+    # Output options
+    save_raw: bool = False
+    save_intermediate: bool = False
+
+    # Extra parameters from processing_parameters.csv (channel metadata, etc.)
+    # This passes channel_count, ch0_name, ch1_name, etc. to z-attenuation
+    extra_params: dict[str, Any] | None = None
+
+    def __post_init__(self):
+        super().__post_init__()
+        # Only convert to Path if it's NOT a URL (URLs stay as strings)
+        if isinstance(self.input_path, str) and not is_url_path(self.input_path):
+            self.input_path = Path(self.input_path)
+        if isinstance(self.black_reference_path, str):
+            self.black_reference_path = Path(self.black_reference_path)
+
+
+@dataclass
+class SegmentationRequest(BaseRequest):
+    """
+    Request for segmentation pipeline.
+
+    Segmentation uses Cellpose for 3D nuclei detection with optional
+    merge detection and correction. Supports separate parameters for
+    nuclei and cell segmentation.
+    """
+
+    input_path: Path = field(default_factory=Path)
+    channel: str = ""
+    scenes: list[int] | None = None
+    timepoints: list[int] | None = None
+
+    # Segmentation targets
+    run_nuclei: bool = True
+    run_cyto: bool = False
+    model_nuc: str = "cyto3"
+    model_cyto: str = "cyto3"
+    custom_nuc_model: str = ""
+    custom_cyto_model: str = ""
+
+    # Nuclei Cellpose parameters
+    nuclei_method: Literal["2d_stitched", "3d_flows"] = "2d_stitched"
+    nuclei_flow_threshold: float = 0.4
+    nuclei_cellprob_threshold: float = 0.0
+    nuclei_flow3d_smooth: float = 2.0
+    nuclei_min_size: int = 1000
+    nuclei_stitch_threshold: float = 0.5
+    nuclei_normalize: bool = True  # Let Cellpose normalize; False if already preprocessed
+    nuclei_niter: int = 0  # Flow dynamics iterations (0 = auto)
+
+    # Cell Cellpose parameters
+    cell_method: Literal["2d_stitched", "3d_flows"] = "2d_stitched"
+    cell_flow_threshold: float = 0.4
+    cell_cellprob_threshold: float = 0.0
+    cell_flow3d_smooth: float = 2.0
+    cell_min_size: int = 2000
+    cell_stitch_threshold: float = 0.5
+    cell_normalize: bool = True  # Let Cellpose normalize; False if already preprocessed
+    cell_niter: int = 0  # Flow dynamics iterations (0 = auto)
+
+    # Shared Cellpose parameters
+    diameter: float | None = None
+    anisotropy: float = 3.077
+
+    # Legacy parameters (for backwards compatibility)
+    model_type: str = "cyto3"
+    flow_threshold: float = 0.4
+    cellprob_threshold: float = 0.0
+    stitch_threshold: float = 0.5
+    min_size: int = 1000
+    flow3d_smooth: float = 2.0
+    seg_method: Literal["2d_stitched", "3d_flows", "both"] = "2d_stitched"
+    use_3d: bool = False
+
+    # Processing options
+    use_gpu: bool = True
+    batch_size: int = 32
+    downsample: int = 2
+    num_workers: int = 4
+    gpu_device: int = 0
+
+    # ROI Detection
+    roi_enable: bool = True
+    roi_mode: Literal["auto", "manual", "none"] = "auto"
+    roi_path: Path | None = None
+    roi_tile_size: int = 512
+    roi_threshold: float = 0.1
+    roi_min_area: int = 10000
+    roi_expansion: int = 20
+    edge_crop: int = 50
+    multi_roi: bool = False
+    max_rois: int = 5
+    roi_timeout: int = 15
+    roi_threshold_method: str = "robust"
+    roi_padding: str = "5,20,20"
+
+    # Object filtering
+    obj_filtering: bool = True
+    min_z_slices: int = 4
+    max_z_slices: int = 100
+    min_object_volume: int = 5000
+    max_object_volume: int = 1000000
+    min_2d_area: int = 100
+    remove_edge: bool = True
+    remove_bright: bool = False
+    bright_threshold: float = 99.0
+    remove_dim: bool = False
+    dim_threshold: float = 5.0
+
+    # Merge detection
+    do_merge_detection: bool = True
+    merge_threshold: float = 0.5
+    merged_volume_threshold: float = 2.0
+    merged_z_peak_threshold: int = 2
+    merged_score_threshold: float = 0.4
+    merged_smoothing_sigma: float = 1.0
+    merged_peak_height_ratio: float = 0.15
+    merged_peak_prominence_ratio: float = 0.1
+    merged_peak_distance: int = 4
+    merged_padding: str = "1,1,1"
+    merged_min_overlap_ratio: float = 0.5
+    save_merged_analysis: bool = True
+    save_merged_crops: bool = True
+    reseg_batch_size: int = 16
+
+    # Nuclei preprocessing
+    nuclei_percentile_low: float = 1.0
+    nuclei_percentile_high: float = 90.0
+    nuclei_norm3d: bool = True
+    nuclei_invert: bool = False
+    nuclei_noise_floor_enable: bool = False
+
+    # Cell preprocessing
+    cell_percentile_low: float = 1.0
+    cell_percentile_high: float = 90.0
+    cell_norm3d: bool = True
+    cell_invert: bool = False
+    cell_noise_floor_enable: bool = False
+
+    # Legacy preprocessing (backwards compatibility)
+    stitch_percentile_low: float = 1.0
+    stitch_percentile_high: float = 90.0
+    stitch_noise_floor_enable: bool = False
+    flow_percentile_low: float = 1.0
+    flow_percentile_high: float = 90.0
+    flow_noise_floor_enable: bool = False
+
+    # Performance
+    tile_processing: bool = False
+    tile_size: int = 1024
+    tile_overlap: float = 0.1
+    clear_cache: bool = True
+    mixed_precision: bool = False
+
+    # Input overrides (bypass auto-selection)
+    nuclei_input_override: Path | None = None
+    cyto_input_override: Path | None = None
+
+    # Mask harmonization
+    relabel_mode: Literal["cell_by_nuclei", "nuclei_by_cell", "nuclei_by_cell_expand", "none"] = "cell_by_nuclei"
+    boundary_mode: Literal["none", "shave", "reassign"] = "none"
+    keep_unmatched: bool = False  # Keep cells without nuclei overlap (assign new IDs)
+    ensure_sequential: bool = True  # Relabel to sequential IDs for CellProfiler
+
+    # Debug/Output
+    debug_mode: bool = False
+    save_individual_slices: bool = False
+    verbose_logging: bool = True
+    save_preprocess_crops: bool = False  # Save preprocessed image crops for debugging
+    save_preprocess_seg_crops: bool = False  # Save segmentation masks at preprocessed resolution
+    save_roi_visualization: bool = False  # Save ROI visualization images
+    save_roi_binary_mask: bool = False  # Save ROI binary masks
+
+    def __post_init__(self):
+        super().__post_init__()
+        if isinstance(self.input_path, str):
+            self.input_path = Path(self.input_path)
+        if isinstance(self.roi_path, str):
+            self.roi_path = Path(self.roi_path)
+        if isinstance(self.nuclei_input_override, str):
+            self.nuclei_input_override = Path(self.nuclei_input_override)
+        if isinstance(self.cyto_input_override, str):
+            self.cyto_input_override = Path(self.cyto_input_override)
+        # Sync legacy use_3d with nuclei_method for backwards compatibility
+        self.use_3d = self.nuclei_method == "3d_flows"
+        # Sync legacy seg_method with nuclei_method
+        self.seg_method = self.nuclei_method
+
+
+@dataclass
+class TrackingRequest(BaseRequest):
+    """
+    Request for tracking pipeline.
+
+    Tracking links segmented objects across timepoints using
+    IoU-based matching with optional gap closing.
+    """
+
+    masks_dir: Path = field(default_factory=Path)
+    raw_dir: Path | None = None
+    channel: str = ""
+
+    # Channel filtering - to select only nuclei masks when both nuclei and cyto masks exist
+    nuclei_channel_index: int | None = None  # e.g., 1 for C1 channel masks
+
+    # Linking parameters
+    search_radius: float = 50.0
+    max_displacement: float = 100.0
+    gap_frames: int = 2
+    min_track_length: int = 3
+    max_gap_distance: float = 100.0
+    physical_units: bool = False
+    search_radius_um: float = 10.0
+
+    # Anisotropy
+    anisotropy_enabled: bool = True
+    anisotropy_ratio: float = 3.077
+    auto_anisotropy: bool = True
+
+    # Plausibility gates (used by overlap matcher)
+    max_jump_factor: float = 2.0  # Max displacement as factor of search_radius
+    max_z_step: int | None = None  # Max Z-slice change per frame (None = disabled)
+    z_scale: float = 1.0  # Z-axis weighting for anisotropy
+    dist_weight_in_cost: float = 0.5  # Distance weight in overlap cost function
+
+    # LAP Solver
+    solver_type: Literal["lap", "scipy", "gpu_lap"] = "lap"
+    block_size: int = 1000
+    alternative_cost: float = 1.05
+
+    # Cost function
+    cost_function: Literal["iou", "centroid", "hybrid"] = "iou"
+    iou_threshold: float = 0.1
+
+    # Cost weights
+    distance_weight: float = 1.0
+    size_weight: float = 0.5
+    intensity_weight: float = 0.2
+    shape_weight: float = 0.0
+    overlap_weight: float = 0.0
+    motion_weight: float = 0.0
+    normalize_costs: bool = True
+
+    # Division handling
+    allow_division: bool = True
+    division_penalty: float = 10.0
+    min_division_interval: int = 5
+    max_daughters: int = 2
+    division_size_ratio: float = 0.3
+    division_distance_factor: float = 1.5
+    use_intensity_drop: bool = False
+
+    # Merge handling
+    allow_merge: bool = False
+    merge_penalty: float = 20.0
+    max_merge_parents: int = 2
+
+    # Post-filtering
+    max_track_length: int = 0  # 0 = unlimited
+    min_displacement: float = 0.0
+    max_displacement_filter: float = 0.0  # 0 = unlimited
+    must_start_before: int = 0  # 0 = disabled
+    must_end_after: int = 0  # 0 = disabled
+    max_gap_fraction: float = 0.2
+    remove_edge: bool = True
+    remove_incomplete: bool = False
+    remove_division_artifacts: bool = True
+
+    # Processing options
+    use_gpu: bool = True
+    gpu_device: int = 0
+    use_ortools: bool = False
+    use_features: bool = False
+    num_workers: int = 8
+    chunk_frames: int = 100
+    prefetch: int = 2
+
+    # Validation
+    max_objects_per_frame: int = 10000
+
+    # Mitosis detection
+    detect_mitosis: bool = False
+    mitosis_min_area_ratio: float = 0.3
+    mitosis_max_area_ratio: float = 0.7
+
+    # Output options
+    output_format: Literal["parquet", "csv", "hdf5"] = "parquet"
+    save_lineage: bool = True
+    save_cost_matrix: bool = False
+
+    def __post_init__(self):
+        super().__post_init__()
+        if isinstance(self.masks_dir, str):
+            self.masks_dir = Path(self.masks_dir)
+        if isinstance(self.raw_dir, str):
+            self.raw_dir = Path(self.raw_dir)
+
+
+@dataclass
+class FeatureRequest(BaseRequest):
+    """
+    Request for feature extraction pipeline.
+
+    Extracts morphological and intensity features from segmented objects.
+    """
+
+    masks_dir: Path = field(default_factory=Path)
+    raw_dir: Path = field(default_factory=Path)
+    channels: list[str] = field(default_factory=list)
+    compartments: list[str] = field(default_factory=lambda: ["nuclei"])
+
+    # Mask patterns for each compartment type
+    mask_pattern_nuclei: str = "*_tracked.tif"
+    mask_pattern_nuclei_seg: str = "*_cp_masks.tif"
+    mask_pattern_cyto: str = "*_cyto.tif"
+    mask_pattern_cyto_seg: str = "*_cyto.tif"
+
+    # Measurements to compute
+    measurements: list[str] = field(
+        default_factory=lambda: [
+            "intensity",
+            "shape",
+            "texture",
+            "granularity",
+        ]
+    )
+
+    # Detailed measurement categories
+    basic_metrics: str = "voxels,int_mean,int_std"
+    position_metrics: str = "centroid,bbox"
+    percentiles: str = "p25,p50,p75"
+    shape_basic: str = "volume,surface_area,sphericity"
+    shape_advanced: str = "major_axis,minor_axis"
+
+    # CellProfiler measurements
+    cp_enabled: bool = False
+    cp_use_gpu: bool = True
+    # Individual measurement enable flags (from UI checkboxes)
+    cp_enable_intensity: bool = False
+    cp_enable_sizeshape: bool = False
+    cp_enable_texture: bool = False
+    cp_enable_granularity: bool = False
+    cp_enable_neighbors: bool = False
+    cp_enable_overlap: bool = False
+    cp_enable_zernike: bool = False
+    cp_enable_ferret: bool = False
+    cp_enable_radial_distribution: bool = False
+    cp_enable_radial_zernikes: bool = False
+    # Colocalization enable flags
+    cp_enable_pearson: bool = False
+    cp_enable_manders: bool = False
+    cp_enable_costes: bool = False
+    cp_enable_rwc: bool = False
+    # Feature list strings (legacy/alternative way to specify)
+    cp_intensity: str = "IntegratedIntensity,MeanIntensity,StdIntensity"
+    cp_areashape: str = "Area,Perimeter,FormFactor"
+    cp_texture: str = ""
+    cp_neighbors: str = ""
+
+    # CellProfiler advanced parameters
+    cp_texture_scale: int = 3
+    cp_texture_gray_levels: int = 256
+    cp_granularity_subsample: float = 0.25
+    cp_granularity_image_sample: float = 0.25
+    cp_granularity_element_size: int = 10
+    cp_granularity_spectrum_length: int = 16
+    cp_sizeshape_advanced: bool = True
+    cp_sizeshape_new_features: bool = True
+    cp_zernike_degree: int = 9
+    # Radial distribution parameters
+    cp_radial_scaled: bool = True
+    cp_radial_bin_count: int = 4
+    cp_radial_max_radius: int = 100
+    # Colocalization parameters
+    cp_coloc_threshold: int = 15
+
+    # Additional measurements
+    calc_neighbors: bool = False
+    n_neighbors: int = 5
+    calc_radial: bool = False
+    n_rings: int = 5
+
+    # Channel settings
+    all_channels: bool = True
+    selected_channels: str = ""
+    selected_channel_indices: str = ""  # Comma-separated actual channel indices (e.g., "1,2")
+    normalize_channel: bool = True
+    channel_prefix: bool = True
+
+    # Timepoint range
+    all_timepoints: bool = True
+    start_timepoint: int = 0
+    end_timepoint: int = -1  # -1 = last
+    timepoint_step: int = 1
+
+    # Physical calibration
+    voxel_xy_um: float = 0.65
+    voxel_z_um: float = 2.0
+    physical_units: bool = True
+
+    # Processing options
+    use_gpu: bool = True
+    gpu_device: int = 0
+    gpu_batch_size: int = 10000
+    clear_cache: bool = True
+    batch_size: int = 1000
+    max_concurrent_timepoints: int = 4
+    io_workers: int = 4
+    compute_workers: int = 8
+    chunk_size: int = 1000
+    prefetch: int = 16
+    memory_limit_gb: int = 16
+
+    # Output options
+    output_format: Literal["parquet", "csv", "hdf5"] = "parquet"
+    csv_compression: Literal["none", "gzip", "bz2"] = "none"
+    split_by_timepoint: bool = False
+    include_metadata: bool = True
+    include_tracking: bool = True
+    tracks_path: Path | None = None
+
+    def __post_init__(self):
+        super().__post_init__()
+        if isinstance(self.masks_dir, str):
+            self.masks_dir = Path(self.masks_dir)
+        if isinstance(self.raw_dir, str):
+            self.raw_dir = Path(self.raw_dir)
+        if isinstance(self.tracks_path, str):
+            self.tracks_path = Path(self.tracks_path)
+
+
+@dataclass
+class ClassificationRequest(BaseRequest):
+    """
+    Request for classification pipeline.
+
+    Classifies cells based on extracted features using trained models.
+
+    Attributes:
+        features_path: Path to features (Parquet or CSV)
+        model_path: Path to trained model (None = train new)
+        annotations_path: Path to annotations (for training)
+        classes: List of class names
+        classifier_type: Type of classifier to use
+        train_test_split: Fraction for test set
+    """
+
+    features_path: Path = field(default_factory=Path)
+    model_path: Path | None = None
+    annotations_path: Path | None = None
+    output_predictions_path: Path | None = None
+
+    # Classes
+    classes: list[str] = field(default_factory=list)
+
+    # Classifier options
+    classifier_type: Literal[
+        "random_forest", "gradient_boost", "svm", "ridge", "logistic"
+    ] = "random_forest"
+    use_gpu: bool = True
+
+    # Training options
+    train_test_split: float = 0.2
+    cross_validation_folds: int = 5
+    feature_selection: bool = True
+    normalize_features: bool = True
+
+    def __post_init__(self):
+        super().__post_init__()
+        if isinstance(self.features_path, str):
+            self.features_path = Path(self.features_path)
+        if isinstance(self.model_path, str):
+            self.model_path = Path(self.model_path)
+        if isinstance(self.annotations_path, str):
+            self.annotations_path = Path(self.annotations_path)
+        if isinstance(self.output_predictions_path, str):
+            self.output_predictions_path = Path(self.output_predictions_path)
+
+
+@dataclass
+class PipelineRequest(BaseRequest):
+    """
+    Request for full analysis pipeline.
+
+    Runs multiple stages in sequence with optional stage skipping.
+
+    Attributes:
+        input_path: Path to input file
+        stages: List of stages to run
+        preprocess: Preprocessing request (or None to skip)
+        segmentation: Segmentation request (or None to skip)
+        tracking: Tracking request (or None to skip)
+        features: Feature extraction request (or None to skip)
+        classification: Classification request (or None to skip)
+    """
+
+    input_path: Path = field(default_factory=Path)
+
+    # Stages to run (order matters)
+    stages: list[str] = field(
+        default_factory=lambda: ["preprocess", "segment", "track", "features"]
+    )
+
+    # Stage-specific requests (None = use defaults or skip)
+    preprocess: PreprocessRequest | None = None
+    segmentation: SegmentationRequest | None = None
+    tracking: TrackingRequest | None = None
+    features: FeatureRequest | None = None
+    classification: ClassificationRequest | None = None
+
+    # Pipeline options
+    stop_on_error: bool = True
+    resume_from_stage: str | None = None
+
+    def __post_init__(self):
+        super().__post_init__()
+        if isinstance(self.input_path, str):
+            self.input_path = Path(self.input_path)
+
+    def get_stage_request(self, stage: str) -> BaseRequest | None:
+        """Get the request for a specific stage."""
+        stage_map = {
+            "preprocess": self.preprocess,
+            "segment": self.segmentation,
+            "track": self.tracking,
+            "features": self.features,
+            "classify": self.classification,
+        }
+        return stage_map.get(stage)

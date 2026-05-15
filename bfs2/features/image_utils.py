@@ -381,7 +381,8 @@ def format_dir_path(
         return os.path.join(raw_dir, pattern.format(**kwargs))
     else:
         # Glob fallback (pattern has no {t})
-        matches = sorted(glob.glob(os.path.join(raw_dir, pattern)))
+        # Use recursive=True to handle ** patterns for files in subdirectories
+        matches = sorted(glob.glob(os.path.join(raw_dir, pattern), recursive=True))
         if not matches:
             raise FileNotFoundError(
                 f"No file for t={t} using glob {pattern} (no files matched)"

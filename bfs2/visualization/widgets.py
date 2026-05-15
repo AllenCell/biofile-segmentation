@@ -83,6 +83,7 @@ class VisualizationState:
         self.image_channels = None  # List[int] or None for all
         self.mask_channels = None   # List[int] or None for all
         self.selected_positions = None  # List[str] - filtered list from Streamlit
+        self.current_selected_track_id = None  # Track ID from annotation widget selection
 
 
 def create_position_selector_widget(
@@ -201,6 +202,10 @@ def create_position_selector_widget(
 
         scale = state.voxel_size  # (z, y, x) - napari will prepend time axis
 
+        # Extract folder name from raw_dir for image layer naming
+        from pathlib import Path
+        raw_folder_name = Path(state.raw_dir).name if state.raw_dir else "raw"
+
         # Track data (shared across all channels)
         tr_data = None
         first_lbl_layer = None
@@ -221,9 +226,9 @@ def create_position_selector_widget(
 
                     add_image_layer(
                         state.viewer, img, f"{scene_id}_C{channel}", scale,
-                        blending='additive', channel=channel
+                        blending='additive', channel=channel, layer_suffix=raw_folder_name
                     )
-                    print(f"[INFO] Added image layer: {scene_id}_C{channel} raw")
+                    print(f"[INFO] Added image layer: {scene_id}_C{channel} {raw_folder_name}")
 
                 # Add labels layer if available
                 if lbl is not None:
@@ -261,7 +266,8 @@ def create_position_selector_widget(
                 # Store track data and layer globally (line 1377)
                 state.current_track_data = tr_data.copy()
                 state.current_tracks_layer = tracks_layer
-                state.available_track_ids = sorted(np.unique(tr_data[:, 0]).astype(int))
+                # Convert to Python native ints (not numpy int64) for proper ComboBox display
+                state.available_track_ids = sorted(int(x) for x in np.unique(tr_data[:, 0]))
                 print(f"[INFO] Stored track data: {len(state.available_track_ids)} unique track IDs")
 
                 # Update track filter widget choices (line 1389)
@@ -372,35 +378,54 @@ def create_track_filter_widget(state: VisualizationState):
     """
     @magicgui(
         show_selected={"widget_type": "CheckBox", "text": "Show Selected Track Only"},
-        track_id={"widget_type": "ComboBox", "choices": []},
+        track_id={"widget_type": "LineEdit", "label": "Track ID"},
         auto_call=True,  # Automatically call when parameters change
         layout="vertical"
     )
-    def track_filter_widget(show_selected: bool = False, track_id=None):
+    def track_filter_widget(show_selected: bool = False, track_id: str = ""):
         """Filter tracks to show only selected track or all tracks."""
         if state.current_track_data is None or state.current_tracks_layer is None:
             print("[WARN] No track data loaded. Load a scene first.")
             return
 
-        print(f"[DEBUG] Track filter called: show_selected={show_selected}, track_id={track_id}")
+        # Parse track_id from string field
+        parsed_track_id = None
+        if track_id and track_id.strip():
+            try:
+                parsed_track_id = int(track_id.strip())
+            except ValueError:
+                print(f"[WARN] Invalid track ID: {track_id}")
+                parsed_track_id = None
+
+        print(f"[DEBUG] Track filter called: show_selected={show_selected}, track_id={parsed_track_id}")
 
         try:
-            if show_selected and track_id is None:
-                print("[WARN] Show selected is enabled but no track ID selected.")
-                return
-            elif show_selected and track_id is not None and track_id in state.available_track_ids:
+            # If show_selected but no track_id entered, try to get from visualization state
+            # (set by annotation widget when a tracked object is selected)
+            if show_selected and parsed_track_id is None:
+                stored_track_id = getattr(state, 'current_selected_track_id', None)
+                if stored_track_id is not None and stored_track_id in state.available_track_ids:
+                    parsed_track_id = stored_track_id
+                    # Update the text field to reflect this selection
+                    track_filter_widget.track_id.value = str(parsed_track_id)
+                    print(f"[INFO] Using track_id from annotation widget: {parsed_track_id}")
+                else:
+                    print("[WARN] Show selected is enabled but no track ID selected. Select a tracked object first.")
+                    return
+
+            if show_selected and parsed_track_id is not None and parsed_track_id in state.available_track_ids:
                 # Filter to show only the selected track (line 1562)
-                print(f"[INFO] Filtering to show only track ID: {track_id}")
+                print(f"[INFO] Filtering to show only track ID: {parsed_track_id}")
 
                 # Filter track data to only include the selected track ID
-                track_mask = state.current_track_data[:, 0] == track_id
+                track_mask = state.current_track_data[:, 0] == parsed_track_id
                 filtered_track_data = state.current_track_data[track_mask]
 
                 print(f"[DEBUG] Filtered {len(state.current_track_data)} points to "
                       f"{len(filtered_track_data)} points")
 
                 if len(filtered_track_data) == 0:
-                    print(f"[WARN] No track points found for track ID {track_id}")
+                    print(f"[WARN] No track points found for track ID {parsed_track_id}")
                     return
 
                 # Create filtered properties (line 1576)
@@ -414,7 +439,7 @@ def create_track_filter_widget(state: VisualizationState):
                 state.current_tracks_layer.data = filtered_track_data
                 state.current_tracks_layer.properties = filtered_properties
 
-                print(f"[INFO] Successfully filtered to track {track_id}: "
+                print(f"[INFO] Successfully filtered to track {parsed_track_id}: "
                       f"{len(filtered_track_data)} points")
 
             else:
@@ -449,7 +474,7 @@ def create_track_filter_widget(state: VisualizationState):
 
 def update_track_filter_choices(state: VisualizationState):
     """
-    Update track filter widget choices when new track data is loaded.
+    Update track filter widget when new track data is loaded.
 
     Parameters
     ----------
@@ -458,17 +483,15 @@ def update_track_filter_choices(state: VisualizationState):
 
     Notes
     -----
-    Original function: update_track_filter_choices() at line 1621
-
-    Called after loading new position data to populate the track ID dropdown
-    with available tracks, or disable the widget if no tracks are present.
+    Called after loading new position data to enable/disable the track filter
+    widget based on whether tracks are available.
 
     Examples
     --------
     >>> state = VisualizationState()
     >>> state.available_track_ids = [1, 2, 3, 5, 8]
     >>> update_track_filter_choices(state)
-    [DEBUG] Successfully updated track filter choices: 5 track IDs
+    [DEBUG] Successfully updated track filter: 5 track IDs available
     """
     print(f"[DEBUG] update_track_filter_choices called with "
           f"{len(state.available_track_ids)} track IDs")
@@ -479,28 +502,22 @@ def update_track_filter_choices(state: VisualizationState):
 
     try:
         if state.available_track_ids:
-            # Enable the widget and update choices (line 1634)
-            print(f"[DEBUG] Setting track_id choices to: {state.available_track_ids}")
-            state.track_filter_widget.track_id.choices = state.available_track_ids
-
-            if len(state.available_track_ids) > 0:
-                state.track_filter_widget.track_id.value = state.available_track_ids[0]
-                print(f"[DEBUG] Set track_id value to: {state.available_track_ids[0]}")
-
+            # Enable the widget - track_id field will be set by mouse click
+            state.track_filter_widget.track_id.value = ""  # Clear the field
+            state.track_filter_widget.show_selected.value = False  # Uncheck
             state.track_filter_widget.show_selected.enabled = True
             state.track_filter_widget.track_id.enabled = True
-            print(f"[DEBUG] Successfully updated track filter choices: "
-                  f"{len(state.available_track_ids)} track IDs")
+            print(f"[DEBUG] Successfully updated track filter: "
+                  f"{len(state.available_track_ids)} track IDs available")
         else:
-            # Disable the widget when no tracks available (line 1645)
+            # Disable the widget when no tracks available
             print("[DEBUG] No track IDs available - disabling widget")
-            state.track_filter_widget.track_id.choices = []
-            state.track_filter_widget.track_id.value = None
+            state.track_filter_widget.track_id.value = ""
             state.track_filter_widget.show_selected.value = False
             state.track_filter_widget.show_selected.enabled = False
             state.track_filter_widget.track_id.enabled = False
             print("[DEBUG] Disabled track filter - no tracks available")
     except Exception as e:
-        print(f"[ERROR] Failed to update track filter choices: {e}")
+        print(f"[ERROR] Failed to update track filter: {e}")
         import traceback
         traceback.print_exc()

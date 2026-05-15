@@ -1,0 +1,341 @@
+"""
+API Result Dataclasses for BFS2.
+
+These dataclasses define the output contracts for all pipeline operations.
+They capture success/failure status, output paths, metrics, and artifacts.
+
+Design Principles:
+- Always include success boolean and error_message
+- Include timing information (started_at, completed_at, duration_seconds)
+- Include manifest_path for provenance
+- Include summary_metrics for quick inspection
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+__all__ = [
+    "BaseResult",
+    "ArtifactManifest",
+    "PreprocessResult",
+    "SegmentationResult",
+    "TrackingResult",
+    "FeatureResult",
+    "ClassificationResult",
+    "PipelineResult",
+]
+
+
+@dataclass
+class ArtifactManifest:
+    """
+    Describes output artifacts from a pipeline stage.
+
+    Attributes:
+        outputs: Map of artifact name to path
+        checksums: Map of artifact name to checksum (SHA256)
+        sizes_bytes: Map of artifact name to size in bytes
+    """
+
+    outputs: dict[str, Path] = field(default_factory=dict)
+    checksums: dict[str, str] = field(default_factory=dict)
+    sizes_bytes: dict[str, int] = field(default_factory=dict)
+
+    def add_artifact(
+        self,
+        name: str,
+        path: Path,
+        checksum: str | None = None,
+        size_bytes: int | None = None,
+    ) -> None:
+        """Add an artifact to the manifest."""
+        self.outputs[name] = path
+        if checksum:
+            self.checksums[name] = checksum
+        if size_bytes:
+            self.sizes_bytes[name] = size_bytes
+
+    def to_dict(self) -> dict[str, Any]:
+        """Convert to dictionary for serialization."""
+        return {
+            "outputs": {k: str(v) for k, v in self.outputs.items()},
+            "checksums": self.checksums,
+            "sizes_bytes": self.sizes_bytes,
+        }
+
+
+@dataclass
+class BaseResult:
+    """
+    Common fields for all API results.
+
+    Attributes:
+        analysis_id: Analysis identifier (from request)
+        run_id: Run identifier (from request)
+        success: Whether the operation succeeded
+        error_message: Error message if failed
+        manifest_path: Path to run manifest JSON
+        started_at: ISO timestamp when started
+        completed_at: ISO timestamp when completed
+        duration_seconds: Total duration in seconds
+    """
+
+    analysis_id: str = ""
+    run_id: str = ""
+    success: bool = True
+    error_message: str | None = None
+    manifest_path: Path | None = None
+    started_at: str = ""
+    completed_at: str = ""
+    duration_seconds: float = 0.0
+
+    def is_success(self) -> bool:
+        """Check if the operation was successful."""
+        return self.success and self.error_message is None
+
+    def to_dict(self) -> dict[str, Any]:
+        """Convert to dictionary for serialization."""
+        return {
+            "analysis_id": self.analysis_id,
+            "run_id": self.run_id,
+            "success": self.success,
+            "error_message": self.error_message,
+            "manifest_path": str(self.manifest_path) if self.manifest_path else None,
+            "started_at": self.started_at,
+            "completed_at": self.completed_at,
+            "duration_seconds": round(self.duration_seconds, 4),
+        }
+
+
+@dataclass
+class PreprocessResult(BaseResult):
+    """
+    Result from preprocessing pipeline.
+
+    Attributes:
+        output_dir: Directory containing preprocessed outputs
+        channels_processed: List of channels that were processed
+        timepoints_processed: Number of timepoints processed
+        artifacts: Output artifact manifest
+        summary_metrics: Summary statistics
+    """
+
+    output_dir: Path | None = None
+    channels_processed: list[str] = field(default_factory=list)
+    timepoints_processed: int = 0
+    artifacts: ArtifactManifest | None = None
+    summary_metrics: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        result = super().to_dict()
+        result.update({
+            "output_dir": str(self.output_dir) if self.output_dir else None,
+            "channels_processed": self.channels_processed,
+            "timepoints_processed": self.timepoints_processed,
+            "artifacts": self.artifacts.to_dict() if self.artifacts else None,
+            "summary_metrics": self.summary_metrics,
+        })
+        return result
+
+
+@dataclass
+class SegmentationResult(BaseResult):
+    """
+    Result from segmentation pipeline.
+
+    Attributes:
+        masks_dir: Directory containing segmentation masks
+        num_objects: Total number of objects segmented
+        num_timepoints: Number of timepoints processed
+        objects_per_timepoint: Objects count per timepoint
+        artifacts: Output artifact manifest
+        summary_metrics: Summary statistics (mean/std objects, sizes, etc.)
+    """
+
+    masks_dir: Path | None = None
+    num_objects: int = 0
+    num_timepoints: int = 0
+    objects_per_timepoint: dict[int, int] = field(default_factory=dict)
+    artifacts: ArtifactManifest | None = None
+    summary_metrics: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        result = super().to_dict()
+        result.update({
+            "masks_dir": str(self.masks_dir) if self.masks_dir else None,
+            "num_objects": self.num_objects,
+            "num_timepoints": self.num_timepoints,
+            "objects_per_timepoint": self.objects_per_timepoint,
+            "artifacts": self.artifacts.to_dict() if self.artifacts else None,
+            "summary_metrics": self.summary_metrics,
+        })
+        return result
+
+
+@dataclass
+class TrackingResult(BaseResult):
+    """
+    Result from tracking pipeline.
+
+    Attributes:
+        tracks_path: Path to tracking output (JSON or Parquet)
+        tracked_masks_dir: Directory with tracked mask labels
+        num_tracks: Total number of tracks
+        num_frames: Number of frames tracked
+        track_lengths: Distribution of track lengths
+        artifacts: Output artifact manifest
+        summary_metrics: Summary statistics
+    """
+
+    tracks_path: Path | None = None
+    tracked_masks_dir: Path | None = None
+    num_tracks: int = 0
+    num_frames: int = 0
+    track_lengths: dict[str, int] = field(default_factory=dict)  # e.g., {"mean": 10, "median": 8}
+    artifacts: ArtifactManifest | None = None
+    summary_metrics: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        result = super().to_dict()
+        result.update({
+            "tracks_path": str(self.tracks_path) if self.tracks_path else None,
+            "tracked_masks_dir": str(self.tracked_masks_dir) if self.tracked_masks_dir else None,
+            "num_tracks": self.num_tracks,
+            "num_frames": self.num_frames,
+            "track_lengths": self.track_lengths,
+            "artifacts": self.artifacts.to_dict() if self.artifacts else None,
+            "summary_metrics": self.summary_metrics,
+        })
+        return result
+
+
+@dataclass
+class FeatureResult(BaseResult):
+    """
+    Result from feature extraction pipeline.
+
+    Attributes:
+        features_path: Path to features (Parquet dataset or CSV)
+        num_objects: Total number of objects with features
+        num_features: Number of features extracted per object
+        feature_names: List of feature column names
+        artifacts: Output artifact manifest
+        summary_metrics: Summary statistics
+    """
+
+    features_path: Path | None = None
+    num_objects: int = 0
+    num_features: int = 0
+    num_timepoints: int = 0
+    feature_names: list[str] = field(default_factory=list)
+    artifacts: ArtifactManifest | None = None
+    summary_metrics: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        result = super().to_dict()
+        result.update({
+            "features_path": str(self.features_path) if self.features_path else None,
+            "num_objects": self.num_objects,
+            "num_features": self.num_features,
+            "num_timepoints": self.num_timepoints,
+            "feature_names": self.feature_names[:20] if len(self.feature_names) > 20 else self.feature_names,
+            "artifacts": self.artifacts.to_dict() if self.artifacts else None,
+            "summary_metrics": self.summary_metrics,
+        })
+        return result
+
+
+@dataclass
+class ClassificationResult(BaseResult):
+    """
+    Result from classification pipeline.
+
+    Attributes:
+        predictions_path: Path to predictions output
+        model_path: Path to saved model
+        num_classified: Number of objects classified
+        class_distribution: Count per class
+        accuracy: Model accuracy (if test set available)
+        artifacts: Output artifact manifest
+        summary_metrics: Summary statistics (precision, recall, F1, etc.)
+    """
+
+    predictions_path: Path | None = None
+    model_path: Path | None = None
+    num_classified: int = 0
+    class_distribution: dict[str, int] = field(default_factory=dict)
+    accuracy: float | None = None
+    confusion_matrix: list[list[int]] | None = None
+    artifacts: ArtifactManifest | None = None
+    summary_metrics: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        result = super().to_dict()
+        result.update({
+            "predictions_path": str(self.predictions_path) if self.predictions_path else None,
+            "model_path": str(self.model_path) if self.model_path else None,
+            "num_classified": self.num_classified,
+            "class_distribution": self.class_distribution,
+            "accuracy": self.accuracy,
+            "artifacts": self.artifacts.to_dict() if self.artifacts else None,
+            "summary_metrics": self.summary_metrics,
+        })
+        return result
+
+
+@dataclass
+class PipelineResult(BaseResult):
+    """
+    Result from full pipeline execution.
+
+    Attributes:
+        stages_completed: List of stages that completed successfully
+        stages_failed: List of stages that failed
+        preprocess: Preprocessing result (if run)
+        segmentation: Segmentation result (if run)
+        tracking: Tracking result (if run)
+        features: Feature extraction result (if run)
+        classification: Classification result (if run)
+        artifacts: Combined artifact manifest
+    """
+
+    stages_completed: list[str] = field(default_factory=list)
+    stages_failed: list[str] = field(default_factory=list)
+
+    # Stage results
+    preprocess: PreprocessResult | None = None
+    segmentation: SegmentationResult | None = None
+    tracking: TrackingResult | None = None
+    features: FeatureResult | None = None
+    classification: ClassificationResult | None = None
+
+    # Combined artifacts
+    artifacts: ArtifactManifest | None = None
+
+    def get_stage_result(self, stage: str) -> BaseResult | None:
+        """Get the result for a specific stage."""
+        stage_map = {
+            "preprocess": self.preprocess,
+            "segment": self.segmentation,
+            "track": self.tracking,
+            "features": self.features,
+            "classify": self.classification,
+        }
+        return stage_map.get(stage)
+
+    def to_dict(self) -> dict[str, Any]:
+        result = super().to_dict()
+        result.update({
+            "stages_completed": self.stages_completed,
+            "stages_failed": self.stages_failed,
+            "preprocess": self.preprocess.to_dict() if self.preprocess else None,
+            "segmentation": self.segmentation.to_dict() if self.segmentation else None,
+            "tracking": self.tracking.to_dict() if self.tracking else None,
+            "features": self.features.to_dict() if self.features else None,
+            "classification": self.classification.to_dict() if self.classification else None,
+            "artifacts": self.artifacts.to_dict() if self.artifacts else None,
+        })
+        return result

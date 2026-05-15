@@ -21,7 +21,7 @@ conda activate bfs2
 ### 2. Launch GUI
 
 ```bash
-cd bfs2_refactor
+cd BFS
 streamlit run BFS.py
 ```
 
@@ -310,14 +310,26 @@ run_feature_extraction(params)
 
 ## Using the Command Line
 
-### Full Pipeline (All Steps)
+### BFS CLI Commands
+
+BFS2 provides a unified `bfs` CLI entry point:
 
 ```bash
-# Run entire pipeline from parameters CSV
-python -m bfs2.workflows.run_pipeline --params_csv parameters.csv
+# Full pipeline
+bfs pipeline input.nd2 --stages preprocess,segment,track,features --output-dir output/
+
+# Individual stages
+bfs preprocess input.nd2 --output-dir output/
+bfs segment output/ --channel 0
+bfs track output/ --max-distance 50
+
+# Batch processing with CSV configuration
+bfs batch params.csv dataset.csv --stages preprocess,segment,track,features --output-dir output/
 ```
 
-### Individual Steps
+### Legacy Module Commands
+
+The pipeline modules can also be run directly:
 
 ```bash
 # Crop only
@@ -338,24 +350,19 @@ python -m bfs2.tracking.track --params_csv parameters.csv
 python -m bfs2.features.extract --params_csv parameters.csv
 ```
 
-### Using Fire CLI
+### Remote File Support (S3/HTTPS)
 
-BFS2 uses Google Fire for CLI, enabling flexible command syntax:
+BFS2 supports streaming ND2/CZI files directly from remote URLs:
 
 ```bash
-# Standard syntax
-python -m bfs2.segmentation.segment --params_csv parameters.csv
+# Process file from S3 (no download required)
+bfs pipeline "s3://bucket/data.nd2" --stages preprocess,segment --output-dir output/
 
-# Fire syntax (equivalent)
-python -m bfs2.segmentation.segment run_segmentation --params_csv parameters.csv
-
-# Override specific parameters
-python -m bfs2.segmentation.segment \
-    --raw_path /data/image.nd2 \
-    --project_path /data/output \
-    --seg_method 2d_stitched \
-    --seg_diameter 30.0
+# Process file from HTTPS
+bfs pipeline "https://server.com/data.nd2" --stages segment --output-dir output/
 ```
+
+**Bandwidth Optimization:** When using test cropping with remote files, BFS2 automatically minimizes network I/O by only fetching Z-slices within the crop region (see [Parameter Guide - Bandwidth Optimization](BFS2_Parameter_Guide.md#35-bandwidth-optimization-for-remote-files)).
 
 ---
 

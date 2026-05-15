@@ -7,7 +7,7 @@ This module provides functionality to:
 - Merge annotations from multiple sessions
 - Export annotations for classifier training
 
-Annotations are stored as mappings of (track_id, timepoint) -> class_label.
+Annotations are stored as mappings of (object_id, timepoint) -> class_label.
 """
 
 from __future__ import annotations
@@ -31,10 +31,10 @@ class Annotation:
 
     Attributes
     ----------
-    track_id : int
-        Track ID of the annotated cell
+    object_id : int
+        Object ID of the annotated cell (label value from segmentation mask)
     timepoint : int
-        Timepoint of annotation (or -1 for track-level annotation)
+        Timepoint of annotation (or -1 for object-level annotation)
     class_label : str
         Class name assigned to this cell
     class_id : int
@@ -52,7 +52,7 @@ class Annotation:
     timestamp : str
         ISO format timestamp of when annotation was created
     """
-    track_id: int
+    object_id: int
     timepoint: int
     class_label: str
     class_id: int
@@ -66,7 +66,7 @@ class Annotation:
     def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         return {
-            "track_id": self.track_id,
+            "object_id": self.object_id,
             "timepoint": self.timepoint,
             "class_label": self.class_label,
             "class_id": self.class_id,
@@ -84,6 +84,7 @@ class Annotation:
 
         Handles both 'class_label' and 'label' keys for backwards compatibility
         with annotations saved by the annotations.py AnnotationManager.
+        Also handles 'track_id' -> 'object_id' for backwards compatibility.
         """
         centroid = data.get("centroid")
         if centroid is not None:
@@ -100,8 +101,11 @@ class Annotation:
         # class_id may not exist in annotations.py format, default to 0
         class_id = data.get("class_id", 0)
 
+        # Support both 'object_id' (new) and 'track_id' (old) for backwards compatibility
+        object_id = data.get("object_id") or data.get("track_id")
+
         return cls(
-            track_id=data["track_id"],
+            object_id=object_id,
             timepoint=data["timepoint"],
             class_label=class_label,
             class_id=class_id,
@@ -125,7 +129,7 @@ class AnnotationManager:
     Attributes
     ----------
     annotations : dict[tuple[int, int], Annotation]
-        Mapping of (track_id, timepoint) -> Annotation
+        Mapping of (object_id, timepoint) -> Annotation
     class_names : list[str]
         Ordered list of class names (index = class_id)
     metadata : dict[str, Any]
@@ -136,7 +140,7 @@ class AnnotationManager:
     >>> manager = AnnotationManager()
     >>> manager.add_class("healthy")
     >>> manager.add_class("apoptotic")
-    >>> manager.annotate(track_id=1, timepoint=5, class_label="healthy")
+    >>> manager.annotate(object_id=1, timepoint=5, class_label="healthy")
     >>> manager.save("annotations.json")
     """
 
@@ -215,24 +219,26 @@ class AnnotationManager:
 
     def annotate(
         self,
-        track_id: int,
-        timepoint: int,
-        class_label: str,
+        object_id: int = None,
+        timepoint: int = None,
+        class_label: str = None,
         label_id: int | None = None,
         centroid: tuple[float, float, float] | None = None,
         scene_id: str = "",
         confidence: float = 1.0,
         source: str = "manual",
+        # Backwards compatibility alias
+        track_id: int = None,
     ) -> Annotation:
         """
         Add or update an annotation.
 
         Parameters
         ----------
-        track_id : int
-            Track ID of the cell
+        object_id : int
+            Object ID of the cell (label value from segmentation mask)
         timepoint : int
-            Timepoint of annotation (-1 for track-level)
+            Timepoint of annotation (-1 for object-level)
         class_label : str
             Class name to assign
         label_id : int, optional
@@ -245,16 +251,22 @@ class AnnotationManager:
             Confidence score (default 1.0 for manual)
         source : str, optional
             Annotation source ("manual", "predicted", "imported")
+        track_id : int, optional
+            Deprecated alias for object_id (backwards compatibility)
 
         Returns
         -------
         Annotation
             The created or updated annotation
         """
+        # Backwards compatibility
+        if object_id is None and track_id is not None:
+            object_id = track_id
+
         class_id = self.get_class_id(class_label)
 
         annotation = Annotation(
-            track_id=track_id,
+            object_id=object_id,
             timepoint=timepoint,
             class_label=class_label,
             class_id=class_id,
@@ -265,28 +277,28 @@ class AnnotationManager:
             source=source,
         )
 
-        key = (track_id, timepoint)
+        key = (object_id, timepoint)
         self.annotations[key] = annotation
         self._update_modified()
 
-        logger.debug(f"Annotated track {track_id} at t={timepoint} as '{class_label}'")
+        logger.debug(f"Annotated object {object_id} at t={timepoint} as '{class_label}'")
         return annotation
 
-    def annotate_track(
+    def annotate_object(
         self,
-        track_id: int,
+        object_id: int,
         class_label: str,
         source: str = "manual",
     ) -> Annotation:
         """
-        Annotate an entire track (all timepoints).
+        Annotate an entire object (all timepoints).
 
-        Uses timepoint=-1 to indicate track-level annotation.
+        Uses timepoint=-1 to indicate object-level annotation.
 
         Parameters
         ----------
-        track_id : int
-            Track ID to annotate
+        object_id : int
+            Object ID to annotate
         class_label : str
             Class name to assign
         source : str, optional
@@ -295,32 +307,41 @@ class AnnotationManager:
         Returns
         -------
         Annotation
-            The track-level annotation
+            The object-level annotation
         """
         return self.annotate(
-            track_id=track_id,
+            object_id=object_id,
             timepoint=-1,
             class_label=class_label,
             source=source,
         )
 
-    def remove_annotation(self, track_id: int, timepoint: int) -> bool:
+    def annotate_track(self, track_id: int, class_label: str, source: str = "manual") -> Annotation:
+        """Deprecated: Use annotate_object instead."""
+        return self.annotate_object(track_id, class_label, source)
+
+    def remove_annotation(self, object_id: int = None, timepoint: int = None, track_id: int = None) -> bool:
         """
         Remove an annotation.
 
         Parameters
         ----------
-        track_id : int
-            Track ID
+        object_id : int
+            Object ID
         timepoint : int
             Timepoint
+        track_id : int, optional
+            Deprecated alias for object_id
 
         Returns
         -------
         bool
             True if annotation was removed, False if not found
         """
-        key = (track_id, timepoint)
+        # Backwards compatibility
+        if object_id is None and track_id is not None:
+            object_id = track_id
+        key = (object_id, timepoint)
         if key in self.annotations:
             del self.annotations[key]
             self._update_modified()
@@ -329,38 +350,47 @@ class AnnotationManager:
 
     def get_annotation(
         self,
-        track_id: int,
-        timepoint: int
+        object_id: int = None,
+        timepoint: int = None,
+        track_id: int = None,
     ) -> Annotation | None:
         """
         Get annotation for a specific cell at a specific timepoint.
 
-        Falls back to track-level annotation if no timepoint-specific one exists.
+        Falls back to object-level annotation if no timepoint-specific one exists.
 
         Parameters
         ----------
-        track_id : int
-            Track ID
+        object_id : int
+            Object ID
         timepoint : int
             Timepoint
+        track_id : int, optional
+            Deprecated alias for object_id
 
         Returns
         -------
         Annotation or None
             The annotation if found
         """
+        # Backwards compatibility
+        if object_id is None and track_id is not None:
+            object_id = track_id
         # First try exact match
-        key = (track_id, timepoint)
+        key = (object_id, timepoint)
         if key in self.annotations:
             return self.annotations[key]
 
-        # Fall back to track-level annotation
-        track_key = (track_id, -1)
-        return self.annotations.get(track_key)
+        # Fall back to object-level annotation
+        obj_key = (object_id, -1)
+        return self.annotations.get(obj_key)
 
-    def get_class_label(self, track_id: int, timepoint: int) -> str | None:
+    def get_class_label(self, object_id: int = None, timepoint: int = None, track_id: int = None) -> str | None:
         """Get class label for a cell, or None if not annotated."""
-        annotation = self.get_annotation(track_id, timepoint)
+        # Backwards compatibility
+        if object_id is None and track_id is not None:
+            object_id = track_id
+        annotation = self.get_annotation(object_id, timepoint)
         return annotation.class_label if annotation else None
 
     def get_annotations_by_class(self, class_label: str) -> list[Annotation]:
@@ -370,9 +400,13 @@ class AnnotationManager:
             if a.class_label == class_label
         ]
 
-    def get_annotated_track_ids(self) -> set[int]:
-        """Get set of all annotated track IDs."""
+    def get_annotated_object_ids(self) -> set[int]:
+        """Get set of all annotated object IDs."""
         return {key[0] for key in self.annotations}
+
+    def get_annotated_track_ids(self) -> set[int]:
+        """Deprecated: Use get_annotated_object_ids instead."""
+        return self.get_annotated_object_ids()
 
     def get_class_counts(self) -> dict[str, int]:
         """Get count of annotations per class."""
@@ -389,12 +423,12 @@ class AnnotationManager:
         Returns
         -------
         pd.DataFrame
-            DataFrame with columns: track_id, timepoint, class_label, class_id,
+            DataFrame with columns: object_id, timepoint, class_label, class_id,
             label_id, scene_id, centroid_z, centroid_y, centroid_x, confidence, source
         """
         if not self.annotations:
             return pd.DataFrame(columns=[
-                "track_id", "timepoint", "class_label", "class_id",
+                "object_id", "timepoint", "class_label", "class_id",
                 "label_id", "scene_id", "centroid_z", "centroid_y", "centroid_x",
                 "confidence", "source"
             ])
@@ -402,7 +436,7 @@ class AnnotationManager:
         rows = []
         for annotation in self.annotations.values():
             row = {
-                "track_id": annotation.track_id,
+                "object_id": annotation.object_id,
                 "timepoint": annotation.timepoint,
                 "class_label": annotation.class_label,
                 "class_id": annotation.class_id,
@@ -426,11 +460,13 @@ class AnnotationManager:
     def from_dataframe(
         self,
         df: pd.DataFrame,
-        track_id_col: str = "track_id",
+        object_id_col: str = None,
         timepoint_col: str = "timepoint",
         class_label_col: str = "class_label",
         label_id_col: str | None = "label_id",
         source: str = "imported",
+        # Backwards compatibility
+        track_id_col: str = None,
     ) -> int:
         """
         Import annotations from DataFrame.
@@ -439,8 +475,8 @@ class AnnotationManager:
         ----------
         df : pd.DataFrame
             DataFrame with annotation data
-        track_id_col : str
-            Column name for track ID
+        object_id_col : str
+            Column name for object ID
         timepoint_col : str
             Column name for timepoint
         class_label_col : str
@@ -449,15 +485,29 @@ class AnnotationManager:
             Column name for label ID
         source : str
             Source identifier for imported annotations
+        track_id_col : str, optional
+            Deprecated alias for object_id_col
 
         Returns
         -------
         int
             Number of annotations imported
         """
+        # Determine object_id column - support both object_id and track_id
+        if object_id_col is None and track_id_col is not None:
+            object_id_col = track_id_col
+        elif object_id_col is None:
+            # Auto-detect from DataFrame columns
+            if "object_id" in df.columns:
+                object_id_col = "object_id"
+            elif "track_id" in df.columns:
+                object_id_col = "track_id"
+            else:
+                raise ValueError("DataFrame must have 'object_id' or 'track_id' column")
+
         count = 0
         for _, row in df.iterrows():
-            track_id = int(row[track_id_col])
+            object_id = int(row[object_id_col])
             timepoint = int(row[timepoint_col])
             class_label = str(row[class_label_col])
 
@@ -466,7 +516,7 @@ class AnnotationManager:
                 label_id = int(row[label_id_col]) if pd.notna(row[label_id_col]) else None
 
             self.annotate(
-                track_id=track_id,
+                object_id=object_id,
                 timepoint=timepoint,
                 class_label=class_label,
                 label_id=label_id,
@@ -575,7 +625,7 @@ class AnnotationManager:
                 manager.add_class(annotation.class_label)
             # Update class_id to match our schema
             annotation.class_id = manager.get_class_id(annotation.class_label)
-            key = (annotation.track_id, annotation.timepoint)
+            key = (annotation.object_id, annotation.timepoint)
             manager.annotations[key] = annotation
 
         logger.info(f"Loaded {len(manager.annotations)} annotations from {path}")
@@ -585,9 +635,11 @@ class AnnotationManager:
     def load_csv(
         cls,
         path: str | Path,
-        track_id_col: str = "track_id",
+        object_id_col: str = None,
         timepoint_col: str = "timepoint",
         class_label_col: str = "class_label",
+        # Backwards compatibility
+        track_id_col: str = None,
     ) -> AnnotationManager:
         """
         Load annotations from CSV file.
@@ -596,12 +648,14 @@ class AnnotationManager:
         ----------
         path : str or Path
             Input file path
-        track_id_col : str
-            Column name for track ID
+        object_id_col : str
+            Column name for object ID (auto-detected if None)
         timepoint_col : str
             Column name for timepoint
         class_label_col : str
             Column name for class label
+        track_id_col : str, optional
+            Deprecated alias for object_id_col
 
         Returns
         -------
@@ -613,6 +667,7 @@ class AnnotationManager:
         manager = cls()
         manager.from_dataframe(
             df,
+            object_id_col=object_id_col,
             track_id_col=track_id_col,
             timepoint_col=timepoint_col,
             class_label_col=class_label_col,

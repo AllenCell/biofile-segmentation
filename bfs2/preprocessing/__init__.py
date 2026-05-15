@@ -11,6 +11,7 @@ from .denoise import (
     parse_timepoint_range,
     run_denoise_subprocess,
 )
+from .orchestrator import run_preprocessing_pipeline
 
 __all__ = [
     "denoise_cp3",
@@ -18,4 +19,5 @@ __all__ = [
     "parse_timepoint_range",
     "parse_channel_selection",
     "run_denoise_subprocess",
+    "run_preprocessing_pipeline",
 ]

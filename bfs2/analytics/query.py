@@ -1,0 +1,612 @@
+"""
+Feature Query Interface for BFS2.
+
+This module provides high-level query functions for analyzing
+feature tables using DuckDB.
+
+Features:
+- Pre-built aggregation queries
+- Track-level statistics
+- Event detection queries
+- Custom SQL support
+
+Usage:
+    from bfs2.analytics import FeatureCatalog, FeatureQuery
+
+    catalog = FeatureCatalog("project/")
+    query = FeatureQuery(catalog)
+
+    # Get track statistics
+    track_stats = query.aggregate_by_track("run_001")
+
+    # Get intensity distribution
+    intensities = query.intensity_distribution("run_001", channel="DAPI")
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+__all__ = [
+    "FeatureQuery",
+    "QueryResult",
+]
+
+# Check for dependencies
+try:
+    import pandas as pd
+
+    HAS_PANDAS = True
+except ImportError:
+    pd = None  # type: ignore
+    HAS_PANDAS = False
+
+
+@dataclass
+class QueryResult:
+    """Container for query results with metadata."""
+
+    data: Any  # DataFrame or DuckDB result
+    sql: str
+    columns: list[str]
+    row_count: int
+    execution_time_ms: float = 0.0
+
+    def to_dataframe(self):
+        """Convert to pandas DataFrame."""
+        # Handle cursor/result objects that have df() method
+        if hasattr(self.data, "df"):
+            return self.data.df()
+        # Handle pre-fetched rows (list of tuples)
+        if HAS_PANDAS and isinstance(self.data, list):
+            return pd.DataFrame(self.data, columns=self.columns)
+        return self.data
+
+    def to_dict(self) -> dict[str, Any]:
+        """Convert to dictionary."""
+        return {
+            "sql": self.sql,
+            "columns": self.columns,
+            "row_count": self.row_count,
+            "execution_time_ms": self.execution_time_ms,
+        }
+
+
+class FeatureQuery:
+    """
+    High-level query interface for feature analysis.
+
+    Provides pre-built queries for common analysis patterns
+    as well as custom SQL support.
+
+    Usage:
+        catalog = FeatureCatalog("project/")
+        query = FeatureQuery(catalog)
+
+        # Track-level aggregation
+        tracks = query.aggregate_by_track("run_001")
+
+        # Filter features
+        filtered = query.filter_features(
+            "run_001",
+            where="area > 100 AND intensity_mean > 50"
+        )
+    """
+
+    def __init__(self, catalog):
+        """
+        Initialize query interface.
+
+        Args:
+            catalog: FeatureCatalog instance
+        """
+        self.catalog = catalog
+
+    def execute(
+        self,
+        sql: str,
+        params: dict[str, Any] | None = None,
+    ) -> QueryResult:
+        """
+        Execute custom SQL query.
+
+        Args:
+            sql: SQL query
+            params: Query parameters
+
+        Returns:
+            QueryResult with data and metadata
+        """
+        import time
+
+        start = time.perf_counter()
+        result = self.catalog.query(sql, params)
+        elapsed = (time.perf_counter() - start) * 1000
+
+        # Get metadata
+        columns = [col[0] for col in result.description] if result.description else []
+
+        # Fetch all rows once (fetchall consumes the cursor)
+        rows = result.fetchall() if result else []
+
+        return QueryResult(
+            data=rows,
+            sql=sql,
+            columns=columns,
+            row_count=len(rows),
+            execution_time_ms=elapsed,
+        )
+
+    def filter_features(
+        self,
+        run_id: str,
+        where: str | None = None,
+        columns: list[str] | None = None,
+        order_by: str | None = None,
+        limit: int | None = None,
+    ) -> QueryResult:
+        """
+        Filter features with flexible criteria.
+
+        Args:
+            run_id: Run to query
+            where: WHERE clause (without 'WHERE')
+            columns: Columns to select (None = all)
+            order_by: ORDER BY clause
+            limit: Maximum rows to return
+
+        Returns:
+            QueryResult with filtered features
+        """
+        col_str = ", ".join(columns) if columns else "*"
+        sql = f'SELECT {col_str} FROM "{run_id}"'
+
+        if where:
+            sql += f" WHERE {where}"
+        if order_by:
+            sql += f" ORDER BY {order_by}"
+        if limit:
+            sql += f" LIMIT {limit}"
+
+        return self.execute(sql)
+
+    def aggregate_by_track(
+        self,
+        run_id: str,
+        features: list[str] | None = None,
+    ):
+        """
+        Aggregate object features by track.
+
+        Args:
+            run_id: Run to analyze
+            features: Feature columns to aggregate (default: common set)
+
+        Returns:
+            DataFrame with track-level statistics
+        """
+        if features is None:
+            features = [
+                "area",
+                "volume",
+                "intensity_mean",
+                "intensity_std",
+                "eccentricity",
+                "sphericity",
+            ]
+
+        # Build aggregation expressions
+        agg_exprs = []
+        for feat in features:
+            agg_exprs.extend(
+                [
+                    f"AVG({feat}) as {feat}_mean",
+                    f"STDDEV({feat}) as {feat}_std",
+                    f"MIN({feat}) as {feat}_min",
+                    f"MAX({feat}) as {feat}_max",
+                ]
+            )
+
+        agg_str = ", ".join(agg_exprs)
+
+        sql = f"""
+            SELECT
+                track_id,
+                position,
+                channel,
+                COUNT(*) as num_timepoints,
+                MIN(timepoint) as start_frame,
+                MAX(timepoint) as end_frame,
+                MAX(timepoint) - MIN(timepoint) + 1 as duration,
+                {agg_str}
+            FROM "{run_id}"
+            WHERE track_id IS NOT NULL
+            GROUP BY track_id, position, channel
+            ORDER BY track_id
+        """
+
+        result = self.catalog.query(sql)
+        return result.df() if hasattr(result, "df") else result
+
+    def aggregate_by_timepoint(
+        self,
+        run_id: str,
+        features: list[str] | None = None,
+    ):
+        """
+        Aggregate features by timepoint.
+
+        Args:
+            run_id: Run to analyze
+            features: Feature columns to aggregate
+
+        Returns:
+            DataFrame with timepoint-level statistics
+        """
+        if features is None:
+            features = ["area", "intensity_mean"]
+
+        agg_exprs = []
+        for feat in features:
+            agg_exprs.extend(
+                [
+                    f"AVG({feat}) as {feat}_mean",
+                    f"STDDEV({feat}) as {feat}_std",
+                ]
+            )
+
+        agg_str = ", ".join(agg_exprs)
+
+        sql = f"""
+            SELECT
+                timepoint,
+                position,
+                channel,
+                COUNT(*) as num_objects,
+                {agg_str}
+            FROM "{run_id}"
+            GROUP BY timepoint, position, channel
+            ORDER BY position, channel, timepoint
+        """
+
+        result = self.catalog.query(sql)
+        return result.df() if hasattr(result, "df") else result
+
+    def intensity_distribution(
+        self,
+        run_id: str,
+        channel: str | None = None,
+        bins: int = 50,
+    ):
+        """
+        Get intensity distribution histogram.
+
+        Args:
+            run_id: Run to analyze
+            channel: Channel to filter (None = all)
+            bins: Number of histogram bins
+
+        Returns:
+            DataFrame with histogram data
+        """
+        where_clause = f"WHERE channel = '{channel}'" if channel else ""
+
+        # Use NULLIF to prevent division by zero when all values are identical
+        sql = f"""
+            WITH stats AS (
+                SELECT
+                    MIN(intensity_mean) as min_val,
+                    MAX(intensity_mean) as max_val,
+                    NULLIF(MAX(intensity_mean) - MIN(intensity_mean), 0) as range_val
+                FROM "{run_id}"
+                {where_clause}
+            ),
+            binned AS (
+                SELECT
+                    CASE WHEN stats.range_val IS NULL THEN 0
+                         ELSE FLOOR((intensity_mean - stats.min_val) / (stats.range_val / {bins}))
+                    END as bin_idx,
+                    COUNT(*) as count
+                FROM "{run_id}", stats
+                {where_clause}
+                GROUP BY bin_idx
+            )
+            SELECT
+                bin_idx,
+                count,
+                (SELECT min_val FROM stats) +
+                    bin_idx * COALESCE((SELECT range_val FROM stats) / {bins}, 0) as bin_start,
+                (SELECT min_val FROM stats) +
+                    (bin_idx + 1) * COALESCE((SELECT range_val FROM stats) / {bins}, 0) as bin_end
+            FROM binned
+            ORDER BY bin_idx
+        """
+
+        result = self.catalog.query(sql)
+        return result.df() if hasattr(result, "df") else result
+
+    def detect_divisions(
+        self,
+        run_id: str,
+        area_ratio_threshold: float = 0.4,
+        time_window: int = 2,
+    ):
+        """
+        Detect potential cell division events.
+
+        Looks for tracks where area suddenly decreases,
+        indicating a division event.
+
+        Args:
+            run_id: Run to analyze
+            area_ratio_threshold: Min ratio of area change
+            time_window: Timepoints to consider
+
+        Returns:
+            DataFrame with potential division events
+        """
+        sql = f"""
+            WITH lagged AS (
+                SELECT
+                    object_id,
+                    track_id,
+                    timepoint,
+                    area,
+                    LAG(area, 1) OVER (
+                        PARTITION BY track_id
+                        ORDER BY timepoint
+                    ) as prev_area
+                FROM "{run_id}"
+                WHERE track_id IS NOT NULL
+            )
+            SELECT
+                track_id,
+                timepoint as division_frame,
+                prev_area as parent_area,
+                area as daughter_area,
+                area / prev_area as area_ratio
+            FROM lagged
+            WHERE
+                prev_area IS NOT NULL
+                AND area / prev_area < {area_ratio_threshold}
+            ORDER BY track_id, timepoint
+        """
+
+        result = self.catalog.query(sql)
+        return result.df() if hasattr(result, "df") else result
+
+    def calculate_displacement(
+        self,
+        run_id: str,
+    ):
+        """
+        Calculate displacement between consecutive timepoints.
+
+        Args:
+            run_id: Run to analyze
+
+        Returns:
+            DataFrame with displacement data
+        """
+        sql = f"""
+            WITH lagged AS (
+                SELECT
+                    object_id,
+                    track_id,
+                    timepoint,
+                    centroid_x,
+                    centroid_y,
+                    centroid_z,
+                    LAG(centroid_x, 1) OVER w as prev_x,
+                    LAG(centroid_y, 1) OVER w as prev_y,
+                    LAG(centroid_z, 1) OVER w as prev_z,
+                    LAG(timepoint, 1) OVER w as prev_t
+                FROM "{run_id}"
+                WHERE track_id IS NOT NULL
+                WINDOW w AS (
+                    PARTITION BY track_id
+                    ORDER BY timepoint
+                )
+            )
+            SELECT
+                track_id,
+                timepoint,
+                SQRT(
+                    POWER(centroid_x - prev_x, 2) +
+                    POWER(centroid_y - prev_y, 2) +
+                    COALESCE(POWER(centroid_z - prev_z, 2), 0)
+                ) as displacement,
+                SQRT(
+                    POWER(centroid_x - prev_x, 2) +
+                    POWER(centroid_y - prev_y, 2) +
+                    COALESCE(POWER(centroid_z - prev_z, 2), 0)
+                ) / (timepoint - prev_t) as speed
+            FROM lagged
+            WHERE prev_x IS NOT NULL
+            ORDER BY track_id, timepoint
+        """
+
+        result = self.catalog.query(sql)
+        return result.df() if hasattr(result, "df") else result
+
+    def correlation_matrix(
+        self,
+        run_id: str,
+        features: list[str],
+    ):
+        """
+        Calculate correlation matrix between features.
+
+        Args:
+            run_id: Run to analyze
+            features: Feature columns to correlate
+
+        Returns:
+            Correlation matrix as DataFrame
+        """
+        # Build correlation query
+        corr_exprs = []
+        for i, f1 in enumerate(features):
+            for f2 in features[i:]:
+                corr_exprs.append(f"CORR({f1}, {f2}) as corr_{f1}_{f2}")
+
+        corr_str = ", ".join(corr_exprs)
+
+        sql = f"""
+            SELECT {corr_str}
+            FROM "{run_id}"
+        """
+
+        result = self.catalog.query(sql)
+
+        # Convert to proper matrix if pandas available
+        if HAS_PANDAS:
+            row = result.fetchone()
+            if row:
+                import numpy as np
+
+                n = len(features)
+                matrix = np.eye(n)
+                idx = 0
+                for i in range(n):
+                    for j in range(i, n):
+                        matrix[i, j] = row[idx]
+                        matrix[j, i] = row[idx]
+                        idx += 1
+
+                return pd.DataFrame(matrix, index=features, columns=features)
+
+        return result
+
+    def summary_statistics(
+        self,
+        run_id: str,
+    ) -> dict[str, Any]:
+        """
+        Get summary statistics for a run.
+
+        Args:
+            run_id: Run to analyze
+
+        Returns:
+            Dictionary with summary statistics
+        """
+        sql = f"""
+            SELECT
+                COUNT(*) as total_objects,
+                COUNT(DISTINCT track_id) as num_tracks,
+                COUNT(DISTINCT timepoint) as num_timepoints,
+                COUNT(DISTINCT position) as num_positions,
+                COUNT(DISTINCT channel) as num_channels,
+                MIN(timepoint) as first_timepoint,
+                MAX(timepoint) as last_timepoint,
+                AVG(area) as mean_area,
+                STDDEV(area) as std_area,
+                AVG(intensity_mean) as mean_intensity,
+                STDDEV(intensity_mean) as std_intensity
+            FROM "{run_id}"
+        """
+
+        result = self.catalog.query(sql)
+        row = result.fetchone()
+
+        if row:
+            columns = [col[0] for col in result.description]
+            return dict(zip(columns, row))
+
+        return {}
+
+    def compare_runs(
+        self,
+        run_ids: list[str],
+        features: list[str] | None = None,
+    ):
+        """
+        Compare statistics across multiple runs.
+
+        Args:
+            run_ids: Runs to compare
+            features: Features to compare
+
+        Returns:
+            DataFrame with comparison statistics
+        """
+        if features is None:
+            features = ["area", "intensity_mean"]
+
+        # Build aggregation for each run
+        agg_exprs = [
+            "COUNT(*) as num_objects",
+            "COUNT(DISTINCT track_id) as num_tracks",
+        ]
+        for feat in features:
+            agg_exprs.extend(
+                [
+                    f"AVG({feat}) as {feat}_mean",
+                    f"STDDEV({feat}) as {feat}_std",
+                ]
+            )
+
+        agg_str = ", ".join(agg_exprs)
+
+        # Union all runs
+        queries = []
+        for run_id in run_ids:
+            queries.append(f"""
+                SELECT
+                    '{run_id}' as run_id,
+                    {agg_str}
+                FROM "{run_id}"
+            """)
+
+        sql = " UNION ALL ".join(queries)
+
+        result = self.catalog.query(sql)
+        return result.df() if hasattr(result, "df") else result
+
+
+def quick_stats(
+    parquet_path: str | Path,
+) -> dict[str, Any]:
+    """
+    Get quick statistics from a Parquet file without catalog.
+
+    Args:
+        parquet_path: Path to Parquet file or directory
+
+    Returns:
+        Dictionary with statistics
+    """
+    try:
+        import duckdb
+    except ImportError:
+        raise ImportError("DuckDB required. Install with: pip install duckdb") from None
+
+    parquet_path = Path(parquet_path)
+
+    if parquet_path.is_dir():
+        pattern = f"{parquet_path}/*.parquet"
+    else:
+        pattern = str(parquet_path)
+
+    con = duckdb.connect()
+
+    sql = f"""
+        SELECT
+            COUNT(*) as total_rows,
+            COUNT(DISTINCT object_id) as unique_objects,
+            COUNT(DISTINCT track_id) as unique_tracks,
+            MIN(timepoint) as min_timepoint,
+            MAX(timepoint) as max_timepoint
+        FROM read_parquet('{pattern}')
+    """
+
+    result = con.execute(sql)
+    row = result.fetchone()
+    columns = [col[0] for col in result.description]
+
+    con.close()
+
+    return dict(zip(columns, row)) if row else {}

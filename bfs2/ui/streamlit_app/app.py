@@ -1,0 +1,592 @@
+"""
+BFS2 Streamlit Application Main Entry Point.
+
+This module provides the main entry point for the BFS2 Streamlit GUI.
+It handles:
+- Page routing and navigation
+- Session state initialization
+- Logging configuration
+- Layout and theming
+
+Usage:
+    streamlit run bfs2/ui/streamlit_app/app.py
+    # or
+    bfs-ui
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import streamlit as st
+
+from .params import get_param, get_params, set_param
+from .params import load_params_csv_simple as load_params_csv
+from .params import save_params_csv_simple as save_params_csv
+from .state import (
+    STAGES,
+    get_state,
+    init_state,
+    is_stage_completed,
+    reset_project_state,
+    restore_completed_stages_from_disk,
+    set_state,
+)
+
+
+def configure_page():
+    """Configure Streamlit page settings."""
+    st.set_page_config(
+        page_title="BFS2 - Bioimage Feature Suite",
+        page_icon=None,
+        layout="wide",
+        initial_sidebar_state="expanded",
+    )
+
+
+def render_sidebar():
+    """Render the sidebar navigation with project management."""
+    with st.sidebar:
+        st.title("BFS2")
+        st.caption("Bioimage Feature Suite 2.0")
+
+        st.divider()
+
+        # ==================== PROJECT SETTINGS ====================
+        st.subheader("Project")
+
+        # Project root directory - only update if changed
+        current_project = get_state("project_root", "project")
+
+        # Check for pending project root (set by Browse Directory "Select This" button)
+        # Must be applied BEFORE the widget is created to avoid Streamlit's widget-key error
+        pending_root = get_state("_pending_project_root")
+        if pending_root:
+            current_project = pending_root
+            set_state("project_root", pending_root)
+            set_state("_pending_project_root", None)  # Clear the pending value
+
+        project_root = st.text_input(
+            "Project Root",
+            value=current_project,
+            key="sidebar_project_root",
+            help="Directory for all output files"
+        )
+        if project_root != current_project:
+            set_state("project_root", project_root)
+            # Clear all project-specific state from previous project
+            reset_project_state()
+            # Reinitialize params from the new project location
+            # This updates params dict, params_csv_path, and params_project_root
+            from .params import init_params, set_param
+            init_params()
+            # Save project_root to params
+            set_param("project_root", project_root, save=True)
+            # Auto-detect completed stages from the new project directory
+            restore_completed_stages_from_disk(project_root)
+
+        # Browse directory functionality
+        with st.expander("Browse Directory", expanded=False):
+            browse_path = get_state("browse_dir_path", str(Path(current_project).parent if current_project else Path.cwd()))
+            browse_dir = Path(browse_path)
+
+            # Ensure browse_dir exists, fallback to cwd
+            if not browse_dir.exists():
+                browse_dir = Path.cwd()
+                set_state("browse_dir_path", str(browse_dir))
+
+            st.caption(f"Current: {browse_dir}")
+
+            # Navigation buttons
+            nav_col1, nav_col2 = st.columns(2)
+            with nav_col1:
+                if st.button("↑ Parent", key="browse_parent", use_container_width=True):
+                    parent = browse_dir.parent
+                    if parent.exists():
+                        set_state("browse_dir_path", str(parent))
+                        st.rerun()
+            with nav_col2:
+                if st.button("Select This", key="browse_select", type="primary", use_container_width=True):
+                    # Use pending value pattern to avoid widget-key error
+                    # The pending value will be applied before the text_input widget on next rerun
+                    set_state("_pending_project_root", str(browse_dir))
+                    # Clear all project-specific state from previous project
+                    reset_project_state()
+                    # Reinitialize params from the new project location
+                    from .params import init_params, set_param
+                    init_params()
+                    set_param("project_root", str(browse_dir), save=True)
+                    # Auto-detect completed stages from the new project directory
+                    restore_completed_stages_from_disk(str(browse_dir))
+                    st.rerun()
+
+            # List subdirectories
+            try:
+                subdirs = sorted([d for d in browse_dir.iterdir() if d.is_dir() and not d.name.startswith('.')])[:20]
+                if subdirs:
+                    selected_subdir = st.selectbox(
+                        "Subdirectories",
+                        options=["(Select to navigate)"] + [d.name for d in subdirs],
+                        key="browse_subdir_select",
+                        label_visibility="collapsed"
+                    )
+                    if selected_subdir != "(Select to navigate)":
+                        new_path = browse_dir / selected_subdir
+                        if new_path.exists():
+                            set_state("browse_dir_path", str(new_path))
+                            st.rerun()
+                else:
+                    st.caption("No subdirectories")
+            except PermissionError:
+                st.warning("Permission denied")
+
+        # Create project directory if needed
+        project_path = Path(project_root)
+        if st.button("Create Project Dir", key="create_proj_btn"):
+            project_path.mkdir(parents=True, exist_ok=True)
+            # Also create configs subfolder and save project_root to CSV
+            configs_path = project_path / "configs"
+            configs_path.mkdir(parents=True, exist_ok=True)
+            from .params import ensure_default_params, update_params_in_csv
+            csv_path = configs_path / "processing_parameters.csv"
+            ensure_default_params(csv_path)  # Create with defaults if doesn't exist
+            update_params_in_csv(csv_path, {"project_root": project_root}, stage_hint="io")
+            st.success(f"Created: {project_path}")
+
+        # Parameters CSV management
+        st.divider()
+        st.subheader("Parameters")
+
+        # Use configs subfolder for processing_parameters.csv
+        configs_path = project_path / "configs"
+        params_path = configs_path / "processing_parameters.csv"
+
+        # Import CSV via file uploader (drag & drop support)
+        uploaded_csv = st.file_uploader(
+            "Import Parameters CSV",
+            type=["csv"],
+            key="sidebar_csv_uploader",
+            help="Upload a processing_parameters.csv file (must have Parameter, Value columns)"
+        )
+        if uploaded_csv is not None:
+            # Only process if not already processed
+            upload_key = f"processed_{uploaded_csv.name}_{uploaded_csv.size}"
+            if not get_state(upload_key):
+                try:
+                    import pandas as pd
+                    df = pd.read_csv(uploaded_csv)
+
+                    # Validate this is a processing_parameters CSV (must have Parameter and Value columns)
+                    required_cols = {"Parameter", "Value"}
+                    if not required_cols.issubset(set(df.columns)):
+                        st.error(
+                            f"Invalid parameters CSV. Must have 'Parameter' and 'Value' columns. "
+                            f"Found: {list(df.columns)[:5]}..."
+                        )
+                    else:
+                        # Ensure configs directory exists
+                        configs_path.mkdir(parents=True, exist_ok=True)
+                        from .params import save_params_csv as save_csv_func
+                        save_csv_func(params_path, df.to_dict(orient="records"))
+                        load_params_csv(str(params_path))
+                        set_state("params_csv_path", str(params_path))
+                        set_state(upload_key, True)
+                        st.success("Parameters imported!")
+                except Exception as e:
+                    st.error(f"Import failed: {e}")
+
+        col1, col2 = st.columns(2)
+        with col1:
+            if st.button("Load", key="load_csv_btn", help="Load from project folder"):
+                # Try configs subfolder first, then project root for backwards compatibility
+                if params_path.exists():
+                    load_params_csv(str(params_path))
+                    set_state("params_csv_path", str(params_path))
+                    # Restore completed stages from CSV and auto-detect from disk
+                    restore_completed_stages_from_disk(project_root)
+                    st.success("Loaded from configs/")
+                elif (project_path / "processing_parameters.csv").exists():
+                    # Backwards compatibility: load from project root
+                    legacy_path = project_path / "processing_parameters.csv"
+                    load_params_csv(str(legacy_path))
+                    set_state("params_csv_path", str(legacy_path))
+                    # Restore completed stages from CSV and auto-detect from disk
+                    restore_completed_stages_from_disk(project_root)
+                    st.success("Loaded from project root (legacy)")
+                else:
+                    st.warning("No CSV found")
+
+        with col2:
+            if st.button("Save", key="save_csv_btn", help="Save to project folder"):
+                # Ensure configs directory exists
+                configs_path.mkdir(parents=True, exist_ok=True)
+                # Ensure project_root is saved to the CSV
+                from .params import update_params_in_csv
+                update_params_in_csv(params_path, {"project_root": project_root}, stage_hint="io")
+                save_params_csv(str(params_path))
+                st.success("Saved to configs/")
+
+        # Export/download button - check both locations
+        export_path = None
+        if params_path.exists():
+            export_path = params_path
+        elif (project_path / "processing_parameters.csv").exists():
+            export_path = project_path / "processing_parameters.csv"
+
+        if export_path:
+            try:
+                st.download_button(
+                    "Export CSV",
+                    data=export_path.read_text(),
+                    file_name="processing_parameters.csv",
+                    mime="text/csv",
+                    key="export_csv_btn"
+                )
+            except Exception:
+                pass
+
+        st.divider()
+
+        # ==================== NAVIGATION ====================
+        st.subheader("Navigation")
+
+        # Correct pipeline order
+        pages = [
+            ("Home", "home"),
+            ("Load Data", "load_data"),
+            ("Preprocess", "preprocessing"),
+            ("Segment", "segmentation"),
+            ("Features", "features"),
+            ("Classify", "classification"),
+            ("Track", "tracking"),
+            ("Postprocess", "postprocessing"),
+            ("Visualize", "visualization"),
+            ("Pipeline", "pipeline"),
+        ]
+
+        current_page = get_state("current_page", "home")
+
+        for label, page_key in pages:
+            # Show completion status
+            completed = is_stage_completed(page_key) or is_stage_completed(page_key.replace("_", ""))
+            icon = " [done]" if completed else ""
+            btn_type = "primary" if page_key == current_page else "secondary"
+
+            if st.button(f"{label}{icon}", key=f"nav_{page_key}", type=btn_type):
+                if page_key != current_page:
+                    set_state("current_page", page_key)
+                    st.rerun()
+
+        st.divider()
+
+        # ==================== STATUS ====================
+        st.subheader("Status")
+
+        # Show completed stages
+        completed_stages = [s for s in STAGES if is_stage_completed(s)]
+
+        if completed_stages:
+            st.success(f"Completed: {len(completed_stages)}/{len(STAGES)}")
+            for stage in completed_stages:
+                st.caption(f"[done] {stage.title()}")
+        else:
+            st.info("No stages completed")
+
+        # GPU status
+        st.divider()
+        try:
+            import torch
+            if torch.cuda.is_available():
+                gpu_name = torch.cuda.get_device_name(0)
+                st.success(f"GPU: {gpu_name[:20]}...")
+            else:
+                st.warning("GPU: Not available")
+        except ImportError:
+            st.info("GPU: PyTorch not installed")
+
+        # Version info
+        st.divider()
+        try:
+            from bfs2 import __version__
+            st.caption(f"BFS2 v{__version__}")
+        except ImportError:
+            st.caption("BFS2")
+
+
+def render_home_page():
+    """Render the home page."""
+    st.title("BFS2 - Bioimage Feature Suite")
+
+    # Debug auto-reload section (shown at top for quick access)
+    params = get_params()
+    debug_mode = get_param(params, "debug_mode", False)
+
+    if debug_mode:
+        with st.expander("Debug: Auto-Reload Settings", expanded=True):
+            st.caption("Quickly reload previous parameter and filelist CSVs during debugging")
+
+            auto_reload = st.checkbox(
+                "Enable auto-reload on startup",
+                value=get_param(params, "debug_auto_reload", False),
+                key="debug_auto_reload_cb",
+                help="When enabled, automatically loads the specified CSV files when Streamlit restarts"
+            )
+            if auto_reload != get_param(params, "debug_auto_reload", False):
+                set_param("debug_auto_reload", str(auto_reload).lower())
+
+            col1, col2 = st.columns(2)
+
+            with col1:
+                params_csv_path = st.text_input(
+                    "Parameters CSV Path",
+                    value=get_param(params, "debug_params_csv_path", ""),
+                    key="debug_params_csv_input",
+                    help="Full path to processing_parameters.csv to auto-load"
+                )
+                if params_csv_path != get_param(params, "debug_params_csv_path", ""):
+                    set_param("debug_params_csv_path", params_csv_path)
+
+                if st.button("Load Params CSV Now", key="load_debug_params"):
+                    if params_csv_path and Path(params_csv_path).exists():
+                        load_params_csv(params_csv_path)
+                        st.success(f"Loaded: {Path(params_csv_path).name}")
+                        st.rerun()
+                    else:
+                        st.error("File not found")
+
+            with col2:
+                filelist_csv_path = st.text_input(
+                    "Filelist CSV Path",
+                    value=get_param(params, "debug_filelist_csv_path", ""),
+                    key="debug_filelist_csv_input",
+                    help="Full path to filelist CSV to auto-load"
+                )
+                if filelist_csv_path != get_param(params, "debug_filelist_csv_path", ""):
+                    set_param("debug_filelist_csv_path", filelist_csv_path)
+
+                if st.button("Load Filelist CSV Now", key="load_debug_filelist"):
+                    if filelist_csv_path and Path(filelist_csv_path).exists():
+                        # Load filelist and store in session state
+                        import pandas as pd
+                        try:
+                            filelist_df = pd.read_csv(filelist_csv_path)
+                            set_state("filelist_df", filelist_df)
+                            set_state("filelist_csv_path", filelist_csv_path)
+                            # Set input mode to CSV
+                            set_param("input_mode", "CSV File of Paths")
+                            st.success(f"Loaded {len(filelist_df)} rows from: {Path(filelist_csv_path).name}")
+                            st.rerun()
+                        except Exception as e:
+                            st.error(f"Failed to load: {e}")
+                    else:
+                        st.error("File not found")
+
+            # Save current paths button
+            if st.button("Save Debug Paths to Params CSV", key="save_debug_paths"):
+                save_params_csv()
+                st.success("Debug paths saved to parameters CSV")
+
+    st.markdown("""
+    Welcome to BFS2, a comprehensive pipeline for 3D cell analysis.
+
+    ## Quick Start
+
+    1. **Load Data** - Choose your microscopy data (ND2, CZI, TIFF) or load from CSV
+    2. **Preprocess** - Black reference, Z-attenuation, denoising
+    3. **Segment** - Detect nuclei using Cellpose
+    4. **Features** - Extract morphology and intensity measurements
+    5. **Classify** - Categorize cell states with ML classifiers
+    6. **Track** - Link cells across timepoints
+    7. **Postprocess** - Export to OME-Zarr, generate manifests
+    8. **Visualize** - Explore results in Napari
+
+    ## Features
+
+    - **GPU Accelerated**: Fast processing with CUDA support
+    - **Batch Processing**: Handle multiple positions and timepoints
+    - **Reproducible**: Full provenance tracking with manifests
+    - **Flexible**: Use GUI or CLI for automation
+    - **Parameter Persistence**: Save/load settings from CSV files
+    """)
+
+    # Quick actions
+    st.divider()
+    st.subheader("Quick Actions")
+
+    col1, col2, col3, col4 = st.columns(4)
+
+    with col1:
+        if st.button("Load Data", use_container_width=True, type="primary"):
+            set_state("current_page", "load_data")
+            st.rerun()
+
+    with col2:
+        if st.button("Pipeline", use_container_width=True):
+            set_state("current_page", "pipeline")
+            st.rerun()
+
+    with col3:
+        if st.button("Visualize", use_container_width=True):
+            set_state("current_page", "visualization")
+            st.rerun()
+
+    with col4:
+        st.link_button("Documentation", "https://github.com/AllenCell/biofile-segmentation", use_container_width=True)
+
+    # Show current data status
+    st.divider()
+    st.subheader("Current Status")
+
+    params = get_params()
+    raw_path = get_param(params, "raw", "")
+
+    col1, col2, col3 = st.columns(3)
+
+    with col1:
+        if raw_path:
+            st.metric("Input File", Path(raw_path).name[:30])
+        else:
+            st.metric("Input File", "Not loaded")
+
+    with col2:
+        completed = sum(1 for s in STAGES if is_stage_completed(s))
+        st.metric("Stages Complete", f"{completed}/{len(STAGES)}")
+
+    with col3:
+        project_root = get_state("project_root", "project")
+        st.metric("Project", Path(project_root).name)
+
+
+def render_settings_page():
+    """Render settings page."""
+    st.title("Settings")
+
+    st.subheader("GPU Settings")
+    st.checkbox(
+        "Enable GPU acceleration",
+        value=True,
+    )
+
+    st.subheader("Logging")
+    st.selectbox(
+        "Log level",
+        ["DEBUG", "INFO", "WARNING", "ERROR"],
+        index=1,
+    )
+
+    st.subheader("Output")
+    st.selectbox(
+        "Default feature output format",
+        ["parquet", "csv"],
+    )
+
+
+def render_current_page():
+    """Render the current page based on state."""
+    from .pages import (
+        render_classification_page,
+        render_features_page,
+        render_load_data_page,
+        render_pipeline_page,
+        render_postprocessing_page,
+        render_preprocessing_page,
+        render_segment_page,
+        render_track_page,
+        render_visualize_page,
+    )
+
+    current_page = get_state("current_page", "home")
+
+    page_renderers = {
+        "home": render_home_page,
+        "load_data": render_load_data_page,
+        "preprocessing": render_preprocessing_page,
+        "segmentation": render_segment_page,
+        "features": render_features_page,
+        "classification": render_classification_page,
+        "tracking": render_track_page,
+        "postprocessing": render_postprocessing_page,
+        "visualization": render_visualize_page,
+        "pipeline": render_pipeline_page,
+        "settings": render_settings_page,
+    }
+
+    renderer = page_renderers.get(current_page, render_home_page)
+    renderer()
+
+
+def auto_reload_debug_settings():
+    """Auto-reload parameter and filelist CSVs if debug_auto_reload is enabled."""
+    # Check if already auto-loaded this session
+    if get_state("_debug_auto_loaded", False):
+        return
+
+    params = get_params()
+    debug_mode = get_param(params, "debug_mode", False)
+    auto_reload = get_param(params, "debug_auto_reload", False)
+
+    if not (debug_mode and auto_reload):
+        return
+
+    # Mark as loaded to prevent repeated loading
+    set_state("_debug_auto_loaded", True)
+
+    # Auto-load params CSV
+    params_csv_path = get_param(params, "debug_params_csv_path", "")
+    if params_csv_path and Path(params_csv_path).exists():
+        try:
+            load_params_csv(params_csv_path)
+            st.toast(f"Auto-loaded params: {Path(params_csv_path).name}")
+        except Exception as e:
+            st.warning(f"Failed to auto-load params CSV: {e}")
+
+    # Auto-load filelist CSV
+    filelist_csv_path = get_param(params, "debug_filelist_csv_path", "")
+    if filelist_csv_path and Path(filelist_csv_path).exists():
+        try:
+            import pandas as pd
+            filelist_df = pd.read_csv(filelist_csv_path)
+            set_state("filelist_df", filelist_df)
+            set_state("filelist_csv_path", filelist_csv_path)
+            set_param("input_mode", "CSV File of Paths", save=False)
+            st.toast(f"Auto-loaded filelist: {Path(filelist_csv_path).name}")
+        except Exception as e:
+            st.warning(f"Failed to auto-load filelist CSV: {e}")
+
+
+def main():
+    """Main entry point for Streamlit app."""
+    # Configure page
+    configure_page()
+
+    # Initialize state
+    init_state()
+
+    # Configure logging
+    try:
+        from bfs2.utils.logging_setup import configure_logging
+        project_root = Path(get_state("project_root", "project"))
+        configure_logging(log_dir=project_root / "logs", console_output=False)
+    except Exception:
+        pass
+
+    # Auto-restore completed stages on first load
+    if not get_state("_stages_restored", False):
+        project_root = get_state("project_root", "project")
+        project_path = Path(project_root)
+        if project_path.exists():
+            restore_completed_stages_from_disk(project_root)
+            set_state("_stages_restored", True)
+
+    # Auto-reload debug settings if enabled
+    auto_reload_debug_settings()
+
+    # Render sidebar
+    render_sidebar()
+
+    # Render current page
+    render_current_page()
+
+
+if __name__ == "__main__":
+    main()
