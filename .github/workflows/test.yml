@@ -2,40 +2,93 @@ name: Tests
 
 on:
   push:
-    branches: [ main, develop ]
+    branches: [ main ]  # Only main - feature branches must use PRs
+    paths:
+      - 'bfs2/**'
+      - 'tests/**'
+      - 'requirements*.txt'
+      - 'pyproject.toml'
+      - 'setup.py'
+      - '.github/workflows/test.yml'
   pull_request:
-    branches: [ main, develop ]
-  workflow_dispatch:  # Allow manual triggers
+    branches: [ main, develop ]  # PRs to main or develop trigger CI
+    paths:
+      - 'bfs2/**'
+      - 'tests/**'
+      - 'requirements*.txt'
+      - 'pyproject.toml'
+      - 'setup.py'
+      - '.github/workflows/test.yml'
+  workflow_dispatch:  # Allow manual triggers for any branch
+
+# Cancel in-progress runs when a new commit is pushed
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Reduce pip verbosity and disable progress bars for faster installs
+  PIP_DISABLE_PIP_VERSION_CHECK: 1
+  PIP_NO_PYTHON_VERSION_WARNING: 1
+  PIP_PROGRESS_BAR: 'off'
 
 jobs:
-  test:
-    name: Test Python ${{ matrix.python-version }} on ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-        python-version: ['3.12']
+  # Fast lint job runs first - fails fast before expensive tests
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     steps:
-    - name: Free up disk space (Linux)
-      if: runner.os == 'Linux'
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Set up Python 3.12
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+
+    - name: Install linting tools
+      run: pip install ruff mypy
+
+    - name: Run ruff linter
+      run: ruff check bfs2/ --output-format=github
+
+    - name: Run type checking with mypy
+      run: mypy bfs2/ --ignore-missing-imports --no-strict-optional
+      continue-on-error: true
+
+  # Primary test job - Linux only for cost efficiency (1x multiplier)
+  test-linux:
+    name: Test (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: lint  # Only run tests if lint passes
+
+    steps:
+    - name: Free up disk space
       run: |
-        sudo rm -rf /usr/share/dotnet
-        sudo rm -rf /opt/ghc
-        sudo rm -rf /usr/local/share/boost
-        sudo rm -rf "$AGENT_TOOLSDIRECTORY"
+        sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost "$AGENT_TOOLSDIRECTORY"
         df -h
 
     - name: Checkout code
       uses: actions/checkout@v4
 
-    - name: Set up Python ${{ matrix.python-version }}
+    - name: Set up Python 3.12
       uses: actions/setup-python@v5
       with:
-        python-version: ${{ matrix.python-version }}
-        cache: 'pip'
+        python-version: '3.12'
+
+    - name: Cache pip dependencies
+      uses: actions/cache@v4
+      id: pip-cache
+      with:
+        path: |
+          ~/.cache/pip
+          ~/.local/lib/python3.12/site-packages
+        key: pip-linux-py312-${{ hashFiles('requirements.txt', 'requirements-dev.txt') }}
+        restore-keys: |
+          pip-linux-py312-
 
     - name: Install dependencies
       run: |
@@ -44,53 +97,27 @@ jobs:
         pip install -r requirements-dev.txt
 
     - name: Install package in development mode
-      run: |
-        pip install -e .
+      run: pip install -e .
 
-    - name: Run unit tests
-      run: |
-        pytest tests/ -m unit --cov=bfs2 --cov-report=xml --cov-report=term -v
-
-    # Integration tests require GPU (CuPy) - skip until GPU CI is configured
-    # See: https://github.com/AllenCell/biofile-segmentation/issues/XX for GPU CI setup tracking
-    # - name: Run integration tests (Linux only)
-    #   if: runner.os == 'Linux'
-    #   run: |
-    #     pytest tests/ -m integration --cov=bfs2 --cov-append --cov-report=xml --cov-report=term -v
+    - name: Run unit tests with coverage
+      run: pytest tests/ -m unit --cov=bfs2 --cov-report=xml --cov-report=term -v
 
     - name: Upload coverage to Codecov
-      if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
       uses: codecov/codecov-action@v4
       with:
         file: ./coverage.xml
         flags: unittests
-        name: codecov-umbrella
+        name: codecov-linux
         fail_ci_if_error: false
 
-    - name: Archive test results
-      if: always()
-      uses: actions/upload-artifact@v4
-      with:
-        name: test-results-${{ matrix.os }}-py${{ matrix.python-version }}
-        path: |
-          coverage.xml
-          htmlcov/
-        retention-days: 7
-
-  test-gpu:
-    name: GPU Tests (if available)
-    runs-on: ubuntu-latest
-    continue-on-error: true  # Don't fail workflow if GPU tests fail
+  # Windows tests - runs on all PRs with caching (2x cost multiplier)
+  test-windows:
+    name: Test (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    needs: lint  # Run in parallel with Linux after lint passes
 
     steps:
-    - name: Free up disk space
-      run: |
-        sudo rm -rf /usr/share/dotnet
-        sudo rm -rf /opt/ghc
-        sudo rm -rf /usr/local/share/boost
-        sudo rm -rf "$AGENT_TOOLSDIRECTORY"
-        df -h
-
     - name: Checkout code
       uses: actions/checkout@v4
 
@@ -98,7 +125,15 @@ jobs:
       uses: actions/setup-python@v5
       with:
         python-version: '3.12'
-        cache: 'pip'
+
+    - name: Cache pip dependencies
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~\AppData\Local\pip\Cache
+        key: pip-windows-py312-${{ hashFiles('requirements.txt', 'requirements-dev.txt') }}
+        restore-keys: |
+          pip-windows-py312-
 
     - name: Install dependencies
       run: |
@@ -106,53 +141,18 @@ jobs:
         pip install -r requirements.txt
         pip install -r requirements-dev.txt
 
-    - name: Install package
-      run: |
-        pip install -e .
+    - name: Install package in development mode
+      run: pip install -e .
 
-    - name: Check for GPU availability
-      id: check-gpu
-      run: |
-        python -c "import cupy; print('GPU available')" || echo "GPU not available"
-        echo "gpu_available=$?" >> $GITHUB_OUTPUT
+    - name: Run unit tests
+      run: pytest tests/ -m unit -v
 
-    - name: Run GPU tests (if GPU available)
-      if: steps.check-gpu.outputs.gpu_available == '0'
-      run: |
-        pytest tests/ -m gpu -v
-
-  lint:
-    name: Linting and Code Quality
-    runs-on: ubuntu-latest
-
-    steps:
-    - name: Checkout code
-      uses: actions/checkout@v4
-
-    - name: Set up Python 3.12
-      uses: actions/setup-python@v5
-      with:
-        python-version: '3.12'
-        cache: 'pip'
-
-    - name: Install dependencies
-      run: |
-        python -m pip install --upgrade pip
-        pip install ruff mypy
-
-    - name: Run ruff linter
-      run: |
-        ruff check bfs2/ --output-format=github
-      continue-on-error: true
-
-    - name: Run type checking with mypy
-      run: |
-        mypy bfs2/ --ignore-missing-imports --no-strict-optional
-      continue-on-error: true
-
+  # Documentation build - lightweight, runs in parallel with tests
   docs:
-    name: Documentation Build
+    name: Docs Build
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: lint
 
     steps:
     - name: Checkout code
@@ -162,7 +162,14 @@ jobs:
       uses: actions/setup-python@v5
       with:
         python-version: '3.12'
-        cache: 'pip'
+
+    - name: Cache pip dependencies
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/pip
+        key: pip-docs-${{ hashFiles('requirements-docs.txt') }}
+        restore-keys: |
+          pip-docs-
 
     - name: Install documentation dependencies
       run: |
@@ -170,64 +177,33 @@ jobs:
         pip install -r requirements-docs.txt
 
     - name: Build documentation
-      run: |
-        mkdocs build --strict
+      run: mkdocs build --strict
 
-    - name: Upload documentation artifacts
-      uses: actions/upload-artifact@v4
-      with:
-        name: documentation
-        path: site/
-        retention-days: 7
-
-  coverage-report:
-    name: Coverage Report
-    needs: test
-    runs-on: ubuntu-latest
-    if: always()
-
-    steps:
-    - name: Checkout code
-      uses: actions/checkout@v4
-
-    - name: Set up Python 3.12
-      uses: actions/setup-python@v5
-      with:
-        python-version: '3.12'
-
-    - name: Download all test artifacts
-      uses: actions/download-artifact@v4
-      with:
-        pattern: test-results-*
-        merge-multiple: true
-
-    - name: Install coverage tools
-      run: |
-        pip install coverage
-
-    - name: Generate coverage summary
-      run: |
-        coverage report --data-file=.coverage || echo "No coverage data found"
-      continue-on-error: true
-
+  # Final status check - simplified
   status-check:
-    name: Status Check
-    needs: [test, lint, docs]
+    name: All Checks Passed
+    needs: [lint, test-linux, test-windows, docs]
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     if: always()
 
     steps:
-    - name: Check test status
+    - name: Check results
       run: |
-        if [ "${{ needs.test.result }}" != "success" ]; then
-          echo "Tests failed!"
+        if [ "${{ needs.lint.result }}" != "success" ]; then
+          echo "❌ Lint failed"
           exit 1
         fi
-        if [ "${{ needs.lint.result }}" != "success" ]; then
-          echo "Linting failed (non-blocking)"
+        if [ "${{ needs.test-linux.result }}" != "success" ]; then
+          echo "❌ Linux tests failed"
+          exit 1
+        fi
+        if [ "${{ needs.test-windows.result }}" != "success" ]; then
+          echo "❌ Windows tests failed"
+          exit 1
         fi
         if [ "${{ needs.docs.result }}" != "success" ]; then
-          echo "Documentation build failed"
+          echo "❌ Docs build failed"
           exit 1
         fi
-        echo "All required checks passed!"
+        echo "✅ All required checks passed!"
