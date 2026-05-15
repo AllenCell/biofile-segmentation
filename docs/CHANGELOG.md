@@ -5,6 +5,14 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.7.5](https://github.com/AllenCell/biofile-segmentation/compare/v2.7.4...v2.7.5) (2026-04-17)
+
+
+### Fixed
+
+* **denoise:** unblock CP3 shutdown, verify on timeout, and restore GPU slots ([e8e5e68](https://github.com/AllenCell/biofile-segmentation/commit/e8e5e68873585182e801f92871c4975341284f61))
+* **denoise:** unblock CP3 shutdown, verify on timeout, and restore GPU slots ([b90eac1](https://github.com/AllenCell/biofile-segmentation/commit/b90eac12ba0152df19f417add1ecfe5b55b41bd2))
+
 ## [2.7.4](https://github.com/AllenCell/biofile-segmentation/compare/v2.7.3...v2.7.4) (2026-04-17)
 
 
