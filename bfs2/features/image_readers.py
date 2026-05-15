@@ -39,9 +39,12 @@ from bioio import BioImage
 from .image_utils import (
     as_zyx_from_any,
     bio_load_zyx_from_single_file,
+    detect_per_channel_files,
+    find_channel_file_in_glob,
     format_dir_path,
     is_ome_tiff,
     is_plain_tiff,
+    load_plain_tiff_zyx,
     normalize,
 )
 
@@ -147,6 +150,10 @@ class RawReader:
             return False
 
         if is_plain_tiff(path):
+            # Check if directory has per-channel files for this timepoint.
+            # If so, this is NOT a single-channel directory.
+            if detect_per_channel_files(self.raw, self.raw_pattern, t_probe):
+                return False
             return True
 
         return False
@@ -203,19 +210,25 @@ class RawReader:
             if not os.path.exists(path):
                 raise FileNotFoundError(f"Raw not found for t={t}: {path}")
             if channel != 0:
-                sys.stderr.write(
-                    f"[info] single-channel TIFF set detected; "
-                    f"ignoring requested C={channel} at t={t}\n"
-                )
-            arr = bio_load_zyx_from_single_file(path, None, None)
+                sys.stderr.write(f"[info] single-channel TIFF set detected; ignoring requested C={channel} at t={t}\n")
+            arr = load_plain_tiff_zyx(path) if is_plain_tiff(path) else bio_load_zyx_from_single_file(path, None, None)
             return normalize(arr, self.norm, self.p_low, self.p_high)
+
+        # Per-channel plain TIFF directory (glob pattern, no {c} placeholder
+        # but files have channel indicators like _C0_, _C1_)
+        if self.raw_pattern and "{c" not in self.raw_pattern:
+            ch_path = find_channel_file_in_glob(self.raw, self.raw_pattern, t, channel)
+            if ch_path is not None and is_plain_tiff(ch_path):
+                arr = load_plain_tiff_zyx(ch_path)
+                return normalize(arr, self.norm, self.p_low, self.p_high)
+            # Fall through to existing logic if no channel-specific file found
 
         # Multi-channel handling
         path = format_dir_path(
             self.raw,
             self.raw_pattern,
             t,
-            channel if "{c" in self.raw_pattern else None
+            channel if "{c" in self.raw_pattern else None,
         )
 
         # OME-TIFF in directory (select C from within file)
@@ -227,7 +240,10 @@ class RawReader:
         if not os.path.exists(path):
             raise FileNotFoundError(f"Raw not found for t={t}, c={channel}: {path}")
 
-        arr = bio_load_zyx_from_single_file(path, None, None)
+        if is_plain_tiff(path):
+            arr = load_plain_tiff_zyx(path)
+        else:
+            arr = bio_load_zyx_from_single_file(path, None, None)
         return normalize(arr, self.norm, self.p_low, self.p_high)
 
 
@@ -302,8 +318,11 @@ class MaskReader:
         if not os.path.exists(path):
             raise FileNotFoundError(f"Mask not found for t={t}: {path}")
 
-        bio = BioImage(path)
-        arr = as_zyx_from_any(bio.data, path)
+        if is_plain_tiff(path):
+            arr = load_plain_tiff_zyx(path)
+        else:
+            bio = BioImage(path)
+            arr = as_zyx_from_any(bio.data, path)
 
         # Ensure integer dtype
         if not np.issubdtype(arr.dtype, np.integer):

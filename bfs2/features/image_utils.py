@@ -33,10 +33,7 @@ from bioio import BioImage
 from skimage.exposure import rescale_intensity
 
 
-def cp_safe_divide(
-    numerator: np.ndarray,
-    denominator: np.ndarray
-) -> np.ndarray:
+def cp_safe_divide(numerator: np.ndarray, denominator: np.ndarray) -> np.ndarray:
     """
     Perform elementwise safe division for CuPy arrays.
 
@@ -75,12 +72,7 @@ def cp_safe_divide(
     return cp.where(den_f != 0, numerator / den_f, cp.zeros_like(numerator))
 
 
-def normalize(
-    arr: np.ndarray,
-    mode: str,
-    p_low: float,
-    p_high: float
-) -> np.ndarray:
+def normalize(arr: np.ndarray, mode: str, p_low: float, p_high: float) -> np.ndarray:
     """
     Normalize image array according to requested mode.
 
@@ -123,11 +115,7 @@ def normalize(
     p0, p1 = np.percentile(arr, [p_low, p_high])
     if p1 <= p0:
         return np.zeros_like(arr, dtype=np.float32)
-    return rescale_intensity(
-        arr,
-        in_range=(p0, p1),
-        out_range=(0.0, 1.0)
-    ).astype(np.float32)
+    return rescale_intensity(arr, in_range=(p0, p1), out_range=(0.0, 1.0)).astype(np.float32)
 
 
 def as_zyx_from_any(fr: object, path: str) -> np.ndarray:
@@ -188,21 +176,14 @@ def as_zyx_from_any(fr: object, path: str) -> np.ndarray:
     if arr.ndim >= 4:
         leading = arr.shape[:-3]
         if any(d != 1 for d in leading):
-            raise ValueError(
-                f"Unsupported array shape {arr.shape} from {path} "
-                f"(leading dims before Z,Y,X must be 1)."
-            )
+            raise ValueError(f"Unsupported array shape {arr.shape} from {path} (leading dims before Z,Y,X must be 1).")
         z, y, x = arr.shape[-3:]
         return arr.reshape(z, y, x)
 
     raise ValueError(f"Unsupported array shape {arr.shape} from {path}")
 
 
-def bio_load_zyx_from_single_file(
-    path: str,
-    t: int | None,
-    channel: int | None
-) -> np.ndarray:
+def bio_load_zyx_from_single_file(path: str, t: int | None, channel: int | None) -> np.ndarray:
     """
     Load ZYX array from single file, selecting T and C via BioImage when present.
 
@@ -246,15 +227,11 @@ def bio_load_zyx_from_single_file(
             sel["S"] = 0
         if t is not None and "T" in da.dims:
             if t < 0 or t >= int(da.sizes["T"]):
-                raise IndexError(
-                    f"T {t} out of range (T={int(da.sizes['T'])}) for {path}"
-                )
+                raise IndexError(f"T {t} out of range (T={int(da.sizes['T'])}) for {path}")
             sel["T"] = t
         if channel is not None and "C" in da.dims:
             if channel < 0 or channel >= int(da.sizes["C"]):
-                raise IndexError(
-                    f"C {channel} out of range (C={int(da.sizes['C'])}) for {path}"
-                )
+                raise IndexError(f"C {channel} out of range (C={int(da.sizes['C'])}) for {path}")
             sel["C"] = channel
         fr = da.isel(**sel) if sel else da
         return as_zyx_from_any(fr, path)
@@ -328,18 +305,150 @@ def _extract_timepoint_from_filename(filename: str) -> int | None:
 
     # Match patterns like T0, T00, T000, t0, t00 (case insensitive)
     # The pattern should match T followed by digits, not preceded by another letter
-    match = re.search(r'(?<![A-Za-z])T(\d+)', filename, re.IGNORECASE)
+    match = re.search(r"(?<![A-Za-z])T(\d+)", filename, re.IGNORECASE)
     if match:
         return int(match.group(1))
     return None
 
 
-def format_dir_path(
+def _extract_channel_from_filename(filename: str) -> int | None:
+    """Extract channel index from a filename.
+
+    Looks for patterns like C0, C00, C1, etc. (case insensitive).
+    Must not be preceded by another letter to avoid partial matches.
+
+    Parameters
+    ----------
+    filename : str
+        Filename (not full path)
+
+    Returns
+    -------
+    int or None
+        Extracted channel index, or None if not found
+    """
+    import re
+
+    match = re.search(r"(?<![A-Za-z])C(\d+)", filename, re.IGNORECASE)
+    if match:
+        return int(match.group(1))
+    return None
+
+
+def detect_per_channel_files(
+    raw_dir: str,
+    pattern: str,
+    t_probe: int,
+) -> bool:
+    """Detect if glob-matched files contain per-channel filenames.
+
+    Globs all files, finds those matching the probe timepoint, and
+    checks whether they have distinct channel indicators (e.g., C0, C1).
+
+    Parameters
+    ----------
+    raw_dir : str
+        Directory containing files
+    pattern : str
+        Glob pattern (e.g., ``"*.tif"``)
+    t_probe : int
+        Timepoint to probe
+
+    Returns
+    -------
+    bool
+        True if multiple channel files found for the same timepoint
+    """
+    matches = sorted(glob.glob(os.path.join(raw_dir, pattern), recursive=True))
+    channels_seen: set[int] = set()
+    for filepath in matches:
+        filename = os.path.basename(filepath)
+        ft = _extract_timepoint_from_filename(filename)
+        fc = _extract_channel_from_filename(filename)
+        if ft == t_probe and fc is not None:
+            channels_seen.add(fc)
+    return len(channels_seen) > 1
+
+
+def find_channel_file_in_glob(
     raw_dir: str,
     pattern: str,
     t: int,
-    c: int | None
-) -> str:
+    channel: int,
+) -> str | None:
+    """Find a specific channel file from a glob pattern in a directory.
+
+    When the pattern is a simple glob (no ``{t}`` or ``{c}`` placeholders),
+    glob all matching files, then filter to those matching both the
+    requested timepoint AND channel index.
+
+    Parameters
+    ----------
+    raw_dir : str
+        Directory containing files
+    pattern : str
+        Glob pattern (e.g., ``"*.tif"``)
+    t : int
+        Timepoint value to match
+    channel : int
+        Channel index to match
+
+    Returns
+    -------
+    str or None
+        Path to the matching file, or None if not found
+    """
+    matches = sorted(glob.glob(os.path.join(raw_dir, pattern), recursive=True))
+    for filepath in matches:
+        filename = os.path.basename(filepath)
+        ft = _extract_timepoint_from_filename(filename)
+        fc = _extract_channel_from_filename(filename)
+        if ft == t and fc == channel:
+            return filepath
+    return None
+
+
+def load_plain_tiff_zyx(path: str) -> np.ndarray:
+    """Load a plain TIFF file directly via tifffile, returning a (Z, Y, X) array.
+
+    This avoids ``BioImage``/bioio which attempts OME-TIFF XML parsing first,
+    causing noisy warnings for non-OME TIFFs.
+
+    Parameters
+    ----------
+    path : str
+        Path to a plain TIFF file
+
+    Returns
+    -------
+    np.ndarray
+        Array with shape (Z, Y, X)
+    """
+    import tifffile
+
+    data = tifffile.imread(path)
+
+    if isinstance(data, (list, tuple)):
+        if len(data) == 1:
+            data = data[0]
+        else:
+            data = np.stack(data, axis=0)
+
+    if hasattr(data, "dtype") and data.dtype == object:
+        if len(data) > 0 and hasattr(data.flat[0], "dtype"):
+            data = np.asarray(data, dtype=data.flat[0].dtype)
+        else:
+            data = np.asarray(data)
+
+    while data.ndim > 3 and data.shape[0] == 1:
+        data = data[0]
+    if data.ndim == 2:
+        data = data[np.newaxis, :, :]
+
+    return data
+
+
+def format_dir_path(raw_dir: str, pattern: str, t: int, c: int | None) -> str:
     """
     Build file path from directory and pattern with {t} and {c} placeholders.
 
@@ -384,9 +493,7 @@ def format_dir_path(
         # Use recursive=True to handle ** patterns for files in subdirectories
         matches = sorted(glob.glob(os.path.join(raw_dir, pattern), recursive=True))
         if not matches:
-            raise FileNotFoundError(
-                f"No file for t={t} using glob {pattern} (no files matched)"
-            )
+            raise FileNotFoundError(f"No file for t={t} using glob {pattern} (no files matched)")
 
         # Try to extract timepoint from filenames and build a mapping
         timepoint_to_file: dict[int, str] = {}
@@ -402,15 +509,12 @@ def format_dir_path(
                 return timepoint_to_file[t]
             else:
                 available = sorted(timepoint_to_file.keys())
-                raise FileNotFoundError(
-                    f"No file for t={t} using glob {pattern}. "
-                    f"Available timepoints: {available}"
-                )
+                raise FileNotFoundError(f"No file for t={t} using glob {pattern}. Available timepoints: {available}")
 
         # Fallback: no timepoint patterns found, use index-based access
         if t < 0 or t >= len(matches):
             raise FileNotFoundError(
                 f"No file for t={t} using glob {pattern} "
-                f"(only {len(matches)} files found, indices 0-{len(matches)-1})"
+                f"(only {len(matches)} files found, indices 0-{len(matches) - 1})"
             )
         return matches[t]

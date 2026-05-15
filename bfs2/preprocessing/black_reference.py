@@ -1043,14 +1043,48 @@ def median_project_stack(file_path: Path, scene_index: int = 0) -> np.ndarray:
         raise ValueError(f"Failed to median-project {file_path.name}: {e}") from e
 
 
+def _br_cache_path(file_path: Path, cache_dir: Path) -> Path:
+    """Return the .npz cache path for a BR file's median projections."""
+    return cache_dir / f"br_median_{file_path.stem}.npz"
+
+
+def _load_br_from_disk_cache(cache_file: Path) -> dict[str, np.ndarray] | None:
+    """Load cached BR median images from an .npz file, or None on miss/error."""
+    if not cache_file.exists():
+        return None
+    try:
+        with np.load(cache_file) as data:
+            result = {key: data[key] for key in data.files}
+        logger.info(f"Loaded BR medians from disk cache: {cache_file.name} ({len(result)} channels)")
+        return result
+    except Exception as e:
+        logger.warning(f"Failed to load BR cache {cache_file}: {e}")
+        return None
+
+
+def _save_br_to_disk_cache(cache_file: Path, br_map: dict[str, np.ndarray]) -> None:
+    """Save BR median images to an .npz file."""
+    try:
+        cache_file.parent.mkdir(parents=True, exist_ok=True)
+        np.savez(cache_file, **br_map)
+        logger.info(f"Saved BR medians to disk cache: {cache_file.name} ({len(br_map)} channels)")
+    except Exception as e:
+        logger.warning(f"Failed to save BR cache {cache_file}: {e}")
+
+
 def load_br_all_channels(
     file_path: Path,
     scene_index: int = 0,
+    cache_dir: Path | None = None,
 ) -> dict[str, np.ndarray]:
     """Load BR file and median-project channels, returning dict keyed by channel name.
 
     Extracts channel names from file metadata (e.g., "488", "640") and returns
     a dict mapping each channel name to its median-projected 2D image.
+
+    When ``cache_dir`` is provided, pre-computed median images are saved as
+    ``br_median_<stem>.npz`` so that subsequent calls skip the expensive
+    full-volume read + median computation.
 
     Parameters
     ----------
@@ -1058,6 +1092,9 @@ def load_br_all_channels(
         Path to BR file (ND2/CZI/TIF)
     scene_index : int, optional
         Scene index to load (always 0 for BR files), by default 0
+    cache_dir : Path or None, optional
+        Directory to store/load cached median images. When None, no disk
+        caching is performed.
 
     Returns
     -------
@@ -1071,6 +1108,13 @@ def load_br_all_channels(
             f"Black reference file not found: {file_path}\n"
             f"Check that the BR path is correct and the file is accessible."
         )
+
+    # Check disk cache first
+    if cache_dir is not None:
+        cache_file = _br_cache_path(file_path, cache_dir)
+        cached = _load_br_from_disk_cache(cache_file)
+        if cached is not None:
+            return cached
 
     suffix = file_path.suffix.lower()
 
@@ -1097,12 +1141,16 @@ def load_br_all_channels(
             result[ch_name] = median_img
             logger.info(f"    {ch_name}: {median_img.shape} {median_img.dtype}")
 
-        return result
-
     else:
         # For other formats, fallback to single channel
         median_img = median_project_stack(file_path, scene_index)
-        return {"C0": median_img}
+        result = {"C0": median_img}
+
+    # Save to disk cache for next time
+    if cache_dir is not None:
+        _save_br_to_disk_cache(cache_file, result)
+
+    return result
 
 
 def subtract_black_reference(raw_stack: np.ndarray, br_image: np.ndarray) -> np.ndarray:
@@ -1609,9 +1657,7 @@ def run_black_reference_subtraction(
                     f"The file list crop coords may not match what was used to crop the raw."
                 )
             else:
-                logger.info(
-                    f"Cropped BR '{ch_key}' from ({br_y},{br_x}) to ({cr_y},{cr_x}) using crop region"
-                )
+                logger.info(f"Cropped BR '{ch_key}' from ({br_y},{br_x}) to ({cr_y},{cr_x}) using crop region")
         elif br_y != target_y or br_x != target_x:
             raise ValueError(
                 f"BR '{ch_key}' ({br_y},{br_x}) does not match raw ({target_y},{target_x}) "
