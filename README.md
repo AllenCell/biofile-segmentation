@@ -35,8 +35,8 @@ Download the BFS2 installer — no Python, Git, or command line experience neede
 
 | Platform | Download |
 |----------|----------|
-| **Windows** | [BFS2-v2.1.2](https://github.com/AllenCell/biofile-segmentation/releases/latest/download/BFS2-v2.1.1-Installer.exe) <!-- x-release-please-version --> |
-| **Linux** | [BFS2-v2.1.2](https://github.com/AllenCell/biofile-segmentation/releases/latest/download/BFS2-v2.1.1-Installer) <!-- x-release-please-version --> |
+| **Windows** | [BFS2-Installer.exe](https://github.com/AllenCell/biofile-segmentation/releases/latest/download/BFS2-Installer.exe) |
+| **Linux** | [BFS2-Installer](https://github.com/AllenCell/biofile-segmentation/releases/latest/download/BFS2-Installer) |
 
 #### Windows Installation
 
