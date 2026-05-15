@@ -484,19 +484,19 @@ def render_float_output_rescaling(
         "Out Min (float)",
         f"{state_prefix}_{param_prefix}{ch}_out_min",
         default=0.0,
-        min_value=0.0,
+        min_value=-10000.0,
         max_value=10000.0,
         step=0.001,
         format="%.4f",
         param_name=f"{param_prefix}{ch}_out_min",
-        help="Float threshold: values below this become 0 (use Mode for background)",
+        help="Float threshold: values below this become 0 (use Mode for background). Can be negative for label-free outputs.",
     )
 
     sm.number_input(
         "Out Max (float)",
         f"{state_prefix}_{param_prefix}{ch}_out_max",
         default=1.0,
-        min_value=0.0,
+        min_value=-10000.0,
         max_value=10000.0,
         step=0.01,
         format="%.4f",
@@ -1926,14 +1926,39 @@ def render_label_free_tab(params: dict):
     raw_path = get_param(params, "raw", "")
     dataset_df = get_state("dataset_paths")
     scene_options: list[int] = []
+    resolved_paths_by_scene: dict[int, str] = {}
     if dataset_df is not None and len(dataset_df) > 0:
         if "selected" in dataset_df.columns and "scene_index" in dataset_df.columns:
             selected_rows = dataset_df[dataset_df["selected"].fillna(False).astype(bool)]
             if len(selected_rows) > 0:
                 scene_options = sorted(selected_rows["scene_index"].unique().tolist())
-                # In CSV mode, raw_path points to the CSV file — resolve to the actual image path
-                if raw_path.endswith(".csv") and "path" in selected_rows.columns:
-                    raw_path = str(selected_rows.iloc[0]["path"])
+                if "path" in selected_rows.columns:
+                    import pandas as _pd_guard
+
+                    for _, row in selected_rows.iterrows():
+                        path_val = row["path"]
+                        # Skip NaN / blank paths so the CSV/raw fallback can
+                        # run for these scenes instead of stringifying "nan".
+                        if not _pd_guard.notna(path_val):
+                            continue
+                        path_str = str(path_val).strip()
+                        if not path_str:
+                            continue
+                        try:
+                            resolved_paths_by_scene[int(row["scene_index"])] = path_str
+                        except (ValueError, TypeError):
+                            continue
+    if raw_path.lower().endswith(".csv") and not resolved_paths_by_scene:
+        try:
+            import pandas as _pd
+
+            _csv_df = _pd.read_csv(raw_path)
+            if "File Path" in _csv_df.columns:
+                _csv_df = _csv_df.rename(columns={"File Path": "path"})
+            if "path" in _csv_df.columns and len(_csv_df) > 0:
+                raw_path = str(_csv_df["path"].iloc[0])
+        except Exception:
+            pass
     if not scene_options:
         scene_options = [0]
 
@@ -2032,10 +2057,32 @@ def render_label_free_tab(params: dict):
         if not lf_available:
             st.error("No label-free models found")
         else:
+            bf_load_path = resolved_paths_by_scene.get(selected_scene, raw_path)
+            raw_stem = Path(bf_load_path).stem
+            local_raw_tif = (
+                project_root
+                / "preprocessed"
+                / "Raw"
+                / f"{raw_stem}_S{selected_scene}"
+                / f"{raw_stem}_S{selected_scene}_C{bf_ch}_T{first_tp:04d}.tif"
+            )
             with st.spinner(f"Loading BF (C{bf_ch}, T{first_tp}, S{selected_scene}) and running prediction..."):
-                bf_vol = get_cached_zstack_for_crop(raw_path, first_tp, bf_ch, selected_scene)
+                bf_vol = None
+                if local_raw_tif.exists():
+                    try:
+                        import tifffile
+
+                        bf_vol = tifffile.imread(str(local_raw_tif))
+                        st.caption(f"Loaded BF from local Raw: {local_raw_tif.name}")
+                    except Exception as _e:
+                        st.warning(f"Local Raw read failed ({_e}); falling back to source file")
+                        bf_vol = None
                 if bf_vol is None:
-                    st.error(f"Failed to load brightfield (C{bf_ch}, T{first_tp}, S{selected_scene}) from {raw_path}")
+                    bf_vol = get_cached_zstack_for_crop(bf_load_path, first_tp, bf_ch, selected_scene)
+                if bf_vol is None:
+                    st.error(
+                        f"Failed to load brightfield (C{bf_ch}, T{first_tp}, S{selected_scene}) from {bf_load_path}"
+                    )
                 else:
                     lf_backend = get_param(params, "label_free_backend", "pytorch")
                     all_stats: dict[int, dict] = {}
@@ -2363,9 +2410,7 @@ def run_preprocessing_action(params: dict):
 
     project_root_raw = get_state("project_root")
     if not project_root_raw:
-        st.error(
-            "Project root is not set. Select a project root in Load Data before running preprocessing."
-        )
+        st.error("Project root is not set. Select a project root in Load Data before running preprocessing.")
         return
     project_root = Path(project_root_raw)
 
