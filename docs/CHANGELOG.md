@@ -5,6 +5,55 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.13.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.12.0...v2.13.0) (2026-05-15)
+
+
+### Added
+
+* add global feature catalog with tagging and training-set export ([#244](https://github.com/AllenCell/biofile-segmentation/issues/244)) ([6165a7e](https://github.com/AllenCell/biofile-segmentation/commit/6165a7e80fac38fd76e823b35b99d8918d92d22a))
+* **deps:** torch 2.12.0 + CUDA 13.2 default for Blackwell, Python 3.14t ([#253](https://github.com/AllenCell/biofile-segmentation/issues/253)) ([4eb0d65](https://github.com/AllenCell/biofile-segmentation/commit/4eb0d6588bbffc784fd0cf04b8255dc8c1e2d276))
+* **installer:** enable Python 3.14 on Windows via fork pylibCZIrw wheel ([#261](https://github.com/AllenCell/biofile-segmentation/issues/261)) ([fde20eb](https://github.com/AllenCell/biofile-segmentation/commit/fde20ebda917c32ca1f4c53309a01ec829e7d39f))
+* **installer:** enable Python 3.14 on Windows via fork pylibCZIrw wheel ([#261](https://github.com/AllenCell/biofile-segmentation/issues/261)) ([1c7bb5d](https://github.com/AllenCell/biofile-segmentation/commit/1c7bb5d70d21858fa76ff36b821e4ea50913aec5))
+* **release:** allow workflow_dispatch to rebuild versioned docs for an existing tag ([f29ef54](https://github.com/AllenCell/biofile-segmentation/commit/f29ef544260ab723db12d512f64cc2e0674e0201))
+* **workflows:** add 3D spheroid thickness training recipe + scaffolding docs ([#235](https://github.com/AllenCell/biofile-segmentation/issues/235)) ([a08bb5d](https://github.com/AllenCell/biofile-segmentation/commit/a08bb5d5399c84dcb78a5ff7859c5a50381dfb0b))
+
+
+### Fixed
+
+* **ci:** gate docker push on inputs.tag_name, add tag_name to dispatch ([#255](https://github.com/AllenCell/biofile-segmentation/issues/255)) ([3282f15](https://github.com/AllenCell/biofile-segmentation/commit/3282f1515f81709cbbda8a5437f5c549016abe95))
+* **docs:** switch rendered HTML links to GitHub Pages + fix mike alias-type ([#234](https://github.com/AllenCell/biofile-segmentation/issues/234)) ([edefc65](https://github.com/AllenCell/biofile-segmentation/commit/edefc65b500b9269c453594c5ffd0b50ed5428cf))
+* **docs:** use htmlpreview.github.io for HTML links + harden Pages deploy ([#231](https://github.com/AllenCell/biofile-segmentation/issues/231)) ([0a8d125](https://github.com/AllenCell/biofile-segmentation/commit/0a8d125b248b26007c9dc072f0ffbdb7fbb5eaa5))
+* **postprocess,ui:** make page render fast on pyramid OME-Zarr projects ([#228](https://github.com/AllenCell/biofile-segmentation/issues/228)) ([cd59d63](https://github.com/AllenCell/biofile-segmentation/commit/cd59d63a5783c30fc757d0230aa6323a9495cd1a))
+* **preprocessing:** CP3 denoise stack + label-free UX bundle ([#242](https://github.com/AllenCell/biofile-segmentation/issues/242)) ([76c67c6](https://github.com/AllenCell/biofile-segmentation/commit/76c67c62c874cb28794a682272fec87088a6b094))
+* **ui:** cache directory scans + lazy file reads on classification/visualize pages ([#239](https://github.com/AllenCell/biofile-segmentation/issues/239)) ([92031ca](https://github.com/AllenCell/biofile-segmentation/commit/92031ca157b9ff1f1092ba186dbe43d3efddca44))
+* **ui:** expose label-free channels in Features page selector ([#240](https://github.com/AllenCell/biofile-segmentation/issues/240)) ([b1f1aaa](https://github.com/AllenCell/biofile-segmentation/commit/b1f1aaadfe925d930e9e6b12a57294121f164f05))
+
+
+### Performance
+
+* **ui:** cache cellpose/classification model discovery scans ([#241](https://github.com/AllenCell/biofile-segmentation/issues/241)) ([d712b46](https://github.com/AllenCell/biofile-segmentation/commit/d712b4618582c3a4432d6a9f2dbde45d91be3866))
+
+
+### Documentation
+
+* clarify which workflow deploys docs on release tags ([#232](https://github.com/AllenCell/biofile-segmentation/issues/232)) ([68adf62](https://github.com/AllenCell/biofile-segmentation/commit/68adf620dfa9c6c76aad67d29f721392fec65c88))
+* **workflows:** add step-by-step example workflow guides ([#230](https://github.com/AllenCell/biofile-segmentation/issues/230)) ([600eb35](https://github.com/AllenCell/biofile-segmentation/commit/600eb35dfe247830cdd2baba9a8e3c6334c62590))
+
+
+### CI/CD
+
+* bump actions/download-artifact from 4 to 8 ([#238](https://github.com/AllenCell/biofile-segmentation/issues/238)) ([ed5b60b](https://github.com/AllenCell/biofile-segmentation/commit/ed5b60b8925a495f80f30581f6b56b343738cb46))
+* bump actions/upload-artifact from 4 to 7 ([#236](https://github.com/AllenCell/biofile-segmentation/issues/236)) ([e237f72](https://github.com/AllenCell/biofile-segmentation/commit/e237f723fb4727c3a5b5e16ef5143f7914ec09d7))
+* bump checkout/setup-python/cache to Node-24 versions ([#245](https://github.com/AllenCell/biofile-segmentation/issues/245)) ([0c60983](https://github.com/AllenCell/biofile-segmentation/commit/0c60983da9c5d85bc823ed996ed366be953fc049))
+* bump codecov/codecov-action from 4 to 6 ([#237](https://github.com/AllenCell/biofile-segmentation/issues/237)) ([2b8814f](https://github.com/AllenCell/biofile-segmentation/commit/2b8814fc5225151222ef4467c3a322f5d7565519))
+* bump docker/build-push-action from 5 to 7 ([#251](https://github.com/AllenCell/biofile-segmentation/issues/251)) ([305318b](https://github.com/AllenCell/biofile-segmentation/commit/305318bc743fc30fc762bd051b5308ef66ce5f11))
+* bump docker/login-action from 3 to 4 ([#249](https://github.com/AllenCell/biofile-segmentation/issues/249)) ([613b35c](https://github.com/AllenCell/biofile-segmentation/commit/613b35c0b0e1b986d2d3388141d6672ecda5c653))
+* bump docker/metadata-action from 5 to 6 ([#247](https://github.com/AllenCell/biofile-segmentation/issues/247)) ([59f1887](https://github.com/AllenCell/biofile-segmentation/commit/59f1887409eadbbe305350d405b4a55f5465fc08))
+* bump docker/setup-buildx-action from 3 to 4 ([#246](https://github.com/AllenCell/biofile-segmentation/issues/246)) ([c11b877](https://github.com/AllenCell/biofile-segmentation/commit/c11b8773801490d703d75b8e76568cdcd72d90c9))
+* bump googleapis/release-please-action from 4 to 5 ([#248](https://github.com/AllenCell/biofile-segmentation/issues/248)) ([0fb56f0](https://github.com/AllenCell/biofile-segmentation/commit/0fb56f00b6dd2e2f09c820c9d559c81834099e58))
+* bump softprops/action-gh-release from 2 to 3 ([#250](https://github.com/AllenCell/biofile-segmentation/issues/250)) ([f67cc33](https://github.com/AllenCell/biofile-segmentation/commit/f67cc336a4adbe238b50eacccda71cd004557c20))
+* **docker:** only build on release tags + manual dispatch ([#254](https://github.com/AllenCell/biofile-segmentation/issues/254)) ([4861378](https://github.com/AllenCell/biofile-segmentation/commit/486137802017d1713a2fbd8bd23da1690d6887cc))
+
 ## [2.12.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.11.0...v2.12.0) (2026-05-15)
 
 
