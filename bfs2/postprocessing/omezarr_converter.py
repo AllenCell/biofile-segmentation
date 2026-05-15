@@ -32,7 +32,6 @@ pip install bioio bioio-nd2 bioio-czi  # For ND2/CZI files
 from __future__ import annotations
 
 import gc
-import json
 import logging
 import os
 import re
@@ -52,7 +51,7 @@ import numpy as np
 import zarr
 
 if TYPE_CHECKING:
-    from bfs2.utils.batch_logger import BatchProcessingLogger
+    pass
 
 logger = logging.getLogger(__name__)
 
@@ -1078,7 +1077,7 @@ def _convert_position_folders(
             files = _collect_files(pos_dir, patterns, recurse=False)
             if not files:
                 if output_callback:
-                    output_callback(f"  SKIPPED (no files)")
+                    output_callback("  SKIPPED (no files)")
                 continue
 
             # Group files by channel and timepoint
@@ -1164,8 +1163,8 @@ def _organize_position_files(
         raw_data.append((chan_idx, time_idx, f))
 
     # Get unique sorted indices
-    unique_channels = sorted(set(c for c, t, f in raw_data))
-    unique_timepoints = sorted(set(t for c, t, f in raw_data))
+    unique_channels = sorted({c for c, t, f in raw_data})
+    unique_timepoints = sorted({t for c, t, f in raw_data})
 
     # Create mapping from raw indices to 0-based indices
     chan_map = {c: i for i, c in enumerate(unique_channels)}
@@ -1394,7 +1393,7 @@ def _convert_position_to_zarr(
         dtype_min, dtype_max = 0, 65535  # Default for other dtypes
 
     omero_channels = []
-    for i, label in enumerate(labels):
+    for label in labels:
         channel_meta = {
             "active": True,
             "coefficient": 1,
@@ -1453,7 +1452,7 @@ def _collect_files(
             files.extend(glob_module.glob(str(input_dir / p)))
 
     # De-duplicate and sort
-    return sorted(list(dict.fromkeys(files)))
+    return sorted(dict.fromkeys(files))
 
 
 def _extract_channel_token(
@@ -1656,7 +1655,7 @@ def _concatenate_timepoint_zarrs(
     """
     # Build paths to zarr files
     zarr_paths = []
-    for t_idx, tiff_path in timepoint_files:
+    for _t_idx, tiff_path in timepoint_files:
         stem = Path(tiff_path).stem
         zarr_name = f"{stem}.zarr" if not channel_token else f"{stem}_C{channel_token}.zarr"
         zarr_path = out_dir / zarr_name
@@ -1682,7 +1681,7 @@ def _concatenate_timepoint_zarrs(
     combined_path = out_dir / out_name
 
     if combined_path.exists():
-        for retry in range(3):
+        for _retry in range(3):
             try:
                 shutil.rmtree(combined_path)
                 break
@@ -1738,7 +1737,7 @@ def _concatenate_timepoint_zarrs(
 
     # Delete individual zarrs
     for zpath in zarr_paths:
-        for retry in range(10):
+        for _retry in range(10):
             try:
                 shutil.rmtree(zpath)
                 break
