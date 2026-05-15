@@ -5,20 +5,28 @@ as soon as the user (or a stray click) selects text in the terminal. That
 turns any `print()` or `logging` flush inside the pipeline into an indefinite
 wait — we saw an 8-hour stall mid-segmentation from exactly this.
 
-Two defenses, belt-and-suspenders:
+Primary defense — always on:
 
-1. `disable_windows_quick_edit()` clears ENABLE_QUICK_EDIT on the attached
-   console at startup so the user cannot enter select mode by accident.
-2. `install_nonblocking_stdio()` wraps sys.stdout/sys.stderr with a
-   background drain thread, so even if Quick Edit is re-enabled externally
-   (or some other backpressure hits the console), the worker thread never
-   waits on a console write.
+- `install_nonblocking_stdio()` wraps sys.stdout/sys.stderr with a
+  background drain thread, so if the console freezes (Quick Edit select,
+  paused scroll, etc.) the worker thread never waits on the console write.
+  Only the daemon drain thread blocks, and it resumes the moment the user
+  presses Enter/Esc to exit select mode.
 
-Use `install_console_guards()` at process startup for both.
+Opt-in defense — off by default so users can still select and copy error
+tracebacks from the console:
+
+- `disable_windows_quick_edit()` clears ENABLE_QUICK_EDIT on the console.
+  This is a last resort because it disables click-drag selection entirely.
+  Enable it by setting the env var `BFS_DISABLE_QUICK_EDIT=1` before
+  launching BFS2 if the non-blocking wrapper is not enough for your setup.
+
+Use `install_console_guards()` at process startup.
 """
 
 from __future__ import annotations
 
+import os
 import queue
 import sys
 import threading
@@ -176,13 +184,25 @@ def install_nonblocking_stdio(
     return installed_any
 
 
+def _quick_edit_opt_in() -> bool:
+    """True when the user opted into disabling Quick Edit via env var."""
+    value = os.environ.get("BFS_DISABLE_QUICK_EDIT", "").strip().lower()
+    return value in {"1", "true", "yes", "on"}
+
+
 def install_console_guards() -> dict[str, bool]:
-    """Disable Quick Edit and install the non-blocking stdio wrapper.
+    """Install the non-blocking stdio wrapper; optionally disable Quick Edit.
+
+    The non-blocking wrapper alone prevents the Windows console-freeze stall
+    without suppressing click-drag text selection, so users can still copy
+    error tracebacks out of the terminal. Set `BFS_DISABLE_QUICK_EDIT=1` to
+    also clear the ENABLE_QUICK_EDIT flag if you need the stronger guard.
 
     Idempotent. Returns a dict of which guards activated so the caller can
     log a single startup line.
     """
+    quick_edit = disable_windows_quick_edit() if _quick_edit_opt_in() else False
     return {
-        "quick_edit_disabled": disable_windows_quick_edit(),
+        "quick_edit_disabled": quick_edit,
         "nonblocking_stdio": install_nonblocking_stdio(),
     }
