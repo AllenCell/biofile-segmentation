@@ -5,6 +5,14 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.3](https://github.com/AllenCell/biofile-segmentation/compare/v2.1.2...v2.1.3) (2026-04-07)
+
+
+### Fixed
+
+* **docs:** fix broken installer download links in README ([57dddaa](https://github.com/AllenCell/biofile-segmentation/commit/57dddaa8ad160a7badf33893e77d5d95e8287f26))
+* **docs:** fix broken installer download links in README ([2b4cb56](https://github.com/AllenCell/biofile-segmentation/commit/2b4cb563f72a49765e10eb9b19664c8137a5248c))
+
 ## [2.1.2](https://github.com/AllenCell/biofile-segmentation/compare/v2.1.1...v2.1.2) (2026-04-07)
 
 
