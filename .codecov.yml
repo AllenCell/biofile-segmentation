@@ -30,6 +30,7 @@ coverage:
     - "bfs2/features/gpu_measurements.py"
     - "bfs2/features/gpu_features.py"
     - "bfs2/utils/gpu_scheduler.py"
+    - "bfs2/utils/qt_dock.py"  # Lazy-loads qtpy; only exercised under napari
     - "bfs2/postprocessing/nvcomp_codec.py"
     - "bfs2/io/remote_file_utils.py"
 

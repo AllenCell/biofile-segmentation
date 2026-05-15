@@ -17,7 +17,10 @@ logger = logging.getLogger(__name__)
 
 def get_timestamp() -> str:
     """Get current wall-clock timestamp in HH:MM:SS.mmm format."""
-    return time.strftime('%H:%M:%S') + f'.{int((time.time() % 1) * 1000):03d}'
+    # Sample once so the seconds and milliseconds are taken from the same
+    # instant; mixing two time.time() calls can straddle a second rollover.
+    now = time.time()
+    return time.strftime("%H:%M:%S", time.localtime(now)) + f".{int((now % 1) * 1000):03d}"
 
 
 def log_timing(operation_name: str, debug_mode: bool = True):
@@ -36,6 +39,7 @@ def log_timing(operation_name: str, debug_mode: bool = True):
     def load_image(path):
         return BioImage(path)
     """
+
     def decorator(func: Callable) -> Callable:
         @functools.wraps(func)
         def wrapper(*args, **kwargs) -> Any:
@@ -57,7 +61,9 @@ def log_timing(operation_name: str, debug_mode: bool = True):
                 end_timestamp = get_timestamp()
                 logger.error(f"[{end_timestamp}] FAILED: {operation_name} after {elapsed:.2f}s: {e}")
                 raise
+
         return wrapper
+
     return decorator
 
 
@@ -76,8 +82,13 @@ def log_step(operation_name: str, debug_mode: bool = True):
         logger.info(f"[{timestamp}] {operation_name}")
 
 
-def log_file_io(operation: str, file_path: Path, file_size_mb: float | None = None,
-                duration: float | None = None, debug_mode: bool = True):
+def log_file_io(
+    operation: str,
+    file_path: Path,
+    file_size_mb: float | None = None,
+    duration: float | None = None,
+    debug_mode: bool = True,
+):
     """Log file I/O operation with throughput.
 
     Parameters
@@ -110,8 +121,9 @@ def log_file_io(operation: str, file_path: Path, file_size_mb: float | None = No
     logger.info(msg)
 
 
-def log_array_operation(operation: str, array_shape: tuple, dtype: str,
-                         duration: float | None = None, debug_mode: bool = True):
+def log_array_operation(
+    operation: str, array_shape: tuple, dtype: str, duration: float | None = None, debug_mode: bool = True
+):
     """Log array/image processing operation.
 
     Parameters
@@ -195,52 +207,3 @@ class PerformanceTimer:
                 logger.error(f"[{end_timestamp}] FAILED: {self.operation_name} after {elapsed:.2f}s: {exc_val}")
 
         return False  # Don't suppress exceptions
-
-
-class BatchProgressLogger:
-    """Log progress for batch operations with timing.
-
-    Examples
-    --------
-    progress = BatchProgressLogger("Extracting frames", total=100, debug_mode=True)
-    for i in range(100):
-        # Do work
-        progress.update(1)
-    progress.finish()
-    """
-
-    def __init__(self, operation_name: str, total: int, debug_mode: bool = True, log_interval: int = 10):
-        self.operation_name = operation_name
-        self.total = total
-        self.debug_mode = debug_mode
-        self.log_interval = log_interval
-        self.completed = 0
-        self.start_time = time.time() if debug_mode else None
-        self.start_timestamp = get_timestamp() if debug_mode else None
-
-        if self.debug_mode:
-            logger.info(f"[{self.start_timestamp}] START BATCH: {operation_name} ({total} items)")
-
-    def update(self, count: int = 1):
-        """Update progress counter."""
-        if not self.debug_mode:
-            return
-
-        self.completed += count
-
-        # Log at intervals or at completion
-        if self.completed % self.log_interval == 0 or self.completed == self.total:
-            elapsed = time.time() - self.start_time
-            rate = self.completed / elapsed if elapsed > 0 else 0
-            timestamp = get_timestamp()
-            logger.info(f"[{timestamp}] PROGRESS: {self.operation_name} - {self.completed}/{self.total} ({rate:.1f} items/s)")
-
-    def finish(self):
-        """Log completion."""
-        if not self.debug_mode:
-            return
-
-        elapsed = time.time() - self.start_time
-        timestamp = get_timestamp()
-        rate = self.completed / elapsed if elapsed > 0 else 0
-        logger.info(f"[{timestamp}] COMPLETE BATCH: {self.operation_name} - {self.completed}/{self.total} in {elapsed:.2f}s ({rate:.1f} items/s)")

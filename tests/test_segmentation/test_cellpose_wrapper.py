@@ -10,10 +10,8 @@ import pytest
 
 from bfs2.segmentation.cellpose_wrapper import (
     CellposeAnisotropicSmoothingError,
-    CellposeTupleSupportError,
     _validate_flow3d_smooth,
     check_cellpose_anisotropic_flow3d_support,
-    check_cellpose_tuple_flow3d_support,
 )
 
 
@@ -31,10 +29,6 @@ class TestCellposeAnisotropicSupport:
         result1 = check_cellpose_anisotropic_flow3d_support()
         result2 = check_cellpose_anisotropic_flow3d_support()
         assert result1 == result2
-
-    def test_legacy_alias_works(self):
-        """Test that the old function name still works as an alias."""
-        assert check_cellpose_tuple_flow3d_support is check_cellpose_anisotropic_flow3d_support
 
     def test_validate_scalar_always_passes(self):
         """Test that scalar flow3D_smooth values always pass validation."""
@@ -81,10 +75,6 @@ class TestCellposeAnisotropicSmoothingError:
     def test_exception_is_exception(self):
         """Test that CellposeAnisotropicSmoothingError is a proper exception."""
         assert issubclass(CellposeAnisotropicSmoothingError, Exception)
-
-    def test_legacy_alias_is_same_class(self):
-        """Test that the old exception name is an alias for the new one."""
-        assert CellposeTupleSupportError is CellposeAnisotropicSmoothingError
 
     def test_exception_can_be_raised(self):
         """Test that the exception can be raised and caught."""

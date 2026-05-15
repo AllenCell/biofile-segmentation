@@ -1,0 +1,357 @@
+"""Streamlit-free CSV parameter I/O for BFS2.
+
+The Streamlit UI, the CLI, and the ``bfs2.api`` shims all read and migrate
+``processing_parameters.csv`` files. The original implementation lived in
+``bfs2.ui.streamlit_app.params`` which created import cycles between
+``bfs2.api`` / ``bfs2.cli`` (which call into it) and ``bfs2.ui`` (which
+in turn calls back into ``bfs2.api``). Pulling the pure-data helpers down
+into ``bfs2.config`` — a leaf package — breaks the cycle.
+
+The Streamlit module re-exports these symbols for back-compat so existing
+UI code continues to work unchanged.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+
+from ._default_params import DEFAULT_PARAMS, PARAMS_COLUMNS
+
+logger = logging.getLogger(__name__)
+
+__all__ = [
+    "DEFAULT_PARAMS",
+    "PARAMS_COLUMNS",
+    "ensure_default_params",
+    "get_param",
+    "load_params_csv",
+    "migrate_params_csv",
+    "save_params_csv",
+    "update_params_in_csv",
+]
+
+
+def _validate_params_columns(df: pd.DataFrame, csv_path: Path) -> None:
+    """Raise a helpful ValueError if the CSV is missing required columns."""
+    missing = [col for col in PARAMS_COLUMNS if col not in df.columns]
+    if missing:
+        raise ValueError(
+            f"Invalid parameters CSV at {csv_path}: missing columns {missing}. "
+            f"Expected header: {PARAMS_COLUMNS}. Restore the header row "
+            f"(comma-separated, no surrounding whitespace) and re-run."
+        )
+
+
+def load_params_csv(csv_path: Path) -> dict[str, str]:
+    """Load parameters from CSV file."""
+    params: dict[str, str] = {}
+    if not csv_path.exists():
+        return params
+    try:
+        df = pd.read_csv(csv_path, keep_default_na=False, na_values=[""])
+        _validate_params_columns(df, csv_path)
+        for _, row in df.iterrows():
+            value = row.get("Value", "")
+            if pd.isna(value):
+                value = ""
+            else:
+                value = str(value).strip()
+            param_name = str(row.get("Parameter", "")).strip()
+            if param_name:
+                params[param_name] = value
+    except Exception as e:
+        logger.warning("Failed to load parameters from %s: %s", csv_path, e)
+    return params
+
+
+def save_params_csv(csv_path: Path, params_rows: list[dict[str, str]], backup: bool = True) -> None:
+    """Save parameters to CSV with optional timestamped backup."""
+    csv_path.parent.mkdir(parents=True, exist_ok=True)
+    df = pd.DataFrame(params_rows)
+    # Ensure columns are in correct order
+    for col in PARAMS_COLUMNS:
+        if col not in df.columns:
+            df[col] = ""
+    df = df[PARAMS_COLUMNS]
+    df.to_csv(csv_path, index=False)
+
+    # Create timestamped backup only on explicit user actions
+    if backup:
+        try:
+            ts_name = f"{csv_path.stem}_{datetime.now():%Y%m%d_%H%M%S}{csv_path.suffix}"
+            ts_path = csv_path.parent / ts_name
+            df.to_csv(ts_path, index=False)
+        except Exception as e:
+            logger.warning(f"Failed to create timestamped backup: {e}")
+
+
+def ensure_default_params(csv_path: Path) -> dict[str, str]:
+    """Ensure parameter CSV exists with defaults, return params dict."""
+    if not csv_path.exists():
+        csv_path.parent.mkdir(parents=True, exist_ok=True)
+        save_params_csv(csv_path, DEFAULT_PARAMS)
+    return load_params_csv(csv_path)
+
+
+def _infer_stage_from_name(param_name: str) -> str:
+    """Infer stage from parameter name prefix."""
+    prefixes = {
+        "seg_": "segment",
+        "track_": "track",
+        "feat_": "features",
+        "cp_": "features",
+        "zatt_": "preprocessing",
+        "blackref_": "preprocessing",
+        "denoise_": "denoise",
+        "const_": "denoise",
+        "cp3_": "denoise",
+        "crop_": "load_data",
+        "cls_": "classification",
+        "classify_": "classification",
+        "pipeline_": "pipeline",
+        "ch": "io",  # ch0_name, ch1_name, etc.
+        "voxel_": "metadata",
+        "raw_": "preprocessing",
+        "post_": "postprocess",
+        "pp_": "postprocess",
+        # Visualization prefixes
+        "viz_": "visualization",
+        "preview_": "visualization",
+        "export_": "visualization",
+        "fig_": "visualization",
+        "figure_": "visualization",
+        "proj_": "visualization",
+        "zstack_": "visualization",
+        "heatmap_": "visualization",
+        "montage_": "visualization",
+        "series_": "visualization",
+        "count_": "visualization",
+        "dist_": "visualization",
+        "class_plot_": "visualization",
+        "spatial_": "visualization",
+    }
+    for prefix, stage in prefixes.items():
+        if param_name.startswith(prefix):
+            return stage
+    return "custom"
+
+
+def migrate_params_csv(csv_path: Path) -> tuple[int, int, int]:
+    """Migrate existing CSV: update stages from defaults, remove duplicates.
+
+    Returns: (stages_updated, duplicates_removed, params_added)
+    """
+    if not csv_path.exists():
+        return (0, 0, 0)
+
+    # Build lookup from DEFAULT_PARAMS
+    default_lookup = {p["Parameter"]: p for p in DEFAULT_PARAMS}
+
+    # Known duplicates to remove (legacy names that have proper replacements)
+    duplicates_to_remove = {
+        "seg_nuclei_channel_index",  # Use nuclei_channel_index
+        "seg_cyto_channel_index",  # Use cyto_channel_index
+        "voxel_size_xy_um",  # Use voxel_xy_um
+        "voxel_size_z_um",  # Use voxel_z_um
+        "seg_flow_threshold",  # Use seg_nuclei_flow_threshold
+        "seg_cellprob_threshold",  # Use seg_nuclei_cellprob_threshold
+        "seg_min_size",  # Use seg_nuclei_min_size
+        "seg_method",  # Use seg_nuclei_method / seg_cell_method
+    }
+
+    # Parameters that should default to True (skip_if_exists should be True by default)
+    params_default_true = {
+        "raw_skip_if_exists",
+        "blackref_skip_if_exists",
+        "zatt_skip_if_exists",
+        "denoise_skip_if_exists",
+    }
+
+    df = pd.read_csv(csv_path, keep_default_na=False, na_values=[""])
+    _validate_params_columns(df, csv_path)
+
+    stages_updated = 0
+    duplicates_removed = 0
+    params_added = 0
+
+    # Remove duplicates
+    original_len = len(df)
+    df = df[~df["Parameter"].isin(duplicates_to_remove)]
+    duplicates_removed = original_len - len(df)
+
+    # Update skip_if_exists params to True if they were False (old default)
+    for idx, row in df.iterrows():
+        param_name = row["Parameter"]
+        if param_name in params_default_true:
+            current_val = str(row.get("Value", "")).strip().lower()
+            if current_val in ("false", "0", "no", ""):
+                df.at[idx, "Value"] = "True"
+
+    # Update stages from defaults
+    for idx, row in df.iterrows():
+        param_name = row["Parameter"]
+        if param_name in default_lookup:
+            correct_stage = default_lookup[param_name]["Stage"]
+            if row.get("Stage") != correct_stage:
+                df.at[idx, "Stage"] = correct_stage
+                stages_updated += 1
+        elif row.get("Stage") == "custom":
+            # Infer stage from parameter prefix
+            stage = _infer_stage_from_name(param_name)
+            if stage != "custom":
+                df.at[idx, "Stage"] = stage
+                stages_updated += 1
+
+    # Migrate legacy post_zarr_pyramid -> post_pyramid_enabled / post_pyramid_levels
+    # before adding defaults so existing projects keep their pyramid behaviour on upgrade.
+    existing_params_set = set(df["Parameter"])
+    if "post_zarr_pyramid" in existing_params_set:
+        legacy_row = df[df["Parameter"] == "post_zarr_pyramid"].iloc[0]
+        legacy_val = str(legacy_row.get("Value", "0")).strip()
+        try:
+            legacy_levels = int(legacy_val)
+        except (ValueError, TypeError):
+            legacy_levels = 0
+        if legacy_levels > 0:
+            # Migrate each new key independently so a partially-migrated CSV
+            # (e.g. has post_pyramid_enabled but missing post_pyramid_levels)
+            # still inherits the legacy levels value rather than the default.
+            rows_to_add: list[dict[str, str]] = []
+            if "post_pyramid_enabled" not in existing_params_set:
+                rows_to_add.append(
+                    {
+                        "Parameter": "post_pyramid_enabled",
+                        "Value": "True",
+                        "Stage": "postprocess",
+                        "Description": "Generate multi-resolution pyramid levels",
+                    }
+                )
+            if "post_pyramid_levels" not in existing_params_set:
+                rows_to_add.append(
+                    {
+                        "Parameter": "post_pyramid_levels",
+                        "Value": str(legacy_levels),
+                        "Stage": "postprocess",
+                        "Description": "Number of pyramid levels (0 = auto)",
+                    }
+                )
+            if rows_to_add:
+                df = pd.concat([df, pd.DataFrame(rows_to_add)], ignore_index=True)
+                params_added += len(rows_to_add)
+        # Remove the legacy key so it doesn't conflict with defaults below
+        df = df[df["Parameter"] != "post_zarr_pyramid"]
+        existing_params_set = set(df["Parameter"])
+
+    # Add missing parameters from defaults
+    for default_param in DEFAULT_PARAMS:
+        if default_param["Parameter"] not in existing_params_set:
+            new_row = pd.DataFrame([default_param])
+            df = pd.concat([df, new_row], ignore_index=True)
+            params_added += 1
+
+    # Sort by stage order, then alphabetically within stage
+    stage_order = {
+        "io": 0,
+        "metadata": 1,
+        "load_data": 2,
+        "debug": 3,
+        "preprocessing": 4,
+        "denoise": 5,
+        "segment": 6,
+        "track": 7,
+        "features": 8,
+        "classification": 9,
+        "visualization": 10,
+        "postprocess": 11,
+        "pipeline": 12,
+        "state": 13,
+        "general": 14,
+        "custom": 15,
+    }
+    df["_stage_order"] = df["Stage"].map(lambda s: stage_order.get(s, 99))
+    df = df.sort_values(["_stage_order", "Parameter"]).drop(columns=["_stage_order"])
+
+    save_params_csv(csv_path, df.to_dict(orient="records"))
+    return (stages_updated, duplicates_removed, params_added)
+
+
+def get_param(params: dict[str, str], name: str, default: Any) -> Any:
+    """Get parameter with type conversion."""
+    if name not in params:
+        return default
+    val = params[name]
+    if val == "":
+        return default
+    try:
+        if isinstance(default, bool):
+            normalized = str(val).strip().lower()
+            if normalized in ("true", "1", "yes"):
+                return True
+            if normalized in ("false", "0", "no"):
+                return False
+            # Unrecognized boolean string (e.g. typo) falls back to default
+            # rather than silently disabling the flag.
+            return default
+        if isinstance(default, int):
+            return int(float(val))
+        if isinstance(default, float):
+            return float(val)
+        return val
+    except Exception:
+        return default
+
+
+def update_params_in_csv(
+    csv_path: Path,
+    updates: dict[str, str],
+    remove_prefix: str | None = None,
+    stage_hint: str | None = None,
+    backup: bool = False,
+) -> dict[str, str]:
+    """Update specific parameters in CSV file."""
+    if not csv_path.exists():
+        # Create with defaults first
+        ensure_default_params(csv_path)
+
+    df = pd.read_csv(csv_path, keep_default_na=False, na_values=[""])
+    _validate_params_columns(df, csv_path)
+
+    # Remove rows matching prefix pattern if specified
+    if remove_prefix:
+        pattern = re.compile(rf"^{re.escape(remove_prefix)}\d+_name$")
+        df = df[~df["Parameter"].apply(lambda x: bool(pattern.match(str(x))))]
+
+    # Update or add parameters
+    for param_name, new_value in updates.items():
+        mask = df["Parameter"] == param_name
+        if mask.any():
+            df.loc[mask, "Value"] = new_value
+        else:
+            new_row = pd.DataFrame(
+                [
+                    {
+                        "Parameter": param_name,
+                        "Value": new_value,
+                        "Stage": stage_hint or "general",
+                        "Description": f"Auto-updated: {param_name}",
+                    }
+                ]
+            )
+            df = pd.concat([df, new_row], ignore_index=True)
+
+    # Reorder to match DEFAULT_PARAMS order for consistency. Non-default keys
+    # sort lexicographically after the canonical block; using hash() here would
+    # produce non-deterministic CSV diffs across Python interpreter starts.
+    default_order = {p["Parameter"]: i for i, p in enumerate(DEFAULT_PARAMS)}
+    max_order = len(DEFAULT_PARAMS)
+    df["_sort_order"] = df["Parameter"].map(lambda x: default_order.get(x, max_order))
+    df = df.sort_values(["_sort_order", "Parameter"], kind="stable").drop(columns=["_sort_order"])
+
+    save_params_csv(csv_path, df.to_dict(orient="records"), backup=backup)
+    return load_params_csv(csv_path)

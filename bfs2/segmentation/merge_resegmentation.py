@@ -27,10 +27,7 @@ logger = logging.getLogger(__name__)
 
 
 def create_merged_nucleus_crop_gpu(
-    volume: np.ndarray,
-    mask: np.ndarray,
-    merged_info: dict[str, Any],
-    padding: tuple[int, int, int] = (1, 1, 1)
+    volume: np.ndarray, mask: np.ndarray, merged_info: dict[str, Any], padding: tuple[int, int, int] = (1, 1, 1)
 ) -> tuple[np.ndarray | None, np.ndarray | None, tuple[int, ...] | None]:
     """
     GPU-accelerated cropping around a merged nucleus for re-segmentation.
@@ -80,7 +77,7 @@ def create_merged_nucleus_crop_gpu(
     try:
         import cupy as cp
 
-        bbox = merged_info['bbox']
+        bbox = merged_info["bbox"]
         z_min, y_min, x_min, z_max, y_max, x_max = bbox
 
         # Add padding
@@ -104,21 +101,15 @@ def create_merged_nucleus_crop_gpu(
             mask_gpu = mask
 
         # Extract crops on GPU
-        volume_crop = volume_gpu[z_min_crop:z_max_crop,
-                                 y_min_crop:y_max_crop,
-                                 x_min_crop:x_max_crop].copy()
+        volume_crop = volume_gpu[z_min_crop:z_max_crop, y_min_crop:y_max_crop, x_min_crop:x_max_crop].copy()
 
-        mask_crop = mask_gpu[z_min_crop:z_max_crop,
-                            y_min_crop:y_max_crop,
-                            x_min_crop:x_max_crop].copy()
+        mask_crop = mask_gpu[z_min_crop:z_max_crop, y_min_crop:y_max_crop, x_min_crop:x_max_crop].copy()
 
         # Create binary mask for just this object
-        obj_id = merged_info['obj_id']
+        obj_id = merged_info["obj_id"]
         binary_mask = (mask_crop == obj_id).astype(cp.uint8)
 
-        # DON'T apply mask to volume before normalization - normalize FULL context like GUI
-        # The binary mask is returned for reference but volume_crop retains full intensity context
-        # This allows normalization to see the complete intensity range like in Cellpose GUI
+        # Keep volume_crop unmasked so normalization sees full intensity context (matches Cellpose GUI).
 
         # Transfer back to CPU for Cellpose
         volume_crop_cpu = cp.asnumpy(volume_crop)
@@ -139,7 +130,7 @@ def integrate_resegmented_results_gpu(
     crop_coords: tuple[int, int, int, int, int, int],
     obj_id: int,
     new_id_start: int,
-    merged_min_overlap_ratio: float = 0.5
+    merged_min_overlap_ratio: float = 0.5,
 ) -> tuple[np.ndarray, list[int]]:
     """
     GPU-accelerated integration of re-segmented results back into the original mask.
@@ -204,7 +195,7 @@ def integrate_resegmented_results_gpu(
 
         # Extract original merged nucleus mask from crop region for overlap filtering
         original_crop_mask = integrated_mask[z_min:z_max, y_min:y_max, x_min:x_max]
-        original_merged_mask = (original_crop_mask == obj_id)
+        original_merged_mask = original_crop_mask == obj_id
 
         # Remove original merged object
         integrated_mask[integrated_mask == obj_id] = 0
@@ -224,7 +215,7 @@ def integrate_resegmented_results_gpu(
 
         for reseg_id in reseg_ids:
             # Get mask for this re-segmented object
-            obj_mask = (reseg_mask_gpu == reseg_id)
+            obj_mask = reseg_mask_gpu == reseg_id
 
             # Check overlap with original merged nucleus mask
             overlap_mask = obj_mask & original_merged_mask
@@ -253,10 +244,7 @@ def integrate_resegmented_results_gpu(
                     )
                     current_id += 1
                 else:
-                    logger.warning(
-                        f"Reseg object {reseg_id} has no pixels after clipping "
-                        f"with original merged mask"
-                    )
+                    logger.warning(f"Reseg object {reseg_id} has no pixels after clipping with original merged mask")
                     filtered_count += 1
             else:
                 # This object has insufficient overlap - likely border object, filter it out
@@ -293,7 +281,7 @@ def save_merged_nucleus_crops(
     merged_z_peak_threshold: int = 2,
     merged_score_threshold: float = 0.4,
     merged_smoothing_sigma: float = 1.0,
-    merged_padding: tuple[int, int, int] = (1, 1, 1)
+    merged_padding: tuple[int, int, int] = (1, 1, 1),
 ) -> None:
     """
     Save cropped volumes of merged nuclei for parameter tuning and analysis.
@@ -355,7 +343,7 @@ def save_merged_nucleus_crops(
         crops_dir = join_paths(output_path, "MergedNucleiCrops")
         safe_mkdir(crops_dir)
 
-        obj_id = merged_info['obj_id']
+        obj_id = merged_info["obj_id"]
 
         # Generate filenames with object ID suffix
         raw_filename = f"{base_name}_obj{obj_id}_raw.tif"
@@ -370,7 +358,7 @@ def save_merged_nucleus_crops(
 
         # Save raw volume crop
         volume_crop_safe = np.clip(volume_crop, 0, 65535).astype(np.uint16)
-        tiff.imwrite(raw_path, volume_crop_safe, compression='zlib', metadata={'axes': 'ZYX'})
+        tiff.imwrite(raw_path, volume_crop_safe, compression="zlib", metadata={"axes": "ZYX"})
         logger.info(f"Saved merged nucleus raw crop: {raw_filename}")
 
         # Save preprocessed/filtered volume crop (for debugging)
@@ -381,8 +369,7 @@ def save_merged_nucleus_crops(
                 preprocessed_max = preprocessed_crop.max()
                 if preprocessed_max > preprocessed_min:
                     preprocessed_normalized = (
-                        (preprocessed_crop - preprocessed_min) /
-                        (preprocessed_max - preprocessed_min) * 65535
+                        (preprocessed_crop - preprocessed_min) / (preprocessed_max - preprocessed_min) * 65535
                     )
                 else:
                     preprocessed_normalized = preprocessed_crop * 0
@@ -390,13 +377,13 @@ def save_merged_nucleus_crops(
             else:
                 preprocessed_safe = np.clip(preprocessed_crop, 0, 65535).astype(np.uint16)
 
-            tiff.imwrite(filtered_path, preprocessed_safe, compression='zlib', metadata={'axes': 'ZYX'})
+            tiff.imwrite(filtered_path, preprocessed_safe, compression="zlib", metadata={"axes": "ZYX"})
             logger.info(f"Saved merged nucleus filtered crop: {filtered_filename}")
 
         # Save binary mask crop (use actual object ID as pixel value)
         binary_mask_safe = (binary_mask_crop > 0).astype(np.uint8)
         mask_crop_16bit = (binary_mask_safe.astype(np.uint16) * obj_id).astype(np.uint16)
-        tiff.imwrite(mask_path, mask_crop_16bit, compression='zlib', metadata={'axes': 'ZYX'})
+        tiff.imwrite(mask_path, mask_crop_16bit, compression="zlib", metadata={"axes": "ZYX"})
         logger.info(f"Saved merged nucleus mask crop: {mask_filename}")
 
         # Save split mask if provided
@@ -415,15 +402,12 @@ def save_merged_nucleus_crops(
                     else:
                         split_mask_final[split_mask == split_id] = split_id
 
-                logger.debug(
-                    f"Relabeled split mask: "
-                    f"{dict(zip(split_ids, final_object_ids[:len(split_ids)]))}"
-                )
+                logger.debug(f"Relabeled split mask: {dict(zip(split_ids, final_object_ids[: len(split_ids)]))}")
             else:
                 split_mask_final = np.clip(split_mask, 0, 65535).astype(np.uint16)
                 logger.debug("Using original split mask IDs (no final IDs provided)")
 
-            tiff.imwrite(split_path, split_mask_final, compression='zlib', metadata={'axes': 'ZYX'})
+            tiff.imwrite(split_path, split_mask_final, compression="zlib", metadata={"axes": "ZYX"})
             logger.info(f"Saved split mask crop: {split_filename}")
 
         # Save metadata as JSON
@@ -431,33 +415,33 @@ def save_merged_nucleus_crops(
         metadata_path = join_paths(crops_dir, metadata_filename)
 
         metadata = {
-            'obj_id': int(obj_id),
-            'original_file': base_name,
-            'volume': int(merged_info['volume']),
-            'normalized_volume': float(merged_info['normalized_volume']),
-            'merge_score': float(merged_info['merge_score']),
-            'bbox': [int(x) for x in merged_info['bbox']],
-            'crop_shape': [int(x) for x in volume_crop.shape],
-            'z_peak_count': int(merged_info['z_stats']['peak_count']),
-            'mean_peak_distance': float(merged_info['z_stats']['mean_peak_distance']),
-            'max_valley_depth': float(merged_info['z_stats']['max_valley_depth']),
-            'z_elongation_ratio': float(merged_info['volume_stats']['z_elongation_ratio']),
-            'xy_diameter': float(merged_info['volume_stats']['xy_diameter']),
-            'resegmentation_results': {
-                'final_object_ids': final_object_ids if final_object_ids else [],
-                'split_success': bool(final_object_ids),
-                'split_count': len(final_object_ids) if final_object_ids else 0
+            "obj_id": int(obj_id),
+            "original_file": base_name,
+            "volume": int(merged_info["volume"]),
+            "normalized_volume": float(merged_info["normalized_volume"]),
+            "merge_score": float(merged_info["merge_score"]),
+            "bbox": [int(x) for x in merged_info["bbox"]],
+            "crop_shape": [int(x) for x in volume_crop.shape],
+            "z_peak_count": int(merged_info["z_stats"]["peak_count"]),
+            "mean_peak_distance": float(merged_info["z_stats"]["mean_peak_distance"]),
+            "max_valley_depth": float(merged_info["z_stats"]["max_valley_depth"]),
+            "z_elongation_ratio": float(merged_info["volume_stats"]["z_elongation_ratio"]),
+            "xy_diameter": float(merged_info["volume_stats"]["xy_diameter"]),
+            "resegmentation_results": {
+                "final_object_ids": final_object_ids if final_object_ids else [],
+                "split_success": bool(final_object_ids),
+                "split_count": len(final_object_ids) if final_object_ids else 0,
             },
-            'detection_parameters': {
-                'volume_threshold': merged_volume_threshold,
-                'z_peak_threshold': merged_z_peak_threshold,
-                'score_threshold': merged_score_threshold,
-                'smoothing_sigma': merged_smoothing_sigma,
-                'padding': merged_padding
-            }
+            "detection_parameters": {
+                "volume_threshold": merged_volume_threshold,
+                "z_peak_threshold": merged_z_peak_threshold,
+                "score_threshold": merged_score_threshold,
+                "smoothing_sigma": merged_smoothing_sigma,
+                "padding": merged_padding,
+            },
         }
 
-        with open(metadata_path, 'w') as f:
+        with open(metadata_path, "w") as f:
             json.dump(metadata, f, indent=2)
 
         logger.debug(f"Saved merged nucleus metadata: {metadata_filename}")

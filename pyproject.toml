@@ -196,6 +196,9 @@ dev = [
     "ruff>=0.15",
     "mypy>=1.19",
     "pre-commit>=4.5",
+    # Module-graph / circular-dependency detection. Configuration lives in
+    # tach.toml; run `tach check` locally before pushing.
+    "tach>=0.34",
 ]
 
 # Documentation dependencies

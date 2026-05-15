@@ -215,7 +215,10 @@ class TestCLIParameterParsing:
 
     def test_tracking_params_csv_matches_gui_defaults(self):
         _repo_root = Path(__file__).resolve().parents[1]
-        params_py = (_repo_root / "bfs2/ui/streamlit_app/params.py").read_text(encoding="utf-8")
+        # DEFAULT_PARAMS literal lives in bfs2.config._default_params (canonical
+        # leaf module imported by both the streamlit UI and the streamlit-free
+        # bfs2.config.params_io helpers).
+        params_py = (_repo_root / "bfs2/config/_default_params.py").read_text(encoding="utf-8")
         csv_path = _repo_root / "bfs2/config/processing_parameters.csv"
         removed_gui_params = {
             "track_chunk_frames",

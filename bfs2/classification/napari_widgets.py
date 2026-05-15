@@ -28,7 +28,7 @@ try:
 except ImportError:
     MAGICGUI_AVAILABLE = False
 
-from .annotation_manager import AnnotationManager
+from .annotation_manager import CellAnnotationManager
 from .annotations import (
     AnnotationTemplate,
 )
@@ -47,7 +47,7 @@ class ClassificationState:
     ----------
     viewer : napari.Viewer or None
         Active Napari viewer
-    annotation_manager : AnnotationManager
+    annotation_manager : CellAnnotationManager
         Current annotations
     feature_loader : FeatureLoader or None
         Loaded features
@@ -64,7 +64,7 @@ class ClassificationState:
     def __init__(self, template: AnnotationTemplate | None = None):
         """Initialize classification state."""
         self.viewer = None
-        self.annotation_manager = AnnotationManager()
+        self.annotation_manager = CellAnnotationManager()
         self.feature_loader: FeatureLoader | None = None
         self.trainer: ClassifierTrainer | None = None
         self.current_class = "unlabeled"
@@ -325,9 +325,9 @@ def create_annotation_widget(state: ClassificationState):
         """Load annotations from file."""
         try:
             if str(path).endswith(".csv"):
-                state.annotation_manager = AnnotationManager.load_csv(path)
+                state.annotation_manager = CellAnnotationManager.load_csv(path)
             else:
-                state.annotation_manager = AnnotationManager.load(path)
+                state.annotation_manager = CellAnnotationManager.load(path)
 
             # Update class selector
             if hasattr(state, "class_selector"):
@@ -919,9 +919,9 @@ def add_classification_to_napari(
         area="right",
         name="Cell Classification",
     )
-    from bfs2.visualization.resolution_scale_widget import _apply_dock_features
+    from bfs2.utils.qt_dock import apply_dock_features
 
-    _apply_dock_features(dock_widget)
+    apply_dock_features(dock_widget)
     print("[INFO] Added classification dock widget")
     if project_path:
         print(f"[INFO] Project folder: {project_path}")

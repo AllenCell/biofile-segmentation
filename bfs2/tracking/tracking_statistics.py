@@ -172,7 +172,6 @@ def compute_track_statistics_gpu(
     if not tracks:
         return {}
 
-    # First, ensure trajectories are computed
     compute_trajectories_batch_gpu(tracks, use_gpu, spacing_zyx=spacing_zyx)
 
     # Pre-compute median area per timepoint for volume_ratio_to_median
@@ -185,8 +184,7 @@ def compute_track_statistics_gpu(
     for tp, areas in _tp_areas.items():
         timepoint_median_area[tp] = float(np.median(areas))
 
-    # Prepare batch data structures
-    # We'll process all tracks, but need to handle variable lengths
+    # Flatten variable-length tracks into a single batch for GPU computation.
     track_data: list[tuple[int, list[Nucleus]]] = []
     total_nuclei = 0
 
@@ -200,9 +198,8 @@ def compute_track_statistics_gpu(
     if total_nuclei == 0:
         return {}
 
-    # Build flat arrays for batch GPU computation
-    # all_centroids[i] = centroid of nucleus i (flattened across all tracks)
-    # track_boundaries[t] = (track_id, start_idx, end_idx) for track t
+    # all_centroids[i] = centroid of nucleus i (flat across tracks);
+    # track_boundaries[t] = (track_id, start_idx, end_idx) for track t.
     all_centroids = xp.zeros((total_nuclei, 3), dtype=xp.float32)
     track_boundaries: list[tuple[int, int, int]] = []  # (track_id, start, end)
 
@@ -219,7 +216,6 @@ def compute_track_statistics_gpu(
     spacing = xp.asarray(spacing_zyx, dtype=xp.float32)
     all_centroids = all_centroids * spacing
 
-    # Now compute statistics per track using GPU-optimized operations
     results = {}
 
     for track_id, start_idx, end_idx in track_boundaries:

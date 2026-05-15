@@ -652,7 +652,6 @@ class SegmentationPipeline:
             )
             steps_completed.append("preprocess")
         else:
-            # Just apply ROI if needed
             data = volume.data
             if roi and roi.bbox:
                 data = data[roi.bbox]

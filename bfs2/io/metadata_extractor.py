@@ -594,8 +594,7 @@ def _extract_channel_names(bio: BioImage, n_channels: int) -> list[str]:
         # Wrap in try-except because some readers raise NotImplementedError for ome_metadata
         try:
             if hasattr(bio, "ome_metadata") and bio.ome_metadata:
-                # Parse OME-XML for channel names
-                # This is complex, so we'll use a simplified approach
+                # OME-XML parsing intentionally skipped; rely on the BioImage attrs below.
                 print("DEBUG _extract_channel_names: OME metadata exists but not parsing it")
                 pass
         except (NotImplementedError, AttributeError) as e:
@@ -726,26 +725,17 @@ def _extract_microscope_info(bio: BioImage, file_type: str) -> dict[str, float |
     """
     info = {"na": None, "mag": None}
 
+    # NA/magnification extraction per format is not implemented; callers
+    # currently only need this stub so the metadata struct stays populated.
     try:
-        # ND2 files often have metadata in different locations
         if file_type == "nd2":
-            # Try to access ND2-specific metadata
             if hasattr(bio, "metadata") and bio.metadata:
-                # This is file-format specific
-                # We'd need to parse the metadata dict
                 pass
-
-        # CZI files have structured metadata
         elif file_type == "czi":
-            # Similar approach
             pass
-
-        # OME-TIFF has standardized metadata
         elif file_type in ["ome_tiff", "tiff"]:
             if hasattr(bio, "ome_metadata") and bio.ome_metadata:
-                # Parse OME-XML
                 pass
-
     except Exception as e:
         print(f"Debug: Could not extract microscope info: {e}")
 

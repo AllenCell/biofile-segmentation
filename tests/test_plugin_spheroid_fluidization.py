@@ -1,0 +1,1683 @@
+"""Tests for the Spheroid Fluidization plugin.
+
+Synthetic-only test suite. Each fixture builds an in-memory
+``tracking_data.json`` with known physics and asserts that the vectorized
+metric kernels recover the analytic value:
+
+  - static cluster -> MSD = 0, polarization = 0, T1 rate = 0, Q(a, dt) = 1
+  - ballistic flow -> MSD slope alpha ~ 2, vac C_v(tau) = 1, polarization ~ 1
+  - random walk    -> MSD slope alpha ~ 1, alpha2 ~ 0
+  - rotation       -> tangential speed > radial, polarization > 0
+  - cluster swap   -> T1 rate spikes at the swap frame
+  - voxel scaling  -> scales (z, y, x) columns by the configured spacing
+  - axis order     -> centroid (z=10, y=0, x=0) lands in z column, not x
+
+Tests follow the marker discipline declared in ``CLAUDE.md``:
+``@pytest.mark.unit`` for synthetic-only kernels and ``@pytest.mark.gpu``
+for the optional CPU-vs-GPU parity check.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+
+from bfs2.plugins.plugin_spheroid_fluidization import (
+    SpheroidFluidizationPlugin,
+    _build_neighbour_tensor,
+    _build_position_tensor,
+    _cell_shape_metrics_from_labels,
+    _compute_velocities,
+    _knn_indices,
+    _load_tracks_json,
+    _logspace_lags,
+    _msd_curve,
+    _non_gaussian_curve,
+    _polarization_per_time,
+    _q_chi4_curves,
+    _remove_rigid_body_motion,
+    _resolve_backend,
+    _robust_polyfit_loglog,
+    _run_fluidization_analysis,
+    _spatial_velocity_correlation_per_time,
+    _spherical_decompose,
+    _t1_rate_per_time,
+    _vac_curve,
+)
+from bfs2.utils.xp import HAS_CUPY
+
+# ---------------------------------------------------------------------------
+# Fixture builders
+# ---------------------------------------------------------------------------
+
+
+def _write_tracks_json(
+    path: Path,
+    positions_zyx: np.ndarray,
+    timepoints: np.ndarray | None = None,
+) -> Path:
+    """Serialize a (T, N, 3) array of (z, y, x) positions to tracking JSON.
+
+    Mirrors the schema written by
+    ``bfs2/tracking/nucleus_tracker.py:save_tracking_data`` so the plugin
+    loader exercises the real centroid-axis convention (centroid = z, y, x).
+    """
+    T, N, _ = positions_zyx.shape
+    if timepoints is None:
+        timepoints = np.arange(T, dtype=int)
+    tracks: dict[str, list[dict[str, Any]]] = {}
+    for i in range(N):
+        rows = []
+        for ti, t in enumerate(timepoints):
+            cz, cy, cx = positions_zyx[ti, i]
+            if not np.isfinite(cz):
+                continue
+            rows.append(
+                {
+                    "timepoint": int(t),
+                    "object_id": i + 1,
+                    "label_id": i + 1,
+                    "centroid": [float(cz), float(cy), float(cx)],
+                    "area": 100.0,
+                    "track_id": i,
+                    "parent_id": None,
+                    "children_ids": [],
+                    "track_length": int(T),
+                }
+            )
+        tracks[str(i)] = rows
+    payload = {"tracks": tracks, "next_track_id": N}
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    return path
+
+
+def _ballistic_positions(T: int = 30, N: int = 40, vel: float = 1.0, seed: int = 1) -> np.ndarray:
+    """Each cell has a constant but per-cell-randomized velocity.
+
+    Per-cell velocities are drawn from a unit Gaussian (then scaled by
+    ``vel``). With independent velocities the per-frame mean cancels out
+    after rigid-body-drift removal, so the downstream MSD genuinely shows
+    ballistic alpha ~ 2 rather than collapsing to a static fixture.
+    """
+    rng = np.random.default_rng(seed)
+    starts = rng.uniform(-5, 5, size=(N, 3))
+    velocities = rng.normal(scale=vel, size=(N, 3))
+    pos = np.empty((T, N, 3), dtype=float)
+    times = np.arange(T, dtype=float)[:, None, None]
+    pos = starts[None, :, :] + velocities[None, :, :] * times
+    return pos
+
+
+def _random_walk_positions(T: int = 60, N: int = 80, step: float = 1.0, seed: int = 7) -> np.ndarray:
+    """Independent isotropic Gaussian random walks."""
+    rng = np.random.default_rng(seed)
+    steps = rng.normal(scale=step, size=(T - 1, N, 3))
+    pos = np.zeros((T, N, 3), dtype=float)
+    pos[0] = rng.uniform(-1, 1, size=(N, 3))
+    pos[1:] = pos[0] + np.cumsum(steps, axis=0)
+    return pos
+
+
+def _static_positions(T: int = 20, N: int = 50, seed: int = 3) -> np.ndarray:
+    rng = np.random.default_rng(seed)
+    base = rng.uniform(-3, 3, size=(N, 3))
+    return np.broadcast_to(base[None, :, :], (T, N, 3)).copy()
+
+
+def _rotating_positions(T: int = 40, N: int = 60, omega: float = 0.1, seed: int = 9) -> np.ndarray:
+    """Rigid rotation about the z axis."""
+    rng = np.random.default_rng(seed)
+    base_xy = rng.uniform(-3, 3, size=(N, 2))
+    base_z = rng.uniform(-3, 3, size=(N, 1))
+    pos = np.empty((T, N, 3), dtype=float)
+    for t in range(T):
+        c, s = np.cos(omega * t), np.sin(omega * t)
+        x = base_xy[:, 0] * c - base_xy[:, 1] * s
+        y = base_xy[:, 0] * s + base_xy[:, 1] * c
+        pos[t, :, 0] = base_z[:, 0]
+        pos[t, :, 1] = y
+        pos[t, :, 2] = x
+    return pos
+
+
+# ---------------------------------------------------------------------------
+# Backend resolver
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+class TestResolveBackend:
+    def test_off_returns_numpy(self):
+        xp, label = _resolve_backend("off")
+        assert label == "numpy"
+        assert xp is np
+
+    def test_false_returns_numpy(self):
+        xp, label = _resolve_backend(False)
+        assert label == "numpy"
+        assert xp is np
+
+    def test_auto_without_cupy_returns_numpy(self, monkeypatch):
+        import bfs2.plugins.plugin_spheroid_fluidization as plugin_mod
+
+        monkeypatch.setattr(plugin_mod, "HAS_CUPY", False, raising=False)
+        xp, label = plugin_mod._resolve_backend("auto")
+        assert label == "numpy"
+        assert xp is np
+
+    def test_on_without_cupy_falls_back(self, monkeypatch, caplog):
+        import logging
+
+        import bfs2.plugins.plugin_spheroid_fluidization as plugin_mod
+
+        monkeypatch.setattr(plugin_mod, "HAS_CUPY", False, raising=False)
+
+        def _raise(_backend):
+            raise ImportError("cupy not installed")
+
+        monkeypatch.setattr(plugin_mod, "get_array_module", _raise)
+        with caplog.at_level(logging.WARNING, logger="bfs2.plugins.plugin_spheroid_fluidization"):
+            xp, label = plugin_mod._resolve_backend("on")
+        assert label == "numpy"
+        assert xp is np
+        assert any("CuPy" in rec.message or "cupy" in rec.message.lower() for rec in caplog.records)
+
+    def test_empty_string_is_auto(self, monkeypatch):
+        import bfs2.plugins.plugin_spheroid_fluidization as plugin_mod
+
+        monkeypatch.setattr(plugin_mod, "HAS_CUPY", False, raising=False)
+        _, label = plugin_mod._resolve_backend("")
+        assert label == "numpy"
+
+
+@pytest.mark.unit
+class TestUseGpuWidgetDefault:
+    def test_use_gpu_widget_exists_with_auto_default(self):
+        plugin = SpheroidFluidizationPlugin()
+        widgets = {w.key: w for w in plugin.get_widgets()}
+        assert "use_gpu" in widgets
+        w = widgets["use_gpu"]
+        assert w.widget_type == "selectbox"
+        assert w.default == "auto"
+        assert w.options == ["auto", "on", "off"]
+
+
+# ---------------------------------------------------------------------------
+# Data ingestion (regression for the centroid axis bug)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+class TestLoadTracksJson:
+    def test_centroid_axis_order_z_y_x(self, tmp_path):
+        """Centroid (z=10, y=0, x=0) must land in the z column, not x.
+
+        Regression for the bug where the loader assumed (x, y, z) ordering
+        but the tracker writes (z, y, x).
+        """
+        pos = np.zeros((1, 1, 3), dtype=float)
+        pos[0, 0, :] = (10.0, 0.0, 0.0)  # z=10 only
+        path = _write_tracks_json(tmp_path / "tracks.json", pos)
+        df = _load_tracks_json(path)
+        assert df["z"].iloc[0] == pytest.approx(10.0)
+        assert df["y"].iloc[0] == pytest.approx(0.0)
+        assert df["x"].iloc[0] == pytest.approx(0.0)
+
+    def test_voxel_scaling_applied(self, tmp_path):
+        pos = np.zeros((1, 1, 3), dtype=float)
+        pos[0, 0, :] = (1.0, 1.0, 1.0)
+        path = _write_tracks_json(tmp_path / "tracks.json", pos)
+        df = _load_tracks_json(path, voxel_zyx=(0.4, 0.108, 0.108))
+        assert df["z"].iloc[0] == pytest.approx(0.4)
+        assert df["y"].iloc[0] == pytest.approx(0.108)
+        assert df["x"].iloc[0] == pytest.approx(0.108)
+
+    def test_handles_empty_tracks(self, tmp_path):
+        path = tmp_path / "tracks.json"
+        path.write_text(json.dumps({"tracks": {}, "next_track_id": 0}))
+        df = _load_tracks_json(path)
+        assert len(df) == 0
+        assert {"z", "y", "x", "timepoint", "track_id"}.issubset(df.columns)
+
+
+# ---------------------------------------------------------------------------
+# Drift removal and spherical decomposition
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+class TestRemoveRigidBodyMotion:
+    def test_per_frame_mean_is_zero(self):
+        rng = np.random.default_rng(0)
+        n = 50
+        T = 5
+        rows = []
+        for t in range(T):
+            for i in range(n):
+                rows.append(
+                    {
+                        "timepoint": t,
+                        "track_id": i,
+                        "z": rng.uniform(-5, 5) + 100.0 * t,  # uniform drift
+                        "y": rng.uniform(-5, 5),
+                        "x": rng.uniform(-5, 5),
+                    }
+                )
+        import pandas as pd
+
+        df = pd.DataFrame(rows)
+        out = _remove_rigid_body_motion(df)
+        for t in range(T):
+            sub = out[out["timepoint"] == t]
+            assert sub[["z_corr", "y_corr", "x_corr"]].mean().abs().max() < 1e-9
+
+    def test_handles_empty_df(self):
+        import pandas as pd
+
+        df = pd.DataFrame(columns=["timepoint", "track_id", "z", "y", "x"])
+        out = _remove_rigid_body_motion(df)
+        assert {"z_corr", "y_corr", "x_corr"}.issubset(out.columns)
+        assert len(out) == 0
+
+
+@pytest.mark.unit
+class TestSphericalDecompose:
+    def test_radial_unit_vector_normalised(self):
+        import pandas as pd
+
+        df = pd.DataFrame(
+            {
+                "timepoint": [0, 0, 0],
+                "track_id": [0, 1, 2],
+                "z_corr": [1.0, 0.0, -2.0],
+                "y_corr": [0.0, 3.0, 0.0],
+                "x_corr": [0.0, 0.0, 0.0],
+            }
+        )
+        out = _spherical_decompose(df, center=np.array([0.0, 0.0, 0.0]))
+        assert (out["r"] > 0).all()
+        norms = np.linalg.norm(out[["erz", "ery", "erx"]].values, axis=1)
+        assert np.allclose(norms, 1.0, atol=1e-9)
+
+
+# ---------------------------------------------------------------------------
+# Tensor builder
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+class TestBuildPositionTensor:
+    def test_pivot_dense_with_mask(self):
+        import pandas as pd
+
+        df = pd.DataFrame(
+            {
+                "timepoint": [0, 1, 2, 0, 2],
+                "track_id": [0, 0, 0, 1, 1],
+                "z_corr": [0.0, 1.0, 2.0, 10.0, 12.0],
+                "y_corr": [0.0, 0.0, 0.0, 0.0, 0.0],
+                "x_corr": [0.0, 0.0, 0.0, 0.0, 0.0],
+            }
+        )
+        times, tids, pos, mask = _build_position_tensor(df)
+        assert times.tolist() == [0, 1, 2]
+        assert tids.tolist() == [0, 1]
+        assert pos.shape == (3, 2, 3)
+        assert mask.tolist() == [[True, True], [True, False], [True, True]]
+        assert pos[0, 0, 0] == 0.0
+        assert pos[2, 1, 0] == 12.0
+        assert np.isnan(pos[1, 1, 0])
+
+    def test_empty_df(self):
+        import pandas as pd
+
+        df = pd.DataFrame(columns=["timepoint", "track_id", "z_corr", "y_corr", "x_corr"])
+        times, tids, pos, mask = _build_position_tensor(df)
+        assert times.size == 0
+        assert tids.size == 0
+        assert pos.shape == (0, 0, 3)
+        assert mask.shape == (0, 0)
+
+
+# ---------------------------------------------------------------------------
+# Velocity computation
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+class TestComputeVelocities:
+    def test_constant_velocity_recovered(self):
+        import pandas as pd
+
+        T = 8
+        rows = []
+        for t in range(T):
+            rows.append(
+                {
+                    "timepoint": t,
+                    "track_id": 0,
+                    "z_corr": 0.0,
+                    "y_corr": 0.0,
+                    "x_corr": float(t) * 2.0,
+                    "erz": 0.0,
+                    "ery": 0.0,
+                    "erx": 1.0,
+                }
+            )
+        df = pd.DataFrame(rows)
+        out = _compute_velocities(df, dt=1.0)
+        # Centred difference at interior points: vx = ((t+1) - (t-1)) / 2 * 2 = 2.0
+        assert np.allclose(out["vx"].iloc[1:-1].values, 2.0)
+        assert np.allclose(out["v"].iloc[1:-1].values, 2.0)
+
+
+# ---------------------------------------------------------------------------
+# kNN
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+class TestKnnIndices:
+    def test_known_neighbours(self):
+        X = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [3.0, 0.0, 0.0]])
+        idx, d2 = _knn_indices(X, k=2, xp=np)
+        assert idx.shape == (3, 2)
+        # Nearest of point 0 is point 1 (d=1), then point 2 (d=3).
+        assert idx[0].tolist() == [1, 2]
+        assert d2[0].tolist() == [1.0, 9.0]
+
+    def test_singleton(self):
+        X = np.array([[0.0, 0.0, 0.0]])
+        idx, d2 = _knn_indices(X, k=2, xp=np)
+        assert idx.shape == (1, 0)
+        assert d2.shape == (1, 0)
+
+
+# ---------------------------------------------------------------------------
+# MSD
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+class TestMSDStaticCluster:
+    def test_msd_zero_for_static(self):
+        pos = _static_positions(T=10, N=20)
+        mask = np.ones(pos.shape[:2], dtype=bool)
+        lags = np.array([1, 2, 5])
+        out = _msd_curve(pos, mask, lags, np)
+        assert np.allclose(out, 0.0)
+
+
+@pytest.mark.unit
+class TestMSDBallistic:
+    def test_msd_slope_about_two(self):
+        pos = _ballistic_positions(T=40, N=30, vel=1.0)
+        mask = np.ones(pos.shape[:2], dtype=bool)
+        lags = _logspace_lags(20, n=10)
+        msd = _msd_curve(pos, mask, lags, np)
+        slope, _ = _robust_polyfit_loglog(lags.astype(float), msd)
+        assert slope == pytest.approx(2.0, abs=0.05)
+
+
+@pytest.mark.unit
+class TestMSDRandomWalk:
+    def test_msd_slope_about_one(self):
+        pos = _random_walk_positions(T=200, N=200, step=1.0)
+        mask = np.ones(pos.shape[:2], dtype=bool)
+        lags = _logspace_lags(80, n=15)
+        msd = _msd_curve(pos, mask, lags, np)
+        slope, _ = _robust_polyfit_loglog(lags.astype(float), msd)
+        assert slope == pytest.approx(1.0, abs=0.1)
+
+
+@pytest.mark.unit
+class TestMSDCageRelativeStaticNeighbours:
+    def test_cage_relative_zero_for_static(self):
+        pos = _static_positions(T=10, N=20)
+        mask = np.ones(pos.shape[:2], dtype=bool)
+        nbr_idx, nbr_valid = _build_neighbour_tensor(pos, mask, k=4, xp=np)
+        lags = np.array([1, 2, 5])
+        out = _msd_curve(pos, mask, lags, np, nbr_idx=nbr_idx, nbr_valid=nbr_valid)
+        assert np.allclose(out, 0.0)
+
+
+# ---------------------------------------------------------------------------
+# Non-Gaussian parameter
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+class TestNonGaussianParameter:
+    def test_random_walk_alpha2_near_zero(self):
+        pos = _random_walk_positions(T=300, N=300, step=1.0)
+        mask = np.ones(pos.shape[:2], dtype=bool)
+        out = _non_gaussian_curve(pos, mask, np.array([1, 5, 10]))
+        for v in out.values():
+            # Pure Gaussian increments are slightly off because dr^2 sums 3
+            # gaussians; test allows generous tolerance for finite samples.
+            assert -0.1 <= v <= 0.1
+
+
+# ---------------------------------------------------------------------------
+# Velocity autocorrelation
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+class TestVelocityAutocorr:
+    def test_constant_velocity_vac_one(self):
+        T, N = 10, 5
+        vel = np.ones((T, N, 3), dtype=float)
+        mask = np.ones((T, N), dtype=bool)
+        lags, out = _vac_curve(vel, mask, max_lag=4)
+        assert lags.tolist() == [0, 1, 2, 3, 4]
+        assert np.allclose(out, 1.0)
+
+    def test_zero_velocity_vac_nan(self):
+        vel = np.zeros((6, 4, 3), dtype=float)
+        mask = np.ones((6, 4), dtype=bool)
+        _, out = _vac_curve(vel, mask, max_lag=2)
+        assert np.all(np.isnan(out))
+
+
+# ---------------------------------------------------------------------------
+# Polarization
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+class TestPolarization:
+    def test_coherent_flow_one(self):
+        T, N = 4, 10
+        vel = np.zeros((T, N, 3), dtype=float)
+        vel[..., 2] = 1.0  # all moving +x
+        mask = np.ones((T, N), dtype=bool)
+        out = _polarization_per_time(vel, mask, np)
+        assert np.allclose(out, 1.0)
+
+    def test_isotropic_zero(self):
+        rng = np.random.default_rng(2)
+        T, N = 1, 5000
+        v = rng.normal(size=(T, N, 3))
+        mask = np.ones((T, N), dtype=bool)
+        out = _polarization_per_time(v, mask, np)
+        # Random vectors should produce small polarization scaling as 1/sqrt(N).
+        assert abs(out[0]) < 0.05
+
+    def test_partial_movers_normalises_by_present_count(self):
+        """Polarization denominator is the count of *moving* cells.
+
+        Five of ten cells move coherently in +x and the other five sit
+        still. Under the v2 fix, the denominator is the moving-cell count
+        (i.e. the size of the ``speed > 0`` subset), so partial coherent
+        motion gives P = 1 rather than 0.5.
+        """
+        T, N = 1, 10
+        vel = np.zeros((T, N, 3), dtype=float)
+        # Half of the cells have velocity zero (static); the other half move
+        # coherently in +x. With the corrected denominator (movers only),
+        # polarization should be 1, not 0.5.
+        vel[0, :5, 2] = 1.0
+        mask = np.ones((T, N), dtype=bool)
+        out = _polarization_per_time(vel, mask, np)
+        assert out[0] == pytest.approx(1.0)
+
+
+# ---------------------------------------------------------------------------
+# Spatial velocity correlation
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+class TestSpatialVelocityCorrelation:
+    def test_uniform_flow_correlation_near_one(self):
+        T, N = 1, 30
+        rng = np.random.default_rng(11)
+        pos = rng.uniform(0, 10, size=(T, N, 3))
+        vel = np.zeros((T, N, 3), dtype=float)
+        vel[..., 2] = 1.0  # uniform +x
+        mask = np.ones((T, N), dtype=bool)
+        bins = np.linspace(0, 20, 11)
+        out = _spatial_velocity_correlation_per_time(pos, vel, mask, bins, np)
+        finite = out[np.isfinite(out)]
+        assert finite.size > 0
+        assert np.allclose(finite, 1.0)
+
+
+# ---------------------------------------------------------------------------
+# T1 rate
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+class TestT1Rate:
+    def test_zero_for_static(self):
+        pos = _static_positions(T=5, N=20)
+        mask = np.ones(pos.shape[:2], dtype=bool)
+        nbr_idx, nbr_valid = _build_neighbour_tensor(pos, mask, k=4, xp=np)
+        out = _t1_rate_per_time(nbr_idx, nbr_valid, mask, np)
+        assert np.allclose(out, 0.0)
+
+    def test_swap_event_spikes(self):
+        """Single-cell swap between two well-separated clusters.
+
+        Frames 0-2: cells 0..4 occupy cluster A (x in [0,4]); cells 5..9
+        occupy cluster B (x in [100,104]). At frame 3 cell 0 and cell 5
+        exchange physical positions. Their k-NN neighbour set therefore
+        flips entirely (cluster-mates change), and the encoded edge graph
+        loses 8 edges and gains 8 edges (symmetric difference = 16, divided
+        by N=10 cells gives a rate of 1.6).
+        """
+        T = 6
+        N = 10
+        pos = np.zeros((T, N, 3), dtype=float)
+        a_pos = np.stack([np.zeros(5), np.zeros(5), np.arange(5, dtype=float)], axis=1)
+        b_pos = np.stack([np.zeros(5), np.zeros(5), np.arange(5, dtype=float) + 100.0], axis=1)
+        for t in range(3):
+            pos[t, 0:5] = a_pos
+            pos[t, 5:10] = b_pos
+        for t in range(3, T):
+            # Cell 0 moves to where cell 5 was; cell 5 moves to where cell 0 was.
+            pos[t, 0] = b_pos[0]
+            pos[t, 5] = a_pos[0]
+            # All other cells stay in place.
+            pos[t, 1:5] = a_pos[1:]
+            pos[t, 6:10] = b_pos[1:]
+        mask = np.ones(pos.shape[:2], dtype=bool)
+        nbr_idx, nbr_valid = _build_neighbour_tensor(pos, mask, k=4, xp=np)
+        out = _t1_rate_per_time(nbr_idx, nbr_valid, mask, np)
+        # No rearrangement before the swap...
+        assert out[0] == pytest.approx(0.0)
+        assert out[1] == pytest.approx(0.0)
+        # ...spike at the swap frame...
+        assert out[2] > 1.0
+        # ...zero again afterwards.
+        assert out[3] == pytest.approx(0.0)
+        assert out[4] == pytest.approx(0.0)
+
+
+# ---------------------------------------------------------------------------
+# Q and chi4
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+class TestQandChi4:
+    def test_q_one_for_static(self):
+        pos = _static_positions(T=5, N=10)
+        mask = np.ones(pos.shape[:2], dtype=bool)
+        Q, _ = _q_chi4_curves(pos, mask, a=1.0, lags=np.array([1, 2]))
+        assert Q[1] == pytest.approx(1.0)
+        assert Q[2] == pytest.approx(1.0)
+
+    def test_q_zero_for_large_displacements(self):
+        pos = _ballistic_positions(T=10, N=10, vel=10.0)
+        mask = np.ones(pos.shape[:2], dtype=bool)
+        Q, Chi4 = _q_chi4_curves(pos, mask, a=0.5, lags=np.array([1, 5]))
+        assert Q[1] == pytest.approx(0.0)
+        assert Q[5] == pytest.approx(0.0)
+        # When all q are identical (0 or 1), chi4 = 0.
+        assert Chi4[1] == pytest.approx(0.0, abs=1e-9)
+
+
+# ---------------------------------------------------------------------------
+# Cell shape index
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+class TestCellShapeMetrics:
+    def test_voxel_size_propagates_to_volume(self):
+        # Single 3x3x3 cube of label 1; volume = 27 voxels.
+        lbl = np.zeros((5, 5, 5), dtype=np.int32)
+        lbl[1:4, 1:4, 1:4] = 1
+        df = _cell_shape_metrics_from_labels(lbl, voxel_size=(2.0, 0.5, 0.5))
+        assert len(df) == 1
+        # 27 voxels * (2.0 * 0.5 * 0.5) = 13.5
+        assert df["volume"].iloc[0] == pytest.approx(13.5)
+        assert df["surface_area"].iloc[0] > 0
+        assert df["shape_index"].iloc[0] > 0
+
+
+# ---------------------------------------------------------------------------
+# End-to-end pipeline (integration via _run_fluidization_analysis)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.integration
+class TestEndToEndAnalysis:
+    def _run(self, pos, tmp_path, **overrides):
+        path = _write_tracks_json(tmp_path / "tracks.json", pos)
+        tables = tmp_path / "tables"
+        meta = tmp_path / "meta"
+        tables.mkdir()
+        meta.mkdir()
+        params = {
+            "tracks_path": path,
+            "nuclei_dir": None,
+            "nuclei_template": None,
+            "cells_dir": None,
+            "cells_template": None,
+            "t_start": 0,
+            "t_end": None,
+            "k_neighbors": 6,
+            "a_fraction": 0.3,
+            "voxel_zyx": (1.0, 1.0, 1.0),
+            "tables_dir": tables,
+            "metadata_dir": meta,
+            "xp": np,
+            # Synthetic fixtures aren't spherical; disable outlier filter.
+            "max_off_sphere": 0.0,
+        }
+        params.update(overrides)
+        return _run_fluidization_analysis(**params)
+
+    def test_static_fixture_produces_finite_summary(self, tmp_path):
+        pos = _static_positions(T=10, N=20)
+        out = self._run(pos, tmp_path)
+        s = out["summary"]
+        assert s["timepoints_analyzed"] == 10
+        assert s["total_tracks"] == 20
+
+    def test_ballistic_alpha_about_two(self, tmp_path):
+        pos = _ballistic_positions(T=40, N=30, vel=1.0)
+        out = self._run(pos, tmp_path)
+        assert out["summary"]["alpha_from_MSD"] == pytest.approx(2.0, abs=0.1)
+
+    def test_random_walk_alpha_about_one(self, tmp_path):
+        pos = _random_walk_positions(T=120, N=120, step=1.0)
+        out = self._run(pos, tmp_path)
+        assert out["summary"]["alpha_from_MSD"] == pytest.approx(1.0, abs=0.15)
+
+    def test_rotation_tangential_dominates_radial(self, tmp_path):
+        """For rigid rotation the tangential velocity should exceed radial.
+
+        Polarization (mean unit-velocity vector) does NOT spike for rigid
+        rotation because tangential vectors cancel by symmetry; the right
+        signature is vt >> vr.
+        """
+        pos = _rotating_positions(T=40, N=60, omega=0.1)
+        path = _write_tracks_json(tmp_path / "tracks.json", pos)
+        tables = tmp_path / "tables"
+        meta = tmp_path / "meta"
+        tables.mkdir()
+        meta.mkdir()
+        _ = _run_fluidization_analysis(
+            tracks_path=path,
+            nuclei_dir=None,
+            nuclei_template=None,
+            cells_dir=None,
+            cells_template=None,
+            t_start=0,
+            t_end=None,
+            k_neighbors=6,
+            a_fraction=0.3,
+            voxel_zyx=(1.0, 1.0, 1.0),
+            tables_dir=tables,
+            metadata_dir=meta,
+            xp=np,
+            max_off_sphere=0.0,
+        )
+        import pandas as pd
+
+        tracks_csv = tables / "tracks_corrected_with_velocities.csv"
+        df = pd.read_csv(tracks_csv)
+        # Drop boundary rows where centred-difference velocity is undefined
+        # (vt may be 0 there).
+        mid = df[(df["timepoint"] > 0) & (df["timepoint"] < 39)]
+        assert mid["vt"].mean() > mid["vr"].abs().mean() * 5
+
+    def test_voxel_scaling_changes_msd(self, tmp_path):
+        pos = _ballistic_positions(T=20, N=10, vel=1.0)
+        (tmp_path / "a").mkdir()
+        (tmp_path / "b").mkdir()
+        out_unit = self._run(pos, tmp_path / "a", voxel_zyx=(1.0, 1.0, 1.0))
+        out_scaled = self._run(pos, tmp_path / "b", voxel_zyx=(1.0, 1.0, 2.0))
+        m_u = out_unit["msd_vals"]
+        m_s = out_scaled["msd_vals"]
+        # Doubling x-scale quadruples the x-component of ballistic MSD.
+        # The x-component contributes a fraction of total MSD set by the
+        # ballistic velocity distribution (isotropic Gaussian in this
+        # fixture), so MSD ratio sits between 1 (z, y unchanged) and 4
+        # (x quadrupled). Assert it lies in (1.5, 4.0).
+        ratio = m_s[m_u > 0] / m_u[m_u > 0]
+        assert (ratio > 1.5).all() and (ratio <= 4.0 + 1e-6).all()
+
+
+# ---------------------------------------------------------------------------
+# Plugin run() smoke test
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.integration
+class TestPluginRunSmoke:
+    def test_plugin_run_completes_with_csv_only(self, tmp_path):
+        pos = _ballistic_positions(T=20, N=15, vel=1.0)
+        json_path = _write_tracks_json(tmp_path / "tracks.json", pos)
+        plugin = SpheroidFluidizationPlugin()
+        params = {
+            "tracks_json": str(json_path),
+            "nuclei_dir": "",
+            "nuclei_template": "",
+            "cells_dir": "",
+            "cells_template": "",
+            "t_start": 0,
+            "t_end": 0,  # 0 => all
+            "voxel_size_z": 1.0,
+            "voxel_size_y": 1.0,
+            "voxel_size_x": 1.0,
+            "k_neighbors": 6,
+            "a_fraction": 0.3,
+            "use_gpu": "off",
+            "output_mode": "CSV Only",
+            "figure_dpi": "72",
+        }
+        result = plugin.run(params, project_root=tmp_path, input_images={})
+        assert result.success, result.error_message
+        assert "tracks_csv" in result.output_paths
+        assert "summary_json" in result.output_paths
+        assert Path(result.output_paths["summary_json"]).exists()
+        assert result.summary["backend"] == "numpy"
+        assert result.summary["alpha_from_MSD"] == pytest.approx(2.0, abs=0.1)
+
+
+# ---------------------------------------------------------------------------
+# CPU vs GPU parity
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.gpu
+@pytest.mark.skipif(not HAS_CUPY, reason="CuPy not installed")
+class TestBackendParity:
+    def test_msd_matches_cpu(self):
+        import cupy as cp
+
+        pos = _random_walk_positions(T=40, N=40, step=1.0)
+        mask = np.ones(pos.shape[:2], dtype=bool)
+        lags = _logspace_lags(20, n=10)
+        cpu = _msd_curve(pos, mask, lags, np)
+        gpu = _msd_curve(cp.asarray(pos), cp.asarray(mask), lags, cp)
+        assert np.allclose(cpu, gpu, rtol=1e-6, atol=1e-9, equal_nan=True)
+
+    def test_polarization_matches_cpu(self):
+        import cupy as cp
+
+        rng = np.random.default_rng(0)
+        T, N = 8, 30
+        vel = rng.normal(size=(T, N, 3))
+        mask = np.ones((T, N), dtype=bool)
+        cpu = _polarization_per_time(vel, mask, np)
+        gpu = _polarization_per_time(cp.asarray(vel), cp.asarray(mask), cp)
+        assert np.allclose(cpu, gpu, rtol=1e-6, atol=1e-9, equal_nan=True)
+
+
+# ---------------------------------------------------------------------------
+# Tests for new metric kernels (added in v3.0.0)
+# ---------------------------------------------------------------------------
+
+# Intentional mid-file imports: the symbols below were introduced in the
+# v3.0.0 metric expansion and are grouped here next to their tests so the
+# version boundary stays visible. The trailing noqa directive on each
+# import line suppresses the top-of-file import lint.
+from bfs2.plugins._fluidization_kernels import (  # noqa: E402
+    P0_3D_THRESHOLD,
+    cell_axes_from_label,
+    crossing_lag,
+    d_eff_from_msd,
+    fs_curve,
+    g4_curve_and_xi,
+    local_density_per_time,
+    neighbour_survival_curve,
+    nematic_order_from_axes,
+    pair_correlation_per_time,
+    persistence_from_vac,
+    shape_index_summary,
+    steinhardt_ql_per_cell,
+    tau_cage_from_msd,
+    van_hove_histogram,
+    velocity_gradient_per_cell,
+)
+from bfs2.plugins._fluidization_metrics_registry import (  # noqa: E402
+    METRIC_DEFINITIONS,
+    REFERENCES,
+)
+from bfs2.plugins.plugin_spheroid_fluidization import (  # noqa: E402
+    _build_neighbour_tensor as _bnt,
+)
+
+
+@pytest.mark.unit
+class TestFsCurve:
+    def test_fs_zero_at_lag_zero_excluded(self):
+        # Static cluster: F_s should equal 1 at every lag (no displacement -> cos(0) = 1).
+        pos = _static_positions(T=10, N=20)
+        mask = np.ones(pos.shape[:2], dtype=bool)
+        out = fs_curve(pos, mask, np.array([1, 3, 5]), q_star=1.0, xp=np)
+        assert np.allclose(out, 1.0)
+
+    def test_fs_decays_for_random_walk(self):
+        # 3D Brownian: F_s(q, t) = exp(-q^2 * t / 6) with step variance = 1.
+        # q* = 2*pi / 10 gives F_s(1) ~ 0.94 and F_s(50) ~ 0.04.
+        pos = _random_walk_positions(T=80, N=200, step=1.0)
+        mask = np.ones(pos.shape[:2], dtype=bool)
+        out = fs_curve(pos, mask, np.array([1, 5, 20, 50]), q_star=2 * np.pi / 10.0, xp=np)
+        assert out[0] > 0.7
+        assert out[-1] < 0.3
+        assert out[0] > out[-1]
+
+
+@pytest.mark.unit
+class TestCrossingLag:
+    def test_linear_interpolation(self):
+        lags = np.array([1.0, 2.0, 3.0, 4.0])
+        vals = np.array([1.0, 0.5, 0.4, 0.1])
+        # Threshold 0.45 falls between idx 1 (0.5) and idx 2 (0.4): interp at lag 2.5.
+        assert crossing_lag(lags, vals, 0.45) == pytest.approx(2.5)
+
+    def test_no_crossing_returns_nan(self):
+        out = crossing_lag(np.array([1.0, 2.0]), np.array([0.9, 0.8]), 0.5)
+        assert np.isnan(out)
+
+    def test_immediate_crossing(self):
+        # First sample is already below.
+        out = crossing_lag(np.array([1.0, 2.0]), np.array([0.1, 0.05]), 0.5)
+        assert out == pytest.approx(1.0)
+
+
+@pytest.mark.unit
+class TestVanHove:
+    def test_static_concentrated_at_zero(self):
+        pos = _static_positions(T=10, N=30)
+        mask = np.ones(pos.shape[:2], dtype=bool)
+        bins = np.linspace(0, 5, 11)
+        counts = van_hove_histogram(pos, mask, lag=1, bins=bins)
+        # All mass in the first bin.
+        assert counts[0] > 0
+        assert counts[1:].sum() == 0
+
+
+@pytest.mark.unit
+class TestG4AndXi:
+    def test_g4_static_returns_zero_pair_products(self):
+        # Static => no rearrangement => Theta(a - 0) = 1 for all => delta q = 0 => G4 = 0.
+        pos = _static_positions(T=8, N=30)
+        mask = np.ones(pos.shape[:2], dtype=bool)
+        bins = np.linspace(0, 10, 11)
+        g4, xi4 = g4_curve_and_xi(pos, mask, lag=2, a=1.0, bins=bins, xp=np)
+        finite = g4[np.isfinite(g4)]
+        assert finite.size > 0
+        assert np.allclose(finite, 0.0, atol=1e-9)
+        assert np.isnan(xi4)
+
+
+@pytest.mark.unit
+class TestDEffFromMSD:
+    def test_diffusive_msd_recovers_d(self):
+        # MSD(t) = 6 * D * t with D = 0.5
+        lags = np.arange(1, 21, dtype=float)
+        msd = 6.0 * 0.5 * lags
+        D = d_eff_from_msd(lags, msd, tau_cage=1.0)
+        assert D == pytest.approx(0.5, rel=0.01)
+
+    def test_returns_nan_when_negative_slope(self):
+        lags = np.arange(1, 11, dtype=float)
+        msd = -lags
+        assert np.isnan(d_eff_from_msd(lags, msd, tau_cage=float("nan")))
+
+
+@pytest.mark.unit
+class TestTauCageFromMSD:
+    def test_pure_ballistic_no_cage(self):
+        # MSD(t) ~ t^2, slope = 2 always -> never drops below 1.5.
+        lags = np.array([1, 2, 4, 8, 16], dtype=float)
+        msd = lags**2
+        assert np.isnan(tau_cage_from_msd(lags, msd))
+
+    def test_pure_diffusive_immediately_caged(self):
+        lags = np.array([1, 2, 4, 8, 16], dtype=float)
+        msd = lags  # slope = 1 in log-log -> below 1.5 immediately
+        out = tau_cage_from_msd(lags, msd)
+        assert np.isfinite(out)
+        assert out <= 4.0
+
+
+@pytest.mark.unit
+class TestPersistenceFromVAC:
+    def test_constant_vac_one_gives_full_integral(self):
+        lags = np.arange(0, 11, dtype=float)
+        vac = np.ones_like(lags)
+        tau, L = persistence_from_vac(lags, vac, mean_speed=2.0)
+        assert tau == pytest.approx(10.0)
+        assert L == pytest.approx(20.0)
+
+    def test_zero_crossing_truncates(self):
+        lags = np.arange(0, 6, dtype=float)
+        vac = np.array([1.0, 0.5, 0.2, -0.1, -0.2, -0.3])
+        # Integration runs over indices 0..2 (vac[3] is the first negative).
+        tau, _ = persistence_from_vac(lags, vac, mean_speed=1.0)
+        # Trapz integral over (1, 0.5, 0.2): 0.5*(1+0.5) + 0.5*(0.5+0.2) = 0.75 + 0.35 = 1.1
+        assert tau == pytest.approx(1.1)
+
+
+@pytest.mark.unit
+class TestPairCorrelation:
+    def test_g_of_r_runs_without_error(self):
+        pos = _static_positions(T=2, N=30)
+        mask = np.ones(pos.shape[:2], dtype=bool)
+        bins = np.linspace(0.1, 10, 11)
+        g = pair_correlation_per_time(pos, mask, bins, np)
+        # Just check it returned a finite curve (no normalization assertion;
+        # the bounding-box volume estimate makes absolute g sensitive to
+        # cluster shape).
+        assert g.shape == (10,)
+
+
+@pytest.mark.unit
+class TestSteinhardtQl:
+    def test_random_isotropic_cluster_low_q6(self):
+        rng = np.random.default_rng(0)
+        T, N = 1, 50
+        pos = rng.uniform(-5, 5, size=(T, N, 3))
+        mask = np.ones((T, N), dtype=bool)
+        nbr_idx, nbr_valid = _bnt(pos, mask, k=8, xp=np)
+        q6 = steinhardt_ql_per_cell(pos, mask, nbr_idx, nbr_valid, ell=6, xp=np)
+        finite = q6[np.isfinite(q6)]
+        assert finite.size > 0
+        # Random isotropic should give Q_6 << 0.5.
+        assert finite.mean() < 0.4
+
+    def test_returns_per_cell_array_shape(self):
+        pos = _static_positions(T=2, N=10)
+        mask = np.ones(pos.shape[:2], dtype=bool)
+        nbr_idx, nbr_valid = _bnt(pos, mask, k=4, xp=np)
+        q4 = steinhardt_ql_per_cell(pos, mask, nbr_idx, nbr_valid, ell=4, xp=np)
+        assert q4.shape == (10,)
+
+
+@pytest.mark.unit
+class TestNeighbourSurvival:
+    def test_static_survival_one(self):
+        pos = _static_positions(T=6, N=20)
+        mask = np.ones(pos.shape[:2], dtype=bool)
+        nbr_idx, nbr_valid = _bnt(pos, mask, k=4, xp=np)
+        out = neighbour_survival_curve(nbr_idx, nbr_valid, mask, np.array([1, 3]), np)
+        assert np.allclose(out, 1.0)
+
+
+@pytest.mark.unit
+class TestLocalDensity:
+    def test_uniform_cluster_returns_finite(self):
+        rng = np.random.default_rng(1)
+        T, N = 1, 30
+        pos = rng.uniform(0, 10, size=(T, N, 3))
+        mask = np.ones((T, N), dtype=bool)
+        rho = local_density_per_time(pos, mask, k=4, xp=np)
+        assert rho.shape == (N,)
+        finite = rho[np.isfinite(rho)]
+        assert finite.size > 0
+        assert (finite > 0).all()
+
+
+@pytest.mark.unit
+class TestVelocityGradient:
+    def test_uniform_extension_recovers_divergence(self):
+        # v(r) = epsilon * r => L = epsilon * I => divergence = 3 * epsilon.
+        rng = np.random.default_rng(2)
+        N = 30
+        epsilon = 0.05
+        T = 1
+        pos = np.zeros((T, N, 3))
+        vel = np.zeros((T, N, 3))
+        pos[0] = rng.uniform(-5, 5, size=(N, 3))
+        vel[0] = epsilon * pos[0]
+        mask = np.ones((T, N), dtype=bool)
+        nbr_idx, nbr_valid = _bnt(pos, mask, k=8, xp=np)
+        out = velocity_gradient_per_cell(pos, vel, mask, nbr_idx, nbr_valid, xp=np)
+        div = out["divergence_per_cell"][0]
+        finite = div[np.isfinite(div)]
+        assert finite.size > 0
+        assert np.allclose(finite, 3.0 * epsilon, atol=1e-6)
+
+    def test_pure_rotation_gives_vorticity(self):
+        # v(r) = omega x r with omega = (omega_z, 0, 0) (axes are z, y, x).
+        # In our axis convention, rotation about z means:
+        #   v_y =  omega * x,  v_x = -omega * y, v_z = 0
+        # vorticity_z = dv_y/dx - dv_x/dy = omega - (-omega) = 2*omega.
+        rng = np.random.default_rng(3)
+        N = 30
+        omega = 0.1
+        T = 1
+        pos = np.zeros((T, N, 3))
+        vel = np.zeros((T, N, 3))
+        pos[0] = rng.uniform(-5, 5, size=(N, 3))
+        vel[0, :, 1] = omega * pos[0, :, 2]  # v_y = omega * x
+        vel[0, :, 2] = -omega * pos[0, :, 1]  # v_x = -omega * y
+        mask = np.ones((T, N), dtype=bool)
+        nbr_idx, nbr_valid = _bnt(pos, mask, k=8, xp=np)
+        out = velocity_gradient_per_cell(pos, vel, mask, nbr_idx, nbr_valid, xp=np)
+        vz = out["vorticity_z_per_cell"][0]
+        finite = vz[np.isfinite(vz)]
+        assert finite.size > 0
+        assert np.allclose(finite, 2.0 * omega, atol=1e-6)
+        # Divergence should be ~zero for rigid rotation.
+        div = out["divergence_per_cell"][0]
+        assert np.allclose(div[np.isfinite(div)], 0.0, atol=1e-6)
+
+
+@pytest.mark.unit
+class TestCellAxesAndNematic:
+    def test_cell_axes_returns_normalised_unit_vector(self):
+        # 1x1x6 cube along x: long axis = x.
+        lbl = np.zeros((10, 10, 10), dtype=np.int32)
+        lbl[4:5, 4:5, 2:8] = 1
+        u, ar = cell_axes_from_label(lbl, label_id=1, voxel_size=(1.0, 1.0, 1.0))
+        assert ar > 1.5
+        # |u| ~ 1; dominant component should be x (axis 2).
+        assert abs(np.linalg.norm(u) - 1.0) < 1e-6
+        assert abs(u[2]) > 0.9
+
+    def test_nematic_order_aligned_axes_high_S(self):
+        u = np.tile(np.array([0.0, 0.0, 1.0]), (50, 1))
+        S = nematic_order_from_axes(u)
+        # Perfectly aligned uniaxial: S = 2/3.
+        assert S == pytest.approx(2 / 3, abs=1e-6)
+
+    def test_nematic_order_isotropic_low_S(self):
+        rng = np.random.default_rng(4)
+        u = rng.normal(size=(2000, 3))
+        S = nematic_order_from_axes(u)
+        # Random isotropic: S small.
+        assert S < 0.1
+
+
+@pytest.mark.unit
+class TestShapeIndexSummary:
+    def test_jamming_classification_fluid_when_above(self):
+        import pandas as pd
+
+        df = pd.DataFrame(
+            {
+                "shape_index": [P0_3D_THRESHOLD + 0.1, P0_3D_THRESHOLD + 0.2, P0_3D_THRESHOLD + 0.3],
+                "timepoint": [0, 0, 0],
+            }
+        )
+        out = shape_index_summary(df)
+        assert out["jamming_classification"] == "fluid"
+        assert out["fraction_above_p0"] == pytest.approx(1.0)
+
+    def test_jamming_classification_solid_when_below(self):
+        import pandas as pd
+
+        df = pd.DataFrame(
+            {
+                "shape_index": [P0_3D_THRESHOLD - 0.5, P0_3D_THRESHOLD - 0.3, P0_3D_THRESHOLD - 0.1],
+                "timepoint": [0, 0, 0],
+            }
+        )
+        out = shape_index_summary(df)
+        assert out["jamming_classification"] == "solid"
+        assert out["fraction_above_p0"] == pytest.approx(0.0)
+
+    def test_handles_empty(self):
+        out = shape_index_summary(None)
+        assert out["jamming_classification"] is None
+
+
+# ---------------------------------------------------------------------------
+# Registry consistency
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+class TestMetricRegistry:
+    # Pipeline-metadata / derived entries that inherit citations from their parents.
+    _NO_CITATION_OK: frozenset[str] = frozenset(
+        {
+            "timepoint",
+            "track_id",
+            "z, y, x",
+            "z_corr, y_corr, x_corr",
+            "r",
+            "erz, ery, erx",
+            "vz, vy, vx",
+            "v",
+            "vr",
+            "vt",
+            "voxel_size_zyx_um",
+            "backend",
+            "median_nn_distance",
+            "a_length_for_Q",
+            "timepoints_analyzed",
+            "total_tracks",
+            "metrics_to_compute",
+            # Derived scalars whose parent metric carries the citation.
+            "alpha_from_MSD",
+            "c_from_MSD",
+            "tau_alpha_from_Q",
+            "persistence_length",
+            "vorticity_z_per_cell",
+            "shape_index_iqr_per_time",
+            "fraction_above_p0",
+            "jamming_classification",
+            # v3.1 geometry / pipeline-config keys (no canonical citation).
+            "sphere_centre_zyx",
+            "distance_to_sphere",
+            "max_off_sphere_um",
+            "drift_removal_mode",
+            "reference_track_ids",
+            "predictions_csv",
+            "reference_classes",
+            "vac_min_track_length",
+            "use_geodesic",
+        }
+    )
+
+    @staticmethod
+    def _citation_keys(text: str) -> list[str]:
+        """Extract citation keys [Word+YYYY] / [WordYYYY], ignoring math brackets."""
+        import re
+
+        out: list[str] = []
+        for cite in re.findall(r"\[([^\]]+)\]", text):
+            for sub in cite.split(","):
+                sub = sub.strip()
+                # A citation key is alphanumerics, possibly with '+', and
+                # contains at least one digit (the year). Bracketed math like
+                # ``[r, r+dr]`` or ``[0]`` lacks letters or has only digits.
+                if re.fullmatch(r"[A-Za-z][A-Za-z0-9+]*\d{4}", sub):
+                    out.append(sub)
+        return out
+
+    def test_every_definition_has_citation_or_is_pipeline_metadata(self):
+        missing = []
+        for k, v in METRIC_DEFINITIONS.items():
+            if k in self._NO_CITATION_OK:
+                continue
+            if not self._citation_keys(v):
+                missing.append(k)
+        assert not missing, f"Metrics missing citations: {missing}"
+
+    def test_every_citation_key_resolves_to_a_reference(self):
+        import re
+
+        ref_keys = set()
+        for r in REFERENCES:
+            m = re.match(r"\[([^\]]+)\]", r)
+            if m:
+                ref_keys.add(m.group(1))
+        missing = []
+        for k, v in METRIC_DEFINITIONS.items():
+            for sub in self._citation_keys(v):
+                if sub not in ref_keys:
+                    missing.append((k, sub))
+        assert not missing, f"Citations not in REFERENCES: {missing}"
+
+    def test_plugin_exposes_metric_definitions(self):
+        from bfs2.plugins.plugin_spheroid_fluidization import SpheroidFluidizationPlugin
+
+        plugin = SpheroidFluidizationPlugin()
+        assert plugin.metric_definitions is METRIC_DEFINITIONS
+
+
+# ---------------------------------------------------------------------------
+# End-to-end integration: every new metric runs without error
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.integration
+class TestEndToEndAllNewMetrics:
+    def test_pipeline_emits_all_new_summary_keys(self, tmp_path):
+        from bfs2.plugins.plugin_spheroid_fluidization import (
+            _run_fluidization_analysis,
+        )
+
+        pos = _ballistic_positions(T=30, N=30, vel=1.0)
+        path = _write_tracks_json(tmp_path / "tracks.json", pos)
+        tables = tmp_path / "tables"
+        meta = tmp_path / "meta"
+        tables.mkdir()
+        meta.mkdir()
+        out = _run_fluidization_analysis(
+            tracks_path=path,
+            nuclei_dir=None,
+            nuclei_template=None,
+            cells_dir=None,
+            cells_template=None,
+            t_start=0,
+            t_end=None,
+            k_neighbors=6,
+            a_fraction=0.3,
+            voxel_zyx=(1.0, 1.0, 1.0),
+            tables_dir=tables,
+            metadata_dir=meta,
+            xp=np,
+            max_off_sphere=0.0,
+        )
+        s = out["summary"]
+        # New summary keys present.
+        for key in (
+            "D_eff",
+            "tau_cage",
+            "tau_alpha_from_Fs",
+            "tau_alpha_from_Q",
+            "fs_qstar",
+            "persistence_time",
+            "persistence_length",
+            "mean_speed",
+            "mean_divergence",
+            "mean_shear_rate",
+            "mean_vorticity_magnitude",
+            "mean_vorticity_z",
+            "mean_local_density",
+            "mean_Q4",
+            "mean_Q6",
+            "p0_threshold",
+            "metric_families_computed",
+        ):
+            assert key in s, f"Missing summary key: {key}"
+        # Ballistic fixture: alpha ~ 2, fs decays, D_eff finite.
+        assert s["alpha_from_MSD"] == pytest.approx(2.0, abs=0.1)
+        # CSVs written.
+        assert (tables / "fs_curve.csv").exists()
+        assert (tables / "neighbour_survival.csv").exists()
+        assert (tables / "g_of_r.csv").exists()
+
+
+@pytest.mark.unit
+class TestDocsConsistency:
+    """Catch drift between code (METRIC_DEFINITIONS) and docs."""
+
+    DOCS_PATH = Path(__file__).resolve().parents[1] / "docs" / "plugins" / "spheroid_fluidization_metrics.md"
+
+    def test_docs_file_exists(self):
+        assert self.DOCS_PATH.exists(), f"Missing docs file: {self.DOCS_PATH}"
+
+    def test_every_reference_appears_in_docs(self):
+        text = self.DOCS_PATH.read_text(encoding="utf-8")
+        import re
+
+        ref_keys = set()
+        for r in REFERENCES:
+            m = re.match(r"\[([^\]]+)\]", r)
+            if m:
+                ref_keys.add(m.group(1))
+        missing = sorted(k for k in ref_keys if f"[{k}]" not in text)
+        assert not missing, f"References missing from docs: {missing}"
+
+    def test_every_metric_family_section_present(self):
+        text = self.DOCS_PATH.read_text(encoding="utf-8")
+        for header in (
+            "## Kinematics",
+            "## Glassy dynamics",
+            "## Velocity field & collective motion",
+            "## Rearrangement",
+            "## Vertex / shape physics",
+            "## Structural / packing",
+            "## Output files",
+            "## References",
+        ):
+            assert header in text, f"Docs missing section: {header!r}"
+
+
+# =========================================================================
+# v3.1 collab additions: sphere geometry, drift modes, geodesic, extras
+# =========================================================================
+
+# Intentional mid-file imports: the symbols below were introduced in the
+# v3.1 collaborator-driven additions and are grouped here next to their
+# tests so the version boundary stays visible.
+from bfs2.plugins._fluidization_geometry import (  # noqa: E402
+    cartesian_to_latlon,
+    fit_sphere,
+    geodesic_distance_matrix,
+    helmholtz_decompose_latlon,
+    kabsch_rotation,
+    project_to_tangent,
+    rigid_body_rotation_drift,
+    tangent_basis,
+)
+from bfs2.plugins._fluidization_kernels import (  # noqa: E402
+    apparent_drift_fraction_per_time,
+    cumulative_matched_translation,
+    spherical_flow_field,
+    spheroid_eccentricity_per_time,
+    velocity_orientation_correlation,
+    velocity_pdf,
+)
+
+
+def _spherical_shell_positions(
+    T: int = 5, N: int = 80, radius: float = 20.0, centre=(0.0, 0.0, 0.0), seed: int = 0
+) -> np.ndarray:
+    """Random points uniformly distributed on a sphere of given radius."""
+    rng = np.random.default_rng(seed)
+    pos = np.empty((T, N, 3), dtype=float)
+    for t in range(T):
+        # Sample uniformly on sphere via 3D Gaussian + normalize.
+        v = rng.normal(size=(N, 3))
+        v /= np.linalg.norm(v, axis=1, keepdims=True)
+        pos[t] = centre + radius * v
+    return pos
+
+
+@pytest.mark.unit
+class TestFitSphere:
+    def test_recovers_known_radius(self):
+        rng = np.random.default_rng(0)
+        R_true = 17.5
+        centre_true = np.array([1.0, -2.0, 3.0])
+        v = rng.normal(size=(200, 3))
+        v /= np.linalg.norm(v, axis=1, keepdims=True)
+        pts = centre_true + R_true * v
+        centre, R, residuals = fit_sphere(pts)
+        assert R == pytest.approx(R_true, rel=0.01)
+        assert np.allclose(centre, centre_true, atol=0.1)
+        assert np.allclose(residuals, 0.0, atol=1e-6)
+
+    def test_too_few_points_returns_nan(self):
+        centre, R, residuals = fit_sphere(np.zeros((3, 3)))
+        assert np.isnan(R)
+
+
+@pytest.mark.unit
+class TestLatLonAndTangent:
+    def test_round_trip_north_pole(self):
+        # Point at +z relative to origin: lat = 90, undefined lon -> arctan2(0, 0) = 0.
+        lat, lon = cartesian_to_latlon(np.array([[1.0, 0.0, 0.0]]), np.zeros(3))
+        assert lat[0] == pytest.approx(90.0, abs=1e-6)
+
+    def test_tangent_basis_orthonormal(self):
+        rng = np.random.default_rng(0)
+        v = rng.normal(size=(20, 3))
+        v /= np.linalg.norm(v, axis=1, keepdims=True)
+        pts = 10.0 * v
+        e_lat, e_lon = tangent_basis(pts, np.zeros(3))
+        # Both should be unit vectors at non-pole points.
+        norms_lat = np.linalg.norm(e_lat, axis=1)
+        norms_lon = np.linalg.norm(e_lon, axis=1)
+        # Drop poles where r_xy = 0 (e_lat / e_lon zeroed out).
+        nonzero = (norms_lat > 0.5) & (norms_lon > 0.5)
+        assert nonzero.sum() > 10
+        assert np.allclose(norms_lat[nonzero], 1.0, atol=1e-6)
+        assert np.allclose(norms_lon[nonzero], 1.0, atol=1e-6)
+        # Orthogonal.
+        dots = (e_lat * e_lon).sum(axis=1)
+        assert np.allclose(dots[nonzero], 0.0, atol=1e-6)
+
+
+@pytest.mark.unit
+class TestGeodesicDistance:
+    def test_antipodal_distance(self):
+        R = 10.0
+        pts = np.array([[R, 0, 0], [-R, 0, 0]])
+        D = geodesic_distance_matrix(pts, np.zeros(3), R)
+        # Antipodal points: s = pi * R.
+        assert D[0, 1] == pytest.approx(np.pi * R, abs=1e-6)
+        assert D[0, 0] == pytest.approx(0.0, abs=1e-6)
+
+
+@pytest.mark.unit
+class TestKabschAndRigidBodyDrift:
+    def test_kabsch_recovers_rotation(self):
+        rng = np.random.default_rng(0)
+        P = rng.normal(size=(20, 3))
+        # Apply a known rotation about z by 30 degrees.
+        theta = np.pi / 6
+        R_true = np.array([[1, 0, 0], [0, np.cos(theta), -np.sin(theta)], [0, np.sin(theta), np.cos(theta)]])
+        Q = (R_true @ P.T).T
+        R_fit = kabsch_rotation(P, Q)
+        assert np.allclose(R_fit, R_true, atol=1e-6)
+
+    def test_rigid_body_drift_zero_for_pure_rotation(self):
+        rng = np.random.default_rng(1)
+        P = rng.normal(size=(20, 3))
+        theta = np.pi / 6
+        R = np.array([[1, 0, 0], [0, np.cos(theta), -np.sin(theta)], [0, np.sin(theta), np.cos(theta)]])
+        Q = (R @ P.T).T
+        # The rotation drift IS the entire displacement; subtracting it
+        # leaves zero residual.
+        rot_disp = rigid_body_rotation_drift(P, Q, np.zeros(3))
+        actual_disp = Q - P
+        residual = actual_disp - rot_disp
+        assert np.allclose(residual, 0.0, atol=1e-6)
+
+
+@pytest.mark.unit
+class TestHelmholtz:
+    def test_uniform_flow_zero_divergence_curl(self):
+        # Uniform tangent flow around the equator: v_lon = const, v_lat = 0.
+        # Both div and curl should be ~zero (small numerical residuals).
+        n_lat, n_lon = 18, 36
+        lats = np.linspace(-90 + 5, 90 - 5, n_lat)
+        lons = np.linspace(-180 + 5, 180 - 5, n_lon)
+        v_lat = np.zeros((n_lat, n_lon))
+        v_lon = np.ones((n_lat, n_lon))
+        div, curl = helmholtz_decompose_latlon(v_lat, v_lon, lats, lons, radius=10.0)
+        # v_lon constant -> dv_lon/dlon = 0; dv_lat/dlat = 0; tan(lat)*v_lat = 0.
+        # Div should be zero.
+        assert np.nanmax(np.abs(div)) < 1e-6
+        # Curl from constant flow on a sphere isn't strictly zero (geometric
+        # term), but central differences over a constant give zero.
+        assert np.nanmax(np.abs(curl)) < 1e-6
+
+
+@pytest.mark.unit
+class TestVelocityPDFKernel:
+    def test_returns_density_normalised(self):
+        import pandas as pd
+
+        df = pd.DataFrame({"v": np.array([0.5, 1.0, 1.5, 2.0, 2.5])})
+        bins = np.linspace(0, 3, 7)
+        centres, density = velocity_pdf(df, bins)
+        assert centres.shape == (6,)
+        # density-normalised: sum(density * dx) ~ 1
+        dx = bins[1] - bins[0]
+        assert (density * dx).sum() == pytest.approx(1.0, abs=1e-6)
+
+
+@pytest.mark.unit
+class TestCumulativeMatchedTranslation:
+    def test_uniform_drift_recovered(self):
+        T, N = 5, 10
+        pos = np.zeros((T, N, 3), dtype=float)
+        # Drift +1 in x per frame.
+        for t in range(T):
+            pos[t, :, 2] = float(t)
+        mask = np.ones((T, N), dtype=bool)
+        cum = cumulative_matched_translation(pos, mask)
+        # Each frame mean displacement = (0, 0, 1); cumulative at t=4 = (0,0,4).
+        assert cum[-1, 2] == pytest.approx(4.0)
+        assert cum[-1, 0] == pytest.approx(0.0)
+
+
+@pytest.mark.unit
+class TestApparentDriftFraction:
+    def test_coherent_translation_one(self):
+        T, N = 3, 8
+        vel = np.zeros((T, N, 3), dtype=float)
+        vel[..., 2] = 1.0
+        mask = np.ones((T, N), dtype=bool)
+        out = apparent_drift_fraction_per_time(vel, mask, np)
+        assert np.allclose(out, 1.0)
+
+    def test_isotropic_low(self):
+        rng = np.random.default_rng(2)
+        T, N = 1, 1000
+        v = rng.normal(size=(T, N, 3))
+        mask = np.ones((T, N), dtype=bool)
+        out = apparent_drift_fraction_per_time(v, mask, np)
+        assert out[0] < 0.1
+
+
+@pytest.mark.unit
+class TestSpheroidEccentricity:
+    def test_sphere_low_eccentricity(self):
+        # Need many points: sqrt(1 - lambda3/lambda1) is sensitive to
+        # small per-axis fluctuations, so a thin shell needs N >> 1000.
+        pos = _spherical_shell_positions(T=2, N=2000, radius=10.0)
+        mask = np.ones(pos.shape[:2], dtype=bool)
+        out = spheroid_eccentricity_per_time(pos, mask)
+        ecc = out[:, 3]
+        assert np.all(np.isfinite(ecc))
+        assert np.max(ecc) < 0.3
+
+
+@pytest.mark.unit
+class TestSphericalFlowField:
+    def test_uniform_eastward_flow(self):
+        pos = _spherical_shell_positions(T=1, N=300, radius=10.0)
+        # Build velocity = e_lon at each point (uniform eastward flow).
+        from bfs2.plugins._fluidization_geometry import tangent_basis as tb
+
+        _, e_lon = tb(pos[0], np.zeros(3))
+        vel = e_lon[None, :, :]
+        sff = spherical_flow_field([pos[0]], [vel[0]], [np.zeros(3)], n_lat=12, n_lon=24)
+        # v_lon should average to ~1, v_lat to ~0 in well-populated bins.
+        finite = np.isfinite(sff["v_lon_mean"])
+        if finite.any():
+            assert np.nanmean(sff["v_lon_mean"]) > 0.5
+            assert abs(np.nanmean(sff["v_lat_mean"])) < 0.3
+
+
+@pytest.mark.unit
+class TestVelocityOrientationCorrelation:
+    def test_aligned_flow_high_correlation(self):
+        rng = np.random.default_rng(3)
+        T, N = 1, 30
+        pos = rng.uniform(0, 10, size=(T, N, 3))
+        vel = np.zeros((T, N, 3))
+        vel[..., 2] = 1.0
+        mask = np.ones((T, N), dtype=bool)
+        bins = np.linspace(0, 20, 11)
+        out = velocity_orientation_correlation(pos, vel, mask, bins, np)
+        finite = out[np.isfinite(out)]
+        assert finite.size > 0
+        assert np.allclose(finite, 1.0, atol=1e-6)
+
+
+@pytest.mark.unit
+class TestPluginV31Widgets:
+    def test_new_widgets_present(self):
+        plugin = SpheroidFluidizationPlugin()
+        keys = {w.key for w in plugin.get_widgets()}
+        for k in (
+            "fit_sphere",
+            "max_off_sphere_um",
+            "drift_removal_mode",
+            "reference_track_ids",
+            "vac_min_track_length",
+        ):
+            assert k in keys, f"Missing widget: {k}"
+
+
+@pytest.mark.integration
+class TestPipelineV31EmitsNewOutputs:
+    def test_pipeline_writes_new_csvs(self, tmp_path):
+        from bfs2.plugins.plugin_spheroid_fluidization import _run_fluidization_analysis
+
+        # Use a real spherical shell so geodesic / spherical metrics fire.
+        pos = _spherical_shell_positions(T=8, N=80, radius=15.0)
+        # Add small per-cell tangential drift over time.
+        pos = pos + 0.1 * np.arange(8, dtype=float)[:, None, None] * np.array([0, 1, 0])
+        path = _write_tracks_json(tmp_path / "tracks.json", pos)
+        tables = tmp_path / "tables"
+        meta = tmp_path / "meta"
+        tables.mkdir()
+        meta.mkdir()
+        out = _run_fluidization_analysis(
+            tracks_path=path,
+            nuclei_dir=None,
+            nuclei_template=None,
+            cells_dir=None,
+            cells_template=None,
+            t_start=0,
+            t_end=None,
+            k_neighbors=6,
+            a_fraction=0.3,
+            voxel_zyx=(1.0, 1.0, 1.0),
+            tables_dir=tables,
+            metadata_dir=meta,
+            xp=np,
+            fit_sphere_flag=True,
+            max_off_sphere=0.0,  # don't drop on this synthetic shell
+        )
+        # Sphere fit + diagnostics CSVs.
+        for name in (
+            "sphere_fit_per_time.csv",
+            "velocity_pdf.csv",
+            "cumulative_translation.csv",
+            "apparent_drift_fraction.csv",
+            "spheroid_eccentricity_per_time.csv",
+            "vac_variants.csv",
+            "Cvv_geodesic.csv",
+            "g_of_r_geodesic.csv",
+            "C_long_geodesic.csv",
+            "spherical_flow_field.csv",
+            "helmholtz_decomposition.csv",
+            "velocity_orientation_correlation.csv",
+        ):
+            assert (tables / name).exists(), f"Missing output: {name}"
+        # Summary should report sphere geometry.
+        s = out["summary"]
+        assert s["fit_sphere"] is True
+        assert s["mean_sphere_radius"] is not None
+        assert s["mean_sphere_radius"] == pytest.approx(15.0, abs=1.0)
+
+
+@pytest.mark.integration
+class TestDriftRemovalReferenceTracks:
+    def test_reference_tracks_subtract_known_drift(self, tmp_path):
+        # Build cells with per-frame drift = (0, 0, 0.5) and one reference
+        # track that has *only* the drift. After reference-track removal
+        # the per-frame mean position of the non-reference cells should
+        # equal their initial mean.
+        rng = np.random.default_rng(0)
+        T, N = 6, 12
+        starts = rng.uniform(-2, 2, size=(N, 3))
+        drift = np.array([0.0, 0.0, 0.5])
+        pos = np.empty((T, N, 3), dtype=float)
+        for t in range(T):
+            pos[t] = starts + t * drift
+        # Mark cell 0 as the reference (it has only drift -- which is true
+        # of all cells in this construction).
+        path = _write_tracks_json(tmp_path / "tracks.json", pos)
+        tables = tmp_path / "tables"
+        meta = tmp_path / "meta"
+        tables.mkdir()
+        meta.mkdir()
+        from bfs2.plugins.plugin_spheroid_fluidization import _run_fluidization_analysis
+
+        _ = _run_fluidization_analysis(
+            tracks_path=path,
+            nuclei_dir=None,
+            nuclei_template=None,
+            cells_dir=None,
+            cells_template=None,
+            t_start=0,
+            t_end=None,
+            k_neighbors=4,
+            a_fraction=0.3,
+            voxel_zyx=(1.0, 1.0, 1.0),
+            tables_dir=tables,
+            metadata_dir=meta,
+            xp=np,
+            drift_mode="reference_tracks",
+            reference_track_ids=[0],
+            max_off_sphere=0.0,
+        )
+        import pandas as pd
+
+        df = pd.read_csv(tables / "tracks_corrected_with_velocities.csv")
+        # After removing drift via the reference track, *_corr should be
+        # frame-independent (each cell's drift-corrected position equals
+        # its starting position).
+        for tid in df["track_id"].unique():
+            sub = df[df["track_id"] == tid].sort_values("timepoint")
+            # Each axis should be near-constant across time.
+            for col in ("z_corr", "y_corr", "x_corr"):
+                std = sub[col].std()
+                assert std < 1e-6, f"track {tid}, col {col}: std = {std}"

@@ -51,7 +51,7 @@ Example (scikit-learn CPU)
 """
 
 # Core imports that don't require sklearn
-from .annotation_manager import AnnotationManager as CellAnnotationManager
+from .annotation_manager import CellAnnotation, CellAnnotationManager
 from .annotations import (
     DEFAULT_MITOTIC_STAGES,
     AnnotationClass,
@@ -97,8 +97,10 @@ except ImportError:
     AVAILABLE_CLASSIFIERS = {}
     ClassifierTrainer = None
     GPURidgeClassifierCV = None
+
     def check_gpu_ridge_available() -> bool:
         return False
+
     validate_class_distribution = None
     FeatureLoader = None
     BatchClassifier = None
@@ -132,6 +134,7 @@ __all__ = [
     "plot_feature_importance",
     "plot_class_distribution",
     # scikit-learn based
+    "CellAnnotation",
     "CellAnnotationManager",
     "FeatureLoader",
     "ClassifierTrainer",
