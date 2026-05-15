@@ -702,13 +702,15 @@
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-batch-batch-processing-from-csv">bfs batch - Batch Processing from CSV</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-segment-segmentation">bfs segment - Segmentation</a>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-preprocess-preprocessing">bfs preprocess - Preprocessing</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-track-tracking">bfs track - Tracking</a>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-segment-segmentation">bfs segment - Segmentation</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-features-feature-extraction">bfs features - Feature Extraction</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-classify-classification">bfs classify - Classification</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-track-tracking">bfs track - Tracking</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-postprocess-ome-zarr-conversion-manifest">bfs postprocess - OME-Zarr Conversion &amp; Manifest</a>
     </li>
@@ -718,9 +720,13 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-service-rest-api-server">bfs service - REST API Server</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-beaker-ai2-beaker-cluster-commands">bfs beaker - AI2 Beaker Cluster Commands</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-info-bfs-version">bfs info / bfs version</a>
     </li>
         </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#gpu-options">GPU Options</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#file-formats">File Formats</a>
         <ul>
@@ -736,13 +742,17 @@
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="../cli/#example-1-full-pipeline">Example 1: Full Pipeline</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../cli/#example-2-segmentation-tracking-only">Example 2: Segmentation + Tracking Only</a>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#example-2-segmentation-features-tracking">Example 2: Segmentation + Features + Tracking</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../cli/#example-3-postprocessing-only">Example 3: Postprocessing Only</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../cli/#example-4-classification-after-features">Example 4: Classification After Features</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../cli/#example-5-standalone-commands">Example 5: Standalone Commands</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#example-6-distributed-processing-with-beaker">Example 6: Distributed Processing with Beaker</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#example-7-manual-sharding-without-beaker">Example 7: Manual Sharding (without Beaker)</a>
     </li>
         </ul>
     </li>
@@ -1520,15 +1530,33 @@
               <ul>
                   <li class="toctree-l1"><a class="reference internal" href="../CHANGELOG/">Changelog</a>
     <ul>
-    <li class="toctree-l2"><a class="reference internal" href="../CHANGELOG/#220-2026-04-09">2.2.0 (2026-04-09)</a>
+    <li class="toctree-l2"><a class="reference internal" href="../CHANGELOG/#240-2026-04-10">2.4.0 (2026-04-10)</a>
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#added">Added</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#fixed">Fixed</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#documentation">Documentation</a>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../CHANGELOG/#230-2026-04-10">2.3.0 (2026-04-10)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#added_1">Added</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#fixed_1">Fixed</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#testing">Testing</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../CHANGELOG/#220-2026-04-09">2.2.0 (2026-04-09)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#added_2">Added</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#fixed_2">Fixed</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#documentation">Documentation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#testing_1">Testing</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#cicd">CI/CD</a>
     </li>
@@ -1536,11 +1564,11 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../CHANGELOG/#215-2026-04-08">2.1.5 (2026-04-08)</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#fixed_1">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#fixed_3">Fixed</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#performance">Performance</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#testing_1">Testing</a>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#testing_2">Testing</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#cicd_1">CI/CD</a>
     </li>
@@ -1548,7 +1576,7 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../CHANGELOG/#214-2026-04-07">2.1.4 (2026-04-07)</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#fixed_2">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#fixed_4">Fixed</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#performance_1">Performance</a>
     </li>
@@ -1556,21 +1584,21 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../CHANGELOG/#213-2026-04-07">2.1.3 (2026-04-07)</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#fixed_3">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#fixed_5">Fixed</a>
     </li>
         </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../CHANGELOG/#212-2026-04-07">2.1.2 (2026-04-07)</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#fixed_4">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#fixed_6">Fixed</a>
     </li>
         </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../CHANGELOG/#211-2026-04-07">2.1.1 (2026-04-07)</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#fixed_5">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#fixed_7">Fixed</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#testing_2">Testing</a>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#testing_3">Testing</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#cicd_2">CI/CD</a>
     </li>
@@ -1578,15 +1606,15 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../CHANGELOG/#210-2026-04-07">2.1.0 (2026-04-07)</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#added_1">Added</a>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#added_3">Added</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#fixed_6">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#fixed_8">Fixed</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#performance_2">Performance</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#documentation_1">Documentation</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#testing_3">Testing</a>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#testing_4">Testing</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#cicd_3">CI/CD</a>
     </li>
@@ -1596,9 +1624,9 @@
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#breaking-changes">Breaking Changes</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#added_2">Added</a>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#added_4">Added</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#fixed_7">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#fixed_9">Fixed</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#changed">Changed</a>
     </li>
@@ -1606,17 +1634,17 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#documentation_2">Documentation</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#testing_4">Testing</a>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#testing_5">Testing</a>
     </li>
         </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../CHANGELOG/#200-2025-12-02">[2.0.0] - 2025-12-02</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#added_3">Added</a>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#added_5">Added</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#changed_1">Changed</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#fixed_8">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#fixed_10">Fixed</a>
     </li>
         </ul>
     </li>
@@ -1724,7 +1752,11 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../about/#version-history">Version History</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../about/#v200-current">v2.0.0 (Current)</a>
+    <li class="toctree-l3"><a class="reference internal" href="../about/#v220-current">v2.2.0 (Current)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../about/#v21x">v2.1.x</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../about/#v200">v2.0.0</a>
     </li>
         </ul>
     </li>
@@ -1808,11 +1840,11 @@
 <p>Configure ROI detection channel</p>
 </li>
 <li>
-<p><strong>Track &amp; Features:</strong></p>
+<p><strong>Features &amp; Track:</strong></p>
 </li>
-<li>Configure tracking method and search radius</li>
+<li>Select feature channels and metrics</li>
 <li>
-<p>Select feature channels and metrics</p>
+<p>Configure tracking method and search radius</p>
 </li>
 <li>
 <p><strong>Save Parameters:</strong></p>
@@ -1825,7 +1857,7 @@
 <a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>
 <a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="c1"># Run the batch pipeline with the saved parameters</span>
 <a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>bfs<span class="w"> </span>batch<span class="w"> </span>configs/processing_parameters.csv<span class="w"> </span>data/file_list.csv<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,track,features<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,features,track<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="w">  </span>--output-dir<span class="w"> </span>project/<span class="w"> </span>--gpu
 </code></pre></div>
 <h3 id="4-view-results">4. View Results<a class="headerlink" href="#4-view-results" title="Permanent link">&para;</a></h3>
@@ -1857,15 +1889,15 @@
 - <strong>Features</strong>: Select channels and metrics
 - <strong>Save</strong>: Click "Save" to export all settings to <code>processing_parameters.csv</code></p>
 <h4 id="step-3-run-via-python-api">Step 3: Run via Python API<a class="headerlink" href="#step-3-run-via-python-api" title="Permanent link">&para;</a></h4>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">bfs2.api</span><span class="w"> </span><span class="kn">import</span> <span class="n">run_segmentation</span><span class="p">,</span> <span class="n">run_tracking</span><span class="p">,</span> <span class="n">run_features</span>
-<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">bfs2.types.requests</span><span class="w"> </span><span class="kn">import</span> <span class="n">SegmentationRequest</span><span class="p">,</span> <span class="n">TrackingRequest</span><span class="p">,</span> <span class="n">FeatureRequest</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">bfs2.api</span><span class="w"> </span><span class="kn">import</span> <span class="n">run_segmentation</span><span class="p">,</span> <span class="n">run_features</span><span class="p">,</span> <span class="n">run_tracking</span>
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">bfs2.types.requests</span><span class="w"> </span><span class="kn">import</span> <span class="n">SegmentationRequest</span><span class="p">,</span> <span class="n">FeatureRequest</span><span class="p">,</span> <span class="n">TrackingRequest</span>
 <a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
 <a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a>
 <a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="c1"># Segment nuclei</span>
 <a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="n">seg_request</span> <span class="o">=</span> <span class="n">SegmentationRequest</span><span class="p">(</span>
 <a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a>    <span class="n">input_path</span><span class="o">=</span><span class="n">Path</span><span class="p">(</span><span class="s2">&quot;data/experiment_001.nd2&quot;</span><span class="p">),</span>
-<a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a>    <span class="n">output_dir</span><span class="o">=</span><span class="n">Path</span><span class="p">(</span><span class="s2">&quot;output/segmentation&quot;</span><span class="p">),</span>
-<a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a>    <span class="n">channel</span><span class="o">=</span><span class="s2">&quot;DAPI&quot;</span><span class="p">,</span>
+<a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a>    <span class="n">channel</span><span class="o">=</span><span class="s2">&quot;DAPI&quot;</span><span class="p">,</span>
+<a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a>    <span class="n">output_dir</span><span class="o">=</span><span class="n">Path</span><span class="p">(</span><span class="s2">&quot;output/segmentation&quot;</span><span class="p">),</span>
 <a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a>    <span class="n">use_gpu</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
 <a id="__codelineno-5-11" name="__codelineno-5-11" href="#__codelineno-5-11"></a><span class="p">)</span>
 <a id="__codelineno-5-12" name="__codelineno-5-12" href="#__codelineno-5-12"></a><span class="n">seg_result</span> <span class="o">=</span> <span class="n">run_segmentation</span><span class="p">(</span><span class="n">seg_request</span><span class="p">)</span>
@@ -1873,30 +1905,32 @@
 <a id="__codelineno-5-14" name="__codelineno-5-14" href="#__codelineno-5-14"></a><span class="k">if</span> <span class="n">seg_result</span><span class="o">.</span><span class="n">success</span><span class="p">:</span>
 <a id="__codelineno-5-15" name="__codelineno-5-15" href="#__codelineno-5-15"></a>    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;Segmented </span><span class="si">{</span><span class="n">seg_result</span><span class="o">.</span><span class="n">num_objects</span><span class="si">}</span><span class="s2"> objects&quot;</span><span class="p">)</span>
 <a id="__codelineno-5-16" name="__codelineno-5-16" href="#__codelineno-5-16"></a>
-<a id="__codelineno-5-17" name="__codelineno-5-17" href="#__codelineno-5-17"></a><span class="c1"># Track nuclei over time</span>
-<a id="__codelineno-5-18" name="__codelineno-5-18" href="#__codelineno-5-18"></a><span class="n">track_request</span> <span class="o">=</span> <span class="n">TrackingRequest</span><span class="p">(</span>
-<a id="__codelineno-5-19" name="__codelineno-5-19" href="#__codelineno-5-19"></a>    <span class="n">input_path</span><span class="o">=</span><span class="n">Path</span><span class="p">(</span><span class="s2">&quot;output/segmentation&quot;</span><span class="p">),</span>
-<a id="__codelineno-5-20" name="__codelineno-5-20" href="#__codelineno-5-20"></a>    <span class="n">output_dir</span><span class="o">=</span><span class="n">Path</span><span class="p">(</span><span class="s2">&quot;output/tracking&quot;</span><span class="p">),</span>
-<a id="__codelineno-5-21" name="__codelineno-5-21" href="#__codelineno-5-21"></a><span class="p">)</span>
-<a id="__codelineno-5-22" name="__codelineno-5-22" href="#__codelineno-5-22"></a><span class="n">track_result</span> <span class="o">=</span> <span class="n">run_tracking</span><span class="p">(</span><span class="n">track_request</span><span class="p">)</span>
-<a id="__codelineno-5-23" name="__codelineno-5-23" href="#__codelineno-5-23"></a>
-<a id="__codelineno-5-24" name="__codelineno-5-24" href="#__codelineno-5-24"></a><span class="c1"># Extract features</span>
-<a id="__codelineno-5-25" name="__codelineno-5-25" href="#__codelineno-5-25"></a><span class="n">feat_request</span> <span class="o">=</span> <span class="n">FeatureRequest</span><span class="p">(</span>
-<a id="__codelineno-5-26" name="__codelineno-5-26" href="#__codelineno-5-26"></a>    <span class="n">input_path</span><span class="o">=</span><span class="n">Path</span><span class="p">(</span><span class="s2">&quot;output/tracking&quot;</span><span class="p">),</span>
-<a id="__codelineno-5-27" name="__codelineno-5-27" href="#__codelineno-5-27"></a>    <span class="n">output_dir</span><span class="o">=</span><span class="n">Path</span><span class="p">(</span><span class="s2">&quot;output/features&quot;</span><span class="p">),</span>
-<a id="__codelineno-5-28" name="__codelineno-5-28" href="#__codelineno-5-28"></a><span class="p">)</span>
-<a id="__codelineno-5-29" name="__codelineno-5-29" href="#__codelineno-5-29"></a><span class="n">feat_result</span> <span class="o">=</span> <span class="n">run_features</span><span class="p">(</span><span class="n">feat_request</span><span class="p">)</span>
+<a id="__codelineno-5-17" name="__codelineno-5-17" href="#__codelineno-5-17"></a><span class="c1"># Extract features (before tracking)</span>
+<a id="__codelineno-5-18" name="__codelineno-5-18" href="#__codelineno-5-18"></a><span class="n">feat_request</span> <span class="o">=</span> <span class="n">FeatureRequest</span><span class="p">(</span>
+<a id="__codelineno-5-19" name="__codelineno-5-19" href="#__codelineno-5-19"></a>    <span class="n">masks_dir</span><span class="o">=</span><span class="n">Path</span><span class="p">(</span><span class="s2">&quot;output/segmentation&quot;</span><span class="p">),</span>
+<a id="__codelineno-5-20" name="__codelineno-5-20" href="#__codelineno-5-20"></a>    <span class="n">raw_dir</span><span class="o">=</span><span class="n">Path</span><span class="p">(</span><span class="s2">&quot;data/experiment_001&quot;</span><span class="p">),</span>
+<a id="__codelineno-5-21" name="__codelineno-5-21" href="#__codelineno-5-21"></a>    <span class="n">channels</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;DAPI&quot;</span><span class="p">],</span>
+<a id="__codelineno-5-22" name="__codelineno-5-22" href="#__codelineno-5-22"></a>    <span class="n">output_dir</span><span class="o">=</span><span class="n">Path</span><span class="p">(</span><span class="s2">&quot;output/features&quot;</span><span class="p">),</span>
+<a id="__codelineno-5-23" name="__codelineno-5-23" href="#__codelineno-5-23"></a><span class="p">)</span>
+<a id="__codelineno-5-24" name="__codelineno-5-24" href="#__codelineno-5-24"></a><span class="n">feat_result</span> <span class="o">=</span> <span class="n">run_features</span><span class="p">(</span><span class="n">feat_request</span><span class="p">)</span>
+<a id="__codelineno-5-25" name="__codelineno-5-25" href="#__codelineno-5-25"></a>
+<a id="__codelineno-5-26" name="__codelineno-5-26" href="#__codelineno-5-26"></a><span class="c1"># Track nuclei over time</span>
+<a id="__codelineno-5-27" name="__codelineno-5-27" href="#__codelineno-5-27"></a><span class="n">track_request</span> <span class="o">=</span> <span class="n">TrackingRequest</span><span class="p">(</span>
+<a id="__codelineno-5-28" name="__codelineno-5-28" href="#__codelineno-5-28"></a>    <span class="n">masks_dir</span><span class="o">=</span><span class="n">Path</span><span class="p">(</span><span class="s2">&quot;output/segmentation&quot;</span><span class="p">),</span>
+<a id="__codelineno-5-29" name="__codelineno-5-29" href="#__codelineno-5-29"></a>    <span class="n">output_dir</span><span class="o">=</span><span class="n">Path</span><span class="p">(</span><span class="s2">&quot;output/tracking&quot;</span><span class="p">),</span>
+<a id="__codelineno-5-30" name="__codelineno-5-30" href="#__codelineno-5-30"></a><span class="p">)</span>
+<a id="__codelineno-5-31" name="__codelineno-5-31" href="#__codelineno-5-31"></a><span class="n">track_result</span> <span class="o">=</span> <span class="n">run_tracking</span><span class="p">(</span><span class="n">track_request</span><span class="p">)</span>
 </code></pre></div>
 <h4 id="step-4-or-run-via-cli">Step 4: Or Run via CLI<a class="headerlink" href="#step-4-or-run-via-cli" title="Permanent link">&para;</a></h4>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="c1"># Full pipeline on a single file</span>
 <a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>bfs<span class="w"> </span>pipeline<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="w">  </span>--input-path<span class="w"> </span>data/experiment_001.nd2<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,track,features<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,features,track<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="w">  </span>--output-dir<span class="w"> </span>output/
 <a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a>
 <a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a><span class="c1"># Or batch process multiple files</span>
 <a id="__codelineno-6-8" name="__codelineno-6-8" href="#__codelineno-6-8"></a>bfs<span class="w"> </span>batch<span class="w"> </span>configs/processing_parameters.csv<span class="w"> </span>configs/file_list.csv<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-6-9" name="__codelineno-6-9" href="#__codelineno-6-9"></a><span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,track,features<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-6-9" name="__codelineno-6-9" href="#__codelineno-6-9"></a><span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,features,track<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-6-10" name="__codelineno-6-10" href="#__codelineno-6-10"></a><span class="w">  </span>--output-dir<span class="w"> </span>output/<span class="w"> </span>--gpu
 </code></pre></div>
 <hr />
@@ -1907,7 +1941,7 @@
 <li><strong>Tune in GUI</strong> on a few timepoints</li>
 <li><strong>Save parameters</strong> to CSV</li>
 <li><strong>Create file list</strong> CSV with all files to process</li>
-<li><strong>Run headless</strong>: <code>bfs batch params.csv files.csv --stages preprocess,segment,track,features</code></li>
+<li><strong>Run headless</strong>: <code>bfs batch params.csv files.csv --stages preprocess,segment,features,track</code></li>
 </ol>
 <h3 id="workflow-2-single-file-processing">Workflow 2: Single File Processing<a class="headerlink" href="#workflow-2-single-file-processing" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="c1"># Individual stages</span>
@@ -1922,18 +1956,19 @@
 <a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
 <a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a>
 <a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a><span class="n">feat_request</span> <span class="o">=</span> <span class="n">FeatureRequest</span><span class="p">(</span>
-<a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a>    <span class="n">input_path</span><span class="o">=</span><span class="n">Path</span><span class="p">(</span><span class="s2">&quot;project/masks&quot;</span><span class="p">),</span>
-<a id="__codelineno-8-7" name="__codelineno-8-7" href="#__codelineno-8-7"></a>    <span class="n">output_dir</span><span class="o">=</span><span class="n">Path</span><span class="p">(</span><span class="s2">&quot;project/features&quot;</span><span class="p">),</span>
+<a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a>    <span class="n">masks_dir</span><span class="o">=</span><span class="n">Path</span><span class="p">(</span><span class="s2">&quot;project/segmented/DAPI&quot;</span><span class="p">),</span>
+<a id="__codelineno-8-7" name="__codelineno-8-7" href="#__codelineno-8-7"></a>    <span class="n">raw_dir</span><span class="o">=</span><span class="n">Path</span><span class="p">(</span><span class="s2">&quot;project/raw&quot;</span><span class="p">),</span>
 <a id="__codelineno-8-8" name="__codelineno-8-8" href="#__codelineno-8-8"></a>    <span class="n">channels</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;DAPI&quot;</span><span class="p">,</span> <span class="s2">&quot;GFP&quot;</span><span class="p">,</span> <span class="s2">&quot;mCherry&quot;</span><span class="p">],</span>
-<a id="__codelineno-8-9" name="__codelineno-8-9" href="#__codelineno-8-9"></a><span class="p">)</span>
-<a id="__codelineno-8-10" name="__codelineno-8-10" href="#__codelineno-8-10"></a><span class="n">result</span> <span class="o">=</span> <span class="n">run_features</span><span class="p">(</span><span class="n">feat_request</span><span class="p">)</span>
+<a id="__codelineno-8-9" name="__codelineno-8-9" href="#__codelineno-8-9"></a>    <span class="n">output_dir</span><span class="o">=</span><span class="n">Path</span><span class="p">(</span><span class="s2">&quot;project/features&quot;</span><span class="p">),</span>
+<a id="__codelineno-8-10" name="__codelineno-8-10" href="#__codelineno-8-10"></a><span class="p">)</span>
+<a id="__codelineno-8-11" name="__codelineno-8-11" href="#__codelineno-8-11"></a><span class="n">result</span> <span class="o">=</span> <span class="n">run_features</span><span class="p">(</span><span class="n">feat_request</span><span class="p">)</span>
 </code></pre></div>
 <hr />
 <h2 id="using-the-command-line">Using the Command Line<a class="headerlink" href="#using-the-command-line" title="Permanent link">&para;</a></h2>
 <h3 id="bfs-cli-commands">BFS CLI Commands<a class="headerlink" href="#bfs-cli-commands" title="Permanent link">&para;</a></h3>
 <p>BFS2 provides a unified <code>bfs</code> CLI entry point:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="c1"># Full pipeline</span>
-<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a>bfs<span class="w"> </span>pipeline<span class="w"> </span>input.nd2<span class="w"> </span>--stages<span class="w"> </span>preprocess,segment,track,features<span class="w"> </span>--output-dir<span class="w"> </span>output/
+<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a>bfs<span class="w"> </span>pipeline<span class="w"> </span>input.nd2<span class="w"> </span>--stages<span class="w"> </span>preprocess,segment,features,track<span class="w"> </span>--output-dir<span class="w"> </span>output/
 <a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a>
 <a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a><span class="c1"># Individual stages</span>
 <a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a>bfs<span class="w"> </span>preprocess<span class="w"> </span>input.nd2<span class="w"> </span>--output-dir<span class="w"> </span>output/
@@ -1941,7 +1976,7 @@
 <a id="__codelineno-9-7" name="__codelineno-9-7" href="#__codelineno-9-7"></a>bfs<span class="w"> </span>track<span class="w"> </span>--masks-dir<span class="w"> </span>output/masks/DAPI
 <a id="__codelineno-9-8" name="__codelineno-9-8" href="#__codelineno-9-8"></a>
 <a id="__codelineno-9-9" name="__codelineno-9-9" href="#__codelineno-9-9"></a><span class="c1"># Batch processing with CSV configuration</span>
-<a id="__codelineno-9-10" name="__codelineno-9-10" href="#__codelineno-9-10"></a>bfs<span class="w"> </span>batch<span class="w"> </span>params.csv<span class="w"> </span>dataset.csv<span class="w"> </span>--stages<span class="w"> </span>preprocess,segment,track,features<span class="w"> </span>--output-dir<span class="w"> </span>output/
+<a id="__codelineno-9-10" name="__codelineno-9-10" href="#__codelineno-9-10"></a>bfs<span class="w"> </span>batch<span class="w"> </span>params.csv<span class="w"> </span>dataset.csv<span class="w"> </span>--stages<span class="w"> </span>preprocess,segment,features,track<span class="w"> </span>--output-dir<span class="w"> </span>output/
 <a id="__codelineno-9-11" name="__codelineno-9-11" href="#__codelineno-9-11"></a>
 <a id="__codelineno-9-12" name="__codelineno-9-12" href="#__codelineno-9-12"></a><span class="c1"># System info and querying</span>
 <a id="__codelineno-9-13" name="__codelineno-9-13" href="#__codelineno-9-13"></a>bfs<span class="w"> </span>info

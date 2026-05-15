@@ -695,13 +695,15 @@
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/cli/#bfs-batch-batch-processing-from-csv">bfs batch - Batch Processing from CSV</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/cli/#bfs-segment-segmentation">bfs segment - Segmentation</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/cli/#bfs-preprocess-preprocessing">bfs preprocess - Preprocessing</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/cli/#bfs-track-tracking">bfs track - Tracking</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/cli/#bfs-segment-segmentation">bfs segment - Segmentation</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/cli/#bfs-features-feature-extraction">bfs features - Feature Extraction</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/cli/#bfs-classify-classification">bfs classify - Classification</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/cli/#bfs-track-tracking">bfs track - Tracking</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/cli/#bfs-postprocess-ome-zarr-conversion-manifest">bfs postprocess - OME-Zarr Conversion &amp; Manifest</a>
     </li>
@@ -711,9 +713,13 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/cli/#bfs-service-rest-api-server">bfs service - REST API Server</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/cli/#bfs-beaker-ai2-beaker-cluster-commands">bfs beaker - AI2 Beaker Cluster Commands</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/cli/#bfs-info-bfs-version">bfs info / bfs version</a>
     </li>
         </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/cli/#gpu-options">GPU Options</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/cli/#file-formats">File Formats</a>
         <ul>
@@ -729,13 +735,17 @@
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/cli/#example-1-full-pipeline">Example 1: Full Pipeline</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/cli/#example-2-segmentation-tracking-only">Example 2: Segmentation + Tracking Only</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/cli/#example-2-segmentation-features-tracking">Example 2: Segmentation + Features + Tracking</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/cli/#example-3-postprocessing-only">Example 3: Postprocessing Only</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/cli/#example-4-classification-after-features">Example 4: Classification After Features</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/cli/#example-5-standalone-commands">Example 5: Standalone Commands</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/cli/#example-6-distributed-processing-with-beaker">Example 6: Distributed Processing with Beaker</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/cli/#example-7-manual-sharding-without-beaker">Example 7: Manual Sharding (without Beaker)</a>
     </li>
         </ul>
     </li>
@@ -1513,15 +1523,33 @@
               <ul>
                   <li class="toctree-l1"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/">Changelog</a>
     <ul>
-    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#220-2026-04-09">2.2.0 (2026-04-09)</a>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#240-2026-04-10">2.4.0 (2026-04-10)</a>
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#added">Added</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#fixed">Fixed</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#documentation">Documentation</a>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#230-2026-04-10">2.3.0 (2026-04-10)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#added_1">Added</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#fixed_1">Fixed</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#testing">Testing</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#220-2026-04-09">2.2.0 (2026-04-09)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#added_2">Added</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#fixed_2">Fixed</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#documentation">Documentation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#testing_1">Testing</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#cicd">CI/CD</a>
     </li>
@@ -1529,11 +1557,11 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#215-2026-04-08">2.1.5 (2026-04-08)</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#fixed_1">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#fixed_3">Fixed</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#performance">Performance</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#testing_1">Testing</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#testing_2">Testing</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#cicd_1">CI/CD</a>
     </li>
@@ -1541,7 +1569,7 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#214-2026-04-07">2.1.4 (2026-04-07)</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#fixed_2">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#fixed_4">Fixed</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#performance_1">Performance</a>
     </li>
@@ -1549,21 +1577,21 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#213-2026-04-07">2.1.3 (2026-04-07)</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#fixed_3">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#fixed_5">Fixed</a>
     </li>
         </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#212-2026-04-07">2.1.2 (2026-04-07)</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#fixed_4">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#fixed_6">Fixed</a>
     </li>
         </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#211-2026-04-07">2.1.1 (2026-04-07)</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#fixed_5">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#fixed_7">Fixed</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#testing_2">Testing</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#testing_3">Testing</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#cicd_2">CI/CD</a>
     </li>
@@ -1571,15 +1599,15 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#210-2026-04-07">2.1.0 (2026-04-07)</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#added_1">Added</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#added_3">Added</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#fixed_6">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#fixed_8">Fixed</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#performance_2">Performance</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#documentation_1">Documentation</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#testing_3">Testing</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#testing_4">Testing</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#cicd_3">CI/CD</a>
     </li>
@@ -1589,9 +1617,9 @@
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#breaking-changes">Breaking Changes</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#added_2">Added</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#added_4">Added</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#fixed_7">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#fixed_9">Fixed</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#changed">Changed</a>
     </li>
@@ -1599,17 +1627,17 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#documentation_2">Documentation</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#testing_4">Testing</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#testing_5">Testing</a>
     </li>
         </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#200-2025-12-02">[2.0.0] - 2025-12-02</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#added_3">Added</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#added_5">Added</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#changed_1">Changed</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#fixed_8">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/CHANGELOG/#fixed_10">Fixed</a>
     </li>
         </ul>
     </li>
@@ -1717,7 +1745,11 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="/biofile-segmentation/about/#version-history">Version History</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/about/#v200-current">v2.0.0 (Current)</a>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/about/#v220-current">v2.2.0 (Current)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/about/#v21x">v2.1.x</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="/biofile-segmentation/about/#v200">v2.0.0</a>
     </li>
         </ul>
     </li>

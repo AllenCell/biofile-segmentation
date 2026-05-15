@@ -702,13 +702,15 @@
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="#bfs-batch-batch-processing-from-csv">bfs batch - Batch Processing from CSV</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="#bfs-segment-segmentation">bfs segment - Segmentation</a>
+    <li class="toctree-l3"><a class="reference internal" href="#bfs-preprocess-preprocessing">bfs preprocess - Preprocessing</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="#bfs-track-tracking">bfs track - Tracking</a>
+    <li class="toctree-l3"><a class="reference internal" href="#bfs-segment-segmentation">bfs segment - Segmentation</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#bfs-features-feature-extraction">bfs features - Feature Extraction</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#bfs-classify-classification">bfs classify - Classification</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#bfs-track-tracking">bfs track - Tracking</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#bfs-postprocess-ome-zarr-conversion-manifest">bfs postprocess - OME-Zarr Conversion &amp; Manifest</a>
     </li>
@@ -718,9 +720,13 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#bfs-service-rest-api-server">bfs service - REST API Server</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="#bfs-beaker-ai2-beaker-cluster-commands">bfs beaker - AI2 Beaker Cluster Commands</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="#bfs-info-bfs-version">bfs info / bfs version</a>
     </li>
         </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#gpu-options">GPU Options</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#file-formats">File Formats</a>
         <ul>
@@ -736,13 +742,17 @@
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="#example-1-full-pipeline">Example 1: Full Pipeline</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="#example-2-segmentation-tracking-only">Example 2: Segmentation + Tracking Only</a>
+    <li class="toctree-l3"><a class="reference internal" href="#example-2-segmentation-features-tracking">Example 2: Segmentation + Features + Tracking</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#example-3-postprocessing-only">Example 3: Postprocessing Only</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#example-4-classification-after-features">Example 4: Classification After Features</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#example-5-standalone-commands">Example 5: Standalone Commands</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#example-6-distributed-processing-with-beaker">Example 6: Distributed Processing with Beaker</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#example-7-manual-sharding-without-beaker">Example 7: Manual Sharding (without Beaker)</a>
     </li>
         </ul>
     </li>
@@ -1520,15 +1530,33 @@
               <ul>
                   <li class="toctree-l1"><a class="reference internal" href="../CHANGELOG/">Changelog</a>
     <ul>
-    <li class="toctree-l2"><a class="reference internal" href="../CHANGELOG/#220-2026-04-09">2.2.0 (2026-04-09)</a>
+    <li class="toctree-l2"><a class="reference internal" href="../CHANGELOG/#240-2026-04-10">2.4.0 (2026-04-10)</a>
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#added">Added</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#fixed">Fixed</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#documentation">Documentation</a>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../CHANGELOG/#230-2026-04-10">2.3.0 (2026-04-10)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#added_1">Added</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#fixed_1">Fixed</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#testing">Testing</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../CHANGELOG/#220-2026-04-09">2.2.0 (2026-04-09)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#added_2">Added</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#fixed_2">Fixed</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#documentation">Documentation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#testing_1">Testing</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#cicd">CI/CD</a>
     </li>
@@ -1536,11 +1564,11 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../CHANGELOG/#215-2026-04-08">2.1.5 (2026-04-08)</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#fixed_1">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#fixed_3">Fixed</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#performance">Performance</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#testing_1">Testing</a>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#testing_2">Testing</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#cicd_1">CI/CD</a>
     </li>
@@ -1548,7 +1576,7 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../CHANGELOG/#214-2026-04-07">2.1.4 (2026-04-07)</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#fixed_2">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#fixed_4">Fixed</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#performance_1">Performance</a>
     </li>
@@ -1556,21 +1584,21 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../CHANGELOG/#213-2026-04-07">2.1.3 (2026-04-07)</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#fixed_3">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#fixed_5">Fixed</a>
     </li>
         </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../CHANGELOG/#212-2026-04-07">2.1.2 (2026-04-07)</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#fixed_4">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#fixed_6">Fixed</a>
     </li>
         </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../CHANGELOG/#211-2026-04-07">2.1.1 (2026-04-07)</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#fixed_5">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#fixed_7">Fixed</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#testing_2">Testing</a>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#testing_3">Testing</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#cicd_2">CI/CD</a>
     </li>
@@ -1578,15 +1606,15 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../CHANGELOG/#210-2026-04-07">2.1.0 (2026-04-07)</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#added_1">Added</a>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#added_3">Added</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#fixed_6">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#fixed_8">Fixed</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#performance_2">Performance</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#documentation_1">Documentation</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#testing_3">Testing</a>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#testing_4">Testing</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#cicd_3">CI/CD</a>
     </li>
@@ -1596,9 +1624,9 @@
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#breaking-changes">Breaking Changes</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#added_2">Added</a>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#added_4">Added</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#fixed_7">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#fixed_9">Fixed</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#changed">Changed</a>
     </li>
@@ -1606,17 +1634,17 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#documentation_2">Documentation</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#testing_4">Testing</a>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#testing_5">Testing</a>
     </li>
         </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../CHANGELOG/#200-2025-12-02">[2.0.0] - 2025-12-02</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#added_3">Added</a>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#added_5">Added</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#changed_1">Changed</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#fixed_8">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="../CHANGELOG/#fixed_10">Fixed</a>
     </li>
         </ul>
     </li>
@@ -1724,7 +1752,11 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../about/#version-history">Version History</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../about/#v200-current">v2.0.0 (Current)</a>
+    <li class="toctree-l3"><a class="reference internal" href="../about/#v220-current">v2.2.0 (Current)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../about/#v21x">v2.1.x</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../about/#v200">v2.0.0</a>
     </li>
         </ul>
     </li>
@@ -1766,30 +1798,37 @@
               
                 <h1 id="bfs-20-cli-headless-pipeline-execution">BFS 2.0 CLI - Headless Pipeline Execution<a class="headerlink" href="#bfs-20-cli-headless-pipeline-execution" title="Permanent link">&para;</a></h1>
 <h2 id="overview">Overview<a class="headerlink" href="#overview" title="Permanent link">&para;</a></h2>
-<p>BFS 2.0 supports headless command-line execution for automated pipeline processing. This allows you to run pipeline stages (preprocessing, segmentation, tracking, feature extraction, classification, and postprocessing) without the Streamlit GUI.</p>
+<p>BFS 2.0 supports headless command-line execution for automated pipeline processing. This allows you to run pipeline stages (preprocessing, segmentation, feature extraction, classification, tracking, and postprocessing) without the Streamlit GUI.</p>
 <h2 id="quick-start">Quick Start<a class="headerlink" href="#quick-start" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="c1"># Modern CLI (recommended) - default stages: preprocess,segment,track,features</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="c1"># Batch processing (recommended) - default stages: preprocess,segment,features,classify,track</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>bfs<span class="w"> </span>batch<span class="w"> </span>configs/processing_parameters.csv<span class="w"> </span>data/dataset_paths.csv
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>
-<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="c1"># Include classification and postprocessing</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>bfs<span class="w"> </span>batch<span class="w"> </span>params.csv<span class="w"> </span>dataset.csv<span class="w"> </span>--stages<span class="w"> </span>preprocess,segment,track,features,classify,postprocess
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="c1"># With specific stages</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>bfs<span class="w"> </span>batch<span class="w"> </span>params.csv<span class="w"> </span>dataset.csv<span class="w"> </span>--stages<span class="w"> </span>preprocess,segment,features,track
 <a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="c1"># With specific stages</span>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>bfs<span class="w"> </span>batch<span class="w"> </span>params.csv<span class="w"> </span>dataset.csv<span class="w"> </span>--stages<span class="w"> </span>preprocess,segment,track,features
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="c1"># Include postprocessing</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>bfs<span class="w"> </span>batch<span class="w"> </span>params.csv<span class="w"> </span>dataset.csv<span class="w"> </span>--stages<span class="w"> </span>preprocess,segment,features,classify,track,postprocess
 <a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>
 <a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a><span class="c1"># Individual commands</span>
-<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>bfs<span class="w"> </span>segment<span class="w"> </span>--input-path<span class="w"> </span>data/image.nd2<span class="w"> </span>--channel<span class="w"> </span>DAPI
-<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>bfs<span class="w"> </span>track<span class="w"> </span>--masks-dir<span class="w"> </span>project/masks/DAPI
+<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>bfs<span class="w"> </span>preprocess<span class="w"> </span>input.nd2<span class="w"> </span>--output-dir<span class="w"> </span>output/
+<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>bfs<span class="w"> </span>segment<span class="w"> </span>--input-path<span class="w"> </span>data/image.nd2<span class="w"> </span>--channel<span class="w"> </span>DAPI
 <a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>bfs<span class="w"> </span>features<span class="w"> </span>--masks-dir<span class="w"> </span>project/masks<span class="w"> </span>--raw-dir<span class="w"> </span>project/raw<span class="w"> </span>--channels<span class="w"> </span>DAPI,GFP
-<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>bfs<span class="w"> </span>postprocess<span class="w"> </span>--project-dir<span class="w"> </span>project/
-<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>
-<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a><span class="c1"># Full pipeline</span>
-<a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a>bfs<span class="w"> </span>pipeline<span class="w"> </span>--input-path<span class="w"> </span>data/image.nd2<span class="w"> </span>--stages<span class="w"> </span>preprocess,segment,track,features
-<a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a>
-<a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a><span class="c1"># Show help</span>
-<a id="__codelineno-0-20" name="__codelineno-0-20" href="#__codelineno-0-20"></a>bfs<span class="w"> </span>--help
-<a id="__codelineno-0-21" name="__codelineno-0-21" href="#__codelineno-0-21"></a>bfs<span class="w"> </span>batch<span class="w"> </span>--help
-<a id="__codelineno-0-22" name="__codelineno-0-22" href="#__codelineno-0-22"></a>bfs<span class="w"> </span>postprocess<span class="w"> </span>--help
+<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>bfs<span class="w"> </span>classify<span class="w"> </span>--features-path<span class="w"> </span>project/FEATURES/features.parquet
+<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>bfs<span class="w"> </span>track<span class="w"> </span>--masks-dir<span class="w"> </span>project/masks/DAPI
+<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a>bfs<span class="w"> </span>postprocess<span class="w"> </span>--project-dir<span class="w"> </span>project/
+<a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a>
+<a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a><span class="c1"># Full pipeline (single file)</span>
+<a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a>bfs<span class="w"> </span>pipeline<span class="w"> </span>--input-path<span class="w"> </span>data/image.nd2<span class="w"> </span>--stages<span class="w"> </span>preprocess,segment,features,classify,track
+<a id="__codelineno-0-20" name="__codelineno-0-20" href="#__codelineno-0-20"></a>
+<a id="__codelineno-0-21" name="__codelineno-0-21" href="#__codelineno-0-21"></a><span class="c1"># Beaker (AI2 cluster) distributed processing</span>
+<a id="__codelineno-0-22" name="__codelineno-0-22" href="#__codelineno-0-22"></a>bfs<span class="w"> </span>beaker<span class="w"> </span>spec<span class="w"> </span>params.csv<span class="w"> </span>dataset.csv<span class="w"> </span>--gpu-count<span class="w"> </span><span class="m">8</span><span class="w"> </span>--num-nodes<span class="w"> </span><span class="m">4</span>
+<a id="__codelineno-0-23" name="__codelineno-0-23" href="#__codelineno-0-23"></a>bfs<span class="w"> </span>beaker<span class="w"> </span>submit<span class="w"> </span>beaker-spec.yaml
+<a id="__codelineno-0-24" name="__codelineno-0-24" href="#__codelineno-0-24"></a>bfs<span class="w"> </span>beaker<span class="w"> </span>status<span class="w"> </span>01HXYZ123
+<a id="__codelineno-0-25" name="__codelineno-0-25" href="#__codelineno-0-25"></a>
+<a id="__codelineno-0-26" name="__codelineno-0-26" href="#__codelineno-0-26"></a><span class="c1"># System info</span>
+<a id="__codelineno-0-27" name="__codelineno-0-27" href="#__codelineno-0-27"></a>bfs<span class="w"> </span>info
+<a id="__codelineno-0-28" name="__codelineno-0-28" href="#__codelineno-0-28"></a>bfs<span class="w"> </span>version
+<a id="__codelineno-0-29" name="__codelineno-0-29" href="#__codelineno-0-29"></a>bfs<span class="w"> </span>--help
 </code></pre></div>
 <blockquote>
 <p><strong>Note</strong>: The <code>bfs</code> command is the only supported CLI entry point. It is installed automatically when BFS2 is installed via <code>pip install -e .</code> or the standalone installer.</p>
@@ -1803,27 +1842,132 @@
 - <code>params_csv</code>: Path to processing parameters CSV (exported from GUI)
 - <code>dataset_csv</code>: Path to CSV with file paths (<code>scene_path</code> or <code>path</code> column)</p>
 <p><strong>Options</strong>:
-- <code>--stages</code>: Comma-separated stages (default: <code>preprocess,segment,track,features</code>)
+- <code>--stages</code>: Comma-separated stages (default: <code>preprocess,segment,features,classify,track</code>)
 - <code>--output-dir</code>: Base output directory (default: <code>project</code>)
 - <code>--gpu</code>: Use GPU acceleration (default: True)
+- <code>--verbose</code>: Show detailed output
+- <code>--shard-index</code>: Process only shard N of the dataset (0-based). Auto-detected from <code>BEAKER_REPLICA_RANK</code> env var if not set
+- <code>--num-shards</code>: Total number of shards to split dataset into. Auto-detected from <code>BEAKER_REPLICA_COUNT</code> env var if not set</p>
+<p><strong>Supported stages</strong>: <code>preprocess</code>, <code>segment</code>, <code>features</code>, <code>classify</code>, <code>track</code>, <code>postprocess</code>, <code>plugins</code></p>
+<p><strong>Stage order</strong>: preprocess → segment → features → classify → track → postprocess. Classification runs before tracking so that phenotype predictions are available for phenotype-based track splitting.</p>
+<p><strong>Examples</strong>:
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="c1"># Full pipeline</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>bfs<span class="w"> </span>batch<span class="w"> </span>params.csv<span class="w"> </span>dataset.csv<span class="w"> </span>--stages<span class="w"> </span>preprocess,segment,features,classify,track,postprocess<span class="w"> </span>--verbose
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="c1"># Segmentation only</span>
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>bfs<span class="w"> </span>batch<span class="w"> </span>params.csv<span class="w"> </span>dataset.csv<span class="w"> </span>--stages<span class="w"> </span>segment
+<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>
+<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="c1"># Distributed processing across 4 nodes</span>
+<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a>bfs<span class="w"> </span>batch<span class="w"> </span>params.csv<span class="w"> </span>dataset.csv<span class="w"> </span>--shard-index<span class="w"> </span><span class="m">0</span><span class="w"> </span>--num-shards<span class="w"> </span><span class="m">4</span>
+<a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a>
+<a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a><span class="c1"># Windows paths</span>
+<a id="__codelineno-2-11" name="__codelineno-2-11" href="#__codelineno-2-11"></a>bfs<span class="w"> </span>batch<span class="w"> </span>F:<span class="se">\P</span>roject<span class="se">\c</span>onfigs<span class="se">\p</span>rocessing_parameters.csv<span class="w"> </span>F:<span class="se">\P</span>roject<span class="se">\p</span>aths_csv<span class="se">\f</span>ile_list.csv<span class="w"> </span>--stages<span class="w"> </span>preprocess,segment,features,classify,track,postprocess<span class="w"> </span>--output-dir<span class="w"> </span>F:<span class="se">\P</span>roject<span class="w"> </span>--gpu
+</code></pre></div></p>
+<h3 id="bfs-preprocess-preprocessing"><code>bfs preprocess</code> - Preprocessing<a class="headerlink" href="#bfs-preprocess-preprocessing" title="Permanent link">&para;</a></h3>
+<p>Run preprocessing (denoising, black reference subtraction, z-attenuation correction) on input files.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>bfs<span class="w"> </span>preprocess<span class="w"> </span>&lt;input_path&gt;<span class="w"> </span><span class="o">[</span>options<span class="o">]</span>
+</code></pre></div>
+<p><strong>Arguments</strong>:
+- <code>input_path</code>: Path to input file (ND2, CZI, TIFF)</p>
+<p><strong>Options</strong>:
+- <code>--output-dir</code>: Output directory (default: <code>project</code>)
+- <code>--channels</code>: Comma-separated list of channels to process
+- <code>--denoise</code>: Enable Cellpose 3 denoising (default: True)
+- <code>--black-reference</code>: Enable black reference subtraction (default: True)
+- <code>--z-attenuation</code>: Enable z-attenuation correction (default: True)
+- <code>--gpu-device</code>: GPU device index (default: 0)
+- <code>--gpu-devices</code>: Comma-separated GPU device IDs for multi-GPU
+- <code>--gpu-slots-per-device</code>: Concurrent tasks per GPU (default: 1)
+- <code>--gpu-auto-tune</code>: Auto-tune GPU scheduling (default: True)
 - <code>--verbose</code>: Show detailed output</p>
-<p><strong>Supported stages</strong>: <code>preprocess</code>, <code>segment</code>, <code>track</code>, <code>features</code>, <code>classify</code>, <code>postprocess</code>, <code>plugins</code></p>
 <h3 id="bfs-segment-segmentation"><code>bfs segment</code> - Segmentation<a class="headerlink" href="#bfs-segment-segmentation" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>bfs<span class="w"> </span>segment<span class="w"> </span>--input-path<span class="w"> </span>data/image.nd2<span class="w"> </span>--channel<span class="w"> </span>DAPI<span class="w"> </span><span class="o">[</span>options<span class="o">]</span>
+<p>Run 3D cell segmentation using Cellpose.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>bfs<span class="w"> </span>segment<span class="w"> </span>--input-path<span class="w"> </span>&lt;path&gt;<span class="w"> </span>--channel<span class="w"> </span>&lt;channel&gt;<span class="w"> </span><span class="o">[</span>options<span class="o">]</span>
 </code></pre></div>
-<h3 id="bfs-track-tracking"><code>bfs track</code> - Tracking<a class="headerlink" href="#bfs-track-tracking" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>bfs<span class="w"> </span>track<span class="w"> </span>--masks-dir<span class="w"> </span>project/masks/DAPI<span class="w"> </span><span class="o">[</span>options<span class="o">]</span>
-</code></pre></div>
+<p><strong>Arguments</strong>:
+- <code>--input-path</code>: Path to input file or preprocessed directory (required)
+- <code>--channel</code>: Channel name for segmentation (required)</p>
+<p><strong>Options</strong>:
+- <code>--output-dir</code>: Output directory (default: <code>project</code>)
+- <code>--model</code>: Cellpose model type, e.g. <code>cpsam</code>, <code>cyto3</code>, or path to custom model (default: <code>cpsam</code>)
+- <code>--diameter</code>: Expected nucleus diameter in pixels (default: auto-detect)
+- <code>--flow-threshold</code>: Flow error threshold, 0-1 (default: 0.4)
+- <code>--cellprob-threshold</code>: Cell probability threshold, -6 to 6 (default: 0.0)
+- <code>--min-size</code>: Minimum object size in voxels (default: 100)
+- <code>--gpu</code>: Use GPU acceleration (default: True)
+- <code>--gpu-device</code>: GPU device index (default: 0)
+- <code>--gpu-devices</code>: Comma-separated GPU device IDs for multi-GPU
+- <code>--gpu-slots-per-device</code>: Concurrent tasks per GPU (default: 1)
+- <code>--gpu-auto-tune</code>: Auto-tune GPU scheduling (default: True)
+- <code>--use-3d</code>: Use 3D segmentation vs 2D stitched (default: True)
+- <code>--verbose</code>: Show detailed output</p>
+<p><strong>Example</strong>:
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>bfs<span class="w"> </span>segment<span class="w"> </span>--input-path<span class="w"> </span>data/sample.nd2<span class="w"> </span>--channel<span class="w"> </span>DAPI<span class="w"> </span>--model<span class="w"> </span>cyto3<span class="w"> </span>--diameter<span class="w"> </span><span class="m">30</span>
+</code></pre></div></p>
 <h3 id="bfs-features-feature-extraction"><code>bfs features</code> - Feature Extraction<a class="headerlink" href="#bfs-features-feature-extraction" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>bfs<span class="w"> </span>features<span class="w"> </span>--masks-dir<span class="w"> </span>project/masks<span class="w"> </span>--raw-dir<span class="w"> </span>project/raw<span class="w"> </span>--channels<span class="w"> </span>DAPI,GFP
+<p>Extract morphology, intensity, and texture features from segmentation masks and raw images.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>bfs<span class="w"> </span>features<span class="w"> </span>--masks-dir<span class="w"> </span>&lt;path&gt;<span class="w"> </span>--raw-dir<span class="w"> </span>&lt;path&gt;<span class="w"> </span>--channels<span class="w"> </span>&lt;channels&gt;<span class="w"> </span><span class="o">[</span>options<span class="o">]</span>
 </code></pre></div>
+<p><strong>Arguments</strong>:
+- <code>--masks-dir</code>: Directory containing segmentation masks (required)
+- <code>--raw-dir</code>: Directory containing raw images (required)
+- <code>--channels</code>: Comma-separated list of channel names (required)</p>
+<p><strong>Options</strong>:
+- <code>--output-dir</code>: Output directory (default: <code>project</code>)
+- <code>--measurements</code>: Comma-separated list of measurements (default: <code>intensity,shape,texture</code>)
+- <code>--gpu</code>: Use GPU acceleration (default: True)
+- <code>--output-format</code>: Output format: <code>parquet</code>, <code>csv</code>, or <code>hdf5</code> (default: <code>parquet</code>)
+- <code>--verbose</code>: Show detailed output</p>
+<p><strong>Example</strong>:
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>bfs<span class="w"> </span>features<span class="w"> </span>--masks-dir<span class="w"> </span>project/segmented/DAPI<span class="w"> </span>--raw-dir<span class="w"> </span>project/raw<span class="w"> </span>--channels<span class="w"> </span>DAPI,GFP<span class="w"> </span>--output-format<span class="w"> </span>parquet
+</code></pre></div></p>
 <h3 id="bfs-classify-classification"><code>bfs classify</code> - Classification<a class="headerlink" href="#bfs-classify-classification" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>bfs<span class="w"> </span>classify<span class="w"> </span>--features-path<span class="w"> </span>project/FEATURES/features.parquet<span class="w"> </span><span class="o">[</span>options<span class="o">]</span>
+<p>Classify cells based on extracted features using supervised machine learning.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>bfs<span class="w"> </span>classify<span class="w"> </span>--features-path<span class="w"> </span>&lt;path&gt;<span class="w"> </span><span class="o">[</span>options<span class="o">]</span>
 </code></pre></div>
+<p><strong>Arguments</strong>:
+- <code>--features-path</code>: Path to features file, Parquet or CSV (required)</p>
+<p><strong>Options</strong>:
+- <code>--output-dir</code>: Output directory (default: <code>project</code>)
+- <code>--model-path</code>: Path to trained model file (default: train new model)
+- <code>--annotations-path</code>: Path to annotations JSON for training
+- <code>--classifier-type</code>: Classifier type: <code>random_forest</code>, <code>gradient_boost</code>, <code>svm</code>, <code>ridge</code>, or <code>logistic</code> (default: <code>random_forest</code>)
+- <code>--gpu</code>: Use GPU acceleration (default: True)
+- <code>--verbose</code>: Show detailed output</p>
+<p><strong>Example</strong>:
+<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="c1"># Classify with existing model</span>
+<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a>bfs<span class="w"> </span>classify<span class="w"> </span>--features-path<span class="w"> </span>project/FEATURES/features.parquet<span class="w"> </span>--model-path<span class="w"> </span>models/classifier.pkl
+<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a>
+<a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a><span class="c1"># Train and classify</span>
+<a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a>bfs<span class="w"> </span>classify<span class="w"> </span>--features-path<span class="w"> </span>project/FEATURES/features.parquet<span class="w"> </span>--annotations-path<span class="w"> </span>annotations.json
+</code></pre></div></p>
+<h3 id="bfs-track-tracking"><code>bfs track</code> - Tracking<a class="headerlink" href="#bfs-track-tracking" title="Permanent link">&para;</a></h3>
+<p>Run cell tracking on segmentation masks to link objects across timepoints.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a>bfs<span class="w"> </span>track<span class="w"> </span>--masks-dir<span class="w"> </span>&lt;path&gt;<span class="w"> </span><span class="o">[</span>options<span class="o">]</span>
+</code></pre></div>
+<p><strong>Arguments</strong>:
+- <code>--masks-dir</code>: Directory containing segmentation masks (required)</p>
+<p><strong>Options</strong>:
+- <code>--output-dir</code>: Output directory (default: <code>project</code>)
+- <code>--channel</code>: Channel name for filtering
+- <code>--search-radius</code>: Maximum search radius for linking in pixels (default: 50.0)
+- <code>--gap-frames</code>: Maximum gap for gap closing (default: 2)
+- <code>--min-track-length</code>: Minimum track length to keep (default: 3)
+- <code>--gpu</code>: Use GPU acceleration (default: True)
+- <code>--gpu-device</code>: GPU device index (default: 0)
+- <code>--gpu-devices</code>: Comma-separated GPU device IDs for multi-GPU
+- <code>--gpu-slots-per-device</code>: Concurrent tasks per GPU (default: 1)
+- <code>--gpu-auto-tune</code>: Auto-tune GPU scheduling (default: True)
+- <code>--verbose</code>: Show detailed output</p>
+<p><strong>Example</strong>:
+<div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>bfs<span class="w"> </span>track<span class="w"> </span>--masks-dir<span class="w"> </span>project/segmented/DAPI<span class="w"> </span>--search-radius<span class="w"> </span><span class="m">50</span><span class="w"> </span>--gap-frames<span class="w"> </span><span class="m">3</span>
+</code></pre></div></p>
 <h3 id="bfs-postprocess-ome-zarr-conversion-manifest"><code>bfs postprocess</code> - OME-Zarr Conversion &amp; Manifest<a class="headerlink" href="#bfs-postprocess-ome-zarr-conversion-manifest" title="Permanent link">&para;</a></h3>
 <p>Convert TIFF folders to OME-Zarr, optionally copy to network and generate manifests.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>bfs<span class="w"> </span>postprocess<span class="w"> </span>--project-dir<span class="w"> </span>project/<span class="w"> </span><span class="o">[</span>options<span class="o">]</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a>bfs<span class="w"> </span>postprocess<span class="w"> </span>--project-dir<span class="w"> </span>&lt;path&gt;<span class="w"> </span><span class="o">[</span>options<span class="o">]</span>
 </code></pre></div>
+<p><strong>Arguments</strong>:
+- <code>--project-dir</code>: Project directory containing TIFF folders (required)</p>
 <p><strong>Options</strong>:
 - <code>--output-dir-name</code>: Zarr output subdirectory (default: <code>ZarrOut</code>)
 - <code>--xy-chunk</code>: XY chunk size (default: 1024)
@@ -1836,41 +1980,170 @@
 - <code>--copy-workers</code>: Threads for network copy (default: 8)
 - <code>--manifest-format</code>: <code>yaml</code> or <code>csv</code> (default: yaml)
 - <code>--manifest-name</code>: Short manifest name</p>
+<p><strong>Example</strong>:
+<div class="highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a>bfs<span class="w"> </span>postprocess<span class="w"> </span>--project-dir<span class="w"> </span>/path/to/project<span class="w"> </span>--xy-chunk<span class="w"> </span><span class="m">1024</span><span class="w"> </span>--z-chunk<span class="w"> </span><span class="m">64</span><span class="w"> </span>--zarr-format<span class="w"> </span><span class="m">2</span>
+</code></pre></div></p>
 <h3 id="bfs-pipeline-pipeline-execution"><code>bfs pipeline</code> - Pipeline Execution<a class="headerlink" href="#bfs-pipeline-pipeline-execution" title="Permanent link">&para;</a></h3>
-<p>Run pipeline stages on a single input file:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>bfs<span class="w"> </span>pipeline<span class="w"> </span>--input-path<span class="w"> </span>data/image.nd2<span class="w"> </span>--stages<span class="w"> </span>preprocess,segment,track,features,classify,postprocess
+<p>Run pipeline stages on a single input file (for quick single-file processing without CSV setup).</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a>bfs<span class="w"> </span>pipeline<span class="w"> </span>--input-path<span class="w"> </span>&lt;path&gt;<span class="w"> </span><span class="o">[</span>options<span class="o">]</span>
 </code></pre></div>
+<p><strong>Arguments</strong>:
+- <code>--input-path</code>: Path to input file (required)</p>
+<p><strong>Options</strong>:
+- <code>--output-dir</code>: Output directory (default: <code>project</code>)
+- <code>--stages</code>: Comma-separated list of stages (default: <code>preprocess,segment,features,track</code>)
+- <code>--channel</code>: Channel for segmentation
+- <code>--channels</code>: Channels for feature extraction (comma-separated)
+- <code>--model</code>: Cellpose model type (default: <code>cpsam</code>)
+- <code>--gpu</code>: Use GPU acceleration (default: True)
+- <code>--verbose</code>: Show detailed output</p>
+<p><strong>Example</strong>:
+<div class="highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a>bfs<span class="w"> </span>pipeline<span class="w"> </span>--input-path<span class="w"> </span>data/image.nd2<span class="w"> </span>--stages<span class="w"> </span>preprocess,segment,features,classify,track<span class="w"> </span>--channel<span class="w"> </span>DAPI<span class="w"> </span>--model<span class="w"> </span>cpsam
+</code></pre></div></p>
 <h3 id="bfs-query-query-feature-data"><code>bfs query</code> - Query Feature Data<a class="headerlink" href="#bfs-query-query-feature-data" title="Permanent link">&para;</a></h3>
-<p>Query feature data using SQL via DuckDB:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>bfs<span class="w"> </span>query<span class="w"> </span>project/<span class="w"> </span>--sql<span class="w"> </span><span class="s2">&quot;SELECT * FROM features WHERE area &gt; 100&quot;</span><span class="w"> </span>--limit<span class="w"> </span><span class="m">50</span>
-<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>bfs<span class="w"> </span>query<span class="w"> </span>project/<span class="w"> </span>--output<span class="w"> </span>csv
+<p>Query feature data using SQL via DuckDB.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a>bfs<span class="w"> </span>query<span class="w"> </span>&lt;project_dir&gt;<span class="w"> </span><span class="o">[</span>options<span class="o">]</span>
 </code></pre></div>
+<p><strong>Arguments</strong>:
+- <code>project_dir</code>: Project directory containing feature catalog</p>
 <p><strong>Options</strong>:
-- <code>--sql</code>: SQL query to run (optional, defaults to SELECT *)
+- <code>--sql</code>: SQL query to run (optional, defaults to catalog summary)
 - <code>--run-id</code>: Filter by specific run ID
-- <code>--output</code>: Output format: <code>table</code>, <code>csv</code>, or <code>json</code> (default: table)
-- <code>--limit</code>: Max rows to return</p>
+- <code>--output</code>: Output format: <code>table</code>, <code>csv</code>, or <code>json</code> (default: <code>table</code>)
+- <code>--limit</code>: Max rows to return (default: 100)</p>
+<p><strong>Examples</strong>:
+<div class="highlight"><pre><span></span><code><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a><span class="c1"># Show catalog summary</span>
+<a id="__codelineno-17-2" name="__codelineno-17-2" href="#__codelineno-17-2"></a>bfs<span class="w"> </span>query<span class="w"> </span>project/
+<a id="__codelineno-17-3" name="__codelineno-17-3" href="#__codelineno-17-3"></a>
+<a id="__codelineno-17-4" name="__codelineno-17-4" href="#__codelineno-17-4"></a><span class="c1"># SQL query</span>
+<a id="__codelineno-17-5" name="__codelineno-17-5" href="#__codelineno-17-5"></a>bfs<span class="w"> </span>query<span class="w"> </span>project/<span class="w"> </span>--sql<span class="w"> </span><span class="s2">&quot;SELECT * FROM run_001 WHERE area &gt; 100&quot;</span>
+<a id="__codelineno-17-6" name="__codelineno-17-6" href="#__codelineno-17-6"></a>
+<a id="__codelineno-17-7" name="__codelineno-17-7" href="#__codelineno-17-7"></a><span class="c1"># Export as CSV</span>
+<a id="__codelineno-17-8" name="__codelineno-17-8" href="#__codelineno-17-8"></a>bfs<span class="w"> </span>query<span class="w"> </span>project/<span class="w"> </span>--run-id<span class="w"> </span>run_001<span class="w"> </span>--output<span class="w"> </span>csv<span class="w"> </span>--limit<span class="w"> </span><span class="m">50</span>
+</code></pre></div></p>
+<blockquote>
 <p><strong>Note</strong>: Requires optional <code>duckdb</code> dependency (<code>pip install duckdb</code>).</p>
+</blockquote>
 <h3 id="bfs-service-rest-api-server"><code>bfs service</code> - REST API Server<a class="headerlink" href="#bfs-service-rest-api-server" title="Permanent link">&para;</a></h3>
-<p>Start a FastAPI REST API server:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>bfs<span class="w"> </span>service<span class="w"> </span>--host<span class="w"> </span><span class="m">0</span>.0.0.0<span class="w"> </span>--port<span class="w"> </span><span class="m">8000</span><span class="w"> </span>--workers<span class="w"> </span><span class="m">4</span>
+<p>Start a FastAPI REST API server for programmatic access.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a>bfs<span class="w"> </span>service<span class="w"> </span><span class="o">[</span>options<span class="o">]</span>
 </code></pre></div>
 <p><strong>Options</strong>:
-- <code>--host</code>: Bind address (default: 0.0.0.0)
+- <code>--host</code>: Bind address (default: <code>0.0.0.0</code>)
 - <code>--port</code>: Port number (default: 8000)
-- <code>--reload</code>: Enable auto-reload for development
-- <code>--workers</code>: Number of worker processes</p>
-<p><strong>Note</strong>: Requires optional <code>fastapi</code> dependency.</p>
-<h3 id="bfs-info-bfs-version"><code>bfs info</code> / <code>bfs version</code><a class="headerlink" href="#bfs-info-bfs-version" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a>bfs<span class="w"> </span>info<span class="w">      </span><span class="c1"># System info, GPU status, CUDA version</span>
-<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a>bfs<span class="w"> </span>version<span class="w">   </span><span class="c1"># Version number</span>
+- <code>--reload</code>: Enable auto-reload for development (default: False)
+- <code>--workers</code>: Number of worker processes (default: 1)</p>
+<p><strong>Example</strong>:
+<div class="highlight"><pre><span></span><code><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a>bfs<span class="w"> </span>service<span class="w"> </span>--host<span class="w"> </span><span class="m">0</span>.0.0.0<span class="w"> </span>--port<span class="w"> </span><span class="m">8000</span><span class="w"> </span>--workers<span class="w"> </span><span class="m">4</span>
+</code></pre></div></p>
+<blockquote>
+<p><strong>Note</strong>: Requires optional <code>fastapi</code> dependency (<code>pip install bfs2[fastapi]</code>).</p>
+</blockquote>
+<h3 id="bfs-beaker-ai2-beaker-cluster-commands"><code>bfs beaker</code> - AI2 Beaker Cluster Commands<a class="headerlink" href="#bfs-beaker-ai2-beaker-cluster-commands" title="Permanent link">&para;</a></h3>
+<p>Run BFS2 pipelines on AI2 Beaker clusters with automatic multi-node dataset sharding.</p>
+<h4 id="bfs-beaker-spec-generate-experiment-spec"><code>bfs beaker spec</code> - Generate Experiment Spec<a class="headerlink" href="#bfs-beaker-spec-generate-experiment-spec" title="Permanent link">&para;</a></h4>
+<p>Generate a Beaker experiment YAML spec file.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-20-1" name="__codelineno-20-1" href="#__codelineno-20-1"></a>bfs<span class="w"> </span>beaker<span class="w"> </span>spec<span class="w"> </span><span class="o">[</span>options<span class="o">]</span>
 </code></pre></div>
+<p><strong>Options</strong>:
+- <code>--params-csv</code>: Beaker dataset ID or host path containing params CSV
+- <code>--dataset-csv</code>: Beaker dataset ID or host path containing dataset CSV
+- <code>--docker-image</code>: Docker image tag (default: <code>ghcr.io/allencell/bfs2-gpu:latest</code>)
+- <code>--cluster</code>: Beaker cluster name (e.g. <code>ai2/jupiter-cirrascale-2</code>)
+- <code>--budget</code>: Beaker budget account
+- <code>--gpu-count</code>: GPUs per node (default: 8)
+- <code>--gpu-type</code>: GPU type: <code>h100</code>, <code>a100</code>, etc. (default: <code>h100</code>)
+- <code>--memory</code>: Memory per node (default: <code>64GiB</code>)
+- <code>--shared-memory</code>: Shared memory per node (default: <code>16GiB</code>)
+- <code>--cpu-count</code>: CPUs per node (default: 32.0)
+- <code>--num-nodes</code>: Number of parallel nodes, dataset auto-sharded (default: 1)
+- <code>--stages</code>: Pipeline stages to run (default: <code>preprocess,segment,features,track</code>)
+- <code>--output</code>: Output YAML file path (default: <code>beaker-spec.yaml</code>)
+- <code>--input-data</code>: Beaker dataset ID, Weka bucket (<code>weka://...</code>), or host path for raw data
+- <code>--input-mount</code>: Mount point for input data (default: <code>/input</code>)
+- <code>--priority</code>: Task priority: <code>normal</code>, <code>high</code>, <code>urgent</code>, <code>low</code>, <code>preemptible</code> (default: <code>normal</code>)
+- <code>--preemptible</code>: Whether the job can be preempted (default: False)
+- <code>--description</code>: Experiment description
+- <code>--timeout-hours</code>: Max runtime per node in hours, 0 = no limit (default: 0)
+- <code>--max-retries</code>: Auto-retries on preemption/failure, 0-10 (default: 3)</p>
+<p><strong>Example</strong>:
+<div class="highlight"><pre><span></span><code><a id="__codelineno-21-1" name="__codelineno-21-1" href="#__codelineno-21-1"></a>bfs<span class="w"> </span>beaker<span class="w"> </span>spec<span class="w"> </span>params.csv<span class="w"> </span>dataset.csv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-21-2" name="__codelineno-21-2" href="#__codelineno-21-2"></a><span class="w">  </span>--cluster<span class="w"> </span>ai2/jupiter-cirrascale-2<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-21-3" name="__codelineno-21-3" href="#__codelineno-21-3"></a><span class="w">  </span>--gpu-count<span class="w"> </span><span class="m">8</span><span class="w"> </span>--gpu-type<span class="w"> </span>h100<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-21-4" name="__codelineno-21-4" href="#__codelineno-21-4"></a><span class="w">  </span>--num-nodes<span class="w"> </span><span class="m">4</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-21-5" name="__codelineno-21-5" href="#__codelineno-21-5"></a><span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,features,track
+</code></pre></div></p>
+<h4 id="bfs-beaker-submit-submit-experiment"><code>bfs beaker submit</code> - Submit Experiment<a class="headerlink" href="#bfs-beaker-submit-submit-experiment" title="Permanent link">&para;</a></h4>
+<p>Submit a Beaker experiment from a YAML spec.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-22-1" name="__codelineno-22-1" href="#__codelineno-22-1"></a>bfs<span class="w"> </span>beaker<span class="w"> </span>submit<span class="w"> </span>&lt;spec_yaml&gt;<span class="w"> </span><span class="o">[</span>options<span class="o">]</span>
+</code></pre></div>
+<p><strong>Arguments</strong>:
+- <code>spec_yaml</code>: Path to the Beaker experiment YAML spec</p>
+<p><strong>Options</strong>:
+- <code>--workspace</code>: Beaker workspace (overrides default)
+- <code>--dry-run</code>: Print the command without executing (default: False)</p>
+<p><strong>Example</strong>:
+<div class="highlight"><pre><span></span><code><a id="__codelineno-23-1" name="__codelineno-23-1" href="#__codelineno-23-1"></a>bfs<span class="w"> </span>beaker<span class="w"> </span>submit<span class="w"> </span>beaker-spec.yaml<span class="w"> </span>--workspace<span class="w"> </span>ai2/bfs2
+</code></pre></div></p>
+<h4 id="bfs-beaker-status-check-experiment-status"><code>bfs beaker status</code> - Check Experiment Status<a class="headerlink" href="#bfs-beaker-status-check-experiment-status" title="Permanent link">&para;</a></h4>
+<p>Check the status of a running or completed Beaker experiment.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-24-1" name="__codelineno-24-1" href="#__codelineno-24-1"></a>bfs<span class="w"> </span>beaker<span class="w"> </span>status<span class="w"> </span>&lt;experiment_id&gt;
+</code></pre></div>
+<p><strong>Arguments</strong>:
+- <code>experiment_id</code>: Beaker experiment ID</p>
+<p><strong>Example</strong>:
+<div class="highlight"><pre><span></span><code><a id="__codelineno-25-1" name="__codelineno-25-1" href="#__codelineno-25-1"></a>bfs<span class="w"> </span>beaker<span class="w"> </span>status<span class="w"> </span>01HXYZ123
+</code></pre></div></p>
+<h3 id="bfs-info-bfs-version"><code>bfs info</code> / <code>bfs version</code><a class="headerlink" href="#bfs-info-bfs-version" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-26-1" name="__codelineno-26-1" href="#__codelineno-26-1"></a>bfs<span class="w"> </span>info<span class="w">      </span><span class="c1"># System info: Python version, platform, GPU status, CUDA version</span>
+<a id="__codelineno-26-2" name="__codelineno-26-2" href="#__codelineno-26-2"></a>bfs<span class="w"> </span>version<span class="w">   </span><span class="c1"># Version number only</span>
+</code></pre></div>
+<h2 id="gpu-options">GPU Options<a class="headerlink" href="#gpu-options" title="Permanent link">&para;</a></h2>
+<p>Most commands that support GPU acceleration share a common set of GPU options for multi-GPU scheduling:</p>
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>Default</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--gpu</code></td>
+<td>True</td>
+<td>Enable GPU acceleration</td>
+</tr>
+<tr>
+<td><code>--gpu-device</code></td>
+<td>0</td>
+<td>Primary GPU device index</td>
+</tr>
+<tr>
+<td><code>--gpu-devices</code></td>
+<td>""</td>
+<td>Comma-separated GPU device IDs (e.g. <code>0,1,2</code>) for multi-GPU</td>
+</tr>
+<tr>
+<td><code>--gpu-slots-per-device</code></td>
+<td>1</td>
+<td>Concurrent tasks per GPU</td>
+</tr>
+<tr>
+<td><code>--gpu-auto-tune</code></td>
+<td>True</td>
+<td>Auto-tune GPU scheduling based on available memory</td>
+</tr>
+</tbody>
+</table>
+<p>These options are available on: <code>preprocess</code>, <code>segment</code>, <code>track</code>.
+The <code>features</code>, <code>classify</code>, and <code>pipeline</code> commands accept <code>--gpu</code> as a boolean flag.</p>
 <h2 id="file-formats">File Formats<a class="headerlink" href="#file-formats" title="Permanent link">&para;</a></h2>
 <h3 id="processing-parameters-csv">Processing Parameters CSV<a class="headerlink" href="#processing-parameters-csv" title="Permanent link">&para;</a></h3>
-<p>This file contains all pipeline settings and is automatically created/managed by the GUI. Each GUI page has its own "Save Parameters" button — click it on each page to export that page's settings to the shared CSV file.</p>
+<p>This file contains all pipeline settings and is automatically created/managed by the GUI. Each GUI page has its own "Save Parameters" button -- click it on each page to export that page's settings to the shared CSV file.</p>
 <p><strong>Format</strong>: <code>Parameter,Value,Stage,Description</code></p>
 <blockquote>
-<p><strong>Note</strong>: The CSV <code>Stage</code> column uses descriptive names (e.g., <code>"preprocessing"</code>, <code>"classification"</code>) while <code>--stages</code> uses short codes (e.g., <code>preprocess</code>, <code>classify</code>). Mapping: <code>preprocessing</code> → <code>preprocess</code>, <code>segmentation</code> → <code>segment</code>, <code>tracking</code> → <code>track</code>, <code>classification</code> → <code>classify</code>, <code>postprocessing</code> → <code>postprocess</code>.</p>
+<p><strong>Note</strong>: The CSV <code>Stage</code> column uses descriptive names (e.g., <code>"preprocessing"</code>, <code>"classification"</code>) while <code>--stages</code> uses short codes (e.g., <code>preprocess</code>, <code>classify</code>). Mapping: <code>preprocessing</code> -&gt; <code>preprocess</code>, <code>segmentation</code> -&gt; <code>segment</code>, <code>tracking</code> -&gt; <code>track</code>, <code>classification</code> -&gt; <code>classify</code>, <code>postprocessing</code> -&gt; <code>postprocess</code>.</p>
 </blockquote>
 <p><strong>Key Parameters by Stage</strong>:</p>
 <table>
@@ -1890,10 +2163,6 @@
 <td><code>nuclei_seg_model</code>, <code>seg_method</code>, <code>flow_threshold</code>, <code>cellprob_threshold</code>, <code>diameter</code>, <code>seg_channel</code>, <code>seg_gpu</code></td>
 </tr>
 <tr>
-<td><strong>Tracking</strong></td>
-<td><code>tracking_method</code>, <code>search_radius</code>, <code>max_gap_length</code>, <code>enable_mitosis</code>, <code>enable_gap_closing</code>, <code>post_filter_min_track_len</code></td>
-</tr>
-<tr>
 <td><strong>Features</strong></td>
 <td><code>gpu_metrics</code>, <code>measure_channels</code>, <code>norm</code>, <code>cp_enable_intensity</code>, <code>cp_enable_texture</code>, <code>features_output_file</code></td>
 </tr>
@@ -1902,21 +2171,25 @@
 <td><code>cls_model_type</code>, <code>cls_model_file</code>, <code>cls_annotations_file</code>, <code>cls_min_confidence</code>, <code>cls_normalize</code></td>
 </tr>
 <tr>
+<td><strong>Tracking</strong></td>
+<td><code>tracking_method</code>, <code>search_radius</code>, <code>max_gap_length</code>, <code>enable_mitosis</code>, <code>enable_gap_closing</code>, <code>post_filter_min_track_len</code></td>
+</tr>
+<tr>
 <td><strong>Postprocessing</strong></td>
 <td><code>post_xy_chunk</code>, <code>post_z_chunk</code>, <code>post_clevel</code>, <code>post_workers</code>, <code>post_zarr_format</code>, <code>post_output_dir_name</code>, <code>post_network_base</code>, <code>post_manifest_format</code></td>
 </tr>
 </tbody>
 </table>
 <p><strong>Example</strong>:
-<div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>Parameter,Value,Stage,Description
-<a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a>enable_black_ref,True,preprocessing,Enable black reference correction
-<a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a>enable_denoise,True,denoise,Run CP3 denoising
-<a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a>nuclei_seg_model,cpsam,segment,Cellpose nuclei model
-<a id="__codelineno-11-5" name="__codelineno-11-5" href="#__codelineno-11-5"></a>seg_method,3d,segment,Segmentation method
-<a id="__codelineno-11-6" name="__codelineno-11-6" href="#__codelineno-11-6"></a>search_radius,50.0,tracking,Max search distance
-<a id="__codelineno-11-7" name="__codelineno-11-7" href="#__codelineno-11-7"></a>post_xy_chunk,1024,postprocessing,XY chunk size for zarr
-<a id="__codelineno-11-8" name="__codelineno-11-8" href="#__codelineno-11-8"></a>classify_type,random_forest,classification,Classifier type
-<a id="__codelineno-11-9" name="__codelineno-11-9" href="#__codelineno-11-9"></a>output_base_dir,/projects/my_experiment,io,Root folder for outputs
+<div class="highlight"><pre><span></span><code><a id="__codelineno-27-1" name="__codelineno-27-1" href="#__codelineno-27-1"></a>Parameter,Value,Stage,Description
+<a id="__codelineno-27-2" name="__codelineno-27-2" href="#__codelineno-27-2"></a>enable_black_ref,True,preprocessing,Enable black reference correction
+<a id="__codelineno-27-3" name="__codelineno-27-3" href="#__codelineno-27-3"></a>enable_denoise,True,denoise,Run CP3 denoising
+<a id="__codelineno-27-4" name="__codelineno-27-4" href="#__codelineno-27-4"></a>nuclei_seg_model,cpsam,segment,Cellpose nuclei model
+<a id="__codelineno-27-5" name="__codelineno-27-5" href="#__codelineno-27-5"></a>seg_method,3d,segment,Segmentation method
+<a id="__codelineno-27-6" name="__codelineno-27-6" href="#__codelineno-27-6"></a>search_radius,50.0,tracking,Max search distance
+<a id="__codelineno-27-7" name="__codelineno-27-7" href="#__codelineno-27-7"></a>post_xy_chunk,1024,postprocessing,XY chunk size for zarr
+<a id="__codelineno-27-8" name="__codelineno-27-8" href="#__codelineno-27-8"></a>classify_type,random_forest,classification,Classifier type
+<a id="__codelineno-27-9" name="__codelineno-27-9" href="#__codelineno-27-9"></a>output_base_dir,/projects/my_experiment,io,Root folder for outputs
 </code></pre></div></p>
 <h3 id="dataset-paths-csv">Dataset Paths CSV<a class="headerlink" href="#dataset-paths-csv" title="Permanent link">&para;</a></h3>
 <p>Lists all files to process with optional per-file configurations.</p>
@@ -1929,10 +2202,10 @@
 - <code>tp_end</code>: End timepoint
 - <code>channels</code>: Channels to process</p>
 <p><strong>Example</strong>:
-<div class="highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a>path,selected,scenes,tp_start,tp_end,channels,status
-<a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a>C:/data/exp1/sample1.nd2,True,0,1,50,0,pending
-<a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a>C:/data/exp1/sample2.nd2,True,0,1,50,0,pending
-<a id="__codelineno-12-4" name="__codelineno-12-4" href="#__codelineno-12-4"></a>C:/data/exp1/control.nd2,False,0,1,50,0,skip
+<div class="highlight"><pre><span></span><code><a id="__codelineno-28-1" name="__codelineno-28-1" href="#__codelineno-28-1"></a>path,selected,scenes,tp_start,tp_end,channels,status
+<a id="__codelineno-28-2" name="__codelineno-28-2" href="#__codelineno-28-2"></a>C:/data/exp1/sample1.nd2,True,0,1,50,0,pending
+<a id="__codelineno-28-3" name="__codelineno-28-3" href="#__codelineno-28-3"></a>C:/data/exp1/sample2.nd2,True,0,1,50,0,pending
+<a id="__codelineno-28-4" name="__codelineno-28-4" href="#__codelineno-28-4"></a>C:/data/exp1/control.nd2,False,0,1,50,0,skip
 </code></pre></div></p>
 <h2 id="integration-with-gui">Integration with GUI<a class="headerlink" href="#integration-with-gui" title="Permanent link">&para;</a></h2>
 <p>The CLI and GUI share the same parameter CSV format, ensuring results from GUI mode can be replicated headlessly:</p>
@@ -1941,47 +2214,70 @@
 <li><strong>Save Parameters</strong>: Click "Save Parameters" on each page (parameters are saved to <code>configs/processing_parameters.csv</code>)</li>
 <li><strong>Save Dataset</strong>: Save file list CSV from the Load Data page</li>
 <li><strong>Run Headlessly</strong>:
-   <div class="highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a>bfs<span class="w"> </span>batch<span class="w"> </span>configs/processing_parameters.csv<span class="w"> </span>configs/dataset_paths.csv<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a><span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,track,features,classify,postprocess
+   <div class="highlight"><pre><span></span><code><a id="__codelineno-29-1" name="__codelineno-29-1" href="#__codelineno-29-1"></a>bfs<span class="w"> </span>batch<span class="w"> </span>configs/processing_parameters.csv<span class="w"> </span>configs/dataset_paths.csv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-29-2" name="__codelineno-29-2" href="#__codelineno-29-2"></a><span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,features,classify,track,postprocess
 </code></pre></div></li>
 </ol>
 <h2 id="workflow-examples">Workflow Examples<a class="headerlink" href="#workflow-examples" title="Permanent link">&para;</a></h2>
 <h3 id="example-1-full-pipeline">Example 1: Full Pipeline<a class="headerlink" href="#example-1-full-pipeline" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a>bfs<span class="w"> </span>batch<span class="w"> </span>configs/processing_parameters.csv<span class="w"> </span>data/my_dataset.csv<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a><span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,track,features,classify,postprocess<span class="w"> </span>--verbose
+<div class="highlight"><pre><span></span><code><a id="__codelineno-30-1" name="__codelineno-30-1" href="#__codelineno-30-1"></a>bfs<span class="w"> </span>batch<span class="w"> </span>configs/processing_parameters.csv<span class="w"> </span>data/my_dataset.csv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-30-2" name="__codelineno-30-2" href="#__codelineno-30-2"></a><span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,features,classify,track,postprocess<span class="w"> </span>--verbose
 </code></pre></div>
-<h3 id="example-2-segmentation-tracking-only">Example 2: Segmentation + Tracking Only<a class="headerlink" href="#example-2-segmentation-tracking-only" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a>bfs<span class="w"> </span>batch<span class="w"> </span>configs/processing_parameters.csv<span class="w"> </span>data/my_dataset.csv<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a><span class="w">  </span>--stages<span class="w"> </span>segment,track
+<h3 id="example-2-segmentation-features-tracking">Example 2: Segmentation + Features + Tracking<a class="headerlink" href="#example-2-segmentation-features-tracking" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-31-1" name="__codelineno-31-1" href="#__codelineno-31-1"></a>bfs<span class="w"> </span>batch<span class="w"> </span>configs/processing_parameters.csv<span class="w"> </span>data/my_dataset.csv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-31-2" name="__codelineno-31-2" href="#__codelineno-31-2"></a><span class="w">  </span>--stages<span class="w"> </span>segment,features,track
 </code></pre></div>
 <h3 id="example-3-postprocessing-only">Example 3: Postprocessing Only<a class="headerlink" href="#example-3-postprocessing-only" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a><span class="c1"># Using batch mode</span>
-<a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a>bfs<span class="w"> </span>batch<span class="w"> </span>configs/processing_parameters.csv<span class="w"> </span>data/my_dataset.csv<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-16-3" name="__codelineno-16-3" href="#__codelineno-16-3"></a><span class="w">  </span>--stages<span class="w"> </span>postprocess
-<a id="__codelineno-16-4" name="__codelineno-16-4" href="#__codelineno-16-4"></a>
-<a id="__codelineno-16-5" name="__codelineno-16-5" href="#__codelineno-16-5"></a><span class="c1"># Or standalone command (no dataset CSV needed)</span>
-<a id="__codelineno-16-6" name="__codelineno-16-6" href="#__codelineno-16-6"></a>bfs<span class="w"> </span>postprocess<span class="w"> </span>--project-dir<span class="w"> </span>/path/to/project<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-16-7" name="__codelineno-16-7" href="#__codelineno-16-7"></a><span class="w">  </span>--xy-chunk<span class="w"> </span><span class="m">1024</span><span class="w"> </span>--z-chunk<span class="w"> </span><span class="m">64</span><span class="w"> </span>--zarr-format<span class="w"> </span><span class="m">2</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-32-1" name="__codelineno-32-1" href="#__codelineno-32-1"></a><span class="c1"># Using batch mode</span>
+<a id="__codelineno-32-2" name="__codelineno-32-2" href="#__codelineno-32-2"></a>bfs<span class="w"> </span>batch<span class="w"> </span>configs/processing_parameters.csv<span class="w"> </span>data/my_dataset.csv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-32-3" name="__codelineno-32-3" href="#__codelineno-32-3"></a><span class="w">  </span>--stages<span class="w"> </span>postprocess
+<a id="__codelineno-32-4" name="__codelineno-32-4" href="#__codelineno-32-4"></a>
+<a id="__codelineno-32-5" name="__codelineno-32-5" href="#__codelineno-32-5"></a><span class="c1"># Or standalone command (no dataset CSV needed)</span>
+<a id="__codelineno-32-6" name="__codelineno-32-6" href="#__codelineno-32-6"></a>bfs<span class="w"> </span>postprocess<span class="w"> </span>--project-dir<span class="w"> </span>/path/to/project<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-32-7" name="__codelineno-32-7" href="#__codelineno-32-7"></a><span class="w">  </span>--xy-chunk<span class="w"> </span><span class="m">1024</span><span class="w"> </span>--z-chunk<span class="w"> </span><span class="m">64</span><span class="w"> </span>--zarr-format<span class="w"> </span><span class="m">2</span>
 </code></pre></div>
 <h3 id="example-4-classification-after-features">Example 4: Classification After Features<a class="headerlink" href="#example-4-classification-after-features" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a>bfs<span class="w"> </span>batch<span class="w"> </span>configs/processing_parameters.csv<span class="w"> </span>data/my_dataset.csv<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-17-2" name="__codelineno-17-2" href="#__codelineno-17-2"></a><span class="w">  </span>--stages<span class="w"> </span>classify
+<div class="highlight"><pre><span></span><code><a id="__codelineno-33-1" name="__codelineno-33-1" href="#__codelineno-33-1"></a>bfs<span class="w"> </span>batch<span class="w"> </span>configs/processing_parameters.csv<span class="w"> </span>data/my_dataset.csv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-33-2" name="__codelineno-33-2" href="#__codelineno-33-2"></a><span class="w">  </span>--stages<span class="w"> </span>classify
 </code></pre></div>
 <h3 id="example-5-standalone-commands">Example 5: Standalone Commands<a class="headerlink" href="#example-5-standalone-commands" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a><span class="c1"># Segment a single file</span>
-<a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a>bfs<span class="w"> </span>segment<span class="w"> </span>--input-path<span class="w"> </span>data/sample.nd2<span class="w"> </span>--channel<span class="w"> </span>DAPI<span class="w"> </span>--model<span class="w"> </span>cyto3
-<a id="__codelineno-18-3" name="__codelineno-18-3" href="#__codelineno-18-3"></a>
-<a id="__codelineno-18-4" name="__codelineno-18-4" href="#__codelineno-18-4"></a><span class="c1"># Track from masks</span>
-<a id="__codelineno-18-5" name="__codelineno-18-5" href="#__codelineno-18-5"></a>bfs<span class="w"> </span>track<span class="w"> </span>--masks-dir<span class="w"> </span>project/masks/DAPI<span class="w"> </span>--search-radius<span class="w"> </span><span class="m">50</span>
-<a id="__codelineno-18-6" name="__codelineno-18-6" href="#__codelineno-18-6"></a>
-<a id="__codelineno-18-7" name="__codelineno-18-7" href="#__codelineno-18-7"></a><span class="c1"># Extract features</span>
-<a id="__codelineno-18-8" name="__codelineno-18-8" href="#__codelineno-18-8"></a>bfs<span class="w"> </span>features<span class="w"> </span>--masks-dir<span class="w"> </span>project/masks<span class="w"> </span>--raw-dir<span class="w"> </span>project/raw<span class="w"> </span>--channels<span class="w"> </span>DAPI,GFP
-<a id="__codelineno-18-9" name="__codelineno-18-9" href="#__codelineno-18-9"></a>
-<a id="__codelineno-18-10" name="__codelineno-18-10" href="#__codelineno-18-10"></a><span class="c1"># Convert to OME-Zarr</span>
-<a id="__codelineno-18-11" name="__codelineno-18-11" href="#__codelineno-18-11"></a>bfs<span class="w"> </span>postprocess<span class="w"> </span>--project-dir<span class="w"> </span>project/<span class="w"> </span>--zarr-format<span class="w"> </span><span class="m">2</span>
-<a id="__codelineno-18-12" name="__codelineno-18-12" href="#__codelineno-18-12"></a>
-<a id="__codelineno-18-13" name="__codelineno-18-13" href="#__codelineno-18-13"></a><span class="c1"># Classify cells</span>
-<a id="__codelineno-18-14" name="__codelineno-18-14" href="#__codelineno-18-14"></a>bfs<span class="w"> </span>classify<span class="w"> </span>--features-path<span class="w"> </span>project/FEATURES/features.parquet
+<div class="highlight"><pre><span></span><code><a id="__codelineno-34-1" name="__codelineno-34-1" href="#__codelineno-34-1"></a><span class="c1"># Preprocess a file</span>
+<a id="__codelineno-34-2" name="__codelineno-34-2" href="#__codelineno-34-2"></a>bfs<span class="w"> </span>preprocess<span class="w"> </span>data/sample.nd2<span class="w"> </span>--output-dir<span class="w"> </span>output/
+<a id="__codelineno-34-3" name="__codelineno-34-3" href="#__codelineno-34-3"></a>
+<a id="__codelineno-34-4" name="__codelineno-34-4" href="#__codelineno-34-4"></a><span class="c1"># Segment a single file</span>
+<a id="__codelineno-34-5" name="__codelineno-34-5" href="#__codelineno-34-5"></a>bfs<span class="w"> </span>segment<span class="w"> </span>--input-path<span class="w"> </span>data/sample.nd2<span class="w"> </span>--channel<span class="w"> </span>DAPI<span class="w"> </span>--model<span class="w"> </span>cyto3
+<a id="__codelineno-34-6" name="__codelineno-34-6" href="#__codelineno-34-6"></a>
+<a id="__codelineno-34-7" name="__codelineno-34-7" href="#__codelineno-34-7"></a><span class="c1"># Extract features</span>
+<a id="__codelineno-34-8" name="__codelineno-34-8" href="#__codelineno-34-8"></a>bfs<span class="w"> </span>features<span class="w"> </span>--masks-dir<span class="w"> </span>project/segmented/DAPI<span class="w"> </span>--raw-dir<span class="w"> </span>project/raw<span class="w"> </span>--channels<span class="w"> </span>DAPI,GFP
+<a id="__codelineno-34-9" name="__codelineno-34-9" href="#__codelineno-34-9"></a>
+<a id="__codelineno-34-10" name="__codelineno-34-10" href="#__codelineno-34-10"></a><span class="c1"># Classify cells</span>
+<a id="__codelineno-34-11" name="__codelineno-34-11" href="#__codelineno-34-11"></a>bfs<span class="w"> </span>classify<span class="w"> </span>--features-path<span class="w"> </span>project/FEATURES/features.parquet
+<a id="__codelineno-34-12" name="__codelineno-34-12" href="#__codelineno-34-12"></a>
+<a id="__codelineno-34-13" name="__codelineno-34-13" href="#__codelineno-34-13"></a><span class="c1"># Track from masks</span>
+<a id="__codelineno-34-14" name="__codelineno-34-14" href="#__codelineno-34-14"></a>bfs<span class="w"> </span>track<span class="w"> </span>--masks-dir<span class="w"> </span>project/segmented/DAPI<span class="w"> </span>--search-radius<span class="w"> </span><span class="m">50</span>
+<a id="__codelineno-34-15" name="__codelineno-34-15" href="#__codelineno-34-15"></a>
+<a id="__codelineno-34-16" name="__codelineno-34-16" href="#__codelineno-34-16"></a><span class="c1"># Convert to OME-Zarr</span>
+<a id="__codelineno-34-17" name="__codelineno-34-17" href="#__codelineno-34-17"></a>bfs<span class="w"> </span>postprocess<span class="w"> </span>--project-dir<span class="w"> </span>project/<span class="w"> </span>--zarr-format<span class="w"> </span><span class="m">2</span>
+</code></pre></div>
+<h3 id="example-6-distributed-processing-with-beaker">Example 6: Distributed Processing with Beaker<a class="headerlink" href="#example-6-distributed-processing-with-beaker" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-35-1" name="__codelineno-35-1" href="#__codelineno-35-1"></a><span class="c1"># Generate spec for 4-node run</span>
+<a id="__codelineno-35-2" name="__codelineno-35-2" href="#__codelineno-35-2"></a>bfs<span class="w"> </span>beaker<span class="w"> </span>spec<span class="w"> </span>params.csv<span class="w"> </span>dataset.csv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-35-3" name="__codelineno-35-3" href="#__codelineno-35-3"></a><span class="w">  </span>--cluster<span class="w"> </span>ai2/jupiter-cirrascale-2<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-35-4" name="__codelineno-35-4" href="#__codelineno-35-4"></a><span class="w">  </span>--gpu-count<span class="w"> </span><span class="m">8</span><span class="w"> </span>--num-nodes<span class="w"> </span><span class="m">4</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-35-5" name="__codelineno-35-5" href="#__codelineno-35-5"></a><span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,features,track
+<a id="__codelineno-35-6" name="__codelineno-35-6" href="#__codelineno-35-6"></a>
+<a id="__codelineno-35-7" name="__codelineno-35-7" href="#__codelineno-35-7"></a><span class="c1"># Submit</span>
+<a id="__codelineno-35-8" name="__codelineno-35-8" href="#__codelineno-35-8"></a>bfs<span class="w"> </span>beaker<span class="w"> </span>submit<span class="w"> </span>beaker-spec.yaml<span class="w"> </span>--workspace<span class="w"> </span>ai2/bfs2
+<a id="__codelineno-35-9" name="__codelineno-35-9" href="#__codelineno-35-9"></a>
+<a id="__codelineno-35-10" name="__codelineno-35-10" href="#__codelineno-35-10"></a><span class="c1"># Monitor</span>
+<a id="__codelineno-35-11" name="__codelineno-35-11" href="#__codelineno-35-11"></a>bfs<span class="w"> </span>beaker<span class="w"> </span>status<span class="w"> </span>01HXYZ123
+</code></pre></div>
+<h3 id="example-7-manual-sharding-without-beaker">Example 7: Manual Sharding (without Beaker)<a class="headerlink" href="#example-7-manual-sharding-without-beaker" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-36-1" name="__codelineno-36-1" href="#__codelineno-36-1"></a><span class="c1"># Split a dataset across 4 machines manually</span>
+<a id="__codelineno-36-2" name="__codelineno-36-2" href="#__codelineno-36-2"></a>bfs<span class="w"> </span>batch<span class="w"> </span>params.csv<span class="w"> </span>dataset.csv<span class="w"> </span>--shard-index<span class="w"> </span><span class="m">0</span><span class="w"> </span>--num-shards<span class="w"> </span><span class="m">4</span><span class="w">  </span><span class="c1"># machine 1</span>
+<a id="__codelineno-36-3" name="__codelineno-36-3" href="#__codelineno-36-3"></a>bfs<span class="w"> </span>batch<span class="w"> </span>params.csv<span class="w"> </span>dataset.csv<span class="w"> </span>--shard-index<span class="w"> </span><span class="m">1</span><span class="w"> </span>--num-shards<span class="w"> </span><span class="m">4</span><span class="w">  </span><span class="c1"># machine 2</span>
+<a id="__codelineno-36-4" name="__codelineno-36-4" href="#__codelineno-36-4"></a>bfs<span class="w"> </span>batch<span class="w"> </span>params.csv<span class="w"> </span>dataset.csv<span class="w"> </span>--shard-index<span class="w"> </span><span class="m">2</span><span class="w"> </span>--num-shards<span class="w"> </span><span class="m">4</span><span class="w">  </span><span class="c1"># machine 3</span>
+<a id="__codelineno-36-5" name="__codelineno-36-5" href="#__codelineno-36-5"></a>bfs<span class="w"> </span>batch<span class="w"> </span>params.csv<span class="w"> </span>dataset.csv<span class="w"> </span>--shard-index<span class="w"> </span><span class="m">3</span><span class="w"> </span>--num-shards<span class="w"> </span><span class="m">4</span><span class="w">  </span><span class="c1"># machine 4</span>
 </code></pre></div>
 <h2 id="exit-codes">Exit Codes<a class="headerlink" href="#exit-codes" title="Permanent link">&para;</a></h2>
 <ul>
@@ -1989,25 +2285,26 @@
 <li><strong>1</strong>: General error (invalid inputs, pipeline failure, etc.)</li>
 <li><strong>130</strong>: Interrupted by user (Ctrl+C)</li>
 </ul>
+<p>Graceful shutdown: first Ctrl+C finishes the current task then exits. Second Ctrl+C forces immediate exit.</p>
 <h2 id="troubleshooting">Troubleshooting<a class="headerlink" href="#troubleshooting" title="Permanent link">&para;</a></h2>
 <h3 id="cli-not-found">CLI Not Found<a class="headerlink" href="#cli-not-found" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a><span class="c1"># Ensure bfs2 is installed</span>
-<a id="__codelineno-19-2" name="__codelineno-19-2" href="#__codelineno-19-2"></a>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span><span class="s2">&quot;.[dev]&quot;</span>
-<a id="__codelineno-19-3" name="__codelineno-19-3" href="#__codelineno-19-3"></a>
-<a id="__codelineno-19-4" name="__codelineno-19-4" href="#__codelineno-19-4"></a><span class="c1"># Verify CLI is available</span>
-<a id="__codelineno-19-5" name="__codelineno-19-5" href="#__codelineno-19-5"></a>bfs<span class="w"> </span>--help
+<div class="highlight"><pre><span></span><code><a id="__codelineno-37-1" name="__codelineno-37-1" href="#__codelineno-37-1"></a><span class="c1"># Ensure bfs2 is installed</span>
+<a id="__codelineno-37-2" name="__codelineno-37-2" href="#__codelineno-37-2"></a>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span><span class="s2">&quot;.[dev]&quot;</span>
+<a id="__codelineno-37-3" name="__codelineno-37-3" href="#__codelineno-37-3"></a>
+<a id="__codelineno-37-4" name="__codelineno-37-4" href="#__codelineno-37-4"></a><span class="c1"># Verify CLI is available</span>
+<a id="__codelineno-37-5" name="__codelineno-37-5" href="#__codelineno-37-5"></a>bfs<span class="w"> </span>--help
 </code></pre></div>
 <h3 id="parameters-not-loading">Parameters Not Loading<a class="headerlink" href="#parameters-not-loading" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-20-1" name="__codelineno-20-1" href="#__codelineno-20-1"></a><span class="c1"># Regenerate parameters using GUI</span>
-<a id="__codelineno-20-2" name="__codelineno-20-2" href="#__codelineno-20-2"></a>streamlit<span class="w"> </span>run<span class="w"> </span>BFS.py
-<a id="__codelineno-20-3" name="__codelineno-20-3" href="#__codelineno-20-3"></a><span class="c1"># Configure settings on each page</span>
-<a id="__codelineno-20-4" name="__codelineno-20-4" href="#__codelineno-20-4"></a><span class="c1"># Click &quot;Save Parameters&quot; on each page</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-38-1" name="__codelineno-38-1" href="#__codelineno-38-1"></a><span class="c1"># Regenerate parameters using GUI</span>
+<a id="__codelineno-38-2" name="__codelineno-38-2" href="#__codelineno-38-2"></a>streamlit<span class="w"> </span>run<span class="w"> </span>BFS.py
+<a id="__codelineno-38-3" name="__codelineno-38-3" href="#__codelineno-38-3"></a><span class="c1"># Configure settings on each page</span>
+<a id="__codelineno-38-4" name="__codelineno-38-4" href="#__codelineno-38-4"></a><span class="c1"># Click &quot;Save Parameters&quot; on each page</span>
 </code></pre></div>
 <h3 id="files-not-processing">Files Not Processing<a class="headerlink" href="#files-not-processing" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-21-1" name="__codelineno-21-1" href="#__codelineno-21-1"></a><span class="c1"># Check path column exists in dataset CSV</span>
-<a id="__codelineno-21-2" name="__codelineno-21-2" href="#__codelineno-21-2"></a>head<span class="w"> </span>-1<span class="w"> </span>data/my_dataset.csv
-<a id="__codelineno-21-3" name="__codelineno-21-3" href="#__codelineno-21-3"></a>
-<a id="__codelineno-21-4" name="__codelineno-21-4" href="#__codelineno-21-4"></a><span class="c1"># Ensure selected=True for files you want to process</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-39-1" name="__codelineno-39-1" href="#__codelineno-39-1"></a><span class="c1"># Check path column exists in dataset CSV</span>
+<a id="__codelineno-39-2" name="__codelineno-39-2" href="#__codelineno-39-2"></a>head<span class="w"> </span>-1<span class="w"> </span>data/my_dataset.csv
+<a id="__codelineno-39-3" name="__codelineno-39-3" href="#__codelineno-39-3"></a>
+<a id="__codelineno-39-4" name="__codelineno-39-4" href="#__codelineno-39-4"></a><span class="c1"># Ensure selected=True for files you want to process</span>
 </code></pre></div>
 <h2 id="support">Support<a class="headerlink" href="#support" title="Permanent link">&para;</a></h2>
 <p>For issues, questions, or feature requests:
