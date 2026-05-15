@@ -207,7 +207,7 @@ pydantic_core==2.41.5
 pydeck==0.9.1
 pydyf==1.0.0
 Pygments==2.19.2
-pylibCZIrw==5.1.1
+pylibCZIrw==6.0.1
 pymdown-extensions==10.21
 PyOpenGL==3.1.10
 pyparsing==3.3.2
