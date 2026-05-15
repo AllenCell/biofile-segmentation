@@ -1,0 +1,1041 @@
+# Changelog
+
+All notable changes to the BFS2 project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [2.11.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.10.0...v2.11.0) (2026-05-14)
+
+
+### Added
+
+* add global feature catalog with tagging and training-set export ([#244](https://github.com/AllenCell/biofile-segmentation/issues/244)) ([9bce238](https://github.com/AllenCell/biofile-segmentation/commit/9bce2389fe9c25c0e5b9ebbfa2f185832d39cb70))
+* **deps:** torch 2.12.0 + CUDA 13.2 default for Blackwell, Python 3.14t ([#253](https://github.com/AllenCell/biofile-segmentation/issues/253)) ([feb032d](https://github.com/AllenCell/biofile-segmentation/commit/feb032d8c5af22a6523e79b93b584b329ae0ce1d))
+* **workflows:** add 3D spheroid thickness training recipe + scaffolding docs ([#235](https://github.com/AllenCell/biofile-segmentation/issues/235)) ([8019f40](https://github.com/AllenCell/biofile-segmentation/commit/8019f4062e5c78f70c9d929d20c4ec02a43c453f))
+
+
+### Fixed
+
+* **docs:** switch rendered HTML links to GitHub Pages + fix mike alias-type ([#234](https://github.com/AllenCell/biofile-segmentation/issues/234)) ([ce40187](https://github.com/AllenCell/biofile-segmentation/commit/ce4018788a5b0c96bc7cbe9ac1593bb3cae62640))
+* **docs:** use htmlpreview.github.io for HTML links + harden Pages deploy ([#231](https://github.com/AllenCell/biofile-segmentation/issues/231)) ([1d51be6](https://github.com/AllenCell/biofile-segmentation/commit/1d51be67036f658e1cb116820d2322614d880436))
+* **plugins:** emit spheroid CSV row even when lumen is undetectable ([#226](https://github.com/AllenCell/biofile-segmentation/issues/226)) ([b4f45a2](https://github.com/AllenCell/biofile-segmentation/commit/b4f45a2ee732132c594eba8300352df3667951a1))
+* **postprocess,ui:** make page render fast on pyramid OME-Zarr projects ([#228](https://github.com/AllenCell/biofile-segmentation/issues/228)) ([4c35a3c](https://github.com/AllenCell/biofile-segmentation/commit/4c35a3c045c52a551f41cee8f146bc099348bd0e))
+* **preprocessing:** CP3 denoise stack + label-free UX bundle ([#242](https://github.com/AllenCell/biofile-segmentation/issues/242)) ([6def1aa](https://github.com/AllenCell/biofile-segmentation/commit/6def1aa67b19338c2255374d7b134211cc2a048a))
+* **ui:** cache directory scans + lazy file reads on classification/visualize pages ([#239](https://github.com/AllenCell/biofile-segmentation/issues/239)) ([99703e1](https://github.com/AllenCell/biofile-segmentation/commit/99703e1f1f23b6739e289b07032b0c62a2a632d4))
+* **ui:** expose label-free channels in Features page selector ([#240](https://github.com/AllenCell/biofile-segmentation/issues/240)) ([4335b3b](https://github.com/AllenCell/biofile-segmentation/commit/4335b3b7653d32d69e84bb73946df5163cdfc470))
+
+
+### Performance
+
+* **ui:** cache cellpose/classification model discovery scans ([#241](https://github.com/AllenCell/biofile-segmentation/issues/241)) ([9de3edb](https://github.com/AllenCell/biofile-segmentation/commit/9de3edb7817ba85df81632f7d11665042dabc38f))
+
+
+### Documentation
+
+* add Workflow / Actions Bumps section to CLAUDE.md ([9235650](https://github.com/AllenCell/biofile-segmentation/commit/9235650deb4dc68eb1dffb9404040e98cc92f900))
+* clarify which workflow deploys docs on release tags ([#232](https://github.com/AllenCell/biofile-segmentation/issues/232)) ([673bc3a](https://github.com/AllenCell/biofile-segmentation/commit/673bc3a2fa54d2dbba12c279d779489c488c0a2e))
+* **workflows:** add step-by-step example workflow guides ([#230](https://github.com/AllenCell/biofile-segmentation/issues/230)) ([ad42f0a](https://github.com/AllenCell/biofile-segmentation/commit/ad42f0a1a5cab414728de6a09b3abef7319090d8))
+* **workflows:** regenerate HTML [skip ci] ([71f7eeb](https://github.com/AllenCell/biofile-segmentation/commit/71f7eebbd8b44c1ed8fe2366f1f8a3c7bec6e620))
+* **workflows:** regenerate HTML [skip ci] ([14a1556](https://github.com/AllenCell/biofile-segmentation/commit/14a1556a3236552cb4122d73aec959f432f65d1b))
+* **workflows:** regenerate HTML [skip ci] ([2c2241d](https://github.com/AllenCell/biofile-segmentation/commit/2c2241dbd1a07393bb8ca9ff41c8adb094a66920))
+* **workflows:** regenerate HTML [skip ci] ([e65d1fc](https://github.com/AllenCell/biofile-segmentation/commit/e65d1fc45e9f519a0b2c3801a4a5d4e12805e450))
+
+
+### CI/CD
+
+* add AllenCell sync workflows (per-PR and batch) ([#252](https://github.com/AllenCell/biofile-segmentation/issues/252)) ([cbd76fd](https://github.com/AllenCell/biofile-segmentation/commit/cbd76fd984596facbbcb9c634bd82f93181e0665))
+* bump actions/download-artifact from 4 to 8 ([#238](https://github.com/AllenCell/biofile-segmentation/issues/238)) ([6d9c5a4](https://github.com/AllenCell/biofile-segmentation/commit/6d9c5a4a94fa97b661f0b5f052180b6fb2c1a02a))
+* bump actions/upload-artifact from 4 to 7 ([#236](https://github.com/AllenCell/biofile-segmentation/issues/236)) ([b171004](https://github.com/AllenCell/biofile-segmentation/commit/b17100492940fc4df21f701090f0d9c8c554634b))
+* bump checkout/setup-python/cache to Node-24 versions ([#245](https://github.com/AllenCell/biofile-segmentation/issues/245)) ([cd7a1ec](https://github.com/AllenCell/biofile-segmentation/commit/cd7a1ecc70eb3429a0cf508472d83a050d984a1a))
+* bump codecov/codecov-action from 4 to 6 ([#237](https://github.com/AllenCell/biofile-segmentation/issues/237)) ([c6a6c5a](https://github.com/AllenCell/biofile-segmentation/commit/c6a6c5a7b98fcd5285737085a4da74c3a3f19876))
+* bump docker/build-push-action from 5 to 7 ([#251](https://github.com/AllenCell/biofile-segmentation/issues/251)) ([b500aca](https://github.com/AllenCell/biofile-segmentation/commit/b500acaebe6531cd3e57baa2e26921b50ec7856a))
+* bump docker/login-action from 3 to 4 ([#249](https://github.com/AllenCell/biofile-segmentation/issues/249)) ([905a327](https://github.com/AllenCell/biofile-segmentation/commit/905a327a871785f42cb982406868b3d3dda049a3))
+* bump docker/metadata-action from 5 to 6 ([#247](https://github.com/AllenCell/biofile-segmentation/issues/247)) ([24f06e3](https://github.com/AllenCell/biofile-segmentation/commit/24f06e386dccb936348fc731d514ada3984dff4d))
+* bump docker/setup-buildx-action from 3 to 4 ([#246](https://github.com/AllenCell/biofile-segmentation/issues/246)) ([3da4359](https://github.com/AllenCell/biofile-segmentation/commit/3da4359e032f5ac6acf1438c3ce740eebe61ad92))
+* bump googleapis/release-please-action from 4 to 5 ([#248](https://github.com/AllenCell/biofile-segmentation/issues/248)) ([1ebcd17](https://github.com/AllenCell/biofile-segmentation/commit/1ebcd17b8906ec5f8caa5cb2633fe93a05036928))
+* bump softprops/action-gh-release from 2 to 3 ([#250](https://github.com/AllenCell/biofile-segmentation/issues/250)) ([33a3cc2](https://github.com/AllenCell/biofile-segmentation/commit/33a3cc2edd1f63cbe59581d91c62f87fb3c391c6))
+* **docker:** only build on release tags + manual dispatch ([#254](https://github.com/AllenCell/biofile-segmentation/issues/254)) ([1742c53](https://github.com/AllenCell/biofile-segmentation/commit/1742c5375d9b1e2b222e25423fb7ca61580f9cc2))
+
+## [2.10.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.9.0...v2.10.0) (2026-05-07)
+
+
+### Added
+
+* **cli,io:** add `bfs run` headless filelist generation + pipeline ([#223](https://github.com/AllenCell/biofile-segmentation/issues/223)) ([93760bc](https://github.com/AllenCell/biofile-segmentation/commit/93760bcf5019c6797ca1a3b2285c14eac34d03f2))
+
+
+### Fixed
+
+* **cli,io:** address CodeRabbit feedback from PR [#223](https://github.com/AllenCell/biofile-segmentation/issues/223) ([#224](https://github.com/AllenCell/biofile-segmentation/issues/224)) ([c4ddc3d](https://github.com/AllenCell/biofile-segmentation/commit/c4ddc3d080c5f5442c5103ed0cfc89ad48f008fa))
+* **preprocessing,segmentation:** serialize concurrent TRT engine builds ([#216](https://github.com/AllenCell/biofile-segmentation/issues/216)) ([f975465](https://github.com/AllenCell/biofile-segmentation/commit/f9754650fa61c937a7f543fa3db78ae09c2346dc))
+* TRT engine thread-safe inference + Nuclei FL Channel allows None ([#219](https://github.com/AllenCell/biofile-segmentation/issues/219)) ([a7a7760](https://github.com/AllenCell/biofile-segmentation/commit/a7a7760f7e1e5756f673ba20e11aa06a118d9eae))
+* **ui,api,orchestrators:** honor filelist `selected` column in segment/track/features ([#221](https://github.com/AllenCell/biofile-segmentation/issues/221)) ([26436bd](https://github.com/AllenCell/biofile-segmentation/commit/26436bd9ddf9fc28ab0faeb59b7add9eb1d8948b))
+* **ui,tests:** address CodeRabbit follow-ups for PRs [#216](https://github.com/AllenCell/biofile-segmentation/issues/216), [#218](https://github.com/AllenCell/biofile-segmentation/issues/218), [#219](https://github.com/AllenCell/biofile-segmentation/issues/219) ([#220](https://github.com/AllenCell/biofile-segmentation/issues/220)) ([fbcddf5](https://github.com/AllenCell/biofile-segmentation/commit/fbcddf53dfd585d5572477f4447c0dca086265ac))
+* **ui:** stop CSV reload from overwriting user edits via widget cache desync ([#218](https://github.com/AllenCell/biofile-segmentation/issues/218)) ([bb88643](https://github.com/AllenCell/biofile-segmentation/commit/bb88643e7e5c42f7f147ed76202a939326bd899d))
+* **utils:** scene_selection handles Windows backslash paths on Linux ([#222](https://github.com/AllenCell/biofile-segmentation/issues/222)) ([9a0cab1](https://github.com/AllenCell/biofile-segmentation/commit/9a0cab14cc0f5dcf47bb3442cb3b62d99e64bde9))
+
+## [2.9.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.8.6...v2.9.0) (2026-05-05)
+
+
+### Added
+
+* **cli:** add argument-driven standalone parity mode ([#210](https://github.com/AllenCell/biofile-segmentation/issues/210)) ([ffb3daf](https://github.com/AllenCell/biofile-segmentation/commit/ffb3daf7e24eb11e74f4b5ea2084f387ddd8285c))
+
+
+### Fixed
+
+* **config:** normalize legacy boolean migration values ([#208](https://github.com/AllenCell/biofile-segmentation/issues/208)) ([a560af6](https://github.com/AllenCell/biofile-segmentation/commit/a560af66cff5b16e244c37de08656889f0b6640f))
+* **plugins:** vectorize fluidization metrics and fix correctness bugs ([#212](https://github.com/AllenCell/biofile-segmentation/issues/212)) ([ab94eeb](https://github.com/AllenCell/biofile-segmentation/commit/ab94eeb0069bb51cad7ad77a983398a12e414526))
+
+
+### Maintenance
+
+* **features:** remove unused cp_measure_gpu backwards-compat aliases ([#215](https://github.com/AllenCell/biofile-segmentation/issues/215)) ([827d10d](https://github.com/AllenCell/biofile-segmentation/commit/827d10db0a826d5d9b73cf5f19aed0ed14138e2f))
+
+## [2.8.6](https://github.com/AllenCell/biofile-segmentation/compare/v2.8.5...v2.8.6) (2026-04-23)
+
+
+### Maintenance
+
+* release 2.8.6 ([#205](https://github.com/AllenCell/biofile-segmentation/issues/205)) ([dfb4abe](https://github.com/AllenCell/biofile-segmentation/commit/dfb4abef29ef525b3d56f64138552c0636d358dc))
+
+## [2.8.5](https://github.com/AllenCell/biofile-segmentation/compare/v2.8.4...v2.8.5) (2026-04-21)
+
+
+### Fixed
+
+* **features:** avoid redundant full-volume GPU copies in CP measurements ([8932c1a](https://github.com/AllenCell/biofile-segmentation/commit/8932c1a647bf637e7dcf2ac3ee4d4637f46f491c))
+* **features:** avoid redundant full-volume GPU copies in CP measurements ([365f1b5](https://github.com/AllenCell/biofile-segmentation/commit/365f1b5f32de69de990d2b3c4ecb0153f547308f))
+* **features:** chunk intensity bincounts to eliminate 10GB transients ([#195](https://github.com/AllenCell/biofile-segmentation/issues/195)) ([65074fc](https://github.com/AllenCell/biofile-segmentation/commit/65074fca27f16639908072ecf25f6afdc56a5be7))
+* **features:** fail fast on fatal CUDA errors instead of silently cascading ([#197](https://github.com/AllenCell/biofile-segmentation/issues/197)) ([187ce85](https://github.com/AllenCell/biofile-segmentation/commit/187ce85ff9c4460dc6bd7318dd415edd7538bddf))
+* **features:** use int64 indices in CUDA kernels to prevent overflow OOB ([#198](https://github.com/AllenCell/biofile-segmentation/issues/198)) ([b2a416e](https://github.com/AllenCell/biofile-segmentation/commit/b2a416e599004e8c7c9d6f173d38278d85adc0bc))
+* **features:** fix CP neighbor OOM, preserve Zernike rows, and widen self-exclusion ([#199](https://github.com/AllenCell/biofile-segmentation/issues/199)) ([d7ec557](https://github.com/AllenCell/biofile-segmentation/commit/d7ec557))
+* **features:** fix CP physical unit exports from params ([#201](https://github.com/AllenCell/biofile-segmentation/issues/201)) ([e40541a](https://github.com/AllenCell/biofile-segmentation/commit/e40541a))
+* **segmentation:** honor multi-GPU scheduler in percentile stretch ([#202](https://github.com/AllenCell/biofile-segmentation/issues/202)) ([f519033](https://github.com/AllenCell/biofile-segmentation/commit/f519033))
+* **plugins:** resolve spheroid thickness dual-GPU hang on large colonies ([#203](https://github.com/AllenCell/biofile-segmentation/issues/203)) ([1dae0fb](https://github.com/AllenCell/biofile-segmentation/commit/1dae0fb5f46eaebeef88aa03ff25929a6ad8b5f0))
+
+
+### Testing
+
+* check actual buffer allocation, not astype invocation ([68dc7ef](https://github.com/AllenCell/biofile-segmentation/commit/68dc7efb26f3d31835d928be87418ac1a461b2cb))
+
+## [2.8.4](https://github.com/AllenCell/biofile-segmentation/compare/v2.8.3...v2.8.4) (2026-04-19)
+
+
+### Fixed
+
+* **ui:** point cellpose discovery at models/segmentation_models ([3ae616b](https://github.com/AllenCell/biofile-segmentation/commit/3ae616b2f973573cef8f6af5d3383e6ed4abe126))
+* **ui:** point cellpose discovery at models/segmentation_models ([62d0ec3](https://github.com/AllenCell/biofile-segmentation/commit/62d0ec303f852b70e70c262a5bcc461455cd2502))
+
+## [2.8.3](https://github.com/AllenCell/biofile-segmentation/compare/v2.8.2...v2.8.3) (2026-04-19)
+
+
+### Fixed
+
+* **installer:** cd into bfs_dir in UI launchers so model discovery works ([0617344](https://github.com/AllenCell/biofile-segmentation/commit/0617344741927a3c5341506514bbeed0918afa34))
+* **installer:** cd into bfs_dir in UI launchers so model discovery works ([2dc379c](https://github.com/AllenCell/biofile-segmentation/commit/2dc379c05f894d276b9194564ffcc3f131f7ebf6))
+* resolve CodeRabbit and Codecov issues from PR [#190](https://github.com/AllenCell/biofile-segmentation/issues/190) ([b502265](https://github.com/AllenCell/biofile-segmentation/commit/b502265f30992b05ad6871b91b3562cd2b957b79))
+* **segmentation:** unify flow_threshold defaults to 0.0 across all layers ([a0be136](https://github.com/AllenCell/biofile-segmentation/commit/a0be13672191883433fd0c25703c424b277586de))
+* **segment:** default to cpsam, 3d_flows, flow_threshold 0.0 ([31d024a](https://github.com/AllenCell/biofile-segmentation/commit/31d024adf3c0bd5260ae8ec906353a367e8122ca))
+
+## [2.8.2](https://github.com/AllenCell/biofile-segmentation/compare/v2.8.1...v2.8.2) (2026-04-19)
+
+
+### Fixed
+
+* **segmentation:** address CodeRabbit review — unambiguous model resolution and per-model TRT cache ([4660268](https://github.com/AllenCell/biofile-segmentation/commit/4660268719338f407067e33f9874f2a25c6da2fb))
+* **segmentation:** clarify Cellpose model labels and store resolved weights path ([045fbaa](https://github.com/AllenCell/biofile-segmentation/commit/045fbaae4aa987173b61a8d1b6b87c180a5b3958))
+
+
+### Testing
+
+* **segmentation:** fix Windows-incompatible absolute-path test ([b7d9be5](https://github.com/AllenCell/biofile-segmentation/commit/b7d9be583edb4855f520235940482330074ae4b8))
+
+## [2.8.1](https://github.com/AllenCell/biofile-segmentation/compare/v2.8.0...v2.8.1) (2026-04-19)
+
+
+### Fixed
+
+* **logging:** keep Quick Edit enabled by default so users can copy tracebacks ([f6cffec](https://github.com/AllenCell/biofile-segmentation/commit/f6cffec26fde047c8298a10867acddea0d63b75c))
+
+## [2.8.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.7.6...v2.8.0) (2026-04-18)
+
+
+### Added
+
+* **docker,ci:** wire end-to-end bfs2-gpu-full image (slim + baked models) ([e2da70e](https://github.com/AllenCell/biofile-segmentation/commit/e2da70e65e7b2433e75729bf1e61815f6e67c94d))
+* **installer,ui:** bundle models folder via installer, replace model-path text inputs with selectors ([e6890f9](https://github.com/AllenCell/biofile-segmentation/commit/e6890f949abe4653b652300602b87750ef87dbd9))
+* **models,docker,beaker:** variant-grouped cellpose discovery, classification bundle, docker bake-or-mount, beaker models source ([4ea7daf](https://github.com/AllenCell/biofile-segmentation/commit/4ea7daf8c38cda44062eb1da087fbff9308863ad))
+* **models,installer,docker:** bundle models, variant discovery, bake-or-mount ([5e2740a](https://github.com/AllenCell/biofile-segmentation/commit/5e2740a814012a60cf2a2aa4b0056597a01e3af5))
+
+
+### Fixed
+
+* address CodeRabbit review issues and improve test coverage ([cc99cc1](https://github.com/AllenCell/biofile-segmentation/commit/cc99cc1048909c2f2d96b61f0b5a6967ff45a871))
+* **docs,installer,models:** unblock Docs Build and address CodeRabbit PR [#184](https://github.com/AllenCell/biofile-segmentation/issues/184) ([8bd4df6](https://github.com/AllenCell/biofile-segmentation/commit/8bd4df6242126cabd9dffd3121178e470c0b9944))
+* resolve remaining CodeRabbit review issues ([888e29a](https://github.com/AllenCell/biofile-segmentation/commit/888e29a030f510d3e1df9eeff724fe046723fd0c))
+* **segmentation:** warm up cuBLAS-Lt before first Cellpose eval ([819fa58](https://github.com/AllenCell/biofile-segmentation/commit/819fa588b5483b430a4370cb01772a43c63f25d8))
+* **segmentation:** warm up cuBLAS-Lt before first Cellpose eval ([bd44d61](https://github.com/AllenCell/biofile-segmentation/commit/bd44d61528c1e3d133962d825e4873dc746a4a6c))
+
+
+### Documentation
+
+* **docker:** explain how to bake models when CI builds the image ([813c95a](https://github.com/AllenCell/biofile-segmentation/commit/813c95ab9116f342608ef4812d148e314c08d00a))
+
+
+### Testing
+
+* **segmentation:** cover warmup_torch_device calls in preload_segmentation_models ([68f9f28](https://github.com/AllenCell/biofile-segmentation/commit/68f9f28182958dd1e0ce0ba43dfd98934e07d96e))
+* **segmentation:** rename warmup tests to follow test_&lt;function&gt;_&lt;scenario&gt;_&lt;outcome&gt; convention ([19ab9bb](https://github.com/AllenCell/biofile-segmentation/commit/19ab9bb6f7212ffb37e98ca5dce8e4aa4ba66aff))
+
+## [2.7.6](https://github.com/AllenCell/biofile-segmentation/compare/v2.7.5...v2.7.6) (2026-04-17)
+
+
+### Fixed
+
+* **logging:** prevent Windows console Quick Edit stalls ([b7a2c21](https://github.com/AllenCell/biofile-segmentation/commit/b7a2c21b6c423a2c82302b45519262fcb20a367d))
+* **logging:** prevent Windows console Quick Edit stalls ([94b54e1](https://github.com/AllenCell/biofile-segmentation/commit/94b54e1a7620a359f9f866d1c8f2cb8fc2c1aadf))
+
+## [2.7.5](https://github.com/AllenCell/biofile-segmentation/compare/v2.7.4...v2.7.5) (2026-04-17)
+
+
+### Fixed
+
+* **denoise:** unblock CP3 shutdown, verify on timeout, and restore GPU slots ([e8e5e68](https://github.com/AllenCell/biofile-segmentation/commit/e8e5e68873585182e801f92871c4975341284f61))
+* **denoise:** unblock CP3 shutdown, verify on timeout, and restore GPU slots ([b90eac1](https://github.com/AllenCell/biofile-segmentation/commit/b90eac12ba0152df19f417add1ecfe5b55b41bd2))
+
+## [2.7.4](https://github.com/AllenCell/biofile-segmentation/compare/v2.7.3...v2.7.4) (2026-04-17)
+
+
+### Fixed
+
+* **preprocessing:** address CodeRabbit feedback from PR [#175](https://github.com/AllenCell/biofile-segmentation/issues/175) and PR [#176](https://github.com/AllenCell/biofile-segmentation/issues/176) ([5c9b2b0](https://github.com/AllenCell/biofile-segmentation/commit/5c9b2b085f17beff3aff44badd5ff880c93d6975))
+* **preprocessing:** address CodeRabbit feedback from PR [#175](https://github.com/AllenCell/biofile-segmentation/issues/175) and PR [#176](https://github.com/AllenCell/biofile-segmentation/issues/176) ([523e839](https://github.com/AllenCell/biofile-segmentation/commit/523e839fe58ec0aef0eb4f2ba6da99443ed5d8eb))
+* **preprocessing:** honor zatt_input_source/denoise_input_source in single-stage path ([f0de2fd](https://github.com/AllenCell/biofile-segmentation/commit/f0de2fd08c1a2446ac0e167a79338cbb032d5ce8))
+* **preprocessing:** honor zatt_input_source/denoise_input_source in single-stage path ([2bfaadf](https://github.com/AllenCell/biofile-segmentation/commit/2bfaadfaa818d75058538b5c0e0e07f6f78c6812))
+* **preprocessing:** resolve CP3 venv by env_name in pip-installed layouts ([afbf5ee](https://github.com/AllenCell/biofile-segmentation/commit/afbf5eebeb7392c3732451ae4ef83673001cc585))
+
+## [2.7.3](https://github.com/AllenCell/biofile-segmentation/compare/v2.7.2...v2.7.3) (2026-04-16)
+
+
+### Fixed
+
+* **preprocessing:** address CodeRabbit review issues and improve coverage ([5eacc82](https://github.com/AllenCell/biofile-segmentation/commit/5eacc8202da839696f9554429783a20d62219737))
+* **preprocessing:** address PR [#172](https://github.com/AllenCell/biofile-segmentation/issues/172) CI failure and CodeRabbit review ([da00058](https://github.com/AllenCell/biofile-segmentation/commit/da0005828d9e4c66c0937ae87f078d2dda2e20e1))
+* **preprocessing:** enforce absolute output_dir and check skip before worker setup ([ec420af](https://github.com/AllenCell/biofile-segmentation/commit/ec420aff1991b6268cdf50935a25e7b98c7b71b3))
+* **preprocessing:** enforce absolute output_dir and skip-check before worker setup ([84a6c70](https://github.com/AllenCell/biofile-segmentation/commit/84a6c7098c4f0ffafcca9573cca5e5143794b7e8))
+* **preprocessing:** guard feat_result KeyError and improve patch coverage ([7c02f20](https://github.com/AllenCell/biofile-segmentation/commit/7c02f20ecae3aed13a2b9e25efad956ac4a15519))
+* **preprocessing:** guard stale session-state paths and fix test naming ([e42361a](https://github.com/AllenCell/biofile-segmentation/commit/e42361ae4c748ff27c7a84fa5e319ab4e8b8111b))
+* **preprocessing:** pin inner z-attenuation scheduler to outer-assigned GPU ([df50caf](https://github.com/AllenCell/biofile-segmentation/commit/df50cafba01634213c05ed8dddcd89047e3f6fd4))
+* **preprocessing:** pin z-atten inner scheduler to outer-assigned GPU ([5b1b3b7](https://github.com/AllenCell/biofile-segmentation/commit/5b1b3b791029239574d68d7a02f8dcb197a66607))
+* **test:** use samefile() for Windows short-path comparison in z_attenuation test ([2aae823](https://github.com/AllenCell/biofile-segmentation/commit/2aae823b33f3ac1fdf53ce2e50b6876a26e7c135))
+
+## [2.7.2](https://github.com/AllenCell/biofile-segmentation/compare/v2.7.1...v2.7.2) (2026-04-16)
+
+
+### Fixed
+
+* **preprocessing:** extend skip-if-exists fix to single-path and deno… ([7cf46be](https://github.com/AllenCell/biofile-segmentation/commit/7cf46be49834e797a3d80758d797bb52b21653e1))
+* **preprocessing:** extend skip-if-exists fix to single-path and denoise stages ([e53981e](https://github.com/AllenCell/biofile-segmentation/commit/e53981e3aaccaefd8dc6c08cf94cb5d667ef5b44))
+* **preprocessing:** make skip-if-exists detect partial channel outputs and log decisions ([1ba43e6](https://github.com/AllenCell/biofile-segmentation/commit/1ba43e68842b7c7acdfd5105bef1a6536666a31e))
+* **preprocessing:** resolve CodeRabbit review issues on PR [#171](https://github.com/AllenCell/biofile-segmentation/issues/171) ([bf39c65](https://github.com/AllenCell/biofile-segmentation/commit/bf39c65f29dd2f26daa5ccdfef4efb17630ff08c))
+* **preprocessing:** resolve remaining CodeRabbit findings on PR [#171](https://github.com/AllenCell/biofile-segmentation/issues/171) ([c2890ad](https://github.com/AllenCell/biofile-segmentation/commit/c2890adfa882162f3dfd8810085184421ace069c))
+* **preprocessing:** wire z-attenuation to multi-GPU scheduler and resolve output paths ([3eb6291](https://github.com/AllenCell/biofile-segmentation/commit/3eb6291decbb8d56d91382a0db1a1c79e3fad73e))
+* **ui:** also sync project dir on Browse Directory "Select This" ([fdb35a8](https://github.com/AllenCell/biofile-segmentation/commit/fdb35a83013ff3f07519be42f5b60edb91dc7d66))
+* **ui:** auto-sync project_root and file_list_csv on changes ([b89511d](https://github.com/AllenCell/biofile-segmentation/commit/b89511d1c1e22af0f21e7c3adc454b39f28a38e5))
+
+
+### Testing
+
+* **preprocessing:** cover new z-attenuation dispatch + cleanup helpers ([e7347a6](https://github.com/AllenCell/biofile-segmentation/commit/e7347a6d22f41cf00913498a4af42da6dff102ee))
+
+## [2.7.1](https://github.com/AllenCell/biofile-segmentation/compare/v2.7.0...v2.7.1) (2026-04-16)
+
+
+### Fixed
+
+* **installer,segmentation:** include label-free extras in standalone installer; harden LF-only segmentation path ([f3101a9](https://github.com/AllenCell/biofile-segmentation/commit/f3101a998267a4f11f8321c4cd341366f71a7d48))
+* **installer,segmentation:** include label-free extras in standalone installer; harden LF-only segmentation path ([44ad278](https://github.com/AllenCell/biofile-segmentation/commit/44ad2789ab4c15212ca5091365965b0d93eadc19))
+* **ui:** close napari launch log handle and add uninstaller ([98cea44](https://github.com/AllenCell/biofile-segmentation/commit/98cea44bca5c52338c1c740a4a6ee13d1393c360))
+
+## [2.7.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.6.1...v2.7.0) (2026-04-15)
+
+
+### Added
+
+* **classification:** add balanced class weights and annotation reuse ([c8f2a30](https://github.com/AllenCell/biofile-segmentation/commit/c8f2a30e6b387aadf14ff54dd25ed1e142b745dd))
+* **features:** run feature extraction across multiple preprocessing sources ([14ed27b](https://github.com/AllenCell/biofile-segmentation/commit/14ed27bb550d8218a79a8e28d2b4ee8397d3a9f7))
+* **napari:** scene-aware annotations, filters, and predictions independence ([3887e85](https://github.com/AllenCell/biofile-segmentation/commit/3887e8552de0cafa5357e9cf3b9cec82748e349a))
+* **plugins:** add mitotic fraction from classifier predictions ([777985e](https://github.com/AllenCell/biofile-segmentation/commit/777985ee5dbf53c61bd27dc4e8fec9390a46949f))
+* **plugins:** add morphological cleanup for colony masks ([b19a9b9](https://github.com/AllenCell/biofile-segmentation/commit/b19a9b9319e43e53869619e9dbee3b804b5b68da))
+* **plugins:** multiselect widget + plugin_output discoverability across napari/Streamlit ([3de590b](https://github.com/AllenCell/biofile-segmentation/commit/3de590b1e2efbd9dc6fb10de4052c13d364599b1))
+
+
+### Fixed
+
+* **installer,labelfree,ui:** add label-free deps to all installers; fix CR issues ([1c23456](https://github.com/AllenCell/biofile-segmentation/commit/1c2345669a057eacfc4ed9ca219a95b0927e1088))
+* **lint:** sort __init__.py TYPE_CHECKING imports (ruff I001) ([a5af4a0](https://github.com/AllenCell/biofile-segmentation/commit/a5af4a0886fefac4fdbb5b7736e7b26d39453c39))
+* **napari+classification:** CI lint + CodeRabbit scene-aware merge/import bugs ([8c6ea8e](https://github.com/AllenCell/biofile-segmentation/commit/8c6ea8e7d47648f431a61456927c74b6e8bda515))
+* **plugins:** auto-detect channel and recursive glob for spheroid plugin ([06ece35](https://github.com/AllenCell/biofile-segmentation/commit/06ece353ddb48e79f2a95c7fba966fb7b9868adf))
+* **plugins:** auto-detect channel/settings and recursive glob for spheroid plugin ([161a5b2](https://github.com/AllenCell/biofile-segmentation/commit/161a5b283ae809221eda39b5faa41fff5d193d45))
+* **plugins:** fill inter-cell gaps before lumen detection to fix thickness underestimate ([06c20f8](https://github.com/AllenCell/biofile-segmentation/commit/06c20f8a63df078f9b80f48c5a3ca34ec476e994))
+* **plugins:** make spheroid thickness heatmaps dense over all angles ([af83c70](https://github.com/AllenCell/biofile-segmentation/commit/af83c70112e5855716e61855a40659516ad97a43))
+* **plugins:** max_gap_area in µm² units; compute N_cells/mean_vol from cell mask ([6355dd0](https://github.com/AllenCell/biofile-segmentation/commit/6355dd057d053723992525ea35d2a20f96404d53))
+* **plugins:** resolve ruff F841, scene-filter logic, lumen voxel filter, and CuPy-safe cell check ([5e73af6](https://github.com/AllenCell/biofile-segmentation/commit/5e73af6c1412fe2abea82524ee994d6863accf25))
+* resolve all CodeRabbit issues and CI lint failures ([1213a91](https://github.com/AllenCell/biofile-segmentation/commit/1213a910de5482cb202f9a3cf4b47bbafd7d9cc9))
+* **roi:** validate user percentile and forward config to CPU fallbacks ([d1995af](https://github.com/AllenCell/biofile-segmentation/commit/d1995afe9d9158e4fc59a0ad52b20d203117f381))
+* **scene-key:** only None collapses to "" — preserve falsey scene_ids ([889c9dd](https://github.com/AllenCell/biofile-segmentation/commit/889c9ddd75f6da132d2ae07e1c92c898081d370a))
+* **segmentation:** honor roi_percentile_value + viz correct ROI channel ([75a558d](https://github.com/AllenCell/biofile-segmentation/commit/75a558d4c428de1982c3a6e06f5caa6288fb1c3d))
+* **spheroid_thickness:** match predictions by scene digit, repair lumen after apoptotic exclusion, cap half-spheroid Z face ([d7c5599](https://github.com/AllenCell/biofile-segmentation/commit/d7c559983aae5ba6a106483304ab70b234efef32))
+* **ui:** harden OSError handling and fix test conventions per CodeRabbit review ([d512af9](https://github.com/AllenCell/biofile-segmentation/commit/d512af99f1f55b3cead01bf902740ebb74310d7a))
+* **ui:** OME-Zarr autodiscovery for container directory layouts ([cd60a27](https://github.com/AllenCell/biofile-segmentation/commit/cd60a2747a7f2452e5cbe19be985f4cce3642885))
+* **ui:** OME-Zarr autodiscovery for container directory layouts ([32ead1e](https://github.com/AllenCell/biofile-segmentation/commit/32ead1ec5e7283d666dfee6dbab4d4851f02d0d0))
+* **ui:** replace deprecated use_container_width with width="stretch" ([9fcf28d](https://github.com/AllenCell/biofile-segmentation/commit/9fcf28d57471ad236fb6013a94a8dcd1e7b3fd46))
+* **ui:** Streamlit deprecation fix and napari dock widget floating ([0c0bd77](https://github.com/AllenCell/biofile-segmentation/commit/0c0bd77ab915d231b17d8e3779587e085741eac0))
+* **visualization:** napari dock float, OME-Zarr classify, multi-source zarr ([dddaf23](https://github.com/AllenCell/biofile-segmentation/commit/dddaf2356c2b3f7e8418180ce9767c6d72c8318f))
+* **visualization:** napari dock float, OME-Zarr classify, multi-source zarr ([1d2fd4d](https://github.com/AllenCell/biofile-segmentation/commit/1d2fd4db2ada532d0d0d8307ebc5e35cdcfefb39))
+* **visualization:** re-enable floating/movable on napari dock widgets ([77a3c94](https://github.com/AllenCell/biofile-segmentation/commit/77a3c94ce61c2be710af9a8535842cb485bc6b91))
+* **visualization:** remove size constraints on dock widget container ([0c3431c](https://github.com/AllenCell/biofile-segmentation/commit/0c3431cc5dd022b4b83957193e6cab057c068e52))
+* **visualization:** remove unused new_layer variables (ruff F841) ([2ce1868](https://github.com/AllenCell/biofile-segmentation/commit/2ce186860af2b00dd0b135dd29c99b5a64bddada))
+
+
+### Performance
+
+* **plugins:** dense heatmaps, colony cleanup, multi-GPU, dtype optimization ([856b64a](https://github.com/AllenCell/biofile-segmentation/commit/856b64a227fa4e6c342bd238cffc218beea5dfe3))
+* **plugins:** multi-GPU scheduling, volume pre-filter, GPU-native cleanup ([7ba032c](https://github.com/AllenCell/biofile-segmentation/commit/7ba032ca473634e548744a0142fbe04b9ef1c111))
+* **plugins:** optimize spheroid thickness dtypes and batch parallelism ([0cd89ce](https://github.com/AllenCell/biofile-segmentation/commit/0cd89ce5ba63fb78dd0ac83938d3a90ec1b3e43b))
+
+
+### Documentation
+
+* **plugins:** add metric definitions for spheroid thickness plugin ([f6a9786](https://github.com/AllenCell/biofile-segmentation/commit/f6a978693a7ff63daa15d3cd6942ead179e4e135))
+* **plugins:** add metric definitions for spheroid thickness plugin ([56065f0](https://github.com/AllenCell/biofile-segmentation/commit/56065f00f176f8c6b79e4bc9f1e422bc92581609))
+
+
+### Testing
+
+* **features:** fix dtype assertions for pandas 3.0 StringDtype compatibility ([5bf7966](https://github.com/AllenCell/biofile-segmentation/commit/5bf7966ec4352fd64385612dd7ca7a80b360bc3d))
+
+## [2.6.1](https://github.com/AllenCell/biofile-segmentation/compare/v2.6.0...v2.6.1) (2026-04-12)
+
+
+### Fixed
+
+* **docker:** use cache mode=min to prevent disk exhaustion on GHA runner ([#150](https://github.com/AllenCell/biofile-segmentation/pull/150), [c672480](https://github.com/AllenCell/biofile-segmentation/commit/c672480793ab47e021a770380429562d644f6091))
+* **install:** patch BFS2_BRANCH in installer build, add version-aware source reuse ([#151](https://github.com/AllenCell/biofile-segmentation/pull/151), [6f92d0c](https://github.com/AllenCell/biofile-segmentation/commit/6f92d0cc0bb02d16ed8069eb3a3b5aef4c11552e))
+* **plugins:** fix spheroid thickness auto-discovery to find *_cp_masks.tif ([#152](https://github.com/AllenCell/biofile-segmentation/pull/152), [73f65eb](https://github.com/AllenCell/biofile-segmentation/commit/73f65eb29aca3f1b917ae462b55c16c5f9a02c9b))
+* **plugins:** resolve CodeRabbit review issues ([#152](https://github.com/AllenCell/biofile-segmentation/pull/152), [6cbe31f](https://github.com/AllenCell/biofile-segmentation/commit/6cbe31fc7bb1995eb0cc899b03d5bd9d997504e7))
+* **plugins:** resolve second round of CodeRabbit review issues ([#152](https://github.com/AllenCell/biofile-segmentation/pull/152), [3d922a4](https://github.com/AllenCell/biofile-segmentation/commit/3d922a4af17238d22d678dfdd1ae7f5150727a41))
+* **plugins:** use source-specific globs and add explicit path overrides ([#152](https://github.com/AllenCell/biofile-segmentation/pull/152), [1ccfb2f](https://github.com/AllenCell/biofile-segmentation/commit/1ccfb2fae415d321867ffdec32558adc19096ae5))
+* **review:** resolve all CodeRabbit issues from PR [#151](https://github.com/AllenCell/biofile-segmentation/pull/151) ([d9c45b4](https://github.com/AllenCell/biofile-segmentation/commit/d9c45b4659eb48dcc95673235dbc462d59edd6da))
+* **review:** use tomllib for version parsing instead of fragile regex ([#151](https://github.com/AllenCell/biofile-segmentation/pull/151), [79435ea](https://github.com/AllenCell/biofile-segmentation/commit/79435eaaa69090e7e5946d3f924c128754be2bc9))
+
+## [2.6.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.5.0...v2.6.0) (2026-04-11)
+
+
+### Added
+
+* **io:** add rich ND2 provenance — per-channel metadata extraction for OME-Zarr ([#148](https://github.com/AllenCell/biofile-segmentation/pull/148), [3a042d0](https://github.com/AllenCell/biofile-segmentation/commit/3a042d0509c7a8b257f75a20248364149821ea9d))
+* **postprocessing:** emit fully NGFF 0.5 compliant OME-Zarr metadata + resolution widget ([#148](https://github.com/AllenCell/biofile-segmentation/pull/148), [3019188](https://github.com/AllenCell/biofile-segmentation/commit/301918834ab4e51b5e978ae1139f178a9bc1ecf1))
+* **postprocessing:** NGFF 0.5 compliant OME-Zarr metadata + napari resolution widget ([#148](https://github.com/AllenCell/biofile-segmentation/pull/148), [09bd360](https://github.com/AllenCell/biofile-segmentation/commit/09bd360e8bc134cca4efc8ce34e5e558546559e3))
+
+
+### Fixed
+
+* **docker:** add test -d guards and remove || true from venv cleanup ([#147](https://github.com/AllenCell/biofile-segmentation/pull/147), [5fdaf0a](https://github.com/AllenCell/biofile-segmentation/commit/5fdaf0a0b9478c2528836847fd851272c2369bd1))
+* **docker:** repair broken Cellpose venv layout + pin CuPy + driver compat ([#147](https://github.com/AllenCell/biofile-segmentation/pull/147), [373667d](https://github.com/AllenCell/biofile-segmentation/commit/373667d2ebf15cd7593035c83214ed6ea4089b63))
+* **docker:** resolve "no space left on device" during image export ([#147](https://github.com/AllenCell/biofile-segmentation/pull/147), [1ce920b](https://github.com/AllenCell/biofile-segmentation/commit/1ce920b37709f8a10c02ae1af68a474ab38bc5cb))
+* **io:** sort TYPE_CHECKING imports alphabetically in bfs2/io/__init__.py ([#148](https://github.com/AllenCell/biofile-segmentation/pull/148), [2554cf5](https://github.com/AllenCell/biofile-segmentation/commit/2554cf5e69453f70aec7e56353139abc8d5a6dba))
+
+
+### CI
+
+* upgrade GitHub Actions to Node.js 24 versions ([#148](https://github.com/AllenCell/biofile-segmentation/pull/148), [f5c5122](https://github.com/AllenCell/biofile-segmentation/commit/f5c51225b8cea46fcc48514504c38b608de3ac9a))
+
+## [2.5.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.4.0...v2.5.0) (2026-04-10)
+
+
+### Added
+
+* **plugins:** per-plot toggles, classification TIFF, multi-plugin runs ([#144](https://github.com/AllenCell/biofile-segmentation/pull/144), [eb4a811](https://github.com/AllenCell/biofile-segmentation/commit/eb4a81140d98d417426eb356676f187bc10e498e))
+* **preprocessing:** add dual nuclei channel support for H2B sorting experiments ([#143](https://github.com/AllenCell/biofile-segmentation/pull/143), [c7eca27](https://github.com/AllenCell/biofile-segmentation/commit/c7eca2745dbe7de14cdc9c5637aa994cfd1b64cd))
+* **spheroid_thickness:** per-cell multilayering classification ([#144](https://github.com/AllenCell/biofile-segmentation/pull/144), [51f2b1e](https://github.com/AllenCell/biofile-segmentation/commit/51f2b1e32d6982a89ca44421a6773f1232afaf20))
+
+
+### Fixed
+
+* **deps:** pin cupy-cuda13x and cupy-cuda12x to ==14.0.1 ([#145](https://github.com/AllenCell/biofile-segmentation/pull/145), [6132646](https://github.com/AllenCell/biofile-segmentation/commit/61326467da0ca2269fe75e2404b0b0efb0585312))
+* **docker:** CRITICAL - install Cellpose 4 to main venv and CP3 to .venv-cp3 ([#145](https://github.com/AllenCell/biofile-segmentation/pull/145), [e7839a0](https://github.com/AllenCell/biofile-segmentation/commit/e7839a0b16eaaa56a4453a5388396f5d048e4d83))
+* **docker:** override NVIDIA_REQUIRE_CUDA for driver compat ([#145](https://github.com/AllenCell/biofile-segmentation/pull/145), [c0da5e8](https://github.com/AllenCell/biofile-segmentation/commit/c0da5e8321c78d48e3d1d2226da4d9f646cbce2f))
+* **plugins:** connected-components labeling + defensive numeric coercion ([#144](https://github.com/AllenCell/biofile-segmentation/pull/144), [423dd54](https://github.com/AllenCell/biofile-segmentation/commit/423dd542d76dc382f2a7b61c216ffc5c5fdca52b))
+* **plugins:** consistent numeric types across all built-in plugins ([#144](https://github.com/AllenCell/biofile-segmentation/pull/144), [5b8efe9](https://github.com/AllenCell/biofile-segmentation/commit/5b8efe9ca0aa4847aed9230616ce69317d982573))
+* **plugins:** prevent mixed-numeric crash and auto-detect spacing/labels ([#144](https://github.com/AllenCell/biofile-segmentation/pull/144), [4452a35](https://github.com/AllenCell/biofile-segmentation/commit/4452a359cb310fb1ac04d0d6900d331b34a5f6f1))
+* **plugins:** unbreak plugin tab + spheroid thickness rewrite (multilayering, GPU) ([#144](https://github.com/AllenCell/biofile-segmentation/pull/144), [4815e2d](https://github.com/AllenCell/biofile-segmentation/commit/4815e2de47124212ff9eb91108c055411f27918a))
+* **preprocessing:** address all CodeRabbit review issues ([#143](https://github.com/AllenCell/biofile-segmentation/pull/143), [2a6c5ba](https://github.com/AllenCell/biofile-segmentation/commit/2a6c5ba196f99751eacfc4bd121168b17cf9497c))
+* **preprocessing:** atomically persist merged-channel metadata in single CSV write ([#143](https://github.com/AllenCell/biofile-segmentation/pull/143), [3fbadc8](https://github.com/AllenCell/biofile-segmentation/commit/3fbadc807d04addc846cde443734eb7a0d1b22ee))
+* **spheroid_thickness:** surface-normal thickness via distance transform ([#144](https://github.com/AllenCell/biofile-segmentation/pull/144), [4be367e](https://github.com/AllenCell/biofile-segmentation/commit/4be367eb4511303557c27aa94b15d4a6437886ad))
+* **ui:** normalize nuclei_merge_enabled to bool in preprocessing banner ([#143](https://github.com/AllenCell/biofile-segmentation/pull/143), [f1526be](https://github.com/AllenCell/biofile-segmentation/commit/f1526bed1612bde25d9678e36771683dd4fc7d87))
+
+
+### Performance
+
+* **spheroid_thickness:** GPU (cupy) backend via get_array_module ([#144](https://github.com/AllenCell/biofile-segmentation/pull/144), [d97540f](https://github.com/AllenCell/biofile-segmentation/commit/d97540fd8729304a85bc82a4812ebcdc49c37081))
+
+
+### Documentation
+
+* **docker:** correct driver compat table per official NVIDIA release notes ([#145](https://github.com/AllenCell/biofile-segmentation/pull/145), [3126c48](https://github.com/AllenCell/biofile-segmentation/commit/3126c48d7d693613a8b688c080478b0280e281dd))
+* update docker-beaker.md to reference CUDA 13.2.0-cudnn images ([#145](https://github.com/AllenCell/biofile-segmentation/pull/145), [c4b580a](https://github.com/AllenCell/biofile-segmentation/commit/c4b580ac50e0d93451068d07604530bb1194e6b9))
+
+## [2.4.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.3.0...v2.4.0) (2026-04-10)
+
+
+### Added
+
+* **visualization:** add OME-Zarr support to Napari viewer and annotation tools ([#141](https://github.com/AllenCell/biofile-segmentation/pull/141), [3e51ca8](https://github.com/AllenCell/biofile-segmentation/commit/3e51ca85dbddea9224027dd40e8cf5c69b2f80f6))
+
+
+### Fixed
+
+* **segment,postprocess:** address CodeRabbit review for PR [#140](https://github.com/AllenCell/biofile-segmentation/issues/140) ([fe2d05d](https://github.com/AllenCell/biofile-segmentation/commit/fe2d05d8f63f1ac23c6f52b072dc2630e8be34d3))
+* **segment,postprocess:** downcast oversized mask dtypes, zarr 3.1 compat ([421ac37](https://github.com/AllenCell/biofile-segmentation/commit/421ac37b02ec8593a4ccf4d1ae6a1225ce62a573))
+* **segment,postprocess:** downcast oversized mask dtypes, zarr 3.1 compat ([724ea06](https://github.com/AllenCell/biofile-segmentation/commit/724ea0648def6a2e0007d7b500bd6c03b925673b))
+* **visualization:** resolve CodeRabbit findings for OME-Zarr viewer support ([#141](https://github.com/AllenCell/biofile-segmentation/pull/141), [4351545](https://github.com/AllenCell/biofile-segmentation/commit/43515456bcf9296d8df5ecfd86663c0c4da723a8))
+
+## [2.3.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.2.0...v2.3.0) (2026-04-10)
+
+
+### Added
+
+* **postprocess,docs,ui:** add pyramid OME-Zarr, fix annotator, update docs ([5bb3e28](https://github.com/AllenCell/biofile-segmentation/commit/5bb3e2830c11d608c490c658b4aa2636ab901515))
+
+
+### Fixed
+
+* **coverage:** add pragma no cover to integration-only 2D code paths ([99a252e](https://github.com/AllenCell/biofile-segmentation/commit/99a252e14dccfef740ccce13a01f0a7b063b1413))
+* **coverage:** add pragma no cover to per-scene 2D bypass branches ([0edaa34](https://github.com/AllenCell/biofile-segmentation/commit/0edaa34342f33ed030b0d6bc7d4e2f851e36d43f))
+* **lint:** remove unused variable, rename loop var, drop unused import ([0335987](https://github.com/AllenCell/biofile-segmentation/commit/0335987d471ba5c9b103284b85bd9c0ec71901fc))
+* **postprocessing:** preserve 2D dimensionality on empty mask early return ([42a171d](https://github.com/AllenCell/biofile-segmentation/commit/42a171d69df92309299c14b41aa28e6b3b901311))
+* **postprocess:** read source TIFFs for pyramid instead of zarr level 0 ([7ae822f](https://github.com/AllenCell/biofile-segmentation/commit/7ae822f74079e354f0693dd76069c6c5e8189e7b))
+* **preprocessing:** always overwrite in 2D pass-through copy ([3fce2b6](https://github.com/AllenCell/biofile-segmentation/commit/3fce2b6e61be7c719be08f9d697504d3530f7be2))
+* **preprocessing:** resolve CodeRabbit review issues for PR [#137](https://github.com/AllenCell/biofile-segmentation/issues/137) ([cd7cb29](https://github.com/AllenCell/biofile-segmentation/commit/cd7cb29d41ca14ba4a3a2e67a32c89e92a51bbd4))
+* **segmentation:** support 2D datasets across all processing stages ([1b21898](https://github.com/AllenCell/biofile-segmentation/commit/1b21898a8d05a9ac845679fb689003dff9a6f824))
+* **review:** resolve all CodeRabbit issues from PR [#138](https://github.com/AllenCell/biofile-segmentation/issues/138) ([376b9a9](https://github.com/AllenCell/biofile-segmentation/commit/376b9a951228d7d42351574bde266ac67a981f71))
+* **segmentation,preprocessing:** resolve CodeRabbit round-2 review issues ([fdb9ce7](https://github.com/AllenCell/biofile-segmentation/commit/fdb9ce742b311df4e2bc788d6a81f51f16dcd313))
+* **segmentation,preprocessing:** resolve CodeRabbit round-3 review issues ([e211e54](https://github.com/AllenCell/biofile-segmentation/commit/e211e540273706b862169d796ad866f05c5aaf84))
+
+
+### Testing
+
+* **postprocess:** add coverage tests, pragma no cover for GUI-only code ([eb59c3b](https://github.com/AllenCell/biofile-segmentation/commit/eb59c3b026e5f713df6a3891c903aa3bb1e0821c))
+
+## [2.2.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.1.5...v2.2.0) (2026-04-09)
+
+
+### Added
+
+* **batch:** add atomic checkpoint system for preemption-safe resume ([6cc7224](https://github.com/AllenCell/biofile-segmentation/commit/6cc7224ef40a57fc5fb6b7e7e51d6541765eee2a))
+* **docker,beaker:** add Docker containerization and Beaker cluster support ([ead1980](https://github.com/AllenCell/biofile-segmentation/commit/ead1980303374eaebb6c625d148689dbb1dd2c40))
+* **features:** add full 3D Zernike moments (Canterakis 1999) ([9ee8e41](https://github.com/AllenCell/biofile-segmentation/commit/9ee8e412540dd51051cd0ac4377049e1ce9fb8b0))
+* **pipeline:** reorder headless stages to match GUI + add phenotype split support ([5901e7f](https://github.com/AllenCell/biofile-segmentation/commit/5901e7feb123b1011d613b5635e6bbc069835410))
+* **pipeline:** reorder headless stages to match GUI + phenotype split support ([0b7c216](https://github.com/AllenCell/biofile-segmentation/commit/0b7c216e92d80131e80a2b840098edbaae3e3c2b))
+* **ui:** add 3D Zernike mode selector and CSV parameter ([bb5a228](https://github.com/AllenCell/biofile-segmentation/commit/bb5a22877913de36dec9d672891fa98a7a5d01f2))
+* **ui:** allow configuring preprocessing and segmentation without loaded data ([1fc23ab](https://github.com/AllenCell/biofile-segmentation/commit/1fc23ab0b2213d8af8f5495af75eeee44255de02))
+
+
+### Fixed
+
+* **api,tests:** validate cp_zernike_3d_mode and add missing test coverage ([33e0f31](https://github.com/AllenCell/biofile-segmentation/commit/33e0f31ab62d8b567d7c97f74b82a3028a84c140))
+* **docker:** copy uv-managed Python to runtime stage ([b9790a7](https://github.com/AllenCell/biofile-segmentation/commit/b9790a764807a8e3e764baa31eda08ac3ae16a57))
+* **docker:** resolve disk space exhaustion during GitHub Actions build ([89e9e41](https://github.com/AllenCell/biofile-segmentation/commit/89e9e41c55f9e28ccac8624d5c0402f88a97abaa))
+* **docker:** upgrade CUDA base images to 13.2.0 ([46255a7](https://github.com/AllenCell/biofile-segmentation/commit/46255a7584f74941721b482332689b412bbba178))
+* **docker:** use cuda 13.0.0 base images (13.0.1 tag does not exist) ([193b2be](https://github.com/AllenCell/biofile-segmentation/commit/193b2beab4201139ad85ac8d109a44047e2cf048))
+* **docker:** use cudnn-runtime base image and fix import verification ([e5ee0ef](https://github.com/AllenCell/biofile-segmentation/commit/e5ee0efc27651658d66362cdd58acd54a54699ed))
+* **docker:** use explicit venv python path for compileall ([aa7cdc2](https://github.com/AllenCell/biofile-segmentation/commit/aa7cdc284bd4559f87eea27b7543e6337abbc501))
+* **features:** add pragma no cover to GPU-only debug logging paths ([42497d8](https://github.com/AllenCell/biofile-segmentation/commit/42497d8e43250f396ccda0b7573df72449984ef1))
+* **features:** add tests, fix pd.to_numeric for pandas 2.3 compat ([a395e18](https://github.com/AllenCell/biofile-segmentation/commit/a395e18df6f091e3d23cd8dc3bbdff4ea6a997d1))
+* **features:** add tests, fix pd.to_numeric for pandas 2.3 compat ([5414f67](https://github.com/AllenCell/biofile-segmentation/commit/5414f675ee47ac53b134fbc6b028245f8afb5d29))
+* **features:** always free GPU memory pool after each CP timepoint ([fd9b729](https://github.com/AllenCell/biofile-segmentation/commit/fd9b7293b8154f41d4bbd749581efb04c29d454b))
+* **features:** always free GPU memory pool after each CP timepoint ([ffb06d3](https://github.com/AllenCell/biofile-segmentation/commit/ffb06d37cb9b200ffe5f1f21692215417359ca00))
+* **features:** eliminate DataFrame fragmentation warning in CP column copy ([e115380](https://github.com/AllenCell/biofile-segmentation/commit/e115380d1c42643da2f0c4a04902074d8141a778))
+* **features:** forward cp_zernike_3d_mode to batch processor params ([d22d3f5](https://github.com/AllenCell/biofile-segmentation/commit/d22d3f516f6385eaf86520e6cf580ebb63311755))
+* **features:** project 3D masks to 2D before zernike computation ([1916506](https://github.com/AllenCell/biofile-segmentation/commit/19165060192f909eb11dcf9cccc90c0f8a491372))
+* **features:** resolve CI test failure and CodeRabbit review issues ([1a383b2](https://github.com/AllenCell/biofile-segmentation/commit/1a383b21c3cc2a752a35ea6b023bb59790d195b0))
+* **features:** vectorized 3D zernike with multi-plane projections ([b667bf9](https://github.com/AllenCell/biofile-segmentation/commit/b667bf9ce2a1b6c441ca7dc4370177a3adcd88e8))
+* **features:** Zernike 3D memory optimization, CP merge fixes, µm centroids ([d887b9a](https://github.com/AllenCell/biofile-segmentation/commit/d887b9a795a7cfc6608ce948049979049bdc156f))
+* **features:** Zernike 3D memory optimization, CP merge fixes, µm centroids ([ce7ddb1](https://github.com/AllenCell/biofile-segmentation/commit/ce7ddb11a313142b29d991fbf7c898e506bb3d90))
+* **install:** pin cuda-pathfinder>=1.5 to prevent CuPy crash on Linux ([f184389](https://github.com/AllenCell/biofile-segmentation/commit/f18438974ffe19a5365ea447994f7cdc38cb4f6a))
+* **install:** redirect uv paths to install dir for group policy ([b33ff51](https://github.com/AllenCell/biofile-segmentation/commit/b33ff515a2723e74299a1363e21f8882905a92c3))
+* **install:** redirect uv Python/cache dirs to install path for group policy ([3b3ab24](https://github.com/AllenCell/biofile-segmentation/commit/3b3ab24801ebee93ff2413756052da9e025ceee3))
+* **install:** use uv to bootstrap pip instead of ensurepip ([0539574](https://github.com/AllenCell/biofile-segmentation/commit/05395746075e79f33472a6c59fae22f2b6cbb410))
+* **install:** use uv to bootstrap pip instead of ensurepip ([483511f](https://github.com/AllenCell/biofile-segmentation/commit/483511fd16cc450c1babf6b2c351b744ee17d4b2))
+* **segmentation:** support 2D datasets across all processing stages ([1b21898](https://github.com/AllenCell/biofile-segmentation/commit/1b21898a8d05a9ac845679fb689003dff9a6f824))
+* **pipeline:** resolve coderabbit review issues ([3bfe887](https://github.com/AllenCell/biofile-segmentation/commit/3bfe8873bc7c4d55f72c2dc60c4f11b63910bb4e))
+* **postprocess:** preserve folder hierarchy, complete artifact discovery, add manifest grouping ([e5cfcfa](https://github.com/AllenCell/biofile-segmentation/commit/e5cfcfadd37eb4502214aa22e86b608a46c23330))
+* **postprocess:** preserve folder hierarchy, complete artifact discovery, add manifest grouping ([9a860bd](https://github.com/AllenCell/biofile-segmentation/commit/9a860bd152774b64a377cbff3dde43744964b185))
+* **postprocess:** resolve CodeRabbit review issues for PR [#133](https://github.com/AllenCell/biofile-segmentation/issues/133) ([afc59ac](https://github.com/AllenCell/biofile-segmentation/commit/afc59acda57e2474203242b2792c8ffd8e5b69eb))
+* **ui,features:** double scene load, DataFrame fragmentation, Zernike 3D mode ([5f3f660](https://github.com/AllenCell/biofile-segmentation/commit/5f3f6603ec202c04cda1d3594ea3f7cd1499b81c))
+* **ui:** remove redundant cache clearing that caused double scene load ([bfd0c6f](https://github.com/AllenCell/biofile-segmentation/commit/bfd0c6f4a44220d6ff47b0a5f9728471c18cea10))
+* **ui:** resolve CodeRabbit review issues for offline-config PR ([bdd17d7](https://github.com/AllenCell/biofile-segmentation/commit/bdd17d71c1627218abcce5a5b580a9016800a1cb))
+* **ui:** restore widget sync logging to INFO level ([06a3e99](https://github.com/AllenCell/biofile-segmentation/commit/06a3e993f35645e939a396a5c55c0d91b03f7799))
+
+
+### Documentation
+
+* add Docker & Beaker guide, integrate Docker into release pipeline ([56c1ac7](https://github.com/AllenCell/biofile-segmentation/commit/56c1ac7456c4a33eff3256be88915299c289822c))
+* add GHCR Docker image badge and link to README ([e83a54b](https://github.com/AllenCell/biofile-segmentation/commit/e83a54b1b77aa859b8c6cbc7918cf7f0e7a86f87))
+
+
+### Testing
+
+* **features:** add coverage for CuPy detection, GPU cleanup, merge keys ([4690c96](https://github.com/AllenCell/biofile-segmentation/commit/4690c9688e9d1a51ca1444d58b2e5d7223a7c480))
+* **features:** add missing tests for codecov/patch coverage on PR [#135](https://github.com/AllenCell/biofile-segmentation/issues/135) ([47c3c39](https://github.com/AllenCell/biofile-segmentation/commit/47c3c394046cd3aec34e8174d9c440e9684a8376))
+
+
+### CI/CD
+
+* remove redundant push-to-main test trigger ([0e6f04b](https://github.com/AllenCell/biofile-segmentation/commit/0e6f04b14a9a89df584f78355cc22c5fca1cdb15))
+
+## [2.1.5](https://github.com/AllenCell/biofile-segmentation/compare/v2.1.4...v2.1.5) (2026-04-08)
+
+
+### Fixed
+
+* **features,ui:** resolve CodeRabbit review issues and improve test coverage ([1266880](https://github.com/AllenCell/biofile-segmentation/commit/1266880cad83607af4e9193538865e66f4bbfd21))
+* **features:** add _um2 and _unitless suffixes to CP surface area and sphericity columns ([92f45df](https://github.com/AllenCell/biofile-segmentation/commit/92f45df0ea50e7c80030826c856cebf5f09f215f))
+* **features:** add _voxel suffix to CP columns that are in voxel units ([dc8e499](https://github.com/AllenCell/biofile-segmentation/commit/dc8e499fe1c2ba8befd8fdbaeb945d361562a5ae))
+* **features:** add scene names to CP timing labels, fix DataFrame fragmentation ([2a784f7](https://github.com/AllenCell/biofile-segmentation/commit/2a784f7e41c369661f5b1e6cb4291dfa83b187e5))
+* **features:** add scene names to CP timing labels, fix DataFrame fragmentation warnings ([a9d515c](https://github.com/AllenCell/biofile-segmentation/commit/a9d515c3d4ef871bcfa1cd338af681d8c96a4a99))
+* **features:** fix lint B007 unused loop var, fix lexicographic sort on object_id ([d732541](https://github.com/AllenCell/biofile-segmentation/commit/d732541ed7c060b75bb56a9076b6e6c07507ec08))
+* **io:** use distance-based scene clustering instead of rounding, add metadata cache debug logging ([8270c6f](https://github.com/AllenCell/biofile-segmentation/commit/8270c6feeabadc15efc44d0e86ba95f0952f5b8e))
+* **ui:** enable widget sync logging for ALL parameters, not just segmentation ([e380790](https://github.com/AllenCell/biofile-segmentation/commit/e3807902aa0cf3d3ed71eb9d9e17c707b1241873))
+* **ui:** prevent double metadata extraction on initial CSV file load ([5f6b588](https://github.com/AllenCell/biofile-segmentation/commit/5f6b588d9d4b3d7bf9949fcc9fe0054ef061fc17))
+* **ui:** restore raw value in ON_CHANGE debug log, keep debug level ([c9bf961](https://github.com/AllenCell/biofile-segmentation/commit/c9bf9611a75de950fa95143192b163095bb44eb9))
+
+
+### Performance
+
+* **features:** GPU-accelerate relabel_masks and optimize zernike computation ([fdbeee2](https://github.com/AllenCell/biofile-segmentation/commit/fdbeee23fc943890e35d1d8dbc79faa48edb508b))
+
+
+### Testing
+
+* **features:** add tests to cover Codecov missing lines ([0ddfb3c](https://github.com/AllenCell/biofile-segmentation/commit/0ddfb3cb769aed3c9e9202886ec3248a13d082bb))
+
+
+### CI/CD
+
+* add -x fail-fast flag to Windows test runner ([0310a4e](https://github.com/AllenCell/biofile-segmentation/commit/0310a4ee912cca9a52f17a7fd573e9c649c8f167))
+
+## [2.1.4](https://github.com/AllenCell/biofile-segmentation/compare/v2.1.3...v2.1.4) (2026-04-07)
+
+
+### Fixed
+
+* **features:** address CodeRabbit review issues ([b25def1](https://github.com/AllenCell/biofile-segmentation/commit/b25def196eb46e6325c15c0961cc0d951aabc491))
+* **features:** fix per-channel TIFF loading and bioio warnings ([38e7718](https://github.com/AllenCell/biofile-segmentation/commit/38e77184b61be1f2ed23901f8dd05faf4f127a4c))
+* **features:** fix per-channel TIFF loading in GPU feature extraction ([a5f0b48](https://github.com/AllenCell/biofile-segmentation/commit/a5f0b4807ad284117db122246b9bbddc64570d85))
+
+
+### Performance
+
+* **ui:** cache BR median images to disk and batch ND2 preview reads ([72321f7](https://github.com/AllenCell/biofile-segmentation/commit/72321f75acdb436636ee58e0451b6a9abafd9f3b))
+
+## [2.1.3](https://github.com/AllenCell/biofile-segmentation/compare/v2.1.2...v2.1.3) (2026-04-07)
+
+
+### Fixed
+
+* **docs:** fix broken installer download links in README ([57dddaa](https://github.com/AllenCell/biofile-segmentation/commit/57dddaa8ad160a7badf33893e77d5d95e8287f26))
+* **docs:** fix broken installer download links in README ([2b4cb56](https://github.com/AllenCell/biofile-segmentation/commit/2b4cb563f72a49765e10eb9b19664c8137a5248c))
+
+## [2.1.2](https://github.com/AllenCell/biofile-segmentation/compare/v2.1.1...v2.1.2) (2026-04-07)
+
+
+### Fixed
+
+* **docs:** auto-update versioned installer download links ([7799d76](https://github.com/AllenCell/biofile-segmentation/commit/7799d7616d3091d3a1cae2de24cafc87cb7b22ff))
+* **docs:** auto-update versioned installer links via release-please ([f5405be](https://github.com/AllenCell/biofile-segmentation/commit/f5405be2b3747e9510e5f1e1430b2f050e02dee2))
+* **docs:** move release-please markers inside table cells ([2293256](https://github.com/AllenCell/biofile-segmentation/commit/22932560b10c6778fe54604d66e7944f72095cf1))
+
+## [2.1.1](https://github.com/AllenCell/biofile-segmentation/compare/v2.1.0...v2.1.1) (2026-04-07)
+
+
+### Fixed
+
+* **io:** filter phantom ND2 scenes not acquired during imaging ([9a0e34a](https://github.com/AllenCell/biofile-segmentation/commit/9a0e34a89f5e1c18fe064ef71db2d4e2e4d1c2c9))
+* **io:** filter phantom ND2 scenes not acquired during imaging ([79341d9](https://github.com/AllenCell/biofile-segmentation/commit/79341d9ecea41003b009f0305e4c534eae847c11))
+* **io:** use continue instead of break for non-contiguous scene filtering ([9419f26](https://github.com/AllenCell/biofile-segmentation/commit/9419f2605cffcbb2ed581d6c124a4e5a8a3615fc))
+
+
+### Testing
+
+* **io:** add test for partial NaN scene chunk positions ([647e3ff](https://github.com/AllenCell/biofile-segmentation/commit/647e3ff9656ca0cf1d75742c68fb1aee95b37565))
+
+
+### CI/CD
+
+* **release:** include version in installer filenames ([0771578](https://github.com/AllenCell/biofile-segmentation/commit/0771578bfc4996e6f0b30c00c43da1b57df70c5a))
+* **release:** include version in installer filenames ([0c4d745](https://github.com/AllenCell/biofile-segmentation/commit/0c4d745a0b66c071ea5378915dc23c14eb9bc501))
+
+## [2.1.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.0.0...v2.1.0) (2026-04-07)
+
+
+### Added
+
+* Add cell classification pipeline with predictions viewer and multi-scene support ([faa55e7](https://github.com/AllenCell/biofile-segmentation/commit/faa55e72edf563121bda19024fe6e1f451b8d928))
+* Add Classification tab to Streamlit GUI and enhance Napari widgets ([302425f](https://github.com/AllenCell/biofile-segmentation/commit/302425f150f5752af192c00b1be18c0c06d68f6d))
+* Add comprehensive GPU optimizations for real-time classification ([1aafcf9](https://github.com/AllenCell/biofile-segmentation/commit/1aafcf9ea5771c17a0d00d84fa31ca486d24c385))
+* Add GPU-accelerated classification and napari annotation system ([c44d53e](https://github.com/AllenCell/biofile-segmentation/commit/c44d53e3c3322a0c1497ce4bf5317b8a70fea429))
+* Add postprocess sub-options for network copy and manifest generation ([#20](https://github.com/AllenCell/biofile-segmentation/issues/20)) ([3f5e68d](https://github.com/AllenCell/biofile-segmentation/commit/3f5e68d25698e5da032d83a8cd484f9d7981eb9b))
+* Add Postprocessing module with OME-Zarr conversion and manifest generation ([#18](https://github.com/AllenCell/biofile-segmentation/issues/18)) ([a56b6ec](https://github.com/AllenCell/biofile-segmentation/commit/a56b6ec6f7f4d88a85cf533a61fa635d2cca1987))
+* Add Save Pipeline Settings button for CLI mode consistency ([e225a67](https://github.com/AllenCell/biofile-segmentation/commit/e225a67acc85a170aa90f19cd01bbe7f7e7656d0))
+* Add support for segmentation masks in feature extraction compartments ([3c45ef1](https://github.com/AllenCell/biofile-segmentation/commit/3c45ef18e1a8179d25394b64e325b448c69e27bb))
+* BFS2 pipeline overhaul - TensorRT optimization, multi-GPU scheduling, performance tracking ([#52](https://github.com/AllenCell/biofile-segmentation/issues/52)) ([2a77476](https://github.com/AllenCell/biofile-segmentation/commit/2a77476795f4197bc1ba44c389b9e1a794fae102))
+* **cli:** complete CLI headless mode with postprocessing and classification support ([#76](https://github.com/AllenCell/biofile-segmentation/issues/76)) ([003292b](https://github.com/AllenCell/biofile-segmentation/commit/003292b52cf0c11f510d193d3f3d78e77054cd1e))
+* Flexible masks and classification-before-track pipeline ([e198f86](https://github.com/AllenCell/biofile-segmentation/commit/e198f86691235b35f4b18476c7a251d3544eef67))
+* **installer:** add standalone installer builder for Windows and Linux ([#80](https://github.com/AllenCell/biofile-segmentation/issues/80)) ([e5721ea](https://github.com/AllenCell/biofile-segmentation/commit/e5721eaadf7cd4ad880179bcb592ebec65236149))
+* Integrate CellProfiler measurements and fix Napari visualization ([#15](https://github.com/AllenCell/biofile-segmentation/issues/15)) ([83f28e8](https://github.com/AllenCell/biofile-segmentation/commit/83f28e827462e594c52f3cca73c42d6369c127e3))
+* Integrate GPU features, sklearn classification, and reorder pipeline ([77ca329](https://github.com/AllenCell/biofile-segmentation/commit/77ca329c9862cd303638ed88537faf4171fa692d))
+* **nd2-fsspec-pr:** add file_list optimization and full metadata extraction ([aaebc62](https://github.com/AllenCell/biofile-segmentation/commit/aaebc62209281c27d978d2c96d96d369ef59a71f))
+* **omezarr:** configurable GPU batch size widget with full passthrough ([787e5f3](https://github.com/AllenCell/biofile-segmentation/commit/787e5f3ad36252fc10169910a04d3a00019fd83b))
+* **postprocessing:** unique napari layer names, NGFF v0.5, troubleshooting docs ([acf89b5](https://github.com/AllenCell/biofile-segmentation/commit/acf89b5881d47fe38174a9a4ebbe14b3258d092c))
+* **preprocessing:** add early exit checks for skip_if_exists and increase max_gain limit ([21a4bf3](https://github.com/AllenCell/biofile-segmentation/commit/21a4bf3a1d811d48b6a29ece8d1ed38bbb24e2d8))
+* **preprocessing:** add SensorQC folder, column profiles, and worker settings ([f5d739b](https://github.com/AllenCell/biofile-segmentation/commit/f5d739b55bd120d7fa77ef98924beabff9867f73))
+* **preprocessing:** label-free prediction pipeline ([#85](https://github.com/AllenCell/biofile-segmentation/issues/85)) ([7b493f0](https://github.com/AllenCell/biofile-segmentation/commit/7b493f0a0e9965deeb2310637ef159811a9dc779))
+* **preprocessing:** per-scene BR QC outputs and parallel_scenes slider ([6d218cd](https://github.com/AllenCell/biofile-segmentation/commit/6d218cdac2fdba96340c2d1b840a58c78c0dea1c))
+* S3/CZI/ND2 metadata improvements, remote file support, and BR optimizations ([#41](https://github.com/AllenCell/biofile-segmentation/issues/41)) ([f615d70](https://github.com/AllenCell/biofile-segmentation/commit/f615d706b68998a1397cb6d04ddf6911a5417002))
+* **tracking,postprocessing:** add centroid columns to tracking CSV and improve OME-Zarr/napari ([304bea6](https://github.com/AllenCell/biofile-segmentation/commit/304bea6c7e66fdab33ea0bdfc097ab0b422a984f))
+* **tracking:** add volume_um3 to Nucleus, min_volume_um3 pre-tracking filter ([41fa755](https://github.com/AllenCell/biofile-segmentation/commit/41fa755db284e086c11110ca23759e414cf9bbff))
+* **tracking:** merge detection threshold, debug masks, mitosis detection, performance_reports fix ([5f1a9cc](https://github.com/AllenCell/biofile-segmentation/commit/5f1a9ccf23a76ac354f1f916a409ff0f95017277))
+* **tracking:** mitosis linkage error fixes — volume gates, cleanup, tighter defaults ([fa996cd](https://github.com/AllenCell/biofile-segmentation/commit/fa996cdd6b4e3131a708b24edb0ea82e844a8441))
+* **visualization:** lineage tree widget, track filter improvements, arboretum fixes ([6c4e5d6](https://github.com/AllenCell/biofile-segmentation/commit/6c4e5d616cb93d5cda3b2d3a6092a19294ff92f5))
+
+
+### Fixed
+
+* Add debug logging and float32 conversion for CP measurements ([039f129](https://github.com/AllenCell/biofile-segmentation/commit/039f129361f49838fd97c053a7c8b18d691a0e70))
+* Add scikit-learn as required dependency for classification module ([f338754](https://github.com/AllenCell/biofile-segmentation/commit/f33875447688e4718835d59b5001d087a4e859e7))
+* Add scikit-learn to CI requirements for classification module ([c57b62f](https://github.com/AllenCell/biofile-segmentation/commit/c57b62f69630fbdbf0c991dd083d795600bfd191))
+* Add stacklevel to warnings.warn calls ([f9ee972](https://github.com/AllenCell/biofile-segmentation/commit/f9ee9726390df16a9cd81356e2aedc0816cd91fd))
+* Add support for segmentation masks (cp_masks) in napari viewer ([52a9fba](https://github.com/AllenCell/biofile-segmentation/commit/52a9fba7078c57c1b59d8a193e04014fe3ced5ce))
+* Add voxel size metadata fallback to postprocessing defaults ([01e6b33](https://github.com/AllenCell/biofile-segmentation/commit/01e6b3333b28a6b23bba839f86241b8453be3bd3))
+* Address all ruff linter errors from PR [#27](https://github.com/AllenCell/biofile-segmentation/issues/27) ([8222649](https://github.com/AllenCell/biofile-segmentation/commit/8222649f89ccab892f5913df6460b42ea6f76275))
+* address CodeRabbit review issues ([5fa1be9](https://github.com/AllenCell/biofile-segmentation/commit/5fa1be965fbd61a4f7cc5511e97f1bd1c4cfe718))
+* Address CodeRabbit review issues ([14f6b4f](https://github.com/AllenCell/biofile-segmentation/commit/14f6b4fadeabd1247b0c87c5685e2081a689074d))
+* Address CodeRabbit review issues from PR [#36](https://github.com/AllenCell/biofile-segmentation/issues/36) ([8a63d42](https://github.com/AllenCell/biofile-segmentation/commit/8a63d426e8a514a56b032c4686200ad86f90df0b))
+* Address CodeRabbit review issues in PR [#27](https://github.com/AllenCell/biofile-segmentation/issues/27) ([35f3b5b](https://github.com/AllenCell/biofile-segmentation/commit/35f3b5bd843e0e66435d874af95ab790e0b5816e))
+* Address critical mypy type checking errors ([b5bd9d4](https://github.com/AllenCell/biofile-segmentation/commit/b5bd9d41cf446dc242eef4671478bacb25a041f3))
+* Address linting errors (ruff) across BFS.py and napari_widgets.py ([f6eaec8](https://github.com/AllenCell/biofile-segmentation/commit/f6eaec8a35c7b29f1ec3041bf3242b1924f62740))
+* Address PR review issues and consolidate metadata parameters ([cb3a1a2](https://github.com/AllenCell/biofile-segmentation/commit/cb3a1a2bdf3ffdb057bdf1789f2c02c510a40446))
+* address remaining CodeRabbit PR [#41](https://github.com/AllenCell/biofile-segmentation/issues/41) review issues ([#42](https://github.com/AllenCell/biofile-segmentation/issues/42)) ([10ba424](https://github.com/AllenCell/biofile-segmentation/commit/10ba424d327e047c56aa46a14fa68ac16fdc0bca))
+* Address remaining CodeRabbit review issues ([1290ae7](https://github.com/AllenCell/biofile-segmentation/commit/1290ae7d08adb71f3df20a6b021d21ad321bfa7d))
+* CI improvements and dependency updates ([#32](https://github.com/AllenCell/biofile-segmentation/issues/32)) ([0774812](https://github.com/AllenCell/biofile-segmentation/commit/07748122019f82eebc7c06aa6cbe04839c9bb775))
+* **ci:** add checkout step to Claude Code Action workflow ([#48](https://github.com/AllenCell/biofile-segmentation/issues/48)) ([b4aa4da](https://github.com/AllenCell/biofile-segmentation/commit/b4aa4daf6741fec16aa8cef10d332f22de2175eb))
+* **ci:** add opencv-python-headless to CI dependencies ([#44](https://github.com/AllenCell/biofile-segmentation/issues/44)) ([088ba51](https://github.com/AllenCell/biofile-segmentation/commit/088ba51758bf7619142d0d231553966462d94edf))
+* **ci:** restore github_token to Claude Action workflow ([#49](https://github.com/AllenCell/biofile-segmentation/issues/49)) ([3a0c7ab](https://github.com/AllenCell/biofile-segmentation/commit/3a0c7ab4a224e9fd5f3386280d16d995259df280))
+* **ci:** sync environment files with pyproject.toml ([45115ce](https://github.com/AllenCell/biofile-segmentation/commit/45115ce690f5089a8d379212824811f6e952c9de))
+* **ci:** update CSV default for track_max_z_step and fix unused imports ([8a92040](https://github.com/AllenCell/biofile-segmentation/commit/8a92040d5f7371f112f797bc0648b2661d9ee78f))
+* **ci:** use claude_code_oauth_token instead of missing anthropic_api_key ([#50](https://github.com/AllenCell/biofile-segmentation/issues/50)) ([65fa41d](https://github.com/AllenCell/biofile-segmentation/commit/65fa41d2a434f76f042ac151c07b9c04a67393e3))
+* Comprehensive test fixes for CI ([#13](https://github.com/AllenCell/biofile-segmentation/issues/13)) ([8b51a48](https://github.com/AllenCell/biofile-segmentation/commit/8b51a48a3cb9c62c8ff3f9d73bc0d663979627c3))
+* **docs:** fix broken documentation links in README ([#83](https://github.com/AllenCell/biofile-segmentation/issues/83)) ([0af72bb](https://github.com/AllenCell/biofile-segmentation/commit/0af72bb1f56c3c9cfe3f4d29133aa65a1f50f365))
+* **features,tracking:** convert centroid and bbox coordinates from voxel to µm units ([1b14280](https://github.com/AllenCell/biofile-segmentation/commit/1b1428011d75e574d28d6db114abb8d9be741af8))
+* **features,tracking:** convert centroid and bbox from voxel to µm units ([6636726](https://github.com/AllenCell/biofile-segmentation/commit/6636726d09a89f41b984501e6c0cd86d4cdc1a5b))
+* Initialize is_tracked_masks before channel processing loop ([3eff573](https://github.com/AllenCell/biofile-segmentation/commit/3eff57342f6e66a9a08ce766f2c2b9f07047d49a))
+* **installer:** add group policy fallback for uv-managed Python ([#106](https://github.com/AllenCell/biofile-segmentation/issues/106)) ([a24a058](https://github.com/AllenCell/biofile-segmentation/commit/a24a05879206cda292bbd52a84bb94a332a8fd7a))
+* **io:** correct ND2 eType codes for loop type detection ([ff920ad](https://github.com/AllenCell/biofile-segmentation/commit/ff920ad72fa039a05718cfbd89e1638e858a7bea))
+* **io:** correct ND2 eType codes for loop type detection ([d0c5623](https://github.com/AllenCell/biofile-segmentation/commit/d0c5623ff83481b6e81f5b6b2d817916ea23cab1))
+* **io:** parse ND2 timepoints/Z for single-scene files ([51cf1ed](https://github.com/AllenCell/biofile-segmentation/commit/51cf1ed2dfbcf9bbd12e9b4d6bcdcf688cd6011e))
+* **io:** parse ND2 timepoints/Z for single-scene files ([c2a7d83](https://github.com/AllenCell/biofile-segmentation/commit/c2a7d83aff3f86155c691e43249a2c081bc1dcf4))
+* **io:** trust XYPosLoop scene count over sequence_count validation ([eeb8d90](https://github.com/AllenCell/biofile-segmentation/commit/eeb8d9052ef461308b56f53d650bce9aaab20e0f))
+* **lint:** resolve 5 ruff errors breaking CI ([80ef44d](https://github.com/AllenCell/biofile-segmentation/commit/80ef44db301f61879b8ace14769005d254d74a43))
+* Normalize image and relabel mask for cp_measure compatibility ([a589c23](https://github.com/AllenCell/biofile-segmentation/commit/a589c23cd075b6c60cd5ec3baa7e2e7f99c54c54))
+* normalize line endings to LF ([d5ee0ef](https://github.com/AllenCell/biofile-segmentation/commit/d5ee0ef7addbf189d8382350f1ede36be8863f1d))
+* **nvcomp:** log actual error message on batch encode failure ([2838dca](https://github.com/AllenCell/biofile-segmentation/commit/2838dca3746f544effb818eb5d2271958ee61bc2))
+* **omezarr:** free GPU memory before compression, reduce batch size ([0fe4d0b](https://github.com/AllenCell/biofile-segmentation/commit/0fe4d0bf56df29ff2a7bd96c577b366fb252f82a))
+* **omezarr:** pass all GPU device IDs to multi-worker position converter ([1afe289](https://github.com/AllenCell/biofile-segmentation/commit/1afe289d68710c840421727ba6c40a7f41e18ba7))
+* **omezarr:** streaming read-compress-write pipeline to prevent OOM ([e00ff5e](https://github.com/AllenCell/biofile-segmentation/commit/e00ff5e647efc3b0c667617cf3c4d5ee564dc5ad))
+* **omezarr:** switch ProcessPoolExecutor to ThreadPoolExecutor ([f56c880](https://github.com/AllenCell/biofile-segmentation/commit/f56c8801cfc5fdce67bf75c8515ae6687b6573fb))
+* Only load track layer for tracked masks, not segmentation masks ([b98b353](https://github.com/AllenCell/biofile-segmentation/commit/b98b3537145ebd36351df865d35fbdbcf4434417))
+* Optimize CI to reduce disk space usage and fix caching ([#30](https://github.com/AllenCell/biofile-segmentation/issues/30)) ([e763916](https://github.com/AllenCell/biofile-segmentation/commit/e7639161c13b5050c9d4ccda7c3f5a1919f3f8f7))
+* pass black_reference_path through orchestrator pipeline ([3d1fb6e](https://github.com/AllenCell/biofile-segmentation/commit/3d1fb6e3175e04c45eb3b38593bb79eeffbc23fb))
+* **postprocessing:** add Zarr v3 chunk key paths and ZstdCodec for v3 compatibility ([82dd139](https://github.com/AllenCell/biofile-segmentation/commit/82dd1392859fb91e27229957d401ff95b0d923e9))
+* **postprocessing:** persist all widget state to CSV and fix nvme chunk reshape ([fa7289e](https://github.com/AllenCell/biofile-segmentation/commit/fa7289e52f90ddaba08c493a605ca7243607cc48))
+* **postprocessing:** revert NGFF version to 0.4 (v0.5 requires Zarr v3) ([1ea5d29](https://github.com/AllenCell/biofile-segmentation/commit/1ea5d2901f24b5833b2867d4d875076f04c7a997))
+* **preprocessing:** handle BR image size mismatch by center-cropping ([5941db0](https://github.com/AllenCell/biofile-segmentation/commit/5941db0c2e00af5c73cf07b4801d75c65e746247))
+* **preprocessing:** improve BR multi-channel extraction and add debug logging ([11eb765](https://github.com/AllenCell/biofile-segmentation/commit/11eb765ddf92b148bdda7250401ba832ad4c2247))
+* **preprocessing:** match BR channels by name instead of index ([6eb2f0d](https://github.com/AllenCell/biofile-segmentation/commit/6eb2f0d6fb25062d288504cf9943113ffe821635))
+* **preprocessing:** remove redundant get_state import causing UnboundLocalError ([1002776](https://github.com/AllenCell/biofile-segmentation/commit/10027764897d28b70423f9a37f281ed4c192aa4c))
+* **preprocessing:** use BR path from Load Data page for black reference subtraction ([8ce4833](https://github.com/AllenCell/biofile-segmentation/commit/8ce4833e8ffd3ee5be52e30c2f39b9b08010137a))
+* read br_path from CSV row and restore on load ([b96008e](https://github.com/AllenCell/biofile-segmentation/commit/b96008ea9fab26edbad66873040359f6be464a4e))
+* Resolve all ruff linter errors and update Python target to 3.12 ([#17](https://github.com/AllenCell/biofile-segmentation/issues/17)) ([da12450](https://github.com/AllenCell/biofile-segmentation/commit/da1245078845bed2cc965dbf00ad149af6e43f77))
+* Resolve linting errors and reorder GUI tabs to match pipeline execution ([88b138a](https://github.com/AllenCell/biofile-segmentation/commit/88b138a2697896ad76d08089fc1052a35e27c14e))
+* Resolve ruff lint errors across codebase ([7dd2921](https://github.com/AllenCell/biofile-segmentation/commit/7dd292166a44831573e0e8375915e4dd7287201d))
+* Resolve ruff linter errors in postprocessing and visualization modules ([#25](https://github.com/AllenCell/biofile-segmentation/issues/25)) ([00b41e1](https://github.com/AllenCell/biofile-segmentation/commit/00b41e1ebf64a712cbdc6710f8ca631233f4eb4a))
+* **segmentation,features:** dual-GPU parallel processing, thread safety, log restructuring ([f0ccb33](https://github.com/AllenCell/biofile-segmentation/commit/f0ccb33b1ae5e831d0ad2fc5290b7e525c4237f9))
+* **segmentation:** assign nuclei to primary cell in nuclei_by_cell_expand mode ([8af9ac8](https://github.com/AllenCell/biofile-segmentation/commit/8af9ac8561f242c686b7acb94da2420ee5c4b8bf))
+* **segmentation:** disable filters by default, fix composite TIF corruption ([2ac49a0](https://github.com/AllenCell/biofile-segmentation/commit/2ac49a0047f283d7683fcf75e3a73a2e794ea4fd))
+* Support mask files without channel suffix in napari viewer ([719cdf2](https://github.com/AllenCell/biofile-segmentation/commit/719cdf229fbd372ae934580a3a1d810dba774309))
+* **test:** add show_lineage to MockWidget, fix E741 ambiguous variable in napari_viewer ([3f4ca14](https://github.com/AllenCell/biofile-segmentation/commit/3f4ca1438520e7e58e646ce8969d81d932affd11))
+* **test:** correct zarr store mock to return None path instead of MagicMock repr ([a7820dd](https://github.com/AllenCell/biofile-segmentation/commit/a7820dd302f74f7c112c09ec774850d28e6f8bcc))
+* **tests:** update BR batch tests to include required br_path column ([da7a087](https://github.com/AllenCell/biofile-segmentation/commit/da7a0871612f117a347730b232dfa780db8180eb))
+* **tracking:** GPU solver fallback, max_z_step in µm, plausibility gate fix ([786b0c7](https://github.com/AllenCell/biofile-segmentation/commit/786b0c7e3b08ffa8b94f2334f7b549a40c4333de))
+* **tracking:** GPU solver fallback, mitosis linkage, volume gates, dual-GPU features ([3802c4a](https://github.com/AllenCell/biofile-segmentation/commit/3802c4a5152e13bcb12ce61e9afd380a6f65d965))
+* **tracking:** GPU solver fallback, mitosis linkage, volume gates, dual-GPU features ([#107](https://github.com/AllenCell/biofile-segmentation/issues/107)) ([3802c4a](https://github.com/AllenCell/biofile-segmentation/commit/3802c4a5152e13bcb12ce61e9afd380a6f65d965))
+* **tracking:** improve debug mask generation, orchestrator logging ([fca0ec6](https://github.com/AllenCell/biofile-segmentation/commit/fca0ec662cf9634c4ff082e1966d599737b7217a))
+* **tracking:** print volume in µm³ units in console logs ([8a7da78](https://github.com/AllenCell/biofile-segmentation/commit/8a7da78d9875a12a1ef0c36e5da7613d114a5e98))
+* **ui:** correct CZI scene index resolution and scene naming ([08fd378](https://github.com/AllenCell/biofile-segmentation/commit/08fd378d6a8e1cff465ffbd097b44e9686fabf12))
+* **ui:** normalize and clamp preview_z to [0, max_z] defensively ([1f504f2](https://github.com/AllenCell/biofile-segmentation/commit/1f504f2e430e1b536c09f3bca12eef8980b051cf))
+* **ui:** prevent multiselect widgets from reverting user selections ([730b025](https://github.com/AllenCell/biofile-segmentation/commit/730b025e2d2e28cfefd70a10fff57cfdd8343dbb))
+* **ui:** prevent Save & Mark Complete from clobbering input_mode in CSV mode ([26038f0](https://github.com/AllenCell/biofile-segmentation/commit/26038f075d93fc8acc0d74fc021a5d7ea25d7873))
+* **ui:** prevent Z-slice widget from resetting on Enter ([22959fa](https://github.com/AllenCell/biofile-segmentation/commit/22959fa9e8d367c72c1530be632e37265d623e7f))
+* **ui:** restore BR path system and state persistence ([04c484a](https://github.com/AllenCell/biofile-segmentation/commit/04c484a6ead75e7104774ff38488a91240db6777))
+* **ui:** save BR path to CSV when updated ([c364a81](https://github.com/AllenCell/biofile-segmentation/commit/c364a811b42afd8c436c50bb31170aaaf29df307))
+* Update cupy-cuda13x version constraint to &gt;=13.0.0 ([19c8051](https://github.com/AllenCell/biofile-segmentation/commit/19c8051da57a420514cdf7435f249986cd3b990e))
+* use BR file directly when path is a file, not a directory ([5e4255b](https://github.com/AllenCell/biofile-segmentation/commit/5e4255b8d0c0e21c32a6dfc9e9347d9ff20a3209))
+* Use correct layer name suffix based on mask type ([e7c3499](https://github.com/AllenCell/biofile-segmentation/commit/e7c34995ace607bec68901dbd601bffb0a26dc50))
+* Use current dropdown selection for feat_input_source and detect scenes in preprocessing dirs ([219783f](https://github.com/AllenCell/biofile-segmentation/commit/219783f48e8850f010f96179f8abfcd5fc1cd505))
+* Use metadata voxel size parameter names as fallback ([bd03a97](https://github.com/AllenCell/biofile-segmentation/commit/bd03a972786bda65a1c9f11542c5087d4f09e981))
+
+
+### Performance
+
+* **omezarr:** parallel writer threads to saturate NVMe write bandwidth ([18e5642](https://github.com/AllenCell/biofile-segmentation/commit/18e5642173a86933a654620bd7e7de3a2b116ea5))
+* **preprocessing:** add BR image caching and reduce compression overhead ([bd2e62a](https://github.com/AllenCell/biofile-segmentation/commit/bd2e62aea291e6ac4b06f06bbc02780a9495e65b))
+* **preprocessing:** merge BR cropping fix from fix/s3-czi-nd2-metadata ([ab42ef7](https://github.com/AllenCell/biofile-segmentation/commit/ab42ef7b7b0e73833b483eeb96030392cccbf84e))
+* **preprocessing:** use contiguous TIFF writes for faster I/O ([6d4597f](https://github.com/AllenCell/biofile-segmentation/commit/6d4597f4f671fcade634ae883470e02479b5e94d))
+* skip metadata load when outputs already exist ([1e9bf75](https://github.com/AllenCell/biofile-segmentation/commit/1e9bf750e3143c7d5c5726ef8c4c52ee9a8488cb))
+
+
+### Documentation
+
+* backfill changelog, update test counts, add release-please automation ([eb25cbb](https://github.com/AllenCell/biofile-segmentation/commit/eb25cbb851436f9f252bce9e39a0350c901d30c8))
+* backfill changelog, update test counts, add release-please automation ([da744d1](https://github.com/AllenCell/biofile-segmentation/commit/da744d19c35b5e140c85131015135a20787a0dc0))
+* fix broken API examples, add missing parameter sections, update outdated docs ([#103](https://github.com/AllenCell/biofile-segmentation/issues/103)) ([a71bca8](https://github.com/AllenCell/biofile-segmentation/commit/a71bca8655171194ea33abc4952d818d171bc1d0))
+* **nd2-fsspec-pr:** add sample file_list.json example ([afc97ed](https://github.com/AllenCell/biofile-segmentation/commit/afc97ed38c4b3b879ee090f097028310a0810f47))
+* **nd2-fsspec-pr:** update README with new features ([91df106](https://github.com/AllenCell/biofile-segmentation/commit/91df1060f7581a7839e4373788e25e9d0f3762a5))
+* reconcile test category tables with actual counts ([9ccceb8](https://github.com/AllenCell/biofile-segmentation/commit/9ccceb8d483dcb09d840332d40d0c2843c2ab044))
+* simplify README install section, promote standalone installer ([#92](https://github.com/AllenCell/biofile-segmentation/issues/92)) ([922ad3b](https://github.com/AllenCell/biofile-segmentation/commit/922ad3b7bc2b0f60570a8fc6d460f6cd9784b618))
+
+
+### Testing
+
+* **coverage:** add gpu_centroid_um test + exclude remote_file_utils from codecov ([e9d10cc](https://github.com/AllenCell/biofile-segmentation/commit/e9d10cc0d005bd07d03368eeb311f85c1efc6d34))
+* **coverage:** add tests for hash helpers, compartment label, iou matching to push patch coverage above 50% ([d366439](https://github.com/AllenCell/biofile-segmentation/commit/d366439989ec2cede043af4d900a52c86740f5ba))
+* **coverage:** add tests to push patch coverage above 50% ([9491a1d](https://github.com/AllenCell/biofile-segmentation/commit/9491a1da31b8a1d47a065ea5a106b32f4e573fca))
+* **coverage:** add unit tests for run_logger, timer, cellpose_wrapper, measurement_pipeline ([139a494](https://github.com/AllenCell/biofile-segmentation/commit/139a494755ba56cab9056b45e7371877c42b6789))
+* **coverage:** add unit tests to push patch coverage above 50% ([5d659af](https://github.com/AllenCell/biofile-segmentation/commit/5d659afa636434795d575421f3fc8e8f0d6864b7))
+* **io:** add unit tests for _parse_loop_info_json, _parse_time_interval, _rebuild_scene_lists, _parse_multipoint_names ([3f476be](https://github.com/AllenCell/biofile-segmentation/commit/3f476bedd3610837ce1e0ab145ed8bb7bf4794e4))
+* **io:** add unit tests for get_nd2_metadata_remote to improve patch coverage ([abf1de3](https://github.com/AllenCell/biofile-segmentation/commit/abf1de3518ef39c25a6ac9237764b7984f254646))
+* **io:** add unit tests to improve patch coverage for ND2 metadata parsers ([37cfec0](https://github.com/AllenCell/biofile-segmentation/commit/37cfec00855a820550f78bc51bfab57c896fe5be))
+* **io:** call actual _parse_experiment_loops instead of duplicating logic ([e217947](https://github.com/AllenCell/biofile-segmentation/commit/e217947a14c5a312225ac034de54c09f39cc8847))
+* **omezarr:** fix zarr_format mock to be int not MagicMock ([ebf2944](https://github.com/AllenCell/biofile-segmentation/commit/ebf29449093b0fa96076c52e2c60d6cfe04d243c))
+
+
+### CI/CD
+
+* **installer:** run sync_deps.py before building installers ([285d5a9](https://github.com/AllenCell/biofile-segmentation/commit/285d5a9888ed800713d19183fe91d7033709a4d7))
+* **release:** chain release-please into automated installer builds ([6fa6eb1](https://github.com/AllenCell/biofile-segmentation/commit/6fa6eb1aea30f3601ded4264a033ab704743d371))
+* **release:** chain release-please into installer builds via workflow_call ([04b1f65](https://github.com/AllenCell/biofile-segmentation/commit/04b1f659c37f04087b3cd6aad45eabfce46c2f25))
+
+## [Unreleased]
+
+### Breaking Changes
+
+#### Predictions CSV Column Rename: `track_id` → `object_id`
+
+**Affected files:** `bfs2/classification/batch_classifier.py`
+
+The `BatchClassifier.predict()` method now outputs predictions with a generic `object_id` column instead of `track_id`. This change improves consistency when working with both tracked and non-tracked data.
+
+**Before (v2.0.0):**
+```csv
+scene_id,track_id,timepoint,predicted_class,confidence
+pos_001,1,0,mitotic,0.95
+pos_001,2,0,interphase,0.87
+```
+
+**After (v2.1.0):**
+```csv
+scene_id,object_id,timepoint,predicted_class,confidence
+pos_001,1,0,mitotic,0.95
+pos_001,2,0,interphase,0.87
+```
+
+**Migration:**
+
+If your downstream scripts or tools expect `track_id`, update them to use `object_id`:
+
+```python
+# Before
+track_ids = predictions_df["track_id"]
+
+# After
+object_ids = predictions_df["object_id"]
+
+# Or for backward compatibility:
+id_col = "object_id" if "object_id" in df.columns else "track_id"
+ids = df[id_col]
+```
+
+**Note:** The original ID column source is preserved in DataFrame attrs:
+```python
+# Check what the original ID column was
+original_col = predictions_df.attrs.get("id_column_source", "object_id")
+# Returns: "track_id", "object_id", or "label_id" depending on input data
+```
+
+### Added
+
+#### Pipeline & GPU
+- TensorRT optimization, multi-GPU scheduling, and performance tracking (#52)
+- Refactored GPU detection with improved exception handling and dual-GPU support (#105)
+- GPU memory cleanup helpers: `cleanup_gpu_resources()` and `get_memory_usage()` in `bfs2.features.cp_measure_gpu.backend`
+
+#### Tracking
+- Mitosis linkage with volume gates, merge detection thresholds, and debug mask output
+- `volume_um3` field on Nucleus dataclass with `min_volume_um3` pre-tracking filter
+- Centroid columns (`centroid_x`, `centroid_y`, `centroid_z`) in tracking CSV output
+- GPU solver fallback when OR-Tools CUDA solver is unavailable
+
+#### Visualization
+- Lineage tree widget for napari with track filter improvements and arboretum integration
+- Unique napari layer names for multi-scene workflows
+
+#### Preprocessing
+- Label-free prediction pipeline (brightfield-to-fluorescence) using CytoDL DynUNet models (#85)
+- Per-scene black reference QC outputs with parallel_scenes slider
+- Early exit checks for `skip_if_exists` and increased `max_gain` limit
+
+#### OME-Zarr Postprocessing
+- Configurable GPU batch size widget with full parameter passthrough
+- Streaming read-compress-write pipeline to prevent OOM on large volumes
+- Parallel writer threads to saturate NVMe write bandwidth
+- Per-FOV manifests and recursive OME-Zarr conversion (#77)
+- Zarr v3 chunk key paths and ZstdCodec compatibility
+
+#### CLI
+- Complete headless mode with postprocessing and classification support (#76)
+
+#### Installer
+- Standalone PyInstaller-based installer builder for Windows and Linux (#80)
+- Group policy fallback for uv-managed Python installations (#106)
+- Dependency sync script (`scripts/sync_deps.py`) for auto-generating environment files from `pyproject.toml`
+
+#### Classification & Features
+- Comprehensive validation in `load_predictions()` for phenotype splitter (empty DataFrame checks, data type validation, NaN warnings)
+
+### Fixed
+
+#### Tracking
+- GPU solver fallback with `max_z_step` in physical µm units and plausibility gate fix
+- Volume printed in µm³ units in console logs
+- Debug mask generation and orchestrator logging improvements
+- Nuclei assignment to primary cell in `nuclei_by_cell_expand` mode
+
+#### Segmentation
+- Dual-GPU parallel processing with thread safety and restructured logging
+- Filters disabled by default; fixed composite TIF corruption
+
+#### OME-Zarr
+- GPU memory freed before compression to prevent OOM
+- Switched ProcessPoolExecutor to ThreadPoolExecutor for GPU device passthrough
+- All GPU device IDs correctly passed to multi-worker position converter
+- NVComp batch encode failure now logs actual error message
+
+#### UI
+- Multiselect widgets no longer revert user selections on param sync
+- CZI scene index resolution and scene naming corrected
+- Replaced `st.multiselect` with `st.selectbox` for channel selectors (#100)
+- Black reference path persistence and CSV state management
+
+#### Postprocessing
+- NGFF version reverted to 0.4 (v0.5 requires Zarr v3 which broke downstream)
+- Widget state fully persisted to CSV; NVMe chunk reshape fix
+- Duplicate `preproc_base_dir` logic block removed in `batch_features.py`
+- Silent measurement failures in `cp_measure_wrapper.py` now log warnings
+
+#### Installer & CI
+- Install root detection for pip-installed packages in venv (#99)
+- Codecov integration and coverage badge (#95)
+- Environment file sync with `pyproject.toml` in CI
+
+### Changed
+- Reorganized install files into `install/environments/` and `install/requirements/` (#102)
+- Simplified I/O worker threading model for Z-stack extraction (#101)
+- Removed ~5,500 lines of dead code across 10+ modules
+
+### Performance
+- Parallel writer threads for OME-Zarr to saturate NVMe write bandwidth
+- Skip metadata load when outputs already exist
+- Streaming pipeline prevents OOM on large volumes
+
+### Documentation
+- Fixed broken API examples, added missing parameter sections (#103)
+- Simplified README install section, promoted standalone installer (#92)
+- Fixed broken documentation links throughout (#83, #96)
+
+### Testing
+- Expanded test suite from 700 to 1,400+ tests
+- Added coverage for hash helpers, compartment labels, IOU matching, run_logger, timer, cellpose_wrapper, measurement_pipeline
+
+## [2.0.0] - 2025-12-02
+
+### Added
+- Complete refactored codebase with modular architecture
+- Comprehensive testing infrastructure with 151 tests achieving 92% coverage
+- Streamlit GUI for interactive parameter configuration
+- Dual environment setup (Cellpose 3 for denoising, Cellpose 4 for segmentation)
+- Hybrid GUI testing support (Streamlit AppTest + Selenium)
+- MkDocs documentation with comprehensive testing guides
+- CI/CD pipeline with GitHub Actions
+- Support for ND2, CZI, and OME-TIFF file formats via bioio
+- GPU acceleration support with CuPy
+- Parallel processing capabilities with pytest-xdist
+- Code quality tools (Ruff, Black, mypy)
+- Coverage reporting with Codecov integration
+- **CLI interface for headless batch processing** (BFS_cli.py)
+- **OME-Zarr support from S3 and HTTPS URLs**
+- **Image preview feature** in GUI for single path and CSV modes
+- **Checkbox selection** for CSV loaded images
+- **Lazy loading** with dask for efficient 4D volume handling
+- **Merged nuclei detection and re-segmentation**
+- **GPU-accelerated tracking** with CuPy
+- **Debug output options** for saving preprocessed crops and segmentation masks (`seg_save_preprocess_crops`, `seg_save_preprocess_seg_crops`)
+- **Pre-loaded model support** for batch processing efficiency (avoids reloading Cellpose models per file)
+- **ROI minimum component size filtering** (`seg_roi_min_component_size` parameter)
+
+### Changed
+- Raw extraction now uses **zstd compression** (level 3) for faster I/O with similar compression ratio
+- Raw extraction switched from ThreadPoolExecutor to **ProcessPoolExecutor** for better thread-safety with ND2 readers
+- Default raw extraction workers increased from 8 to 16
+- Preprocessing now applied **before ROI crop** to avoid edge artifacts at crop boundaries
+- Project root in GUI now properly syncs with session state and CSV parameters
+- Migrated from Cellpose 2 to Cellpose 4 for segmentation
+- Refactored preprocessing pipeline into modular components
+- Improved parameter management with CSV-based configuration
+- Enhanced error handling and validation throughout pipeline
+- Updated dependencies to latest stable versions
+
+### Fixed
+- Memory leaks in black reference subtraction
+- Channel metadata reading from various file formats
+- Parameter type conversion in Streamlit interface
+- Crop coordinate calculation edge cases
+- ROI-relative crop coordinate conversion for mid-slice mode
+- Invalid `detect_roi_gpu()` parameters in crop.py
+- Auto-calculation of crop coordinates in CSV preview mode
+- Channel name extraction with NotImplementedError handling
+- Performance regression with lazy dask array loading for preview
+
+## [2.0.0-alpha] - 2025-01-XX
+
+### Initial Alpha Release
+
+This is the first alpha release of BFS2, a complete refactor of the BFS (Biophysical Fluorescence Segmentation) pipeline.
+
+#### Core Features
+- **Preprocessing Pipeline:**
+  - Crop: XY-only and all-dimensions cropping modes
+  - Denoise: Cellpose 3 integration with Dynamic/Constant rescaling
+  - Black Reference Subtraction: Automatic BR file detection and median projection
+  - Z-Attenuation Correction: Wrapper for external z-attenuation script
+
+- **Segmentation:**
+  - Cellpose 4 integration for 2D/3D segmentation
+  - Multiple segmentation modes (2d_stitched, 2d_to_3d, 3d)
+  - GPU acceleration support
+  - Batch processing capabilities
+
+- **Tracking:**
+  - Cell tracking with OR-Tools
+  - Temporal consistency enforcement
+  - Track visualization and export
+
+- **Feature Extraction:**
+  - Morphological features (volume, surface area, sphericity)
+  - Intensity features (mean, median, integrated intensity)
+  - Spatial features (centroid, bounding box)
+  - Per-channel feature extraction
+
+- **Visualization:**
+  - Napari integration for 3D visualization
+  - Streamlit GUI for parameter configuration
+  - Interactive plotting with Plotly
+  - QC diagnostic outputs
+
+#### Testing Infrastructure
+- 151 comprehensive tests across 4 categories:
+  - 83 unit tests (fast, isolated)
+  - 43 integration tests (multi-component)
+  - 20 GUI tests (Streamlit + Selenium)
+  - 5 GPU tests (require CUDA)
+- 92% overall code coverage
+- Automated CI/CD with GitHub Actions
+- Test fixtures for synthetic and real data
+
+#### Documentation
+- Complete parameter guide (BFS2_Parameter_Guide.md)
+- Comprehensive testing documentation (11 pages)
+- Installation and setup guides
+- API reference documentation
+- Example notebooks and workflows
+
+#### Known Limitations
+- Cellpose 3 denoising requires separate environment
+- GPU features require CUDA 13.x
+- Large 3D volumes (>2048^3) may require memory optimization
+- Some file formats require specific bioio plugins
+
+#### System Requirements
+- Python 3.12
+- 16GB RAM minimum (32GB recommended for large datasets)
+- GPU with 6GB+ VRAM recommended for GPU acceleration
+- Windows 10/11, macOS 10.14+, or Linux (Ubuntu 20.04+)
+
+## [1.0.0] - Legacy
+
+Previous BFS version (pre-refactor). See original repository for history:
+https://github.com/AllenCell/EMT_image_analysis/tree/instance_segmentation_workflow_gui/H2B_and_EOMES_instance_segmentation
+
+### Previous Features
+- Cellpose 2 integration
+- Basic preprocessing pipeline
+- Manual parameter configuration
+- Limited testing infrastructure
+
+---
+
+## Version History Summary
+
+- **2.0.0** (Current) - Complete refactor with modern architecture
+- **1.0.0** (Legacy) - Original BFS implementation
+
+## Migration Guide
+
+### From BFS v1 to v2
+
+**Breaking Changes:**
+1. Parameter file format changed from Python dict to CSV
+2. Cellpose version updated (2.x → 4.x for segmentation)
+3. Directory structure reorganized
+4. API signatures updated
+
+**Migration Steps:**
+1. Convert parameter files using provided migration script
+2. Update Cellpose models to v4
+3. Review and update custom scripts using new API
+4. Test on small dataset before full migration
+
+See `docs/migration.md` (coming soon) for detailed migration guide.
+
+## Contributing
+
+See [CONTRIBUTING.md](contributing.md) for guidelines on contributing to BFS2.
+
+## Support
+
+- Report bugs: [GitHub Issues](https://github.com/AllenCell/biofile-segmentation/issues)
+- Ask questions: [GitHub Discussions](https://github.com/AllenCell/biofile-segmentation/discussions)
+- Documentation: [GitHub Pages](https://allencell.github.io/biofile-segmentation/)

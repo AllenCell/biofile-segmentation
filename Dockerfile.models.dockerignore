@@ -1,0 +1,7 @@
+# Intentionally empty — overrides the repo-wide .dockerignore for builds
+# that use Dockerfile.models. The default .dockerignore excludes `models/`
+# so slim bfs2-gpu builds stay fast; this image's entire purpose is the
+# models tree, so we allow it (and everything else) into the context.
+#
+# BuildKit (Docker 20.10+) looks for "<dockerfile>.dockerignore" next to
+# the Dockerfile before falling back to .dockerignore.

@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Training recipes — BFS2 workflows</title>
+<link rel="stylesheet" href="{{ assets_root }}/_assets/workflow.css">
+</head>
+<body>
+
+<div class="toolbar">
+  <div class="title">BFS2 / training / progress</div>
+  <div class="summary" id="summary"></div>
+  <div class="spacer"></div>
+  <div class="field">
+    <span>Background</span>
+    <div class="seg" id="bg-seg">
+      <label><input type="radio" name="bg" value="light" checked><span>Light</span></label>
+      <label><input type="radio" name="bg" value="dark"><span>Dark</span></label>
+    </div>
+  </div>
+  <button class="filter-active" id="filterBadge" type="button" aria-label="Clear modality filter"></button>
+  <button class="ghost" id="resetBtn">Reset progress</button>
+  <button class="primary" id="copyBtn">Copy training record as markdown</button>
+</div>
+
+<div style="max-width: 1180px; margin: 0 auto; padding: 32px 32px 0;">
+  <div class="eyebrow">BFS2 · training</div>
+  <h1>Modality-specific training recipes</h1>
+  <p class="lead">{{ recipes|length }} self-contained recipes, each pinned to one acquisition modality. Pick a card to start, drag it across the board as you progress, and copy the record back into your lab notebook when you're done.</p>
+</div>
+
+<section class="recipe-board">
+  {% for r in recipes %}
+  <article class="artboard">
+    <span class="tag">{{ r.modality_label }}</span>
+    <div class="stage">
+      {{ r.stage_html | safe }}
+    </div>
+    <p class="rationale">
+      <strong><a href="{{ r.slug }}.html">{{ r.title }}</a></strong> — {{ r.rationale }}
+    </p>
+  </article>
+  {% endfor %}
+</section>
+
+<section style="max-width: 1180px; margin: 56px auto 0; padding: 0 32px;">
+  <div class="eyebrow">BFS2 · training · progress board</div>
+  <h2 style="margin-top: 8px;">Drag to track your training</h2>
+  <p>Drag each recipe between columns as you complete it. Progress lives in <code>localStorage</code>; it stays on your machine until you click "Copy training record as markdown" to share it.</p>
+</section>
+
+<section class="board boxed" id="board"></section>
+
+<div class="modal-backdrop" id="modal-backdrop">
+  <div class="modal" id="completion-modal">
+    <h3>Submit training completion</h3>
+    <p id="modal-body">You're about to file a GitHub Issue marking <strong id="modal-slug"></strong> as complete. Add any notes for your trainer below — these will appear in the issue body alongside your checked-off steps.</p>
+    <label for="modal-notes" class="visually-hidden">Notes for the trainer</label>
+    <textarea id="modal-notes" rows="4" placeholder="Notes for the trainer (optional)" style="width:100%; font-family: var(--mono); font-size:13px; padding:10px; border:1.5px solid var(--gray-300); border-radius:8px;"></textarea>
+    <div class="actions">
+      <button class="ghost" id="modal-cancel">Cancel</button>
+      <button class="primary" id="modal-submit">Open completion issue</button>
+    </div>
+  </div>
+</div>
+
+<!-- Recipe data is parked in a non-executing JSON island and parsed by
+     training.js. The tojson filter handles HTML-script escaping (e.g.
+     </script>, U+2028/U+2029) so injection-unsafe characters in any
+     future recipe field can't break out of the <script> tag. -->
+<script id="recipes-json" type="application/json">{{ recipes_data | tojson }}</script>
+<script>
+window.BFS2_RECIPES = JSON.parse(document.getElementById('recipes-json').textContent);
+</script>
+<script src="{{ assets_root }}/_assets/training.js"></script>
+</body>
+</html>

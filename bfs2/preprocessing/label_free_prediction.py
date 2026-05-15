@@ -1,0 +1,1276 @@
+"""
+Label-Free Prediction Module for BFS 2.0
+=========================================
+
+Loads CytoDL-trained MONAI DynUNet checkpoints for brightfield-to-fluorescence
+prediction (nuclei and cell membrane). Supports PyTorch and TensorRT backends.
+
+Integration point: preprocessing step in BFS, runs on raw brightfield BEFORE
+denoise/attenuation correction (which only apply to real fluorescence channels).
+
+Directory layout expected:
+    models/
+      labelfree/
+        nuclei/
+          config.yaml      # Hydra config from CytoDL training run
+          model.ckpt        # Lightning checkpoint
+        cell/
+          config.yaml
+          model.ckpt
+
+Usage in BFS Streamlit UI:
+    from label_free_prediction import LabelFreePredictor, label_free_ui, run_label_free_step
+
+Architecture reference (from cyto-dl source):
+    - cyto_dl.models.im2im.MultiTaskIm2Im wraps a backbone (monai.networks.nets.DynUNet)
+      and task_heads (cyto_dl.nn.BaseHead or cyto_dl.nn.ResBlocksHead)
+    - forward(): z = backbone(x); return {task: task_heads[task](z) for task in run_heads}
+    - BaseHead.forward() is nn.Identity() for label-free (backbone output IS the prediction)
+    - ResBlocksHead.forward() adds conv layers + optional upsampling after backbone
+    - Inference uses monai.inferers.sliding_window_inference with roi_size from config
+    - Lightning checkpoint state_dict keys: "backbone.*", "task_heads.{head_name}.*"
+    - Input normalization: z-score (NormalizeIntensityd channel_wise=True)
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Literal
+
+if TYPE_CHECKING:
+    from bfs2.preprocessing.lf_trt_compile import LFTRTEngineModule
+
+import numpy as np
+import torch
+import torch.nn as nn
+
+logger = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# Configuration
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class LabelFreeConfig:
+    """Configuration for a single label-free model (nuclei or cell)."""
+
+    config_path: Path | None
+    ckpt_path: Path
+    # Populated after loading the hydra config
+    inference_args: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class LabelFreeSettings:
+    """Top-level settings exposed in the BFS UI."""
+
+    enabled: bool = False
+    # PyTorch with AMP is the safest default. TensorRT is available as an
+    # experimental backend and is only activated when the compiled engine
+    # passes post-build verification against PyTorch.
+    backend: Literal["pytorch", "tensorrt"] = "pytorch"
+    model_dir: Path = Path("models/labelfree")
+    device: str = "cuda:0"
+    # fp16 autocast for PyTorch path
+    use_amp: bool = True
+    # TensorRT precision
+    trt_precision: Literal["fp16", "fp32"] = "fp16"
+    # Optional: override roi_size from config (None = use config value)
+    roi_size_override: list | None = None
+    # Sliding window overlap ratio (0.0-0.5 typical)
+    overlap: float = 0.25
+    # Number of tiles to batch together during sliding-window inference.
+    # TensorRT benefits substantially from values >1 when the engine is built
+    # with matching batch support.
+    sw_batch_size: int = 4
+    # Model variant (e.g., "ZSD_20x_air") — when set, models are loaded
+    # from model_dir/{name}/{variant}/ instead of model_dir/{name}/
+    model_variant: str = ""
+
+
+# ---------------------------------------------------------------------------
+# Model wrapper
+# ---------------------------------------------------------------------------
+
+
+class _CombinedModel(nn.Module):
+    """Thin wrapper combining backbone + task_heads for clean forward pass.
+
+    This mirrors MultiTaskIm2Im.forward() (multi_task.py line 122-124):
+        z = self.backbone(x)
+        return {task: self.task_heads[task](z) for task in run_heads}
+
+    For ONNX/TRT export we flatten to single-head since each label-free
+    model (nuclei, cell) has exactly one task head.
+    """
+
+    def __init__(self, backbone: nn.Module, task_heads: nn.ModuleDict):
+        super().__init__()
+        self.backbone = backbone
+        self.task_heads = task_heads
+
+    def forward(self, x: torch.Tensor, run_heads: list[str] | None = None):
+        z = self.backbone(x)
+        heads = run_heads or list(self.task_heads.keys())
+        return {task: self.task_heads[task](z) for task in heads}
+
+    def forward_single(self, x: torch.Tensor) -> torch.Tensor:
+        """Single-head forward for ONNX export. Returns raw tensor, not dict."""
+        z = self.backbone(x)
+        head = list(self.task_heads.values())[0]
+        return head(z)
+
+
+class LabelFreePredictor:
+    """Loads a CytoDL label-free checkpoint and runs inference.
+
+    Handles:
+      - Hydra config parsing to reconstruct DynUNet backbone + task head
+      - Lightning checkpoint weight loading (key prefix stripping)
+      - Z-score normalization matching CytoDL's NormalizeIntensityd
+      - MONAI sliding_window_inference for memory-safe whole-volume prediction
+      - Optional TensorRT engine compilation and inference
+    """
+
+    def __init__(
+        self,
+        config_path: str | Path | None,
+        ckpt_path: str | Path,
+        device: torch.device | str = "cuda:0",
+        backend: Literal["pytorch", "tensorrt"] = "pytorch",
+        trt_precision: str = "fp16",
+        roi_size_override: list[int] | None = None,
+        overlap: float = 0.25,
+        sw_batch_size: int = 4,
+        use_amp: bool = True,
+    ):
+        self.device = torch.device(device)
+        self.backend = backend
+        self.use_amp = use_amp
+        self.model: _CombinedModel | None = None
+        self.trt_engine: LFTRTEngineModule | None = None
+        self.head_names: list[str] = []
+        self.inference_args: dict[str, Any] = {}
+
+        # ---- Cache-only TensorRT loading ----
+        if backend == "tensorrt" and config_path is None:
+            from bfs2.preprocessing.lf_trt_compile import (
+                LF_TRT_ENGINE_VERSION,
+                LFTRTEngineModule,
+                _gpu_cache_subdir,
+                _load_metadata,
+            )
+
+            device_id = self.device.index or 0
+            cache_root = Path(ckpt_path)
+            cache_dir = cache_root / _gpu_cache_subdir(device_id)
+            meta_files = sorted(cache_dir.glob("*_meta.json"), reverse=True)
+            for meta_path in meta_files:
+                meta = _load_metadata(meta_path)
+                if meta.get("engine_version") != LF_TRT_ENGINE_VERSION:
+                    continue
+                if meta.get("precision") != trt_precision:
+                    continue
+                plan_path = cache_dir / f"{meta_path.stem.replace('_meta', '')}.plan"
+                if not plan_path.exists():
+                    continue
+                self.trt_engine = LFTRTEngineModule(plan_path, self.device)
+                self.inference_args = meta.get("inference_args", {})
+                self.head_names = meta.get("head_names", [])
+                logger.info(f"Label-free model loaded from TRT cache: {plan_path}")
+                return
+            raise ValueError(
+                "No compatible cached TensorRT engine found. "
+                "Provide config.yaml + model.ckpt to build a verified engine."
+            )
+
+        # ---- Parse hydra config ----
+        if config_path is None:
+            raise ValueError(
+                "config_path is required when no cached TRT engine exists. "
+                "Provide the hydra config.yaml for first-time model loading."
+            )
+
+        from omegaconf import OmegaConf
+
+        # Register CytoDL's custom resolver if not already present
+        if not OmegaConf.has_resolver("kv_to_dict"):
+            OmegaConf.register_new_resolver(
+                "kv_to_dict",
+                lambda lst: {item[0]: item[1] for item in lst},
+            )
+
+        cfg = OmegaConf.load(str(config_path))
+
+        # Handle both full experiment config (has model key) and model-only config
+        model_cfg = cfg.model if "model" in cfg else cfg
+
+        # Resolve interpolations only on the model subtree to avoid
+        # errors from Lightning logger keys like "model/params/total"
+        try:
+            OmegaConf.resolve(model_cfg)
+        except Exception:
+            logger.debug("Could not fully resolve config interpolations, continuing with partial resolution")
+
+        # ---- Extract inference args ----
+        inf_args = OmegaConf.to_container(model_cfg.get("inference_args", {}), resolve=True)
+        # Apply user overrides from UI (always take precedence)
+        if roi_size_override is not None:
+            inf_args["roi_size"] = roi_size_override
+        inf_args["sw_batch_size"] = max(1, sw_batch_size)
+        inf_args["overlap"] = overlap
+        inf_args.setdefault("mode", "gaussian")
+        inf_args.setdefault("progress", False)
+        # Remove 'overlap' default of 0 from config if we want a real overlap
+        if "overlap" in inf_args and inf_args["overlap"] == 0 and overlap > 0:
+            inf_args["overlap"] = overlap
+        self.inference_args = inf_args
+        logger.info(
+            f"Label-free inference args: roi_size={inf_args.get('roi_size')}, "
+            f"sw_batch_size={inf_args.get('sw_batch_size')}, "
+            f"overlap={inf_args.get('overlap')}, backend={backend}"
+        )
+
+        # ---- Instantiate backbone + heads from config ----
+        from hydra.utils import instantiate
+
+        backbone = instantiate(model_cfg.backbone)
+
+        # task_heads in config may be wrapped via kv_to_dict resolver
+        # Handle both dict-of-dicts and already-instantiated forms
+        raw_heads = model_cfg.get("task_heads", {})
+        if hasattr(raw_heads, "items"):
+            task_heads_cfg = raw_heads
+        else:
+            # kv_to_dict format: list of [key, value] pairs
+            task_heads_cfg = {item[0]: item[1] for item in raw_heads}
+
+        task_heads = {}
+        for name, head_cfg in task_heads_cfg.items():
+            try:
+                task_heads[name] = instantiate(head_cfg)
+            except Exception:
+                # If head_cfg is nested (has 'head' subkey from _aux resolution)
+                try:
+                    if hasattr(head_cfg, "head"):
+                        task_heads[name] = instantiate(head_cfg.head)
+                        continue
+                except Exception:
+                    pass
+                # Fallback: CytoDL BaseHead is nn.Identity for forward pass
+                # (loss/postprocess are training-only). Weights are loaded
+                # from checkpoint, so this placeholder gets overwritten.
+                task_heads[name] = nn.Identity()
+                logger.warning(
+                    f"Could not instantiate head '{name}' from config "
+                    f"(cyto_dl not installed?), using nn.Identity placeholder. "
+                    f"Checkpoint weights will be loaded on top."
+                )
+
+        self.model = _CombinedModel(backbone, nn.ModuleDict(task_heads))
+        self.head_names = list(task_heads.keys())
+
+        # ---- Load Lightning checkpoint weights ----
+        logger.info(f"Loading checkpoint: {ckpt_path}")
+        ckpt = torch.load(str(ckpt_path), map_location="cpu", weights_only=False)
+        state_dict = ckpt["state_dict"]
+
+        # State dict keys from MultiTaskIm2Im are "backbone.*" and
+        # "task_heads.{name}.*" directly (no extra model. prefix), because
+        # MultiTaskIm2Im assigns self.backbone and self.task_heads as direct
+        # attributes of the LightningModule.
+        #
+        # Our _CombinedModel has the same attribute names, so keys should
+        # match directly. But we handle a possible "model." prefix just in case
+        # a different training setup was used.
+        cleaned = {}
+        for k, v in state_dict.items():
+            # Skip optimizer states, metric states, etc.
+            if not (k.startswith("backbone.") or k.startswith("task_heads.")):
+                # Check for model. prefix wrapper
+                if k.startswith("model.backbone.") or k.startswith("model.task_heads."):
+                    cleaned[k.replace("model.", "", 1)] = v
+                # else: skip non-model keys (metrics, optimizer states, etc.)
+            else:
+                cleaned[k] = v
+
+        missing, unexpected = self.model.load_state_dict(cleaned, strict=False)
+        if missing:
+            logger.warning(f"Missing keys in checkpoint: {missing[:10]}...")
+        if unexpected:
+            logger.warning(f"Unexpected keys in checkpoint: {unexpected[:10]}...")
+
+        # Cross-check inference_args with checkpoint hyper_parameters.
+        # The config.yaml may be from a different training run than the
+        # checkpoint — the checkpoint's embedded hparams are authoritative.
+        ckpt_hparams = ckpt.get("hyper_parameters", {})
+        ckpt_inf = ckpt_hparams.get("inference_args", {})
+        if ckpt_inf:
+            ckpt_roi = ckpt_inf.get("roi_size")
+            cfg_roi = self.inference_args.get("roi_size")
+            if ckpt_roi and cfg_roi and list(ckpt_roi) != list(cfg_roi):
+                if roi_size_override is not None:
+                    # User explicitly set roi_size — keep it
+                    logger.info(f"Using user roi_size_override={cfg_roi} (checkpoint has {ckpt_roi})")
+                else:
+                    # No user override — checkpoint is authoritative
+                    logger.warning(
+                        f"Config roi_size={cfg_roi} differs from checkpoint "
+                        f"hyper_parameters roi_size={ckpt_roi}. "
+                        f"Using checkpoint value (authoritative)."
+                    )
+                    self.inference_args["roi_size"] = list(ckpt_roi)
+            # Also prefer checkpoint overlap if present
+            ckpt_overlap = ckpt_inf.get("overlap")
+            if ckpt_overlap is not None:
+                self.inference_args["overlap"] = ckpt_overlap
+
+        self.model.eval().to(self.device)
+        logger.info(
+            f"Label-free model loaded: backbone={type(backbone).__name__}, "
+            f"heads={self.head_names}, device={self.device}, backend={backend}"
+        )
+
+        if backend == "tensorrt":
+            from bfs2.preprocessing.lf_trt_compile import compile_lf_model_trt
+
+            device_id = self.device.index or 0
+            self.trt_engine = compile_lf_model_trt(
+                model=self.model,
+                head_names=self.head_names,
+                inference_args=self.inference_args,
+                cache_dir=Path(ckpt_path).parent,
+                device_id=device_id,
+                precision=trt_precision,
+                model_name=Path(ckpt_path).parent.name,
+            )
+            if self.trt_engine is None:
+                logger.warning(
+                    "TensorRT backend requested but no verified engine was available; using PyTorch instead."
+                )
+
+    # ------------------------------------------------------------------
+    # PyTorch inference
+    # ------------------------------------------------------------------
+
+    def _forward_for_sliding_window(self, x: torch.Tensor, run_heads: list[str]):
+        """Matches the signature expected by monai.inferers.sliding_window_inference
+        when called as predictor(inputs, run_heads=run_heads).
+
+        See multi_task.py line 134:
+            sliding_window_inference(
+                inputs=..., predictor=self.forward, run_heads=run_heads, ...
+            )
+        """
+        assert self.model is not None
+        return self.model(x, run_heads)
+
+    @staticmethod
+    def _rescale_to_uint16(volume: np.ndarray) -> np.ndarray:
+        """Rescale z-score model output to uint16 range.
+
+        Uses percentile clipping (0.1%-99.9%) to avoid outlier stretching,
+        then linearly maps to [0, 65535]. Matches the effect of CytoDL's
+        ActThreshLabel(rescale_dtype=numpy.uint16) postprocessing.
+        """
+        lo = np.percentile(volume, 0.1)
+        hi = np.percentile(volume, 99.9)
+        if hi - lo < 1e-8:
+            return np.zeros_like(volume, dtype=np.uint16)
+        clipped = np.clip(volume, lo, hi)
+        scaled = (clipped - lo) / (hi - lo) * 65535.0
+        return scaled.astype(np.uint16)
+
+    def _predict_pytorch_tensor(self, tensor: torch.Tensor) -> torch.Tensor:
+        autocast_ctx = (
+            torch.amp.autocast(device_type="cuda", dtype=torch.float16)
+            if self.use_amp and self.device.type == "cuda"
+            else _nullcontext()
+        )
+        with autocast_ctx:
+            return _sliding_window_inference(
+                inputs=tensor,
+                predictor=self._forward_for_sliding_window,
+                run_heads=self.head_names,
+                **self.inference_args,
+            )
+
+    @torch.no_grad()
+    def predict(self, brightfield: np.ndarray, *, return_float: bool = False) -> np.ndarray:
+        """Run label-free prediction on a raw brightfield volume.
+
+        Parameters
+        ----------
+        brightfield : np.ndarray
+            Raw brightfield z-stack, shape (Z, Y, X). No preprocessing needed -
+            this method handles z-score normalization internally to match the
+            NormalizeIntensityd(channel_wise=True) transform from CytoDL's
+            data config (labelfree.yaml predict transforms).
+        return_float : bool
+            If True, return raw float32 output (skip uint16 rescaling).
+            Useful for constant rescaling where the user sets out_min/out_max.
+
+        Returns
+        -------
+        np.ndarray
+            Predicted fluorescence volume, shape (Z, Y, X).
+            float32 if return_float=True, else uint16.
+        """
+        # Z-score normalize (matches NormalizeIntensityd channel_wise=True)
+        x = brightfield.astype(np.float32)
+        mean = x.mean()
+        std = x.std()
+        if std < 1e-8:
+            logger.warning("Input brightfield has near-zero std, skipping normalization")
+            std = 1.0
+        x = (x - mean) / std
+
+        # Shape: (1, 1, Z, Y, X) - batch dim + channel dim
+        tensor = torch.from_numpy(x).unsqueeze(0).unsqueeze(0).to(self.device)
+
+        if self.backend == "tensorrt" and self.trt_engine is not None:
+            try:
+                pred = _sliding_window_inference(
+                    inputs=tensor,
+                    predictor=lambda x, **_kw: self.trt_engine(x),
+                    **self.inference_args,
+                )
+            except Exception as e:
+                logger.warning(f"TensorRT inference failed for this volume, falling back to PyTorch: {e}")
+                pred = self._predict_pytorch_tensor(tensor)
+        else:
+            pred = self._predict_pytorch_tensor(tensor)
+
+        # Use explicit indexing to remove only batch/channel dims (0, 1),
+        # preserving the Z axis for single-slice inputs (avoids over-squeeze).
+        result = pred[0, 0].cpu().float().numpy()
+
+        if return_float:
+            return result
+
+        # Model outputs z-score normalized values (training normalizes both
+        # source and target with NormalizeIntensityd). Rescale to uint16 to
+        # match CytoDL's ActThreshLabel postprocessing.
+        return self._rescale_to_uint16(result)
+
+    def close(self) -> None:
+        """Release CUDA-backed model state deterministically."""
+        engine = self.trt_engine
+        self.trt_engine = None
+        if engine is not None:
+            try:
+                close = getattr(engine, "close", None)
+                if callable(close):
+                    close()
+            except Exception as e:
+                logger.warning(f"Failed to close label-free TensorRT engine cleanly: {e}")
+
+        self.model = None
+        self.head_names = []
+        self.inference_args = {}
+
+        try:
+            if self.device.type == "cuda" and torch.cuda.is_available():
+                torch.cuda.set_device(self.device)
+                torch.cuda.synchronize(self.device)
+        except Exception:
+            pass
+
+    def __del__(self) -> None:
+        try:
+            self.close()
+        except Exception:
+            pass
+
+    @staticmethod
+    def rescale_float_to_uint16(volume: np.ndarray, out_min: float, out_max: float) -> np.ndarray:
+        """Rescale float32 volume to uint16 using constant out_min/out_max thresholds.
+
+        Parameters
+        ----------
+        volume : np.ndarray
+            Float32 model output.
+        out_min : float
+            Values below this become 0.
+        out_max : float
+            Values at or above this become 65535.
+
+        Returns
+        -------
+        np.ndarray
+            uint16 volume.
+        """
+        if out_max - out_min < 1e-8:
+            return np.zeros_like(volume, dtype=np.uint16)
+        clipped = np.clip(volume, out_min, out_max)
+        scaled = (clipped - out_min) / (out_max - out_min) * 65535.0
+        return scaled.astype(np.uint16)
+
+
+# ---------------------------------------------------------------------------
+# Null context manager for Python < 3.10 compat
+# ---------------------------------------------------------------------------
+
+
+class _nullcontext:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        pass
+
+
+# ---------------------------------------------------------------------------
+# Sliding window inference (replaces monai.inferers.sliding_window_inference)
+# ---------------------------------------------------------------------------
+
+
+def _sliding_window_inference(
+    inputs: torch.Tensor,
+    roi_size: list[int] | tuple[int, ...],
+    predictor,
+    overlap: float = 0.25,
+    sw_batch_size: int = 1,
+    mode: str = "gaussian",
+    progress: bool = False,
+    **predictor_kwargs,
+) -> torch.Tensor:
+    """Tile-based inference with overlap averaging.
+
+    Slides a window of ``roi_size`` over ``inputs`` (shape B,C,D,H,W),
+    runs ``predictor`` on each patch, and stitches results using either
+    constant or Gaussian weighting in the overlap regions.
+
+    Parameters match monai.inferers.sliding_window_inference so this is
+    a drop-in replacement for our use case.
+    """
+    spatial_dims = inputs.ndim - 2  # exclude B, C
+    spatial_shape = inputs.shape[2:]
+
+    # Ensure roi_size matches spatial dims
+    roi = list(roi_size)
+    while len(roi) < spatial_dims:
+        roi.append(roi[-1])
+    roi = roi[:spatial_dims]
+
+    # Compute step sizes from overlap
+    steps = [max(1, int(r * (1.0 - overlap))) for r in roi]
+
+    # Generate all window start positions
+    slices_list: list[tuple[slice, ...]] = []
+    ranges = []
+    for dim_idx in range(spatial_dims):
+        dim_size = spatial_shape[dim_idx]
+        r = roi[dim_idx]
+        s = steps[dim_idx]
+        starts = list(range(0, max(dim_size - r, 0) + 1, s))
+        # Ensure last window covers the end
+        if not starts or starts[-1] + r < dim_size:
+            starts.append(max(0, dim_size - r))
+        ranges.append(starts)
+
+    # Build all combinations of start positions
+    import itertools
+
+    for combo in itertools.product(*ranges):
+        sl = tuple(slice(st, st + roi[i]) for i, st in enumerate(combo))
+        slices_list.append(sl)
+
+    # Build importance map for weighting
+    if mode == "gaussian":
+        importance = _gaussian_importance_map(roi, inputs.device, inputs.dtype)
+    else:
+        importance = torch.ones([1, 1] + roi, device=inputs.device, dtype=inputs.dtype)
+
+    # Accumulate predictions
+    output_shape = None
+    output_sum = None
+    weight_sum = None
+
+    # Process windows in batches of sw_batch_size
+    for batch_start in range(0, len(slices_list), sw_batch_size):
+        batch_slices = slices_list[batch_start : batch_start + sw_batch_size]
+
+        # Extract patches
+        patches = []
+        for sl in batch_slices:
+            full_sl = (slice(None), slice(None)) + sl  # B, C, spatial...
+            patches.append(inputs[full_sl])
+
+        # Stack into batch and run predictor
+        if len(patches) > 1:
+            batch_input = torch.cat(patches, dim=0)
+        else:
+            batch_input = patches[0]
+
+        batch_output = predictor(batch_input, **predictor_kwargs)
+
+        # Handle dict output (multi-head models)
+        if isinstance(batch_output, dict):
+            batch_output = list(batch_output.values())[0]
+
+        # Initialize output accumulator on first pass
+        if output_sum is None:
+            out_channels = batch_output.shape[1]
+            output_shape = [inputs.shape[0], out_channels] + list(spatial_shape)
+            output_sum = torch.zeros(output_shape, device=inputs.device, dtype=torch.float32)
+            weight_sum = torch.zeros(output_shape, device=inputs.device, dtype=torch.float32)
+
+        # Split batch back into individual predictions and accumulate
+        for idx, sl in enumerate(batch_slices):
+            full_sl = (slice(None), slice(None)) + sl
+            single_pred = batch_output[idx : idx + 1] if len(batch_slices) > 1 else batch_output
+            # Crop importance map if patch was smaller than roi (edge case)
+            imp = importance
+            actual_shape = single_pred.shape[2:]
+            if list(actual_shape) != roi:
+                imp_sl = (slice(None), slice(None)) + tuple(slice(0, s) for s in actual_shape)
+                imp = importance[imp_sl]
+            output_sum[full_sl] += single_pred.float() * imp
+            weight_sum[full_sl] += imp
+
+    # Normalize by weights
+    if output_sum is not None and weight_sum is not None:
+        weight_sum = torch.clamp(weight_sum, min=1e-8)
+        return output_sum / weight_sum
+
+    # Fallback: no windows processed (shouldn't happen)
+    return inputs
+
+
+def _gaussian_importance_map(
+    roi_size: list[int],
+    device: torch.device,
+    dtype: torch.dtype,
+) -> torch.Tensor:
+    """Create a Gaussian importance map for overlap blending."""
+    sigmas = [r / 4.0 for r in roi_size]
+    coords = [torch.arange(r, device=device, dtype=torch.float32) - (r - 1) / 2.0 for r in roi_size]
+    grids = torch.meshgrid(*coords, indexing="ij")
+    gaussian = torch.zeros(roi_size, device=device, dtype=torch.float32)
+    for g, s in zip(grids, sigmas):
+        gaussian += (g / max(s, 1e-8)) ** 2
+    gaussian = torch.exp(-0.5 * gaussian)
+    # Clamp minimum to avoid zero weights
+    gaussian = torch.clamp(gaussian, min=1e-3)
+    # Shape: (1, 1, *roi_size)
+    return gaussian.unsqueeze(0).unsqueeze(0).to(dtype=dtype)
+
+
+# ---------------------------------------------------------------------------
+# Model discovery & factory
+# ---------------------------------------------------------------------------
+
+
+def _find_config_file(directory: Path) -> Path | None:
+    """Find a Hydra/CytoDL config file in a directory tree.
+
+    Searches for (in priority order):
+    1. config.yaml at root (flat layout)
+    2. hparams.yaml (CytoDL Lightning logger output - pre-resolved, preferred)
+    3. .hydra/config.yaml (has unresolved interpolations, less reliable)
+
+    We prefer hparams.yaml over .hydra/config.yaml because hparams is
+    fully resolved by Lightning, while .hydra/config.yaml contains
+    unresolved interpolations (${source_col}, ${kv_to_dict:...}) that
+    require CytoDL's custom OmegaConf resolvers.
+    """
+    # Flat layout
+    if (directory / "config.yaml").exists():
+        return directory / "config.yaml"
+    # CytoDL output: prefer hparams.yaml (pre-resolved by Lightning)
+    hparams = sorted(directory.rglob("hparams.yaml"))
+    if hparams:
+        # If multiple runs exist, use the latest (last sorted)
+        return hparams[-1]
+    # Fallback: .hydra/config.yaml (may have unresolved interpolations)
+    hydra_configs = sorted(directory.rglob(".hydra/config.yaml"))
+    if hydra_configs:
+        return hydra_configs[-1]
+    return None
+
+
+def _find_checkpoint_file(directory: Path) -> Path | None:
+    """Find a model checkpoint in a directory tree.
+
+    Searches for (in priority order):
+    1. model.ckpt / model.pt (flat layout, preferred names)
+    2. Any .ckpt file at root (flat layout, any name)
+    3. checkpoints/last.ckpt (CytoDL Lightning output)
+    4. Any .ckpt file in checkpoints/ subdirectory
+
+    If multiple runs exist, uses the latest (last sorted by path).
+    """
+    # Flat layout: preferred names first
+    for name in ("model.ckpt", "model.pt"):
+        if (directory / name).exists():
+            return directory / name
+    # Flat layout: any .ckpt file at root
+    root_ckpts = sorted(directory.glob("*.ckpt"))
+    if root_ckpts:
+        return root_ckpts[-1]
+    # CytoDL output: search for checkpoints dirs, prefer last.ckpt from latest run
+    ckpt_dirs = sorted(directory.rglob("checkpoints"))
+    for ckpt_dir in reversed(ckpt_dirs):  # Latest run first
+        if ckpt_dir.is_dir():
+            last = ckpt_dir / "last.ckpt"
+            if last.exists():
+                return last
+            ckpts = sorted(ckpt_dir.glob("*.ckpt"))
+            if ckpts:
+                return ckpts[-1]
+    return None
+
+
+def discover_model_variants(model_dir: Path) -> list[str]:
+    """Scan model_dir for variant subdirectories.
+
+    A variant is any subdirectory that contains at least one model subdirectory
+    (nuclei/ or cell/) with a config.yaml or model checkpoint. Variants may
+    have only nuclei, only cell, or both.
+
+    Expected layout:
+        model_dir/{variant}/{model_name}/config.yaml + model.ckpt
+
+    Returns list of variant names (e.g., ["Nikon_40x_WI_case0", "ZSD_20x_air"]).
+    Returns empty list if no variant subdirectories are found (flat layout).
+    """
+    variants: list[str] = []
+    if not model_dir.exists():
+        return variants
+
+    for candidate in sorted(model_dir.iterdir()):
+        if not candidate.is_dir():
+            continue
+        # A variant dir contains model subdirs (nuclei/, cell/) with model files
+        has_model_subdir = False
+        for model_subdir in candidate.iterdir():
+            if not model_subdir.is_dir():
+                continue
+            if model_subdir.name.startswith("trt_engines_"):
+                continue
+            # Accept if the subdir has config.yaml OR a checkpoint file
+            # (discover_models handles detailed validation and CytoDL fallback)
+            has_config = (model_subdir / "config.yaml").exists()
+            has_ckpt = (
+                (model_subdir / "model.ckpt").exists()
+                or (model_subdir / "model.pt").exists()
+                or any(model_subdir.rglob("*.ckpt"))
+            )
+            if has_config or has_ckpt:
+                has_model_subdir = True
+                break
+        if has_model_subdir:
+            variants.append(candidate.name)
+
+    return variants
+
+
+def discover_models(model_dir: Path, variant: str = "") -> dict[str, LabelFreeConfig]:
+    """Scan model_dir for label-free model subdirectories.
+
+    Supports three layouts:
+
+    Variant layout (when variant is set):
+        model_dir/{variant}/{name}/config.yaml + model.ckpt
+
+    Flat layout (preferred):
+        model_dir/{name}/config.yaml + model.ckpt
+
+    CytoDL training output layout (fallback):
+        model_dir/{name}/.../hparams.yaml + checkpoints/last.ckpt
+
+    If any flat-layout models are found, only those are returned.
+    CytoDL training output directories are only used when no
+    flat-layout models exist (avoids duplicate-loading raw training
+    outputs alongside curated model entries).
+
+    Parameters
+    ----------
+    model_dir : Path
+        Root model directory (e.g., models/labelfree)
+    variant : str
+        When set, scan model_dir/{variant}/ instead of model_dir/.
+
+    Returns dict mapping model name -> LabelFreeConfig.
+    """
+
+    def _safe_exists(p: Path) -> bool:
+        """Check if path exists, handling Windows symlink/access errors."""
+        try:
+            return p.exists()
+        except OSError:
+            logger.debug(f"Cannot access path (symlink or permission issue): {p}")
+            return False
+
+    models = {}
+    fallback_models = {}
+    if not _safe_exists(model_dir):
+        return models
+
+    # When a variant is specified, scan model_dir/{variant}/ instead of model_dir/
+    scan_root = model_dir / variant if variant else model_dir
+    if not _safe_exists(scan_root):
+        return models
+
+    for subdir in sorted(scan_root.iterdir()):
+        if not subdir.is_dir():
+            continue
+
+        search_dir = subdir
+
+        # Check flat layout first: config.yaml + checkpoint at root
+        flat_config = (
+            _find_config_file(search_dir) if not (search_dir / "config.yaml").exists() else search_dir / "config.yaml"
+        )
+        flat_ckpt = _find_checkpoint_file(search_dir)
+
+        if flat_config and _safe_exists(flat_config) and flat_ckpt and _safe_exists(flat_ckpt):
+            models[subdir.name] = LabelFreeConfig(
+                config_path=flat_config,
+                ckpt_path=flat_ckpt,
+            )
+            logger.info(f"Discovered model '{subdir.name}': config={flat_config}, ckpt={flat_ckpt}")
+        elif flat_config and _safe_exists(flat_config):
+            logger.warning(
+                f"Model '{subdir.name}': config found at {flat_config} but no checkpoint. "
+                f"Place a .ckpt file in {search_dir}"
+            )
+        else:
+            # CytoDL layout: search recursively (fallback only)
+            config_path = _find_config_file(search_dir)
+            ckpt_path = _find_checkpoint_file(search_dir)
+            if config_path and ckpt_path:
+                fallback_models[subdir.name] = LabelFreeConfig(
+                    config_path=config_path,
+                    ckpt_path=ckpt_path,
+                )
+            else:
+                # Check for TRT-only cached models (no config.yaml needed)
+                trt_cache_dirs = list(subdir.glob("trt_engines_*"))
+                for trt_dir in trt_cache_dirs:
+                    meta_files = list(trt_dir.glob("*_meta.json"))
+                    if meta_files:
+                        import json
+
+                        meta = json.loads(meta_files[-1].read_text())
+                        models[subdir.name] = LabelFreeConfig(
+                            config_path=None,
+                            ckpt_path=subdir,
+                            inference_args=meta.get("inference_args", {}),
+                        )
+                        logger.info(f"Discovered model '{subdir.name}' (TRT cache only): cache={trt_dir}")
+                        break  # One TRT cache per model is enough
+
+    # Use flat-layout models if any found, otherwise fall back to CytoDL layout
+    if models:
+        return models
+    if fallback_models:
+        for name, cfg in fallback_models.items():
+            logger.info(f"Discovered model '{name}' (CytoDL layout): config={cfg.config_path}, ckpt={cfg.ckpt_path}")
+    return fallback_models
+
+
+def load_predictors(
+    settings: LabelFreeSettings,
+) -> dict[str, LabelFreePredictor]:
+    """Load all discovered label-free models as LabelFreePredictor instances."""
+    configs = discover_models(settings.model_dir, variant=settings.model_variant)
+    predictors = {}
+    for name, cfg in configs.items():
+        logger.info(f"Loading label-free model: {name}")
+        predictors[name] = LabelFreePredictor(
+            config_path=cfg.config_path,
+            ckpt_path=cfg.ckpt_path,
+            device=settings.device,
+            backend=settings.backend,
+            trt_precision=settings.trt_precision,
+            roi_size_override=settings.roi_size_override,
+            overlap=settings.overlap,
+            sw_batch_size=settings.sw_batch_size,
+            use_amp=settings.use_amp,
+        )
+    return predictors
+
+
+# ---------------------------------------------------------------------------
+# BFS pipeline integration
+# ---------------------------------------------------------------------------
+
+
+def preload_lf_models(
+    settings: LabelFreeSettings,
+    devices: list[int],
+    slots_per_device: int = 1,
+) -> dict[str, dict[int, Any]]:
+    """Pre-load label-free model pool for concurrent prediction.
+
+    Creates ``slots_per_device`` predictor instances per device per model,
+    stored in thread-safe ``queue.Queue`` objects.
+
+    Returns
+    -------
+    dict[str, dict[int, queue.Queue]]
+        ``{model_name: {device_key: Queue[LabelFreePredictor]}}``.
+        Device key is ``-1`` for CPU.
+    """
+    from queue import Queue
+
+    from ._env_diagnostic import log_label_free_env
+
+    log_label_free_env(logger)
+
+    configs = discover_models(settings.model_dir, variant=settings.model_variant)
+    model_pool: dict[str, dict[int, Any]] = {}
+    device_list: list[int | None] = list(devices) if devices else [None]
+
+    def _build_predictor(name: str, cfg, dev):
+        dev_str = "cpu" if dev is None else f"cuda:{dev}"
+        logger.info(f"Pre-loading label-free model '{name}' on {dev_str} ({slots_per_device} instance(s))")
+        return LabelFreePredictor(
+            config_path=cfg.config_path,
+            ckpt_path=cfg.ckpt_path,
+            device=dev_str,
+            backend=settings.backend,
+            trt_precision=settings.trt_precision,
+            roi_size_override=settings.roi_size_override,
+            overlap=settings.overlap,
+            sw_batch_size=settings.sw_batch_size,
+            use_amp=settings.use_amp,
+        )
+
+    # Initialize empty queues
+    for name in configs:
+        model_pool[name] = {}
+        for dev in device_list:
+            key = -1 if dev is None else int(dev)
+            model_pool[name][key] = Queue()
+
+    # Phase 1: Build first instance of each model on first device SEQUENTIALLY.
+    # ONNX export uses global state (torch.onnx internals) and cannot run in
+    # parallel. The first build exports ONNX + compiles TRT engine + caches .plan.
+    first_dev = device_list[0]
+    for name, cfg in configs.items():
+        key = -1 if first_dev is None else int(first_dev)
+        try:
+            predictor = _build_predictor(name, cfg, first_dev)
+            model_pool[name][key].put(predictor)
+        except Exception as e:
+            logger.error(f"Failed to build LF model '{name}' on device {first_dev}: {e}")
+
+    # Phase 2: Load cached engines on remaining devices in parallel.
+    # After Phase 1, .plan files are cached so these are just engine loads (~1s each).
+    remaining_tasks = []
+    for name, cfg in configs.items():
+        for dev in device_list[1:]:
+            for _ in range(slots_per_device):
+                remaining_tasks.append((name, cfg, dev))
+        # Also add extra slots for first device (slot 0 was built in Phase 1)
+        for _ in range(slots_per_device - 1):
+            remaining_tasks.append((name, cfg, first_dev))
+
+    if remaining_tasks:
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+
+        with ThreadPoolExecutor(max_workers=max(1, len(device_list))) as executor:
+            futures = {
+                executor.submit(_build_predictor, name, cfg, dev): (name, dev) for name, cfg, dev in remaining_tasks
+            }
+            for future in as_completed(futures):
+                name, dev = futures[future]
+                key = -1 if dev is None else int(dev)
+                try:
+                    predictor = future.result()
+                    model_pool[name][key].put(predictor)
+                except Exception as e:
+                    logger.error(f"Failed to load LF model '{name}' on device {dev}: {e}")
+
+    for name in list(model_pool.keys()):
+        total = sum(q.qsize() for q in model_pool[name].values())
+        if total == 0:
+            logger.error(
+                f"Label-free model '{name}' pool is empty — every build failed. "
+                f"Disabling this model. Check earlier 'Failed to build LF model' errors "
+                f"(common cause: missing 'label-free' extra — install with "
+                f'`uv pip install -e ".[label-free]"`).'
+            )
+            del model_pool[name]
+        else:
+            logger.info(f"Label-free model '{name}' pool ready ({total} predictor(s))")
+
+    return model_pool
+
+
+def borrow_lf_model(
+    model_pool: dict[str, dict[int, Any]],
+    model_name: str,
+    device_id: int | None,
+    timeout: float = 600,
+    poll_interval: float = 30,
+) -> LabelFreePredictor | None:
+    """Borrow a pre-loaded label-free model from the pool."""
+    if model_name not in model_pool:
+        return None
+    key = -1 if device_id is None else int(device_id)
+    pool = model_pool[model_name]
+    if key not in pool:
+        return None
+
+    import time
+
+    deadline = time.monotonic() + timeout
+    attempt = 0
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        wait = min(poll_interval, remaining)
+        try:
+            model = pool[key].get(timeout=wait)
+            if attempt > 0:
+                logger.info(f"borrow_lf_model: got '{model_name}' for device {key} after {attempt} retries")
+            return model
+        except Exception:
+            attempt += 1
+            logger.info(f"borrow_lf_model: waiting for '{model_name}' on device {key} (attempt {attempt})")
+
+    logger.error(f"borrow_lf_model: timed out waiting for '{model_name}' on device {key}")
+    return None
+
+
+def return_lf_model(
+    model_pool: dict[str, dict[int, Any]],
+    model_name: str,
+    device_id: int | None,
+    model: LabelFreePredictor,
+) -> None:
+    """Return a borrowed label-free model to the pool."""
+    if model_name not in model_pool:
+        return
+    key = -1 if device_id is None else int(device_id)
+    if key in model_pool[model_name]:
+        model_pool[model_name][key].put(model)
+
+
+def close_lf_model_pool(model_pool: dict[str, dict[int, Any]] | None) -> list[int]:
+    """Drain and close all predictors in a preloaded label-free pool."""
+    if not model_pool:
+        return []
+
+    from queue import Empty
+
+    used_devices: set[int] = set()
+    for model_queues in model_pool.values():
+        for key, queue in model_queues.items():
+            if key >= 0:
+                used_devices.add(int(key))
+            while True:
+                try:
+                    predictor = queue.get_nowait()
+                except Empty:
+                    break
+                try:
+                    predictor.close()
+                except Exception as e:
+                    logger.warning(f"Failed to close label-free predictor cleanly: {e}")
+        model_queues.clear()
+
+    model_pool.clear()
+    return sorted(used_devices)
+
+
+def run_label_free_step(
+    brightfield_volume: np.ndarray,
+    predictors: dict[str, LabelFreePredictor],
+) -> dict[str, np.ndarray]:
+    """Run label-free prediction as a BFS preprocessing step.
+
+    Parameters
+    ----------
+    brightfield_volume : np.ndarray
+        Raw brightfield z-stack, shape (Z, Y, X). This is the raw acquisition
+        data BEFORE any preprocessing (no denoise, no attenuation correction).
+    predictors : dict[str, LabelFreePredictor]
+        Loaded predictors keyed by name ("nuclei", "cell", etc.)
+
+    Returns
+    -------
+    dict[str, np.ndarray]
+        Predicted synthetic fluorescence volumes keyed by model name.
+        Each value has shape (Z, Y, X), float32.
+    """
+    results = {}
+    for name, predictor in predictors.items():
+        logger.info(f"Running label-free prediction: {name}")
+        results[name] = predictor.predict(brightfield_volume)
+        logger.info(
+            f"  {name} prediction complete: "
+            f"shape={results[name].shape}, "
+            f"range=[{results[name].min():.3f}, {results[name].max():.3f}]"
+        )
+    return results
+
+
+# ---------------------------------------------------------------------------
+# Streamlit UI widgets
+# ---------------------------------------------------------------------------
+
+
+def label_free_ui(default_model_dir: str = "models/labelfree"):
+    """Streamlit UI for label-free prediction settings.
+
+    Call this in your BFS preprocessing section. Returns a LabelFreeSettings
+    instance (or None if disabled).
+
+    Example:
+        import streamlit as st
+        from label_free_prediction import label_free_ui, load_predictors, run_label_free_step
+
+        # In your preprocessing UI section:
+        lf_settings = label_free_ui()
+
+        # Later, when running the pipeline:
+        if lf_settings and lf_settings.enabled:
+            predictors = load_predictors(lf_settings)
+            synthetic = run_label_free_step(raw_brightfield, predictors)
+            # synthetic["nuclei"] and synthetic["cell"] are now available
+            # for downstream Cellpose segmentation
+    """
+    import streamlit as st
+
+    st.divider()
+    st.subheader("Label-Free Prediction")
+
+    model_dir = Path(default_model_dir)
+
+    # Check for model variants (e.g., ZSD_20x_air, Nikon_40x_WI)
+    variants = discover_model_variants(model_dir)
+    selected_variant = ""
+
+    if variants:
+        selected_variant = st.selectbox(
+            "Model variant",
+            options=variants,
+            help="Select the microscope/objective variant for label-free models.",
+        )
+
+    available = discover_models(model_dir, variant=selected_variant)
+
+    enabled = st.checkbox(
+        "Enable label-free prediction",
+        value=False,
+        help="Generate synthetic fluorescence channels from raw brightfield using CytoDL-trained models.",
+    )
+
+    if not enabled:
+        return LabelFreeSettings(enabled=False, model_dir=model_dir, model_variant=selected_variant)
+
+    if not available:
+        st.warning(
+            f"No models found in `{model_dir}`. "
+            f"Place `config.yaml` + `model.ckpt` in "
+            f"`{model_dir}/nuclei/` and `{model_dir}/cell/`."
+        )
+        return LabelFreeSettings(enabled=False, model_dir=model_dir, model_variant=selected_variant)
+
+    st.success(f"Found models: {', '.join(available.keys())}")
+
+    backend = st.radio(
+        "Inference backend",
+        ["PyTorch", "TensorRT"],
+        horizontal=True,
+        help="TensorRT compiles an optimized engine on first run (cached for reuse). "
+        "PyTorch with AMP is a good default.",
+    )
+
+    return LabelFreeSettings(
+        enabled=True,
+        backend="pytorch" if backend == "PyTorch" else "tensorrt",
+        model_dir=model_dir,
+        model_variant=selected_variant,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Checkpoint inspection utility
+# ---------------------------------------------------------------------------
+
+
+def inspect_checkpoint(ckpt_path: str | Path):
+    """Print checkpoint state dict keys and shapes for debugging.
+
+    Run this to verify:
+      1. Key prefix pattern (backbone.* vs model.backbone.*)
+      2. Whether task heads use BaseHead (Identity) or ResBlocksHead
+      3. Architecture dimensions from weight tensor shapes
+
+    Usage:
+        python -c "from label_free_prediction import inspect_checkpoint; inspect_checkpoint('model.ckpt')"
+    """
+    ckpt = torch.load(str(ckpt_path), map_location="cpu", weights_only=False)
+
+    print(f"\n{'=' * 60}")
+    print(f"Checkpoint: {ckpt_path}")
+    print(f"Top-level keys: {list(ckpt.keys())}")
+    print(f"{'=' * 60}")
+
+    sd = ckpt.get("state_dict", {})
+    print(f"\nState dict: {len(sd)} keys")
+    print(f"{'-' * 60}")
+
+    # Group by prefix
+    prefixes: dict[str, list] = {}
+    for k, v in sorted(sd.items()):
+        prefix = k.split(".")[0]
+        if prefix not in prefixes:
+            prefixes[prefix] = []
+        prefixes[prefix].append((k, v.shape))
+
+    for prefix, keys in prefixes.items():
+        print(f"\n[{prefix}] ({len(keys)} keys)")
+        for k, shape in keys[:8]:
+            print(f"  {k}: {list(shape)}")
+        if len(keys) > 8:
+            print(f"  ... and {len(keys) - 8} more")
+
+    # Check for head type
+    head_keys = [k for k in sd if "task_heads" in k]
+    if head_keys:
+        has_model_subkey = any(".model." in k for k in head_keys)
+        has_upsample = any(".upsample." in k for k in head_keys)
+        if has_model_subkey or has_upsample:
+            print("\n>>> Head type: ResBlocksHead (has conv layers)")
+        else:
+            # BaseHead only has model.0.* which is Identity
+            identity_only = all(".model.0." in k or ".loss." in k or ".postprocess." in k for k in head_keys)
+            if identity_only:
+                print("\n>>> Head type: BaseHead (Identity pass-through)")
+            else:
+                print(f"\n>>> Head type: Unknown, inspect keys: {head_keys[:5]}")
+
+    # Extract inference-relevant hparams if available
+    hparams = ckpt.get("hyper_parameters", {})
+    if hparams:
+        print(f"\nHyper-parameters: {list(hparams.keys())}")
+        inf = hparams.get("inference_args", {})
+        if inf:
+            print(f"  inference_args: {inf}")
+
+
+# ---------------------------------------------------------------------------
+# CLI entry point for inspection
+# ---------------------------------------------------------------------------
+
+if __name__ == "__main__":
+    import sys
+
+    if len(sys.argv) < 2:
+        print("Usage: python label_free_prediction.py <checkpoint.ckpt>")
+        print("  Inspects a CytoDL checkpoint for BFS integration.")
+        sys.exit(1)
+
+    inspect_checkpoint(sys.argv[1])

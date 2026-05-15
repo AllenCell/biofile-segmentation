@@ -1,0 +1,1408 @@
+"""BFS2 Standalone Installer.
+
+Cross-platform installer that sets up both the main BFS2 environment
+and the CP3 denoising environment using uv package manager.
+
+Can run as:
+  - GUI: double-click the compiled exe (or `python bfs2_installer.py`)
+  - CLI: `python bfs2_installer.py --no-gui [options]`
+
+Regenerate the exe whenever pyproject.toml changes:
+  python installer/build_installer.py
+"""
+
+from __future__ import annotations
+
+import argparse
+import errno
+import hashlib
+import os
+import platform
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import tkinter as tk
+import zipfile
+from pathlib import Path
+from tkinter import filedialog, messagebox, scrolledtext, ttk
+
+# ---------------------------------------------------------------------------
+# Constants
+# ---------------------------------------------------------------------------
+APP_NAME = "BFS2"
+# Populated at build time by build_installer.py (fallback for dev runs)
+BFS2_VERSION = "__VERSION__"
+BFS2_REPO_URL = "https://github.com/AllenCell/biofile-segmentation.git"
+BFS2_BRANCH = "main"
+BFS2_BASE_DEPS = []  # __BASE_DEPS__
+BFS2_OPTIONAL_DEPS = {}  # __OPTIONAL_DEPS__
+
+ALL_PYTHON_VERSIONS = ["3.13", "3.14", "3.14t"]
+DEFAULT_PYTHON = "3.13"
+CP3_PYTHON = "3.13"
+# Default torch wheel index (CUDA 13.2 — needs NVIDIA driver R580+).
+# Installer detects driver at install time and substitutes cu130 if R570.
+PYTORCH_CU132_INDEX = "https://download.pytorch.org/whl/cu132"
+PYTORCH_CU130_INDEX = "https://download.pytorch.org/whl/cu130"
+PYTORCH_CUDA13_EXTRA_INDEX = PYTORCH_CU132_INDEX  # kept as fallback constant
+CU132_MIN_DRIVER_MAJOR = 580
+PYTORCH_PACKAGES = ("torch", "torchvision")
+
+IS_WINDOWS = platform.system() == "Windows"
+IS_LINUX = platform.system() == "Linux"
+PYTHON_VERSIONS = ["3.13"] if IS_WINDOWS else ALL_PYTHON_VERSIONS
+
+
+# ---------------------------------------------------------------------------
+# Utility helpers
+# ---------------------------------------------------------------------------
+def _run(
+    cmd: list[str],
+    *,
+    cwd: str | Path | None = None,
+    env: dict[str, str] | None = None,
+    log_fn=None,
+) -> subprocess.CompletedProcess:
+    """Run a command, streaming output to log_fn if provided."""
+    merged_env = {**os.environ, **(env or {})}
+    if log_fn:
+        log_fn(f"$ {' '.join(cmd)}")
+
+    proc = subprocess.Popen(
+        cmd,
+        cwd=cwd,
+        env=merged_env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+    )
+    output_lines: list[str] = []
+    last_output_at = time.monotonic()
+
+    def _reader():
+        nonlocal last_output_at
+        if not proc.stdout:
+            return
+        for raw_line in proc.stdout:
+            line = raw_line.rstrip()
+            output_lines.append(line)
+            last_output_at = time.monotonic()
+            if log_fn and line:
+                log_fn(line)
+
+    reader = threading.Thread(target=_reader, daemon=True)
+    reader.start()
+
+    try:
+        deadline = time.monotonic() + 1800
+        next_heartbeat = time.monotonic() + 30
+        while True:
+            returncode = proc.poll()
+            if returncode is not None:
+                break
+            now = time.monotonic()
+            if now >= deadline:
+                raise subprocess.TimeoutExpired(cmd, 1800)
+            if log_fn and now >= next_heartbeat and (now - last_output_at) >= 30:
+                log_fn("  Still running...")
+                next_heartbeat = now + 30
+            time.sleep(1)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        reader.join(timeout=2)
+        raise
+
+    reader.join(timeout=2)
+    stdout = "\n".join(output_lines)
+    return subprocess.CompletedProcess(cmd, returncode, stdout=stdout, stderr=stdout)
+
+
+def _find_uv() -> str | None:
+    """Return path to uv binary if found."""
+    return shutil.which("uv")
+
+
+def _uv_install_url() -> str:
+    """Return the uv install script URL for this platform."""
+    if IS_WINDOWS:
+        return "https://astral.sh/uv/install.ps1"
+    return "https://astral.sh/uv/install.sh"
+
+
+# ---------------------------------------------------------------------------
+# Core installer logic
+# ---------------------------------------------------------------------------
+class BFS2Installer:
+    """Handles the full BFS2 installation."""
+
+    def __init__(
+        self,
+        install_dir: str | Path,
+        python_version: str = DEFAULT_PYTHON,
+        gpu: bool = True,
+        install_cp3: bool = True,
+        dev: bool = False,
+        models_path: str | Path | None = None,
+        log_fn=None,
+    ):
+        self.install_dir = Path(install_dir).resolve()
+        self.requested_python_version = python_version
+        self.python_version = python_version
+        self.gpu = gpu
+        self.install_cp3 = install_cp3
+        self.dev = dev
+        self.models_path = Path(models_path).expanduser() if models_path else None
+        self.log = log_fn or print
+        self._uv: str | None = None
+        self._using_bundled_source = False
+        self._bundled_wheel: Path | None = None
+        self._torch_index_url: str | None = None  # resolved on first use via _select_torch_index
+        self._normalize_requested_python_version()
+
+    def _select_torch_index(self) -> str:
+        """Pick the PyTorch wheel index based on the installed NVIDIA driver.
+
+        Default is cu132 (needs driver R580+ for Blackwell). If nvidia-smi
+        reports a driver major < 580, falls back to cu130 (R570 baseline).
+        If nvidia-smi is unavailable (no GPU, or CLI missing), defaults to cu132
+        on the assumption that the user requested GPU install for a reason.
+        Result is cached for the lifetime of the installer.
+        """
+        if self._torch_index_url is not None:
+            return self._torch_index_url
+        if not self.gpu:
+            self._torch_index_url = PYTORCH_CU132_INDEX
+            return self._torch_index_url
+        try:
+            result = _run(
+                ["nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"],
+                log_fn=lambda _msg: None,
+            )
+            if result.returncode == 0 and result.stdout:
+                first_line = result.stdout.strip().splitlines()[0].strip()
+                driver_major = int(first_line.split(".")[0])
+                if driver_major >= CU132_MIN_DRIVER_MAJOR:
+                    self.log(
+                        f"  Detected NVIDIA driver {first_line} (>= R{CU132_MIN_DRIVER_MAJOR}). "
+                        "Using PyTorch CUDA 13.2 wheels."
+                    )
+                    self._torch_index_url = PYTORCH_CU132_INDEX
+                else:
+                    self.log(
+                        f"  Detected NVIDIA driver {first_line} (< R{CU132_MIN_DRIVER_MAJOR}). "
+                        "Falling back to PyTorch CUDA 13.0 wheels — Blackwell perf "
+                        "improvements present only in cu132 will be unavailable. "
+                        f"Update your driver to R{CU132_MIN_DRIVER_MAJOR}+ for cu132."
+                    )
+                    self._torch_index_url = PYTORCH_CU130_INDEX
+                return self._torch_index_url
+        except (FileNotFoundError, ValueError, IndexError, OSError):
+            pass
+        self.log(
+            "  Could not detect NVIDIA driver via nvidia-smi. "
+            f"Defaulting to PyTorch CUDA 13.2. If your driver is < R{CU132_MIN_DRIVER_MAJOR}, "
+            "torch install will fail — re-run with cu130 by editing PYTORCH_CU132_INDEX."
+        )
+        self._torch_index_url = PYTORCH_CU132_INDEX
+        return self._torch_index_url
+
+    # -- Steps ---------------------------------------------------------------
+
+    def run_all(self) -> bool:
+        """Execute the full installation. Returns True on success."""
+        steps = [
+            ("Checking/installing uv", self._step_install_uv),
+            ("Cloning BFS2 repository", self._step_clone_repo),
+            ("Creating main environment", self._step_create_main_env),
+            ("Installing BFS2", self._step_install_bfs2),
+        ]
+        if self.models_path is not None:
+            steps.append(("Copying models folder", self._step_copy_models))
+        if self.install_cp3:
+            steps.append(("Creating CP3 environment", self._step_create_cp3_env))
+        steps.append(("Creating launch scripts", self._step_create_launchers))
+        steps.append(("Verifying installation", self._step_verify))
+
+        for i, (desc, fn) in enumerate(steps, 1):
+            self.log(f"\n[{i}/{len(steps)}] {desc}...")
+            try:
+                fn()
+            except Exception as e:
+                self.log(f"\nERROR in step '{desc}': {e}")
+                return False
+
+        self.log("\n" + "=" * 50)
+        self.log("  Installation complete!")
+        self.log("=" * 50)
+        self._print_summary()
+        return True
+
+    def _normalize_requested_python_version(self):
+        """Collapse user-selected versions to combinations the installer can actually support."""
+        if IS_WINDOWS and self.python_version in ("3.14", "3.14t"):
+            requested = self.python_version
+            self.python_version = DEFAULT_PYTHON
+            self.log(
+                f"  Python {requested} currently fails on Windows during the "
+                "bioio-czi/pylibczirw dependency install. Using Python 3.13 instead."
+            )
+        if self.python_version == "3.14t":
+            # cupy-cuda13x 14.0.1 ships no cp314t wheel (tracking: cupy/cupy#8998).
+            # Two install paths apply:
+            #   (a) If the user has the CUDA Toolkit + a C++ compiler installed, pip
+            #       falls back to building cupy from source. This is the default;
+            #       expect a 30–60 minute build the first time.
+            #   (b) If no toolkit/compiler, cupy install will fail. The user can
+            #       skip the GPU extra (CPU-only) or fall back to Python 3.14.
+            # A future GitHub Action that pre-builds cp314t wheels and publishes
+            # them as release artifacts would let us point this at a stable URL
+            # and skip the source build entirely.
+            self.log(
+                "  NOTE: Python 3.14t (free-threaded) selected. cupy-cuda13x has no "
+                "cp314t wheel yet (cupy/cupy#8998); pip will attempt to build cupy "
+                "from source. Requires CUDA Toolkit + C++ compiler; first build "
+                "takes ~30–60 min. Torch 2.12.0 has cp314t wheels and will install "
+                "normally. If the cupy source build fails, re-run without the GPU "
+                "extra or downgrade to Python 3.14."
+            )
+
+    def _step_install_uv(self):
+        self._uv = _find_uv()
+        if self._uv:
+            self.log(f"  uv found: {self._uv}")
+            return
+
+        self.log("  Installing uv package manager...")
+        if IS_WINDOWS:
+            _run(
+                ["powershell", "-ExecutionPolicy", "Bypass", "-c", "irm https://astral.sh/uv/install.ps1 | iex"],
+                log_fn=self.log,
+            )
+            # Refresh PATH
+            for p in [
+                Path.home() / ".local" / "bin",
+                Path.home() / ".cargo" / "bin",
+                Path(os.environ.get("LOCALAPPDATA", "")) / "uv" / "bin",
+            ]:
+                if p.exists():
+                    os.environ["PATH"] = f"{p}{os.pathsep}{os.environ['PATH']}"
+        else:
+            _run(
+                ["bash", "-c", "curl -LsSf https://astral.sh/uv/install.sh | sh"],
+                log_fn=self.log,
+            )
+            local_bin = Path.home() / ".local" / "bin"
+            if local_bin.exists():
+                os.environ["PATH"] = f"{local_bin}{os.pathsep}{os.environ['PATH']}"
+
+        self._uv = _find_uv()
+        if not self._uv:
+            raise RuntimeError("Failed to install uv. Install manually: https://docs.astral.sh/uv/")
+        self.log(f"  uv installed: {self._uv}")
+
+    def _step_clone_repo(self):
+        bfs_dir = self.install_dir / "BFS"
+        self.install_dir.mkdir(parents=True, exist_ok=True)
+        self._bundled_wheel = self._find_bundled_wheel()
+
+        if self._bundled_wheel:
+            self.log(f"  Using bundled wheel from {self._bundled_wheel}")
+            bfs_dir.mkdir(parents=True, exist_ok=True)
+            return
+
+        bundled = self._find_bundled_source()
+
+        if bundled:
+            self._using_bundled_source = True
+            self.log(f"  Using bundled source from {bundled}")
+
+            if bundled.resolve() == bfs_dir.resolve():
+                self._verify_source_tree(bfs_dir)
+                return
+
+            refresh_needed = True
+            if bfs_dir.exists():
+                try:
+                    self._verify_source_tree(bfs_dir)
+                except RuntimeError as e:
+                    self.log(f"  Existing staged source is unusable: {e}")
+                else:
+                    installed_version = self._read_installed_version(bfs_dir)
+                    expected_version = BFS2_VERSION if BFS2_VERSION != "__VERSION__" else None
+                    if expected_version and installed_version != expected_version:
+                        found = f"v{installed_version}" if installed_version else "an unknown version"
+                        self.log(
+                            f"  Existing staged source is {found}, "
+                            f"but installer expects v{expected_version}. Refreshing..."
+                        )
+                    else:
+                        self.log(f"  Reusing existing staged source at {bfs_dir}")
+                        refresh_needed = False
+
+            if refresh_needed:
+                self._copy_source_tree(bundled, bfs_dir)
+            return
+
+        if not (bfs_dir / "pyproject.toml").exists():
+            self.log(f"  Cloning {BFS2_REPO_URL} (branch: {BFS2_BRANCH})...")
+            self.install_dir.mkdir(parents=True, exist_ok=True)
+            result = _run(
+                ["git", "clone", "--depth", "1", "--branch", BFS2_BRANCH, BFS2_REPO_URL, str(bfs_dir)],
+                log_fn=self.log,
+            )
+            if result.returncode != 0:
+                raise RuntimeError(f"git clone failed (exit {result.returncode})")
+        else:
+            self._verify_source_tree(bfs_dir)
+            installed_version = self._read_installed_version(bfs_dir)
+            expected_version = BFS2_VERSION if BFS2_VERSION != "__VERSION__" else None
+            if expected_version and installed_version != expected_version:
+                found = f"v{installed_version}" if installed_version else "an unknown version"
+                self.log(f"  Existing source is {found}, but installer expects v{expected_version}. Updating...")
+                self._update_existing_clone(bfs_dir)
+            else:
+                self.log(f"  BFS2 source already exists at {bfs_dir} (v{installed_version})")
+
+    def _copy_source_tree(self, src: Path, dst: Path):
+        """Copy source tree without preserving any permissions or ACLs.
+
+        shutil helpers on Windows can still preserve file metadata or ACLs from
+        PyInstaller's extracted temp tree. This walks the tree manually and
+        copies raw bytes into freshly created files so the destination inherits
+        normal permissions from the chosen install directory.
+        """
+        self._copy_tree_fresh(src, dst, reset_dst=True)
+        self._verify_source_tree(dst)
+
+    def _copy_tree_fresh(self, src: Path, dst: Path, *, reset_dst: bool = False):
+        """Walk ``src`` and copy every file into ``dst`` with fresh ACLs."""
+        if reset_dst and dst.exists():
+            self.log(f"  Resetting tree at {dst}")
+            shutil.rmtree(dst)
+
+        for dirpath, _dirnames, filenames in os.walk(src):
+            rel = Path(dirpath).relative_to(src)
+            dst_dir = dst / rel
+            dst_dir.mkdir(parents=True, exist_ok=True)
+            self._make_writable(dst_dir, is_dir=True)
+            for fname in filenames:
+                src_file = Path(dirpath) / fname
+                dst_file = dst_dir / fname
+                self._copy_file_fresh(src_file, dst_file)
+
+    def _copy_file_fresh(self, src: Path, dst: Path):
+        """Copy file contents without carrying over source ACLs or metadata."""
+        tmp_file = dst.parent / f".{dst.name}.tmp-copy"
+
+        with src.open("rb") as src_handle, tmp_file.open("wb") as dst_handle:
+            shutil.copyfileobj(src_handle, dst_handle, length=1024 * 1024)
+            dst_handle.flush()
+            os.fsync(dst_handle.fileno())
+
+        self._make_writable(tmp_file)
+        os.replace(tmp_file, dst)
+        self._make_writable(dst)
+
+    def _make_writable(self, path: Path, *, is_dir: bool = False):
+        """Best-effort writable permissions for staged install files."""
+        try:
+            if IS_WINDOWS:
+                mode = stat.S_IREAD | stat.S_IWRITE
+                if is_dir:
+                    mode |= stat.S_IEXEC
+                os.chmod(path, mode)
+            elif is_dir:
+                path.chmod(0o755)
+            else:
+                path.chmod(0o644)
+        except OSError:
+            # Permissions are best-effort; verification below catches real failures.
+            pass
+
+    def _verify_source_tree(self, dst: Path):
+        """Fail early if critical metadata files are unreadable after staging."""
+        required_files = [
+            dst / "pyproject.toml",
+            dst / "README.md",
+        ]
+        for path in required_files:
+            if not path.exists():
+                raise RuntimeError(f"Bundled source is missing required file: {path}")
+            try:
+                self._read_file_bytes(path)
+                if path.name == "pyproject.toml":
+                    self._read_file_text(path)
+            except OSError as e:
+                raise RuntimeError(f"Bundled source file is not readable: {path}: {e}") from e
+
+        # Confirm staged content matches bundled content so we catch partial or
+        # security-filtered copies before invoking uv.
+        source_root = self._find_bundled_source()
+        if not source_root:
+            return
+
+        for rel_path in [Path("pyproject.toml"), Path("README.md")]:
+            src_file = source_root / rel_path
+            dst_file = dst / rel_path
+            if src_file.exists() and dst_file.exists():
+                if self._sha256(src_file) != self._sha256(dst_file):
+                    raise RuntimeError(f"Bundled source file was copied incorrectly: {dst_file}")
+
+    def _step_copy_models(self):
+        """Copy the user-supplied models folder (or zip) into <install>/BFS/models/.
+
+        Accepts either a directory or a ``.zip`` archive. When a zip is given,
+        it's extracted to a temp dir and then the extracted tree is scanned for
+        a ``models`` subfolder; if one is present, that subfolder becomes the
+        copy source, otherwise the extraction root itself is the source. Same
+        rule applies to directory inputs, so users can point at either their
+        ``models/`` folder or its parent.
+        """
+        src = self.models_path
+        if src is None:
+            return
+
+        if not src.exists():
+            raise RuntimeError(
+                f"Models path does not exist: {src}. Pass a directory or .zip archive, "
+                f"or re-run without --models-path to skip."
+            )
+
+        bfs_dir = self.install_dir / "BFS"
+        if not bfs_dir.exists():
+            raise RuntimeError(f"BFS source tree missing at {bfs_dir}; cannot place models.")
+
+        with tempfile.TemporaryDirectory(prefix="bfs2-models-") as tmp_str:
+            tmp_dir = Path(tmp_str)
+
+            if src.is_file():
+                if src.suffix.lower() != ".zip":
+                    raise RuntimeError(
+                        f"Unsupported archive format: {src.suffix}. Only .zip is supported; "
+                        f"unpack manually and pass the folder instead."
+                    )
+                self.log(f"  Extracting {src.name}...")
+                with zipfile.ZipFile(src) as zf:
+                    tmp_root = tmp_dir.resolve()
+                    for member in zf.namelist():
+                        member_path = (tmp_root / member).resolve()
+                        try:
+                            member_path.relative_to(tmp_root)
+                        except ValueError:
+                            raise RuntimeError(
+                                f"Zip archive contains unsafe path: {member}. "
+                                "Unpack manually and pass the folder instead."
+                            )
+                    zf.extractall(tmp_dir)
+                scan_root = tmp_dir
+            else:
+                scan_root = src
+
+            models_root = self._locate_models_root(scan_root)
+            dst = bfs_dir / "models"
+            self.log(f"  Copying models from {models_root} to {dst}")
+            self._copy_tree_fresh(models_root, dst, reset_dst=False)
+
+        # Report what was discovered so the user can sanity-check the copy.
+        for role in ("nuclei", "cell"):
+            role_dir = bfs_dir / "models" / "segmentation_models" / role
+            if role_dir.is_dir():
+                count = sum(1 for p in role_dir.iterdir() if not p.name.startswith("."))
+                self.log(f"  Found {count} {role} model(s) at {role_dir}")
+
+    @staticmethod
+    def _locate_models_root(scan_root: Path) -> Path:
+        """Return the ``models/`` folder if it exists under ``scan_root``, else ``scan_root``.
+
+        Handles both "zipped the models folder" and "zipped the contents" layouts,
+        including nested wrappers like ``BFS/models/...``.  Matching is case-insensitive.
+        """
+        if not scan_root.is_dir():
+            return scan_root
+        # Top-level check first (fast path).
+        for child in scan_root.iterdir():
+            if child.is_dir() and child.name.lower() == "models":
+                return child
+        # Recursive fallback for wrapped archives (e.g. repo-root zip).
+        for match in scan_root.rglob("*"):
+            if match.is_dir() and match.name.lower() == "models":
+                return match
+        return scan_root
+
+    def _read_file_bytes(self, path: Path) -> bytes:
+        """Read a file, retrying on transient Windows sharing violations."""
+        last_error: OSError | None = None
+        attempts = 12 if IS_WINDOWS else 1
+        delay = 0.5
+
+        for attempt in range(1, attempts + 1):
+            try:
+                return path.read_bytes()
+            except OSError as e:
+                last_error = e
+                if not self._is_retryable_windows_lock(e) or attempt == attempts:
+                    break
+                if attempt == 1:
+                    self.log(f"  Waiting for Windows to release {path.name}...")
+                time.sleep(delay)
+                delay = min(delay * 1.5, 3.0)
+
+        raise last_error  # type: ignore[misc]
+
+    def _read_file_text(self, path: Path) -> str:
+        """Read text with the same retry behavior used for binary reads."""
+        return self._read_file_bytes(path).decode("utf-8")
+
+    def _is_retryable_windows_lock(self, error: OSError) -> bool:
+        """Return True for Windows errors that usually indicate a transient file lock."""
+        if not IS_WINDOWS:
+            return False
+        winerror = getattr(error, "winerror", None)
+        return error.errno in {errno.EACCES, errno.EPERM} or winerror in {5, 32, 33}
+
+    def _sha256(self, path: Path) -> str:
+        """Hash file contents without loading the full file into memory."""
+        digest = hashlib.sha256()
+        with path.open("rb") as handle:
+            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
+
+    def _venv_python(self, venv_dir: Path) -> str:
+        """Return the interpreter path inside a uv-created virtualenv."""
+        if IS_WINDOWS:
+            return str(venv_dir / "Scripts" / "python.exe")
+        return str(venv_dir / "bin" / "python")
+
+    def _find_bundled_source(self) -> Path | None:
+        """Check common locations for bundled BFS2 source."""
+        # When running from PyInstaller bundle
+        if getattr(sys, "_MEIPASS", None):
+            candidate = Path(sys._MEIPASS) / "bfs2_source"
+            if (candidate / "pyproject.toml").exists():
+                return candidate
+
+        # When running from repo directly
+        repo_root = Path(__file__).resolve().parent.parent
+        if (repo_root / "pyproject.toml").exists():
+            return repo_root
+
+        return None
+
+    def _find_bundled_wheel(self) -> Path | None:
+        """Return a bundled BFS2 wheel when present."""
+        if getattr(sys, "_MEIPASS", None):
+            wheel_dir = Path(sys._MEIPASS) / "bundled_wheels"
+            matches = sorted(wheel_dir.glob("bfs2-*.whl"))
+            if matches:
+                return matches[-1]
+        return None
+
+    def _read_installed_version(self, bfs_dir: Path) -> str | None:
+        """Read the version from an existing BFS2 source tree's pyproject.toml."""
+        pyproject = bfs_dir / "pyproject.toml"
+        if not pyproject.exists():
+            return None
+        try:
+            import tomllib
+
+            with open(pyproject, "rb") as f:
+                data = tomllib.load(f)
+            return data.get("project", {}).get("version")
+        except (OSError, tomllib.TOMLDecodeError):
+            return None
+
+    def _update_existing_clone(self, bfs_dir: Path):
+        """Update an existing git clone to match BFS2_BRANCH."""
+        try:
+            result = _run(
+                ["git", "fetch", "--depth", "1", "origin", BFS2_BRANCH],
+                cwd=bfs_dir,
+                log_fn=self.log,
+            )
+            if result.returncode == 0:
+                result = _run(
+                    ["git", "checkout", "FETCH_HEAD"],
+                    cwd=bfs_dir,
+                    log_fn=self.log,
+                )
+                if result.returncode == 0:
+                    self._verify_source_tree(bfs_dir)
+                    self.log(f"  Updated to {BFS2_BRANCH}")
+                    return
+        except RuntimeError as e:
+            self.log(f"  Updated checkout failed verification: {e}")
+
+        # Fallback: remove and re-clone
+        self.log(f"  Git update failed; re-cloning from {BFS2_BRANCH}...")
+        shutil.rmtree(bfs_dir)
+        result = _run(
+            ["git", "clone", "--depth", "1", "--branch", BFS2_BRANCH, BFS2_REPO_URL, str(bfs_dir)],
+            log_fn=self.log,
+        )
+        if result.returncode != 0:
+            raise RuntimeError(f"git clone failed (exit {result.returncode})")
+
+    def _find_system_python(self) -> str | None:
+        """Find a system-installed Python >= 3.12, preferring the requested version."""
+        # Candidate executable names, ordered by preference. If the user requested
+        # a free-threaded build (e.g. "3.14t"), try the t-suffixed binary first
+        # since it's a distinct interpreter from the GIL build.
+        candidates: list[str] = []
+        is_free_threaded = self.python_version.endswith("t")
+        base = self.python_version.replace("t", "")
+        major_minor = base.split(".")
+        if len(major_minor) == 2:
+            if is_free_threaded:
+                candidates.append(f"python{base}t")
+            candidates.append(f"python{base}")
+        candidates += ["python3.13", "python3.12", "python3", "python"]
+        if IS_WINDOWS:
+            # Also check common Windows install locations
+            for ver in [base, "3.13", "3.12"]:
+                ver_nodot = ver.replace(".", "")
+                for prefix in [
+                    Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Python" / f"Python{ver_nodot}",
+                    Path("C:/Python" + ver_nodot),
+                    Path("C:/Program Files/Python" + ver_nodot),
+                ]:
+                    exe = prefix / "python.exe"
+                    if exe.exists():
+                        candidates.insert(0, str(exe))
+
+        for name in candidates:
+            path = shutil.which(name) or (name if Path(name).is_file() else None)
+            if not path:
+                continue
+            try:
+                out = subprocess.run(
+                    [path, "--version"],
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                ).stdout.strip()
+                # e.g. "Python 3.13.1"
+                m = re.search(r"(\d+)\.(\d+)", out)
+                if m and (int(m.group(1)), int(m.group(2))) >= (3, 12):
+                    return path
+            except Exception:
+                continue
+        return None
+
+    def _step_create_main_env(self):
+        bfs_dir = self.install_dir / "BFS"
+        venv_dir = bfs_dir / ".venv"
+
+        if venv_dir.exists():
+            self.log("  Removing existing .venv...")
+            shutil.rmtree(venv_dir)
+
+        self.log(f"  Creating venv with Python {self.python_version}...")
+        result = _run(
+            [self._uv, "venv", "--python", self.python_version, str(venv_dir)],
+            log_fn=self.log,
+        )
+
+        group_policy_blocked = result.returncode != 0 and (
+            "group policy" in (result.stderr or "").lower()
+            or "os error 1260" in (result.stderr or "").lower()
+            or "group policy" in (result.stdout or "").lower()
+            or "os error 1260" in (result.stdout or "").lower()
+        )
+
+        if result.returncode != 0 and group_policy_blocked:
+            self.log("  uv-managed Python blocked by group policy. Searching for a system-installed Python...")
+            system_py = self._find_system_python()
+            if system_py:
+                self.log(f"  Found system Python: {system_py}")
+                # Clean up failed venv attempt
+                if venv_dir.exists():
+                    shutil.rmtree(venv_dir)
+                result = _run(
+                    [self._uv, "venv", "--python", system_py, str(venv_dir)],
+                    log_fn=self.log,
+                )
+                if result.returncode != 0:
+                    raise RuntimeError(f"Failed to create venv with system Python ({system_py}): {result.stderr}")
+            else:
+                raise RuntimeError(
+                    "uv-managed Python is blocked by group policy (os error 1260) "
+                    "and no system Python >= 3.12 was found.\n"
+                    "Fix: install Python from https://www.python.org/downloads/ "
+                    "or ask IT to whitelist "
+                    "C:\\Users\\<you>\\AppData\\Roaming\\uv\\python\\**"
+                )
+        elif result.returncode != 0:
+            raise RuntimeError(f"Failed to create venv: {result.stderr}")
+
+        self._ensure_pip(venv_dir)
+
+    def _step_install_bfs2(self):
+        bfs_dir = self.install_dir / "BFS"
+        venv_dir = bfs_dir / ".venv"
+        extras = ["label-free"]
+        if self.gpu:
+            extras.append("gpu")
+        if self.dev:
+            extras.append("dev")
+
+        pkg_spec = "."
+        if extras:
+            pkg_spec = f".[{','.join(extras)}]"
+
+        self.log(f"  Installing BFS2 with extras: {extras or ['base']}")
+        if self._bundled_wheel:
+            self.log("  Installing from bundled wheel...")
+            result = _run(
+                self._pip_install_cmd(venv_dir, "--no-deps", str(self._bundled_wheel)),
+                cwd=bfs_dir,
+                log_fn=self.log,
+            )
+            if result.returncode != 0:
+                raise RuntimeError(f"pip install failed: {result.stderr}")
+
+            dependency_requirements = self._resolve_dependency_requirements(extras)
+            if dependency_requirements:
+                base_requirements, pytorch_requirements = self._split_pytorch_requirements(dependency_requirements)
+
+                if base_requirements:
+                    self.log("  Installing BFS2 dependencies with uv...")
+                    result = _run(
+                        [self._uv, "pip", "install", "--python", self._venv_python(venv_dir)] + base_requirements,
+                        cwd=bfs_dir,
+                        log_fn=self.log,
+                    )
+                    if result.returncode != 0:
+                        raise RuntimeError(f"pip install failed: {result.stderr}")
+
+                if pytorch_requirements:
+                    self.log("  Removing any preinstalled CPU PyTorch packages...")
+                    self._remove_pytorch_packages(venv_dir, bfs_dir)
+                    torch_cmd = [
+                        self._uv,
+                        "pip",
+                        "install",
+                        "--python",
+                        self._venv_python(venv_dir),
+                        "--reinstall",
+                    ]
+                    if self.gpu:
+                        self.log("  Installing PyTorch CUDA packages with uv...")
+                        torch_cmd += ["--index-url", self._select_torch_index()]
+                    else:
+                        self.log("  Installing PyTorch CPU-only packages with uv...")
+                    result = _run(
+                        torch_cmd + pytorch_requirements,
+                        cwd=bfs_dir,
+                        log_fn=self.log,
+                    )
+                    if result.returncode != 0:
+                        raise RuntimeError(f"pip install failed: {result.stderr}")
+            return
+        if self._using_bundled_source:
+            self.log("  Installing bundled source into the target environment...")
+        if self._using_bundled_source and not self._bundled_wheel:
+            self._verify_source_tree(bfs_dir)
+        self.log("  This may take several minutes...")
+
+        result = _run(
+            [self._uv, "pip", "install", "--python", self._venv_python(venv_dir), pkg_spec],
+            cwd=bfs_dir,
+            log_fn=self.log,
+        )
+        if result.returncode != 0:
+            raise RuntimeError(f"pip install failed: {result.stderr}")
+
+    def _resolve_dependency_requirements(self, extras: list[str]) -> list[str]:
+        """Expand bundled base and extra dependencies into concrete requirement strings."""
+        requirements: list[str] = []
+        seen: set[str] = set()
+        for requirement in BFS2_BASE_DEPS:
+            if requirement not in seen:
+                requirements.append(requirement)
+                seen.add(requirement)
+
+        for extra in extras:
+            for requirement in BFS2_OPTIONAL_DEPS.get(extra, []):
+                if requirement not in seen:
+                    requirements.append(requirement)
+                    seen.add(requirement)
+        return requirements
+
+    def _resolve_extra_requirements(self, extras: list[str]) -> list[str]:
+        """Backward-compatible wrapper for older call sites."""
+        requirements: list[str] = []
+        seen: set[str] = set()
+        for extra in extras:
+            for requirement in BFS2_OPTIONAL_DEPS.get(extra, []):
+                if requirement not in seen:
+                    requirements.append(requirement)
+                    seen.add(requirement)
+        return requirements
+
+    def _split_pytorch_requirements(self, requirements: list[str]) -> tuple[list[str], list[str]]:
+        """Separate PyTorch packages so only they use the CUDA wheel index."""
+        base_requirements: list[str] = []
+        pytorch_requirements: list[str] = []
+        for requirement in requirements:
+            normalized = requirement.strip().lower()
+            if normalized.startswith(PYTORCH_PACKAGES):
+                pytorch_requirements.append(requirement)
+            else:
+                base_requirements.append(requirement)
+        return base_requirements, pytorch_requirements
+
+    def _remove_pytorch_packages(self, venv_dir: Path, cwd: Path):
+        """Remove torch packages that may have been pulled in transitively as CPU wheels."""
+        result = _run(
+            [self._uv, "pip", "uninstall", "--python", self._venv_python(venv_dir), "torch", "torchvision"],
+            cwd=cwd,
+            log_fn=self.log,
+        )
+        if result.returncode != 0:
+            self.log("  Continuing after PyTorch uninstall check.")
+
+    def _ensure_pip(self, venv_dir: Path):
+        """Seed pip into the venv so local wheel installs do not depend on uv parsing."""
+        python = self._venv_python(venv_dir)
+        result = _run(
+            [self._uv, "pip", "install", "--python", python, "pip"],
+            log_fn=self.log,
+        )
+        if result.returncode != 0:
+            raise RuntimeError(f"Failed to install pip into virtualenv: {result.stderr}")
+
+    def _pip_install_cmd(self, venv_dir: Path, *packages: str) -> list[str]:
+        """Return a pip install command for the venv's Python."""
+        return [self._venv_python(venv_dir), "-m", "pip", "install", *packages]
+
+    def _step_create_cp3_env(self):
+        bfs_dir = self.install_dir / "BFS"
+        cp3_dir = bfs_dir / ".venv-cp3"
+
+        if cp3_dir.exists():
+            self.log("  Removing existing .venv-cp3...")
+            shutil.rmtree(cp3_dir)
+
+        cp3_python_version = CP3_PYTHON
+        if self.python_version != cp3_python_version:
+            self.log(f"  CP3 requires Python {cp3_python_version}; using that version for the CP3 environment.")
+        self.log(f"  Creating CP3 venv with Python {cp3_python_version}...")
+        result = _run(
+            [self._uv, "venv", "--python", cp3_python_version, str(cp3_dir)],
+            log_fn=self.log,
+        )
+
+        if result.returncode != 0:
+            output = (result.stderr or "") + (result.stdout or "")
+            if "group policy" in output.lower() or "os error 1260" in output.lower():
+                self.log("  uv-managed Python blocked by group policy. Trying system Python for CP3...")
+                system_py = self._find_system_python()
+                if system_py:
+                    self.log(f"  Found system Python: {system_py}")
+                    if cp3_dir.exists():
+                        shutil.rmtree(cp3_dir)
+                    result = _run(
+                        [self._uv, "venv", "--python", system_py, str(cp3_dir)],
+                        log_fn=self.log,
+                    )
+                    if result.returncode != 0:
+                        raise RuntimeError(f"Failed to create CP3 venv with system Python: {result.stderr}")
+                else:
+                    raise RuntimeError(
+                        "uv-managed Python blocked by group policy and no system "
+                        "Python >= 3.12 found. Install Python from python.org."
+                    )
+            else:
+                raise RuntimeError(f"Failed to create CP3 venv: {result.stderr}")
+
+        # Install CP3 packages
+        self.log("  Installing Cellpose 3 in CP3 environment...")
+        cp3_packages = [
+            "cellpose>=3.1,<4.0",
+            "bioio>=3.2",
+            "bioio-nd2>=1.6",
+            "bioio-czi>=2.6",
+            "bioio-ome-tiff>=1.4",
+            "tifffile>=2026.2",
+            "numpy>=2.0",
+            "scipy>=1.17",
+            "scikit-image>=0.26",
+            "psutil>=7.2",
+        ]
+        result = _run(
+            [self._uv, "pip", "install", "--python", self._venv_python(cp3_dir)] + cp3_packages,
+            cwd=bfs_dir,
+            log_fn=self.log,
+        )
+        if result.returncode != 0:
+            self.log(f"  WARNING: CP3 base install failed: {result.stderr}")
+
+        # Install PyTorch in CP3
+        torch_cmd = [
+            self._uv,
+            "pip",
+            "install",
+            "--python",
+            self._venv_python(cp3_dir),
+            "--reinstall",
+            "torch==2.12.0",
+            "torchvision==0.27.0",
+        ]
+        if self.gpu:
+            self.log("  Removing any preinstalled CPU PyTorch packages from CP3...")
+            self._remove_pytorch_packages(cp3_dir, bfs_dir)
+            self.log("  Installing PyTorch with CUDA for CP3...")
+            # CP3 uses the same index as the main env (cu132 default with cu130 fallback).
+            torch_cmd.extend(["--index-url", self._select_torch_index()])
+        else:
+            self.log("  Installing PyTorch CPU-only for CP3...")
+
+        result = _run(torch_cmd, cwd=bfs_dir, log_fn=self.log)
+        if result.returncode != 0:
+            self.log(f"  WARNING: PyTorch install in CP3 failed: {result.stderr}")
+
+        # Update config with CP3 paths
+        self._update_cp3_config(bfs_dir, cp3_dir)
+
+    def _update_cp3_config(self, bfs_dir: Path, cp3_dir: Path):
+        config_file = self._find_installed_config_file(bfs_dir)
+        if not config_file.exists():
+            return
+
+        self.log("  Updating config with CP3 paths...")
+        content = config_file.read_text()
+        cp3_abs = str(cp3_dir.resolve())
+
+        if IS_WINDOWS:
+            cp3_python = str(cp3_dir.resolve() / "Scripts" / "python.exe")
+        else:
+            cp3_python = str(cp3_dir.resolve() / "bin" / "python")
+
+        content = re.sub(r"cp3_env_path,[^,]*,", lambda _: f"cp3_env_path,{cp3_abs},", content)
+        content = re.sub(r"cp3_python,[^,]*,", lambda _: f"cp3_python,{cp3_python},", content)
+        content = re.sub(r"cp3_env_type,[^,]*,", lambda _: "cp3_env_type,venv,", content)
+        config_file.write_text(content)
+
+    def _find_installed_config_file(self, bfs_dir: Path) -> Path:
+        """Locate processing_parameters.csv in either staged source or installed wheel."""
+        python = self._venv_python(bfs_dir / ".venv")
+        result = _run(
+            [
+                python,
+                "-c",
+                (
+                    "import bfs2; from pathlib import Path; "
+                    "print(Path(bfs2.__file__).resolve().parent / 'config' / 'processing_parameters.csv')"
+                ),
+            ],
+            cwd=bfs_dir,
+        )
+        if result.returncode == 0 and result.stdout.strip():
+            installed = Path(result.stdout.strip().splitlines()[-1])
+            if installed.exists():
+                return installed
+
+        source_config = bfs_dir / "bfs2" / "config" / "processing_parameters.csv"
+        return source_config
+
+    def _step_create_launchers(self):
+        bfs_dir = self.install_dir / "BFS"
+
+        if IS_WINDOWS:
+            self._create_windows_launchers(bfs_dir)
+        else:
+            self._create_linux_launchers(bfs_dir)
+
+    def _create_windows_launchers(self, bfs_dir: Path):
+        self._copy_windows_console_launcher(bfs_dir, "bfs2-cli")
+        self._copy_windows_console_launcher(bfs_dir, "bfs2-ui")
+
+        # Batch file launcher for CLI
+        cli_bat = bfs_dir / "bfs2-cli.bat"
+        cli_bat.write_text(
+            "@echo off\n"
+            f'cd /d "{bfs_dir}"\n'
+            'call ".venv\\Scripts\\activate.bat"\n'
+            'if "%~1"=="" (\n'
+            "  echo BFS2 CLI environment ready.\n"
+            "  echo.\n"
+            "  echo Run headless commands like:\n"
+            "  echo   python -m bfs2.cli batch C:\\path\\to\\project\\configs\\processing_parameters.csv C:\\path\\to\\project\\paths_csv\\file_list.csv --stages preprocess,segment,features,track,postprocess --output-dir C:\\path\\to\\project --gpu\n"
+            "  echo   bfs batch C:\\path\\to\\project\\configs\\processing_parameters.csv C:\\path\\to\\project\\paths_csv\\file_list.csv --stages preprocess,segment,features,track,postprocess --output-dir C:\\path\\to\\project --gpu\n"
+            "  echo.\n"
+            "  cmd /k\n"
+            "  exit /b\n"
+            ")\n"
+            "python -m bfs2.cli %*\n"
+            "if errorlevel 1 pause\n",
+        )
+        self.log(f"  Created: {cli_bat}")
+
+        cli_py = bfs_dir / "BFS_cli.py"
+        cli_py.write_text(
+            "from bfs2.cli import main\n\nif __name__ == '__main__':\n    main()\n",
+        )
+        self.log(f"  Created: {cli_py}")
+
+        streamlit_launcher = self._write_streamlit_launcher(bfs_dir)
+
+        # Batch file launcher for UI
+        ui_bat = bfs_dir / "bfs2-ui.bat"
+        ui_bat.write_text(
+            "@echo off\n"
+            f'cd /d "{bfs_dir}"\n'
+            f'call "{bfs_dir}\\.venv\\Scripts\\activate.bat"\n'
+            f'python -m streamlit run "{streamlit_launcher}"\n',
+        )
+        self.log(f"  Created: {ui_bat}")
+
+        # PowerShell launcher for UI (more reliable)
+        ui_ps1 = bfs_dir / "bfs2-ui.ps1"
+        ui_ps1.write_text(
+            f'Set-Location -LiteralPath "{bfs_dir}"\n'
+            f'& "{bfs_dir}\\.venv\\Scripts\\Activate.ps1"\n'
+            f'python -m streamlit run "{streamlit_launcher}"\n',
+        )
+        self.log(f"  Created: {ui_ps1}")
+
+    def _copy_windows_console_launcher(self, bfs_dir: Path, launcher_name: str):
+        """Copy pip-generated Windows console launcher files from the venv into the install root."""
+        scripts_dir = bfs_dir / ".venv" / "Scripts"
+        copied_any = False
+
+        for src in sorted(scripts_dir.glob(f"{launcher_name}*")):
+            if not src.is_file():
+                continue
+            if src.suffix.lower() not in {".exe", ".py", ".manifest"}:
+                continue
+            dest = bfs_dir / src.name
+            shutil.copy2(src, dest)
+            copied_any = True
+            self.log(f"  Created: {dest}")
+
+        if not copied_any:
+            self.log(f"  WARNING: Could not find generated launcher files for {launcher_name} in {scripts_dir}")
+
+    def _create_linux_launchers(self, bfs_dir: Path):
+        # Shell script launcher for CLI
+        cli_sh = bfs_dir / "bfs2-cli.sh"
+        cli_sh.write_text(
+            f'#!/bin/bash\nsource "{bfs_dir}/.venv/bin/activate"\nbfs "$@"\n',
+        )
+        cli_sh.chmod(0o755)
+        self.log(f"  Created: {cli_sh}")
+
+        streamlit_launcher = self._write_streamlit_launcher(bfs_dir)
+
+        # Shell script launcher for UI
+        ui_sh = bfs_dir / "bfs2-ui.sh"
+        ui_sh.write_text(
+            "#!/bin/bash\n"
+            f'cd "{bfs_dir}"\n'
+            f'source "{bfs_dir}/.venv/bin/activate"\n'
+            f'python -m streamlit run "{streamlit_launcher}"\n',
+        )
+        ui_sh.chmod(0o755)
+        self.log(f"  Created: {ui_sh}")
+
+        # Desktop file
+        desktop = bfs_dir / "BFS2.desktop"
+        desktop.write_text(
+            "[Desktop Entry]\n"
+            "Type=Application\n"
+            f"Name=BFS2\n"
+            f"Exec={ui_sh}\n"
+            "Terminal=false\n"
+            "Categories=Science;Education;\n",
+        )
+        self.log(f"  Created: {desktop}")
+
+    def _write_streamlit_launcher(self, bfs_dir: Path) -> Path:
+        """Write a root-level BFS.py wrapper so Streamlit runs with package imports intact."""
+        launcher = bfs_dir / "BFS.py"
+        launcher.write_text(
+            "from bfs2.ui.streamlit_app.app import main\n\nif __name__ == '__main__':\n    main()\n",
+        )
+        self.log(f"  Created: {launcher}")
+        return launcher
+
+    def _step_verify(self):
+        bfs_dir = self.install_dir / "BFS"
+        if IS_WINDOWS:
+            python = str(bfs_dir / ".venv" / "Scripts" / "python.exe")
+        else:
+            python = str(bfs_dir / ".venv" / "bin" / "python")
+
+        verify_script = (
+            "import sys; "
+            "print(f'  Python: {sys.version}'); "
+            "import bfs2; print('  bfs2: OK'); "
+            "import numpy; print('  numpy: OK'); "
+            "import cellpose; print('  cellpose: OK'); "
+            "print('  All core imports verified!')"
+        )
+        result = _run([python, "-c", verify_script], cwd=bfs_dir, log_fn=self.log)
+        if result.returncode != 0:
+            self.log("  WARNING: Verification had errors (non-fatal)")
+        elif self.gpu:
+            warmup_script = (
+                "try:\n"
+                "    import cupy as cp\n"
+                "    import cupyx.scipy.ndimage as cp_nd\n"
+                "    if cp.cuda.runtime.getDeviceCount() <= 0:\n"
+                "        print('  CuPy: no CUDA device detected')\n"
+                "    else:\n"
+                "        vol = cp.zeros((8, 128, 128), dtype=cp.uint8)\n"
+                "        vol[:, 32:96, 40:104] = 1\n"
+                "        zmax = vol.sum(axis=0) >= 2\n"
+                "        lbl, _ = cp_nd.label(zmax)\n"
+                "        _ = cp.bincount(lbl.ravel().astype(cp.int64))\n"
+                "        cp.cuda.Stream.null.synchronize()\n"
+                "        print('  CuPy ROI kernels warmed')\n"
+                "except Exception as e:\n"
+                "    print(f'  CuPy warmup skipped: {type(e).__name__}: {e}')\n"
+            )
+            _run([python, "-c", warmup_script], cwd=bfs_dir, log_fn=self.log)
+
+    def _print_summary(self):
+        bfs_dir = self.install_dir / "BFS"
+        self.log(f"\n  Install location: {bfs_dir}")
+        self.log(f"  Python version:   {self.python_version}")
+        self.log(f"  GPU support:      {'Yes' if self.gpu else 'No'}")
+        self.log(f"  CP3 denoising:    {'Yes' if self.install_cp3 else 'No'}")
+        self.log(f"  Dev tools:        {'Yes' if self.dev else 'No'}")
+        if IS_WINDOWS:
+            self.log(f"\n  To launch UI:  double-click {bfs_dir / 'bfs2-ui.exe'}")
+            self.log(f"  To use CLI:    run {bfs_dir / 'bfs2-cli.exe'} --help")
+        else:
+            self.log(f"\n  To launch UI:  {bfs_dir / 'bfs2-ui.sh'}")
+            self.log(f"  To use CLI:    {bfs_dir / 'bfs2-cli.sh'} --help")
+
+
+# ---------------------------------------------------------------------------
+# GUI (tkinter)
+# ---------------------------------------------------------------------------
+class InstallerGUI:
+    """Tkinter-based installer GUI."""
+
+    def __init__(self):
+        self.root = tk.Tk()
+        self.root.title(f"{APP_NAME} Installer")
+        self.root.geometry("700x600")
+        self.root.resizable(True, True)
+
+        self._install_running = False
+        self._build_ui()
+
+    def _build_ui(self):
+        root = self.root
+
+        # Title
+        title = ttk.Label(root, text=f"{APP_NAME} Installer", font=("", 16, "bold"))
+        title.pack(pady=(15, 5))
+
+        version_text = BFS2_VERSION if BFS2_VERSION != "__VERSION__" else "dev"
+        subtitle = ttk.Label(root, text=f"Version {version_text}")
+        subtitle.pack(pady=(0, 15))
+
+        # Options frame
+        opts = ttk.LabelFrame(root, text="Installation Options", padding=10)
+        opts.pack(fill="x", padx=20, pady=5)
+
+        # Install directory
+        dir_frame = ttk.Frame(opts)
+        dir_frame.pack(fill="x", pady=3)
+        ttk.Label(dir_frame, text="Install to:").pack(side="left")
+        self.dir_var = tk.StringVar(value=self._default_install_dir())
+        ttk.Entry(dir_frame, textvariable=self.dir_var, width=45).pack(side="left", padx=5)
+        ttk.Button(dir_frame, text="Browse...", command=self._browse_dir).pack(side="left")
+
+        # Models folder / zip (optional)
+        models_frame = ttk.Frame(opts)
+        models_frame.pack(fill="x", pady=3)
+        ttk.Label(models_frame, text="Models (folder or .zip, optional):").pack(side="left")
+        self.models_var = tk.StringVar(value="")
+        ttk.Entry(models_frame, textvariable=self.models_var, width=35).pack(side="left", padx=5)
+        ttk.Button(models_frame, text="Folder...", command=self._browse_models_dir).pack(side="left")
+        ttk.Button(models_frame, text="Zip...", command=self._browse_models_zip).pack(side="left", padx=(4, 0))
+
+        # Python version
+        py_frame = ttk.Frame(opts)
+        py_frame.pack(fill="x", pady=3)
+        ttk.Label(py_frame, text="Python version:").pack(side="left")
+        self.py_var = tk.StringVar(value=DEFAULT_PYTHON)
+        for v in PYTHON_VERSIONS:
+            ttk.Radiobutton(py_frame, text=v, variable=self.py_var, value=v).pack(side="left", padx=10)
+
+        # Checkboxes
+        self.gpu_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(opts, text="GPU support (NVIDIA CUDA)", variable=self.gpu_var).pack(anchor="w", pady=2)
+
+        self.cp3_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(opts, text="CP3 denoising environment (Cellpose 3)", variable=self.cp3_var).pack(
+            anchor="w", pady=2
+        )
+
+        self.dev_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(opts, text="Development tools (pytest, ruff, mypy)", variable=self.dev_var).pack(
+            anchor="w", pady=2
+        )
+
+        # Log output
+        log_frame = ttk.LabelFrame(root, text="Installation Log", padding=5)
+        log_frame.pack(fill="both", expand=True, padx=20, pady=10)
+
+        self.log_text = scrolledtext.ScrolledText(log_frame, height=15, font=("Consolas", 9))
+        self.log_text.pack(fill="both", expand=True)
+
+        # Buttons
+        btn_frame = ttk.Frame(root)
+        btn_frame.pack(fill="x", padx=20, pady=(0, 15))
+
+        self.install_btn = ttk.Button(btn_frame, text="Install", command=self._start_install)
+        self.install_btn.pack(side="right", padx=5)
+
+        self.quit_btn = ttk.Button(btn_frame, text="Quit", command=self._quit)
+        self.quit_btn.pack(side="right", padx=5)
+
+    def _default_install_dir(self) -> str:
+        return str(Path.home() / "BFS2")
+
+    def _browse_dir(self):
+        d = filedialog.askdirectory(title="Select Installation Directory")
+        if d:
+            self.dir_var.set(d)
+
+    def _browse_models_dir(self):
+        d = filedialog.askdirectory(title="Select Models Folder (contains models/cellpose/, models/labelfree/, ...)")
+        if d:
+            self.models_var.set(d)
+
+    def _browse_models_zip(self):
+        f = filedialog.askopenfilename(
+            title="Select Models Archive",
+            filetypes=[("Zip archive", "*.zip"), ("All files", "*.*")],
+        )
+        if f:
+            self.models_var.set(f)
+
+    def _log(self, msg: str):
+        self.log_text.insert("end", msg + "\n")
+        self.log_text.see("end")
+        self.root.update_idletasks()
+
+    def _log_threadsafe(self, msg: str):
+        self.root.after(0, self._log, msg)
+
+    def _start_install(self):
+        if self._install_running:
+            return
+
+        self._install_running = True
+        self.install_btn.configure(state="disabled")
+        self.log_text.delete("1.0", "end")
+
+        installer = BFS2Installer(
+            install_dir=self.dir_var.get(),
+            python_version=self.py_var.get(),
+            gpu=self.gpu_var.get(),
+            install_cp3=self.cp3_var.get(),
+            dev=self.dev_var.get(),
+            models_path=self.models_var.get().strip() or None,
+            log_fn=self._log_threadsafe,
+        )
+
+        def _run_install():
+            success = installer.run_all()
+            self.root.after(0, self._install_done, success)
+
+        thread = threading.Thread(target=_run_install, daemon=True)
+        thread.start()
+
+    def _install_done(self, success: bool):
+        self._install_running = False
+        self.install_btn.configure(state="normal")
+        if success:
+            messagebox.showinfo("Success", "BFS2 installed successfully!")
+        else:
+            messagebox.showerror("Error", "Installation failed. Check the log for details.")
+
+    def _quit(self):
+        if self._install_running:
+            if not messagebox.askyesno("Confirm", "Installation in progress. Quit anyway?"):
+                return
+        self.root.destroy()
+
+    def run(self):
+        self.root.mainloop()
+
+
+# ---------------------------------------------------------------------------
+# CLI mode
+# ---------------------------------------------------------------------------
+def cli_main():
+    parser = argparse.ArgumentParser(description=f"{APP_NAME} Installer")
+    parser.add_argument(
+        "--install-dir",
+        default=str(Path.home() / "BFS2"),
+        help="Installation directory (default: ~/BFS2)",
+    )
+    parser.add_argument(
+        "--python",
+        default=DEFAULT_PYTHON,
+        choices=PYTHON_VERSIONS,
+        help=f"Python version (default: {DEFAULT_PYTHON})",
+    )
+    parser.add_argument("--no-gpu", action="store_true", help="Skip GPU/CUDA dependencies")
+    parser.add_argument("--no-cp3", action="store_true", help="Skip CP3 denoising environment")
+    parser.add_argument("--dev", action="store_true", help="Include development tools")
+    parser.add_argument(
+        "--models-path",
+        default=None,
+        help="Path to a models folder or .zip archive to copy into <install_dir>/BFS/models/ "
+        "(optional; skipped if not provided)",
+    )
+    parser.add_argument("--no-gui", action="store_true", help="Run in CLI mode (no GUI)")
+
+    args = parser.parse_args()
+
+    installer = BFS2Installer(
+        install_dir=args.install_dir,
+        python_version=args.python,
+        gpu=not args.no_gpu,
+        install_cp3=not args.no_cp3,
+        dev=args.dev,
+        models_path=args.models_path,
+    )
+    success = installer.run_all()
+    sys.exit(0 if success else 1)
+
+
+# ---------------------------------------------------------------------------
+# Entry point
+# ---------------------------------------------------------------------------
+def main():
+    # If --no-gui flag is present, use CLI mode
+    if "--no-gui" in sys.argv:
+        cli_main()
+        return
+
+    # Try GUI, fall back to CLI
+    try:
+        gui = InstallerGUI()
+        gui.run()
+    except tk.TclError:
+        print("No display available. Falling back to CLI mode.")
+        print("Use --no-gui flag to skip this message.\n")
+        cli_main()
+
+
+if __name__ == "__main__":
+    main()

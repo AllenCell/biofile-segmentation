@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ title }} — BFS2 workflow</title>
+<link rel="stylesheet" href="{{ assets_root }}/_assets/workflow.css">
+</head>
+<body>
+
+<div class="page">
+  <main>
+    <div class="breadcrumb">
+      <a href="{{ assets_root }}/home.html">Step-by-step Workflows</a>
+      <span>›</span>
+      <span>{{ title }}</span>
+      <span class="version">v{{ version }}</span>
+    </div>
+
+    <div class="eyebrow">{{ eyebrow }}</div>
+    <h1>{{ title }}</h1>
+
+    {% if outcome %}
+    <div class="prompt-box">
+      <span class="label">Outcome</span>
+      {{ outcome }}
+    </div>
+    {% endif %}
+
+    {{ body | safe }}
+
+    <section class="changelog">
+      <h2>Changelog for this page</h2>
+      {% if changelog %}
+      <table>
+        <thead>
+          <tr><th>SHA</th><th>When</th><th>Change</th></tr>
+        </thead>
+        <tbody>
+          {% for entry in changelog %}
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/{{ entry.full_sha }}">{{ entry.sha }}</a></td>
+            <td class="when">{{ entry.when }}</td>
+            <td>{{ entry.subject }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      <p class="empty">No git history for this file yet — first published in this commit.</p>
+      {% endif %}
+    </section>
+
+    <section class="feedback">
+      <h2>Living document</h2>
+      <p>This page evolves with user feedback. The button below opens a structured GitHub Issue with the page URL and source-version hash pre-filled — readers don't edit the workflow Markdown directly; maintainers triage the issue and update the source.</p>
+      <div class="actions">
+        {% set issue_title = "[workflow/" ~ slug ~ "] " %}
+        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title={{ issue_title | urlencode }}&page-url={{ page_url | urlencode }}&commit={{ last_commit_full | urlencode }}" target="_blank" rel="noopener">Suggest changes</a>
+        {% if discussions_enabled %}
+        <a class="btn" href="https://github.com/AllenCell/biofile-segmentation/discussions/new?category=workflow-feedback&title={{ issue_title | urlencode }}" target="_blank" rel="noopener">Open a discussion</a>
+        {% endif %}
+      </div>
+      {% if last_commit_sha %}
+      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/{{ last_commit_full }}"><code>{{ last_commit_sha }}</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
+      {% else %}
+      <p class="hint">The Suggest-changes form opens a pre-filled GitHub Issue tagged <code>workflow-feedback</code>.</p>
+      {% endif %}
+    </section>
+
+    {% if include_suggest_widget and discussions_enabled %}
+    <section class="feedback suggest">
+      <h2>Suggest improvements</h2>
+      <p>Have a small tweak in mind that doesn't warrant a full discussion? Type it here and we'll attach it to a feedback thread when you click submit.</p>
+      <form id="suggest-form" data-slug="{{ slug }}">
+        <label for="suggest-body" class="visually-hidden">Suggested change</label>
+        <textarea id="suggest-body" name="body" placeholder="What would you change about this workflow?" required></textarea>
+        <div class="row controls">
+          <label for="suggest-rating">relevance</label>
+          <input id="suggest-rating" type="range" name="rating" min="1" max="5" value="4">
+          <span class="val" id="rating-val" aria-live="polite">4</span>
+        </div>
+        <button type="submit" class="submit">Submit suggestion</button>
+      </form>
+      <p class="hint">Submitting opens a new GitHub Discussion in the <code>workflow-feedback</code> category, with your text and rating prefilled.</p>
+    </section>
+    {% endif %}
+  </main>
+
+  {% if aside %}
+  <aside>
+    {{ aside | safe }}
+  </aside>
+  {% endif %}
+</div>
+
+{% if include_suggest_widget and discussions_enabled %}
+<script>
+(function () {
+  const form = document.getElementById('suggest-form');
+  if (!form) return;
+  const slug = form.dataset.slug;
+  const ratingInput = form.querySelector('input[name=rating]');
+  const ratingVal = document.getElementById('rating-val');
+  ratingInput.addEventListener('input', () => { ratingVal.textContent = ratingInput.value; });
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const body = form.querySelector('textarea[name=body]').value.trim();
+    const rating = ratingInput.value;
+    const params = new URLSearchParams({
+      category: 'workflow-feedback',
+      title: '[docs/workflows/' + slug + '] suggestion',
+      body: 'Rating: ' + rating + '/5\n\n' + body
+    });
+    window.open('https://github.com/AllenCell/biofile-segmentation/discussions/new?' + params.toString(), '_blank', 'noopener');
+  });
+})();
+</script>
+{% endif %}
+</body>
+</html>

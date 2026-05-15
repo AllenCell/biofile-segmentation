@@ -1,0 +1,828 @@
+"""Argument-driven and CSV-backed BFS2 CLI compatibility layer.
+
+This module intentionally **does not** subclass :class:`bfs2.cli.BFS2CLI`.
+The direct CLI surface accepts a richer argument set than the legacy stage
+methods, so subclass overrides would violate the base method signatures and
+fail static type checks.  Instead, this class composes the legacy CLI and
+forwards shared batch/postprocess execution helpers to that instance.
+
+Supported flows:
+
+* ``bfs batch params.csv file_list.csv``: CSV-first production batch mode.
+* ``bfs <stage> --params-csv params.csv``: reuse a GUI-saved CSV.
+* ``bfs <stage> --arg value ...``: build a params dictionary from CLI args.
+"""
+
+from __future__ import annotations
+
+import csv
+from pathlib import Path
+from typing import Any
+
+import fire
+
+from bfs2.api import load_params_csv
+from bfs2.cli import BFS2CLI as _BaseBFS2CLI
+from bfs2.cli import _looks_like_absolute_path
+
+_PARAM_ALIASES: dict[str, str] = {
+    "project_dir": "project_root",
+    "input": "raw",
+    "input_file": "raw",
+    "file": "raw",
+    "channels": "channels_to_process",
+    "black_reference": "blackref_enabled",
+    "black_ref": "blackref_enabled",
+    "z_attenuation": "zatt_enabled",
+    "z_correction": "zatt_enabled",
+    "denoise": "denoise_enabled",
+    "model": "seg_model_nuc",
+    "cellpose_model": "seg_model_nuc",
+    "cyto_model": "seg_model_cyto",
+    "method": "seg_method",
+    "track_method_name": "track_method",
+    "search_radius": "track_search_radius",
+    "gap_frames": "track_gap_frames",
+    "min_track_length": "track_min_length",
+    "masks_dir": "track_masks_folder",
+    "features_path": "classification_features_path",
+    "model_path": "classification_model",
+    "annotations_path": "classification_annotations_path",
+    "classifier_type": "classification_type",
+    "output_format": "feature_output_format",
+    "measurements": "feat_measurements",
+    "xy_chunk": "pp_xy_chunk",
+    "z_chunk": "pp_z_chunk",
+    "clevel": "pp_clevel",
+    "workers": "pp_workers",
+    "threads": "pp_threads",
+    "network_base": "pp_network_path",
+    "copy_workers": "pp_copy_workers",
+    "manifest_format": "pp_manifest_format",
+    "manifest_name": "pp_manifest_name",
+    "overwrite": "pp_overwrite",
+}
+
+_EMPTY_CLEAR_KEYS: set[str] = {
+    "classification_model",
+    "classification_annotations_path",
+    "classification_features_path",
+    "model_path",
+    "annotations_path",
+    "features_path",
+}
+
+_BOOL_STRINGS = {"true", "false", "yes", "no", "on", "off"}
+
+
+def _normalize_key(key: str) -> str:
+    """Normalize CLI/CSV key spelling to underscore form."""
+    return str(key).strip().replace("-", "_")
+
+
+def _canonical_key(key: str) -> str:
+    """Return the canonical params-dict key for a CLI argument name."""
+    normalized = _normalize_key(key)
+    return _PARAM_ALIASES.get(normalized, normalized)
+
+
+def _to_csv_value(value: Any) -> str:
+    """Convert a Python value to the string representation used in CSV params."""
+    if isinstance(value, bool):
+        return "True" if value else "False"
+    if isinstance(value, (list, tuple, set)):
+        return ",".join(str(v) for v in value)
+    return str(value)
+
+
+def _is_int_like(value: Any) -> bool:
+    """Return True when value can be losslessly interpreted as an int."""
+    try:
+        int(str(value).strip())
+        return True
+    except (TypeError, ValueError):
+        return False
+
+
+def _default_param_rows() -> list[dict[str, str]]:
+    """Load canonical parameter rows from the packaged processing CSV."""
+    csv_path = Path(__file__).resolve().parent / "config" / "processing_parameters.csv"
+    if not csv_path.exists():
+        return []
+    with csv_path.open("r", encoding="utf-8", newline="") as handle:
+        return list(csv.DictReader(handle))
+
+
+def _default_params() -> dict[str, str]:
+    """Return the packaged parameter defaults keyed by canonical parameter name."""
+    return {row.get("Parameter", ""): row.get("Value", "") for row in _default_param_rows() if row.get("Parameter")}
+
+
+def _param_metadata() -> dict[str, tuple[str, str]]:
+    """Return ``parameter -> (stage, description)`` metadata for CSV export."""
+    metadata: dict[str, tuple[str, str]] = {}
+    for row in _default_param_rows():
+        key = row.get("Parameter", "")
+        if key:
+            metadata[key] = (row.get("Stage", "cli"), row.get("Description", ""))
+    return metadata
+
+
+def _write_params_csv(params: dict[str, Any], output_path: str | Path) -> Path:
+    """Write CLI-built params to a GUI-compatible ``processing_parameters.csv``."""
+    path = Path(output_path).expanduser()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    metadata = _param_metadata()
+    default_order = [row["Parameter"] for row in _default_param_rows() if row.get("Parameter")]
+    ordered_keys = [key for key in default_order if key in params]
+    ordered_set = set(ordered_keys)
+    ordered_keys.extend(sorted(key for key in params if key not in ordered_set))
+
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=["Parameter", "Value", "Stage", "Description"])
+        writer.writeheader()
+        for key in ordered_keys:
+            stage, description = metadata.get(key, ("cli", "CLI argument override"))
+            writer.writerow(
+                {
+                    "Parameter": key,
+                    "Value": _to_csv_value(params[key]),
+                    "Stage": stage,
+                    "Description": description,
+                }
+            )
+    return path
+
+
+class CSVParityBFS2CLI:
+    """BFS2 console surface for argument-driven and CSV-backed parity modes."""
+
+    def __init__(self) -> None:
+        """Create a composed legacy CLI instance for shared helper delegation."""
+        self._base = _BaseBFS2CLI()
+        self.beaker = self._base.beaker
+
+    def __getattr__(self, name: str) -> Any:
+        """Delegate unimplemented legacy commands such as ``info`` and ``version``."""
+        return getattr(self._base, name)
+
+    def batch(self, *args: Any, **kwargs: Any) -> int:
+        """Run the legacy CSV batch command through the composed base CLI."""
+        return self._base.batch(*args, **kwargs)
+
+    def _run_batch_pipeline(self, *args: Any, **kwargs: Any) -> Any:
+        """Delegate shared pipeline execution to ``BFS2CLI``."""
+        return self._base._run_batch_pipeline(*args, **kwargs)
+
+    def _do_postprocess(self, *args: Any, **kwargs: Any) -> Any:
+        """Delegate direct postprocess execution helper to ``BFS2CLI``."""
+        return self._base._do_postprocess(*args, **kwargs)
+
+    @staticmethod
+    def _parse_stages(stages: str | list[str] | tuple[str, ...]) -> list[str]:
+        """Normalize comma-separated or sequence stage input."""
+        if isinstance(stages, (list, tuple)):
+            return [str(stage).strip() for stage in stages if str(stage).strip()]
+        return [stage.strip() for stage in str(stages).split(",") if stage.strip()]
+
+    @staticmethod
+    def _normalize_output_dir(output_dir: str | Path | None) -> str:
+        """Return an absolute output path unless the caller supplied one already."""
+        raw = str(output_dir or "project")
+        if _looks_like_absolute_path(raw):
+            return raw
+        return str(Path(raw).expanduser().resolve())
+
+    @classmethod
+    def _choose_output_dir(cls, params: dict[str, Any], output_dir: str | Path | None) -> str:
+        """Prefer ``project_root`` when ``--output-dir`` is left as ``project``."""
+        raw_output = str(output_dir or "project")
+        project_root = str(params.get("project_root", "") or "").strip()
+        if raw_output == "project" and project_root:
+            return cls._normalize_output_dir(project_root)
+        return cls._normalize_output_dir(raw_output)
+
+    @staticmethod
+    def _apply_override(params: dict[str, Any], key: str, value: Any, *, allow_empty: bool = False) -> None:
+        """Apply one direct CLI override to the effective params dictionary."""
+        normalized = _normalize_key(key)
+        if value is None:
+            return
+        if isinstance(value, str):
+            value = value.strip()
+            if value == "" and not allow_empty:
+                return
+        if isinstance(value, str) and value.lower() in _BOOL_STRINGS:
+            raw = value.lower()
+            if raw in {"true", "yes", "on"}:
+                value = True
+            elif raw in {"false", "no", "off"}:
+                value = False
+
+        if normalized == "use_3d":
+            params["seg_method"] = "3d_flows" if bool(value) else "2d_stitched"
+            return
+
+        params[_canonical_key(normalized)] = _to_csv_value(value)
+
+    @classmethod
+    def _apply_channel(cls, params: dict[str, Any], channel: str | int | None) -> None:
+        """Map a channel argument onto the segmentation/tracking channel params."""
+        if channel is None or str(channel).strip() == "":
+            return
+        raw = str(channel).strip()
+        params["seg_channel"] = raw
+        if _is_int_like(raw):
+            for key in (
+                "nuclei_channel_index",
+                "seg_nuclei_channel_index",
+                "seg_input_channel_index",
+                "seg_roi_source_channel_index",
+                "track_mask_channel_index",
+            ):
+                params[key] = raw
+        else:
+            params["seg_channel_name"] = raw
+
+    @classmethod
+    def _apply_common_runtime(
+        cls,
+        params: dict[str, Any],
+        *,
+        gpu: bool,
+        gpu_device: int | str = 0,
+        gpu_devices: str = "",
+        gpu_slots_per_device: int = 1,
+        gpu_auto_tune: bool = True,
+    ) -> None:
+        """Apply GPU/runtime settings shared across stages."""
+        params["gpu_device"] = _to_csv_value(gpu_device)
+        if gpu_devices:
+            params["gpu_devices"] = gpu_devices
+        params["gpu_slots_per_device"] = _to_csv_value(gpu_slots_per_device)
+        params["gpu_auto_tune"] = _to_csv_value(gpu_auto_tune)
+        for key in (
+            "crop_use_gpu",
+            "zatt_use_gpu",
+            "denoise_use_gpu",
+            "seg_gpu_roi",
+            "track_use_gpu",
+            "track_gpu_auto_tune",
+        ):
+            params[key] = _to_csv_value(gpu)
+        if gpu_devices:
+            params["track_gpu_devices"] = gpu_devices
+        params["track_gpu_slots_per_device"] = _to_csv_value(gpu_slots_per_device)
+
+    @staticmethod
+    def _kwargs_get(kwargs: dict[str, Any], *keys: str) -> str:
+        """Return the first non-empty string value for any canonical/alias key."""
+        for key in keys:
+            for candidate in {key, _normalize_key(key), _canonical_key(key)}:
+                value = kwargs.get(candidate)
+                if value not in (None, ""):
+                    return str(value)
+        return ""
+
+    def _build_params_from_cli(
+        self,
+        *,
+        input_path: str = "",
+        output_dir: str = "project",
+        stage: str = "pipeline",
+        gpu: bool = True,
+        channel: str = "",
+        channels: str = "",
+        gpu_device: int | str = 0,
+        gpu_devices: str = "",
+        gpu_slots_per_device: int = 1,
+        gpu_auto_tune: bool = True,
+        overrides: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Build an effective params dictionary from direct CLI arguments."""
+        params: dict[str, Any] = _default_params()
+        params["project_root"] = self._normalize_output_dir(output_dir)
+        params["input_mode"] = "Single Path"
+        if input_path:
+            params["raw"] = str(input_path)
+        if stage:
+            params["cli_stage"] = stage
+
+        self._apply_common_runtime(
+            params,
+            gpu=gpu,
+            gpu_device=gpu_device,
+            gpu_devices=gpu_devices,
+            gpu_slots_per_device=gpu_slots_per_device,
+            gpu_auto_tune=gpu_auto_tune,
+        )
+        self._apply_channel(params, channel)
+        if channels:
+            params["channels_to_process"] = channels
+            params["feat_channels"] = channels
+            params["denoise_channels"] = channels
+            params["blackref_channels"] = channels
+            params["zatt_channels"] = channels
+
+        for key, value in (overrides or {}).items():
+            canonical = _canonical_key(key)
+            allow_empty = canonical in _EMPTY_CLEAR_KEYS or _normalize_key(key) in _EMPTY_CLEAR_KEYS
+            self._apply_override(params, key, value, allow_empty=allow_empty)
+
+        return params
+
+    def _run_direct_cli(
+        self,
+        *,
+        input_path: str,
+        output_dir: str,
+        stages: str | list[str] | tuple[str, ...],
+        params: dict[str, Any],
+        gpu: bool,
+        verbose: bool,
+        save_params_csv: str = "",
+    ) -> int:
+        """Run a CLI-built params dict through the shared batch pipeline engine."""
+        if save_params_csv:
+            saved = _write_params_csv(params, save_params_csv)
+            print(f"Saved CLI parameters to {saved}")
+
+        result = self._run_batch_pipeline(
+            input_path=input_path,
+            output_dir=self._choose_output_dir(params, output_dir),
+            stages=self._parse_stages(stages),
+            params=params,
+            gpu=gpu,
+            verbose=verbose,
+        )
+        if isinstance(result, dict):
+            return 0 if result.get("success", False) else 1
+        return 0 if bool(result) else 1
+
+    def _run_from_params_csv(
+        self,
+        *,
+        params_csv: str,
+        stages: str | list[str] | tuple[str, ...],
+        input_path: str = "",
+        output_dir: str = "project",
+        dataset_csv: str = "",
+        gpu: bool = True,
+        verbose: bool = False,
+    ) -> int:
+        """Run one or more stages using an existing GUI-saved params CSV."""
+        params_csv_path = str(Path(params_csv).expanduser())
+        stage_list = self._parse_stages(stages)
+        stage_arg = ",".join(stage_list)
+
+        params = load_params_csv(params_csv_path)
+        params["_config_csv_path"] = params_csv_path
+
+        explicit_dataset_csv = str(dataset_csv or "").strip()
+        saved_dataset_csv = str(params.get("file_list_csv", "") or params.get("csv_filepath", "") or "").strip()
+        saved_raw = str(params.get("raw", "") or "").strip()
+        input_mode = str(params.get("input_mode", "") or "").strip().lower()
+
+        dataset_for_batch = explicit_dataset_csv
+        if not dataset_for_batch and not input_path:
+            dataset_for_batch = saved_dataset_csv
+            if not dataset_for_batch and input_mode == "csv file of paths" and saved_raw.lower().endswith(".csv"):
+                dataset_for_batch = saved_raw
+
+        if dataset_for_batch:
+            return self.batch(
+                params_csv=params_csv_path,
+                dataset_csv=dataset_for_batch,
+                stages=stage_arg,
+                output_dir=self._choose_output_dir(params, output_dir),
+                gpu=gpu,
+                verbose=verbose,
+            )
+
+        if input_path:
+            params["raw"] = str(input_path)
+            params["input_mode"] = "Single Path"
+
+        input_for_run = str(input_path or params.get("raw", "") or "").strip()
+        if not input_for_run:
+            print("Error: no input file was supplied and params_csv does not contain a raw path")
+            return 1
+        if input_for_run.lower().endswith(".csv"):
+            print("Error: input resolves to a CSV file; pass it as --dataset-csv for batch parity")
+            return 1
+
+        return self._run_direct_cli(
+            input_path=input_for_run,
+            output_dir=self._choose_output_dir(params, output_dir),
+            stages=stage_list,
+            params=params,
+            gpu=gpu,
+            verbose=verbose,
+        )
+
+    def preprocess(
+        self,
+        input_path: str = "",
+        output_dir: str = "project",
+        channels: str = "",
+        denoise: bool = True,
+        black_reference: bool = True,
+        z_attenuation: bool = True,
+        gpu: bool = True,
+        gpu_device: int = 0,
+        gpu_devices: str = "",
+        gpu_slots_per_device: int = 1,
+        gpu_auto_tune: bool = True,
+        params_csv: str = "",
+        dataset_csv: str = "",
+        save_params_csv: str = "",
+        verbose: bool = False,
+        **kwargs: Any,
+    ) -> int:
+        """Run preprocessing from either a params CSV or direct CLI arguments."""
+        input_path = input_path or self._kwargs_get(kwargs, "raw", "input_path")
+        channels = channels or self._kwargs_get(kwargs, "channels_to_process", "channels")
+        if params_csv:
+            return self._run_from_params_csv(
+                params_csv=params_csv,
+                dataset_csv=dataset_csv,
+                input_path=input_path,
+                output_dir=output_dir,
+                stages="preprocess",
+                gpu=gpu,
+                verbose=verbose,
+            )
+        if not input_path:
+            print("Error: input_path or --raw is required unless --params-csv is supplied")
+            return 1
+        overrides = {
+            "channels_to_process": channels,
+            "denoise_enabled": denoise,
+            "blackref_enabled": black_reference,
+            "zatt_enabled": z_attenuation,
+            **kwargs,
+        }
+        params = self._build_params_from_cli(
+            input_path=input_path,
+            output_dir=output_dir,
+            stage="preprocess",
+            gpu=gpu,
+            channels=channels,
+            gpu_device=gpu_device,
+            gpu_devices=gpu_devices,
+            gpu_slots_per_device=gpu_slots_per_device,
+            gpu_auto_tune=gpu_auto_tune,
+            overrides=overrides,
+        )
+        return self._run_direct_cli(
+            input_path=input_path,
+            output_dir=output_dir,
+            stages="preprocess",
+            params=params,
+            gpu=gpu,
+            verbose=verbose,
+            save_params_csv=save_params_csv,
+        )
+
+    def segment(
+        self,
+        input_path: str = "",
+        channel: str = "",
+        output_dir: str = "project",
+        model: str = "cpsam",
+        diameter: float | None = None,
+        flow_threshold: float = 0.0,
+        cellprob_threshold: float = 0.0,
+        min_size: int = 100,
+        gpu: bool = True,
+        gpu_device: int = 0,
+        gpu_devices: str = "",
+        gpu_slots_per_device: int = 1,
+        gpu_auto_tune: bool = True,
+        use_3d: bool = True,
+        params_csv: str = "",
+        dataset_csv: str = "",
+        save_params_csv: str = "",
+        verbose: bool = False,
+        **kwargs: Any,
+    ) -> int:
+        """Run segmentation from either a params CSV or direct CLI arguments."""
+        input_path = input_path or self._kwargs_get(kwargs, "raw", "input_path", "seg_input_path")
+        channel = channel or self._kwargs_get(
+            kwargs,
+            "seg_channel_name",
+            "seg_channel",
+            "seg_nuclei_channel_index",
+            "seg_input_channel_index",
+            "nuclei_channel_index",
+        )
+        if params_csv:
+            return self._run_from_params_csv(
+                params_csv=params_csv,
+                dataset_csv=dataset_csv,
+                input_path=input_path,
+                output_dir=output_dir,
+                stages="segment",
+                gpu=gpu,
+                verbose=verbose,
+            )
+        if not input_path:
+            print("Error: input_path or --raw is required unless --params-csv is supplied")
+            return 1
+        if not channel:
+            print("Error: channel or a canonical channel-index flag is required unless --params-csv is supplied")
+            return 1
+        overrides = {
+            "seg_model_nuc": model,
+            "use_3d": use_3d,
+            "diameter": diameter,
+            "flow_threshold": flow_threshold,
+            "cellprob_threshold": cellprob_threshold,
+            "min_size": min_size,
+            "seg_run_nuclei": True,
+            **kwargs,
+        }
+        params = self._build_params_from_cli(
+            input_path=input_path,
+            output_dir=output_dir,
+            stage="segment",
+            gpu=gpu,
+            channel=channel,
+            gpu_device=gpu_device,
+            gpu_devices=gpu_devices,
+            gpu_slots_per_device=gpu_slots_per_device,
+            gpu_auto_tune=gpu_auto_tune,
+            overrides=overrides,
+        )
+        params["seg_flow_threshold"] = _to_csv_value(flow_threshold)
+        params["flow_threshold"] = _to_csv_value(flow_threshold)
+        params["seg_cellprob_threshold"] = _to_csv_value(cellprob_threshold)
+        params["cellprob_threshold"] = _to_csv_value(cellprob_threshold)
+        if diameter is not None:
+            params["seg_diameter"] = _to_csv_value(diameter)
+            params["diameter"] = _to_csv_value(diameter)
+        params["seg_min_object_volume"] = _to_csv_value(min_size)
+        return self._run_direct_cli(
+            input_path=input_path,
+            output_dir=output_dir,
+            stages="segment",
+            params=params,
+            gpu=gpu,
+            verbose=verbose,
+            save_params_csv=save_params_csv,
+        )
+
+    def features(
+        self,
+        masks_dir: str = "",
+        raw_dir: str = "",
+        channels: str = "",
+        output_dir: str = "project",
+        measurements: str = "intensity,shape,texture",
+        gpu: bool = True,
+        output_format: str = "parquet",
+        params_csv: str = "",
+        dataset_csv: str = "",
+        save_params_csv: str = "",
+        verbose: bool = False,
+        **kwargs: Any,
+    ) -> int:
+        """Extract features from either CSV-backed or direct CLI arguments."""
+        masks_dir = masks_dir or self._kwargs_get(kwargs, "track_masks_folder", "feat_masks_dir", "masks_dir")
+        raw_dir = raw_dir or self._kwargs_get(kwargs, "feat_raw_dir", "raw_dir", "raw")
+        channels = channels or self._kwargs_get(kwargs, "feat_channels", "channels_to_process", "channels")
+        if params_csv:
+            return self._run_from_params_csv(
+                params_csv=params_csv,
+                dataset_csv=dataset_csv,
+                output_dir=output_dir,
+                stages="features",
+                gpu=gpu,
+                verbose=verbose,
+            )
+        if not masks_dir or not raw_dir or not channels:
+            print("Error: masks_dir, raw_dir, and channels are required unless --params-csv is supplied")
+            return 1
+        input_path = raw_dir or masks_dir or output_dir
+        overrides = {
+            "track_masks_folder": masks_dir,
+            "feat_masks_dir": masks_dir,
+            "feat_raw_dir": raw_dir,
+            "feat_channels": channels,
+            "feature_output_format": output_format,
+            "feat_measurements": measurements,
+            **kwargs,
+        }
+        params = self._build_params_from_cli(
+            input_path=input_path,
+            output_dir=output_dir,
+            stage="features",
+            gpu=gpu,
+            channels=channels,
+            overrides=overrides,
+        )
+        return self._run_direct_cli(
+            input_path=input_path,
+            output_dir=output_dir,
+            stages="features",
+            params=params,
+            gpu=gpu,
+            verbose=verbose,
+            save_params_csv=save_params_csv,
+        )
+
+    def classify(
+        self,
+        features_path: str = "",
+        output_dir: str = "project",
+        model_path: str | None = None,
+        annotations_path: str | None = None,
+        classifier_type: str = "random_forest",
+        gpu: bool = True,
+        params_csv: str = "",
+        dataset_csv: str = "",
+        save_params_csv: str = "",
+        verbose: bool = False,
+        **kwargs: Any,
+    ) -> int:
+        """Classify features from either CSV-backed or direct CLI arguments."""
+        features_path = features_path or self._kwargs_get(kwargs, "classification_features_path", "features_path")
+        if params_csv:
+            return self._run_from_params_csv(
+                params_csv=params_csv,
+                dataset_csv=dataset_csv,
+                output_dir=output_dir,
+                stages="classify",
+                gpu=gpu,
+                verbose=verbose,
+            )
+        if not features_path:
+            print("Error: features_path is required unless --params-csv is supplied")
+            return 1
+        overrides = {
+            "classification_features_path": features_path,
+            "classification_model": model_path or "",
+            "classification_annotations_path": annotations_path or "",
+            "classification_type": classifier_type,
+            **kwargs,
+        }
+        params = self._build_params_from_cli(
+            input_path=features_path,
+            output_dir=output_dir,
+            stage="classify",
+            gpu=gpu,
+            overrides=overrides,
+        )
+        return self._run_direct_cli(
+            input_path=features_path,
+            output_dir=output_dir,
+            stages="classify",
+            params=params,
+            gpu=gpu,
+            verbose=verbose,
+            save_params_csv=save_params_csv,
+        )
+
+    def track(
+        self,
+        masks_dir: str = "",
+        output_dir: str = "project",
+        channel: str = "",
+        search_radius: str | float = "auto",
+        gap_frames: int = 2,
+        min_track_length: int = 3,
+        gpu: bool = True,
+        gpu_device: int = 0,
+        gpu_devices: str = "",
+        gpu_slots_per_device: int = 1,
+        gpu_auto_tune: bool = True,
+        params_csv: str = "",
+        dataset_csv: str = "",
+        save_params_csv: str = "",
+        verbose: bool = False,
+        **kwargs: Any,
+    ) -> int:
+        """Track masks from either CSV-backed or direct CLI arguments."""
+        masks_dir = masks_dir or self._kwargs_get(kwargs, "track_masks_folder", "masks_dir")
+        channel = channel or self._kwargs_get(kwargs, "track_mask_channel_index", "seg_channel_name", "channel")
+        if params_csv:
+            return self._run_from_params_csv(
+                params_csv=params_csv,
+                dataset_csv=dataset_csv,
+                output_dir=output_dir,
+                stages="track",
+                gpu=gpu,
+                verbose=verbose,
+            )
+        if not masks_dir:
+            print("Error: masks_dir or --track-masks-folder is required unless --params-csv is supplied")
+            return 1
+        overrides = {
+            "track_masks_folder": masks_dir,
+            "track_search_radius": search_radius,
+            "track_gap_frames": gap_frames,
+            "track_min_length": min_track_length,
+            **kwargs,
+        }
+        params = self._build_params_from_cli(
+            input_path=masks_dir,
+            output_dir=output_dir,
+            stage="track",
+            gpu=gpu,
+            channel=channel,
+            gpu_device=gpu_device,
+            gpu_devices=gpu_devices,
+            gpu_slots_per_device=gpu_slots_per_device,
+            gpu_auto_tune=gpu_auto_tune,
+            overrides=overrides,
+        )
+        return self._run_direct_cli(
+            input_path=masks_dir,
+            output_dir=output_dir,
+            stages="track",
+            params=params,
+            gpu=gpu,
+            verbose=verbose,
+            save_params_csv=save_params_csv,
+        )
+
+    def pipeline(
+        self,
+        input_path: str = "",
+        output_dir: str = "project",
+        stages: str = "preprocess,segment,features,track",
+        channel: str = "",
+        channels: str = "",
+        model: str = "cpsam",
+        use_3d: bool = True,
+        gpu: bool = True,
+        gpu_device: int = 0,
+        gpu_devices: str = "",
+        gpu_slots_per_device: int = 1,
+        gpu_auto_tune: bool = True,
+        params_csv: str = "",
+        dataset_csv: str = "",
+        save_params_csv: str = "",
+        verbose: bool = False,
+        **kwargs: Any,
+    ) -> int:
+        """Run the multi-stage pipeline from CSV or direct CLI arguments."""
+        input_path = input_path or self._kwargs_get(kwargs, "raw", "input_path")
+        channel = channel or self._kwargs_get(
+            kwargs,
+            "seg_channel_name",
+            "seg_channel",
+            "seg_nuclei_channel_index",
+            "seg_input_channel_index",
+            "nuclei_channel_index",
+        )
+        channels = channels or self._kwargs_get(kwargs, "feat_channels", "channels_to_process", "channels")
+        if params_csv:
+            return self._run_from_params_csv(
+                params_csv=params_csv,
+                dataset_csv=dataset_csv,
+                input_path=input_path,
+                output_dir=output_dir,
+                stages=stages,
+                gpu=gpu,
+                verbose=verbose,
+            )
+        if not input_path:
+            print("Error: input_path or --raw is required unless --params-csv is supplied")
+            return 1
+        overrides = {
+            "seg_model_nuc": model,
+            "use_3d": use_3d,
+            **kwargs,
+        }
+        params = self._build_params_from_cli(
+            input_path=input_path,
+            output_dir=output_dir,
+            stage="pipeline",
+            gpu=gpu,
+            channel=channel,
+            channels=channels,
+            gpu_device=gpu_device,
+            gpu_devices=gpu_devices,
+            gpu_slots_per_device=gpu_slots_per_device,
+            gpu_auto_tune=gpu_auto_tune,
+            overrides=overrides,
+        )
+        return self._run_direct_cli(
+            input_path=input_path,
+            output_dir=output_dir,
+            stages=stages,
+            params=params,
+            gpu=gpu,
+            verbose=verbose,
+            save_params_csv=save_params_csv,
+        )
+
+
+def main() -> None:
+    """Run the parity CLI surface directly."""
+    fire.Fire(CSVParityBFS2CLI)
+
+
+if __name__ == "__main__":
+    main()

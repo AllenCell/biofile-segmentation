@@ -1,0 +1,24 @@
+Parameter,Value,Stage,Description
+input_mode,Single File,io,Input mode
+nuclei_channel_index,0,metadata,Index of the nuclear channel
+voxel_xy_um,0.104,metadata,XY voxel size in microns (deskewed LLS typical)
+voxel_z_um,0.24,metadata,Z voxel size in microns (deskewed)
+blackref_enabled,False,preprocess,LLS reconstructions don't benefit from black-ref
+zatt_enabled,False,preprocess,Z-attenuation correction
+denoise_enabled,False,preprocess,LLS data is already deconvolved
+seg_run_nuclei,True,segment,Run nuclei segmentation
+seg_model_nuc,cpsam,segment,Cellpose model
+seg_nuclei_method,3D,segment,3D segmentation
+seg_diameter,"(45, 45, 22)",segment,Anisotropic diameter tuple (XY, XY, Z)
+seg_anisotropy,2.3,segment,Z-spacing multiplier for the segmentation backend
+seg_min_size,200,segment,Minimum object size in voxels
+cp_enable_intensity,True,features,Enable intensity features
+cp_enable_shape,True,features,Enable shape features
+cp_enable_texture,False,features,Texture features (skip on heavy LLS volumes)
+track_method,hybrid,track,Tracking method
+track_search_radius,30,track,Search radius for linking in pixels
+track_anisotropy,2.3,track,Anisotropy used in distance computation
+track_gap_frames,1,track,Gap closing
+track_min_track_length,3,track,Minimum track length
+pp_enabled,True,postprocess,Run postprocessing
+zarr_format,2,postprocess,OME-Zarr format version

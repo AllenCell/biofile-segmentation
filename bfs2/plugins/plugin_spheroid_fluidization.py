@@ -1,0 +1,3184 @@
+"""
+BFS2 Plugin: Spheroid Fluidization Metrics.
+
+Quantifies tissue "fluidization" for cells migrating within a 3D epithelium
+(round acinar spheroid). Ingests tracking JSON and optional 3D labeled masks
+for nuclei and cells. Computes kinematic, collective, rearrangement, and
+glassy metrics with visualization.
+
+Metrics computed:
+    - **MSD / Cage-relative MSD**: Mean squared displacement with log-log
+      power-law exponent alpha (sub/super-diffusive classification).
+    - **Non-Gaussian parameter alpha2**: Van Hove tail deviation from Gaussian.
+    - **Velocity autocorrelation**: Temporal persistence of velocity.
+    - **Spatial velocity correlation**: Cvv(r) with correlation length xi_v.
+    - **Polarization**: Collective alignment order parameter over time.
+    - **T1-like neighbor exchange rate**: Topological rearrangement frequency.
+    - **Self-overlap Q(a, dt)**: Glassy dynamics order parameter.
+    - **Four-point susceptibility chi4**: Dynamic heterogeneity measure.
+    - **Shape index** (optional): From cell masks if provided.
+
+The internal kernels are vectorized over (track, time, lag) and dispatch on
+the configured array backend. With ``use_gpu="on"`` and CuPy installed they
+run on the GPU; otherwise they fall back to NumPy. Pandas, scipy, matplotlib,
+tifffile and skimage operations stay on CPU and convert at the boundary
+via ``asnumpy``.
+
+Naming convention:
+    - File: ``plugin_spheroid_fluidization.py``
+    - Class: ``SpheroidFluidizationPlugin``
+    - Name: ``"Spheroid Fluidization Metrics"``
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pandas as pd
+from scipy import stats
+
+from bfs2.plugins._fluidization_kernels import (
+    cell_axes_from_label,
+    crossing_lag,
+    d_eff_from_msd,
+    fs_curve,
+    g4_curve_and_xi,
+    local_density_per_time,
+    neighbour_survival_curve,
+    nematic_order_from_axes,
+    pair_correlation_per_time,
+    persistence_from_vac,
+    shape_index_summary,
+    steinhardt_ql_per_cell,
+    tau_cage_from_msd,
+    van_hove_histogram,
+    velocity_gradient_per_cell,
+)
+from bfs2.plugins._fluidization_metrics_registry import METRIC_DEFINITIONS
+from bfs2.plugins.base import BFS2Plugin, PluginResult, PluginWidget
+from bfs2.utils.xp import (
+    HAS_CUPY,
+    asnumpy,
+    get_array_module,
+)
+
+logger = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# Backend resolver (mirrors plugin_spheroid_thickness._resolve_backend)
+# ---------------------------------------------------------------------------
+
+
+def _resolve_backend(use_gpu: str | bool) -> tuple[Any, str]:
+    """Resolve the ``use_gpu`` widget value into ``(xp, label)``.
+
+    Accepted values:
+        - "auto" (default) -> GPU if CuPy is installed, else CPU.
+        - "on" / "gpu" / "cupy" / True -> GPU; falls back to CPU with a
+          warning if CuPy is unavailable.
+        - "off" / "cpu" / "numpy" / False -> CPU.
+
+    Returns ``(xp, backend_label)`` where ``xp`` is numpy or cupy and
+    ``backend_label`` is ``"numpy"`` or ``"cupy"``.
+    """
+    if isinstance(use_gpu, bool):
+        mode = "on" if use_gpu else "off"
+    else:
+        mode = str(use_gpu).strip().lower() or "auto"
+
+    if mode in ("auto", ""):
+        mode = "on" if HAS_CUPY else "off"
+
+    if mode in ("on", "gpu", "cupy", "true", "1", "yes"):
+        try:
+            xp = get_array_module("gpu")
+            return xp, "cupy"
+        except ImportError as exc:
+            logger.warning(
+                "Requested GPU backend but CuPy unavailable (%s); using numpy",
+                exc,
+            )
+    return np, "numpy"
+
+
+class SpheroidFluidizationPlugin(BFS2Plugin):
+    """Quantify tissue fluidization in 3D spheroid timelapse data.
+
+    Reads tracking JSON, applies voxel scaling to obtain micrometer
+    coordinates, removes rigid-body drift, decomposes into radial and
+    tangential components, and computes a standardized panel of kinematic,
+    collective, rearrangement, and glassy dynamics metrics.
+    """
+
+    name = "Spheroid Fluidization Metrics"
+    output_slug = "spheroid_fluidization"
+    description = (
+        "Compute a comprehensive panel of tissue-fluidization metrics from "
+        "tracked 3D spheroid data: kinematics (MSD, alpha, D_eff, tau_cage, "
+        "persistence), glassy dynamics (F_s, tau_alpha, Van Hove, alpha2, "
+        "Q, chi4, xi_4), collective motion (vac, Cvv, polarization), "
+        "rearrangement (T1 rate, neighbour survival), velocity gradient "
+        "(strain rate, vorticity, divergence), structure (g(r), Steinhardt "
+        "Q_4/Q_6, local density), and vertex/shape physics (shape index "
+        "with p_0 jamming classification, aspect ratio, nematic order S). "
+        "See the in-app Metric Reference panel for formulas and citations."
+    )
+    version = "3.0.0"
+    author = "BFS2 Team"
+
+    # Renders the in-app "Metric Reference" expander
+    # (bfs2/ui/streamlit_app/pages/postprocessing.py:2048).
+    metric_definitions = METRIC_DEFINITIONS
+
+    def get_widgets(self) -> list[PluginWidget]:
+        """Declarative widget set rendered by the Streamlit postprocessing page.
+
+        Includes inputs (tracking JSON, optional cell-mask globs), voxel
+        scaling, sphere-fit + drift-removal options, optional reference-
+        track resolver, output and plot toggles, and the streamline-video
+        format checkboxes.
+        """
+        return [
+            PluginWidget(
+                key="tracks_json",
+                label="Tracking JSON",
+                widget_type="file_path",
+                default="",
+                help=("Path to tracking_data.json with tracks dict. Relative paths resolved from project root."),
+            ),
+            PluginWidget(
+                key="nuclei_dir",
+                label="Nuclei Masks Directory",
+                widget_type="file_path",
+                default="",
+                help="Directory containing nuclei mask TIFFs (optional)",
+            ),
+            PluginWidget(
+                key="nuclei_template",
+                label="Nuclei Filename Template",
+                widget_type="text_input",
+                default="",
+                help="Template with {t:02d} for timepoint, e.g. 'H2B..._T{t:02d}_tracked.tif'",
+            ),
+            PluginWidget(
+                key="cells_dir",
+                label="Cell Masks Directory",
+                widget_type="file_path",
+                default="",
+                help="Directory containing cell label TIFFs for shape index (optional)",
+            ),
+            PluginWidget(
+                key="cells_template",
+                label="Cell Filename Template",
+                widget_type="text_input",
+                default="",
+                help="Template with {t:02d} for timepoint, e.g. 'H2B..._T{t:02d}.tif'",
+            ),
+            PluginWidget(
+                key="t_start",
+                label="Start Timepoint",
+                widget_type="number_input",
+                default=1,
+                min_value=0,
+                max_value=10000,
+                step=1,
+                help="First timepoint to include (inclusive)",
+            ),
+            PluginWidget(
+                key="t_end",
+                label="End Timepoint",
+                widget_type="number_input",
+                default=100,
+                min_value=1,
+                max_value=10000,
+                step=1,
+                help="Last timepoint to include (inclusive, 0 = all)",
+            ),
+            PluginWidget(
+                key="voxel_size_z",
+                label="Voxel Size Z (um)",
+                widget_type="number_input",
+                default=1.0,
+                min_value=0.01,
+                max_value=100.0,
+                step=0.01,
+                help="Z voxel spacing in micrometers",
+            ),
+            PluginWidget(
+                key="voxel_size_y",
+                label="Voxel Size Y (um)",
+                widget_type="number_input",
+                default=1.0,
+                min_value=0.01,
+                max_value=100.0,
+                step=0.01,
+                help="Y voxel spacing in micrometers",
+            ),
+            PluginWidget(
+                key="voxel_size_x",
+                label="Voxel Size X (um)",
+                widget_type="number_input",
+                default=1.0,
+                min_value=0.01,
+                max_value=100.0,
+                step=0.01,
+                help="X voxel spacing in micrometers",
+            ),
+            PluginWidget(
+                key="k_neighbors",
+                label="K Neighbors",
+                widget_type="number_input",
+                default=8,
+                min_value=2,
+                max_value=50,
+                step=1,
+                help="Number of nearest neighbors for neighbor graph",
+            ),
+            PluginWidget(
+                key="a_fraction",
+                label="Cage Length Fraction",
+                widget_type="slider",
+                default=0.3,
+                min_value=0.05,
+                max_value=1.0,
+                step=0.05,
+                help="Fraction of median NN distance for overlap parameter a",
+            ),
+            PluginWidget(
+                key="use_gpu",
+                label="Array backend",
+                widget_type="selectbox",
+                default="auto",
+                options=["auto", "on", "off"],
+                help=(
+                    "Which array backend to use for vectorized metric "
+                    "kernels (MSD, autocorrelation, kNN, etc.). 'auto' uses "
+                    "GPU (cupy) when available, otherwise CPU (numpy). 'on' "
+                    "forces GPU (falls back with a warning if CuPy isn't "
+                    "installed). 'off' forces CPU."
+                ),
+            ),
+            PluginWidget(
+                key="metrics_to_compute",
+                label="Metric families to compute",
+                widget_type="multiselect",
+                default=[
+                    "kinematics",
+                    "glassy_dynamics",
+                    "collective_motion",
+                    "rearrangement",
+                    "velocity_gradient",
+                    "structural",
+                    "shape",
+                    "spherical",
+                    "diagnostics",
+                ],
+                options=[
+                    "kinematics",
+                    "glassy_dynamics",
+                    "collective_motion",
+                    "rearrangement",
+                    "velocity_gradient",
+                    "structural",
+                    "shape",
+                    "spherical",
+                    "diagnostics",
+                ],
+                help=(
+                    "Disable expensive families to speed up iteration. "
+                    "'shape' requires cell mask TIFFs; 'spherical' computes "
+                    "geodesic-distance metrics and surface flow field; "
+                    "'diagnostics' adds the cumulative-translation, drift-"
+                    "fraction, and distance-to-sphere outputs."
+                ),
+            ),
+            # --- Sphere geometry & filtering ---
+            PluginWidget(
+                key="fit_sphere",
+                label="Fit sphere per timepoint",
+                widget_type="checkbox",
+                default=True,
+                help=(
+                    "Least-squares fit a sphere to cell centroids each "
+                    "frame. Required for the geodesic / spherical metrics "
+                    "and for the off-sphere outlier filter."
+                ),
+            ),
+            PluginWidget(
+                key="max_off_sphere_um",
+                label="Max distance off sphere (um)",
+                widget_type="number_input",
+                default=10.0,
+                min_value=0.0,
+                max_value=1000.0,
+                step=0.5,
+                help=(
+                    "Drop cells whose |distance to fitted sphere| exceeds "
+                    "this threshold. 0 disables the filter. Logged to "
+                    "outlier_filter_log.csv."
+                ),
+            ),
+            # --- Drift removal ---
+            PluginWidget(
+                key="drift_removal_mode",
+                label="Drift-removal mode",
+                widget_type="selectbox",
+                default="per_frame_mean",
+                options=[
+                    "per_frame_mean",
+                    "rigid_body_rotation",
+                    "reference_tracks",
+                    "none",
+                ],
+                help=(
+                    "How to subtract global motion before computing "
+                    "dynamics. 'per_frame_mean' subtracts the centroid "
+                    "of cells per frame (default). 'rigid_body_rotation' "
+                    "removes the Kabsch best-fit rotation between frames. "
+                    "'reference_tracks' uses the mean displacement of the "
+                    "track_ids listed in 'reference_track_ids'. 'none' "
+                    "leaves coordinates raw."
+                ),
+            ),
+            PluginWidget(
+                key="reference_track_ids",
+                label="Reference track IDs (comma-separated)",
+                widget_type="text_input",
+                default="",
+                help=(
+                    "Used only when drift_removal_mode = "
+                    "'reference_tracks'. Specify track_id values for "
+                    "static fiducials (e.g. beads, debris). Their mean "
+                    "displacement at each frame becomes the drift estimate. "
+                    "Leave blank to auto-resolve from predictions_csv + "
+                    "reference_classes below."
+                ),
+            ),
+            PluginWidget(
+                key="predictions_csv",
+                label="Per-cell class predictions CSV",
+                widget_type="file_path",
+                default="",
+                help=(
+                    "Optional. Path to a BFS2 predictions CSV with columns "
+                    "``object_id, predicted_class`` (and optionally "
+                    "``timepoint``, ``scene_id``). When combined with "
+                    "reference_classes below, the plugin auto-resolves the "
+                    "reference track_ids by joining the CSV against the "
+                    "tracking JSON's (timepoint, object_id) -> track_id "
+                    "mapping and selecting tracks whose dominant class "
+                    "matches."
+                ),
+            ),
+            PluginWidget(
+                key="reference_classes",
+                label="Reference classes (comma-separated)",
+                widget_type="text_input",
+                default="",
+                help=(
+                    "Class labels (e.g. 'apoptotic, dead, debris') whose "
+                    "tracks should be treated as drift references. Requires "
+                    "predictions_csv to be set; combined with "
+                    "drift_removal_mode = 'reference_tracks' to subtract "
+                    "the bulk motion of these (presumably non-biological) "
+                    "tracks from every cell's coordinates."
+                ),
+            ),
+            PluginWidget(
+                key="vac_min_track_length",
+                label="VAC minimum track length",
+                widget_type="number_input",
+                default=0,
+                min_value=0,
+                max_value=10000,
+                step=1,
+                help=(
+                    "Minimum frames a track must span to contribute to the "
+                    "filtered VAC variants. 0 disables filtering. Output "
+                    "always includes both filtered and unfiltered curves."
+                ),
+            ),
+            # --- Output & Visualization ---
+            PluginWidget(
+                key="output_mode",
+                label="Output Mode",
+                widget_type="selectbox",
+                default="CSV + Graphs",
+                options=["CSV Only", "CSV + Graphs"],
+                help="CSV Only saves metrics; CSV + Graphs also generates figures",
+            ),
+            PluginWidget(
+                key="figure_dpi",
+                label="Figure DPI",
+                widget_type="selectbox",
+                default="150",
+                options=["72", "150", "300"],
+                help="Resolution: 72 (screen), 150 (default), 300 (publication)",
+            ),
+            PluginWidget(
+                key="render_streamline_gif",
+                label="Render streamline animation (GIF)",
+                widget_type="checkbox",
+                default=True,
+                help=(
+                    "Per-frame streamline plot of the tangent flow field, "
+                    "stitched into an animated GIF. Equirectangular (lat x "
+                    "lon) projection. Requires the 'spherical' metric "
+                    "family to be enabled."
+                ),
+            ),
+            PluginWidget(
+                key="render_streamline_mp4",
+                label="Render streamline animation (MP4)",
+                widget_type="checkbox",
+                default=False,
+                help=(
+                    "Same content as the GIF but encoded as MP4 (smaller "
+                    "files for long sequences). Requires ffmpeg on PATH; "
+                    "silently falls back to GIF only if ffmpeg unavailable."
+                ),
+            ),
+            PluginWidget(
+                key="render_streamline_3d",
+                label="Render 3D sphere streamlines",
+                widget_type="checkbox",
+                default=False,
+                help=(
+                    "Rotating 3D sphere with tangent-flow streamlines on "
+                    "its surface, saved as MP4 (or GIF fallback). Visually "
+                    "striking but slower (~2-3 s per frame). Off by default."
+                ),
+            ),
+        ]
+
+    def validate_inputs(
+        self,
+        params: dict[str, Any],
+        input_images: dict[str, Path],
+    ) -> str | None:
+        """Pre-run check that the tracking JSON path is set; return error or None."""
+        if not params.get("tracks_json", "").strip():
+            return "Tracking JSON path is required"
+        return None
+
+    def run(
+        self,
+        params: dict[str, Any],
+        project_root: Path,
+        input_images: dict[str, Path],
+    ) -> PluginResult:
+        """Entry point invoked by the Streamlit / CLI runner.
+
+        Resolves widget params, fits the per-frame sphere, applies the
+        chosen drift-removal mode, dispatches to ``_run_fluidization_analysis``
+        for the metric panel, and finally generates plots / videos / report.
+        Returns a ``PluginResult`` with the summary, all output paths, and
+        the array-backend label used.
+        """
+        tracks_path = _resolve_path(params["tracks_json"], project_root)
+        if not tracks_path.exists():
+            return PluginResult(
+                success=False,
+                error_message=f"Tracking JSON not found: {tracks_path}",
+            )
+
+        nuclei_dir = params.get("nuclei_dir", "").strip() or None
+        nuclei_template = params.get("nuclei_template", "").strip() or None
+        cells_dir = params.get("cells_dir", "").strip() or None
+        cells_template = params.get("cells_template", "").strip() or None
+        t_start = int(params.get("t_start", 1))
+        t_end = int(params.get("t_end", 100))
+        k_neighbors = int(params.get("k_neighbors", 8))
+        a_fraction = float(params.get("a_fraction", 0.3))
+        voxel_zyx = (
+            float(params.get("voxel_size_z", 1.0)),
+            float(params.get("voxel_size_y", 1.0)),
+            float(params.get("voxel_size_x", 1.0)),
+        )
+        use_gpu_value = str(params.get("use_gpu", "auto")).strip().lower() or "auto"
+        xp, backend_label = _resolve_backend(use_gpu_value)
+        logger.info(
+            "Spheroid fluidization running on %s backend (use_gpu=%s)",
+            backend_label,
+            use_gpu_value,
+        )
+
+        # Default = all families enabled.
+        all_families = {
+            "kinematics",
+            "glassy_dynamics",
+            "collective_motion",
+            "rearrangement",
+            "velocity_gradient",
+            "structural",
+            "shape",
+            "spherical",
+            "diagnostics",
+        }
+        requested = params.get("metrics_to_compute", list(all_families))
+        if isinstance(requested, str):
+            requested = [requested]
+        metric_families = set(requested) & all_families
+        if not metric_families:
+            metric_families = all_families
+
+        # Sphere geometry + drift options.
+        fit_sphere_flag = bool(params.get("fit_sphere", True))
+        max_off_sphere = float(params.get("max_off_sphere_um", 10.0))
+        drift_mode = str(params.get("drift_removal_mode", "per_frame_mean")).strip().lower()
+        if drift_mode not in {"per_frame_mean", "rigid_body_rotation", "reference_tracks", "none"}:
+            drift_mode = "per_frame_mean"
+        ref_ids_raw = str(params.get("reference_track_ids", "")).strip()
+        reference_track_ids: list[int] = []
+        if ref_ids_raw:
+            for piece in ref_ids_raw.split(","):
+                piece = piece.strip()
+                if not piece:
+                    continue
+                try:
+                    reference_track_ids.append(int(piece))
+                except ValueError:
+                    logger.warning("Ignoring non-integer reference track id: %r", piece)
+        # Auto-resolve from class predictions when explicit IDs are blank.
+        predictions_csv_path = params.get("predictions_csv", "").strip() or None
+        reference_classes_raw = str(params.get("reference_classes", "")).strip()
+        reference_classes = [c.strip() for c in reference_classes_raw.split(",") if c.strip()]
+        if not reference_track_ids and predictions_csv_path and reference_classes:
+            try:
+                reference_track_ids = _resolve_reference_tracks_from_predictions(
+                    tracks_path=tracks_path,
+                    predictions_csv=_resolve_path(predictions_csv_path, project_root),
+                    reference_classes=reference_classes,
+                )
+                logger.info(
+                    "Auto-resolved %d reference tracks from %s (classes=%s)",
+                    len(reference_track_ids),
+                    predictions_csv_path,
+                    reference_classes,
+                )
+            except Exception as exc:
+                logger.warning("Failed to auto-resolve reference tracks: %s", exc)
+                reference_track_ids = []
+        vac_min_track_length = int(params.get("vac_min_track_length", 0))
+
+        # Streamline video options.
+        render_streamline_gif = bool(params.get("render_streamline_gif", True))
+        render_streamline_mp4 = bool(params.get("render_streamline_mp4", False))
+        render_streamline_3d = bool(params.get("render_streamline_3d", False))
+
+        layout = self.output_layout(project_root)
+        layout.ensure("tables", "metadata")
+
+        try:
+            results = _run_fluidization_analysis(
+                tracks_path=tracks_path,
+                nuclei_dir=nuclei_dir,
+                nuclei_template=nuclei_template,
+                cells_dir=cells_dir,
+                cells_template=cells_template,
+                t_start=t_start,
+                t_end=t_end if t_end > 0 else None,
+                k_neighbors=k_neighbors,
+                a_fraction=a_fraction,
+                voxel_zyx=voxel_zyx,
+                tables_dir=layout.tables,
+                metadata_dir=layout.metadata,
+                xp=xp,
+                metric_families=metric_families,
+                fit_sphere_flag=fit_sphere_flag,
+                max_off_sphere=max_off_sphere,
+                drift_mode=drift_mode,
+                reference_track_ids=reference_track_ids,
+                vac_min_track_length=vac_min_track_length,
+            )
+        except Exception as exc:
+            logger.exception("Fluidization analysis failed")
+            return PluginResult(success=False, error_message=str(exc))
+
+        output_paths: dict[str, Path] = {
+            "tracks_csv": results["tracks_csv_path"],
+            "summary_json": results["summary_json_path"],
+        }
+        for key, path in results.get("timeseries_csvs", {}).items():
+            output_paths[key] = path
+
+        output_mode = params.get("output_mode", "CSV + Graphs")
+        if output_mode != "CSV Only":
+            dpi = int(params.get("figure_dpi", "150"))
+            layout.ensure("plots")
+            fig_paths = _generate_all_figures(
+                results,
+                dpi,
+                layout.plots,
+                video_options={
+                    "gif": render_streamline_gif,
+                    "mp4": render_streamline_mp4,
+                    "sphere3d": render_streamline_3d,
+                },
+            )
+            output_paths.update(fig_paths)
+
+        layout.ensure("plots")
+        layout.ensure("tables")
+        layout.ensure("metadata")
+        report_paths = _generate_reports(
+            layout.plots,
+            tables_dir=layout.tables,
+            metadata_dir=layout.metadata,
+        )
+        output_paths.update(report_paths)
+
+        summary = results.get("summary", {})
+        summary["figures_generated"] = len(output_paths) - 2
+        summary["output_dir"] = str(layout.root)
+        summary["backend"] = backend_label
+
+        return PluginResult(
+            success=True,
+            output_paths=output_paths,
+            summary=summary,
+        )
+
+
+# ============================================================================
+# Helper Functions
+# ============================================================================
+
+
+def _resolve_reference_tracks_from_predictions(
+    tracks_path: Path,
+    predictions_csv: Path,
+    reference_classes: list[str],
+) -> list[int]:
+    """Find track_ids whose dominant predicted class is in ``reference_classes``.
+
+    Joins the BFS2 predictions CSV (rows keyed on
+    ``(timepoint, object_id)``, with ``predicted_class`` column) against
+    the tracking JSON's per-frame ``object_id -> track_id`` mapping. For
+    each track_id, takes the most common predicted class across all its
+    frames; if that class matches any user-listed class label (case-
+    insensitive), the track is returned as a reference.
+
+    Use case from the collaborator: mark apoptotic / debris tracks via
+    classifier predictions, then pass them through ``reference_tracks``
+    drift mode so their bulk motion is treated as stage drift.
+    """
+    if not predictions_csv.exists():
+        raise FileNotFoundError(f"Predictions CSV not found: {predictions_csv}")
+    pred_df = pd.read_csv(predictions_csv)
+    if "predicted_class" not in pred_df.columns or "object_id" not in pred_df.columns:
+        raise ValueError("Predictions CSV must have ``object_id`` and ``predicted_class`` columns")
+    has_t = "timepoint" in pred_df.columns
+    pred_df["predicted_class"] = pred_df["predicted_class"].astype(str).str.strip().str.lower()
+    classes_set = {c.lower() for c in reference_classes}
+
+    with open(tracks_path) as f:
+        tdata = json.load(f)
+    rows = []
+    for _tid_str, points in tdata.get("tracks", {}).items():
+        for p in points:
+            oid = p.get("object_id") or p.get("label_id")
+            if oid is None:
+                continue
+            rows.append(
+                {
+                    "timepoint": int(p["timepoint"]),
+                    "track_id": int(p["track_id"]),
+                    "object_id": int(oid),
+                }
+            )
+    if not rows:
+        return []
+    track_df = pd.DataFrame(rows)
+    if has_t:
+        merged = track_df.merge(pred_df, on=["timepoint", "object_id"], how="inner")
+    else:
+        merged = track_df.merge(pred_df, on=["object_id"], how="inner")
+    if merged.empty:
+        return []
+    # Dominant class per track.
+    dominant = merged.groupby("track_id")["predicted_class"].agg(lambda s: s.value_counts().idxmax()).reset_index()
+    selected = dominant.loc[dominant["predicted_class"].isin(classes_set), "track_id"]
+    return sorted(int(t) for t in selected.tolist())
+
+
+def _resolve_path(path_str: str, project_root: Path) -> Path:
+    """Resolve a widget-supplied path relative to ``project_root`` if not absolute."""
+    p = Path(path_str.strip())
+    if not p.is_absolute():
+        p = project_root / p
+    return p
+
+
+# ---------------------------------------------------------------------------
+# Data ingestion
+# ---------------------------------------------------------------------------
+
+
+def _load_tracks_json(
+    path: Path,
+    voxel_zyx: tuple[float, float, float] = (1.0, 1.0, 1.0),
+) -> pd.DataFrame:
+    """Load tracking_data.json into a long-form DataFrame.
+
+    The tracker writes ``centroid = (z, y, x)`` (see
+    ``bfs2/tracking/nucleus_tracker.py:_calculate_centroid``); this loader
+    therefore reads ``c[0] -> z``, ``c[1] -> y``, ``c[2] -> x`` and applies
+    the corresponding voxel sizes so the returned ``z/y/x`` columns are in
+    micrometers.
+    """
+    with open(path) as f:
+        data = json.load(f)
+    rows = []
+    tracks = data.get("tracks", {})
+    vz, vy, vx = float(voxel_zyx[0]), float(voxel_zyx[1]), float(voxel_zyx[2])
+    for _tid_str, points in tracks.items():
+        for p in points:
+            c = p.get("centroid", [np.nan, np.nan, np.nan])
+            # Tracker writes centroid as (z, y, x).
+            cz, cy, cx = float(c[0]), float(c[1]), float(c[2])
+            rows.append(
+                {
+                    "timepoint": int(p["timepoint"]),
+                    "track_id": int(p["track_id"]),
+                    "z": cz * vz,
+                    "y": cy * vy,
+                    "x": cx * vx,
+                    "area": float(p.get("area", np.nan)),
+                    "track_length": int(p.get("track_length", 0)),
+                    "parent_id": p.get("parent_id", None),
+                    "children_ids": p.get("children_ids", []),
+                }
+            )
+    if not rows:
+        return pd.DataFrame(
+            columns=[
+                "timepoint",
+                "track_id",
+                "z",
+                "y",
+                "x",
+                "area",
+                "track_length",
+                "parent_id",
+                "children_ids",
+            ]
+        )
+    return pd.DataFrame(rows).sort_values(["track_id", "timepoint"]).reset_index(drop=True)
+
+
+# ---------------------------------------------------------------------------
+# Drift removal and spherical decomposition
+# ---------------------------------------------------------------------------
+
+
+def _remove_rigid_body_motion(df: pd.DataFrame) -> pd.DataFrame:
+    """Subtract per-timepoint mean position from each track point.
+
+    Uses ``groupby().transform('mean')`` (vectorized in pandas) instead of
+    iterating timepoints in Python.
+    """
+    if len(df) == 0:
+        out = df.copy()
+        for col in ("z_corr", "y_corr", "x_corr"):
+            out[col] = np.array([], dtype=float)
+        return out
+    out = df.copy()
+    means = out.groupby("timepoint")[["z", "y", "x"]].transform("mean")
+    out["z_corr"] = out["z"].values - means["z"].values
+    out["y_corr"] = out["y"].values - means["y"].values
+    out["x_corr"] = out["x"].values - means["x"].values
+    return out
+
+
+def _apply_drift_removal(
+    df: pd.DataFrame,
+    mode: str,
+    reference_track_ids: list[int],
+    sphere_per_time: list[dict[str, Any]],
+    xp: Any = None,
+) -> pd.DataFrame:
+    """Apply the requested drift-removal mode and write *_corr columns.
+
+    Modes:
+      * ``per_frame_mean`` (default): subtract centroid per frame
+        (existing behaviour).
+      * ``rigid_body_rotation``: cumulatively un-rotate using Kabsch fits
+        between consecutive frames around the per-frame sphere centre.
+      * ``reference_tracks``: subtract the cumulative mean displacement
+        of ``reference_track_ids`` (e.g. beads).
+      * ``none``: copy raw coordinates into _corr.
+    """
+
+    if len(df) == 0:
+        out = df.copy()
+        for col in ("z_corr", "y_corr", "x_corr"):
+            out[col] = np.array([], dtype=float)
+        return out
+
+    if mode == "per_frame_mean":
+        return _remove_rigid_body_motion(df)
+
+    out = df.copy()
+    out["z_corr"] = out["z"].astype(float)
+    out["y_corr"] = out["y"].astype(float)
+    out["x_corr"] = out["x"].astype(float)
+
+    if mode == "none":
+        return out
+
+    times_sorted = sorted(out["timepoint"].unique())
+
+    if mode == "reference_tracks":
+        if not reference_track_ids:
+            logger.warning(
+                "drift_removal_mode='reference_tracks' but reference_track_ids is empty; falling back to per_frame_mean"
+            )
+            return _remove_rigid_body_motion(df)
+        # Build per-frame mean displacement of reference tracks then
+        # cumulative offsets relative to t = first.
+        ref_mask = out["track_id"].isin(reference_track_ids)
+        ref_means: dict[int, np.ndarray] = {}
+        for t in times_sorted:
+            g = out[ref_mask & (out["timepoint"] == t)]
+            if len(g) > 0:
+                ref_means[int(t)] = g[["z", "y", "x"]].mean(axis=0).to_numpy(dtype=float)
+        if not ref_means:
+            logger.warning(
+                "No reference-track rows found for ids %s; falling back to per_frame_mean",
+                reference_track_ids,
+            )
+            return _remove_rigid_body_motion(df)
+        first_mean = ref_means[next(iter(ref_means))]
+        offsets = {int(t): ref_means[int(t)] - first_mean for t in ref_means}
+        for t, off in offsets.items():
+            sel = out["timepoint"] == t
+            out.loc[sel, "z_corr"] = out.loc[sel, "z"] - off[0]
+            out.loc[sel, "y_corr"] = out.loc[sel, "y"] - off[1]
+            out.loc[sel, "x_corr"] = out.loc[sel, "x"] - off[2]
+        return out
+
+    if mode == "rigid_body_rotation":
+        # Build a dense (T, N, 3) tensor of positions keyed on (timepoint,
+        # track_id) so a single batched Kabsch call handles every
+        # consecutive frame pair on the active backend.
+        from bfs2.plugins._fluidization_geometry import (
+            kabsch_rotation_batched as _kabsch_batched,
+        )
+
+        times_arr = np.asarray(times_sorted, dtype=int)
+        tid_arr = np.asarray(sorted(out["track_id"].unique()), dtype=int)
+        T = len(times_arr)
+        N = len(tid_arr)
+        if T < 2 or N < 4:
+            return _remove_rigid_body_motion(df)
+        t_to_i = {int(t): i for i, t in enumerate(times_arr)}
+        n_to_i = {int(n): i for i, n in enumerate(tid_arr)}
+        pos_dense = np.full((T, N, 3), np.nan, dtype=float)
+        ti_idx = out["timepoint"].map(t_to_i).to_numpy()
+        ni_idx = out["track_id"].map(n_to_i).to_numpy()
+        pos_dense[ti_idx, ni_idx, :] = out[["z", "y", "x"]].to_numpy(dtype=float)
+        present = ~np.isnan(pos_dense[..., 0])
+
+        # Per-frame sphere centre (default = per-frame mean of present cells).
+        centres = np.full((T, 3), np.nan, dtype=float)
+        if sphere_per_time:
+            for s in sphere_per_time:
+                t = int(s["timepoint"])
+                if t in t_to_i:
+                    centres[t_to_i[t]] = (s["centre_z"], s["centre_y"], s["centre_x"])
+        for ti in range(T):
+            if not np.all(np.isfinite(centres[ti])):
+                if present[ti].any():
+                    centres[ti] = np.nanmean(pos_dense[ti], axis=0)
+
+        # Pair (t, t+1): need cells present at BOTH frames.
+        pair_mask = present[:-1] & present[1:]  # (T-1, N)
+        pos_t = np.where(pair_mask[..., None], pos_dense[:-1], 0.0)
+        pos_tp = np.where(pair_mask[..., None], pos_dense[1:], 0.0)
+        # Centre each frame around its own (per-frame) sphere centre.
+        pos_t_c = pos_t - centres[:-1, None, :]
+        pos_tp_c = pos_tp - centres[:-1, None, :]
+        # Zero out absent rows so the Kabsch sum is unaffected.
+        pos_t_c = pos_t_c * pair_mask[..., None]
+        pos_tp_c = pos_tp_c * pair_mask[..., None]
+
+        xp_local = xp if xp is not None else np
+        Pc = xp_local.asarray(pos_t_c)
+        Qc = xp_local.asarray(pos_tp_c)
+        mask_xp = xp_local.asarray(pair_mask)
+        R_batched = _kabsch_batched(Pc, Qc, mask=mask_xp)  # (T-1, 3, 3)
+        rotated = xp_local.einsum("bij,bnj->bni", R_batched, Pc)
+        disp = (rotated - Pc) * mask_xp.astype(rotated.dtype)[..., None]
+        # Mean per-frame rotation displacement; cumulative sum -> drift.
+        counts = mask_xp.astype(rotated.dtype).sum(axis=1)
+        safe_counts = xp_local.where(counts > 0, counts, 1.0)
+        mean_disp = disp.sum(axis=1) / safe_counts[:, None]  # (T-1, 3)
+        mean_disp = xp_local.where((counts > 0)[:, None], mean_disp, 0.0)
+        # Frames with too few common tracks (< 4) get zero contribution.
+        valid_pair = mask_xp.sum(axis=1) >= 4
+        mean_disp = xp_local.where(valid_pair[:, None], mean_disp, 0.0)
+        cum = asnumpy(xp_local.cumsum(mean_disp, axis=0))  # (T-1, 3)
+
+        # Apply offsets to frame t (t = times_arr[1:]).
+        offsets = np.zeros((T, 3), dtype=float)
+        offsets[1:] = cum
+        offsets_lookup = dict(zip(times_arr.tolist(), offsets, strict=False))
+        for t, off in offsets_lookup.items():
+            sel = out["timepoint"] == t
+            out.loc[sel, "z_corr"] = out.loc[sel, "z"] - off[0]
+            out.loc[sel, "y_corr"] = out.loc[sel, "y"] - off[1]
+            out.loc[sel, "x_corr"] = out.loc[sel, "x"] - off[2]
+        return out
+
+    # Unknown mode -> fallback.
+    logger.warning("Unknown drift_removal_mode=%r; using per_frame_mean", mode)
+    return _remove_rigid_body_motion(df)
+
+
+def _spherical_decompose(df: pd.DataFrame, center: np.ndarray) -> pd.DataFrame:
+    """Add radial distance ``r`` and unit radial vector ``(erz, ery, erx)``.
+
+    ``center`` is in the same coordinate frame as the ``z_corr/y_corr/x_corr``
+    columns (i.e. drift-corrected micrometer coordinates) ordered as
+    ``(z, y, x)``.
+    """
+    X = df[["z_corr", "y_corr", "x_corr"]].values
+    V = X - center[None, :]
+    r = np.linalg.norm(V, axis=1)
+    er = np.zeros_like(V)
+    nonzero = r > 0
+    er[nonzero] = (V[nonzero].T / r[nonzero]).T
+    out = df.copy()
+    out["r"] = r
+    out[["erz", "ery", "erx"]] = er
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Tensor builders (long DataFrame -> dense (T, N, 3))
+# ---------------------------------------------------------------------------
+
+
+def _build_position_tensor(
+    df: pd.DataFrame,
+    cols: tuple[str, str, str] = ("z_corr", "y_corr", "x_corr"),
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Pivot ``df`` to dense ``(T, N, 3)`` plus a ``(T, N)`` validity mask.
+
+    Returns ``(times, tids, pos, mask)``:
+      - ``times``: int array of unique sorted timepoints, shape ``(T,)``.
+      - ``tids``: int array of unique sorted track ids, shape ``(N,)``.
+      - ``pos``: float array, shape ``(T, N, 3)``, NaN where missing.
+      - ``mask``: bool array, shape ``(T, N)``, True where the point exists.
+    """
+    if len(df) == 0:
+        empty_pos = np.zeros((0, 0, 3), dtype=float)
+        empty_mask = np.zeros((0, 0), dtype=bool)
+        return (
+            np.array([], dtype=int),
+            np.array([], dtype=int),
+            empty_pos,
+            empty_mask,
+        )
+    times = np.array(sorted(df["timepoint"].unique()), dtype=int)
+    tids = np.array(sorted(df["track_id"].unique()), dtype=int)
+    t_idx = {int(t): i for i, t in enumerate(times)}
+    n_idx = {int(n): i for i, n in enumerate(tids)}
+
+    T = len(times)
+    N = len(tids)
+    pos = np.full((T, N, 3), np.nan, dtype=float)
+
+    # Vectorised assignment via fancy indexing.
+    ti = df["timepoint"].map(t_idx).to_numpy(dtype=np.int64)
+    ni = df["track_id"].map(n_idx).to_numpy(dtype=np.int64)
+    vals = df[list(cols)].to_numpy(dtype=float)
+    pos[ti, ni, :] = vals
+
+    mask = ~np.isnan(pos[..., 0])
+    return times, tids, pos, mask
+
+
+# ---------------------------------------------------------------------------
+# Velocity computation (vectorized)
+# ---------------------------------------------------------------------------
+
+
+def _compute_velocities(df: pd.DataFrame, dt: float = 1.0) -> pd.DataFrame:
+    """Compute per-track centred-difference velocities and decompose into
+    radial / tangential components.
+
+    Operates by pivoting to a dense ``(T, N, 3)`` tensor then applying
+    ``np.gradient`` along the time axis with NaN-safe handling of track
+    entry/exit. Output retains the original long-form rows of ``df``.
+    """
+    if len(df) == 0:
+        out = df.copy()
+        for col in ("vz", "vy", "vx", "v", "vr", "vt"):
+            out[col] = np.array([], dtype=float)
+        return out
+
+    times, tids, pos, mask = _build_position_tensor(df)
+    T = len(times)
+    if T < 2:
+        out = df.copy()
+        for col in ("vz", "vy", "vx", "v", "vr", "vt"):
+            out[col] = 0.0
+        return out
+
+    # Forward / backward / centred differences with NaN-safe boundaries.
+    vel = np.full_like(pos, np.nan)
+    fwd = pos[1:] - pos[:-1]  # (T-1, N, 3)
+    fwd_mask = mask[1:] & mask[:-1]
+    vel[:-1][fwd_mask] = fwd[fwd_mask] / dt  # forward at row t
+
+    bwd = pos[1:] - pos[:-1]
+    vel[1:][fwd_mask] = bwd[fwd_mask] / dt  # backward at row t+1 (overwrites fwd)
+
+    # Centred difference where both neighbours exist.
+    if T >= 3:
+        cen = (pos[2:] - pos[:-2]) / (2.0 * dt)
+        cen_mask = mask[2:] & mask[:-2] & mask[1:-1]
+        vel[1:-1][cen_mask] = cen[cen_mask]
+
+    vel = np.where(mask[..., None], vel, np.nan)
+
+    # Pull dense velocities back into long-form ordering.
+    t_idx = {int(t): i for i, t in enumerate(times)}
+    n_idx = {int(n): i for i, n in enumerate(tids)}
+    ti = df["timepoint"].map(t_idx).to_numpy(dtype=np.int64)
+    ni = df["track_id"].map(n_idx).to_numpy(dtype=np.int64)
+
+    vz = vel[ti, ni, 0]
+    vy = vel[ti, ni, 1]
+    vx = vel[ti, ni, 2]
+    vz = np.where(np.isnan(vz), 0.0, vz)
+    vy = np.where(np.isnan(vy), 0.0, vy)
+    vx = np.where(np.isnan(vx), 0.0, vx)
+
+    out = df.copy()
+    out["vz"] = vz
+    out["vy"] = vy
+    out["vx"] = vx
+    out["v"] = np.sqrt(vz * vz + vy * vy + vx * vx)
+    er = out[["erz", "ery", "erx"]].values
+    V = np.stack([vz, vy, vx], axis=1)
+    vr = np.sum(V * er, axis=1)
+    vt_vec = V - vr[:, None] * er
+    out["vr"] = vr
+    out["vt"] = np.linalg.norm(vt_vec, axis=1)
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Neighbour graph (brute-force kNN, GPU-friendly)
+# ---------------------------------------------------------------------------
+
+
+def _knn_indices(X: Any, k: int, xp: Any) -> tuple[Any, Any]:
+    """Brute-force k-nearest-neighbour indices and squared distances.
+
+    For the spheroid sizes typical in BFS2 (N up to a few thousand cells per
+    timepoint) brute force is faster than building a tree and runs natively
+    on GPU. Returns two ``(N, k)`` arrays: neighbour indices (excluding
+    self) and the corresponding squared distances.
+    """
+    n = X.shape[0]
+    if n == 0:
+        return (
+            xp.zeros((0, k), dtype=xp.int64),
+            xp.zeros((0, k), dtype=X.dtype),
+        )
+    if n == 1:
+        return (
+            xp.zeros((1, 0), dtype=xp.int64),
+            xp.zeros((1, 0), dtype=X.dtype),
+        )
+    diff = X[:, None, :] - X[None, :, :]
+    d2 = (diff * diff).sum(axis=-1)
+    # Exclude self: set diagonal to +inf.
+    diag_inf = xp.eye(n, dtype=bool)
+    d2 = xp.where(diag_inf, xp.asarray(np.inf, dtype=d2.dtype), d2)
+    k_eff = min(k, n - 1)
+    # argpartition gives indices of the k smallest distances (unordered).
+    idx_part = xp.argpartition(d2, kth=k_eff - 1, axis=1)[:, :k_eff]
+    # Sort the k neighbours by distance for determinism.
+    rows = xp.arange(n)[:, None]
+    d2_part = d2[rows, idx_part]
+    order = xp.argsort(d2_part, axis=1)
+    idx_sorted = xp.take_along_axis(idx_part, order, axis=1)
+    d2_sorted = xp.take_along_axis(d2_part, order, axis=1)
+    return idx_sorted, d2_sorted
+
+
+def _build_neighbour_tensor(
+    pos: np.ndarray,
+    mask: np.ndarray,
+    k: int,
+    xp: Any,
+) -> tuple[Any, Any]:
+    """Build per-timepoint neighbour indices and validity for all frames.
+
+    Returns ``(nbr_idx, nbr_valid)`` shaped ``(T, N, k)`` where ``nbr_idx``
+    is the column index (track index) of each neighbour and ``nbr_valid``
+    marks slots that correspond to a real, present neighbour.
+    """
+    T, N, _ = pos.shape
+    nbr_idx = np.zeros((T, N, k), dtype=np.int64)
+    nbr_valid = np.zeros((T, N, k), dtype=bool)
+    for t in range(T):
+        present = np.flatnonzero(mask[t])
+        if present.size == 0:
+            continue
+        Xt = xp.asarray(pos[t, present, :])
+        idx_sub, _ = _knn_indices(Xt, k=k, xp=xp)
+        idx_sub_np = asnumpy(idx_sub)
+        k_eff = idx_sub_np.shape[1]
+        if k_eff == 0:
+            continue
+        nbr_idx[t, present, :k_eff] = present[idx_sub_np]
+        nbr_valid[t, present, :k_eff] = True
+    return xp.asarray(nbr_idx), xp.asarray(nbr_valid)
+
+
+# ---------------------------------------------------------------------------
+# Lag scheduling and small math utilities
+# ---------------------------------------------------------------------------
+
+
+def _logspace_lags(max_lag: int, n: int = 20) -> np.ndarray:
+    """Return a deduplicated, integer-valued logspace lag schedule from 1 to ``max_lag``.
+
+    Used to sample MSD / VAC / Q curves densely at short lags and sparsely
+    at long lags. Returns an empty array when ``max_lag`` < 1.
+    """
+    if max_lag < 1:
+        return np.array([], dtype=int)
+    vals = np.unique(np.clip(np.round(np.logspace(0, np.log10(max_lag), n)), 1, max_lag).astype(int))
+    return vals
+
+
+def _robust_polyfit_loglog(x: np.ndarray, y: np.ndarray) -> tuple[float, float]:
+    """Outlier-trimmed log-log linear fit; returns (slope, intercept)."""
+    mask = (x > 0) & (y > 0)
+    x, y = x[mask], y[mask]
+    if len(x) < 3:
+        return float("nan"), float("nan")
+    lx, ly = np.log(x), np.log(y)
+    slope, intercept, _, _, _ = stats.linregress(lx, ly)
+    resid = np.abs(ly - (slope * lx + intercept))
+    th = np.quantile(resid, 0.95)
+    keep = resid <= th
+    if keep.sum() >= 3:
+        lx, ly = lx[keep], ly[keep]
+        slope, intercept, _, _, _ = stats.linregress(lx, ly)
+    return float(slope), float(intercept)
+
+
+# ---------------------------------------------------------------------------
+# Vectorized metric kernels
+# ---------------------------------------------------------------------------
+
+
+def _displacements_for_lag(
+    pos_xp: Any,
+    mask_xp: Any,
+    lag: int,
+) -> tuple[Any, Any]:
+    """Return ``(d, valid)`` for displacement ``pos[t+lag] - pos[t]``.
+
+    ``d`` is shape ``(T-lag, N, 3)``; ``valid`` is shape ``(T-lag, N)``.
+    """
+    d = pos_xp[lag:] - pos_xp[:-lag]
+    valid = mask_xp[lag:] & mask_xp[:-lag]
+    return d, valid
+
+
+def _msd_curve(
+    pos_xp: Any,
+    mask_xp: Any,
+    lags: np.ndarray,
+    xp: Any,
+    nbr_idx: Any | None = None,
+    nbr_valid: Any | None = None,
+) -> np.ndarray:
+    """Mean squared displacement (or cage-relative MSD) for each lag.
+
+    When ``nbr_idx`` and ``nbr_valid`` are provided, the per-particle
+    displacement is corrected by the mean displacement of its neighbours
+    over the same lag (cage-relative MSD).
+    """
+    T, N, _ = pos_xp.shape
+    out = np.full(len(lags), np.nan, dtype=float)
+    for li, lag in enumerate(lags):
+        lag = int(lag)
+        if lag < 1 or lag >= T:
+            continue
+        d, valid = _displacements_for_lag(pos_xp, mask_xp, lag)
+        if nbr_idx is not None and nbr_valid is not None:
+            cage = _cage_displacement(pos_xp, mask_xp, nbr_idx, nbr_valid, lag, xp)
+            d = d - cage
+            # Particles with zero valid neighbours get cage = NaN; drop them.
+            cage_ok = ~xp.isnan(cage[..., 0])
+            valid = valid & cage_ok
+        dr2 = (d * d).sum(axis=-1)
+        if not bool(valid.any()):
+            continue
+        out[li] = float(asnumpy(dr2[valid].mean()))
+    return out
+
+
+def _cage_displacement(
+    pos_xp: Any,
+    mask_xp: Any,
+    nbr_idx: Any,
+    nbr_valid: Any,
+    lag: int,
+    xp: Any,
+) -> Any:
+    """Mean displacement of each particle's neighbours over ``lag``.
+
+    Returns shape ``(T-lag, N, 3)``. Slots with no valid neighbours are NaN.
+    """
+    T = pos_xp.shape[0]
+    # Gather neighbour positions at time t and time t+lag.
+    # nbr_idx: (T, N, k), pos: (T, N, 3)
+    n_idx_t = nbr_idx[:-lag]  # (T-lag, N, k)
+    nbr_v_t = nbr_valid[:-lag]  # (T-lag, N, k)
+    t_arr = xp.arange(T - lag)[:, None, None]  # (T-lag, 1, 1)
+    # Position of neighbour at its own time t.
+    nbr_pos_t = pos_xp[t_arr, n_idx_t, :]  # (T-lag, N, k, 3)
+    nbr_mask_t = mask_xp[t_arr, n_idx_t]  # (T-lag, N, k)
+    # Position of the same neighbour index at time t+lag.
+    nbr_pos_tplus = pos_xp[t_arr + lag, n_idx_t, :]
+    nbr_mask_tplus = mask_xp[t_arr + lag, n_idx_t]
+    valid = nbr_v_t & nbr_mask_t & nbr_mask_tplus  # (T-lag, N, k)
+    disp = nbr_pos_tplus - nbr_pos_t  # (T-lag, N, k, 3)
+    # Mean over valid neighbours; NaN where none.
+    valid_f = valid.astype(disp.dtype)
+    counts = valid_f.sum(axis=-1, keepdims=True)  # (T-lag, N, 1)
+    sums = (disp * valid_f[..., None]).sum(axis=-2)  # (T-lag, N, 3)
+    mean = xp.where(counts > 0, sums / xp.maximum(counts, 1), xp.nan)
+    return mean
+
+
+def _non_gaussian_curve(
+    pos_xp: Any,
+    mask_xp: Any,
+    lags: np.ndarray,
+) -> dict[int, float]:
+    """alpha2 = 3 <dr^4> / (5 <dr^2>^2) - 1 at each lag."""
+    T = pos_xp.shape[0]
+    out: dict[int, float] = {}
+    for lag in lags:
+        lag = int(lag)
+        if lag < 1 or lag >= T:
+            out[lag] = float("nan")
+            continue
+        d, valid = _displacements_for_lag(pos_xp, mask_xp, lag)
+        dr2 = (d * d).sum(axis=-1)
+        if not bool(valid.any()):
+            out[lag] = float("nan")
+            continue
+        dr2v = dr2[valid]
+        n = int(asnumpy(dr2v.size))
+        if n < 3:
+            out[lag] = float("nan")
+            continue
+        m2 = float(asnumpy(dr2v.mean()))
+        m4 = float(asnumpy((dr2v * dr2v).mean()))
+        if m2 <= 0:
+            out[lag] = float("nan")
+            continue
+        out[lag] = 3.0 * m4 / (5.0 * m2 * m2) - 1.0
+    return out
+
+
+def _vac_curve(
+    vel_xp: Any,
+    mask_xp: Any,
+    max_lag: int,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Velocity autocorrelation C_v(tau) = <v(t).v(t+tau)> / <|v(t)|^2>."""
+    T = vel_xp.shape[0]
+    lags = np.arange(0, max_lag + 1, dtype=int)
+    out = np.full(len(lags), np.nan, dtype=float)
+    for li, lag in enumerate(lags):
+        lag = int(lag)
+        if lag >= T:
+            continue
+        if lag == 0:
+            valid = mask_xp
+            speed2 = (vel_xp * vel_xp).sum(axis=-1)
+            if not bool(valid.any()):
+                continue
+            denom = float(asnumpy(speed2[valid].mean()))
+            out[li] = 1.0 if denom > 0 else float("nan")
+            continue
+        v_t = vel_xp[:-lag]
+        v_tplus = vel_xp[lag:]
+        valid = mask_xp[:-lag] & mask_xp[lag:]
+        if not bool(valid.any()):
+            continue
+        dot = (v_t * v_tplus).sum(axis=-1)
+        speed2_t = (v_t * v_t).sum(axis=-1)
+        num = float(asnumpy(dot[valid].mean()))
+        denom = float(asnumpy(speed2_t[valid].mean()))
+        out[li] = num / denom if denom > 0 else float("nan")
+    return lags, out
+
+
+def _polarization_per_time(vel_xp: Any, mask_xp: Any, xp: Any) -> np.ndarray:
+    """Per-frame polarization P(t) = ||sum v_hat|| / N_present."""
+    T = vel_xp.shape[0]
+    out = np.full(T, np.nan, dtype=float)
+    speed = xp.linalg.norm(vel_xp, axis=-1)  # (T, N)
+    movers = mask_xp & (speed > 0)  # (T, N)
+    counts = movers.sum(axis=-1)  # (T,)
+    safe_speed = xp.where(speed > 0, speed, 1.0)
+    vhat = vel_xp / safe_speed[..., None]  # (T, N, 3)
+    vhat = xp.where(movers[..., None], vhat, 0.0)
+    vec_sum = vhat.sum(axis=1)  # (T, 3)
+    norms = xp.linalg.norm(vec_sum, axis=-1)  # (T,)
+    counts_np = asnumpy(counts).astype(float)
+    norms_np = asnumpy(norms).astype(float)
+    out = np.where(counts_np > 0, norms_np / np.maximum(counts_np, 1.0), np.nan)
+    return out
+
+
+def _spatial_velocity_correlation_per_time(
+    pos_xp: Any,
+    vel_xp: Any,
+    mask_xp: Any,
+    bins: np.ndarray,
+    xp: Any,
+) -> np.ndarray:
+    """Per-frame spatial velocity correlation Cvv(r), shape ``(T, B-1)``.
+
+    Uses ``xp.bincount`` with weights for fully vectorized binning.
+    """
+    T, N, _ = pos_xp.shape
+    B = len(bins) - 1
+    out = np.full((T, B), np.nan, dtype=float)
+    bins_xp = xp.asarray(bins)
+    for t in range(T):
+        m = mask_xp[t]
+        if not bool(m.any()):
+            continue
+        idx = xp.where(m)[0]
+        if int(idx.size) < 2:
+            continue
+        X = pos_xp[t][idx]
+        V = vel_xp[t][idx]
+        diff = X[:, None, :] - X[None, :, :]
+        D = xp.sqrt((diff * diff).sum(axis=-1))
+        VV = V @ V.T
+        v2 = (V * V).sum(axis=-1).mean()
+        v2f = float(asnumpy(v2))
+        if not np.isfinite(v2f) or v2f <= 0:
+            continue
+        n = int(idx.size)
+        # Upper-triangular pair indices.
+        iu = xp.triu_indices(n, k=1)
+        dvals = D[iu]
+        vvvals = VV[iu]
+        binned = xp.digitize(dvals, bins_xp) - 1
+        inside = (binned >= 0) & (binned < B)
+        if not bool(inside.any()):
+            continue
+        binned_in = binned[inside].astype(xp.int64)
+        sums = xp.bincount(binned_in, weights=vvvals[inside], minlength=B)
+        counts = xp.bincount(binned_in, minlength=B)
+        c = xp.where(counts > 0, sums / xp.maximum(counts, 1), xp.asarray(np.nan, dtype=sums.dtype)) / v2f
+        out[t] = asnumpy(c)
+    return out
+
+
+def _q_chi4_curves(
+    pos_xp: Any,
+    mask_xp: Any,
+    a: float,
+    lags: np.ndarray,
+) -> tuple[dict[int, float], dict[int, float]]:
+    """Self-overlap Q(a, dt) and four-point susceptibility chi4(dt).
+
+    For each lag ``L``:
+      - per-(t, i) overlap indicator q[t, i] = 1 if ||disp|| < a else 0,
+        averaged over valid (t, i) gives Q(L).
+      - chi4(L) = N_samples * (E[q^2] - E[q]^2) over the same valid set.
+    """
+    T = pos_xp.shape[0]
+    Q: dict[int, float] = {}
+    Chi4: dict[int, float] = {}
+    a2 = float(a) * float(a)
+    for lag in lags:
+        lag = int(lag)
+        if lag < 1 or lag >= T:
+            Q[lag] = float("nan")
+            Chi4[lag] = float("nan")
+            continue
+        d, valid = _displacements_for_lag(pos_xp, mask_xp, lag)
+        dr2 = (d * d).sum(axis=-1)
+        if not bool(valid.any()):
+            Q[lag] = float("nan")
+            Chi4[lag] = float("nan")
+            continue
+        q = (dr2 < a2).astype(d.dtype)
+        qv = q[valid]
+        n = int(asnumpy(qv.size))
+        if n == 0:
+            Q[lag] = float("nan")
+            Chi4[lag] = float("nan")
+            continue
+        m1 = float(asnumpy(qv.mean()))
+        m2 = float(asnumpy((qv * qv).mean()))
+        Q[lag] = m1
+        Chi4[lag] = float(n) * (m2 - m1 * m1)
+    return Q, Chi4
+
+
+def _t1_rate_per_time(
+    nbr_idx: Any,
+    nbr_valid: Any,
+    mask_xp: Any,
+    xp: Any,
+) -> np.ndarray:
+    """Per-(t -> t+1) topological neighbour-exchange rate.
+
+    Returns ``(T-1,)`` array. Each value is the symmetric-difference count
+    of edge sets at consecutive frames divided by max(1, number of cells
+    present at time t). Edges are encoded as ``min(i, j) * (N+1) + max(i, j)``
+    so set operations reduce to 1D ``xp.unique``.
+    """
+    T, N, _ = nbr_idx.shape
+    out = np.full(max(0, T - 1), np.nan, dtype=float)
+    encoded_per_t = []
+    rows = xp.arange(N)[:, None]
+    for t in range(T):
+        valid = nbr_valid[t]
+        if not bool(valid.any()):
+            encoded_per_t.append(xp.zeros(0, dtype=xp.int64))
+            continue
+        # rows broadcast across k columns.
+        row_idx = xp.broadcast_to(rows, nbr_idx[t].shape)
+        a_idx = xp.minimum(row_idx, nbr_idx[t])
+        b_idx = xp.maximum(row_idx, nbr_idx[t])
+        enc = a_idx.astype(xp.int64) * xp.int64(N + 1) + b_idx.astype(xp.int64)
+        enc = enc[valid]
+        # Deduplicate (each edge appears twice, once per endpoint).
+        encoded_per_t.append(xp.unique(enc))
+
+    for t in range(T - 1):
+        e0 = encoded_per_t[t]
+        e1 = encoded_per_t[t + 1]
+        if int(e0.size) == 0 and int(e1.size) == 0:
+            out[t] = 0.0
+            continue
+        # Symmetric difference cardinality via concatenation + unique counts.
+        cat = xp.concatenate([e0, e1])
+        uniq, counts = xp.unique(cat, return_counts=True)
+        sym_diff = int(asnumpy((counts == 1).sum()))
+        n_present = int(asnumpy(mask_xp[t].sum()))
+        out[t] = float(sym_diff) / float(max(1, n_present))
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Shape metrics (optional masks)
+# ---------------------------------------------------------------------------
+
+
+def _cell_shape_metrics_from_labels(
+    lbl: np.ndarray,
+    voxel_size: tuple[float, float, float],
+) -> pd.DataFrame:
+    """Per-label volume, approximate surface area, and shape index.
+
+    ``voxel_size`` is in (z, y, x) micrometers. Surface area is approximated
+    by counting boundary voxels and weighting by the average face area.
+    """
+    try:
+        from skimage.morphology import ball, erosion
+    except ImportError:
+        return pd.DataFrame(columns=["label", "volume", "surface_area", "shape_index"])
+
+    zsz, ysz, xsz = voxel_size
+    labels = np.unique(lbl)
+    labels = labels[labels > 0]
+    results = []
+    selem = ball(1)
+    face_area_xy = xsz * ysz
+    face_area_yz = ysz * zsz
+    face_area_zx = zsz * xsz
+    avg_face = (face_area_xy + face_area_yz + face_area_zx) / 3.0
+    for lab in labels:
+        m = lbl == lab
+        vol_vox = int(m.sum())
+        if vol_vox == 0:
+            continue
+        vol_um3 = vol_vox * zsz * ysz * xsz
+        er = erosion(m, selem)
+        boundary_vox = int((m & (~er)).sum())
+        # Each boundary voxel contributes ~one face on average; use the mean
+        # of the three orthogonal face areas to avoid systematic bias.
+        sa_um2 = boundary_vox * avg_face
+        shape_index = sa_um2 / (vol_um3 ** (2.0 / 3.0)) if vol_um3 > 0 else float("nan")
+        results.append(
+            {
+                "label": int(lab),
+                "volume": vol_um3,
+                "surface_area": sa_um2,
+                "shape_index": shape_index,
+            }
+        )
+    return pd.DataFrame(results)
+
+
+# ---------------------------------------------------------------------------
+# Main analysis pipeline
+# ---------------------------------------------------------------------------
+
+
+def _run_fluidization_analysis(
+    tracks_path: Path,
+    nuclei_dir: str | None,
+    nuclei_template: str | None,
+    cells_dir: str | None,
+    cells_template: str | None,
+    t_start: int,
+    t_end: int | None,
+    k_neighbors: int,
+    a_fraction: float,
+    voxel_zyx: tuple[float, float, float],
+    tables_dir: Path,
+    metadata_dir: Path,
+    xp: Any,
+    metric_families: set[str] | None = None,
+    fit_sphere_flag: bool = True,
+    max_off_sphere: float = 10.0,
+    drift_mode: str = "per_frame_mean",
+    reference_track_ids: list[int] | None = None,
+    vac_min_track_length: int = 0,
+) -> dict[str, Any]:
+    """Run the full pipeline and return the in-memory results dict.
+
+    ``metric_families`` selects which families to compute; default = all.
+    Sphere fitting + drift removal happen before any kinematics.
+    """
+    from bfs2.plugins._fluidization_geometry import (
+        fit_sphere,
+    )
+
+    if metric_families is None:
+        metric_families = {
+            "kinematics",
+            "glassy_dynamics",
+            "collective_motion",
+            "rearrangement",
+            "velocity_gradient",
+            "structural",
+            "shape",
+            "spherical",
+            "diagnostics",
+        }
+    if reference_track_ids is None:
+        reference_track_ids = []
+    df = _load_tracks_json(tracks_path, voxel_zyx=voxel_zyx)
+    if t_start is not None:
+        df = df[df["timepoint"] >= t_start]
+    if t_end is not None:
+        df = df[df["timepoint"] <= t_end]
+    df = df.reset_index(drop=True)
+
+    if len(df) == 0:
+        raise ValueError("No tracks in the specified timepoint range")
+
+    # ------------------------------------------------------------------
+    # Sphere fit per timepoint + outlier filter
+    # ------------------------------------------------------------------
+    sphere_per_time: list[dict[str, Any]] = []
+    distance_to_sphere = np.full(len(df), np.nan, dtype=float)
+    if fit_sphere_flag:
+        for t, g in df.groupby("timepoint"):
+            pts = g[["z", "y", "x"]].to_numpy()
+            centre, radius, residuals = fit_sphere(pts)
+            distance_to_sphere[g.index.to_numpy()] = residuals
+            sphere_per_time.append(
+                {
+                    "timepoint": int(t),
+                    "centre_z": float(centre[0]),
+                    "centre_y": float(centre[1]),
+                    "centre_x": float(centre[2]),
+                    "radius": float(radius),
+                    "n_cells": int(g.shape[0]),
+                    "residual_rms": float(np.sqrt(np.nanmean(residuals**2)))
+                    if np.any(np.isfinite(residuals))
+                    else float("nan"),
+                }
+            )
+        df["distance_to_sphere"] = distance_to_sphere
+        if max_off_sphere > 0:
+            # Skip the filter when the sphere fit is unreliable (residual RMS
+            # comparable to or larger than the radius itself). This guards
+            # against e.g. flat or scattered-cube point clouds where the
+            # fit produces a meaningless centre and would otherwise drop
+            # every cell.
+            fit_quality = []
+            for s in sphere_per_time:
+                R = s["radius"]
+                rms = s["residual_rms"]
+                if np.isfinite(R) and R > 0 and np.isfinite(rms):
+                    fit_quality.append(rms / R)
+            mean_fit_ratio = float(np.mean(fit_quality)) if fit_quality else float("inf")
+            if mean_fit_ratio < 0.5:
+                keep = (~np.isfinite(distance_to_sphere)) | (np.abs(distance_to_sphere) <= max_off_sphere)
+                dropped = df.loc[~keep].copy()
+                df = df.loc[keep].reset_index(drop=True)
+                distance_to_sphere = df["distance_to_sphere"].to_numpy()
+                if len(dropped) > 0:
+                    dropped[["timepoint", "track_id", "z", "y", "x", "distance_to_sphere"]].to_csv(
+                        tables_dir / "outlier_filter_log.csv", index=False
+                    )
+            else:
+                logger.info(
+                    "Sphere-fit residual RMS / R = %.2f exceeds 0.5; skipping "
+                    "off-sphere outlier filter (no spherical structure detected).",
+                    mean_fit_ratio,
+                )
+    sphere_df = pd.DataFrame(sphere_per_time)
+    if len(sphere_df) > 0:
+        # Append density columns.
+        with np.errstate(invalid="ignore", divide="ignore"):
+            sphere_df["surface_density"] = sphere_df["n_cells"] / (4.0 * np.pi * sphere_df["radius"] ** 2)
+            sphere_df["volume_density"] = sphere_df["n_cells"] / (4.0 / 3.0 * np.pi * sphere_df["radius"] ** 3)
+        sphere_df.to_csv(tables_dir / "sphere_fit_per_time.csv", index=False)
+
+    # ------------------------------------------------------------------
+    # Drift removal mode
+    # ------------------------------------------------------------------
+    df_corr = _apply_drift_removal(
+        df,
+        mode=drift_mode,
+        reference_track_ids=reference_track_ids,
+        sphere_per_time=sphere_per_time,
+        xp=xp,
+    )
+    center = np.array(
+        [
+            df_corr["z_corr"].median(),
+            df_corr["y_corr"].median(),
+            df_corr["x_corr"].median(),
+        ]
+    )
+    df_corr = _spherical_decompose(df_corr, center=center)
+
+    df_vel = _compute_velocities(df_corr, dt=1.0)
+    tracks_csv = tables_dir / "tracks_corrected_with_velocities.csv"
+    df_vel.to_csv(tracks_csv, index=False)
+
+    # Build dense (T, N, 3) tensors on the chosen backend.
+    times, _tids, pos_np, mask_np = _build_position_tensor(df_vel)
+    _, _, vel_np, _ = _build_position_tensor(df_vel, cols=("vz", "vy", "vx"))
+    # Velocities default to zero (not NaN) for present points where gradient
+    # was undefined; replace NaN-from-missing slots with 0 too so reductions
+    # behave.
+    vel_np = np.where(mask_np[..., None], np.nan_to_num(vel_np, nan=0.0), 0.0)
+
+    pos_xp = xp.asarray(pos_np)
+    mask_xp = xp.asarray(mask_np)
+    vel_xp = xp.asarray(vel_np)
+
+    nbr_idx, nbr_valid = _build_neighbour_tensor(pos_np, mask_np, k=k_neighbors, xp=xp)
+
+    # Median nearest-neighbour distance for cage length.
+    nn_dists: list[float] = []
+    for t in range(len(times)):
+        present = np.flatnonzero(mask_np[t])
+        if present.size < 2:
+            continue
+        Xt = xp.asarray(pos_np[t, present, :])
+        _, d2 = _knn_indices(Xt, k=1, xp=xp)
+        if int(d2.shape[1]) == 0:
+            continue
+        nn_dists.append(float(asnumpy(xp.sqrt(d2[:, 0]).mean())))
+    median_nn = float(np.median(nn_dists)) if nn_dists else float("nan")
+    a_len = a_fraction * median_nn if np.isfinite(median_nn) else float("nan")
+
+    # Lag schedule.
+    track_lengths = df_vel.groupby("track_id")["timepoint"].agg(lambda s: s.max() - s.min())
+    max_track_span = int(track_lengths.max()) if len(track_lengths) > 0 else 0
+    lags = _logspace_lags(max(1, max_track_span // 2), n=15)
+
+    # MSD / cage-relative MSD.
+    msd_vals = _msd_curve(pos_xp, mask_xp, lags, xp)
+    crmsd_vals = _msd_curve(pos_xp, mask_xp, lags, xp, nbr_idx=nbr_idx, nbr_valid=nbr_valid)
+    alpha, logc = _robust_polyfit_loglog(lags.astype(float), msd_vals.astype(float))
+
+    # Non-Gaussian parameter at representative lags.
+    if len(lags) > 0:
+        rep_lags = np.unique(np.clip([1, max(1, int(len(lags) / 3)), int(lags[-1])], 1, int(lags[-1])))
+    else:
+        rep_lags = np.array([], dtype=int)
+    alpha2_curve = _non_gaussian_curve(pos_xp, mask_xp, rep_lags)
+    alpha2_vals = {f"L={int(lag)}": alpha2_curve[int(lag)] for lag in rep_lags}
+
+    # Velocity autocorrelation.
+    max_lag = min(int(lags[-1]), 50) if len(lags) > 0 else 10
+    vac_lags, vac = _vac_curve(vel_xp, mask_xp, max_lag=max_lag)
+
+    # Spatial velocity correlation.
+    if np.isfinite(median_nn) and median_nn > 0:
+        bins = np.linspace(0, 10 * median_nn, 21)
+    else:
+        bins = np.linspace(0, 100.0, 21)
+    rs = 0.5 * (bins[:-1] + bins[1:])
+    C_per_time = _spatial_velocity_correlation_per_time(pos_xp, vel_xp, mask_xp, bins, xp)
+    if C_per_time.size > 0 and np.any(np.isfinite(C_per_time)):
+        with np.errstate(invalid="ignore"):
+            import warnings
+
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", RuntimeWarning)
+                C_mean = np.nanmean(C_per_time, axis=0)
+    else:
+        C_mean = np.full(len(rs), np.nan)
+    xi_v = float("nan")
+    if np.any(np.isfinite(C_mean)):
+        below = np.where(C_mean < 1.0 / np.e)[0]
+        if len(below) > 0:
+            xi_v = float(rs[below[0]])
+
+    # Polarization per timepoint.
+    pol = _polarization_per_time(vel_xp, mask_xp, xp)
+
+    # T1-like neighbour exchange rate.
+    t1_rates = _t1_rate_per_time(nbr_idx, nbr_valid, mask_xp, xp)
+    t1_list: list[tuple[int, float]] = [
+        (int(times[t]), float(t1_rates[t])) for t in range(len(t1_rates)) if np.isfinite(t1_rates[t])
+    ]
+
+    # Q and chi4.
+    if np.isfinite(a_len) and a_len > 0 and len(lags) > 0:
+        Q_curve, Chi4_curve = _q_chi4_curves(pos_xp, mask_xp, a=a_len, lags=lags)
+    else:
+        Q_curve, Chi4_curve = ({}, {})
+
+    # ------------------------------------------------------------------
+    # NEW glassy-dynamics metrics: F_s(q*, lag), tau_alpha, Van Hove, xi_4
+    # ------------------------------------------------------------------
+    fs_vals: np.ndarray = np.array([])
+    tau_alpha_fs = float("nan")
+    tau_alpha_q = float("nan")
+    van_hove_per_lag: dict[int, dict[str, np.ndarray]] = {}
+    g4_per_lag: dict[int, np.ndarray] = {}
+    xi4_per_lag: dict[int, float] = {}
+    q_star = float("nan")
+    if "glassy_dynamics" in metric_families and len(lags) > 0:
+        if np.isfinite(median_nn) and median_nn > 0:
+            q_star = float(2.0 * np.pi / median_nn)
+            fs_vals = fs_curve(pos_xp, mask_xp, lags, q_star=q_star, xp=xp)
+            tau_alpha_fs = crossing_lag(lags.astype(float), fs_vals, 1.0 / np.e)
+        if Q_curve:
+            q_lags_arr = np.array(sorted(Q_curve.keys()), dtype=float)
+            q_vals_arr = np.array([Q_curve[int(L)] for L in q_lags_arr], dtype=float)
+            tau_alpha_q = crossing_lag(q_lags_arr, q_vals_arr, 1.0 / np.e)
+        # Van Hove + xi_4 at representative lags only.
+        if len(rep_lags) > 0 and np.isfinite(median_nn) and median_nn > 0:
+            vh_bins = np.linspace(0, 5.0 * median_nn, 41)
+            for L in rep_lags:
+                vh_counts = van_hove_histogram(pos_xp, mask_xp, int(L), vh_bins)
+                van_hove_per_lag[int(L)] = {
+                    "bin_edges": vh_bins,
+                    "counts": vh_counts,
+                }
+            if np.isfinite(a_len) and a_len > 0:
+                g4_bins = np.linspace(0, 6.0 * median_nn, 21)
+                for L in rep_lags:
+                    g4_curve, xi4 = g4_curve_and_xi(pos_xp, mask_xp, int(L), a=a_len, bins=g4_bins, xp=xp)
+                    g4_per_lag[int(L)] = g4_curve
+                    xi4_per_lag[int(L)] = xi4
+
+    # ------------------------------------------------------------------
+    # NEW kinematics: D_eff, tau_cage, persistence
+    # ------------------------------------------------------------------
+    tau_cage = float("nan")
+    d_eff = float("nan")
+    persistence_time = float("nan")
+    persistence_length = float("nan")
+    mean_speed = float(df_vel["v"].mean()) if len(df_vel) > 0 else float("nan")
+    if "kinematics" in metric_families:
+        tau_cage = tau_cage_from_msd(lags.astype(float), msd_vals)
+        d_eff = d_eff_from_msd(lags.astype(float), msd_vals, tau_cage)
+    if "collective_motion" in metric_families and len(vac_lags) > 0:
+        persistence_time, persistence_length = persistence_from_vac(vac_lags.astype(float), vac, mean_speed)
+
+    # Per-cell persistence ratio (path length / end-to-end displacement).
+    persistence_ratio = np.array([])
+    if "kinematics" in metric_families:
+        from bfs2.plugins._fluidization_kernels import persistence_ratio_per_cell
+
+        persistence_ratio = persistence_ratio_per_cell(pos_xp, mask_xp)
+
+    # ------------------------------------------------------------------
+    # NEW rearrangement: neighbour survival
+    # ------------------------------------------------------------------
+    neighbour_survival = np.array([])
+    if "rearrangement" in metric_families and len(lags) > 0:
+        neighbour_survival = neighbour_survival_curve(nbr_idx, nbr_valid, mask_xp, lags, xp)
+
+    # ------------------------------------------------------------------
+    # NEW velocity gradient: strain rate, vorticity, divergence
+    # ------------------------------------------------------------------
+    grad_results: dict[str, np.ndarray] = {}
+    if "velocity_gradient" in metric_families and len(times) > 0:
+        grad_results = velocity_gradient_per_cell(pos_xp, vel_xp, mask_xp, nbr_idx, nbr_valid, xp)
+
+    # ------------------------------------------------------------------
+    # NEW structural: g(r), Q_4/Q_6, local density
+    # ------------------------------------------------------------------
+    g_of_r = np.array([])
+    g_of_r_bins = np.array([])
+    q4_per_cell = np.array([])
+    q6_per_cell = np.array([])
+    local_density = np.array([])
+    if "structural" in metric_families and len(times) > 0:
+        if np.isfinite(median_nn) and median_nn > 0:
+            g_of_r_bins = np.linspace(0.5 * median_nn, 6.0 * median_nn, 41)
+            g_of_r = pair_correlation_per_time(pos_xp, mask_xp, g_of_r_bins, xp)
+        local_density = local_density_per_time(pos_xp, mask_xp, k=k_neighbors, xp=xp)
+        q4_per_cell = steinhardt_ql_per_cell(pos_xp, mask_xp, nbr_idx, nbr_valid, ell=4, xp=xp)
+        q6_per_cell = steinhardt_ql_per_cell(pos_xp, mask_xp, nbr_idx, nbr_valid, ell=6, xp=xp)
+
+    # Optional shape index (with NEW per-cell aspect ratio + nematic S).
+    shape_metrics = pd.DataFrame(
+        columns=["label", "volume", "surface_area", "shape_index", "aspect_ratio", "timepoint"]
+    )
+    nematic_S_per_time: list[tuple[int, float]] = []
+    do_shape = "shape" in metric_families and bool(cells_dir) and bool(cells_template)
+    if do_shape:
+        try:
+            from skimage.io import imread
+        except ImportError:
+            imread = None
+        if imread is not None:
+            for t in times:
+                try:
+                    name = cells_template.format(t=int(t))
+                except Exception:
+                    continue
+                fpath = os.path.join(cells_dir, name)
+                if os.path.exists(fpath):
+                    lbl = imread(fpath)
+                    if lbl.ndim > 3:
+                        lbl = lbl[..., 0]
+                    dfshape = _cell_shape_metrics_from_labels(lbl, voxel_zyx)
+                    # Aspect ratio + long-axis vector per cell.
+                    axes = []
+                    aspects = []
+                    for lab in dfshape["label"].astype(int).tolist():
+                        u, ar = cell_axes_from_label(lbl, label_id=lab, voxel_size=voxel_zyx)
+                        axes.append(u)
+                        aspects.append(ar)
+                    if len(dfshape) > 0:
+                        dfshape["aspect_ratio"] = aspects
+                        dfshape["timepoint"] = int(t)
+                        shape_metrics = pd.concat([shape_metrics, dfshape], ignore_index=True)
+                        if axes:
+                            S = nematic_order_from_axes(np.asarray(axes))
+                            nematic_S_per_time.append((int(t), S))
+            if len(shape_metrics) > 0:
+                shape_metrics.to_csv(tables_dir / "cell_shape_metrics.csv", index=False)
+
+    # Summary JSON.
+    def _safe_float(v: Any) -> Any:
+        """JSON-safe coercion: returns the float if finite, else None."""
+        if isinstance(v, (int, float)) and np.isfinite(v):
+            return float(v)
+        return None
+
+    # Shape index summary statistics + p_0 jamming classification.
+    shape_summary_stats = shape_index_summary(shape_metrics)
+
+    # ------------------------------------------------------------------
+    # NEW (v3.1): diagnostics + velocity PDF + VAC variants + geodesic +
+    # extras (eccentricity, drift fraction, Helmholtz, orientation corr)
+    # ------------------------------------------------------------------
+    from bfs2.plugins._fluidization_geometry import (
+        helmholtz_decompose_latlon,
+    )
+    from bfs2.plugins._fluidization_kernels import (
+        apparent_drift_fraction_per_time,
+        c_long_geodesic,
+        cumulative_matched_translation,
+        geodesic_correlation,
+        spherical_flow_field,
+        spheroid_eccentricity_per_time,
+        velocity_orientation_correlation,
+        velocity_pdf,
+    )
+
+    diag_paths: dict[str, Path] = {}
+
+    # Velocity PDF (CSV always; cheap).
+    speed_max = float(df_vel["v"].max()) if len(df_vel) else 1.0
+    pdf_bins = np.linspace(0.0, max(speed_max * 1.1, 1e-6), 41)
+    pdf_centres, pdf_density = velocity_pdf(df_vel, pdf_bins)
+    pdf_csv = tables_dir / "velocity_pdf.csv"
+    pd.DataFrame({"speed": pdf_centres, "density": pdf_density}).to_csv(pdf_csv, index=False)
+    diag_paths["velocity_pdf_csv"] = pdf_csv
+
+    # Diagnostics.
+    cumulative_translation = np.zeros((0, 3), dtype=float)
+    drift_fraction = np.array([], dtype=float)
+    eccentricity = np.zeros((0, 4), dtype=float)
+    if "diagnostics" in metric_families:
+        cumulative_translation = cumulative_matched_translation(pos_xp, mask_xp)
+        ct_csv = tables_dir / "cumulative_translation.csv"
+        pd.DataFrame(
+            {
+                "timepoint": [int(t) for t in times],
+                "cum_dz": cumulative_translation[:, 0],
+                "cum_dy": cumulative_translation[:, 1],
+                "cum_dx": cumulative_translation[:, 2],
+            }
+        ).to_csv(ct_csv, index=False)
+        diag_paths["cumulative_translation_csv"] = ct_csv
+
+        drift_fraction = apparent_drift_fraction_per_time(vel_xp, mask_xp, xp)
+        adf_csv = tables_dir / "apparent_drift_fraction.csv"
+        pd.DataFrame({"timepoint": [int(t) for t in times], "apparent_drift_fraction": drift_fraction}).to_csv(
+            adf_csv, index=False
+        )
+        diag_paths["apparent_drift_fraction_csv"] = adf_csv
+
+        eccentricity = spheroid_eccentricity_per_time(pos_xp, mask_xp)
+        ecc_csv = tables_dir / "spheroid_eccentricity_per_time.csv"
+        pd.DataFrame(
+            {
+                "timepoint": [int(t) for t in times],
+                "lambda1": eccentricity[:, 0],
+                "lambda2": eccentricity[:, 1],
+                "lambda3": eccentricity[:, 2],
+                "eccentricity": eccentricity[:, 3],
+            }
+        ).to_csv(ecc_csv, index=False)
+        diag_paths["spheroid_eccentricity_csv"] = ecc_csv
+
+        # Distance-to-sphere histogram heatmap (frame x bins).
+        if fit_sphere_flag and "distance_to_sphere" in df.columns:
+            d2s_bins = np.linspace(-30.0, 30.0, 31)
+            d2s_centres = 0.5 * (d2s_bins[:-1] + d2s_bins[1:])
+            heatmap = np.zeros((len(times), len(d2s_centres)), dtype=float)
+            for ti, t in enumerate(times):
+                vals = df.loc[df["timepoint"] == int(t), "distance_to_sphere"].to_numpy()
+                vals = vals[np.isfinite(vals)]
+                if vals.size == 0:
+                    continue
+                hist, _ = np.histogram(vals, bins=d2s_bins, density=True)
+                heatmap[ti] = hist
+            d2s_csv = tables_dir / "distance_to_sphere_histogram.csv"
+            wide = pd.DataFrame(heatmap, columns=[f"bin_{i}" for i in range(len(d2s_centres))])
+            wide.insert(0, "timepoint", [int(t) for t in times])
+            wide.to_csv(d2s_csv, index=False)
+            diag_paths["distance_to_sphere_histogram_csv"] = d2s_csv
+
+    # VAC variants: (raw | drift-removed) x (all | min-track-length).
+    vac_variants = {}
+    if "collective_motion" in metric_families:
+        # Already have drift-corrected vac (computed earlier as `vac`).
+        vac_variants["vac_corr_all"] = vac
+        # Raw VAC: build vel tensor from RAW (z, y, x) deltas (re-use _compute_velocities
+        # by temporarily aliasing _corr to raw).
+        df_raw = df.copy()
+        df_raw["z_corr"] = df_raw["z"]
+        df_raw["y_corr"] = df_raw["y"]
+        df_raw["x_corr"] = df_raw["x"]
+        # Need erz, ery, erx so _compute_velocities works.
+        df_raw_corr = _spherical_decompose(df_raw, center=center)
+        df_raw_vel = _compute_velocities(df_raw_corr, dt=1.0)
+        _, _, vel_raw_np, _ = _build_position_tensor(df_raw_vel, cols=("vz", "vy", "vx"))
+        vel_raw_np = np.where(mask_np[..., None], np.nan_to_num(vel_raw_np, nan=0.0), 0.0)
+        vel_raw_xp = xp.asarray(vel_raw_np)
+        _, vac_raw_all = _vac_curve(vel_raw_xp, mask_xp, max_lag=max_lag)
+        vac_variants["vac_raw_all"] = vac_raw_all
+
+        # Long-track filtering.
+        if vac_min_track_length > 0:
+            track_lengths_full = df_vel.groupby("track_id").size()
+            long_tids = set(track_lengths_full[track_lengths_full >= vac_min_track_length].index.astype(int))
+            if long_tids:
+                _tids_sorted = sorted(df_vel["track_id"].unique())
+                tid_idx = {int(tid): i for i, tid in enumerate(_tids_sorted)}
+                long_cols = np.array([tid_idx[t] for t in long_tids if t in tid_idx], dtype=int)
+                long_mask = np.zeros_like(mask_np)
+                long_mask[:, long_cols] = mask_np[:, long_cols]
+                long_mask_xp = xp.asarray(long_mask)
+                _, vac_corr_long = _vac_curve(vel_xp, long_mask_xp, max_lag=max_lag)
+                _, vac_raw_long = _vac_curve(vel_raw_xp, long_mask_xp, max_lag=max_lag)
+                vac_variants["vac_corr_long"] = vac_corr_long
+                vac_variants["vac_raw_long"] = vac_raw_long
+
+        vac_csv = tables_dir / "vac_variants.csv"
+        df_vac = pd.DataFrame({"lag": vac_lags})
+        for k, v in vac_variants.items():
+            df_vac[k] = v
+        df_vac.to_csv(vac_csv, index=False)
+        diag_paths["vac_variants_csv"] = vac_csv
+
+    # Velocity-orientation correlation (cheap; doesn't require sphere).
+    orient_corr = np.array([])
+    orient_bins = np.array([])
+    if "collective_motion" in metric_families and np.isfinite(median_nn) and median_nn > 0:
+        orient_bins = np.linspace(0, 10 * median_nn, 21)
+        orient_corr = velocity_orientation_correlation(pos_xp, vel_xp, mask_xp, orient_bins, xp)
+        oc_csv = tables_dir / "velocity_orientation_correlation.csv"
+        oc_centres = 0.5 * (orient_bins[:-1] + orient_bins[1:])
+        pd.DataFrame({"r": oc_centres, "cos_theta": orient_corr}).to_csv(oc_csv, index=False)
+        diag_paths["velocity_orientation_correlation_csv"] = oc_csv
+
+    # Spherical / geodesic metrics.
+    geodesic_results: dict[str, Any] = {}
+    if "spherical" in metric_families and fit_sphere_flag and sphere_per_time:
+        # Build per-timepoint position/velocity arrays + centres + radii.
+        pos_per_t: list[np.ndarray] = []
+        vel_per_t: list[np.ndarray] = []
+        centres_per_t: list[np.ndarray] = []
+        radii_per_t: list[float] = []
+        sphere_lookup = {int(s["timepoint"]): s for s in sphere_per_time}
+        for ti, t in enumerate(times):
+            present = mask_np[ti]
+            X = pos_np[ti, present, :]
+            V = vel_np[ti, present, :]
+            s = sphere_lookup.get(int(t))
+            if s is None or not np.isfinite(s["radius"]) or s["radius"] <= 0:
+                continue
+            pos_per_t.append(X)
+            vel_per_t.append(V)
+            centres_per_t.append(np.array([s["centre_z"], s["centre_y"], s["centre_x"]]))
+            radii_per_t.append(float(s["radius"]))
+
+        if pos_per_t:
+            mean_R = float(np.mean(radii_per_t))
+            geo_bins = np.linspace(0.0, np.pi * mean_R, 31)  # 0 -> half-circumference
+            cvv_geo = geodesic_correlation(pos_per_t, vel_per_t, centres_per_t, radii_per_t, geo_bins, mode="Cvv")
+            g_geo = geodesic_correlation(pos_per_t, vel_per_t, centres_per_t, radii_per_t, geo_bins, mode="g")
+            cl_geo = c_long_geodesic(pos_per_t, vel_per_t, centres_per_t, radii_per_t, geo_bins)
+            centres = 0.5 * (geo_bins[:-1] + geo_bins[1:])
+            cvv_geo_csv = tables_dir / "Cvv_geodesic.csv"
+            pd.DataFrame({"s": centres, "Cvv": cvv_geo}).to_csv(cvv_geo_csv, index=False)
+            diag_paths["Cvv_geodesic_csv"] = cvv_geo_csv
+
+            g_geo_csv = tables_dir / "g_of_r_geodesic.csv"
+            pd.DataFrame({"s": centres, "g_s": g_geo}).to_csv(g_geo_csv, index=False)
+            diag_paths["g_of_r_geodesic_csv"] = g_geo_csv
+
+            cl_geo_csv = tables_dir / "C_long_geodesic.csv"
+            pd.DataFrame({"s": centres, "C_long": cl_geo}).to_csv(cl_geo_csv, index=False)
+            diag_paths["C_long_geodesic_csv"] = cl_geo_csv
+
+            # Spherical flow field: regrid + Helmholtz decomposition.
+            sff = spherical_flow_field(pos_per_t, vel_per_t, centres_per_t, n_lat=18, n_lon=36)
+            # Per-frame flow fields for the streamline animation.
+            sff_per_frame: list[dict[str, np.ndarray]] = []
+            for X_t, V_t, C_t in zip(pos_per_t, vel_per_t, centres_per_t, strict=False):
+                sff_per_frame.append(spherical_flow_field([X_t], [V_t], [C_t], n_lat=18, n_lon=36))
+            sff_long = []
+            for i, lat in enumerate(sff["lats"]):
+                for j, lon in enumerate(sff["lons"]):
+                    sff_long.append(
+                        {
+                            "latitude": float(lat),
+                            "longitude": float(lon),
+                            "v_lat": float(sff["v_lat_mean"][i, j]),
+                            "v_lon": float(sff["v_lon_mean"][i, j]),
+                            "magnitude": float(sff["magnitude"][i, j]),
+                            "angle_rad": float(sff["angle_rad"][i, j]),
+                        }
+                    )
+            sff_csv = tables_dir / "spherical_flow_field.csv"
+            pd.DataFrame(sff_long).to_csv(sff_csv, index=False)
+            diag_paths["spherical_flow_field_csv"] = sff_csv
+
+            # Helmholtz decomposition of the time-averaged tangent flow.
+            v_lat_filled = np.nan_to_num(sff["v_lat_mean"], nan=0.0)
+            v_lon_filled = np.nan_to_num(sff["v_lon_mean"], nan=0.0)
+            div, curl = helmholtz_decompose_latlon(v_lat_filled, v_lon_filled, sff["lats"], sff["lons"], mean_R)
+            helm_long = []
+            for i, lat in enumerate(sff["lats"]):
+                for j, lon in enumerate(sff["lons"]):
+                    helm_long.append(
+                        {
+                            "latitude": float(lat),
+                            "longitude": float(lon),
+                            "divergence": float(div[i, j]),
+                            "curl": float(curl[i, j]),
+                        }
+                    )
+            helm_csv = tables_dir / "helmholtz_decomposition.csv"
+            pd.DataFrame(helm_long).to_csv(helm_csv, index=False)
+            diag_paths["helmholtz_csv"] = helm_csv
+
+            geodesic_results = {
+                "Cvv_geodesic": (centres, cvv_geo),
+                "g_geodesic": (centres, g_geo),
+                "C_long_geodesic": (centres, cl_geo),
+                "spherical_flow_field": sff,
+                "spherical_flow_field_per_frame": sff_per_frame,
+                "times_for_frames": [int(t) for t in times if t in [int(s["timepoint"]) for s in sphere_per_time]],
+                "helmholtz_div": div,
+                "helmholtz_curl": curl,
+                "mean_R": mean_R,
+            }
+
+    summary = {
+        # Kinematics.
+        "alpha_from_MSD": _safe_float(alpha),
+        "c_from_MSD": _safe_float(float(np.exp(logc))) if np.isfinite(logc) else None,
+        "D_eff": _safe_float(d_eff),
+        "tau_cage": _safe_float(tau_cage),
+        # Glassy dynamics.
+        "tau_alpha_from_Fs": _safe_float(tau_alpha_fs),
+        "tau_alpha_from_Q": _safe_float(tau_alpha_q),
+        "fs_qstar": _safe_float(q_star),
+        "xi4_per_lag": {str(k): _safe_float(v) for k, v in xi4_per_lag.items()},
+        "representative_alpha2": {k: _safe_float(v) for k, v in alpha2_vals.items()},
+        # Collective motion.
+        "median_nn_distance": _safe_float(median_nn),
+        "a_length_for_Q": _safe_float(a_len),
+        "xi_v_correlation_length": _safe_float(xi_v),
+        "persistence_time": _safe_float(persistence_time),
+        "persistence_length": _safe_float(persistence_length),
+        "mean_speed": _safe_float(mean_speed),
+        # Velocity gradient (whole-spheroid means).
+        "mean_divergence": (
+            _safe_float(float(np.nanmean(grad_results["divergence_per_cell"])))
+            if "divergence_per_cell" in grad_results
+            else None
+        ),
+        "mean_shear_rate": (
+            _safe_float(float(np.nanmean(grad_results["shear_rate_per_cell"])))
+            if "shear_rate_per_cell" in grad_results
+            else None
+        ),
+        "mean_vorticity_magnitude": (
+            _safe_float(float(np.nanmean(grad_results["vorticity_magnitude_per_cell"])))
+            if "vorticity_magnitude_per_cell" in grad_results
+            else None
+        ),
+        "mean_vorticity_z": (
+            _safe_float(float(np.nanmean(grad_results["vorticity_z_per_cell"])))
+            if "vorticity_z_per_cell" in grad_results
+            else None
+        ),
+        # Structural.
+        "mean_local_density": (_safe_float(float(np.nanmean(local_density))) if local_density.size else None),
+        "mean_Q4": _safe_float(float(np.nanmean(q4_per_cell))) if q4_per_cell.size else None,
+        "mean_Q6": _safe_float(float(np.nanmean(q6_per_cell))) if q6_per_cell.size else None,
+        # Shape physics.
+        **{k: _safe_float(v) if isinstance(v, float) else v for k, v in shape_summary_stats.items()},
+        # Sphere geometry (NEW v3.1).
+        "fit_sphere": fit_sphere_flag,
+        "max_off_sphere_um": max_off_sphere,
+        "n_outliers_dropped": int(
+            (tables_dir / "outlier_filter_log.csv").exists()
+            and pd.read_csv(tables_dir / "outlier_filter_log.csv").shape[0]
+            or 0
+        ),
+        "mean_sphere_radius": (
+            _safe_float(float(sphere_df["radius"].mean())) if len(sphere_df) and "radius" in sphere_df.columns else None
+        ),
+        "mean_surface_density": (
+            _safe_float(float(sphere_df["surface_density"].mean()))
+            if len(sphere_df) and "surface_density" in sphere_df.columns
+            else None
+        ),
+        "mean_volume_density": (
+            _safe_float(float(sphere_df["volume_density"].mean()))
+            if len(sphere_df) and "volume_density" in sphere_df.columns
+            else None
+        ),
+        # Drift diagnostics (NEW v3.1).
+        "drift_removal_mode": drift_mode,
+        "reference_track_ids": reference_track_ids,
+        "mean_apparent_drift_fraction": (
+            _safe_float(float(np.nanmean(drift_fraction)))
+            if drift_fraction.size and np.any(np.isfinite(drift_fraction))
+            else None
+        ),
+        "total_cumulative_translation": (
+            [
+                _safe_float(float(cumulative_translation[-1, 0])),
+                _safe_float(float(cumulative_translation[-1, 1])),
+                _safe_float(float(cumulative_translation[-1, 2])),
+            ]
+            if cumulative_translation.size
+            else None
+        ),
+        "mean_eccentricity": (
+            _safe_float(float(np.nanmean(eccentricity[:, 3])))
+            if eccentricity.size and eccentricity.shape[1] >= 4
+            else None
+        ),
+        "vac_min_track_length": vac_min_track_length,
+        "median_persistence_ratio": (
+            _safe_float(float(np.nanmedian(persistence_ratio)))
+            if persistence_ratio.size and np.any(np.isfinite(persistence_ratio))
+            else None
+        ),
+        # Spherical (NEW v3.1).
+        "sphere_mean_R_for_geodesic": _safe_float(geodesic_results.get("mean_R", float("nan")))
+        if geodesic_results
+        else None,
+        "tangent_divergence_rms": (
+            _safe_float(float(np.sqrt(np.nanmean(geodesic_results["helmholtz_div"] ** 2))))
+            if geodesic_results
+            else None
+        ),
+        "tangent_curl_rms": (
+            _safe_float(float(np.sqrt(np.nanmean(geodesic_results["helmholtz_curl"] ** 2))))
+            if geodesic_results
+            else None
+        ),
+        # Provenance.
+        "metric_families_computed": sorted(metric_families),
+        "timepoints_analyzed": int(len(times)),
+        "total_tracks": int(df_vel["track_id"].nunique()),
+        "voxel_size_zyx_um": list(voxel_zyx),
+    }
+    summary_json_path = metadata_dir / "metrics_summary.json"
+    with open(summary_json_path, "w") as f:
+        json.dump(summary, f, indent=2)
+
+    timeseries_csvs: dict[str, Path] = {}
+
+    pol_csv = tables_dir / "polarization_timeseries.csv"
+    pd.DataFrame({"timepoint": [int(t) for t in times], "polarization": pol.tolist()}).to_csv(pol_csv, index=False)
+    timeseries_csvs["polarization_csv"] = pol_csv
+
+    if len(t1_list) > 0:
+        t1_csv = tables_dir / "t1_rate_timeseries.csv"
+        pd.DataFrame(t1_list, columns=["timepoint", "t1_rate"]).to_csv(t1_csv, index=False)
+        timeseries_csvs["t1_rate_csv"] = t1_csv
+
+    if len(shape_metrics) > 0 and "shape_index" in shape_metrics.columns:
+        si_summary = shape_metrics.groupby("timepoint")["shape_index"].agg(["mean", "median", "std"]).reset_index()
+        si_csv = tables_dir / "shape_index_summary.csv"
+        si_summary.to_csv(si_csv, index=False)
+        timeseries_csvs["shape_index_csv"] = si_csv
+
+    if nematic_S_per_time:
+        nem_csv = tables_dir / "nematic_order_S_per_time.csv"
+        pd.DataFrame(nematic_S_per_time, columns=["timepoint", "S"]).to_csv(nem_csv, index=False)
+        timeseries_csvs["nematic_S_csv"] = nem_csv
+
+    if fs_vals.size:
+        fs_csv = tables_dir / "fs_curve.csv"
+        pd.DataFrame({"lag": lags, "F_s": fs_vals}).to_csv(fs_csv, index=False)
+        timeseries_csvs["fs_csv"] = fs_csv
+
+    if van_hove_per_lag:
+        for L, vh in van_hove_per_lag.items():
+            edges = vh["bin_edges"]
+            counts = vh["counts"]
+            centres = 0.5 * (edges[:-1] + edges[1:])
+            vh_csv = tables_dir / f"van_hove_lag_{L}.csv"
+            pd.DataFrame({"r": centres, "P_dr": counts}).to_csv(vh_csv, index=False)
+            timeseries_csvs[f"van_hove_lag_{L}_csv"] = vh_csv
+
+    if g4_per_lag:
+        # All G4 curves share the same bins.
+        g4_centres = 0.5 * (np.linspace(0, 6.0 * median_nn, 21)[:-1] + np.linspace(0, 6.0 * median_nn, 21)[1:])
+        for L, gvals in g4_per_lag.items():
+            g4_csv = tables_dir / f"g4_lag_{L}.csv"
+            pd.DataFrame({"r": g4_centres, "G4": gvals}).to_csv(g4_csv, index=False)
+            timeseries_csvs[f"g4_lag_{L}_csv"] = g4_csv
+
+    if neighbour_survival.size:
+        ns_csv = tables_dir / "neighbour_survival.csv"
+        pd.DataFrame({"lag": lags, "survival": neighbour_survival}).to_csv(ns_csv, index=False)
+        timeseries_csvs["neighbour_survival_csv"] = ns_csv
+
+    if g_of_r.size:
+        gr_centres = 0.5 * (g_of_r_bins[:-1] + g_of_r_bins[1:])
+        gr_csv = tables_dir / "g_of_r.csv"
+        pd.DataFrame({"r": gr_centres, "g_r": g_of_r}).to_csv(gr_csv, index=False)
+        timeseries_csvs["g_of_r_csv"] = gr_csv
+
+    if grad_results:
+        # Append per-cell mean of velocity-gradient diagnostics to tracks CSV.
+        ext_df = df_vel.copy()
+        tid_arr = np.array(sorted(df_vel["track_id"].unique()))
+        for col, arr in grad_results.items():
+            with np.errstate(invalid="ignore"):
+                import warnings as _warn
+
+                with _warn.catch_warnings():
+                    _warn.simplefilter("ignore", RuntimeWarning)
+                    per_cell = np.nanmean(arr, axis=0)
+            mapping = dict(zip(tid_arr, per_cell, strict=False))
+            ext_df[col] = ext_df["track_id"].map(mapping)
+        ext_df.to_csv(tracks_csv, index=False)
+
+    # Append local density, Steinhardt Q_l, and persistence ratio per cell.
+    if local_density.size or q4_per_cell.size or q6_per_cell.size or persistence_ratio.size:
+        ext_df = pd.read_csv(tracks_csv) if tracks_csv.exists() else df_vel.copy()
+        tid_arr = np.array(sorted(df_vel["track_id"].unique()))
+        if local_density.size:
+            ext_df["local_density"] = ext_df["track_id"].map(dict(zip(tid_arr, local_density, strict=False)))
+        if q4_per_cell.size:
+            ext_df["Q4"] = ext_df["track_id"].map(dict(zip(tid_arr, q4_per_cell, strict=False)))
+        if q6_per_cell.size:
+            ext_df["Q6"] = ext_df["track_id"].map(dict(zip(tid_arr, q6_per_cell, strict=False)))
+        if persistence_ratio.size:
+            ext_df["persistence_ratio"] = ext_df["track_id"].map(dict(zip(tid_arr, persistence_ratio, strict=False)))
+        ext_df.to_csv(tracks_csv, index=False)
+
+    # Fold the v3.1 diagnostic / spherical CSVs into the unified output map.
+    timeseries_csvs.update(diag_paths)
+    if (tables_dir / "sphere_fit_per_time.csv").exists():
+        timeseries_csvs["sphere_fit_per_time_csv"] = tables_dir / "sphere_fit_per_time.csv"
+    if (tables_dir / "outlier_filter_log.csv").exists():
+        timeseries_csvs["outlier_filter_log_csv"] = tables_dir / "outlier_filter_log.csv"
+
+    return {
+        "tracks_csv_path": tracks_csv,
+        "summary_json_path": summary_json_path,
+        "summary": summary,
+        "timeseries_csvs": timeseries_csvs,
+        "msd_lags": lags,
+        "msd_vals": msd_vals,
+        "crmsd_vals": crmsd_vals,
+        "alpha2_vals": alpha2_vals,
+        "vac_lags": vac_lags,
+        "vac": vac,
+        "rs": rs,
+        "C_mean": C_mean,
+        "times_sorted": [int(t) for t in times],
+        "pol_list": pol.tolist(),
+        "t1_list": t1_list,
+        "Q_curve": Q_curve,
+        "Chi4_curve": Chi4_curve,
+        "shape_metrics": shape_metrics,
+        # NEW
+        "fs_lags": lags,
+        "fs_vals": fs_vals,
+        "van_hove_per_lag": van_hove_per_lag,
+        "g4_per_lag": g4_per_lag,
+        "xi4_per_lag": xi4_per_lag,
+        "neighbour_survival": neighbour_survival,
+        "g_of_r": g_of_r,
+        "g_of_r_bins": g_of_r_bins,
+        "q4_per_cell": q4_per_cell,
+        "q6_per_cell": q6_per_cell,
+        "local_density": local_density,
+        "grad_results": grad_results,
+        "nematic_S_per_time": nematic_S_per_time,
+        # NEW v3.1
+        "sphere_per_time": sphere_per_time,
+        "cumulative_translation": cumulative_translation,
+        "drift_fraction": drift_fraction,
+        "eccentricity": eccentricity,
+        "vac_variants": vac_variants,
+        "orient_corr": orient_corr,
+        "orient_bins": orient_bins,
+        "geodesic_results": geodesic_results,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Visualization
+# ---------------------------------------------------------------------------
+
+
+def _generate_all_figures(
+    results: dict[str, Any],
+    dpi: int,
+    output_dir: Path,
+    video_options: dict[str, bool] | None = None,
+) -> dict[str, Path]:
+    """Render every metric / diagnostic plot from the analysis result dict.
+
+    Writes PNGs (one per metric) plus optional streamline videos to
+    ``output_dir``. Returns a name -> Path map of every artifact produced.
+    Honours the ``video_options`` checkbox dict (``gif``, ``mp4``,
+    ``sphere3d``); when None, defaults to GIF only.
+    """
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    paths: dict[str, Path] = {}
+
+    lags = results["msd_lags"]
+    msd_vals = results["msd_vals"]
+    crmsd_vals = results["crmsd_vals"]
+
+    if len(lags) > 0:
+        fig, ax = plt.subplots()
+        ax.loglog(lags, msd_vals, marker="o")
+        ax.set_xlabel("lag (frames)")
+        ax.set_ylabel("MSD (um^2)")
+        ax.set_title("Mean Squared Displacement")
+        p = output_dir / "msd.png"
+        fig.savefig(p, dpi=dpi, bbox_inches="tight")
+        plt.close(fig)
+        paths["msd_plot"] = p
+
+        fig, ax = plt.subplots()
+        ax.loglog(lags, crmsd_vals, marker="o")
+        ax.set_xlabel("lag (frames)")
+        ax.set_ylabel("crMSD (um^2)")
+        ax.set_title("Cage-relative MSD")
+        p = output_dir / "crmsd.png"
+        fig.savefig(p, dpi=dpi, bbox_inches="tight")
+        plt.close(fig)
+        paths["crmsd_plot"] = p
+
+    alpha2_vals = results["alpha2_vals"]
+    if len(alpha2_vals) > 0:
+        xs = np.arange(len(alpha2_vals))
+        ys = np.array(list(alpha2_vals.values()), dtype=float)
+        fig, ax = plt.subplots()
+        ax.bar(xs, ys)
+        ax.set_xticks(xs)
+        ax.set_xticklabels(list(alpha2_vals.keys()), rotation=45)
+        ax.set_ylabel("Non-Gaussian parameter alpha2")
+        ax.set_title("Van Hove tails (alpha2)")
+        p = output_dir / "alpha2.png"
+        fig.savefig(p, dpi=dpi, bbox_inches="tight")
+        plt.close(fig)
+        paths["alpha2_plot"] = p
+
+    vac_lags = results["vac_lags"]
+    vac = results["vac"]
+    fig, ax = plt.subplots()
+    ax.plot(vac_lags, vac, marker="o")
+    ax.set_xlabel("lag (frames)")
+    ax.set_ylabel("C_v(tau)")
+    ax.set_title("Velocity Autocorrelation")
+    p = output_dir / "vel_autocorr.png"
+    fig.savefig(p, dpi=dpi, bbox_inches="tight")
+    plt.close(fig)
+    paths["vac_plot"] = p
+
+    rs = results["rs"]
+    C_mean = results["C_mean"]
+    fig, ax = plt.subplots()
+    ax.plot(rs, C_mean, marker="o")
+    ax.set_xlabel("r (um)")
+    ax.set_ylabel("Cvv(r)")
+    ax.set_title("Spatial Velocity Correlation (mean over time)")
+    p = output_dir / "spatial_vel_corr.png"
+    fig.savefig(p, dpi=dpi, bbox_inches="tight")
+    plt.close(fig)
+    paths["spatial_vel_corr_plot"] = p
+
+    times_sorted = results["times_sorted"]
+    pol_list = results["pol_list"]
+    if len(pol_list) > 0:
+        fig, ax = plt.subplots()
+        ax.plot(times_sorted[: len(pol_list)], pol_list, marker="o")
+        ax.set_xlabel("timepoint")
+        ax.set_ylabel("Polarization P")
+        ax.set_title("Polarization over time")
+        p = output_dir / "polarization_over_time.png"
+        fig.savefig(p, dpi=dpi, bbox_inches="tight")
+        plt.close(fig)
+        paths["polarization_plot"] = p
+
+    t1_list = results["t1_list"]
+    if len(t1_list) > 0:
+        tt = [t for t, _ in t1_list]
+        rr = [r for _, r in t1_list]
+        fig, ax = plt.subplots()
+        ax.plot(tt, rr, marker="o")
+        ax.set_xlabel("timepoint")
+        ax.set_ylabel("T1-like rate (per cell)")
+        ax.set_title("Neighbor exchange rate over time")
+        p = output_dir / "t1_rate_over_time.png"
+        fig.savefig(p, dpi=dpi, bbox_inches="tight")
+        plt.close(fig)
+        paths["t1_rate_plot"] = p
+
+    Q_curve = results["Q_curve"]
+    Chi4_curve = results["Chi4_curve"]
+    if len(Q_curve) > 0:
+        Lx = np.array(sorted(Q_curve.keys()))
+        Qy = np.array([Q_curve[lag] for lag in Lx], dtype=float)
+        fig, ax = plt.subplots()
+        ax.plot(Lx, Qy, marker="o")
+        ax.set_xlabel("lag (frames)")
+        ax.set_ylabel("Q(a, dt)")
+        ax.set_title("Self-overlap order parameter")
+        p = output_dir / "Q_curve.png"
+        fig.savefig(p, dpi=dpi, bbox_inches="tight")
+        plt.close(fig)
+        paths["Q_plot"] = p
+
+    if len(Chi4_curve) > 0:
+        Lx = np.array(sorted(Chi4_curve.keys()))
+        Cy = np.array([Chi4_curve[lag] for lag in Lx], dtype=float)
+        fig, ax = plt.subplots()
+        ax.plot(Lx, Cy, marker="o")
+        ax.set_xlabel("lag (frames)")
+        ax.set_ylabel("chi4(dt)")
+        ax.set_title("Four-point susceptibility")
+        p = output_dir / "chi4_curve.png"
+        fig.savefig(p, dpi=dpi, bbox_inches="tight")
+        plt.close(fig)
+        paths["chi4_plot"] = p
+
+    shape_metrics = results["shape_metrics"]
+    if len(shape_metrics) > 0 and "shape_index" in shape_metrics.columns:
+        g = shape_metrics.groupby("timepoint")["shape_index"].agg(["mean", "median"]).reset_index()
+        fig, ax = plt.subplots()
+        ax.plot(g["timepoint"].values, g["mean"].values, marker="o", label="mean")
+        ax.plot(g["timepoint"].values, g["median"].values, marker="o", label="median")
+        ax.set_xlabel("timepoint")
+        ax.set_ylabel("shape index")
+        ax.set_title("Shape index over time")
+        ax.legend()
+        p = output_dir / "shape_index_over_time.png"
+        fig.savefig(p, dpi=dpi, bbox_inches="tight")
+        plt.close(fig)
+        paths["shape_index_plot"] = p
+
+    # ------------------------------------------------------------------
+    # v3.1 plots: PDF, cumulative translation, sphere/N(t), drift fraction,
+    # eccentricity, F_s, VAC variants, geodesic Cvv / g(s) / C_long,
+    # spherical flow field, Helmholtz divergence/curl maps, orientation corr.
+    # ------------------------------------------------------------------
+    times_sorted = results.get("times_sorted", [])
+    sphere_per_time = results.get("sphere_per_time", [])
+    cumulative_translation = results.get("cumulative_translation", np.zeros((0, 3)))
+    drift_fraction = results.get("drift_fraction", np.array([]))
+    eccentricity = results.get("eccentricity", np.zeros((0, 4)))
+    vac_variants = results.get("vac_variants", {})
+    orient_corr = results.get("orient_corr", np.array([]))
+    orient_bins = results.get("orient_bins", np.array([]))
+    geo = results.get("geodesic_results", {})
+    fs_lags = results.get("fs_lags", np.array([]))
+    fs_vals = results.get("fs_vals", np.array([]))
+
+    # Velocity PDF -- always plotted.
+    pdf_path = output_dir.parent / "tables" / "velocity_pdf.csv"
+    if pdf_path.exists():
+        try:
+            import pandas as pd
+
+            df_pdf = pd.read_csv(pdf_path)
+            fig, ax = plt.subplots()
+            ax.plot(df_pdf["speed"], df_pdf["density"], marker="o")
+            ax.set_xlabel("speed (um / frame)")
+            ax.set_ylabel("density")
+            ax.set_title("Velocity PDF")
+            p = output_dir / "velocity_pdf.png"
+            fig.savefig(p, dpi=dpi, bbox_inches="tight")
+            plt.close(fig)
+            paths["velocity_pdf_plot"] = p
+        except Exception:
+            pass
+
+    # Sphere radius vs N(t) overlay.
+    if sphere_per_time:
+        ts = [s["timepoint"] for s in sphere_per_time]
+        radii = [s["radius"] for s in sphere_per_time]
+        ns = [s["n_cells"] for s in sphere_per_time]
+        fig, ax1 = plt.subplots()
+        ax1.plot(ts, radii, marker="o", color="C0", label="radius")
+        ax1.set_xlabel("timepoint")
+        ax1.set_ylabel("sphere radius (um)", color="C0")
+        ax1.tick_params(axis="y", labelcolor="C0")
+        ax2 = ax1.twinx()
+        ax2.plot(ts, ns, marker="s", color="C1", label="n cells")
+        ax2.set_ylabel("n cells", color="C1")
+        ax2.tick_params(axis="y", labelcolor="C1")
+        fig.suptitle("Sphere radius and cell count over time")
+        p = output_dir / "sphere_radius_vs_N.png"
+        fig.savefig(p, dpi=dpi, bbox_inches="tight")
+        plt.close(fig)
+        paths["sphere_radius_plot"] = p
+
+    # Cumulative matched-cell translation diagnostic.
+    if cumulative_translation.size and len(times_sorted) == cumulative_translation.shape[0]:
+        fig, ax = plt.subplots()
+        ax.plot(times_sorted, cumulative_translation[:, 0], label="sum dz")
+        ax.plot(times_sorted, cumulative_translation[:, 1], label="sum dy")
+        ax.plot(times_sorted, cumulative_translation[:, 2], label="sum dx")
+        ax.set_xlabel("timepoint")
+        ax.set_ylabel("cumulative translation (um)")
+        ax.set_title("Cumulative matched-cell mean translation")
+        ax.legend()
+        p = output_dir / "cumulative_translation.png"
+        fig.savefig(p, dpi=dpi, bbox_inches="tight")
+        plt.close(fig)
+        paths["cumulative_translation_plot"] = p
+
+    # Apparent drift fraction over time.
+    if drift_fraction.size and len(times_sorted) == drift_fraction.size:
+        fig, ax = plt.subplots()
+        ax.plot(times_sorted, drift_fraction, marker="o")
+        ax.set_xlabel("timepoint")
+        ax.set_ylabel("apparent drift fraction")
+        ax.set_title("||sum v|| / sum ||v|| per frame")
+        ax.set_ylim(0, 1)
+        p = output_dir / "apparent_drift_fraction.png"
+        fig.savefig(p, dpi=dpi, bbox_inches="tight")
+        plt.close(fig)
+        paths["apparent_drift_fraction_plot"] = p
+
+    # Spheroid eccentricity over time.
+    if eccentricity.size and eccentricity.shape[1] >= 4 and len(times_sorted) == eccentricity.shape[0]:
+        fig, ax = plt.subplots()
+        ax.plot(times_sorted, eccentricity[:, 3], marker="o")
+        ax.set_xlabel("timepoint")
+        ax.set_ylabel("eccentricity")
+        ax.set_title("Spheroid eccentricity (PCA): 0 = sphere, 1 = needle")
+        ax.set_ylim(0, 1)
+        p = output_dir / "spheroid_eccentricity.png"
+        fig.savefig(p, dpi=dpi, bbox_inches="tight")
+        plt.close(fig)
+        paths["eccentricity_plot"] = p
+
+    # F_s curve.
+    if fs_vals.size and fs_lags.size:
+        fig, ax = plt.subplots()
+        ax.semilogx(fs_lags, fs_vals, marker="o")
+        ax.axhline(1.0 / np.e, color="grey", linestyle="--", label="1/e")
+        ax.set_xlabel("lag (frames)")
+        ax.set_ylabel("F_s(q*, lag)")
+        ax.set_title("Self-intermediate scattering function")
+        ax.legend()
+        p = output_dir / "fs_curve.png"
+        fig.savefig(p, dpi=dpi, bbox_inches="tight")
+        plt.close(fig)
+        paths["fs_plot"] = p
+
+    # VAC variants overlay.
+    if vac_variants:
+        vac_lags = results.get("vac_lags", np.array([]))
+        if vac_lags.size:
+            fig, ax = plt.subplots()
+            for name, arr in vac_variants.items():
+                ax.plot(vac_lags, arr, marker="o", label=name, linewidth=1.0)
+            ax.set_xlabel("lag (frames)")
+            ax.set_ylabel("C_v(lag)")
+            ax.set_title("Velocity autocorrelation variants")
+            ax.axhline(1.0 / np.e, color="grey", linestyle="--", linewidth=0.7)
+            ax.legend(fontsize=8)
+            p = output_dir / "vac_variants.png"
+            fig.savefig(p, dpi=dpi, bbox_inches="tight")
+            plt.close(fig)
+            paths["vac_variants_plot"] = p
+
+    # Velocity-orientation correlation.
+    if orient_corr.size and orient_bins.size:
+        centres = 0.5 * (orient_bins[:-1] + orient_bins[1:])
+        fig, ax = plt.subplots()
+        ax.plot(centres, orient_corr, marker="o")
+        ax.axhline(0.0, color="grey", linewidth=0.5)
+        ax.set_xlabel("r (um)")
+        ax.set_ylabel("<cos theta>(r)")
+        ax.set_title("Velocity-orientation correlation")
+        p = output_dir / "velocity_orientation_correlation.png"
+        fig.savefig(p, dpi=dpi, bbox_inches="tight")
+        plt.close(fig)
+        paths["orientation_corr_plot"] = p
+
+    # Geodesic Cvv / g(s) / C_long.
+    if geo:
+        for key, ylabel, title, fname in [
+            ("Cvv_geodesic", "Cvv(s)", "Spatial velocity correlation (geodesic)", "Cvv_geodesic.png"),
+            ("g_geodesic", "g(s)", "Pair correlation (geodesic)", "g_of_r_geodesic.png"),
+            ("C_long_geodesic", "C_long(s)", "Longitudinal velocity correlation", "C_long_geodesic.png"),
+        ]:
+            if key in geo:
+                centres, vals = geo[key]
+                fig, ax = plt.subplots()
+                ax.plot(centres, vals, marker="o")
+                ax.axhline(0.0, color="grey", linewidth=0.5)
+                ax.set_xlabel("geodesic distance s (um)")
+                ax.set_ylabel(ylabel)
+                ax.set_title(title)
+                p = output_dir / fname
+                fig.savefig(p, dpi=dpi, bbox_inches="tight")
+                plt.close(fig)
+                paths[f"{key}_plot"] = p
+
+        # Spherical flow field (magnitude heatmap + quiver from v_lat / v_lon).
+        sff = geo.get("spherical_flow_field")
+        if sff is not None:
+            fig, axes = plt.subplots(1, 2, figsize=(12, 4))
+            ax = axes[0]
+            im = ax.pcolormesh(sff["lons"], sff["lats"], sff["magnitude"], cmap="magma", shading="auto")
+            ax.set_xlabel("longitude (deg)")
+            ax.set_ylabel("latitude (deg)")
+            ax.set_title("Tangent-flow magnitude")
+            fig.colorbar(im, ax=ax)
+            ax = axes[1]
+            # Subsample for quiver to keep it readable.
+            step = max(1, len(sff["lats"]) // 12)
+            lons2d, lats2d = np.meshgrid(sff["lons"][::step], sff["lats"][::step])
+            U = sff["v_lon_mean"][::step, ::step]
+            V = sff["v_lat_mean"][::step, ::step]
+            im2 = ax.pcolormesh(sff["lons"], sff["lats"], sff["angle_rad"], cmap="hsv", shading="auto")
+            ax.quiver(lons2d, lats2d, U, V, color="white", pivot="middle")
+            ax.set_xlabel("longitude (deg)")
+            ax.set_ylabel("latitude (deg)")
+            ax.set_title("Tangent-flow direction (HSV) + quiver")
+            fig.colorbar(im2, ax=ax)
+            fig.suptitle("Time-averaged spherical velocity field")
+            fig.tight_layout()
+            p = output_dir / "spherical_flow_field.png"
+            fig.savefig(p, dpi=dpi, bbox_inches="tight")
+            plt.close(fig)
+            paths["spherical_flow_field_plot"] = p
+
+        # Helmholtz divergence + curl maps.
+        if "helmholtz_div" in geo and "helmholtz_curl" in geo and sff is not None:
+            fig, axes = plt.subplots(1, 2, figsize=(12, 4))
+            divmap = geo["helmholtz_div"]
+            curlmap = geo["helmholtz_curl"]
+            vmax = float(np.nanmax(np.abs(divmap))) if np.any(np.isfinite(divmap)) else 1.0
+            vmax = max(vmax, 1e-12)
+            im = axes[0].pcolormesh(
+                sff["lons"], sff["lats"], divmap, cmap="RdBu_r", vmin=-vmax, vmax=vmax, shading="auto"
+            )
+            axes[0].set_xlabel("longitude (deg)")
+            axes[0].set_ylabel("latitude (deg)")
+            axes[0].set_title("Surface divergence")
+            fig.colorbar(im, ax=axes[0])
+            vmaxc = float(np.nanmax(np.abs(curlmap))) if np.any(np.isfinite(curlmap)) else 1.0
+            vmaxc = max(vmaxc, 1e-12)
+            im2 = axes[1].pcolormesh(
+                sff["lons"], sff["lats"], curlmap, cmap="RdBu_r", vmin=-vmaxc, vmax=vmaxc, shading="auto"
+            )
+            axes[1].set_xlabel("longitude (deg)")
+            axes[1].set_ylabel("latitude (deg)")
+            axes[1].set_title("Surface curl (z-component)")
+            fig.colorbar(im2, ax=axes[1])
+            fig.suptitle("Helmholtz decomposition of tangent flow")
+            fig.tight_layout()
+            p = output_dir / "helmholtz_decomposition.png"
+            fig.savefig(p, dpi=dpi, bbox_inches="tight")
+            plt.close(fig)
+            paths["helmholtz_plot"] = p
+
+    # ------------------------------------------------------------------
+    # Streamline videos (per-frame tangent flow on the sphere).
+    # ------------------------------------------------------------------
+    vopts = video_options or {"gif": True, "mp4": False, "sphere3d": False}
+    sff_per_frame = geo.get("spherical_flow_field_per_frame", []) if geo else []
+    times_for_frames = geo.get("times_for_frames", []) if geo else []
+    if sff_per_frame and any(vopts.values()):
+        try:
+            video_paths = _render_streamline_videos(
+                sff_per_frame,
+                times_for_frames,
+                output_dir,
+                want_gif=vopts.get("gif", True),
+                want_mp4=vopts.get("mp4", False),
+                want_sphere3d=vopts.get("sphere3d", False),
+                dpi=dpi,
+            )
+            paths.update(video_paths)
+        except Exception as exc:
+            logger.warning("Streamline video rendering failed: %s", exc)
+
+    logger.info("Generated %d figures in %s", len(paths), output_dir)
+    return paths
+
+
+# ---------------------------------------------------------------------------
+# Streamline videos (per-frame tangent flow rendered as animation)
+# ---------------------------------------------------------------------------
+
+
+def _render_streamline_videos(
+    sff_per_frame: list[dict[str, np.ndarray]],
+    times_for_frames: list[int],
+    output_dir: Path,
+    want_gif: bool,
+    want_mp4: bool,
+    want_sphere3d: bool,
+    dpi: int = 100,
+) -> dict[str, Path]:
+    """Render per-frame tangent flow as streamline animations.
+
+    Creates up to three outputs in ``output_dir`` (skipping any whose flag
+    is False):
+      * ``streamlines.gif``       - equirectangular streamline animation (Pillow)
+      * ``streamlines.mp4``       - same content as MP4 (requires ffmpeg;
+                                     falls back silently if unavailable)
+      * ``streamlines_sphere.mp4``/``.gif`` - rotating 3D sphere with
+        streamlines on its surface
+
+    Returns a dict of generated paths keyed by output kind.
+    """
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    out_paths: dict[str, Path] = {}
+    if not sff_per_frame:
+        return out_paths
+
+    # Common grid (all frames share the same lat/lon binning).
+    lats = sff_per_frame[0]["lats"]
+    lons = sff_per_frame[0]["lons"]
+    LON, LAT = np.meshgrid(lons, lats)
+    # Common colour scale based on max magnitude across all frames.
+    all_mags = np.concatenate([sff["magnitude"][np.isfinite(sff["magnitude"])] for sff in sff_per_frame])
+    vmax = float(np.nanmax(all_mags)) if all_mags.size else 1.0
+    vmax = max(vmax, 1e-12)
+
+    # Build a list of in-memory frame buffers shared by GIF + MP4 paths.
+    from io import BytesIO
+
+    frame_pngs: list[bytes] = []
+    for sff, t in zip(sff_per_frame, times_for_frames or range(len(sff_per_frame)), strict=False):
+        fig, ax = plt.subplots(figsize=(8, 4))
+        # Magnitude underlay.
+        im = ax.pcolormesh(
+            lons,
+            lats,
+            sff["magnitude"],
+            cmap="magma",
+            shading="auto",
+            vmin=0.0,
+            vmax=vmax,
+        )
+        # Streamlines from v_lon (x-component) and v_lat (y-component).
+        U = np.nan_to_num(sff["v_lon_mean"], nan=0.0)
+        V = np.nan_to_num(sff["v_lat_mean"], nan=0.0)
+        try:
+            ax.streamplot(LON, LAT, U, V, color="white", density=1.2, linewidth=0.7)
+        except Exception:
+            # Streamplot can fail on near-zero fields; fall back to quiver.
+            ax.quiver(LON[::2, ::2], LAT[::2, ::2], U[::2, ::2], V[::2, ::2], color="white")
+        ax.set_xlabel("longitude (deg)")
+        ax.set_ylabel("latitude (deg)")
+        ax.set_title(f"Tangent flow streamlines, t = {int(t)}")
+        fig.colorbar(im, ax=ax, label="|v|")
+        fig.tight_layout()
+        buf = BytesIO()
+        fig.savefig(buf, format="png", dpi=dpi)
+        plt.close(fig)
+        buf.seek(0)
+        frame_pngs.append(buf.read())
+
+    # GIF via imageio if available; else PIL.
+    if want_gif:
+        try:
+            import imageio.v3 as iio
+
+            frames = [iio.imread(BytesIO(b)) for b in frame_pngs]
+            gif_path = output_dir / "streamlines.gif"
+            iio.imwrite(gif_path, frames, duration=300, loop=0)
+            out_paths["streamlines_gif"] = gif_path
+        except Exception:
+            try:
+                from PIL import Image
+
+                imgs = [Image.open(BytesIO(b)).convert("RGB") for b in frame_pngs]
+                gif_path = output_dir / "streamlines.gif"
+                imgs[0].save(
+                    gif_path,
+                    save_all=True,
+                    append_images=imgs[1:],
+                    duration=300,
+                    loop=0,
+                )
+                out_paths["streamlines_gif"] = gif_path
+            except Exception as exc:
+                logger.warning("GIF render failed: %s", exc)
+
+    # MP4 via imageio (uses ffmpeg under the hood).
+    if want_mp4:
+        try:
+            import imageio.v3 as iio
+
+            frames = [iio.imread(BytesIO(b)) for b in frame_pngs]
+            mp4_path = output_dir / "streamlines.mp4"
+            iio.imwrite(mp4_path, frames, fps=4, codec="libx264")
+            out_paths["streamlines_mp4"] = mp4_path
+        except Exception as exc:
+            logger.warning("MP4 render failed (ffmpeg missing?): %s", exc)
+
+    # 3D rotating sphere render.
+    if want_sphere3d:
+        try:
+            sphere_path = _render_sphere3d_streamlines(sff_per_frame, times_for_frames, output_dir, dpi=dpi)
+            if sphere_path is not None:
+                out_paths["streamlines_sphere"] = sphere_path
+        except Exception as exc:
+            logger.warning("3D sphere render failed: %s", exc)
+
+    return out_paths
+
+
+def _render_sphere3d_streamlines(
+    sff_per_frame: list[dict[str, np.ndarray]],
+    times_for_frames: list[int],
+    output_dir: Path,
+    dpi: int = 100,
+) -> Path | None:
+    """Rotating 3D sphere with arrows showing tangent flow at grid points.
+
+    Per-frame: render a wireframe sphere + per-grid-point quiver in 3D,
+    rotate the camera azimuth a few degrees per frame for parallax, save
+    each frame and stitch into MP4 (or GIF fallback).
+    """
+    import matplotlib
+
+    matplotlib.use("Agg")
+    from io import BytesIO
+
+    import matplotlib.pyplot as plt
+
+    if not sff_per_frame:
+        return None
+
+    lats = sff_per_frame[0]["lats"]
+    lons = sff_per_frame[0]["lons"]
+    R = 1.0  # unit sphere; magnitudes scaled below
+    # Mesh of unit sphere positions for the wireframe.
+    u, v_ = np.meshgrid(np.radians(lons), np.radians(lats))
+    sphere_x = R * np.cos(v_) * np.cos(u)
+    sphere_y = R * np.cos(v_) * np.sin(u)
+    sphere_z = R * np.sin(v_)
+
+    # Tangent basis at each grid point in 3D Cartesian (z, y, x).
+    def _tangent_xyz(lat_r: np.ndarray, lon_r: np.ndarray):
+        """Cartesian (x, y, z) unit tangent basis (e_lat, e_lon) at each grid point.
+
+        Used by the 3D streamline render to convert (v_lat, v_lon) into
+        Cartesian arrows on the unit sphere surface.
+        """
+        e_lat_x = -np.sin(lat_r) * np.cos(lon_r)
+        e_lat_y = -np.sin(lat_r) * np.sin(lon_r)
+        e_lat_z = np.cos(lat_r)
+        e_lon_x = -np.sin(lon_r)
+        e_lon_y = np.cos(lon_r)
+        e_lon_z = np.zeros_like(lon_r)
+        return (
+            np.stack([e_lat_x, e_lat_y, e_lat_z], axis=-1),
+            np.stack([e_lon_x, e_lon_y, e_lon_z], axis=-1),
+        )
+
+    e_lat_xyz, e_lon_xyz = _tangent_xyz(v_, u)
+
+    all_mags = np.concatenate([sff["magnitude"][np.isfinite(sff["magnitude"])] for sff in sff_per_frame])
+    scale = 0.15 / max(float(np.nanmax(all_mags)), 1e-12)
+
+    frame_pngs: list[bytes] = []
+    n_frames = len(sff_per_frame)
+    for idx, (sff, t) in enumerate(zip(sff_per_frame, times_for_frames or range(n_frames), strict=False)):
+        v_lat = np.nan_to_num(sff["v_lat_mean"], nan=0.0)
+        v_lon = np.nan_to_num(sff["v_lon_mean"], nan=0.0)
+        Vx = v_lat * e_lat_xyz[..., 0] + v_lon * e_lon_xyz[..., 0]
+        Vy = v_lat * e_lat_xyz[..., 1] + v_lon * e_lon_xyz[..., 1]
+        Vz = v_lat * e_lat_xyz[..., 2] + v_lon * e_lon_xyz[..., 2]
+        fig = plt.figure(figsize=(6, 6))
+        ax = fig.add_subplot(111, projection="3d")
+        ax.plot_wireframe(sphere_x, sphere_y, sphere_z, color="lightgrey", alpha=0.3, linewidth=0.5)
+        # Subsample for arrow density.
+        s = 2
+        ax.quiver(
+            sphere_x[::s, ::s],
+            sphere_y[::s, ::s],
+            sphere_z[::s, ::s],
+            Vx[::s, ::s],
+            Vy[::s, ::s],
+            Vz[::s, ::s],
+            length=scale,
+            normalize=False,
+            color="C0",
+            linewidth=0.5,
+        )
+        ax.set_xlim(-1.2, 1.2)
+        ax.set_ylim(-1.2, 1.2)
+        ax.set_zlim(-1.2, 1.2)
+        ax.set_box_aspect((1, 1, 1))
+        ax.view_init(elev=20, azim=(idx * 360.0 / max(n_frames, 1)) % 360)
+        ax.set_title(f"3D tangent flow, t = {int(t)}")
+        ax.set_axis_off()
+        fig.tight_layout()
+        buf = BytesIO()
+        fig.savefig(buf, format="png", dpi=dpi)
+        plt.close(fig)
+        buf.seek(0)
+        frame_pngs.append(buf.read())
+
+    # MP4 first; fall back to GIF.
+    try:
+        import imageio.v3 as iio
+
+        frames = [iio.imread(BytesIO(b)) for b in frame_pngs]
+        mp4_path = output_dir / "streamlines_sphere.mp4"
+        iio.imwrite(mp4_path, frames, fps=4, codec="libx264")
+        return mp4_path
+    except Exception:
+        try:
+            import imageio.v3 as iio
+
+            frames = [iio.imread(BytesIO(b)) for b in frame_pngs]
+            gif_path = output_dir / "streamlines_sphere.gif"
+            iio.imwrite(gif_path, frames, duration=300, loop=0)
+            return gif_path
+        except Exception:
+            return None
+
+
+# ---------------------------------------------------------------------------
+# HTML / PDF report
+# ---------------------------------------------------------------------------
+
+
+def _generate_reports(
+    plots_dir: Path,
+    tables_dir: Path | None = None,
+    metadata_dir: Path | None = None,
+) -> dict[str, Path]:
+    """Build a self-contained ``report.html`` (and ``report.pdf`` if matplotlib's
+    PdfPages is available) bundling the summary scalars, CSV tables, and
+    every PNG figure under ``plots_dir`` for one-click sharing.
+    """
+    import base64
+
+    tables_dir = tables_dir if tables_dir is not None else plots_dir
+    metadata_dir = metadata_dir if metadata_dir is not None else plots_dir
+
+    summary_path = metadata_dir / "metrics_summary.json"
+    plot_names = [
+        "msd.png",
+        "crmsd.png",
+        "alpha2.png",
+        "vel_autocorr.png",
+        "spatial_vel_corr.png",
+        "polarization_over_time.png",
+        "t1_rate_over_time.png",
+        "Q_curve.png",
+        "chi4_curve.png",
+        "shape_index_over_time.png",
+    ]
+    plots = [p for p in plot_names if (plots_dir / p).exists()]
+
+    summary: dict[str, Any] = {}
+    if summary_path.exists():
+        with open(summary_path) as f:
+            summary = json.load(f)
+
+    parts = [
+        "<!doctype html><html><head><meta charset='utf-8'>",
+        "<title>Spheroid Fluidization Report</title>",
+        "<style>body{font-family:Arial,sans-serif;max-width:960px;margin:32px auto;"
+        "line-height:1.4} h1,h2{margin-top:24px} img{max-width:100%;height:auto;"
+        "border:1px solid #ddd;padding:4px}</style></head><body>",
+        "<h1>Spheroid Fluidization Metrics</h1><h2>Key Numbers</h2><ul>",
+    ]
+
+    def _li(k: str, v: Any) -> str:
+        """Format one ``<li>`` row for the HTML report; floats use 4 sig figs."""
+        if v is None:
+            return f"<li><b>{k}</b>: n/a</li>"
+        if isinstance(v, float):
+            return f"<li><b>{k}</b>: {v:.4g}</li>"
+        return f"<li><b>{k}</b>: {v}</li>"
+
+    for key in [
+        "alpha_from_MSD",
+        "c_from_MSD",
+        "median_nn_distance",
+        "a_length_for_Q",
+        "xi_v_correlation_length",
+    ]:
+        parts.append(_li(key, summary.get(key)))
+
+    rep_a2 = summary.get("representative_alpha2", {})
+    if rep_a2:
+        parts.append("<li><b>representative_alpha2</b>:<ul>")
+        for k, v in rep_a2.items():
+            parts.append(f"<li>{k}: {'n/a' if v is None else f'{v:.4g}'}</li>")
+        parts.append("</ul></li>")
+    parts.append("</ul>")
+
+    csvs = [
+        "tracks_corrected_with_velocities.csv",
+        "polarization_timeseries.csv",
+        "t1_rate_timeseries.csv",
+        "cell_shape_metrics.csv",
+        "shape_index_summary.csv",
+    ]
+    csvs = [c for c in csvs if (tables_dir / c).exists()]
+    if csvs:
+        parts.append("<h2>Data Tables</h2><ul>")
+        tables_rel = "../tables" if tables_dir != plots_dir else "."
+        for c in csvs:
+            href = f"{tables_rel}/{c}"
+            parts.append(f"<li><a href='{href}' download>{c}</a></li>")
+        parts.append("</ul>")
+
+    parts.append("<h2>Figures</h2>")
+    for p in plots:
+        img_path = plots_dir / p
+        try:
+            b64 = base64.b64encode(img_path.read_bytes()).decode("ascii")
+            parts.append(f"<div><h3>{p}</h3><img src='data:image/png;base64,{b64}' alt='{p}'/></div>")
+        except Exception as e:
+            parts.append(f"<p>Could not embed {p}: {e}</p>")
+    parts.append("</body></html>")
+
+    html_path = plots_dir / "report.html"
+    html_path.write_text("\n".join(parts), encoding="utf-8")
+
+    result: dict[str, Path] = {"report_html": html_path}
+
+    if plots:
+        try:
+            import matplotlib.image as mpimg
+            import matplotlib.pyplot as plt
+            from matplotlib.backends.backend_pdf import PdfPages
+
+            pdf_path = plots_dir / "report.pdf"
+            with PdfPages(pdf_path) as pdf:
+                fig, ax = plt.subplots()
+                ax.axis("off")
+                lines = ["Spheroid Fluidization Metrics"]
+                for key in [
+                    "alpha_from_MSD",
+                    "c_from_MSD",
+                    "median_nn_distance",
+                    "a_length_for_Q",
+                    "xi_v_correlation_length",
+                ]:
+                    v = summary.get(key)
+                    lines.append(f"{key}: {'n/a' if v is None else f'{v:.4g}'}")
+                ax.text(0.05, 0.95, "\n".join(lines), va="top", ha="left", wrap=True)
+                pdf.savefig(fig, bbox_inches="tight")
+                plt.close(fig)
+                for p in plots:
+                    try:
+                        img = mpimg.imread(str(plots_dir / p))
+                        fig, ax = plt.subplots()
+                        ax.imshow(img)
+                        ax.axis("off")
+                        ax.set_title(p)
+                        pdf.savefig(fig, bbox_inches="tight")
+                        plt.close(fig)
+                    except Exception:
+                        pass
+            result["report_pdf"] = pdf_path
+        except Exception:
+            logger.warning("PDF generation failed (matplotlib PdfPages unavailable)")
+
+    return result

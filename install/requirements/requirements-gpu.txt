@@ -1,0 +1,28 @@
+# BFS2 GPU Requirements
+# AUTO-GENERATED from pyproject.toml by scripts/sync_deps.py
+# Do not edit manually — run: python scripts/sync_deps.py
+#
+# Installation Options:
+#   pip install -r install/requirements/requirements.txt -r install/requirements/requirements-gpu.txt
+#   uv pip install -r install/requirements/requirements.txt -r install/requirements/requirements-gpu.txt
+#
+# Check your CUDA version: nvidia-smi
+
+# GPU array operations (CUDA 13.x)
+cupy-cuda13x==14.0.1
+
+# GPU compression codec
+nvidia-nvcomp-cu13>=5.1
+
+# GPU-accelerated machine learning (RAPIDS cuML)
+--extra-index-url https://pypi.nvidia.com
+cuml-cu12>=24.10.0
+
+# Note: PyTorch with CUDA 13.x should be installed via pip:
+#   pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu132
+
+# GPU Requirements:
+# - NVIDIA GPU with compute capability >= 6.0 (Pascal or newer)
+# - NVIDIA driver R570 or newer (R580+ for CUDA 13.2 default; R570-R579 uses CUDA 13.0 fallback)
+# - At least 6GB VRAM recommended
+# - For large 3D volumes, 8GB+ VRAM recommended

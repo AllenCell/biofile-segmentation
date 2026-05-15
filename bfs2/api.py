@@ -1,0 +1,2025 @@
+"""
+BFS2 Public API
+===============
+
+This module provides the stable public API for all BFS2 pipeline operations.
+UI and CLI should import only from this module and bfs2.types.
+
+All operations:
+- Accept typed request dataclasses
+- Return typed result dataclasses
+- Write run manifests for provenance
+- Support progress callbacks
+- Handle errors gracefully
+
+Usage:
+    from bfs2.api import run_segmentation
+    from bfs2.types import SegmentationRequest
+
+    request = SegmentationRequest(
+        input_path=Path("data/image.nd2"),
+        channel="DAPI",
+        use_gpu=True,
+    )
+    result = run_segmentation(request)
+
+    if result.success:
+        print(f"Segmented {result.num_objects} objects")
+    else:
+        print(f"Failed: {result.error_message}")
+"""
+
+from __future__ import annotations
+
+import time
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from .types.protocols import OutputCallbackType, ProgressCallbackType
+from .types.requests import (
+    BaseRequest,
+    ClassificationRequest,
+    FeatureRequest,
+    PipelineRequest,
+    PluginsRequest,
+    PreprocessRequest,
+    SegmentationRequest,
+    TrackingRequest,
+)
+from .types.results import (
+    ArtifactManifest,
+    ClassificationResult,
+    FeatureResult,
+    PipelineResult,
+    PluginsResult,
+    PreprocessResult,
+    SegmentationResult,
+    TrackingResult,
+)
+from .utils.path_utils import is_url_path
+
+__all__ = [
+    "run_preprocessing",
+    "run_segmentation",
+    "run_tracking",
+    "run_features",
+    "run_classification",
+    "run_plugins",
+    "run_pipeline",
+    "load_params_csv",
+]
+
+
+def _get_logger():
+    """Get logger, preferring structlog if available."""
+    try:
+        from .utils.logging_setup import get_logger
+
+        return get_logger(__name__)
+    except ImportError:
+        import logging
+
+        return logging.getLogger(__name__)
+
+
+def _get_config_csv_path(request: BaseRequest) -> str | None:
+    """Extract processing_parameters.csv path from a request."""
+    # Check config_path directly
+    if hasattr(request, "config_path") and request.config_path:
+        p = Path(str(request.config_path))
+        if p.exists() and p.suffix == ".csv":
+            return str(p)
+
+    # Check extra_params for stored path
+    extra = getattr(request, "extra_params", None)
+    if extra and isinstance(extra, dict):
+        csv_path = extra.get("_config_csv_path")
+        if csv_path and Path(str(csv_path)).exists():
+            return str(csv_path)
+
+    # Try standard location relative to output_dir — walk up to 3 levels
+    # (e.g. tracked/{scene}_tracked → tracked → project_root)
+    output_dir = getattr(request, "output_dir", None)
+    if output_dir:
+        d = Path(str(output_dir))
+        for _ in range(4):
+            candidate = d / "configs" / "processing_parameters.csv"
+            if candidate.exists():
+                return str(candidate)
+            parent = d.parent
+            if parent == d:
+                break
+            d = parent
+
+    return None
+
+
+def _write_manifest(request: BaseRequest, result: Any) -> Path | None:
+    """Write run manifest and return path."""
+    try:
+        from .io.manifest import write_run_manifest
+
+        return write_run_manifest(request, result)
+    except Exception as e:
+        log = _get_logger()
+        log.warning(f"Failed to write manifest: {e}")
+        return None
+
+
+def _write_processing_log(request: BaseRequest, stage: str) -> Path | None:
+    """Write a processing log capturing all request parameters."""
+    try:
+        from .utils.processing_log import write_processing_log
+
+        return write_processing_log(request, stage, request.output_dir)
+    except Exception as e:
+        _get_logger().warning(
+            "Failed to write processing log: stage=%s output_dir=%s error=%s",
+            stage,
+            request.output_dir,
+            e,
+            exc_info=True,
+        )
+        return None
+
+
+def _auto_register_features(
+    request: Any,
+    result: Any,
+    manifest_path: Path | None,
+) -> Any | None:
+    """Best-effort auto-registration of a feature run into the global catalog.
+
+    No-op if duckdb is missing, auto-register is disabled in config, the run
+    failed, or no parquet output exists. Failures are logged but never raised.
+    """
+    log = _get_logger()
+    try:
+        if not getattr(result, "success", False):
+            return None
+
+        from .analytics.catalog import HAS_DUCKDB, FeatureCatalog
+
+        if not HAS_DUCKDB:
+            log.debug("Skipping auto-register: duckdb not installed")
+            return None
+
+        config = None
+        csv_path = _get_config_csv_path(request)
+        if csv_path:
+            try:
+                from .config.parameter_manager import ParameterManager
+
+                config = ParameterManager.load_csv(csv_path)
+            except Exception as e:
+                log.debug("Could not load config for auto-register: %s", e)
+
+        if config is not None:
+            analytics_cfg = getattr(config, "analytics", None)
+            if analytics_cfg is not None and not getattr(analytics_cfg, "analytics_auto_register", True):
+                log.debug("Skipping auto-register: disabled in config")
+                return None
+
+        features_path = getattr(result, "features_path", None)
+        if features_path is None:
+            features_path = Path(request.output_dir) / "features"
+        else:
+            features_path = Path(features_path)
+
+        if not features_path.exists():
+            log.debug("Skipping auto-register: features_path does not exist (%s)", features_path)
+            return None
+
+        # Accept either a directory of parquet files or a direct parquet file.
+        if features_path.is_file():
+            if features_path.suffix.lower() != ".parquet":
+                log.debug("Skipping auto-register: not a parquet file (%s)", features_path)
+                return None
+            register_path = features_path.parent
+        else:
+            if not any(features_path.glob("*.parquet")):
+                log.debug("Skipping auto-register: no parquet output at %s", features_path)
+                return None
+            register_path = features_path
+
+        metadata: dict[str, Any] = {
+            "analysis_id": getattr(request, "analysis_id", None),
+            "output_dir": str(request.output_dir),
+            "manifest_path": str(manifest_path) if manifest_path else None,
+            "channels": list(getattr(request, "channels", []) or []),
+            "auto_registered": True,
+        }
+        if manifest_path is not None:
+            try:
+                import json
+
+                with open(manifest_path) as f:
+                    mf = json.load(f)
+                metadata["config_hash"] = mf.get("config", {}).get("config_hash")
+                metadata["git_commit"] = mf.get("git", {}).get("commit")
+            except Exception:
+                pass
+
+        catalog = FeatureCatalog.from_global(config=config)
+        return catalog.register_run(
+            run_id=request.run_id,
+            features_path=register_path,
+            metadata=metadata,
+        )
+    except Exception as e:
+        log.warning("auto-register failed: %s", e)
+        return None
+
+
+def _complete_processing_log(log_path: Path | None, duration_seconds: float, result: Any = None) -> None:
+    """Append runtime summary to a processing log."""
+    try:
+        from .utils.processing_log import complete_processing_log
+
+        complete_processing_log(log_path, duration_seconds, result)
+    except Exception as e:
+        _get_logger().debug(
+            "Failed to complete processing log: path=%s duration_seconds=%.3f error=%s",
+            log_path,
+            duration_seconds,
+            e,
+            exc_info=True,
+        )
+
+
+def run_preprocessing(
+    request: PreprocessRequest,
+    progress_callback: ProgressCallbackType = None,
+    output_callback: OutputCallbackType = None,
+) -> PreprocessResult:
+    """
+    Run the preprocessing pipeline.
+
+    Preprocessing includes:
+    - Cellpose 3 denoising (optional)
+    - Black reference subtraction (optional)
+    - Z-attenuation correction (optional)
+
+    Args:
+        request: PreprocessRequest with all preprocessing parameters
+        progress_callback: Optional callback for progress updates
+        output_callback: Optional callback for log messages
+
+    Returns:
+        PreprocessResult with output paths and metrics
+    """
+    from .utils.context import context_scope
+    from .utils.run_logger import get_run_logger
+    from .utils.timer import performance_timer
+
+    log = _get_logger()
+    started_at = datetime.now().isoformat()
+    start_time = time.perf_counter()
+
+    run_logger = get_run_logger()
+
+    # Only start a new run if not already running (e.g., when called from pipeline)
+    is_pipeline_run = run_logger.has_active_run()
+    if not is_pipeline_run:
+        run_logger.start_run(
+            run_id=request.run_id,
+            analysis_id=request.analysis_id,
+            output_dir=request.output_dir,
+            input_file=str(request.input_path),
+            config_csv_path=_get_config_csv_path(request),
+        )
+
+    with context_scope(
+        run_id=request.run_id,
+        analysis_id=request.analysis_id,
+        stage="preprocessing",
+    ):
+        log.info(
+            f"Starting preprocessing: input={request.input_path}, "
+            f"channels={request.channels}, denoise={request.denoise}"
+        )
+        _processing_log_path = _write_processing_log(request, "preprocessing")
+
+        # Start tracking the preprocessing step
+        run_logger.start_step("preprocessing")
+
+        try:
+            with performance_timer("preprocessing_total"):
+                # Validate inputs with descriptive errors
+                # For URLs, we skip the existence check (remote files are validated during read)
+                # For local paths, check if file exists
+                input_path_str = str(request.input_path)
+                if not is_url_path(input_path_str):
+                    if not Path(request.input_path).exists():
+                        raise FileNotFoundError(
+                            f"Input file not found: {request.input_path}\n"
+                            f"Please check that the file path is correct and the file exists."
+                        )
+
+                output_dir = request.output_dir / "preprocessed"
+                output_dir.mkdir(parents=True, exist_ok=True)
+
+                channels_processed = []
+                artifacts = ArtifactManifest()
+
+                # Import and run the preprocessing pipeline
+                from .preprocessing.orchestrator import run_preprocessing_pipeline
+
+                # Adapt callback
+                def adapted_progress(stage: str, current: int, total: int, msg: str = ""):
+                    if progress_callback:
+                        progress_callback("preprocessing", current, total, msg)
+
+                # Run preprocessing using orchestrator
+                # Convert scenes list to comma-separated string (e.g., "0,1,2,3")
+                scene = None
+                if request.scenes and len(request.scenes) > 0:
+                    scene = ",".join(str(s) for s in request.scenes)
+
+                preproc_result = run_preprocessing_pipeline(
+                    input_path=request.input_path,
+                    output_dir=output_dir,
+                    channels=request.channels,
+                    scene=scene,
+                    timepoint_range=request.timepoints,
+                    save_raw=request.save_raw,
+                    black_reference=request.black_reference,
+                    black_reference_mode=request.black_reference_mode,
+                    black_reference_offset=request.black_reference_offset,
+                    black_reference_path=request.black_reference_path,
+                    z_attenuation=request.z_attenuation,
+                    z_attenuation_model=request.z_attenuation_method,
+                    denoise=request.denoise,
+                    denoise_model=request.denoise_model,
+                    crop_enabled=request.crop_enabled,
+                    crop_percentage=request.crop_percentage,
+                    label_free_enabled=request.label_free_enabled,
+                    label_free_backend=request.label_free_backend,
+                    label_free_model_dir=request.label_free_model_dir,
+                    label_free_model_variant=request.label_free_model_variant,
+                    progress_callback=adapted_progress,
+                    extra_params={
+                        **(request.extra_params or {}),
+                        "gpu_device": getattr(request, "gpu_device", 0) or 0,
+                        "gpu_devices": ",".join(
+                            str(d)
+                            for d in (getattr(request, "gpu_devices", None) or [getattr(request, "gpu_device", 0) or 0])
+                        ),
+                        "gpu_slots_per_device": getattr(request, "gpu_slots_per_device", None) or 1,
+                        "gpu_auto_tune": str(getattr(request, "gpu_auto_tune", True)).lower(),
+                    },
+                )
+
+                if preproc_result.get("success"):
+                    output_dir = preproc_result.get("output_dir", output_dir)
+                    channels_processed = preproc_result.get("channels_processed", [])
+                else:
+                    raise RuntimeError(preproc_result.get("error", "Preprocessing failed"))
+
+                # Mark preprocessing step as completed
+                run_logger.complete_step(
+                    "preprocessing",
+                    metadata={
+                        "channels_processed": channels_processed,
+                        "stages_run": preproc_result.get("stages_run", []),
+                    },
+                )
+
+                summary_metrics: dict[str, Any] = {
+                    "stages_run": preproc_result.get("stages_run", []),
+                }
+                if "merged_nuclei_channel_index" in preproc_result:
+                    summary_metrics["merged_nuclei_channel_index"] = preproc_result["merged_nuclei_channel_index"]
+                    summary_metrics["nuclei_merge_method"] = preproc_result.get("nuclei_merge_method", "sum")
+
+                result = PreprocessResult(
+                    analysis_id=request.analysis_id,
+                    run_id=request.run_id,
+                    success=True,
+                    output_dir=output_dir,
+                    channels_processed=channels_processed,
+                    artifacts=artifacts,
+                    summary_metrics=summary_metrics,
+                    started_at=started_at,
+                    completed_at=datetime.now().isoformat(),
+                    duration_seconds=time.perf_counter() - start_time,
+                )
+
+                # Mark run as completed (only if not part of pipeline)
+                if not is_pipeline_run:
+                    run_logger.complete_run()
+
+        except Exception as e:
+            log.error(f"Preprocessing failed: {e}")
+            # Mark step and run as failed
+            run_logger.fail_step("preprocessing", str(e))
+            if not is_pipeline_run:
+                run_logger.fail_run(str(e))
+
+            result = PreprocessResult(
+                analysis_id=request.analysis_id,
+                run_id=request.run_id,
+                success=False,
+                error_message=str(e),
+                started_at=started_at,
+                completed_at=datetime.now().isoformat(),
+                duration_seconds=time.perf_counter() - start_time,
+            )
+
+    # Complete processing log with runtime data
+    _complete_processing_log(_processing_log_path, result.duration_seconds, result)
+
+    # Write manifest
+    result.manifest_path = _write_manifest(request, result)
+
+    return result
+
+
+def run_segmentation(
+    request: SegmentationRequest,
+    progress_callback: ProgressCallbackType = None,
+    output_callback: OutputCallbackType = None,
+    gpu_scheduler: Any = None,
+    model_cache: Any = None,
+) -> SegmentationResult:
+    """
+    Run the segmentation pipeline.
+
+    Uses Cellpose for 3D nuclei segmentation with optional merge detection.
+
+    Args:
+        request: SegmentationRequest with all segmentation parameters
+        progress_callback: Optional callback for progress updates
+        output_callback: Optional callback for log messages
+
+    Returns:
+        SegmentationResult with mask paths and metrics
+    """
+    from .utils.context import context_scope
+    from .utils.run_logger import get_run_logger
+    from .utils.timer import performance_timer
+
+    log = _get_logger()
+    started_at = datetime.now().isoformat()
+    start_time = time.perf_counter()
+
+    run_logger = get_run_logger()
+
+    # Only start a new run if not already running (e.g., when called from pipeline)
+    is_pipeline_run = run_logger.has_active_run()
+    if not is_pipeline_run:
+        run_logger.start_run(
+            run_id=request.run_id,
+            analysis_id=request.analysis_id,
+            output_dir=request.output_dir,
+            input_file=str(request.input_path),
+            config_csv_path=_get_config_csv_path(request),
+        )
+
+    with context_scope(
+        run_id=request.run_id,
+        analysis_id=request.analysis_id,
+        stage="segmentation",
+    ):
+        log.info(
+            f"Starting segmentation: input={request.input_path}, "
+            f"channel={request.channel}, model_nuc={request.model_nuc}, "
+            f"model_cyto={request.model_cyto}, gpu={request.use_gpu}"
+        )
+        _processing_log_path = _write_processing_log(request, "segmentation")
+
+        # Start tracking the segmentation step
+        run_logger.start_step("segmentation")
+
+        try:
+            with performance_timer("segmentation_api_call", scene=request.input_path.name):
+                # Validate inputs with descriptive errors
+                if not request.input_path.exists():
+                    available_dirs = []
+                    parent = request.input_path.parent
+                    if parent.exists():
+                        available_dirs = [d.name for d in parent.iterdir() if d.is_dir()]
+                    raise FileNotFoundError(
+                        f"Input directory not found: {request.input_path}\n"
+                        f"Please ensure preprocessing has completed and output exists.\n"
+                        f"Available directories: {', '.join(available_dirs) if available_dirs else 'none'}"
+                    )
+
+                # Check for actual image files
+                image_files = sorted(request.input_path.glob("*.tif*"))
+                if not image_files:
+                    # List what files are in the directory
+                    existing_files = list(request.input_path.iterdir())[:10]
+                    raise FileNotFoundError(
+                        f"No TIFF images found in: {request.input_path}\n"
+                        f"Expected .tif or .tiff files from preprocessing step.\n"
+                        f"Directory contains: {[f.name for f in existing_files]}"
+                    )
+
+                log.info(f"Found {len(image_files)} images to process")
+
+                # Create output directory (save directly to output_dir, not in masks/{channel} subfolder)
+                # This matches the preprocessed folder structure: {scene}/files
+                masks_dir = request.output_dir
+                masks_dir.mkdir(parents=True, exist_ok=True)
+
+                artifacts = ArtifactManifest()
+                num_objects = 0
+                num_timepoints = 0
+                objects_per_timepoint: dict[int, int] = {}
+
+                # Import and run the segmentation orchestrator
+                # This wraps the existing orchestrator with the new interface
+                from .segmentation.orchestrator import (
+                    run_segmentation_pipeline as _run_segmentation,
+                )
+
+                # Adapt callback to our interface
+                def adapted_progress(current: int, total: int, msg: str = ""):
+                    if progress_callback:
+                        progress_callback("segmentation", current, total, msg)
+
+                try:
+                    req_model_type = getattr(request, "model_type", "cpsam")
+                    req_model_nuc = getattr(request, "model_nuc", "cpsam")
+                    req_model_cyto = getattr(request, "model_cyto", "cpsam")
+                    if req_model_nuc == "cpsam" and req_model_type and req_model_type != "cpsam":
+                        req_model_nuc = req_model_type
+
+                    # Build params dict for the orchestrator
+                    seg_params = {
+                        # Structure segmentation (Nellie)
+                        "seg_structure_enable": str(getattr(request, "seg_structure_enable", False)).lower(),
+                        "seg_nellie_label_level": str(getattr(request, "nellie_label_level", "organelle"))
+                        .strip()
+                        .lower(),
+                        "seg_nellie_device": getattr(request, "nellie_device", "auto"),
+                        "seg_nellie_low_memory": str(getattr(request, "nellie_low_memory", False)).lower(),
+                        "seg_nellie_max_chunk_voxels": getattr(request, "nellie_max_chunk_voxels", int(1e6)),
+                        "seg_nellie_filter_remove_edges": str(
+                            getattr(request, "nellie_filter_remove_edges", False)
+                        ).lower(),
+                        "seg_nellie_filter_min_radius_um": getattr(request, "nellie_filter_min_radius_um", 0.25),
+                        "seg_nellie_filter_max_radius_um": getattr(request, "nellie_filter_max_radius_um", 1.0),
+                        "seg_nellie_filter_alpha_sq": getattr(request, "nellie_filter_alpha_sq", 0.5),
+                        "seg_nellie_filter_beta_sq": getattr(request, "nellie_filter_beta_sq", 0.5),
+                        "seg_nellie_filter_frob_thresh": getattr(request, "nellie_filter_frob_thresh", None),
+                        "seg_nellie_filter_frob_thresh_division": getattr(
+                            request, "nellie_filter_frob_thresh_division", 2.0
+                        ),
+                        "seg_nellie_filter_max_threshold_samples": getattr(
+                            request, "nellie_filter_max_threshold_samples", int(1e6)
+                        ),
+                        "seg_nellie_label_threshold": getattr(request, "nellie_label_threshold", None),
+                        "seg_nellie_label_otsu_thresh_intensity": str(
+                            getattr(request, "nellie_label_otsu_thresh_intensity", False)
+                        ).lower(),
+                        "seg_nellie_label_chunk_z": getattr(request, "nellie_label_chunk_z", None),
+                        "seg_nellie_label_flush_interval": getattr(request, "nellie_label_flush_interval", 1),
+                        "seg_nellie_label_min_radius_um": getattr(request, "nellie_label_min_radius_um", 0.25),
+                        "seg_nellie_label_threshold_sampling_pixels": getattr(
+                            request, "nellie_label_threshold_sampling_pixels", 1_000_000
+                        ),
+                        "seg_nellie_label_histogram_nbins": getattr(request, "nellie_label_histogram_nbins", 256),
+                        "seg_nellie_network_min_radius_um": getattr(request, "nellie_network_min_radius_um", 0.20),
+                        "seg_nellie_network_max_radius_um": getattr(request, "nellie_network_max_radius_um", 1.0),
+                        "structure_input_override": getattr(request, "structure_input_override", None),
+                        # Segmentation targets
+                        "seg_run_nuclei": str(getattr(request, "run_nuclei", True)).lower(),
+                        "seg_run_cyto": str(getattr(request, "run_cyto", False)).lower(),
+                        "seg_model_nuc": req_model_nuc,
+                        "seg_model_cyto": req_model_cyto,
+                        # Nuclei Cellpose parameters
+                        "seg_nuclei_method": getattr(request, "nuclei_method", "2d_stitched"),
+                        "seg_nuclei_flow_threshold": getattr(request, "nuclei_flow_threshold", 0.4),
+                        "seg_nuclei_cellprob_threshold": getattr(request, "nuclei_cellprob_threshold", 0.0),
+                        "seg_nuclei_flow3d_smooth_z": getattr(request, "nuclei_flow3d_smooth_z", 3.0),
+                        "seg_nuclei_flow3d_smooth_xy": getattr(request, "nuclei_flow3d_smooth_xy", 0.0),
+                        "seg_nuclei_min_size": getattr(request, "nuclei_min_size", 1000),
+                        "seg_nuclei_stitch_threshold": getattr(request, "nuclei_stitch_threshold", 0.5),
+                        "seg_nuclei_normalize": str(getattr(request, "nuclei_normalize", True)).lower(),
+                        "seg_nuclei_niter": getattr(request, "nuclei_niter", 0),
+                        # Cell Cellpose parameters
+                        "seg_cell_method": getattr(request, "cell_method", "2d_stitched"),
+                        "seg_cell_flow_threshold": getattr(request, "cell_flow_threshold", 0.4),
+                        "seg_cell_cellprob_threshold": getattr(request, "cell_cellprob_threshold", 0.0),
+                        "seg_cell_flow3d_smooth_z": getattr(request, "cell_flow3d_smooth_z", 3.0),
+                        "seg_cell_flow3d_smooth_xy": getattr(request, "cell_flow3d_smooth_xy", 0.0),
+                        "seg_cell_min_size": getattr(request, "cell_min_size", 2000),
+                        "seg_cell_stitch_threshold": getattr(request, "cell_stitch_threshold", 0.5),
+                        "seg_cell_normalize": str(getattr(request, "cell_normalize", True)).lower(),
+                        "seg_cell_niter": getattr(request, "cell_niter", 0),
+                        # Shared Cellpose parameters
+                        "seg_diameter": request.diameter or 0,
+                        "anisotropy_ratio": getattr(request, "anisotropy", 1.0),
+                        # Legacy parameters (for backwards compatibility)
+                        "seg_flow_threshold": request.flow_threshold,
+                        "seg_cellprob_threshold": request.cellprob_threshold,
+                        "seg_stitch_threshold": getattr(request, "stitch_threshold", 0.5),
+                        "seg_min_size": request.min_size,
+                        "seg_flow3d_smooth": getattr(request, "flow3d_smooth", 2.0),
+                        # Segmentation method (legacy - use nuclei_method as primary)
+                        "seg_method": getattr(request, "nuclei_method", "2d_stitched"),
+                        # Processing options
+                        "seg_use_gpu": str(request.use_gpu).lower(),
+                        "seg_batch_size": getattr(request, "batch_size", 32),
+                        "seg_downsample": getattr(request, "downsample", 2),
+                        "seg_workers": getattr(request, "num_workers", 4),
+                        "seg_gpu_device": getattr(request, "gpu_device", 0) or 0,
+                        "seg_gpu_devices": ",".join(
+                            str(d)
+                            for d in (getattr(request, "gpu_devices", None) or [getattr(request, "gpu_device", 0) or 0])
+                        ),
+                        "seg_gpu_slots_per_device": getattr(request, "gpu_slots_per_device", None) or 1,
+                        "seg_gpu_auto_tune": str(getattr(request, "gpu_auto_tune", True)).lower(),
+                        "seg_skip_if_exists": str(getattr(request, "skip_existing", False)).lower(),
+                        # ROI Detection
+                        "seg_roi_enable": str(getattr(request, "roi_enable", True)).lower(),
+                        "seg_roi_threshold_method": getattr(request, "roi_threshold_method", "robust"),
+                        "seg_roi_timeout": getattr(request, "roi_timeout", 15),
+                        "seg_roi_tile_size": getattr(request, "roi_tile_size", 512),
+                        "seg_roi_threshold": getattr(request, "roi_threshold", 0.1),
+                        "seg_roi_min_size": getattr(request, "roi_min_area", 10000),
+                        "seg_roi_padding": getattr(request, "roi_padding", "5,8,8"),
+                        "seg_edge_crop": getattr(request, "edge_crop", 50),
+                        "seg_multi_roi_enable": str(getattr(request, "multi_roi", False)).lower(),
+                        "seg_multi_roi_max_components": getattr(request, "max_rois", 5),
+                        # Object filtering
+                        "seg_obj_filtering": str(getattr(request, "obj_filtering", False)).lower(),
+                        "seg_min_z_slices": getattr(request, "min_z_slices", 4),
+                        "seg_min_object_volume": getattr(request, "min_object_volume", 5000),
+                        "seg_max_object_volume": getattr(request, "max_object_volume", 1000000),
+                        # Merge detection
+                        "seg_enable_merged": str(getattr(request, "do_merge_detection", True)).lower(),
+                        "seg_merged_volume_threshold": getattr(request, "merged_volume_threshold", 2.0),
+                        "seg_merged_z_peak_threshold": getattr(request, "merged_z_peak_threshold", 2),
+                        "seg_merged_score_threshold": getattr(request, "merged_score_threshold", 0.4),
+                        "seg_merged_smoothing_sigma": getattr(request, "merged_smoothing_sigma", 1.0),
+                        "seg_merged_peak_height_ratio": getattr(request, "merged_peak_height_ratio", 0.15),
+                        "seg_merged_peak_prominence_ratio": getattr(request, "merged_peak_prominence_ratio", 0.1),
+                        "seg_merged_peak_distance": getattr(request, "merged_peak_distance", 4),
+                        "seg_merged_padding": getattr(request, "merged_padding", "1,1,1"),
+                        "seg_merged_min_overlap_ratio": getattr(request, "merged_min_overlap_ratio", 0.5),
+                        "seg_save_merged_analysis": str(getattr(request, "save_merged_analysis", True)).lower(),
+                        "seg_save_merged_crops": str(getattr(request, "save_merged_crops", True)).lower(),
+                        "seg_reseg_batch_size": getattr(request, "reseg_batch_size", 16),
+                        # Mask harmonization
+                        "seg_relabel_mode": getattr(request, "relabel_mode", "cell_by_nuclei"),
+                        "seg_boundary_mode": getattr(request, "boundary_mode", "none"),
+                        "seg_keep_unmatched": str(getattr(request, "keep_unmatched", False)).lower(),
+                        "seg_ensure_sequential": str(getattr(request, "ensure_sequential", True)).lower(),
+                        # GPU precision
+                        "seg_use_bfloat16": str(getattr(request, "use_bfloat16", False)).lower(),
+                        # Model compilation
+                        "seg_use_tensorrt": str(getattr(request, "use_tensorrt", False)).lower(),
+                        "seg_compile_model": str(getattr(request, "compile_model", False)).lower(),
+                        "seg_generate_performance_report": str(
+                            getattr(request, "generate_performance_report", False)
+                        ).lower(),
+                        # Debug
+                        "seg_debug_mode": str(getattr(request, "debug_mode", False)).lower(),
+                        "seg_verbose_logging": str(getattr(request, "verbose_logging", True)).lower(),
+                        "seg_save_preprocess_crops": str(getattr(request, "save_preprocess_crops", False)).lower(),
+                        "seg_save_preprocess_seg_crops": str(
+                            getattr(request, "save_preprocess_seg_crops", False)
+                        ).lower(),
+                        "seg_save_roi_visualization": str(getattr(request, "save_roi_visualization", False)).lower(),
+                        "seg_save_roi_binary_mask": str(getattr(request, "save_roi_binary_mask", False)).lower(),
+                        # Load from saved masks (skip Cellpose)
+                        "seg_load_from_seg_crops": str(getattr(request, "load_from_seg_crops", False)).lower(),
+                        # Fragment fixing
+                        "seg_fix_fragments_before": str(getattr(request, "fix_fragments_before", False)).lower(),
+                        "seg_fix_fragments_after": str(getattr(request, "fix_fragments_after", False)).lower(),
+                        "seg_fragment_max_pct": str((getattr(request, "fragment_max_pct", 0.1) or 0.1) * 100),
+                        # Nuclei preprocessing parameters for 2D stitched method
+                        "seg_stitch_percentile_low": getattr(request, "nuclei_percentile_low", 1.0),
+                        "seg_stitch_percentile_high": getattr(request, "nuclei_percentile_high", 90.0),
+                        "seg_stitch_norm3d": str(getattr(request, "nuclei_norm3d", True)).lower(),
+                        "seg_stitch_invert": str(getattr(request, "nuclei_invert", False)).lower(),
+                        "seg_stitch_noise_floor_enable": str(
+                            getattr(request, "nuclei_noise_floor_enable", False)
+                        ).lower(),
+                        # Nuclei preprocessing parameters for 3D flows method
+                        "seg_flow_percentile_low": getattr(request, "nuclei_percentile_low", 1.0),
+                        "seg_flow_percentile_high": getattr(request, "nuclei_percentile_high", 90.0),
+                        "seg_flow_norm3d": str(getattr(request, "nuclei_norm3d", True)).lower(),
+                        "seg_flow_invert": str(getattr(request, "nuclei_invert", False)).lower(),
+                        "seg_flow_noise_floor_enable": str(
+                            getattr(request, "nuclei_noise_floor_enable", False)
+                        ).lower(),
+                        # Cell preprocessing parameters for 2D stitched method
+                        "seg_cell_stitch_percentile_low": getattr(request, "cell_percentile_low", 1.0),
+                        "seg_cell_stitch_percentile_high": getattr(request, "cell_percentile_high", 90.0),
+                        "seg_cell_stitch_norm3d": str(getattr(request, "cell_norm3d", True)).lower(),
+                        "seg_cell_stitch_invert": str(getattr(request, "cell_invert", False)).lower(),
+                        "seg_cell_stitch_noise_floor_enable": str(
+                            getattr(request, "cell_noise_floor_enable", False)
+                        ).lower(),
+                        # Cell preprocessing parameters for 3D flows method
+                        "seg_cell_flow_percentile_low": getattr(request, "cell_percentile_low", 1.0),
+                        "seg_cell_flow_percentile_high": getattr(request, "cell_percentile_high", 90.0),
+                        "seg_cell_flow_norm3d": str(getattr(request, "cell_norm3d", True)).lower(),
+                        "seg_cell_flow_invert": str(getattr(request, "cell_invert", False)).lower(),
+                        "seg_cell_flow_noise_floor_enable": str(
+                            getattr(request, "cell_noise_floor_enable", False)
+                        ).lower(),
+                    }
+
+                    # Merge extra_params (full CSV) under seg_params (request overrides)
+                    if getattr(request, "extra_params", None):
+                        merged_params = dict(request.extra_params)
+                        merged_params.update(seg_params)
+                        seg_params = merged_params
+
+                    # The existing run_segmentation_pipeline function
+                    seg_result = _run_segmentation(
+                        input_path=request.input_path,
+                        output_dir=masks_dir,  # Save directly to scene-specific folder
+                        channel=request.channel,
+                        model_type=request.model_type,
+                        diameter=request.diameter,
+                        flow_threshold=request.flow_threshold,
+                        cellprob_threshold=request.cellprob_threshold,
+                        min_size=request.min_size,
+                        use_gpu=request.use_gpu,
+                        use_3d=request.use_3d,
+                        progress_callback=adapted_progress,
+                        params=seg_params,
+                        nuclei_input_override=getattr(request, "nuclei_input_override", None),
+                        cyto_input_override=getattr(request, "cyto_input_override", None),
+                        gpu_scheduler=gpu_scheduler,
+                        model_cache=model_cache,
+                    )
+
+                    # Extract results from orchestrator output
+                    if isinstance(seg_result, dict):
+                        num_objects = seg_result.get("total_objects", 0)
+                        num_timepoints = seg_result.get("num_timepoints", 0)
+                        objects_per_timepoint = seg_result.get("objects_per_timepoint", {})
+
+                except ImportError:
+                    # Fallback if orchestrator not available
+                    log.warning("Segmentation orchestrator not available, using placeholder")
+                    if progress_callback:
+                        progress_callback("segmentation", 1, 1, "Segmentation complete (placeholder)")
+
+                except Exception as seg_error:
+                    raise RuntimeError(f"Segmentation failed: {seg_error}") from seg_error
+
+                # Mark segmentation step as completed
+                run_logger.complete_step(
+                    "segmentation",
+                    metadata={
+                        "num_objects": num_objects,
+                        "num_timepoints": num_timepoints,
+                        "num_files": len(image_files),
+                    },
+                )
+
+                result = SegmentationResult(
+                    analysis_id=request.analysis_id,
+                    run_id=request.run_id,
+                    success=True,
+                    masks_dir=masks_dir,
+                    num_objects=num_objects,
+                    num_timepoints=num_timepoints,
+                    objects_per_timepoint=objects_per_timepoint,
+                    artifacts=artifacts,
+                    summary_metrics={
+                        "model_type": request.model_type,
+                        "use_gpu": request.use_gpu,
+                        "use_3d": request.use_3d,
+                        "num_files": len(image_files),
+                    },
+                    started_at=started_at,
+                    completed_at=datetime.now().isoformat(),
+                    duration_seconds=time.perf_counter() - start_time,
+                )
+
+                # Mark run as completed (only if not part of pipeline)
+                if not is_pipeline_run:
+                    run_logger.complete_run()
+
+        except Exception as e:
+            log.error(f"Segmentation failed: {e}")
+            # Mark step and run as failed
+            run_logger.fail_step("segmentation", str(e))
+            if not is_pipeline_run:
+                run_logger.fail_run(str(e))
+
+            result = SegmentationResult(
+                analysis_id=request.analysis_id,
+                run_id=request.run_id,
+                success=False,
+                error_message=str(e),
+                started_at=started_at,
+                completed_at=datetime.now().isoformat(),
+                duration_seconds=time.perf_counter() - start_time,
+            )
+
+    # Complete processing log with runtime data
+    _complete_processing_log(_processing_log_path, result.duration_seconds, result)
+
+    # Write manifest
+    result.manifest_path = _write_manifest(request, result)
+
+    return result
+
+
+def run_tracking(
+    request: TrackingRequest,
+    progress_callback: ProgressCallbackType = None,
+    output_callback: OutputCallbackType = None,
+) -> TrackingResult:
+    """
+    Run the tracking pipeline.
+
+    Links segmented objects across timepoints using IoU-based matching.
+
+    Args:
+        request: TrackingRequest with all tracking parameters
+        progress_callback: Optional callback for progress updates
+        output_callback: Optional callback for log messages
+
+    Returns:
+        TrackingResult with track paths and metrics
+    """
+    from .utils.context import context_scope
+    from .utils.run_logger import get_run_logger
+    from .utils.timer import performance_timer
+
+    log = _get_logger()
+    started_at = datetime.now().isoformat()
+    start_time = time.perf_counter()
+
+    run_logger = get_run_logger()
+
+    # Only start a new run if not already running (e.g., when called from pipeline)
+    is_pipeline_run = run_logger.has_active_run()
+    if not is_pipeline_run:
+        run_logger.start_run(
+            run_id=request.run_id,
+            analysis_id=request.analysis_id,
+            output_dir=request.output_dir,
+            input_file=str(request.masks_dir),
+            config_csv_path=_get_config_csv_path(request),
+        )
+
+    with context_scope(
+        run_id=request.run_id,
+        analysis_id=request.analysis_id,
+        stage="tracking",
+    ):
+        log.info(
+            f"Starting tracking: masks_dir={request.masks_dir}, "
+            f"search_radius={request.search_radius}, gpu={request.use_gpu}"
+        )
+        _processing_log_path = _write_processing_log(request, "tracking")
+
+        # Start tracking the tracking step
+        run_logger.start_step("tracking")
+
+        try:
+            with performance_timer("tracking_total"):
+                # Validate inputs with descriptive errors
+                if not request.masks_dir.exists():
+                    available_dirs = []
+                    parent = request.masks_dir.parent
+                    if parent.exists():
+                        available_dirs = [d.name for d in parent.iterdir() if d.is_dir()]
+                    raise FileNotFoundError(
+                        f"Masks directory not found: {request.masks_dir}\n"
+                        f"Please ensure segmentation has completed and masks exist.\n"
+                        f"Available directories: {', '.join(available_dirs) if available_dirs else 'none'}"
+                    )
+
+                # Create output directory (directly use output_dir, no nested "tracks" folder)
+                tracks_dir = request.output_dir
+                tracks_dir.mkdir(parents=True, exist_ok=True)
+
+                artifacts = ArtifactManifest()
+                num_tracks = 0
+                num_frames = 0
+
+                # Import and run the tracking orchestrator
+                from .tracking.file_utils import find_mask_files, group_files_by_position_and_channel
+                from .tracking.orchestrator import process_position_group
+
+                # Discover mask files (filter by nuclei channel if specified)
+                mask_files = find_mask_files(
+                    request.masks_dir,
+                    channel_filter=request.nuclei_channel_index,
+                )
+                file_groups = group_files_by_position_and_channel(mask_files)
+
+                if not file_groups:
+                    channel_msg = (
+                        f" for channel {request.nuclei_channel_index}"
+                        if request.nuclei_channel_index is not None
+                        else ""
+                    )
+                    raise ValueError(f"No mask files found in {request.masks_dir}{channel_msg}")
+
+                # Filelist scene selection: drop position groups whose
+                # full_position isn't in the selected set.
+                selected_scene_keys = getattr(request, "selected_scene_keys", None)
+                if selected_scene_keys:
+                    selected_set = set(selected_scene_keys)
+                    before = len(file_groups)
+                    file_groups = {k: v for k, v in file_groups.items() if k[0] in selected_set}
+                    dropped = before - len(file_groups)
+                    if dropped:
+                        log.info(
+                            f"Filelist selection: kept {len(file_groups)} of {before} "
+                            f"position group(s) ({dropped} not in selected scene set)"
+                        )
+                    if not file_groups:
+                        raise ValueError(
+                            "No mask files match the filelist 'selected' scene set "
+                            f"({sorted(selected_set)}). Mark at least one row selected, "
+                            "or run segmentation for one of the selected scenes first."
+                        )
+
+                # Determine if we're in single-channel mode (filtered to one channel)
+                # This affects output directory naming (omit _C# suffix when single channel)
+                unique_channels = {channel for _, channel in file_groups.keys()}
+                single_channel_mode = len(unique_channels) == 1
+
+                # Track each position/channel group
+                all_results = []
+                total_groups = len(file_groups)
+                from concurrent.futures import ThreadPoolExecutor, as_completed
+
+                from .utils.gpu_scheduler import (
+                    GPUDeviceScheduler,
+                    autotune_gpu_slots_per_device,
+                    format_gpu_runtime_summary,
+                    resolve_gpu_devices,
+                )
+
+                use_gpu = bool(request.use_gpu)
+                gpu_devices = resolve_gpu_devices(
+                    getattr(request, "gpu_devices", None) or getattr(request, "gpu_device", 0),
+                    fallback=getattr(request, "gpu_device", 0),
+                    use_gpu=use_gpu,
+                )
+                auto_tune = bool(getattr(request, "gpu_auto_tune", True))
+                requested_slots = int(getattr(request, "gpu_slots_per_device", 1) or 1)
+                worker_count = max(1, int(getattr(request, "num_workers", 8)))
+                if use_gpu and auto_tune and gpu_devices:
+                    tuned = [
+                        autotune_gpu_slots_per_device(
+                            requested_slots=requested_slots,
+                            n_workers=worker_count,
+                            device=dev,
+                        )
+                        for dev in gpu_devices
+                    ]
+                    slots_per_device = max(1, min(tuned)) if tuned else requested_slots
+                else:
+                    slots_per_device = requested_slots
+
+                scheduler = GPUDeviceScheduler(
+                    devices=gpu_devices,
+                    slots_per_device=slots_per_device,
+                    use_gpu=use_gpu,
+                    label="tracking_api",
+                )
+                log.info(
+                    format_gpu_runtime_summary(
+                        use_gpu=use_gpu,
+                        devices=scheduler.devices,
+                        slots_per_device=scheduler.slots_per_device if scheduler.enabled else None,
+                        auto_tune=auto_tune,
+                    )
+                )
+
+                base_params = {
+                    # Linking parameters
+                    "search_radius": request.search_radius,
+                    "max_displacement": request.max_displacement,
+                    "gap_frames": request.gap_frames,
+                    "min_track_length": request.min_track_length,
+                    "max_gap_distance": getattr(request, "max_gap_distance", request.max_displacement),
+                    "physical_units": getattr(request, "physical_units", False),
+                    "search_radius_um": getattr(request, "search_radius_um", 10.0),
+                    # Output directory options
+                    "single_channel": single_channel_mode,  # Omit _C# suffix when True
+                    # Anisotropy
+                    "anisotropy_enabled": getattr(request, "anisotropy_enabled", True),
+                    "anisotropy_ratio": getattr(request, "anisotropy_ratio", 1.0),
+                    "auto_anisotropy": getattr(request, "auto_anisotropy", True),
+                    # Plausibility gates (used by overlap matcher)
+                    "max_jump_factor": getattr(request, "max_jump_factor", 1.8),
+                    "max_z_step": getattr(request, "max_z_step", None),
+                    "z_scale": getattr(request, "anisotropy_ratio", 1.0),
+                    "dist_weight_in_cost": getattr(request, "dist_weight_in_cost", 0.03),
+                    "min_overlap_fraction": getattr(request, "min_overlap_fraction", 0.05),
+                    # Cost function
+                    "cost_function": getattr(request, "cost_function", "iou"),
+                    "iou_threshold": request.iou_threshold,
+                    # Cost weights
+                    "size_weight": request.size_weight,
+                    "motion_weight": getattr(request, "motion_weight", 0.0),
+                    # Division handling
+                    "allow_division": request.allow_division,
+                    # Post-filtering
+                    "max_track_length": getattr(request, "max_track_length", 0),
+                    "min_displacement": getattr(request, "min_displacement", 0.0),
+                    "max_displacement_filter": getattr(request, "max_displacement_filter", 0.0),
+                    "must_start_before": getattr(request, "must_start_before", 0),
+                    "must_end_after": getattr(request, "must_end_after", 0),
+                    "max_gap_fraction": getattr(request, "max_gap_fraction", 0.2),
+                    "remove_edge": getattr(request, "remove_edge", True),
+                    "remove_incomplete": getattr(request, "remove_incomplete", False),
+                    "remove_division_artifacts": getattr(request, "remove_division_artifacts", True),
+                    # Processing options
+                    "use_gpu": request.use_gpu,
+                    "gpu_device": getattr(request, "gpu_device", 0),
+                    "gpu_devices": gpu_devices,
+                    "gpu_slots_per_device": slots_per_device,
+                    "gpu_auto_tune": auto_tune,
+                    "use_features": getattr(request, "use_features", False),
+                    "max_workers": getattr(request, "num_workers", 8),
+                    "chunk_frames": getattr(request, "chunk_frames", 100),
+                    "prefetch": getattr(request, "prefetch", 2),
+                    # Output options
+                    "output_format": getattr(request, "output_format", "parquet"),
+                    "save_lineage": getattr(request, "save_lineage", True),
+                    "save_cost_matrix": getattr(request, "save_cost_matrix", False),
+                    "track_skip_existing": getattr(request, "skip_existing", False),
+                    # Physical calibration (for statistics)
+                    "voxel_xy_um": getattr(request, "voxel_xy_um", None),
+                    "voxel_z_um": getattr(request, "voxel_z_um", None),
+                    # Debug mask export
+                    "save_merged_masks": getattr(request, "save_merged_masks", False),
+                    "save_mitosis_masks": getattr(request, "save_mitosis_masks", False),
+                    # Phenotype-based track splitting
+                    "phenotype_split": getattr(request, "phenotype_split", False),
+                    "phenotype_split_predictions": getattr(request, "phenotype_split_predictions", None),
+                    "phenotype_split_transitions": getattr(request, "phenotype_split_transitions", ""),
+                    "phenotype_split_confidence": getattr(request, "phenotype_split_confidence", 0.5),
+                }
+
+                def _run_group(
+                    position_key: tuple[str, str], file_list: list[tuple[str, int]], assigned_device: int | None
+                ):
+                    with scheduler.acquire(assigned_device) as active_device:
+                        group_params = dict(base_params)
+                        if active_device is not None:
+                            group_params["gpu_device"] = int(active_device)
+                        return process_position_group(
+                            position_key=position_key,
+                            file_list=file_list,
+                            output_dir=tracks_dir,
+                            params=group_params,
+                            progress_callback=None,  # Handle at group level
+                            output_callback=output_callback,
+                            gpu_device=active_device,
+                        )
+
+                completed_groups = 0
+                failed_groups: list[str] = []
+                if worker_count > 1 and total_groups > 1:
+                    with ThreadPoolExecutor(max_workers=worker_count) as executor:
+                        futures = {}
+                        for position_key, file_list in file_groups.items():
+                            assigned_device = scheduler.next_device() if scheduler.enabled else None
+                            future = executor.submit(_run_group, position_key, file_list, assigned_device)
+                            futures[future] = position_key
+
+                        for future in as_completed(futures):
+                            position_key = futures[future]
+                            try:
+                                group_result = future.result()
+                            except Exception as group_error:
+                                log.error(
+                                    f"Tracking group failed for {position_key[0]}/{position_key[1]}: {group_error}"
+                                )
+                                failed_groups.append(f"{position_key[0]}/{position_key[1]}: {group_error}")
+                                completed_groups += 1
+                                if progress_callback:
+                                    progress_callback(
+                                        "tracking",
+                                        completed_groups,
+                                        total_groups,
+                                        f"Failed {position_key[0]}/{position_key[1]}",
+                                    )
+                                continue
+                            all_results.append(group_result)
+                            num_tracks += group_result.get("stats", {}).get("total_tracks", 0)
+                            num_frames = max(num_frames, len(file_groups[position_key]))
+                            completed_groups += 1
+                            if progress_callback:
+                                progress_callback(
+                                    "tracking",
+                                    completed_groups,
+                                    total_groups,
+                                    f"Tracking {position_key[0]}/{position_key[1]}",
+                                )
+                else:
+                    for position_key, file_list in file_groups.items():
+                        assigned_device = scheduler.next_device() if scheduler.enabled else None
+                        try:
+                            group_result = _run_group(position_key, file_list, assigned_device)
+                        except Exception as group_error:
+                            log.error(f"Tracking group failed for {position_key[0]}/{position_key[1]}: {group_error}")
+                            failed_groups.append(f"{position_key[0]}/{position_key[1]}: {group_error}")
+                            completed_groups += 1
+                            if progress_callback:
+                                progress_callback(
+                                    "tracking",
+                                    completed_groups,
+                                    total_groups,
+                                    f"Failed {position_key[0]}/{position_key[1]}",
+                                )
+                            continue
+                        all_results.append(group_result)
+                        num_tracks += group_result.get("stats", {}).get("total_tracks", 0)
+                        num_frames = max(num_frames, len(file_list))
+                        completed_groups += 1
+                        if progress_callback:
+                            progress_callback(
+                                "tracking",
+                                completed_groups,
+                                total_groups,
+                                f"Tracking {position_key[0]}/{position_key[1]}",
+                            )
+
+                if progress_callback:
+                    progress_callback("tracking", total_groups, total_groups, "Tracking complete")
+
+                if failed_groups:
+                    if len(failed_groups) == total_groups:
+                        raise RuntimeError("All tracking groups failed:\n" + "\n".join(failed_groups))
+                    raise RuntimeError(
+                        f"{len(failed_groups)}/{total_groups} tracking groups failed:\n" + "\n".join(failed_groups)
+                    )
+
+                # Find output files
+                tracks_path = tracks_dir / "tracks.json"
+                tracked_masks_dir = tracks_dir / "tracked_masks"
+
+                # Mark tracking step as completed
+                run_logger.complete_step(
+                    "tracking",
+                    metadata={
+                        "num_tracks": num_tracks,
+                        "num_frames": num_frames,
+                        "groups_processed": len(all_results),
+                    },
+                )
+
+                result = TrackingResult(
+                    analysis_id=request.analysis_id,
+                    run_id=request.run_id,
+                    success=True,
+                    tracks_path=tracks_path if tracks_path.exists() else None,
+                    tracked_masks_dir=tracked_masks_dir if tracked_masks_dir.exists() else None,
+                    num_tracks=num_tracks,
+                    num_frames=num_frames,
+                    artifacts=artifacts,
+                    summary_metrics={
+                        "search_radius": request.search_radius,
+                        "gap_frames": request.gap_frames,
+                        "use_gpu": request.use_gpu,
+                        "groups_processed": len(all_results),
+                    },
+                    started_at=started_at,
+                    completed_at=datetime.now().isoformat(),
+                    duration_seconds=time.perf_counter() - start_time,
+                )
+
+                # Mark run as completed (only if not part of pipeline)
+                if not is_pipeline_run:
+                    run_logger.complete_run()
+
+        except Exception as e:
+            log.error(f"Tracking failed: {e}")
+            # Mark step and run as failed
+            run_logger.fail_step("tracking", str(e))
+            if not is_pipeline_run:
+                run_logger.fail_run(str(e))
+
+            result = TrackingResult(
+                analysis_id=request.analysis_id,
+                run_id=request.run_id,
+                success=False,
+                error_message=str(e),
+                started_at=started_at,
+                completed_at=datetime.now().isoformat(),
+                duration_seconds=time.perf_counter() - start_time,
+            )
+
+    # Complete processing log with runtime data
+    _complete_processing_log(_processing_log_path, result.duration_seconds, result)
+
+    # Write manifest
+    result.manifest_path = _write_manifest(request, result)
+
+    return result
+
+
+def run_features(
+    request: FeatureRequest,
+    progress_callback: ProgressCallbackType = None,
+    output_callback: OutputCallbackType = None,
+) -> FeatureResult:
+    """
+    Run the feature extraction pipeline.
+
+    Extracts morphological and intensity features from segmented objects.
+
+    Args:
+        request: FeatureRequest with all feature extraction parameters
+        progress_callback: Optional callback for progress updates
+        output_callback: Optional callback for log messages
+
+    Returns:
+        FeatureResult with feature paths and metrics
+    """
+    from .utils.context import context_scope
+    from .utils.run_logger import get_run_logger
+    from .utils.timer import performance_timer
+
+    log = _get_logger()
+    started_at = datetime.now().isoformat()
+    start_time = time.perf_counter()
+
+    run_logger = get_run_logger()
+
+    # Only start a new run if not already running (e.g., when called from pipeline)
+    is_pipeline_run = run_logger.has_active_run()
+    if not is_pipeline_run:
+        run_logger.start_run(
+            run_id=request.run_id,
+            analysis_id=request.analysis_id,
+            output_dir=request.output_dir,
+            input_file=str(request.masks_dir),
+            config_csv_path=_get_config_csv_path(request),
+        )
+
+    with context_scope(
+        run_id=request.run_id,
+        analysis_id=request.analysis_id,
+        stage="features",
+    ):
+        log.info(
+            f"Starting feature extraction: masks_dir={request.masks_dir}, "
+            f"raw_dir={request.raw_dir}, channels={request.channels}, gpu={request.use_gpu}"
+        )
+        _processing_log_path = _write_processing_log(request, "features")
+
+        # Start tracking the features step
+        run_logger.start_step("features")
+
+        try:
+            with performance_timer("feature_extraction_total"):
+                # Validate inputs with descriptive errors
+                if not request.masks_dir.exists():
+                    available_dirs = []
+                    parent = request.masks_dir.parent
+                    if parent.exists():
+                        available_dirs = [d.name for d in parent.iterdir() if d.is_dir()]
+                    raise FileNotFoundError(
+                        f"Masks directory not found: {request.masks_dir}\n"
+                        f"Please ensure segmentation has completed and masks exist.\n"
+                        f"Available directories: {', '.join(available_dirs) if available_dirs else 'none'}"
+                    )
+                if not request.raw_dir.exists():
+                    raise FileNotFoundError(
+                        f"Raw/preprocessed directory not found: {request.raw_dir}\n"
+                        f"Please ensure preprocessing has completed and output exists."
+                    )
+
+                features_dir = request.output_dir / "features"
+                features_dir.mkdir(parents=True, exist_ok=True)
+
+                artifacts = ArtifactManifest()
+                num_objects = 0
+                num_features = 0
+                feature_names = []
+
+                # Import and run the feature extraction pipeline
+                from .features.batch_processor import run_feature_extraction_pipeline as _run_features
+
+                # Adapt callback
+                def adapted_progress(current: int, total: int, msg: str = ""):
+                    if progress_callback:
+                        progress_callback("features", current, total, msg)
+
+                # Build params dict for feature extraction
+                _cp_zernike_3d_mode = str(getattr(request, "cp_zernike_3d_mode", "projections")).strip().lower()
+                if _cp_zernike_3d_mode not in {"projections", "full3d"}:
+                    raise ValueError(
+                        f"Invalid cp_zernike_3d_mode: {_cp_zernike_3d_mode!r}. Valid values are: projections, full3d."
+                    )
+                feat_params = {
+                    # Compartments and mask patterns
+                    "compartments": getattr(request, "compartments", ["nuclei"]),
+                    "mask_pattern_nuclei": getattr(request, "mask_pattern_nuclei", "*_tracked.tif"),
+                    "mask_pattern_nuclei_seg": getattr(request, "mask_pattern_nuclei_seg", "*_cp_masks.tif"),
+                    "mask_pattern_cyto": getattr(request, "mask_pattern_cyto", "*_cyto.tif"),
+                    "mask_pattern_cyto_seg": getattr(request, "mask_pattern_cyto_seg", "*_cyto.tif"),
+                    # Detailed measurement categories
+                    "basic_metrics": getattr(request, "basic_metrics", "voxels,int_mean,int_std"),
+                    "position_metrics": getattr(request, "position_metrics", "centroid,bbox"),
+                    "percentiles": getattr(request, "percentiles", "p25,p50,p75"),
+                    "shape_basic": getattr(request, "shape_basic", "volume,surface_area,sphericity"),
+                    "shape_advanced": getattr(request, "shape_advanced", "major_axis,minor_axis"),
+                    # CellProfiler measurements
+                    "cp_enabled": getattr(request, "cp_enabled", False),
+                    # Individual measurement enable flags (from UI checkboxes)
+                    "cp_enable_intensity": getattr(request, "cp_enable_intensity", False),
+                    "cp_enable_sizeshape": getattr(request, "cp_enable_sizeshape", False),
+                    "cp_enable_texture": getattr(request, "cp_enable_texture", False),
+                    "cp_enable_granularity": getattr(request, "cp_enable_granularity", False),
+                    "cp_enable_neighbors": getattr(request, "cp_enable_neighbors", False),
+                    "cp_enable_overlap": getattr(request, "cp_enable_overlap", False),
+                    "cp_enable_zernike": getattr(request, "cp_enable_zernike", False),
+                    "cp_enable_ferret": getattr(request, "cp_enable_ferret", False),
+                    "cp_enable_radial_distribution": getattr(request, "cp_enable_radial_distribution", False),
+                    "cp_enable_radial_zernikes": getattr(request, "cp_enable_radial_zernikes", False),
+                    # Colocalization enable flags
+                    "cp_enable_pearson": getattr(request, "cp_enable_pearson", False),
+                    "cp_enable_manders": getattr(request, "cp_enable_manders", False),
+                    "cp_enable_costes": getattr(request, "cp_enable_costes", False),
+                    "cp_enable_rwc": getattr(request, "cp_enable_rwc", False),
+                    # Legacy feature list strings
+                    "cp_intensity": getattr(request, "cp_intensity", ""),
+                    "cp_areashape": getattr(request, "cp_areashape", ""),
+                    "cp_texture": getattr(request, "cp_texture", ""),
+                    "cp_neighbors": getattr(request, "cp_neighbors", ""),
+                    # CellProfiler advanced parameters
+                    "cp_use_gpu": getattr(request, "cp_use_gpu", True),
+                    "cp_texture_scales": getattr(request, "cp_texture_scale", "3"),
+                    "cp_texture_gray_levels": getattr(request, "cp_texture_gray_levels", 256),
+                    "cp_granularity_subsample": getattr(request, "cp_granularity_subsample", 0.25),
+                    "cp_granularity_element_size": getattr(request, "cp_granularity_element_size", 10),
+                    "cp_granularity_spectrum_length": getattr(request, "cp_granularity_spectrum_length", 16),
+                    "cp_sizeshape_advanced": getattr(request, "cp_sizeshape_advanced", True),
+                    "cp_sizeshape_new_features": getattr(request, "cp_sizeshape_new_features", True),
+                    "cp_zernike_degree": getattr(request, "cp_zernike_degree", 9),
+                    "cp_zernike_3d_mode": _cp_zernike_3d_mode,
+                    # Radial distribution parameters
+                    "cp_radial_scaled": getattr(request, "cp_radial_scaled", True),
+                    "cp_radial_bin_count": getattr(request, "cp_radial_bin_count", 4),
+                    "cp_radial_max_radius": getattr(request, "cp_radial_max_radius", 100),
+                    # Colocalization parameters
+                    "cp_coloc_threshold": getattr(request, "cp_coloc_threshold", 15),
+                    "cp_granularity_image_sample": getattr(request, "cp_granularity_image_sample", 0.25),
+                    # Neighbor configuration
+                    "cp_neighbor_distance_method": getattr(
+                        request, "cp_neighbor_distance_method", "Adjacent (touching)"
+                    ),
+                    "cp_neighbor_expand_distance": getattr(request, "cp_neighbor_expand_distance", 5),
+                    "cp_neighbor_mask_path": getattr(request, "cp_neighbor_mask_path", ""),
+                    "cp_neighbor_mask_pattern": getattr(request, "cp_neighbor_mask_pattern", ""),
+                    # Additional measurements
+                    "calc_neighbors": getattr(request, "calc_neighbors", False),
+                    "n_neighbors": getattr(request, "n_neighbors", 5),
+                    "calc_radial": getattr(request, "calc_radial", False),
+                    "n_rings": getattr(request, "n_rings", 5),
+                    # Channel settings
+                    "all_channels": getattr(request, "all_channels", True),
+                    "selected_channels": getattr(request, "selected_channels", ""),
+                    "selected_channel_indices": getattr(request, "selected_channel_indices", ""),
+                    "normalize_channel": getattr(request, "normalize_channel", True),
+                    "channel_prefix": getattr(request, "channel_prefix", True),
+                    # Timepoint range
+                    "all_timepoints": getattr(request, "all_timepoints", True),
+                    "start_timepoint": getattr(request, "start_timepoint", 0),
+                    "end_timepoint": getattr(request, "end_timepoint", -1),
+                    "timepoint_step": getattr(request, "timepoint_step", 1),
+                    # Physical calibration
+                    "voxel_xy_um": getattr(request, "voxel_xy_um", None),
+                    "voxel_z_um": getattr(request, "voxel_z_um", None),
+                    "physical_units": getattr(request, "physical_units", True),
+                    # GPU basic measurements toggle
+                    "feat_gpu_basic_enabled": getattr(request, "gpu_basic_enabled", True),
+                    # Processing options
+                    "use_gpu": request.use_gpu,
+                    "gpu_device": getattr(request, "gpu_device", 0),
+                    "gpu_auto_tune": getattr(request, "gpu_auto_tune", True),
+                    "gpu_slots_per_device": getattr(request, "gpu_slots_per_device", 2),
+                    "gpu_batch_size": getattr(request, "gpu_batch_size", 10000),
+                    "clear_cache": getattr(request, "clear_cache", True),
+                    "batch_size": getattr(request, "batch_size", 1000),
+                    "io_workers": getattr(request, "io_workers", 4),
+                    "compute_workers": getattr(request, "compute_workers", 8),
+                    "prefetch": getattr(request, "prefetch", 16),
+                    # Output options
+                    "output_format": getattr(request, "output_format", "parquet"),
+                    "csv_compression": getattr(request, "csv_compression", "none"),
+                    "split_by_timepoint": getattr(request, "split_by_timepoint", False),
+                    "split_by_scene": getattr(request, "split_by_scene", False),
+                    "include_metadata": getattr(request, "include_metadata", True),
+                    "feat_skip_if_exists": getattr(request, "skip_existing", False),
+                    # Filename options
+                    "input_source": getattr(request, "input_source", ""),
+                    "add_timestamp": getattr(request, "add_timestamp", False),
+                    # Filelist scene selection: orchestrator filters scenes
+                    # to this set when non-None.
+                    "selected_scene_keys": getattr(request, "selected_scene_keys", None),
+                }
+
+                try:
+                    feat_result = _run_features(
+                        masks_dir=request.masks_dir,
+                        raw_dir=request.raw_dir,
+                        output_dir=features_dir,
+                        channels=request.channels,
+                        measurements=request.measurements,
+                        use_gpu=request.use_gpu,
+                        batch_size=getattr(request, "batch_size", 1000),
+                        progress_callback=adapted_progress,
+                        params=feat_params,
+                    )
+
+                    if isinstance(feat_result, dict):
+                        num_objects = feat_result.get("num_objects", 0)
+                        num_features = feat_result.get("num_features", 0)
+                        feature_names = feat_result.get("feature_names", [])
+
+                except ImportError:
+                    log.warning("Feature extraction not available, using placeholder")
+                    if progress_callback:
+                        progress_callback("features", 1, 1, "Feature extraction complete (placeholder)")
+
+                # Determine output path from batch processor result
+                csv_path = None
+                if isinstance(feat_result, dict):
+                    csv_path = feat_result.get("output_path")
+
+                if csv_path is not None:
+                    csv_path = Path(csv_path)
+                    stem = csv_path.stem
+                    # Convert to requested format
+                    if request.output_format == "parquet" and csv_path.exists():
+                        import pandas as _pd
+
+                        features_path = csv_path.with_suffix(".parquet")
+                        _pd.read_csv(csv_path).to_parquet(features_path, index=False)
+                        csv_path.unlink()
+                    elif request.output_format == "hdf5" and csv_path.exists():
+                        import pandas as _pd
+
+                        features_path = csv_path.with_name(f"{stem}.h5")
+                        _pd.read_csv(csv_path).to_hdf(features_path, key="features", mode="w")
+                        csv_path.unlink()
+                    else:
+                        features_path = csv_path
+                else:
+                    features_path = features_dir / "features.csv"
+
+                # Record per-scene split files as artifacts
+                if isinstance(feat_result, dict) and "per_scene_files" in feat_result:
+                    for scene_file in feat_result["per_scene_files"]:
+                        sf = Path(scene_file)
+                        if sf.exists():
+                            artifacts.add_artifact(
+                                f"features_scene_{sf.stem}",
+                                sf,
+                                size_bytes=sf.stat().st_size,
+                            )
+
+                # Mark features step as completed
+                run_logger.complete_step(
+                    "features",
+                    metadata={
+                        "num_objects": num_objects,
+                        "num_features": num_features,
+                        "channels": request.channels,
+                    },
+                )
+
+                result = FeatureResult(
+                    analysis_id=request.analysis_id,
+                    run_id=request.run_id,
+                    success=True,
+                    features_path=features_path if features_path.exists() else features_dir,
+                    num_objects=num_objects,
+                    num_features=num_features,
+                    feature_names=feature_names,
+                    artifacts=artifacts,
+                    summary_metrics={
+                        "channels": request.channels,
+                        "measurements": request.measurements,
+                        "use_gpu": request.use_gpu,
+                    },
+                    started_at=started_at,
+                    completed_at=datetime.now().isoformat(),
+                    duration_seconds=time.perf_counter() - start_time,
+                )
+
+                # Mark run as completed (only if not part of pipeline)
+                if not is_pipeline_run:
+                    run_logger.complete_run()
+
+        except Exception as e:
+            log.error(f"Feature extraction failed: {e}")
+            # Mark step and run as failed
+            run_logger.fail_step("features", str(e))
+            if not is_pipeline_run:
+                run_logger.fail_run(str(e))
+
+            result = FeatureResult(
+                analysis_id=request.analysis_id,
+                run_id=request.run_id,
+                success=False,
+                error_message=str(e),
+                started_at=started_at,
+                completed_at=datetime.now().isoformat(),
+                duration_seconds=time.perf_counter() - start_time,
+            )
+
+    # Complete processing log with runtime data
+    _complete_processing_log(_processing_log_path, result.duration_seconds, result)
+
+    # Write manifest
+    result.manifest_path = _write_manifest(request, result)
+
+    # Auto-register the completed feature run with the global analytics catalog
+    _auto_register_features(request, result, result.manifest_path)
+
+    return result
+
+
+def run_classification(
+    request: ClassificationRequest,
+    progress_callback: ProgressCallbackType = None,
+    output_callback: OutputCallbackType = None,
+) -> ClassificationResult:
+    """
+    Run the classification pipeline.
+
+    Classifies cells based on extracted features.
+
+    Args:
+        request: ClassificationRequest with all classification parameters
+        progress_callback: Optional callback for progress updates
+        output_callback: Optional callback for log messages
+
+    Returns:
+        ClassificationResult with predictions and metrics
+    """
+    from .utils.context import context_scope
+    from .utils.timer import performance_timer
+
+    log = _get_logger()
+    started_at = datetime.now().isoformat()
+    start_time = time.perf_counter()
+
+    with context_scope(
+        run_id=request.run_id,
+        analysis_id=request.analysis_id,
+        stage="classification",
+    ):
+        log.info(
+            f"Starting classification: features_path={request.features_path}, "
+            f"classifier={request.classifier_type}, gpu={request.use_gpu}"
+        )
+        _processing_log_path = _write_processing_log(request, "classification")
+
+        try:
+            with performance_timer("classification_total"):
+                # Validate inputs
+                if not request.features_path.exists():
+                    raise FileNotFoundError(f"Features not found: {request.features_path}")
+
+                classification_dir = request.output_dir / "classification"
+                classification_dir.mkdir(parents=True, exist_ok=True)
+
+                artifacts = ArtifactManifest()
+                num_classified = 0
+                class_distribution: dict[str, int] = {}
+
+                # Import and run classification
+                from .classification.batch_classifier import BatchClassifier
+                from .classification.feature_loader import FeatureLoader
+
+                # Load features
+                loader = FeatureLoader(request.features_path)
+                features_df = loader.load()
+
+                # Run classification
+                trained_model_path: Path | None = None
+                if request.model_path and request.model_path.exists():
+                    # Predict using existing model
+                    classifier = BatchClassifier.load(request.model_path)
+                    predictions = classifier.predict(features_df)
+                    trained_model_path = request.model_path
+                else:
+                    # Train new model
+                    if not request.annotations_path or not request.annotations_path.exists():
+                        raise ValueError("Annotations required for training")
+
+                    classifier = BatchClassifier(
+                        classifier_type=request.classifier_type,
+                        use_gpu=request.use_gpu,
+                    )
+                    classifier.train(features_df, request.annotations_path)
+                    predictions = classifier.predict(features_df)
+
+                    # Save model
+                    trained_model_path = classification_dir / "model.pkl"
+                    classifier.save(trained_model_path)
+                    artifacts.add_artifact("model", trained_model_path)
+
+                # Save predictions
+                predictions_path = request.output_predictions_path or (classification_dir / "predictions.csv")
+                predictions.to_csv(predictions_path, index=False)
+                artifacts.add_artifact("predictions", predictions_path)
+
+                num_classified = len(predictions)
+                if "class" in predictions.columns:
+                    class_distribution = predictions["class"].value_counts().to_dict()
+
+                if progress_callback:
+                    progress_callback("classification", 1, 1, "Classification complete")
+
+                result = ClassificationResult(
+                    analysis_id=request.analysis_id,
+                    run_id=request.run_id,
+                    success=True,
+                    predictions_path=predictions_path,
+                    model_path=trained_model_path,
+                    num_classified=num_classified,
+                    class_distribution=class_distribution,
+                    artifacts=artifacts,
+                    summary_metrics={
+                        "classifier_type": request.classifier_type,
+                        "use_gpu": request.use_gpu,
+                    },
+                    started_at=started_at,
+                    completed_at=datetime.now().isoformat(),
+                    duration_seconds=time.perf_counter() - start_time,
+                )
+
+        except Exception as e:
+            log.error(f"Classification failed: {e}")
+            result = ClassificationResult(
+                analysis_id=request.analysis_id,
+                run_id=request.run_id,
+                success=False,
+                error_message=str(e),
+                started_at=started_at,
+                completed_at=datetime.now().isoformat(),
+                duration_seconds=time.perf_counter() - start_time,
+            )
+
+    # Complete processing log with runtime data
+    _complete_processing_log(_processing_log_path, result.duration_seconds, result)
+
+    # Write manifest
+    result.manifest_path = _write_manifest(request, result)
+
+    return result
+
+
+def run_plugins(
+    request: PluginsRequest,
+    progress_callback: ProgressCallbackType = None,
+    output_callback: OutputCallbackType = None,
+) -> PluginsResult:
+    """
+    Run the plugins stage.
+
+    Discovers plugins from ``request.project_plugins_dir`` (defaulting to
+    ``<output_dir>/plugins``) layered over the built-in plugin directory,
+    runs each plugin in ``request.plugin_names``, and writes per-plugin
+    ``manifest.json`` files. Outputs land under
+    ``<output_dir>/plugin_output/<plugin_id>/`` so the subsequent
+    postprocess stage's ``discover_plugin_outputs`` pass can package them
+    into OME-Zarr and the project manifest in the same run.
+
+    Args:
+        request: PluginsRequest with selected names, per-plugin params, and
+            a pre-collected ``input_images`` dict
+        progress_callback: Optional callback for progress updates
+        output_callback: Optional callback for log messages
+
+    Returns:
+        PluginsResult capturing per-plugin success, written manifest paths,
+        and an aggregated artifact manifest.
+    """
+    from .plugins import builtin_plugins_dir, discover_all_plugins
+    from .postprocessing.plugin_manifest import write_plugin_manifest
+    from .utils.context import context_scope
+    from .utils.timer import performance_timer
+
+    log = _get_logger()
+    started_at = datetime.now().isoformat()
+    start_time = time.perf_counter()
+
+    with context_scope(
+        run_id=request.run_id,
+        analysis_id=request.analysis_id,
+        stage="plugins",
+    ):
+        log.info(f"Starting plugins: names={request.plugin_names}")
+        _processing_log_path = _write_processing_log(request, "plugins")
+
+        plugin_results: dict[str, Any] = {}
+        manifests_written: list[Path] = []
+        plugins_run: list[str] = []
+        plugins_failed: list[str] = []
+        artifacts = ArtifactManifest()
+
+        try:
+            with performance_timer("plugins_total"):
+                project_plugins_dir = request.project_plugins_dir or (request.output_dir / "plugins")
+                plugins = discover_all_plugins(project_plugins_dir, builtin_plugins_dir())
+
+                if not plugins:
+                    raise RuntimeError(f"No plugins discoverable in {project_plugins_dir} or built-in dir")
+
+                total = len(request.plugin_names)
+                for idx, name in enumerate(request.plugin_names):
+                    if progress_callback:
+                        progress_callback("plugins", idx, total, f"Running plugin {name}")
+
+                    if name not in plugins:
+                        msg = f"Plugin '{name}' not found. Available: {list(plugins.keys())}"
+                        log.error(msg)
+                        plugins_failed.append(name)
+                        if request.stop_on_error:
+                            raise RuntimeError(msg)
+                        continue
+
+                    plugin = plugins[name]
+                    widget_params = request.plugin_params.get(plugin.plugin_id, {})
+
+                    validation_error = plugin.validate_inputs(widget_params, request.input_images)
+                    if validation_error:
+                        log.error(f"Plugin '{name}' validation failed: {validation_error}")
+                        plugins_failed.append(name)
+                        if request.stop_on_error:
+                            raise RuntimeError(validation_error)
+                        continue
+
+                    try:
+                        plugin_result = plugin.run(widget_params, request.output_dir, request.input_images)
+                    except Exception as exc:
+                        log.error(f"Plugin '{name}' raised: {exc}")
+                        plugins_failed.append(name)
+                        if request.stop_on_error:
+                            raise
+                        continue
+
+                    plugin_results[plugin.plugin_id] = plugin_result
+
+                    if not plugin_result.success:
+                        log.error(f"Plugin '{name}' failed: {plugin_result.error_message}")
+                        plugins_failed.append(name)
+                        if request.stop_on_error:
+                            raise RuntimeError(plugin_result.error_message or f"Plugin {name} failed")
+                        continue
+
+                    plugins_run.append(name)
+
+                    layout = plugin.output_layout(request.output_dir)
+                    try:
+                        manifest_path = write_plugin_manifest(layout, plugin, plugin_result, widget_params)
+                        if manifest_path is not None:
+                            manifests_written.append(manifest_path)
+                    except Exception as manifest_exc:
+                        log.warning(f"Failed to write plugin manifest for '{name}': {manifest_exc}")
+
+                    for artifact in plugin_result.artifacts:
+                        artifact_name = f"{plugin.plugin_id}/{artifact.kind}/{artifact.path.name}"
+                        size_bytes = artifact.path.stat().st_size if artifact.path.is_file() else None
+                        artifacts.add_artifact(artifact_name, artifact.path, size_bytes=size_bytes)
+
+                if progress_callback:
+                    progress_callback("plugins", total, total, "Plugins complete")
+
+                result = PluginsResult(
+                    analysis_id=request.analysis_id,
+                    run_id=request.run_id,
+                    success=len(plugins_failed) == 0,
+                    error_message=(
+                        f"{len(plugins_failed)} plugin(s) failed: {plugins_failed}" if plugins_failed else None
+                    ),
+                    plugin_results=plugin_results,
+                    manifests_written=manifests_written,
+                    plugins_run=plugins_run,
+                    plugins_failed=plugins_failed,
+                    artifacts=artifacts,
+                    summary_metrics={
+                        "num_plugins_requested": total,
+                        "num_plugins_run": len(plugins_run),
+                        "num_plugins_failed": len(plugins_failed),
+                    },
+                    started_at=started_at,
+                    completed_at=datetime.now().isoformat(),
+                    duration_seconds=time.perf_counter() - start_time,
+                )
+
+        except Exception as e:
+            log.error(f"Plugins stage failed: {e}")
+            result = PluginsResult(
+                analysis_id=request.analysis_id,
+                run_id=request.run_id,
+                success=False,
+                error_message=str(e),
+                plugin_results=plugin_results,
+                manifests_written=manifests_written,
+                plugins_run=plugins_run,
+                plugins_failed=plugins_failed,
+                artifacts=artifacts,
+                started_at=started_at,
+                completed_at=datetime.now().isoformat(),
+                duration_seconds=time.perf_counter() - start_time,
+            )
+
+    _complete_processing_log(_processing_log_path, result.duration_seconds, result)
+    result.manifest_path = _write_manifest(request, result)
+
+    return result
+
+
+def _build_artifact_manifest(outputs: dict) -> dict:
+    """Build artifact manifest from outputs dictionary.
+
+    Args:
+        outputs: Dictionary of output artifacts
+
+    Returns:
+        Manifest dictionary with outputs
+    """
+    return {"outputs": outputs}
+
+
+def _build_summary_metrics(success: bool, outputs: dict, errors: list) -> dict:
+    """Build summary metrics from pipeline results.
+
+    Args:
+        success: Whether the pipeline run was successful
+        outputs: Dictionary of output artifacts
+        errors: List of error messages
+
+    Returns:
+        Metrics dictionary with success status and counts
+    """
+    return {
+        "success": success,
+        "output_count": len(outputs),
+        "error_count": len(errors),
+    }
+
+
+def run_pipeline(
+    request: PipelineRequest,
+    progress_callback: ProgressCallbackType = None,
+    output_callback: OutputCallbackType = None,
+) -> PipelineResult:
+    """
+    Run the full analysis pipeline.
+
+    Executes multiple stages in sequence (preprocess, segment, track, features).
+
+    Args:
+        request: PipelineRequest with all pipeline parameters
+        progress_callback: Optional callback for progress updates
+        output_callback: Optional callback for log messages
+
+    Returns:
+        PipelineResult with all stage results
+    """
+    from .utils.context import context_scope
+    from .utils.run_logger import get_run_logger
+    from .utils.timer import performance_timer
+
+    log = _get_logger()
+    started_at = datetime.now().isoformat()
+    start_time = time.perf_counter()
+
+    # Initialize run logger for timing tracking (pipeline manages the run)
+    run_logger = get_run_logger()
+    run_logger.start_run(
+        run_id=request.run_id,
+        analysis_id=request.analysis_id,
+        output_dir=request.output_dir,
+        input_file=str(request.input_path),
+    )
+
+    with context_scope(
+        run_id=request.run_id,
+        analysis_id=request.analysis_id,
+        stage="pipeline",
+    ):
+        log.info(f"Starting pipeline: input={request.input_path}, stages={request.stages}")
+        _processing_log_path = _write_processing_log(request, "pipeline")
+
+        result = PipelineResult(
+            analysis_id=request.analysis_id,
+            run_id=request.run_id,
+            started_at=started_at,
+        )
+
+        stages_completed = []
+        stages_failed = []
+
+        try:
+            with performance_timer("pipeline_total"):
+                # Run each stage in order
+                stage_map = {
+                    "preprocess": (run_preprocessing, request.preprocess, "preprocess"),
+                    "segment": (run_segmentation, request.segmentation, "segmentation"),
+                    "track": (run_tracking, request.tracking, "tracking"),
+                    "features": (run_features, request.features, "features"),
+                    "classify": (run_classification, request.classification, "classification"),
+                    "plugins": (run_plugins, request.plugins, "plugins"),
+                }
+
+                for stage_name in request.stages:
+                    if stage_name not in stage_map:
+                        log.warning(f"Unknown stage: {stage_name}")
+                        continue
+
+                    run_fn, stage_request, result_attr = stage_map[stage_name]
+
+                    if stage_request is None:
+                        log.info(f"Skipping {stage_name} (no request provided)")
+                        continue
+
+                    # Propagate run_id to stage request
+                    stage_request.run_id = request.run_id
+                    stage_request.analysis_id = request.analysis_id
+                    stage_request.output_dir = request.output_dir
+
+                    log.info(f"Running stage: {stage_name}")
+
+                    if progress_callback:
+                        stage_idx = request.stages.index(stage_name)
+                        progress_callback(
+                            "pipeline",
+                            stage_idx,
+                            len(request.stages),
+                            f"Running {stage_name}",
+                        )
+
+                    stage_result = run_fn(
+                        stage_request,
+                        progress_callback=progress_callback,
+                        output_callback=output_callback,
+                    )
+
+                    # Store stage result
+                    setattr(result, result_attr, stage_result)
+
+                    if stage_result.success:
+                        stages_completed.append(stage_name)
+                    else:
+                        stages_failed.append(stage_name)
+                        if request.stop_on_error:
+                            raise RuntimeError(f"Stage {stage_name} failed: {stage_result.error_message}")
+
+                result.stages_completed = stages_completed
+                result.stages_failed = stages_failed
+                result.success = len(stages_failed) == 0
+
+                if progress_callback:
+                    progress_callback("pipeline", len(request.stages), len(request.stages), "Pipeline complete")
+
+                # Mark the overall run as completed or failed
+                if result.success:
+                    run_logger.complete_run()
+                else:
+                    run_logger.fail_run(f"Pipeline completed with {len(stages_failed)} failed stages")
+
+        except Exception as e:
+            log.error(f"Pipeline failed: {e}")
+            result.success = False
+            result.error_message = str(e)
+            result.stages_completed = stages_completed
+            result.stages_failed = stages_failed
+            # Mark run as failed
+            run_logger.fail_run(str(e))
+
+        result.completed_at = datetime.now().isoformat()
+        result.duration_seconds = time.perf_counter() - start_time
+
+    # Complete processing log with runtime data
+    _complete_processing_log(_processing_log_path, result.duration_seconds, result)
+
+    # Write manifest
+    result.manifest_path = _write_manifest(request, result)
+
+    return result
+
+
+def load_params_csv(csv_path: str | Path) -> dict:
+    """Load parameters from CSV file.
+
+    Args:
+        csv_path: Path to CSV parameter file
+
+    Returns:
+        Dictionary of parameter key-value pairs
+    """
+    from .config.params_io import load_params_csv as _load_params
+
+    return _load_params(Path(csv_path))

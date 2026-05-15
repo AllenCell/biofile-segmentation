@@ -1,0 +1,474 @@
+"""Final BFS2 console entrypoint with argument-driven and CSV-backed parity."""
+
+from __future__ import annotations
+
+import csv
+import sys
+from pathlib import Path
+from typing import Any
+
+import fire
+
+from bfs2.api import load_params_csv
+from bfs2.cli_parity import CSVParityBFS2CLI as _CSVParityBFS2CLI
+from bfs2.cli_parity import _default_param_rows
+from bfs2.config.parameter_schema import CropParameters
+from bfs2.io.filelist_generator import (
+    generate_filelist_from_paths_csv,
+    generate_filelist_from_single_path,
+)
+from bfs2.io.scene_resolver import SceneSelectionError
+
+_RUNTIME_KEYS_TO_CLEAR = (
+    "scene",
+    "tp_range",
+    "file_list_csv",
+    "csv_filepath",
+    "debug_params_csv_path",
+    "debug_filelist_csv_path",
+    "br_path",
+    "crop_z_min",
+    "crop_z_max",
+    "crop_y_min",
+    "crop_y_max",
+    "crop_x_min",
+    "crop_x_max",
+    "nuclei_channel_index",
+    "nuclei_channel_index_secondary",
+    "cyto_channel_index",
+    "bf_channel_index",
+    "seg_nuclei_channel_index",
+    "seg_cyto_channel_index",
+    "seg_structure_channel_index",
+    "seg_roi_source_channel_index",
+    "seg_input_channel_index",
+    "track_mask_channel_index",
+)
+
+
+def _normalized_override_keys(overrides: dict[str, Any]) -> set[str]:
+    """Return direct and dash-normalized keys explicitly supplied by CLI."""
+    keys: set[str] = set()
+    for key in overrides:
+        raw = str(key).strip()
+        keys.add(raw)
+        keys.add(raw.replace("-", "_"))
+    return keys
+
+
+class BFS2Console(_CSVParityBFS2CLI):
+    """Public BFS2 console command surface."""
+
+    def _build_params_from_cli(self, **kwargs: Any) -> dict[str, Any]:
+        """Build params from direct CLI args without inheriting sample runtime paths.
+
+        The packaged example ``processing_parameters.csv`` is useful as a schema
+        seed, but it can contain demonstration paths, scene selections, channel
+        indices, and short time ranges. Direct CLI mode must not inherit those
+        runtime values. Explicit CLI overrides are preserved.
+        """
+        params = super()._build_params_from_cli(**kwargs)
+        overrides = kwargs.get("overrides") or {}
+        explicit = _normalized_override_keys(overrides if isinstance(overrides, dict) else {})
+        explicit.update(_normalized_override_keys({k: v for k, v in kwargs.items() if v not in (None, "")}))
+
+        has_channel = bool(str(kwargs.get("channel", "") or "").strip())
+        for key in _RUNTIME_KEYS_TO_CLEAR:
+            if key in explicit:
+                continue
+            # Channel-derived keys are valid when the caller supplied --channel.
+            if has_channel and key in {
+                "nuclei_channel_index",
+                "seg_nuclei_channel_index",
+                "seg_input_channel_index",
+                "seg_roi_source_channel_index",
+                "track_mask_channel_index",
+            }:
+                continue
+            params[key] = ""
+
+        params["input_mode"] = "Single Path"
+        input_path = str(kwargs.get("input_path", "") or "").strip()
+        output_dir = str(kwargs.get("output_dir", "project") or "project").strip()
+        if input_path:
+            params["raw"] = input_path
+        if output_dir:
+            params["project_root"] = self._normalize_output_dir(output_dir)
+        return params
+
+    def params(self, stage: str = "", search: str = "", format: str = "table") -> int:
+        """List every canonical processing parameter callable from direct CLI.
+
+        Examples:
+            bfs params
+            bfs params --stage segment
+            bfs params --search cellpose
+            bfs params --stage track --format csv
+        """
+        rows = _default_param_rows()
+        stage_filter = str(stage or "").strip().lower()
+        search_filter = str(search or "").strip().lower()
+
+        filtered: list[dict[str, str]] = []
+        for row in rows:
+            row_stage = str(row.get("Stage", "") or "")
+            row_key = str(row.get("Parameter", "") or "")
+            row_desc = str(row.get("Description", "") or "")
+            if stage_filter and row_stage.lower() != stage_filter:
+                continue
+            if search_filter and search_filter not in f"{row_key} {row_stage} {row_desc}".lower():
+                continue
+            filtered.append(row)
+
+        if not filtered:
+            print("No matching BFS2 parameters found.")
+            return 1
+
+        fmt = str(format or "table").strip().lower()
+        if fmt == "csv":
+            writer = csv.DictWriter(sys.stdout, fieldnames=["Parameter", "Value", "Stage", "Description"])
+            writer.writeheader()
+            for row in filtered:
+                writer.writerow({key: row.get(key, "") for key in writer.fieldnames})
+            return 0
+
+        current_stage = None
+        for row in filtered:
+            row_stage = row.get("Stage", "") or "unknown"
+            if row_stage != current_stage:
+                current_stage = row_stage
+                print(f"\n[{current_stage}]")
+            key = row.get("Parameter", "")
+            default = row.get("Value", "")
+            desc = row.get("Description", "")
+            print(f"  --{key.replace('_', '-')}  ({key})")
+            if default not in (None, ""):
+                print(f"      default: {default}")
+            if desc:
+                print(f"      {desc}")
+        return 0
+
+    def parameters(self, stage: str = "", search: str = "", format: str = "table") -> int:
+        """Alias for `bfs params`."""
+        return self.params(stage=stage, search=search, format=format)
+
+    def postprocess(
+        self,
+        project_dir: str = "",
+        output_dir_name: str = "ZarrOut",
+        xy_chunk: int = 1024,
+        z_chunk: int = 64,
+        clevel: int = 1,
+        threads: int = 8,
+        workers: int = 4,
+        zarr_format: int = 2,
+        network_base: str = "",
+        copy_workers: int = 8,
+        enable_sharding: bool = False,
+        shard_z_blocks: int | None = None,
+        overwrite: bool = False,
+        manifest_format: str = "yaml",
+        manifest_name: str = "",
+        params_csv: str = "",
+        dataset_csv: str = "",
+        save_params_csv: str = "",
+        gpu: bool = True,
+        verbose: bool = False,
+        **kwargs: Any,
+    ) -> int:
+        """Run OME-Zarr/manifest postprocessing.
+
+        With ``--params-csv``, use the same batch/headless engine as
+        ``bfs batch``. Without ``--params-csv``, build a params dict from CLI
+        arguments and route through the same pipeline engine used by batch.
+
+        Parameters mirror the legacy ``BFS2CLI.postprocess`` signature where
+        applicable, including ``enable_sharding`` and ``shard_z_blocks``.
+        Extra CSV/argument-driven controls are handled as optional extensions.
+        """
+        if params_csv:
+            params = load_params_csv(str(Path(params_csv).expanduser()))
+            effective_project = project_dir or str(params.get("project_root", "") or "project")
+            return self._run_from_params_csv(
+                params_csv=params_csv,
+                dataset_csv=dataset_csv,
+                input_path=effective_project,
+                output_dir=effective_project,
+                stages="postprocess",
+                gpu=gpu,
+                verbose=verbose,
+            )
+
+        if not project_dir:
+            print("Error: project_dir is required unless --params-csv is supplied")
+            return 1
+
+        overrides = {
+            "pp_enabled": True,
+            "pp_output_dir": output_dir_name,
+            "pp_xy_chunk": xy_chunk,
+            "pp_z_chunk": z_chunk,
+            "pp_clevel": clevel,
+            "pp_threads": threads,
+            "pp_workers": workers,
+            "pp_zarr_format": zarr_format,
+            "pp_network_path": network_base,
+            "pp_copy_workers": copy_workers,
+            "pp_enable_sharding": enable_sharding,
+            "pp_shard_z_blocks": shard_z_blocks if shard_z_blocks is not None else "",
+            "pp_overwrite": overwrite,
+            "pp_manifest_format": manifest_format,
+            "pp_manifest_name": manifest_name,
+            **kwargs,
+        }
+        params = self._build_params_from_cli(
+            input_path=project_dir,
+            output_dir=project_dir,
+            stage="postprocess",
+            gpu=gpu,
+            overrides=overrides,
+        )
+        return self._run_direct_cli(
+            input_path=project_dir,
+            output_dir=project_dir,
+            stages="postprocess",
+            params=params,
+            gpu=gpu,
+            verbose=verbose,
+            save_params_csv=save_params_csv,
+        )
+
+    def run(
+        self,
+        path: str = "",
+        paths_csv: str = "",
+        selected: str = "",
+        br_path: str = "",
+        params_csv: str = "",
+        output_dir: str = "project",
+        stages: str = "preprocess,segment,features,classify,track",
+        crop: bool | None = None,
+        crop_percentage: int | None = None,
+        crop_xy_only: bool | None = None,
+        crop_roi_channel: int | None = None,
+        tp_start: int | None = None,
+        tp_end: int | None = None,
+        channels: str = "all",
+        dry_run: bool = False,
+        gpu: bool = True,
+        verbose: bool = False,
+    ) -> int:
+        """Headless filelist+pipeline entrypoint.
+
+        Provide exactly one of:
+            --path PATH        Single multi-scene CZI/ND2 file.
+            --paths-csv PATH   Skeleton CSV listing one or more files in
+                               the ``path`` column. Other columns optional;
+                               anything missing is filled in.
+
+        Auto-generates a fully-populated filelist CSV (one row per scene per
+        file, with 3D bounding-box crop coords when crop is enabled), saves it
+        under ``<output_dir>/paths_csv/file_list_<timestamp>.csv``, and then
+        invokes the existing batch pipeline on a filtered copy that contains
+        only the selected scenes.
+
+        ``--selected`` accepts comma-separated scene names or 0-based indices,
+        e.g. ``--selected "0,2"`` or ``--selected "D9_1,E10_1"``. When omitted,
+        every scene of every file is selected.
+
+        Crop computation honors ``crop_enabled`` from the params CSV; pass
+        ``--crop`` or ``--no-crop`` to override. Pre-computed crop coords in a
+        skeleton CSV row are used as-is and short-circuit recomputation for
+        that file.
+
+        Examples:
+            bfs run --path movie.czi --selected "0,2" \\
+                    --params-csv params.csv --output-dir out/
+            bfs run --paths-csv skeleton.csv --params-csv params.csv \\
+                    --output-dir out/ --crop
+            bfs run --path movie.czi --params-csv params.csv --dry-run
+        """
+        path_str = (path or "").strip()
+        paths_csv_str = (paths_csv or "").strip()
+
+        if bool(path_str) == bool(paths_csv_str):
+            print("Error: Provide exactly one of --path or --paths-csv.")
+            return 1
+
+        params_csv_str = (params_csv or "").strip()
+        if not params_csv_str:
+            print("Error: --params-csv is required.")
+            return 1
+
+        params_csv_path = Path(params_csv_str).expanduser()
+        if not params_csv_path.exists():
+            print(f"Error: Parameters file not found: {params_csv_path}")
+            return 1
+
+        if path_str and not Path(path_str).exists() and "://" not in path_str:
+            print(f"Error: Input file not found: {path_str}")
+            return 1
+        if paths_csv_str and not Path(paths_csv_str).exists():
+            print(f"Error: Skeleton CSV not found: {paths_csv_str}")
+            return 1
+
+        # Migrate before loading so legacy params files yield the same crop
+        # behavior here that downstream `batch()` will see (it migrates too).
+        from .config.params_io import migrate_params_csv
+
+        migrate_params_csv(params_csv_path)
+        params = load_params_csv(str(params_csv_path))
+        crop_params = self._build_crop_params(
+            params,
+            crop=crop,
+            crop_percentage=crop_percentage,
+            crop_xy_only=crop_xy_only,
+            crop_roi_channel=crop_roi_channel,
+        )
+
+        selected_arg = selected.strip() if selected else None
+        br_arg = br_path.strip() if br_path else None
+
+        try:
+            if path_str:
+                result = generate_filelist_from_single_path(
+                    path=path_str,
+                    output_dir=output_dir,
+                    selected=selected_arg,
+                    br_path=br_arg,
+                    crop_params=crop_params,
+                    tp_start=tp_start,
+                    tp_end=tp_end,
+                    channels=channels,
+                )
+            else:
+                result = generate_filelist_from_paths_csv(
+                    paths_csv=paths_csv_str,
+                    output_dir=output_dir,
+                    selected=selected_arg,
+                    br_path=br_arg,
+                    crop_params=crop_params,
+                    tp_start=tp_start,
+                    tp_end=tp_end,
+                    channels=channels,
+                )
+        except SceneSelectionError as exc:
+            print(f"Error: {exc}")
+            return 1
+        except FileNotFoundError as exc:
+            print(f"Error: {exc}")
+            return 1
+        except ValueError as exc:
+            print(f"Error: {exc}")
+            return 1
+
+        print()
+        print(f"  Filelist written: {result.csv_path}")
+        print(f"  Files: {result.n_input_files}")
+        print(f"  Total scenes: {result.n_total_scenes}")
+        print(f"  Selected: {result.n_selected_scenes}")
+        print(f"  Crop computed: {result.n_crop_computed}")
+        if result.n_crop_failed:
+            print(f"  Crop failures: {result.n_crop_failed}")
+            for file_path, scene_idx, msg in result.crop_errors:
+                print(f"    [{Path(file_path).name} S{scene_idx}] {msg}")
+
+        if result.n_selected_scenes == 0:
+            print("Error: No scenes selected; nothing to run.")
+            return 1
+
+        # Always write the filtered CSV so DAG/cluster workflows can consume the
+        # exact batch input artifact, even when --dry-run skips pipeline execution.
+        filtered_df = result.dataframe.loc[result.dataframe["selected"]].reset_index(drop=True)
+        filtered_csv_path = result.csv_path.with_name(result.csv_path.stem + "__filtered" + result.csv_path.suffix)
+        filtered_df.to_csv(filtered_csv_path, index=False)
+        print(f"  Filtered CSV (selected only): {filtered_csv_path}")
+
+        if dry_run:
+            print("\nDry run complete; pipeline NOT executed.")
+            return 0
+
+        return self.batch(
+            params_csv=str(params_csv_path),
+            dataset_csv=str(filtered_csv_path),
+            stages=stages,
+            output_dir=output_dir,
+            gpu=gpu,
+            verbose=verbose,
+        )
+
+    def _build_crop_params(
+        self,
+        params: dict[str, Any],
+        *,
+        crop: bool | None,
+        crop_percentage: int | None,
+        crop_xy_only: bool | None,
+        crop_roi_channel: int | None,
+    ) -> CropParameters:
+        """Compose ``CropParameters`` from the params CSV with CLI overrides applied."""
+        from .config.parameter_schema import CropParameters
+
+        def _truthy(value: Any, fallback: bool) -> bool:
+            if value is None:
+                return fallback
+            if isinstance(value, bool):
+                return value
+            return str(value).strip().lower() in ("true", "1", "yes", "t", "y")
+
+        def _int_or_default(value: Any, fallback: int) -> int:
+            if value is None or value == "":
+                return fallback
+            try:
+                return int(float(value))
+            except (TypeError, ValueError):
+                return fallback
+
+        defaults = CropParameters()
+        crop_enabled_param = _truthy(params.get("crop_enabled"), defaults.crop_enabled)
+        crop_enabled = crop if crop is not None else crop_enabled_param
+
+        return CropParameters(
+            crop_enabled=crop_enabled,
+            crop_percentage=(
+                crop_percentage
+                if crop_percentage is not None
+                else _int_or_default(params.get("crop_percentage"), defaults.crop_percentage)
+            ),
+            crop_xy_only=(
+                crop_xy_only if crop_xy_only is not None else _truthy(params.get("crop_xy_only"), defaults.crop_xy_only)
+            ),
+            crop_use_gpu=_truthy(params.get("crop_use_gpu"), defaults.crop_use_gpu),
+            crop_roi_channel=(
+                crop_roi_channel
+                if crop_roi_channel is not None
+                else _int_or_default(params.get("crop_roi_channel"), defaults.crop_roi_channel)
+            ),
+            crop_min_component_pct=float(
+                params.get("crop_min_component_pct", defaults.crop_min_component_pct) or defaults.crop_min_component_pct
+            ),
+            crop_threshold_mode=str(
+                params.get("crop_threshold_mode", defaults.crop_threshold_mode) or defaults.crop_threshold_mode
+            ),
+            crop_threshold_percentile=float(
+                params.get("crop_threshold_percentile", defaults.crop_threshold_percentile)
+                or defaults.crop_threshold_percentile
+            ),
+            crop_threshold_manual=float(
+                params.get("crop_threshold_manual", defaults.crop_threshold_manual) or defaults.crop_threshold_manual
+            ),
+            crop_use_specific_timepoint=_truthy(
+                params.get("crop_use_specific_timepoint"),
+                defaults.crop_use_specific_timepoint,
+            ),
+            crop_timepoint=_int_or_default(params.get("crop_timepoint"), defaults.crop_timepoint),
+        )
+
+
+def main() -> None:
+    """Run the BFS2 console."""
+    fire.Fire(BFS2Console)
+
+
+if __name__ == "__main__":
+    main()

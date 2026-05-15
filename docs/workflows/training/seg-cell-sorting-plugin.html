@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>3D segmentation and cell sorting plugin — BFS2 workflow</title>
+<link rel="stylesheet" href="../_assets/workflow.css">
+</head>
+<body>
+
+<div class="page">
+  <main>
+    <div class="breadcrumb">
+      <a href="../home.html">Step-by-step Workflows</a>
+      <span>›</span>
+      <span>3D segmentation and cell sorting plugin</span>
+      <span class="version">v2.10.0</span>
+    </div>
+
+    <div class="eyebrow">BFS2 · training · plugin · sorting</div>
+    <h1>3D segmentation and cell sorting plugin</h1>
+
+    
+    <div class="prompt-box">
+      <span class="label">Outcome</span>
+      Segment nuclei, extract phenotype features, then run the cell-sorting plugin to bin cells into named populations and produce a per-class summary CSV plus a labeled mask volume.
+    </div>
+    
+
+    <p>A recipe that pairs the standard segmentation + features pipeline with the <code>cell_sorting</code> postprocess plugin to bin cells into named populations (e.g. high/low marker expression, cell-cycle phase, intensity-ratio gates) without leaving the BFS2 stack.</p>
+<h2 id="what-this-recipe-gives-you">What this recipe gives you</h2>
+<ul>
+<li>A standard segmentation + features run.</li>
+<li>A new label volume <code>plugin_outputs/cell_sorting/&lt;scene&gt;_classes.tif</code> where every voxel is labeled by class id.</li>
+<li>A summary CSV <code>plugin_outputs/cell_sorting/&lt;scene&gt;_classes.csv</code> with counts and median features per class.</li>
+</ul>
+<h2 id="sample-expectations">Sample expectations</h2>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Expected</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>File format</td>
+<td>Any BFS2-supported format</td>
+</tr>
+<tr>
+<td>Magnification</td>
+<td>40x typical</td>
+</tr>
+<tr>
+<td>Channels</td>
+<td>Nuclear marker + ≥1 phenotype channels</td>
+</tr>
+<tr>
+<td>Pre-tuned segmentation</td>
+<td>Recommended — start from <a href="40x-spinning-disk-seg-track.html">40x spinning-disk</a> or <a href="fixed-cell-immunostain.html">fixed-cell IF</a></td>
+</tr>
+</tbody>
+</table>
+<h2 id="starter-configuration">Starter configuration</h2>
+<p><code>configs/seg-cell-sorting-plugin.csv</code> includes:</p>
+<ul>
+<li>All segmentation + feature defaults from the fixed-cell recipe.</li>
+<li><code>pp_plugins = cell_sorting</code></li>
+<li><code>cell_sorting_gates</code>: a JSON-encoded gate spec (edit the CSV to define your gates).</li>
+<li><code>cell_sorting_class_names</code>: comma-separated names for the resulting classes.</li>
+</ul>
+<h2 id="gui-walkthrough">GUI walkthrough</h2>
+<ol>
+<li><strong>Load Data, Preprocess, Segment, Features</strong> — same as the fixed-cell recipe.</li>
+<li><strong>Plugins</strong> — enable <code>cell_sorting</code>. Edit the gate JSON inline (see the example below).</li>
+<li><strong>Save Parameters</strong> and run via <code>bfs batch</code>.</li>
+</ol>
+<p>Example gate spec (paste into the <strong>Plugins</strong> page's gate-spec field):</p>
+<pre class="highlight"><code class="language-json">[
+  {"name": "high_marker", "expr": "marker_mean &gt; 1500"},
+  {"name": "mid_marker",  "expr": "marker_mean between 500 1500"},
+  {"name": "low_marker",  "expr": "marker_mean &lt;= 500"}
+]</code></pre>
+<h2 id="cli-alternative">CLI alternative</h2>
+<pre class="highlight"><code class="language-bash">bfs batch \
+  docs/workflows/training/configs/seg-cell-sorting-plugin.csv \
+  /path/to/project/paths_csv/file_list.csv \
+  --output-dir /path/to/project \
+  --stages preprocess,segment,features,plugins,postprocess \
+  --gpu</code></pre>
+<h2 id="verification-checklist">Verification checklist</h2>
+<ul>
+<li>[ ] <code>plugin_outputs/cell_sorting/*_classes.tif</code> exists and is the same shape as your segmentation mask.</li>
+<li>[ ] <code>plugin_outputs/cell_sorting/*_classes.csv</code> lists every class name from the gate spec, with non-zero counts where biologically expected.</li>
+<li>[ ] Sum of class counts matches the total cell count in <code>features/*.parquet</code> (no cells lost or double-counted).</li>
+<li>[ ] Median feature values per class match expectation (e.g. <code>high_marker</code>'s median <code>marker_mean</code> is well above the gate threshold).</li>
+</ul>
+<h2 id="common-pitfalls">Common pitfalls</h2>
+<ul>
+<li><strong>Gate expression syntax</strong> — the plugin uses a small DSL, not raw Python. Run <code>bfs params --search cell_sorting</code> for the supported operators.</li>
+<li><strong>Forgetting a default class</strong> — gates are evaluated top-to-bottom; cells that match no gate fall into <code>unclassified</code>. Always include a catch-all gate or accept the unclassified bin.</li>
+<li><strong>Marker thresholds drifting between batches</strong> — gate values are absolute; for batch comparability, normalize first or define gates relative to per-scene controls.</li>
+</ul>
+<h2 id="next-steps">Next steps</h2>
+<ul>
+<li>For tracking-aware sorting (e.g. classify dividing vs non-dividing cells), pair this with the <a href="mitotic-classification.html">mitotic classification recipe</a>.</li>
+</ul>
+
+    <section class="changelog">
+      <h2>Changelog for this page</h2>
+      
+      <table>
+        <thead>
+          <tr><th>SHA</th><th>When</th><th>Change</th></tr>
+        </thead>
+        <tbody>
+          
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/ce4018788a5b0c96bc7cbe9ac1593bb3cae62640">ce40187</a></td>
+            <td class="when">2026-05-10</td>
+            <td>fix(docs): switch rendered HTML links to GitHub Pages + fix mike alias-type (#234)</td>
+          </tr>
+          
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/1d51be67036f658e1cb116820d2322614d880436">1d51be6</a></td>
+            <td class="when">2026-05-10</td>
+            <td>fix(docs): use htmlpreview.github.io for HTML links + harden Pages deploy (#231)</td>
+          </tr>
+          
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/ad42f0a1a5cab414728de6a09b3abef7319090d8">ad42f0a</a></td>
+            <td class="when">2026-05-10</td>
+            <td>docs(workflows): add step-by-step example workflow guides (#230)</td>
+          </tr>
+          
+        </tbody>
+      </table>
+      
+    </section>
+
+    <section class="feedback">
+      <h2>Living document</h2>
+      <p>This page evolves with user feedback. The button below opens a structured GitHub Issue with the page URL and source-version hash pre-filled — readers don't edit the workflow Markdown directly; maintainers triage the issue and update the source.</p>
+      <div class="actions">
+        
+        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/seg-cell-sorting-plugin%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/seg-cell-sorting-plugin.html&commit=ce4018788a5b0c96bc7cbe9ac1593bb3cae62640" target="_blank" rel="noopener">Suggest changes</a>
+        
+      </div>
+      
+      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/ce4018788a5b0c96bc7cbe9ac1593bb3cae62640"><code>ce40187</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
+      
+    </section>
+
+    
+  </main>
+
+  
+</div>
+
+
+</body>
+</html>

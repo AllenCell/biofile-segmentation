@@ -1,0 +1,122 @@
+name: Build Installer
+
+on:
+  workflow_call:
+    inputs:
+      tag_name:
+        description: 'Git tag for the release (e.g., v2.1.0)'
+        required: true
+        type: string
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ inputs.tag_name || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            suffix: .exe
+          - os: ubuntu-latest
+            suffix: ''
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.tag_name || github.sha }}
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Get version from pyproject.toml
+        id: meta
+        shell: bash
+        run: |
+          VERSION=$(python -c "
+          import re
+          with open('pyproject.toml') as f:
+              m = re.search(r'version\s*=\s*\"([^\"]+)\"', f.read())
+              print(m.group(1) if m else '0.0.0')
+          ")
+          ARTIFACT="BFS2-v${VERSION}-Installer${{ matrix.suffix }}"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "artifact=$ARTIFACT" >> "$GITHUB_OUTPUT"
+
+      - name: Sync dependency files from pyproject.toml
+        run: python scripts/sync_deps.py
+
+      - name: Install PyInstaller
+        run: pip install pyinstaller
+
+      - name: Build installer
+        run: python install/build_installer.py --bundle-source --tag "${{ inputs.tag_name }}"
+
+      - name: Verify output exists
+        shell: bash
+        run: |
+          if [ -f "dist/${{ steps.meta.outputs.artifact }}" ]; then
+            echo "Build successful: dist/${{ steps.meta.outputs.artifact }}"
+            ls -lh "dist/${{ steps.meta.outputs.artifact }}"
+          else
+            echo "ERROR: dist/${{ steps.meta.outputs.artifact }} not found"
+            ls -la dist/ || echo "dist/ directory does not exist"
+            exit 1
+          fi
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.meta.outputs.artifact }}
+          path: dist/${{ steps.meta.outputs.artifact }}
+          retention-days: 90
+
+  upload-to-release:
+    if: ${{ inputs.tag_name != '' }}
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Derive artifact names from tag
+        id: meta
+        run: |
+          VERSION="${{ inputs.tag_name }}"
+          VERSION="${VERSION#v}"
+          echo "win=BFS2-v${VERSION}-Installer.exe" >> "$GITHUB_OUTPUT"
+          echo "linux=BFS2-v${VERSION}-Installer" >> "$GITHUB_OUTPUT"
+
+      - name: Download Windows installer
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ steps.meta.outputs.win }}
+          path: dist/
+
+      - name: Download Linux installer
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ steps.meta.outputs.linux }}
+          path: dist/
+
+      - name: Create static-named copies for stable download links
+        run: |
+          cp "dist/${{ steps.meta.outputs.win }}" dist/BFS2-Installer.exe
+          cp "dist/${{ steps.meta.outputs.linux }}" dist/BFS2-Installer
+
+      - name: Upload installers to release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ inputs.tag_name }}
+          files: |
+            dist/${{ steps.meta.outputs.win }}
+            dist/${{ steps.meta.outputs.linux }}
+            dist/BFS2-Installer.exe
+            dist/BFS2-Installer

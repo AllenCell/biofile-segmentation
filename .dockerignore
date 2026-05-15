@@ -1,0 +1,77 @@
+# Version control
+.git
+.gitignore
+.gitattributes
+
+# Python
+__pycache__
+*.pyc
+*.pyo
+*.egg-info
+.eggs
+dist
+build
+*.egg
+
+# Virtual environments (built in Docker)
+.venv
+.venv-cp3
+venv
+
+# IDE
+.vscode
+.idea
+*.swp
+*.swo
+
+# Testing & CI (not needed in production image)
+tests/
+.pytest_cache
+.coverage
+htmlcov
+.mypy_cache
+.ruff_cache
+
+# Documentation
+docs/
+*.md
+!pyproject.toml
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Development
+.claude/
+.github/
+scripts/
+*.bat
+*.ps1
+*.spec
+Makefile
+
+# Large data files
+*.nd2
+*.czi
+*.tif
+*.tiff
+*.zarr
+*.ome.zarr
+*.h5
+data/
+project/
+
+# Models bundle (>2GB) — excluded by default so slim builds stay fast.
+# To bake models into the image, remove this line locally and run:
+#   docker build --build-arg MODELS_SRC=./models -t bfs2-gpu-full .
+models/
+
+# Config templates (user mounts their own)
+configs/
+processing_parameters.csv
+
+# Installer (used during build but not runtime)
+install/environments/
+install/*.bat
+install/*.ps1
+install/*.py

@@ -1,0 +1,1909 @@
+import argparse
+import contextlib
+import gc
+import os
+import re
+import sys
+import time
+import traceback
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
+from pathlib import Path
+from queue import Queue
+from threading import Lock, Semaphore
+from typing import Any
+
+import numpy as np
+from tifffile import imread, imwrite
+
+
+def _fast_exit(code: int) -> None:
+    """Flush streams, drop CUDA state, and exit immediately.
+
+    Bypasses the Python/PyTorch destructor chain which can hang for 10+ minutes
+    during CUDA context teardown on some driver/PyTorch combinations
+    (observed on Blackwell + CUDA 13.0 + PyTorch 2.11).
+    """
+    try:
+        sys.stdout.flush()
+        sys.stderr.flush()
+    except Exception:
+        pass
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            for dev in range(torch.cuda.device_count()):
+                try:
+                    torch.cuda.synchronize(dev)
+                except Exception:
+                    pass
+            try:
+                torch.cuda.empty_cache()
+            except Exception:
+                pass
+    except Exception:
+        pass
+    os._exit(code)
+
+
+# ============================================================================
+# Local implementations of xp utilities (self-contained for cp3 environment)
+# ============================================================================
+# IMPORTANT: Do NOT import CuPy here. CuPy initializes its own CUDA runtime
+# at import time, which can conflict with PyTorch's bundled CUDA runtime
+# (different versions), causing segfaults on Windows (0xC0000005).
+# The runner only uses numpy for array operations.
+cp = None
+_HAS_CUPY = False
+
+
+def get_array_module_from_array(arr):
+    """Get the array module (numpy or cupy) based on the input array's type."""
+    if _HAS_CUPY and hasattr(arr, "__cuda_array_interface__"):
+        return cp
+    return np
+
+
+def xp_percentile(arr, q, axis=None):
+    """Compute percentile using appropriate backend based on input array."""
+    xp = get_array_module_from_array(arr)
+    return xp.percentile(arr, q, axis=axis)
+
+
+def xp_clip(arr, a_min, a_max, out=None):
+    """Clip array values using appropriate backend based on input array."""
+    xp = get_array_module_from_array(arr)
+    return xp.clip(arr, a_min, a_max, out=out)
+
+
+# ============================================================================
+
+try:
+    import psutil  # optional, for memory logging
+
+    _PSUTIL = True
+except Exception:
+    _PSUTIL = False
+
+
+class PipelinedSaver:
+    """Async saver that writes files in background while GPU continues processing."""
+
+    def __init__(self, max_pending: int = 2, max_workers: int = 2):
+        # Bound pending writes to avoid unbounded RAM growth when GPU inference
+        # outpaces disk throughput (common with large 3D stacks).
+        self.max_pending = max(1, int(max_pending))
+        self._pending_sem = Semaphore(self.max_pending)
+        self._futures_lock = Lock()
+        self._stats_lock = Lock()
+        self._submitted = 0
+        self._completed = 0
+        self.executor = ThreadPoolExecutor(max_workers=max(1, int(max_workers)), thread_name_prefix="saver")
+        self.futures = []
+
+    def save_async(self, path: str, data: np.ndarray, compression: str | None = None):
+        """Queue a save operation to run in background."""
+        # Block when pending writes reach max_pending to keep memory bounded.
+        self._pending_sem.acquire()
+        future = self.executor.submit(imwrite, path, data, compression=compression, metadata={"axes": "ZYX"})
+
+        # Always release pending slot when write finishes (success or failure).
+        def _release_slot(_fut):
+            with self._stats_lock:
+                self._completed += 1
+            self._pending_sem.release()
+
+        with self._stats_lock:
+            self._submitted += 1
+
+        future.add_done_callback(_release_slot)
+        with self._futures_lock:
+            self.futures.append(future)
+
+    def wait_all(self) -> int:
+        """Wait for all pending saves to complete.
+
+        Returns the number of failed writes (0 = all succeeded).
+        """
+        with self._futures_lock:
+            futures = list(self.futures)
+            self.futures.clear()
+
+        errors = 0
+        for future in futures:
+            try:
+                future.result()
+            except Exception as e:
+                errors += 1
+                print(f"[PipelinedSaver] Write failed: {e}", flush=True)
+        if errors:
+            print(f"[PipelinedSaver] {errors}/{len(futures)} write(s) failed", flush=True)
+        return errors
+
+    def shutdown(self) -> int:
+        """Shutdown the executor. Returns number of failed writes."""
+        errors = self.wait_all()
+        self.executor.shutdown(wait=True)
+        return errors
+
+    def stats(self) -> tuple[int, int, int]:
+        """Return (submitted, completed, pending)."""
+        with self._stats_lock:
+            submitted = int(self._submitted)
+            completed = int(self._completed)
+        return submitted, completed, max(0, submitted - completed)
+
+
+@dataclass
+class DenoiseTask:
+    """A single denoising task with all required metadata."""
+
+    t_idx: int
+    channel: int
+    vol: np.ndarray | None
+    output_path: Path
+    raw_output_path: Path | None = None
+    rescale_params: dict | None = None
+    input_path: Path | None = None
+
+
+# Cap on total bytes retained per channel for float_stats percentile/histogram
+# aggregation. Above this, we fall back to unbiased random sampling (never
+# striding, which underestimates sparse high-intensity tails like mitotic
+# nuclei). Default 2 GB ≈ 500 M float32 values — large enough that a typical
+# single-timepoint volume fits whole and only long timelapses get sampled.
+_FLOAT_STATS_BYTES_CAP = 2 * 1024 * 1024 * 1024
+
+# Upper outlier trim for histogram + percentile stats. Drops the top
+# 0.01% of voxels to suppress camera hot pixels in the displayed
+# distribution without cutting into sparse legitimate signal like
+# mitotic nuclei.
+_FLOAT_STATS_TRIM_HI_PERCENTILE = 99.99
+
+
+def _accumulate_for_stats(
+    flats: list[np.ndarray], current_bytes: int, new_arr: np.ndarray, cap: int = _FLOAT_STATS_BYTES_CAP
+) -> int:
+    """Append a flat float32 array to the per-channel stats buffer.
+
+    Returns the new total byte count after a per-volume reservoir rebalance.
+    When the combined buffer would exceed ``cap``, each volume is uniformly
+    random-downsampled to an equal per-volume budget so every timepoint
+    contributes the same number of samples — this avoids biasing
+    percentiles/histogram toward whichever volumes arrived first
+    (e.g. pre-bleaching timepoints in a long timelapse).
+    """
+    arr = np.ascontiguousarray(new_arr.ravel(), dtype=np.float32)
+    flats.append(arr)
+    total_bytes = current_bytes + arr.nbytes
+
+    if total_bytes <= cap:
+        return total_bytes
+
+    # Cap exceeded → rebalance every volume to an equal share so each
+    # timepoint contributes proportionally. ``itemsize`` is the same across
+    # all entries (float32), so byte-cap math reduces to value-cap math.
+    item_size = arr.itemsize
+    per_volume_values = max(1, (cap // item_size) // len(flats))
+    rng = np.random.default_rng()
+    for i, vol_arr in enumerate(flats):
+        if vol_arr.size <= per_volume_values:
+            continue
+        if per_volume_values <= 10_000_000:
+            idx = rng.choice(vol_arr.size, size=per_volume_values, replace=False)
+        else:
+            idx = rng.permutation(vol_arr.size)[:per_volume_values]
+        flats[i] = np.ascontiguousarray(vol_arr[idx], dtype=np.float32)
+
+    return sum(a.nbytes for a in flats)
+
+
+def _compute_float_stats_from_flats(
+    flats: list[np.ndarray], ch: int, mins: list[float], maxs: list[float]
+) -> dict[str, Any] | None:
+    """Compute final per-channel float statistics from accumulated flat arrays.
+
+    Percentiles and histogram are computed on the outlier-trimmed
+    distribution (drops the top 0.01% of voxels — typically camera hot
+    pixels) so a few isolated bright defects don't pull the displayed
+    stats or stretch the histogram range over empty space. The raw
+    min/max from the full input are still reported for context.
+    Returns None if no data.
+    """
+    if not flats:
+        return None
+    full = np.concatenate(flats) if len(flats) > 1 else flats[0]
+    trim_hi = float(np.percentile(full, _FLOAT_STATS_TRIM_HI_PERCENTILE))
+    if trim_hi < float(full.max()):
+        trimmed = full[full <= trim_hi]
+    else:
+        trimmed = full
+    hist_counts, hist_edges = np.histogram(trimmed, bins=400)
+    bin_centers = [(hist_edges[i] + hist_edges[i + 1]) / 2 for i in range(len(hist_counts))]
+    mode_idx = int(np.argmax(hist_counts))
+    return {
+        "channel": ch,
+        "min": min(mins) if mins else float(full.min()),
+        "max": max(maxs) if maxs else float(full.max()),
+        "mean": float(np.mean(trimmed)),
+        "p50": float(np.percentile(trimmed, 50)),
+        "p95": float(np.percentile(trimmed, 95)),
+        "p99": float(np.percentile(trimmed, 99)),
+        "p99.9": float(np.percentile(trimmed, 99.9)),
+        "mode": float(bin_centers[mode_idx]),
+        "samples_used": int(full.size),
+        "samples_trimmed": int(full.size - trimmed.size),
+        "trim_hi": trim_hi,
+        "trim_hi_percentile": float(_FLOAT_STATS_TRIM_HI_PERCENTILE),
+        "histogram": {
+            "counts": hist_counts.tolist(),
+            "bin_edges": hist_edges.tolist(),
+            "bin_centers": [float(c) for c in bin_centers],
+        },
+    }
+
+
+def _worker_thread_cublaslt_works() -> bool:
+    """Probe whether `F.linear` succeeds from a worker thread on the current GPU.
+
+    Observed on Blackwell SM 12.0 + torch 2.12+cu13x: cuBLASLt's lazy handle
+    init fails with CUBLAS_STATUS_NOT_INITIALIZED in worker threads even after
+    the primary context is set. cellpose's UNet style head goes through this
+    path, so threaded inference fails. Returning False here forces the runner
+    into sequential (main-thread) mode, matching how the cellpose CLI runs.
+    """
+    try:
+        import torch
+        import torch.nn.functional as F
+
+        if not torch.cuda.is_available():
+            return True
+
+        result: dict[str, bool] = {"ok": False}
+
+        def _probe() -> None:
+            inp = torch.empty((1, 64), device="cuda", dtype=torch.float32)
+            w = torch.empty((128, 64), device="cuda", dtype=torch.float32)
+            b = torch.empty((128,), device="cuda", dtype=torch.float32)
+            _ = F.linear(inp, w, b)
+            torch.cuda.synchronize()
+            result["ok"] = True
+
+        with ThreadPoolExecutor(max_workers=1) as ex:
+            ex.submit(_probe).result()
+        return bool(result["ok"])
+    except Exception:
+        return False
+
+
+class ThreadedDenoiser:
+    """Multithreaded denoiser that supports single or multi-GPU inference.
+
+    Architecture:
+    - Uses a thread pool for parallel I/O (loading and saving)
+    - GPU inference is performed with proper synchronization (per-GPU locks)
+    - Pipelined design keeps GPU(s) busy while I/O happens in parallel
+
+    Single GPU: one model, one lock — same as before.
+    Multi-GPU: one model per GPU, one lock per GPU, round-robin assignment.
+    Two timepoints can denoise simultaneously on different GPUs.
+    """
+
+    def __init__(
+        self,
+        model: Any = None,
+        max_workers: int = 4,
+        use_gpu: bool = True,
+        gpu_models: list[tuple[int, Any]] | None = None,
+        file_workers: int = 2,
+        save_queue_depth: int | None = None,
+        compression: str | None = None,
+    ):
+        self.max_workers = max_workers
+        self.use_gpu = use_gpu
+        self.compression = compression
+
+        # Multi-GPU: list of (device_id, model) pairs
+        # Single-GPU fallback: wrap the single model
+        if gpu_models and len(gpu_models) > 0:
+            self.gpu_models = gpu_models
+        elif model is not None:
+            self.gpu_models = [(-1, model)]  # -1 = no explicit device pinning
+        else:
+            raise ValueError("Must provide either model or gpu_models")
+
+        self.num_gpus = len(self.gpu_models)
+
+        # Thread pool: cap workers to actual GPU capacity + prefetch headroom.
+        # Each worker thread beyond GPU slots just holds a loaded Z-stack in RAM
+        # waiting for a slot — wasting memory without improving throughput.
+        # Count unique devices to get actual slot capacity in this subprocess.
+        unique_devices = sorted({d for d, _ in self.gpu_models if d >= 0})
+        n_devices = len(unique_devices) or 1
+        slots_per_dev = self.num_gpus // n_devices if n_devices else self.num_gpus
+        gpu_capacity = n_devices * slots_per_dev  # total GPU slots in this subprocess
+        effective_workers = min(max_workers, gpu_capacity + 2)
+        effective_workers = max(effective_workers, self.num_gpus)  # at least 1 per slot
+        self.max_workers = effective_workers
+        self.load_pool = ThreadPoolExecutor(max_workers=effective_workers, thread_name_prefix="worker")
+
+        # Async saver for parallel file writing.
+        # Bound pending saves tightly — each pending save holds a full output
+        # Z-stack in RAM.  2× file_workers gives enough buffer for async I/O
+        # without accumulating dozens of GB in the write queue.
+        pending_saves = max(4, file_workers * 2) if save_queue_depth is None else max(2, int(save_queue_depth))
+        writer_workers = max(1, int(file_workers))
+        self.saver = PipelinedSaver(max_pending=pending_saves, max_workers=writer_workers)
+
+        # Fair slot scheduler: queue of available model slots, interleaved across devices.
+        # This prevents low-index slot bias that can overload GPU0 and underfeed GPU1.
+        self._slot_queue: Queue[int] = Queue(maxsize=self.num_gpus)
+        device_to_slot_indices: dict[int, list[int]] = {}
+        for slot_idx, (dev_id, _) in enumerate(self.gpu_models):
+            device_to_slot_indices.setdefault(dev_id, []).append(slot_idx)
+
+        for slot_list in device_to_slot_indices.values():
+            slot_list.sort()
+        ordered_devices = sorted(device_to_slot_indices.keys())
+        max_slots_per_device = max((len(v) for v in device_to_slot_indices.values()), default=0)
+        for slot_offset in range(max_slots_per_device):
+            for dev_id in ordered_devices:
+                slots = device_to_slot_indices[dev_id]
+                if slot_offset < len(slots):
+                    self._slot_queue.put(slots[slot_offset])
+
+        # Float statistics collection
+        self.channel_float_stats: dict[int, dict] = {}
+        self._stats_lock = Lock()
+
+        # Progress tracking
+        self._completed = 0
+        self._total = 0
+        self._progress_lock = Lock()
+        self._start_time = time.time()
+
+        # Count unique devices
+        unique_devices = sorted({d for d, _ in self.gpu_models if d >= 0})
+        slots_info = f"{self.num_gpus} slot(s) on {len(unique_devices) or 1} device(s)"
+        if unique_devices:
+            slots_info += f" [{','.join(str(d) for d in unique_devices)}]"
+        print(
+            f"[ThreadedDenoiser] {slots_info}, workers={effective_workers}, "
+            f"writer_workers={writer_workers}, save_queue={pending_saves}, compression={self.compression}",
+            flush=True,
+        )
+
+    def _log_mem(self, tag: str):
+        if _PSUTIL:
+            p = psutil.Process()
+            rss = p.memory_info().rss / (1024**3)
+            print(f"[MEM] {tag}: RSS={rss:.2f} GB", flush=True)
+
+    def _rescale_input_dynamic(self, image: np.ndarray, p_low: float, p_high: float) -> tuple[np.ndarray, float]:
+        """Rescale image to [0, 1] using percentile-based normalization."""
+        low_val = float(xp_percentile(image, p_low))
+        high_val = float(xp_percentile(image, p_high))
+
+        if high_val <= low_val:
+            scale = 1.0
+            image_rescaled = np.zeros_like(image, dtype=np.float32)
+        else:
+            scale = 1.0 / (high_val - low_val)
+            image_rescaled = (image.astype(np.float32) - low_val) * scale
+
+        image_rescaled = xp_clip(image_rescaled, 0.0, 1.0)
+        return image_rescaled, scale
+
+    def _rescale_input_constant(self, image: np.ndarray, raw_max: float) -> tuple[np.ndarray, float]:
+        """Rescale image to [0, 1] using fixed raw_max value."""
+        if raw_max <= 0:
+            raw_max = 1.0
+        scale = 1.0 / raw_max
+        image_rescaled = image.astype(np.float32) * scale
+        image_rescaled = xp_clip(image_rescaled, 0.0, 1.0)
+        return image_rescaled, scale
+
+    def _convert_float_to_uint16(
+        self, img: np.ndarray, out_min: float | None = None, out_max: float | None = None
+    ) -> np.ndarray:
+        """Convert denoised float output to uint16."""
+        if img.dtype == np.uint16:
+            return img
+
+        if out_min is not None and out_max is not None:
+            # Constant mode: apply FLOAT thresholds directly
+            img_float = img.astype(np.float32)
+            out = np.zeros_like(img_float, dtype=np.float32)
+
+            mask_in_range = (img_float >= out_min) & (img_float <= out_max)
+            if out_max > out_min:
+                out[mask_in_range] = (img_float[mask_in_range] - out_min) / (out_max - out_min) * 65535.0
+            out[img_float > out_max] = 65535.0
+
+            return out.astype(np.uint16)
+        else:
+            # Dynamic mode: stretch to full range
+            minimum_val = float(img.min()) if img.size else 0.0
+            maximum_val = float(img.max()) if img.size else 1.0
+
+            if maximum_val <= minimum_val:
+                return np.zeros_like(img, dtype=np.uint16)
+
+            scale = 65535.0 / (maximum_val - minimum_val)
+            out = (img - minimum_val) * scale
+            out = xp_clip(out, 0.0, 65535.0)
+            return out.astype(np.uint16)
+
+    def _denoise_volume(
+        self,
+        rescaled_f32: np.ndarray,
+        eval_mode: str = "3d",
+        gpu_idx: int | None = None,
+        pre_normalized: bool = False,
+    ) -> np.ndarray:
+        """Perform GPU denoising with fair per-slot scheduling."""
+        if gpu_idx is None:
+            gpu_idx = self._slot_queue.get()
+
+        try:
+            device_id, model = self.gpu_models[gpu_idx]
+
+            # Always run inference without autograd to prevent graph buildup.
+            try:
+                import torch
+
+                inference_ctx = torch.inference_mode()
+            except Exception:
+                inference_ctx = contextlib.nullcontext()
+
+            # IMPORTANT: even with model.device pinned, some downstream ops may
+            # still follow the thread-local current CUDA device. Force the
+            # context per slot to avoid GPU0 skew under WDDM.
+            if device_id >= 0:
+                try:
+                    import torch
+
+                    device_ctx = torch.cuda.device(device_id)
+                except Exception:
+                    device_ctx = contextlib.nullcontext()
+            else:
+                device_ctx = contextlib.nullcontext()
+
+            with device_ctx, inference_ctx:
+                if eval_mode == "3d":
+                    # 3D volume processing.
+                    # Constant mode provides pre-normalized [0,1] input, so skip
+                    # per-stack percentile normalization to avoid CPU bottlenecks.
+                    if pre_normalized:
+                        local_norm: dict[str, object] = {"normalize": False}
+                    else:
+                        local_p1 = float(xp_percentile(rescaled_f32, 1))
+                        local_p99 = float(xp_percentile(rescaled_f32, 99))
+                        local_norm = {"normalize": True, "norm3D": True, "lowhigh": [local_p1, local_p99]}
+                    try:
+                        # Explicit axes avoid Cellpose auto-detect warnings and reduce overhead.
+                        out = model.eval(
+                            x=rescaled_f32,
+                            channels=[0, 0],
+                            channel_axis=None,
+                            z_axis=0,
+                            tile=False,
+                            normalize=local_norm,
+                        )
+                    except TypeError:
+                        out = model.eval(x=rescaled_f32, channels=[0, 0], tile=False, normalize=local_norm)
+
+                    # Ensure output shape is ZYX
+                    if isinstance(out, np.ndarray) and out.ndim == 4 and out.shape[-1] == 1:
+                        out = out[..., 0]
+                    elif isinstance(out, np.ndarray) and out.ndim > 3:
+                        out = np.squeeze(out)
+                else:
+                    # Per-slice processing
+                    z = rescaled_f32.shape[0]
+                    out = np.zeros_like(rescaled_f32, dtype=np.float32)
+                    for zi in range(z):
+                        x2d = rescaled_f32[zi]
+                        try:
+                            sl = model.eval(
+                                x=x2d,
+                                channels=[0, 0],
+                                channel_axis=None,
+                                z_axis=None,
+                                tile=False,
+                                normalize={"normalize": False},
+                            )
+                        except TypeError:
+                            sl = model.eval(x=x2d, channels=[0, 0], tile=False, normalize={"normalize": False})
+                        if isinstance(sl, np.ndarray) and sl.ndim == 3 and sl.shape[-1] == 1:
+                            sl = sl[..., 0]
+                        elif isinstance(sl, np.ndarray) and sl.ndim > 2:
+                            sl = np.squeeze(sl)
+                        out[zi] = sl
+
+            return out
+        finally:
+            self._slot_queue.put(gpu_idx)
+
+    def _update_float_stats(self, ch: int, out: np.ndarray):
+        """Collect float statistics for analysis.
+
+        Accumulates full float32 arrays per channel (bounded by a bytes cap)
+        so percentiles and histogram can be computed on the true distribution
+        rather than a strided subsample.
+        """
+        with self._stats_lock:
+            if ch not in self.channel_float_stats:
+                self.channel_float_stats[ch] = {
+                    "flats": [],
+                    "bytes": 0,
+                    "mins": [],
+                    "maxs": [],
+                }
+            entry = self.channel_float_stats[ch]
+            entry["mins"].append(float(out.min()))
+            entry["maxs"].append(float(out.max()))
+            entry["bytes"] = _accumulate_for_stats(entry["flats"], entry["bytes"], out)
+
+    def process_task(
+        self,
+        task: DenoiseTask,
+        mode: str,
+        eval_mode: str,
+        p_low: float = 1.0,
+        p_high: float = 99.0,
+        black_offset: int = 0,
+    ) -> int:
+        """Process a single denoising task.
+
+        Returns 1 on success, 0 on failure.
+        """
+        try:
+            t_idx = task.t_idx
+            ch = task.channel
+            vol = task.vol
+            params = task.rescale_params or {}
+
+            # Lazy-load TIFF in worker thread so file I/O runs in parallel
+            # with GPU inference instead of serially in the main thread.
+            if vol is None:
+                if task.input_path is None:
+                    raise ValueError("Task has no volume data or input_path")
+                vol = imread(str(task.input_path))
+                if vol.ndim == 2:
+                    vol = vol[None, ...]
+                elif vol.ndim != 3:
+                    vol = np.squeeze(vol)
+                    if vol.ndim != 3:
+                        raise ValueError(f"Unsupported TIFF shape: {vol.shape} ({task.input_path})")
+                vol = vol.astype(np.float32, copy=False)
+
+            # Get per-channel rescaling parameters
+            ch_raw_max = params.get("raw_max", 2000)
+            ch_out_min = params.get("out_min", 0.0)
+            ch_out_max = params.get("out_max", 65535.0)
+
+            # Save raw if requested
+            if task.raw_output_path:
+                self.saver.save_async(str(task.raw_output_path), vol.astype(np.uint16), compression=self.compression)
+
+            # Rescale input
+            if mode == "dynamic":
+                rescaled_f32, scale = self._rescale_input_dynamic(vol, p_low, p_high)
+                use_out_min, use_out_max = None, None
+                pre_normalized = False
+            else:
+                # Constant mode
+                if black_offset > 0:
+                    vol_corr = vol - float(black_offset)
+                    vol_corr[vol_corr < 0] = 0
+                else:
+                    vol_corr = vol
+                rescaled_f32, scale = self._rescale_input_constant(vol_corr, float(ch_raw_max))
+                use_out_min, use_out_max = ch_out_min, ch_out_max
+                pre_normalized = True
+
+            # GPU denoising (with lock for thread safety)
+            out = self._denoise_volume(rescaled_f32, eval_mode, pre_normalized=pre_normalized)
+
+            # Collect float statistics
+            self._update_float_stats(ch, out)
+
+            # Convert to uint16
+            dn_out = self._convert_float_to_uint16(out, use_out_min, use_out_max)
+
+            # Save output asynchronously
+            # No copy needed: ownership transfers to saver thread.
+            self.saver.save_async(str(task.output_path), dn_out, compression=self.compression)
+
+            # Free memory
+            del vol, rescaled_f32, out, dn_out
+
+            # Progress update
+            with self._progress_lock:
+                self._completed += 1
+                n = self._completed
+                total = self._total
+            if n == 1 or n % 5 == 0 or (total > 0 and n == total):
+                elapsed = time.time() - self._start_time
+                rate = n / elapsed if elapsed > 0 else 0
+                submitted, completed, pending = self.saver.stats()
+                if total > 0:
+                    eta = (total - n) / rate if rate > 0 else 0
+                    progress = f"{n}/{total} ({100 * n // total}%)"
+                    eta_str = f", ETA {eta:.0f}s"
+                else:
+                    progress = f"{n}/?"
+                    eta_str = ""
+                print(
+                    f"[Progress] {progress} "
+                    f"T={t_idx} C={ch} | {rate:.1f} tp/s{eta_str} "
+                    f"| writes {completed}/{submitted} pending={pending}",
+                    flush=True,
+                )
+
+            return 1
+
+        except Exception as e:
+            print(f"[ThreadedDenoiser] Error processing T={task.t_idx} C={task.channel}: {e}", flush=True)
+            traceback.print_exc()
+            return 0
+
+    def process_task_with_semaphore(
+        self,
+        task: DenoiseTask,
+        mode: str,
+        eval_mode: str,
+        p_low: float,
+        p_high: float,
+        black_offset: int,
+        semaphore: Semaphore,
+    ) -> int:
+        """Process a single task and release semaphore when done (success or failure).
+
+        This enables bounded parallelism - the semaphore limits how many tasks
+        can be in-flight at once, preventing memory exhaustion.
+        """
+        try:
+            return self.process_task(task, mode, eval_mode, p_low, p_high, black_offset)
+        finally:
+            # Always release the semaphore to allow next task to start
+            semaphore.release()
+            # Clear the volume reference to allow garbage collection
+            task.vol = None
+
+    def process_tasks_parallel(
+        self,
+        tasks: list[DenoiseTask],
+        mode: str,
+        eval_mode: str,
+        p_low: float = 1.0,
+        p_high: float = 99.0,
+        black_offset: int = 0,
+    ) -> int:
+        """Process denoising tasks with bounded parallel dispatch.
+
+        Uses a semaphore to limit in-flight tasks (prevents OOM from loading
+        too many volumes simultaneously). Worker threads handle rescaling and
+        I/O while per-GPU locks synchronize inference across GPUs.
+        """
+        processed = 0
+
+        if not tasks:
+            return 0
+
+        # Bound in-flight tasks: enough to keep all GPUs fed + I/O overlap,
+        # but not so many that we exhaust memory with loaded volumes.
+        max_inflight = self.max_workers + self.num_gpus
+        semaphore = Semaphore(max_inflight)
+
+        print(
+            f"[ThreadedDenoiser] Processing {len(tasks)} tasks: "
+            f"{self.num_gpus} GPU(s), {self.max_workers} workers, "
+            f"max {max_inflight} in-flight",
+            flush=True,
+        )
+
+        futures = []
+        for task in tasks:
+            # Block if too many tasks in-flight (prevents OOM)
+            semaphore.acquire()
+            future = self.load_pool.submit(
+                self.process_task_with_semaphore,
+                task,
+                mode,
+                eval_mode,
+                p_low,
+                p_high,
+                black_offset,
+                semaphore,
+            )
+            futures.append(future)
+
+        # Wait for all processing to complete
+        for future in as_completed(futures):
+            try:
+                result = future.result()
+                processed += result
+            except Exception as e:
+                print(f"[ThreadedDenoiser] Task failed: {e}", flush=True)
+
+        return processed
+
+    def reset_stats(self) -> None:
+        """Reset per-scene statistics so they don't accumulate across scenes."""
+        with self._stats_lock:
+            self.channel_float_stats.clear()
+        with self._progress_lock:
+            self._completed = 0
+            self._total = 0
+            self._start_time = time.time()
+
+    def get_float_stats(self) -> dict[int, dict]:
+        """Compute final float statistics for all channels."""
+
+        final_stats: dict[int, dict] = {}
+
+        with self._stats_lock:
+            for ch, data in self.channel_float_stats.items():
+                stats = _compute_float_stats_from_flats(
+                    data.get("flats", []), ch, data.get("mins", []), data.get("maxs", [])
+                )
+                if stats is not None:
+                    final_stats[ch] = stats
+
+        return final_stats
+
+    def shutdown(self):
+        """Shutdown thread pools and wait for pending saves."""
+        print("[ThreadedDenoiser] Shutting down...", flush=True)
+        self.load_pool.shutdown(wait=True)
+        self.saver.shutdown()
+        print("[ThreadedDenoiser] Shutdown complete", flush=True)
+
+
+def main():
+    ap = argparse.ArgumentParser(description="CP3 denoise runner")
+    ap.add_argument("--raw", required=False, default=None)
+    ap.add_argument("--out", required=False, default=None)
+    ap.add_argument(
+        "--manifest",
+        type=str,
+        default=None,
+        help="Path to JSON manifest with list of scene entries (batched multi-scene mode).",
+    )
+    ap.add_argument("--mode", choices=["dynamic", "constant"], required=True)
+    ap.add_argument("--channels", required=True)  # "0" or "0,1" or "all"
+    ap.add_argument("--max_workers", type=int, default=4)
+    ap.add_argument("--file_workers", type=int, default=2)
+    ap.add_argument(
+        "--max_inflight",
+        type=int,
+        default=0,
+        help="Max in-flight denoise tasks (0=auto). Lower to reduce host RAM, higher to increase queue depth.",
+    )
+    ap.add_argument("--save_raw", action="store_true")
+    ap.add_argument("--tp_start", type=int, default=None)
+    ap.add_argument("--tp_end", type=int, default=None)
+    ap.add_argument("--tp_stride", type=int, default=1, help="Process every Nth timepoint (for multi-GPU sharding).")
+    ap.add_argument(
+        "--tp_offset",
+        type=int,
+        default=0,
+        help="Shard offset for tp_stride (0-based). Example: stride=2, offset=1 processes even-indexed timepoints.",
+    )
+    # dynamic mode parameters
+    ap.add_argument("--norm", default="percentile")
+    ap.add_argument("--p_low", type=float, default=1.0)
+    ap.add_argument("--p_high", type=float, default=99.0)
+    # legacy constant parameters (deprecated, use per-channel)
+    ap.add_argument("--black_offset", type=int, default=0)
+    ap.add_argument("--raw_max", type=int, default=2000)
+    ap.add_argument("--p99", type=int, default=8000)
+    ap.add_argument("--out_min", type=float, default=0.0)
+    ap.add_argument("--out_max", type=float, default=65535.0)
+    # per-channel constant rescaling parameters (ch0-ch3)
+    for ch in range(4):
+        ap.add_argument(f"--ch{ch}_raw_max", type=int, default=2000)
+        ap.add_argument(f"--ch{ch}_out_min", type=float, default=0.0)
+        ap.add_argument(f"--ch{ch}_out_max", type=float, default=65535.0)
+    # performance
+    ap.add_argument("--eval_mode", choices=["slice", "3d"], default="3d")
+    ap.add_argument("--scene", type=int, default=None)
+    ap.add_argument("--no-gpu", action="store_false", dest="gpu", default=True, help="Disable GPU for denoising")
+    ap.add_argument(
+        "--device",
+        type=str,
+        default=None,
+        help="CUDA device(s), comma-separated (e.g. '0' or '0,1'). Loads one model per GPU for parallel inference.",
+    )
+    ap.add_argument("--pipeline", action="store_true", default=True, help="Enable pipelined async I/O (default: True)")
+    ap.add_argument(
+        "--threaded",
+        action="store_true",
+        default=True,
+        help="Enable multithreaded mode with shared model (default: True)",
+    )
+    ap.add_argument(
+        "--gpu_slots",
+        type=int,
+        default=1,
+        help="Model instances per GPU. More slots = more concurrent inference per device.",
+    )
+    ap.add_argument(
+        "--compression",
+        type=str,
+        default="zstd",
+        help="TIFF compression for outputs: 'zstd' (recommended), 'zlib', or 'none'.",
+    )
+    ap.add_argument(
+        "--denoise_model",
+        type=str,
+        default="denoise_cyto3",
+        help="Cellpose 3 denoise model name (denoise_cyto, denoise_cyto2, denoise_cyto3, denoise_nuclei, etc.)",
+    )
+    args = ap.parse_args()
+
+    # Validate: either --manifest or both --raw and --out must be provided
+    if not args.manifest and (not args.raw or not args.out):
+        ap.error("Either --manifest or both --raw and --out are required")
+
+    # Import torch and prime CUDA BEFORE importing bioio / cellpose. On
+    # Blackwell + torch 2.12, importing cellpose before torch is initialized
+    # leaves cuBLASLt in a state where the first F.linear call from main
+    # thread fails with CUBLAS_STATUS_NOT_INITIALIZED. Initialization order
+    # was: argparse → bioio → cellpose → torch → priming → eval (FAIL).
+    # Correct order: argparse → torch → priming → bioio → cellpose → eval.
+    import torch
+
+    # Disable cudnn benchmark to skip per-shape kernel autotuning that costs
+    # ~50s on Blackwell SM 12.0 first inference and re-runs every fresh subprocess.
+    # Inference is a few percent slower per call but no first-call penalty.
+    torch.backends.cudnn.benchmark = False
+    torch.backends.cudnn.deterministic = False  # don't pay determinism cost; just skip autotune
+
+    _device_ids_early: list[int] = []
+    if args.device is not None and args.gpu and torch.cuda.is_available():
+        n_available = torch.cuda.device_count()
+        for d in args.device.split(","):
+            d = d.strip()
+            if d:
+                dev_id = int(d)
+                if dev_id < n_available:
+                    _device_ids_early.append(dev_id)
+        if not _device_ids_early:
+            _device_ids_early = [0]
+
+    if args.gpu and torch.cuda.is_available():
+        try:
+            _devs_to_warm = _device_ids_early if _device_ids_early else [0]
+            for _dev in _devs_to_warm:
+                _ = torch.zeros((1, 1)).to(f"cuda:{_dev}")
+                torch.cuda.synchronize(_dev)
+                print(f"[CP3 Runner] CUDA primed (early) on cuda:{_dev}", flush=True)
+        except Exception as _e:
+            print(f"[CP3 Runner] WARNING: early CUDA priming failed: {_e}", flush=True)
+
+    def load_scene_entries(a):
+        """Load scene entries from manifest or single --raw/--out args."""
+        if a.manifest:
+            import json as _json
+
+            with open(a.manifest) as f:
+                manifest = _json.load(f)
+            entries = []
+            for s in manifest["scenes"]:
+                entries.append((s["raw"], s["out"], s.get("scene_idx")))
+            print(
+                f"[CP3 Runner] Loaded manifest with {len(entries)} scene(s) from {a.manifest}",
+                flush=True,
+            )
+            return entries
+        return [(a.raw, a.out, a.scene)]
+
+    # Normalize compression setting.
+    compression = str(args.compression).strip().lower()
+    if compression in ("none", "false", "0", ""):
+        compression = None
+    elif compression not in ("zlib", "zstd"):
+        print(f"[CP3 Runner] Unknown compression '{args.compression}', using zstd", flush=True)
+        compression = "zstd"
+
+    # Falls back to legacy (non per-channel) attrs if per-channel not set.
+    def get_channel_params(ch: int):
+        raw_max = getattr(args, f"ch{ch}_raw_max", args.raw_max)
+        out_min = getattr(args, f"ch{ch}_out_min", args.out_min)
+        out_max = getattr(args, f"ch{ch}_out_max", args.out_max)
+        return raw_max, out_min, out_max
+
+    try:
+        from bioio import BioImage
+    except Exception:
+        BioImage = None
+    try:
+        from cellpose import denoise as cp_denoise
+    except Exception as e:
+        print("Cellpose denoise not available in CP3 env:", e)
+        sys.exit(1)
+
+    # Re-assert cudnn.benchmark=False after cellpose import in case it enabled it.
+    # On Blackwell SM 12.0 first-inference autotune is ~50s per fresh subprocess.
+    torch.backends.cudnn.benchmark = False
+    print(
+        f"[CP3 Runner] cudnn.benchmark={torch.backends.cudnn.benchmark} (False = skip autotune)",
+        flush=True,
+    )
+
+    def parse_channels(s: str, raw: str):
+        if s.strip().lower() == "all":
+            try:
+                from bioio import BioImage  # optional
+
+                da = BioImage(raw).data
+                C = int(da.sizes["C"]) if hasattr(da, "sizes") and "C" in da.sizes else 1
+                return list(range(C))
+            except Exception:
+                return [0]
+        out = []
+        for part in str(s).split(","):
+            s2 = part.strip()
+            if s2:
+                try:
+                    out.append(int(s2))
+                except Exception:
+                    pass
+        return out or [0]
+
+    tp_range = (args.tp_start, args.tp_end) if (args.tp_start and args.tp_end) else None
+    tp_stride = max(1, int(args.tp_stride or 1))
+    tp_offset = int(args.tp_offset or 0)
+    # For manifest mode, parse channels using first scene's raw path
+    _raw_for_channels = args.raw
+    if not _raw_for_channels and args.manifest:
+        _entries = load_scene_entries(args)
+        if _entries:
+            _raw_for_channels = _entries[0][0]
+    channels = parse_channels(args.channels, _raw_for_channels or "")
+
+    def _matches_shard(t_idx_1_based: int) -> bool:
+        if tp_stride <= 1:
+            return True
+        return ((int(t_idx_1_based) - 1 - tp_offset) % tp_stride) == 0
+
+    # Utilities
+    def _ensure_zyx(a):
+        if hasattr(a, "dims"):
+            da = a
+            if "Z" not in da.dims:
+                da = da.expand_dims({"Z": 1})
+            da = da.transpose("Z", "Y", "X")
+            return np.asarray(da)
+        arr = np.asarray(a)
+        if arr.ndim == 2:
+            return arr[None, ...]
+        if arr.ndim == 3:
+            return arr
+        if arr.ndim >= 4 and all(d == 1 for d in arr.shape[:-3]):
+            z, y, x = arr.shape[-3:]
+            return arr.reshape(z, y, x)
+        raise ValueError(f"Unsupported array shape {arr.shape}")
+
+    def _log_mem(tag: str):
+        if _PSUTIL:
+            p = psutil.Process()
+            rss = p.memory_info().rss / (1024**3)
+            print(f"[MEM] {tag}: RSS={rss:.2f} GB", flush=True)
+
+    def _iter_timepoints_tiff_dir(
+        path: str, ch: int, tp_range: tuple[int, int] | None
+    ) -> Iterator[tuple[int, np.ndarray]]:
+        """Yield per-timepoint volumes from a directory of TIFF files.
+
+        Returns (1-based timepoint index, ZYX float32 numpy array) for each TIFF matching the channel.
+        """
+        dir_path = Path(path)
+        if not dir_path.is_dir():
+            raise ValueError(f"Path is not a directory: {path}")
+
+        print(f"[CP3 Runner] Reading TIFFs from directory: {path}", flush=True)
+
+        # Find all TIFF files matching the channel
+        pattern = f"*_C{ch}_T*.tif"
+        tiff_files = sorted(dir_path.glob(pattern))
+        if not tiff_files:
+            print(f"[CP3 Runner] No TIFF files found matching pattern: {pattern}", flush=True)
+            return
+
+        print(f"[CP3 Runner] Found {len(tiff_files)} TIFF files for channel {ch}", flush=True)
+
+        # Parse timepoint from filename and filter by range
+        for tiff_file in tiff_files:
+            # Extract timepoint from filename (e.g., filename_C0_T0001.tif -> 1)
+            match = re.search(r"_T(\d+)\.tif", tiff_file.name)
+            if not match:
+                print(f"[CP3 Runner] Skipping file (no timepoint): {tiff_file.name}", flush=True)
+                continue
+
+            t_idx = int(match.group(1))
+
+            # Filter by timepoint range
+            if tp_range is not None:
+                if t_idx < tp_range[0] or t_idx > tp_range[1]:
+                    continue
+            if not _matches_shard(t_idx):
+                continue
+
+            # Load TIFF
+            print(f"[CP3 Runner] Loading TIFF: {tiff_file.name}", flush=True)
+            vol = imread(str(tiff_file))
+
+            # Ensure ZYX shape
+            if vol.ndim == 2:
+                vol = vol[None, ...]
+            elif vol.ndim != 3:
+                print(f"[CP3 Runner] WARN: Unexpected shape {vol.shape}, attempting to reshape", flush=True)
+                if vol.ndim >= 4:
+                    # Try to squeeze out singleton dimensions
+                    vol = np.squeeze(vol)
+                    if vol.ndim != 3:
+                        print(f"[CP3 Runner] ERROR: Cannot handle shape {vol.shape}", flush=True)
+                        continue
+
+            # Convert to float32
+            vol = vol.astype(np.float32)
+
+            yield (t_idx, vol)
+
+    def _iter_timepoints_tiff_dir_paths(
+        path: str, ch: int, tp_range: tuple[int, int] | None
+    ) -> Iterator[tuple[int, Path]]:
+        """Yield (timepoint, tiff_path) without loading pixels.
+
+        This allows worker threads to load TIFFs in parallel, improving GPU feed rate.
+        """
+        dir_path = Path(path)
+        if not dir_path.is_dir():
+            raise ValueError(f"Path is not a directory: {path}")
+
+        print(f"[CP3 Runner] Reading TIFF file list from directory: {path}", flush=True)
+        pattern = f"*_C{ch}_T*.tif"
+        tiff_files = sorted(dir_path.glob(pattern))
+        if not tiff_files:
+            print(f"[CP3 Runner] No TIFF files found matching pattern: {pattern}", flush=True)
+            return
+
+        print(f"[CP3 Runner] Found {len(tiff_files)} TIFF files for channel {ch}", flush=True)
+        for tiff_file in tiff_files:
+            match = re.search(r"_T(\d+)\.tif", tiff_file.name)
+            if not match:
+                continue
+            t_idx = int(match.group(1))
+            if tp_range is not None and (t_idx < tp_range[0] or t_idx > tp_range[1]):
+                continue
+            if not _matches_shard(t_idx):
+                continue
+            yield (t_idx, tiff_file)
+
+    def _iter_timepoints_single_file(path: str, ch: int, tp_range: tuple[int, int] | None, scene_index: int | None):
+        """Yield per-timepoint volumes using BioIO Dask to avoid loading full timelapse.
+
+        Returns (1-based timepoint index, ZYX float32 numpy array) lazily per timepoint.
+        """
+        if BioImage is None:
+            raise RuntimeError("bioio not installed in CP3 env; required for ND2/CZI/OME-TIFF")
+        print(f"[CP3 Runner] Opening with BioImage: {path}", flush=True)
+        bio = BioImage(path)
+        # Optional scene selection (0-based)
+        if scene_index is not None:
+            try:
+                bio.set_scene(scene_index)
+                print(
+                    f"[CP3 Runner] set scene index={scene_index} current={getattr(bio, 'current_scene', None)}",
+                    flush=True,
+                )
+            except Exception as e:
+                print(f"[CP3 Runner] WARN: could not set scene {scene_index}: {e}", flush=True)
+        try:
+            print(
+                f"[CP3 Runner] dims.order={getattr(bio.dims, 'order', 'unknown')} shape={getattr(bio, 'shape', 'unknown')}",
+                flush=True,
+            )
+        except Exception:
+            pass
+        # Print channel names and physical pixel sizes when available
+        try:
+            ch_names = getattr(bio, "channel_names", None)
+            if ch_names is not None:
+                print(f"[CP3 Runner] channel_names={list(ch_names)}", flush=True)
+        except Exception as e:
+            print(f"[CP3 Runner] channel_names not available: {e}", flush=True)
+        try:
+            pps = getattr(bio, "physical_pixel_sizes", None)
+            if pps is not None:
+                print(
+                    f"[CP3 Runner] voxel size (Z,Y,X)=({getattr(pps, 'Z', None)},{getattr(pps, 'Y', None)},{getattr(pps, 'X', None)})",
+                    flush=True,
+                )
+        except Exception:
+            pass
+        # Read metadata only to get counts; does not load pixel data
+        try:
+            da_meta = getattr(bio, "xarray_dask_data", None)
+            if da_meta is None:
+                da_meta = bio.data  # fallback
+            print(
+                f"[CP3 Runner] xarray dims={getattr(da_meta, 'dims', 'unknown')} sizes={getattr(da_meta, 'sizes', {})}",
+                flush=True,
+            )
+            T = int(da_meta.sizes["T"]) if hasattr(da_meta, "sizes") and "T" in da_meta.sizes else 1
+            C = int(da_meta.sizes["C"]) if hasattr(da_meta, "sizes") and "C" in da_meta.sizes else 1
+            try:
+                if hasattr(da_meta, "coords") and "C" in da_meta.coords:
+                    ch_vals = list(da_meta.coords["C"].values)
+                    print(f"[CP3 Runner] channel coords C={ch_vals}", flush=True)
+            except Exception as e:
+                print(f"[CP3 Runner] could not read channel coords: {e}", flush=True)
+        except Exception:
+            # Fallback if .data unavailable; assume at least one frame/channel
+            T, C = 1, 1
+        if ch < 0 or ch >= C:
+            ch = 0
+        # Determine zero-based iteration window from 1-based tp_range
+        if tp_range is not None:
+            s1, e1 = tp_range
+            s0 = max(0, int(s1) - 1)
+            e0 = min(T - 1, int(e1) - 1)
+        else:
+            s0, e0 = 0, T - 1
+        for t in range(s0, e0 + 1):
+            t_idx_1 = t + 1
+            if not _matches_shard(t_idx_1):
+                continue
+            # Dask-delayed 4D array in CZYX order for this timepoint only
+            print(f"[CP3 Runner] get_image_dask_data('CZYX', T={t})", flush=True)
+            lazy_czyx = bio.get_image_dask_data("CZYX", T=t)
+            try:
+                print(
+                    f"[CP3 Runner] lazy_czyx: type={type(lazy_czyx)} shape={getattr(lazy_czyx, 'shape', None)} chunks={getattr(lazy_czyx, 'chunks', None)}",
+                    flush=True,
+                )
+            except Exception:
+                pass
+            try:
+                lazy_zyx = lazy_czyx[ch]  # select channel lazily
+            except Exception:
+                lazy_zyx = lazy_czyx[0]
+            try:
+                print(
+                    f"[CP3 Runner] lazy_zyx before compute: shape={getattr(lazy_zyx, 'shape', None)} chunks={getattr(lazy_zyx, 'chunks', None)}",
+                    flush=True,
+                )
+            except Exception:
+                pass
+            _log_mem(f"before compute T={t_idx_1} C={ch}")
+            vol_np = lazy_zyx.compute()  # compute single TP+channel
+            print(
+                f"[CP3 Runner] computed: type={type(vol_np)} shape={getattr(vol_np, 'shape', None)} dtype={getattr(vol_np, 'dtype', None)} nbytes={getattr(vol_np, 'nbytes', None)}",
+                flush=True,
+            )
+            vol = np.asarray(vol_np, dtype=np.float32, order="C")
+            del vol_np, lazy_zyx, lazy_czyx
+            gc.collect()
+            _log_mem(f"after compute T={t_idx_1} C={ch}")
+            yield (t_idx_1), vol
+
+    def _apply_timepoint_range(tp_idx, tp_range):
+        if tp_range is None:
+            return True
+        s, e = tp_range
+        return (tp_idx >= s) and (tp_idx <= e)
+
+    # ==== BFS_v1-style utility functions (volume-wise) ====
+    def rescale_input_dynamic(image: np.ndarray, p_low: float, p_high: float) -> tuple[np.ndarray, float]:
+        """Rescale image to [0, 1] using percentile-based normalization.
+
+        Each timepoint is independently rescaled based on its own percentiles.
+        """
+        low_val = float(xp_percentile(image, p_low))
+        high_val = float(xp_percentile(image, p_high))
+
+        if high_val <= low_val:
+            scale = 1.0
+            image_rescaled = np.zeros_like(image, dtype=np.float32)
+        else:
+            scale = 1.0 / (high_val - low_val)
+            image_rescaled = (image.astype(np.float32) - low_val) * scale
+
+        image_rescaled = xp_clip(image_rescaled, 0.0, 1.0)
+        return image_rescaled, scale
+
+    def rescale_input_constant(image: np.ndarray, raw_max: float) -> tuple[np.ndarray, float]:
+        """Rescale image to [0, 1] using fixed raw_max value.
+
+        All timepoints use the same raw_max for consistent scaling across timelapse.
+        Formula: image_scaled = image / raw_max, clipped to [0, 1]
+        """
+        if raw_max <= 0:
+            raw_max = 1.0
+        scale = 1.0 / raw_max
+        image_rescaled = image.astype(np.float32) * scale
+        image_rescaled = xp_clip(image_rescaled, 0.0, 1.0)
+        return image_rescaled, scale
+
+    def convert_float_to_uint16(
+        img: np.ndarray, out_min: float | None = None, out_max: float | None = None
+    ) -> np.ndarray:
+        """Convert denoised float output to uint16.
+
+        For constant mode (out_min/out_max specified as FLOAT thresholds):
+        - out_min and out_max are in FLOAT space (e.g., 0.02 to 0.15)
+        - These same thresholds apply to ALL timepoints for consistency
+        - Values < out_min (float) are clipped to 0
+        - Values in [out_min, out_max] are stretched to [0, 65535]
+        - Values > out_max are clipped to 65535
+
+        For dynamic mode (out_min/out_max=None):
+        - Uses image min/max to stretch to full [0, 65535] range
+        """
+        if img.dtype == np.uint16:
+            return img
+
+        # Log raw denoised output range
+        raw_min, raw_max = float(img.min()), float(img.max())
+        print(f"[CP3 Runner] convert_float_to_uint16: denoised float range=[{raw_min:.4f}, {raw_max:.4f}]", flush=True)
+
+        if out_min is not None and out_max is not None:
+            # Constant mode: apply FLOAT thresholds directly for consistent scaling
+            print(
+                f"[CP3 Runner] convert_float_to_uint16: float thresholds out_min={out_min:.4f}, out_max={out_max:.4f}",
+                flush=True,
+            )
+
+            # Work directly with float values
+            img_float = img.astype(np.float32)
+
+            # Count pixels in each region (in float space)
+            below_min = np.sum(img_float < out_min)
+            in_range = np.sum((img_float >= out_min) & (img_float <= out_max))
+            above_max = np.sum(img_float > out_max)
+            total = img_float.size
+            print(
+                f"[CP3 Runner] convert_float_to_uint16: {below_min} ({below_min / total * 100:.1f}%) below out_min, "
+                f"{in_range} ({in_range / total * 100:.1f}%) in range, "
+                f"{above_max} ({above_max / total * 100:.1f}%) above out_max",
+                flush=True,
+            )
+
+            # Create output array
+            out = np.zeros_like(img_float, dtype=np.float32)
+
+            # Values below out_min -> 0 (already zeros)
+
+            # Values in [out_min, out_max] -> stretch to [0, 65535]
+            mask_in_range = (img_float >= out_min) & (img_float <= out_max)
+            if out_max > out_min:
+                out[mask_in_range] = (img_float[mask_in_range] - out_min) / (out_max - out_min) * 65535.0
+
+            # Values above out_max -> 65535
+            out[img_float > out_max] = 65535.0
+
+            print(
+                f"[CP3 Runner] convert_float_to_uint16: output uint16 range=[{out.min():.1f}, {out.max():.1f}]",
+                flush=True,
+            )
+
+            return out.astype(np.uint16)
+        else:
+            # Dynamic mode: stretch image range to fill [0, 65535]
+            minimum_val = float(img.min()) if img.size else 0.0
+            maximum_val = float(img.max()) if img.size else 1.0
+
+            if maximum_val <= minimum_val:
+                return np.zeros_like(img, dtype=np.uint16)
+
+            scale = 65535.0 / (maximum_val - minimum_val)
+            out = (img - minimum_val) * scale
+            out = xp_clip(out, 0.0, 65535.0)
+            return out.astype(np.uint16)
+
+    # Denoiser
+    import torch
+
+    # Parse device list (e.g. "0,1" or "0" or None)
+    device_ids: list[int] = []
+    if args.device is not None and args.gpu and torch.cuda.is_available():
+        n_available = torch.cuda.device_count()
+        for d in args.device.split(","):
+            d = d.strip()
+            if d:
+                dev_id = int(d)
+                if dev_id < n_available:
+                    device_ids.append(dev_id)
+                else:
+                    print(
+                        f"[CP3 Runner] WARNING: GPU {dev_id} not available ({n_available} devices). Skipping.",
+                        flush=True,
+                    )
+        if not device_ids:
+            device_ids = [0]  # Fallback to default GPU
+
+    if args.gpu and torch.cuda.is_available():
+        print(f"[CP3 Runner] PyTorch {torch.__version__}, CUDA {torch.version.cuda}", flush=True)
+        print(f"[CP3 Runner] PyTorch CUDA available: {torch.cuda.device_count()} device(s)", flush=True)
+        for i in range(torch.cuda.device_count()):
+            cap = torch.cuda.get_device_capability(i)
+            print(f"[CP3 Runner]   GPU {i}: {torch.cuda.get_device_name(i)} (SM {cap[0]}.{cap[1]})", flush=True)
+
+        # CUDA was already primed early (before bioio/cellpose imports) to
+        # work around the Blackwell + torch 2.12 cuBLASLt ordering bug.
+
+    # Load gpu_slots model instances per GPU device for concurrent inference.
+    # More slots = more concurrent model.eval() calls per GPU.
+    slots_per_device = max(1, args.gpu_slots)
+    gpu_models: list[tuple[int, Any]] = []
+    if device_ids:
+        total_models = len(device_ids) * slots_per_device
+        print(
+            f"[CP3 Runner] Loading {slots_per_device} model(s) on {len(device_ids)} GPU(s): "
+            f"{device_ids} ({total_models} total slots)",
+            flush=True,
+        )
+        for dev_id in device_ids:
+            torch.cuda.set_device(dev_id)
+            explicit_device = torch.device(f"cuda:{dev_id}")
+            for slot in range(slots_per_device):
+                print(f"[CP3 Runner] Initializing DenoiseModel on GPU {dev_id} slot {slot}...", flush=True)
+                model = None
+                for _attempt in range(3):
+                    try:
+                        model = cp_denoise.DenoiseModel(gpu=True, model_type=args.denoise_model, nchan=1, chan2=False)
+                        break
+                    except PermissionError:
+                        if _attempt < 2:
+                            print(
+                                f"[CP3 Runner] Model file locked, retrying in 10s (attempt {_attempt + 1}/3)...",
+                                flush=True,
+                            )
+                            time.sleep(10)
+                        else:
+                            raise
+                # CRITICAL: Explicitly pin model to this GPU device.
+                # Cellpose stores self.device = torch.device('cuda') (no index),
+                # which is ambiguous and defaults to GPU 0 in worker threads.
+                assert model is not None, "Model failed to load after 3 attempts"
+                model.device = explicit_device
+                if hasattr(model, "net") and model.net is not None:
+                    model.net = model.net.to(explicit_device)
+                gpu_models.append((dev_id, model))
+            print(
+                f"[CP3 Runner] {slots_per_device} {args.denoise_model} model(s) loaded on GPU {dev_id} (device={explicit_device})",
+                flush=True,
+            )
+    else:
+        # No specific device requested — load slots_per_device models on default GPU
+        print(
+            f"[CP3 Runner] Initializing {slots_per_device} DenoiseModel(s) with gpu={args.gpu}",
+            flush=True,
+        )
+        for _slot in range(slots_per_device):
+            model = None
+            for _attempt in range(3):
+                try:
+                    model = cp_denoise.DenoiseModel(gpu=args.gpu, model_type=args.denoise_model, nchan=1, chan2=False)
+                    break
+                except PermissionError:
+                    if _attempt < 2:
+                        print(
+                            f"[CP3 Runner] Model file locked, retrying in 10s (attempt {_attempt + 1}/3)...",
+                            flush=True,
+                        )
+                        time.sleep(10)
+                    else:
+                        raise
+            gpu_models.append((-1, model))
+        print(
+            f"[CP3 Runner] {slots_per_device} {args.denoise_model} model(s) initialized on default GPU",
+            flush=True,
+        )
+
+    # Load scene entries (manifest or single --raw/--out)
+    scene_entries = load_scene_entries(args)
+
+    try:
+        print(
+            f"[CP3 Runner] Mode: {args.mode}  Channels: {channels}  TP range: {tp_range}  Scenes: {len(scene_entries)}",
+            flush=True,
+        )
+        if tp_stride > 1:
+            print(f"[CP3 Runner] Timepoint shard: stride={tp_stride}, offset={tp_offset}", flush=True)
+        if args.mode == "constant":
+            print(
+                "[CP3 Runner] Constant mode: using per-channel raw_max/out_min/out_max from params; "
+                "internal eval normalization disabled",
+                flush=True,
+            )
+        print(
+            f"[CP3 Runner] Threaded mode: {args.threaded}  Max workers: {args.max_workers}  "
+            f"File workers: {args.file_workers}  Compression: {compression}",
+            flush=True,
+        )
+
+        # Determine input type from first scene entry (used by both branches)
+        _first_raw = Path(scene_entries[0][0])
+        is_tiff_dir = _first_raw.exists() and _first_raw.is_dir()
+
+        # ============================================================
+        # THREADED MODE: Use ThreadedDenoiser for parallel processing
+        # ============================================================
+        if args.threaded:
+            print("[CP3 Runner] Using THREADED mode with shared model(s)", flush=True)
+
+            # Initialize ThreadedDenoiser ONCE (reused across all scenes)
+            denoiser = ThreadedDenoiser(
+                gpu_models=gpu_models,
+                max_workers=args.max_workers,
+                use_gpu=args.gpu,
+                file_workers=args.file_workers,
+                compression=compression,
+            )
+
+            try:
+                if args.max_inflight and args.max_inflight > 0:
+                    max_inflight = max(denoiser.num_gpus, int(args.max_inflight))
+                else:
+                    # Default: GPU slots + small prefetch buffer.
+                    # Each in-flight task loads a full Z-stack into RAM, so this
+                    # directly controls peak memory.  User sets gpu_slots_per_device
+                    # in the UI to tune the tradeoff between GPU throughput and RAM.
+                    max_inflight = denoiser.num_gpus + 2
+                max_inflight = min(max_inflight, 128)
+                inflight_sem = Semaphore(max_inflight)
+
+                print(
+                    f"[CP3 Runner] Using parallel GPU inference: {denoiser.num_gpus} slot(s), "
+                    f"{denoiser.max_workers} worker threads, max {max_inflight} in-flight",
+                    flush=True,
+                )
+
+                # ── FLAT TASK QUEUE: submit tasks from ALL scenes at once ──
+                # This keeps the GPU continuously fed with no idle gaps between
+                # scenes, matching timelapse throughput.  Per-scene stats are
+                # aggregated after all tasks complete.
+                all_futures: list[tuple] = []  # (future, scene_key)
+                scene_out_dirs: dict[str, Path] = {}  # scene_key -> out_root
+                total_tasks = 0
+
+                for scene_raw, scene_out_str, scene_idx_entry in scene_entries:
+                    out_root = Path(scene_out_str)
+                    out_root.mkdir(parents=True, exist_ok=True)
+                    scene_key = scene_out_str  # unique per scene
+
+                    scene_out_dirs[scene_key] = out_root
+                    input_path = Path(scene_raw)
+                    _is_tiff_dir = input_path.exists() and input_path.is_dir()
+
+                    print(f"[CP3 Runner] Queuing: {scene_raw}", flush=True)
+
+                    for ch in channels:
+                        raw_stem = Path(scene_raw).name if _is_tiff_dir else Path(scene_raw).stem
+
+                        if scene_idx_entry is not None:
+                            scene_idx = scene_idx_entry
+                        elif args.scene is not None:
+                            scene_idx = args.scene
+                        elif "_S" in raw_stem:
+                            _sm = re.search(r"_S(\d+)$", raw_stem)
+                            scene_idx = int(_sm.group(1)) if _sm else None
+                        else:
+                            scene_idx = None
+
+                        ch_raw_max, ch_out_min, ch_out_max = get_channel_params(ch)
+
+                        if _is_tiff_dir:
+                            tp_iter = _iter_timepoints_tiff_dir_paths(scene_raw, ch, tp_range)
+                        else:
+                            tp_iter = _iter_timepoints_single_file(scene_raw, ch, tp_range, scene_idx)
+
+                        for t_idx, vol_or_path in tp_iter:
+                            if scene_idx is not None and not re.search(r"_S\d+$", raw_stem):
+                                scene_suffix = f"_S{scene_idx}"
+                            else:
+                                scene_suffix = ""
+                            base_filename = f"{raw_stem}{scene_suffix}_C{ch}_T{t_idx:04d}"
+
+                            task = DenoiseTask(
+                                t_idx=t_idx,
+                                channel=ch,
+                                vol=None if _is_tiff_dir else vol_or_path,
+                                output_path=out_root / f"{base_filename}.tif",
+                                raw_output_path=(out_root / f"{base_filename}_raw.tif" if args.save_raw else None),
+                                rescale_params={
+                                    "raw_max": ch_raw_max,
+                                    "out_min": ch_out_min,
+                                    "out_max": ch_out_max,
+                                },
+                                input_path=vol_or_path if _is_tiff_dir else None,
+                            )
+
+                            inflight_sem.acquire()
+                            fut = denoiser.load_pool.submit(
+                                denoiser.process_task_with_semaphore,
+                                task,
+                                args.mode,
+                                args.eval_mode,
+                                args.p_low,
+                                args.p_high,
+                                args.black_offset,
+                                inflight_sem,
+                            )
+                            all_futures.append((fut, scene_key))
+                            total_tasks += 1
+
+                n_scenes = len(scene_entries)
+                denoiser._total = total_tasks
+                print(
+                    f"[CP3 Runner] Submitted {total_tasks} tasks across {n_scenes} scene(s) into flat queue",
+                    flush=True,
+                )
+
+                # Wait for ALL tasks across ALL scenes
+                processed = 0
+                for fut, _sk in all_futures:
+                    try:
+                        processed += fut.result()
+                    except Exception as e:
+                        print(f"[CP3 Runner] Task failed: {e}", flush=True)
+
+                print(
+                    f"[CP3 Runner] Completed {processed}/{total_tasks} tasks across {n_scenes} scene(s)",
+                    flush=True,
+                )
+
+                # Save per-scene float statistics (stats collected during inference)
+                import json
+
+                channel_float_stats = denoiser.get_float_stats()
+                if channel_float_stats:
+                    for ch_id, ch_stats in channel_float_stats.items():
+                        print(
+                            f"[CP3 Runner] Ch{ch_id} float stats: "
+                            f"min={ch_stats['min']:.4f}, max={ch_stats['max']:.4f}, "
+                            f"p99={ch_stats['p99']:.4f}, p99.9={ch_stats['p99.9']:.4f}, "
+                            f"mode={ch_stats['mode']:.4f}, samples_used={ch_stats.get('samples_used', 0)}",
+                            flush=True,
+                        )
+                    # With flat queue, stats are mixed across scenes.
+                    # Save the combined stats to each scene's output dir.
+                    for _scene_key, out_root in scene_out_dirs.items():
+                        for ch_id, ch_stats in channel_float_stats.items():
+                            ch_file = out_root / f"float_stats_ch{ch_id}.json"
+                            with open(ch_file, "w") as f:
+                                json.dump({ch_id: ch_stats}, f, indent=2)
+                        stats_file = out_root / "float_stats.json"
+                        with open(stats_file, "w") as f:
+                            json.dump(channel_float_stats, f, indent=2)
+                    print(
+                        f"[CP3 Runner] Saved float statistics to {n_scenes} scene(s)",
+                        flush=True,
+                    )
+
+            finally:
+                try:
+                    denoiser.shutdown()
+                except Exception as e:
+                    print(f"[CP3 Runner] Error during shutdown: {e}", flush=True)
+
+        # ============================================================
+        # SEQUENTIAL MODE: Original processing (fallback)
+        # ============================================================
+        else:
+            print("[CP3 Runner] Using SEQUENTIAL mode", flush=True)
+            # Use first model for sequential mode (single GPU)
+            _, model = gpu_models[0]
+
+            # Sequential mode uses first scene entry for paths
+            _seq_raw, _seq_out, _seq_scene = scene_entries[0]
+            out_root = Path(_seq_out)
+            out_root.mkdir(parents=True, exist_ok=True)
+
+            processed = 0
+            # Collect float statistics per channel for analysis
+            channel_float_stats = {}
+
+            # Initialize pipelined saver for async I/O (keeps GPU busy while saving)
+            saver = (
+                PipelinedSaver(max_pending=max(8, args.file_workers * 4), max_workers=args.file_workers)
+                if args.pipeline
+                else None
+            )
+            if saver:
+                print("[CP3 Runner] Pipelined async I/O enabled - GPU will stay busy during file saves", flush=True)
+
+            for ch in channels:
+                # Extract base stem ONCE per channel (before timepoint loop)
+                # For TIFF directories, use directory name as stem
+                # For single files, use file stem
+                if is_tiff_dir:
+                    raw_stem = Path(args.raw).name  # directory name
+                else:
+                    raw_stem = Path(args.raw).stem  # file stem
+
+                # Determine scene index for filename suffix
+                # Note: Scene subfolder creation is handled by parent (denoise.py)
+                if args.scene is not None:
+                    scene_idx = args.scene
+                elif "_S" in raw_stem:
+                    scene_match = re.search(r"_S(\d+)$", raw_stem)
+                    scene_idx = int(scene_match.group(1)) if scene_match else None
+                else:
+                    scene_idx = None
+
+                print(f"[CP3 Runner] Channel {ch}: raw_stem={raw_stem}, scene_idx={scene_idx}", flush=True)
+
+                # Initialize float stats collection for this channel.
+                # Accumulate full float arrays (bounded by a bytes cap) so
+                # percentiles/histogram reflect the true distribution rather
+                # than a strided subsample.
+                ch_float_flats: list[np.ndarray] = []
+                ch_float_bytes = 0
+                ch_float_mins: list[float] = []
+                ch_float_maxs: list[float] = []
+
+                # Choose appropriate iterator based on input type
+                if is_tiff_dir:
+                    timepoint_iterator = _iter_timepoints_tiff_dir(args.raw, ch, tp_range)
+                else:
+                    timepoint_iterator = _iter_timepoints_single_file(args.raw, ch, tp_range, args.scene)
+
+                for t_idx, vol in timepoint_iterator:
+                    z, y, x = vol.shape
+                    print(
+                        f"[CP3 Runner] T={t_idx} C={ch} shape={vol.shape} min={vol.min():.1f} max={vol.max():.1f}",
+                        flush=True,
+                    )
+                    _log_mem(f"after load T={t_idx} C={ch}")
+
+                    # Generate output filename (per timepoint)
+                    scene_suffix = f"_S{scene_idx}" if scene_idx is not None else ""
+                    base_filename = f"{raw_stem}{scene_suffix if args.scene is not None else ''}_C{ch}_T{t_idx:04d}"
+
+                    if args.save_raw:
+                        raw_filename = f"{base_filename}_raw.tif"
+                        raw_out = out_root / raw_filename
+                        if saver:
+                            saver.save_async(str(raw_out), vol.astype(np.uint16), compression=compression)
+                            print(f"[CP3 Runner] queued raw save -> {raw_out}", flush=True)
+                        else:
+                            imwrite(
+                                str(raw_out), vol.astype(np.uint16), compression=compression, metadata={"axes": "ZYX"}
+                            )
+                            print(f"[CP3 Runner] saved raw -> {raw_out}", flush=True)
+
+                    # Get per-channel rescaling parameters
+                    ch_raw_max, ch_out_min, ch_out_max = get_channel_params(ch)
+
+                    # Whole-volume rescale to [0, 1] float32 (BFS_v1 style)
+                    if args.mode == "dynamic":
+                        # Dynamic: per-timepoint percentile normalization to [0, 1]
+                        rescaled_f32, scale = rescale_input_dynamic(vol, args.p_low, args.p_high)
+                        print(
+                            f"[CP3 Runner] dynamic rescale scale={scale:.6f} p_low={args.p_low} p_high={args.p_high}",
+                            flush=True,
+                        )
+                        # For dynamic mode, output conversion uses image statistics
+                        use_out_min, use_out_max = None, None
+                    else:
+                        # Constant: fixed raw_max scaling to [0, 1]
+                        # Apply black offset correction if specified (legacy, usually 0)
+                        if args.black_offset > 0:
+                            vol_corr = vol - float(args.black_offset)
+                            vol_corr[vol_corr < 0] = 0
+                        else:
+                            vol_corr = vol
+                        rescaled_f32, scale = rescale_input_constant(vol_corr, float(ch_raw_max))
+                        print(
+                            f"[CP3 Runner] constant rescale scale={scale:.6f} raw_max={ch_raw_max} out_min={ch_out_min} out_max={ch_out_max}",
+                            flush=True,
+                        )
+                        # For constant mode, use explicit out_min/out_max
+                        use_out_min, use_out_max = ch_out_min, ch_out_max
+
+                    _log_mem(f"after rescale T={t_idx} C={ch}")
+
+                    if args.eval_mode == "3d":
+                        # One eval per 3D stack - input is already [0, 1] float32
+                        # Cellpose denoise expects float32 input in [0, 1] range
+                        # Use lowhigh to tell Cellpose the intensity range for internal normalization
+                        if args.mode == "constant":
+                            local_norm = {"normalize": False}
+                            print("[CP3 Runner] eval 3D: pre-normalized constant mode (normalize=False)", flush=True)
+                        else:
+                            local_p1 = float(np.percentile(rescaled_f32, 1))
+                            local_p99 = float(np.percentile(rescaled_f32, 99))
+                            local_norm = {"normalize": True, "norm3D": True, "lowhigh": [local_p1, local_p99]}
+                            print(f"[CP3 Runner] eval 3D: lowhigh=[{local_p1:.4f},{local_p99:.4f}]", flush=True)
+                        try:
+                            out = model.eval(
+                                x=rescaled_f32,
+                                channels=[0, 0],
+                                channel_axis=None,
+                                z_axis=0,
+                                tile=False,
+                                normalize=local_norm,
+                            )
+                        except TypeError:
+                            out = model.eval(x=rescaled_f32, channels=[0, 0], tile=False, normalize=local_norm)
+                        # Ensure output shape is ZYX
+                        if isinstance(out, np.ndarray) and out.ndim == 4 and out.shape[-1] == 1:
+                            out = out[..., 0]
+                        elif isinstance(out, np.ndarray) and out.ndim > 3:
+                            out = np.squeeze(out)
+                        if out.shape != rescaled_f32.shape:
+                            print(
+                                f"[CP3 Runner] WARN: 3D output shape {out.shape} != input {rescaled_f32.shape}",
+                                flush=True,
+                            )
+                    else:
+                        # Per-slice (faster startup, lower memory)
+                        out = np.zeros_like(rescaled_f32, dtype=np.float32)
+                        for zi in range(z):
+                            x2d = rescaled_f32[zi]  # Already [0, 1] float32
+                            try:
+                                sl = model.eval(
+                                    x=x2d,
+                                    channels=[0, 0],
+                                    channel_axis=None,
+                                    z_axis=None,
+                                    tile=False,
+                                    normalize={"normalize": False},
+                                )
+                            except TypeError:
+                                sl = model.eval(x=x2d, channels=[0, 0], tile=False, normalize={"normalize": False})
+                            if isinstance(sl, np.ndarray) and sl.ndim == 3 and sl.shape[-1] == 1:
+                                sl = sl[..., 0]
+                            elif isinstance(sl, np.ndarray) and sl.ndim > 2:
+                                sl = np.squeeze(sl)
+                            out[zi] = sl
+                            if zi % max(1, z // 5) == 0:
+                                _log_mem(f"denoise slice z={zi} T={t_idx} C={ch}")
+
+                    # Collect float statistics before conversion. Append the
+                    # full output (bounded by bytes cap; unbiased random
+                    # sampling when over cap) so percentiles/histogram do not
+                    # miss sparse high-intensity tails like mitotic nuclei.
+                    ch_float_mins.append(float(out.min()))
+                    ch_float_maxs.append(float(out.max()))
+                    ch_float_bytes = _accumulate_for_stats(ch_float_flats, ch_float_bytes, out)
+
+                    # Convert denoised float output to uint16
+                    print(f"[CP3 Runner] Denoised output range: min={out.min():.4f}, max={out.max():.4f}", flush=True)
+                    print(f"[CP3 Runner] Using out_min={use_out_min}, out_max={use_out_max}", flush=True)
+                    dn_out = convert_float_to_uint16(out, use_out_min, use_out_max)
+                    print(f"[CP3 Runner] After conversion: min={dn_out.min()}, max={dn_out.max()}", flush=True)
+
+                    # Generate denoised output filename
+                    denoised_filename = f"{base_filename}.tif"
+                    # Output directly to out_root (parent already handles scene subfolder structure)
+                    out_path = out_root / denoised_filename
+
+                    # Save denoised output (async if pipeline enabled)
+                    if saver:
+                        # Make a copy for async save since we'll delete dn_out
+                        saver.save_async(str(out_path), dn_out.copy(), compression=compression)
+                        print(f"[CP3 Runner] queued save -> {out_path}", flush=True)
+                    else:
+                        imwrite(str(out_path), dn_out, compression=compression, metadata={"axes": "ZYX"})
+                        print(f"[CP3 Runner] saved denoised -> {out_path}", flush=True)
+
+                    # free per-TP buffers to keep memory low
+                    del vol, rescaled_f32, out, dn_out
+                    gc.collect()
+                    _log_mem(f"after save T={t_idx} C={ch}")
+                    processed += 1
+
+                # After processing all timepoints for this channel, compute
+                # and save float stats from the accumulated full arrays.
+                float_stats = _compute_float_stats_from_flats(ch_float_flats, ch, ch_float_mins, ch_float_maxs)
+                if float_stats is not None:
+                    channel_float_stats[ch] = float_stats
+                    print(
+                        f"[CP3 Runner] Ch{ch} float stats: min={float_stats['min']:.4f}, max={float_stats['max']:.4f}, "
+                        f"p99={float_stats['p99']:.4f}, p99.9={float_stats['p99.9']:.4f}, mode={float_stats['mode']:.4f}, "
+                        f"samples_used={float_stats.get('samples_used', 0)}",
+                        flush=True,
+                    )
+
+            # Save all channel float stats to JSON
+            # When running in parallel mode, each task processes one channel, so we save per-channel files
+            # The UI will merge these files when displaying results
+            if channel_float_stats:
+                import json
+
+                # Save per-channel files (for parallel mode - no conflict)
+                for ch, ch_stats in channel_float_stats.items():
+                    ch_stats_file = out_root / f"float_stats_ch{ch}.json"
+                    with open(ch_stats_file, "w") as f:
+                        json.dump({ch: ch_stats}, f, indent=2)
+                    print(f"[CP3 Runner] Saved Ch{ch} float statistics to {ch_stats_file}", flush=True)
+
+                # Also save/update main float_stats.json (best effort, may have race condition in parallel)
+                stats_file = out_root / "float_stats.json"
+                try:
+                    # Load existing stats if any
+                    existing_stats = {}
+                    if stats_file.exists():
+                        try:
+                            with open(stats_file) as f:
+                                existing_stats = json.load(f)
+                        except (OSError, json.JSONDecodeError):
+                            existing_stats = {}
+
+                    # Merge new channel stats
+                    for ch, ch_stats in channel_float_stats.items():
+                        existing_stats[ch] = ch_stats
+
+                    # Save merged stats
+                    with open(stats_file, "w") as f:
+                        json.dump(existing_stats, f, indent=2)
+                    print(f"[CP3 Runner] Updated float statistics in {stats_file}", flush=True)
+                except Exception as e:
+                    print(f"[CP3 Runner] Warning: Could not update float_stats.json: {e}", flush=True)
+                    # Per-channel files are still saved, so this is not critical
+
+            # Wait for all async saves to complete
+            if saver:
+                print("[CP3 Runner] Waiting for async saves to complete...", flush=True)
+                saver.shutdown()
+                print("[CP3 Runner] All saves complete", flush=True)
+
+            print(f"[CP3 Runner] Processed {processed} timepoints into {out_root}", flush=True)
+
+    except Exception as e:
+        # Ensure cleanup on error
+        if "denoiser" in locals():
+            try:
+                denoiser.shutdown()
+            except Exception:
+                pass
+        if "saver" in locals() and saver:
+            try:
+                saver.shutdown()
+            except Exception:
+                pass
+        print("Denoise run failed:")
+        print("Exception:", e)
+        traceback.print_exc()
+        _fast_exit(1)
+
+    # Success path: all work is on disk and shutdown completed.
+    # Force-exit to skip the PyTorch/CUDA destructor chain which can stall for
+    # 10+ minutes during context teardown on Blackwell + CUDA 13 + PyTorch 2.11,
+    # causing the parent to treat a clean run as a timeout failure.
+    print("[CP3 Runner] All work complete; exiting", flush=True)
+    _fast_exit(0)
+
+
+if __name__ == "__main__":
+    main()

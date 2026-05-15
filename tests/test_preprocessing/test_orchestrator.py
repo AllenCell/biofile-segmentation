@@ -1,0 +1,515 @@
+import logging
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+from bfs2.preprocessing.orchestrator import (
+    _denoise_scene_complete,
+    _evaluate_scene_skip,
+    _parse_channel_filter,
+    _parse_tp_count,
+    _resolve_expected_scene_indices,
+    _scene_preprocessing_complete,
+    run_preprocessing_pipeline,
+)
+
+
+def test_run_preprocessing_pipeline_fails_when_denoise_returns_nonzero(tmp_path):
+    input_dir = tmp_path / "input"
+    input_dir.mkdir()
+    (input_dir / "sample_C0_T0001.tif").touch()
+    output_dir = tmp_path / "output"
+
+    with patch("bfs2.preprocessing.denoise.denoise_cp3", return_value=(1, output_dir / "Raw_Denoised")):
+        result = run_preprocessing_pipeline(
+            input_path=input_dir,
+            output_dir=output_dir,
+            denoise=True,
+            black_reference=False,
+            z_attenuation=False,
+        )
+
+    assert result["success"] is False
+    assert "Denoising failed" in result["error"]
+
+
+def test_run_preprocessing_pipeline_fails_when_denoise_produces_no_tiffs(tmp_path):
+    input_dir = tmp_path / "input"
+    input_dir.mkdir()
+    (input_dir / "sample_C0_T0001.tif").touch()
+    output_dir = tmp_path / "output"
+    denoised_dir = output_dir / "Raw_Denoised"
+    denoised_dir.mkdir(parents=True, exist_ok=True)
+
+    with patch("bfs2.preprocessing.denoise.denoise_cp3", return_value=(0, denoised_dir)):
+        result = run_preprocessing_pipeline(
+            input_path=input_dir,
+            output_dir=output_dir,
+            denoise=True,
+            black_reference=False,
+            z_attenuation=False,
+        )
+
+    assert result["success"] is False
+    assert "produced no TIFF outputs" in result["error"]
+
+
+# --- _denoise_scene_complete tests ---
+
+
+@pytest.mark.unit
+def test_denoise_scene_complete_false_when_output_dir_missing(tmp_path):
+    """Test that _denoise_scene_complete returns False when output_dir does not exist."""
+    input_dir = tmp_path / "input"
+    input_dir.mkdir()
+    (input_dir / "C0_T0001.tif").write_bytes(b"")
+    output_dir = tmp_path / "nonexistent_output"
+
+    assert _denoise_scene_complete(input_dir, output_dir, {}) is False
+
+
+@pytest.mark.unit
+def test_denoise_scene_complete_true_when_all_outputs_exist(tmp_path):
+    """Test that _denoise_scene_complete returns True when every input tif has an output."""
+    input_dir = tmp_path / "input"
+    input_dir.mkdir()
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+
+    for name in ["C0_T0001.tif", "C0_T0002.tif"]:
+        (input_dir / name).write_bytes(b"")
+        (output_dir / name).write_bytes(b"")
+
+    assert _denoise_scene_complete(input_dir, output_dir, {}) is True
+
+
+@pytest.mark.unit
+def test_denoise_scene_complete_false_when_output_incomplete(tmp_path):
+    """Test that _denoise_scene_complete returns False when any input tif is missing from output."""
+    input_dir = tmp_path / "input"
+    input_dir.mkdir()
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+
+    (input_dir / "C0_T0001.tif").write_bytes(b"")
+    (input_dir / "C0_T0002.tif").write_bytes(b"")
+    (output_dir / "C0_T0001.tif").write_bytes(b"")  # Only first output exists
+
+    assert _denoise_scene_complete(input_dir, output_dir, {}) is False
+
+
+@pytest.mark.unit
+def test_denoise_scene_complete_no_input_tifs_no_tp_range(tmp_path):
+    """Test fallback for non-TIFF input with no tp_range — checks for any output .tif."""
+    input_dir = tmp_path / "input"
+    input_dir.mkdir()
+    # No .tif files in input (e.g. .nd2 or .czi)
+    (input_dir / "sample.nd2").write_bytes(b"")
+
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    (output_dir / "C0_T0001.tif").write_bytes(b"")
+
+    assert _denoise_scene_complete(input_dir, output_dir, {}) is True
+
+
+@pytest.mark.unit
+def test_denoise_scene_complete_no_input_tifs_empty_output(tmp_path):
+    """Test fallback for non-TIFF input with empty output dir returns False."""
+    input_dir = tmp_path / "input"
+    input_dir.mkdir()
+
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    # No output tifs
+
+    assert _denoise_scene_complete(input_dir, output_dir, {}) is False
+
+
+@pytest.mark.unit
+def test_denoise_scene_complete_tiff_input_returns_false_for_empty_output(tmp_path):
+    """Test that TIFF input with missing outputs returns False."""
+    input_dir = tmp_path / "input"
+    input_dir.mkdir()
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+
+    (input_dir / "C0_T0001.tif").write_bytes(b"")
+    # No corresponding output
+
+    assert _denoise_scene_complete(input_dir, output_dir, {}) is False
+
+
+# --- _parse_channel_filter / _parse_tp_count tests ---
+
+
+@pytest.mark.unit
+def test_parse_channel_filter_returns_none_when_unset_or_all():
+    assert _parse_channel_filter({}) is None
+    assert _parse_channel_filter({"channels_to_process": "all"}) is None
+    assert _parse_channel_filter({"channels_to_process": ""}) is None
+
+
+@pytest.mark.unit
+def test_parse_channel_filter_handles_bracketed_csv():
+    assert _parse_channel_filter({"channels_to_process": "[0, 1, 3]"}) == {0, 1, 3}
+    assert _parse_channel_filter({"channels_to_process": "0,1,3"}) == {0, 1, 3}
+
+
+@pytest.mark.unit
+def test_parse_channel_filter_returns_none_on_unparseable():
+    assert _parse_channel_filter({"channels_to_process": "abc"}) is None
+
+
+@pytest.mark.unit
+def test_parse_tp_count_defaults_to_one():
+    assert _parse_tp_count({}) == 1
+    assert _parse_tp_count({"tp_range": ""}) == 1
+    assert _parse_tp_count({"tp_range": "garbage"}) == 1
+
+
+@pytest.mark.unit
+def test_parse_tp_count_inclusive_range():
+    assert _parse_tp_count({"tp_range": "1-1"}) == 1
+    assert _parse_tp_count({"tp_range": "1-3"}) == 3
+    assert _parse_tp_count({"timepoint_range": "2-5"}) == 4
+
+
+# --- _scene_preprocessing_complete tests ---
+
+
+@pytest.mark.unit
+def test_scene_preprocessing_complete_missing_dir(tmp_path):
+    complete, reason = _scene_preprocessing_complete(tmp_path / "ghost", channels=None)
+    assert complete is False
+    assert "does not exist" in reason
+
+
+@pytest.mark.unit
+def test_scene_preprocessing_complete_no_tifs(tmp_path):
+    sd = tmp_path / "sample_S0"
+    sd.mkdir()
+    complete, reason = _scene_preprocessing_complete(sd, channels=None)
+    assert complete is False
+    assert "no *.tif" in reason
+
+
+@pytest.mark.unit
+def test_scene_preprocessing_complete_legacy_any_tif(tmp_path):
+    sd = tmp_path / "sample_S0"
+    sd.mkdir()
+    (sd / "sample_S0_C0_T0001.tif").write_bytes(b"")
+    complete, _ = _scene_preprocessing_complete(sd, channels=None)
+    assert complete is True
+
+
+@pytest.mark.unit
+def test_scene_preprocessing_complete_all_channels_present(tmp_path):
+    sd = tmp_path / "sample_S0"
+    sd.mkdir()
+    for ch in (0, 1, 3):
+        (sd / f"sample_S0_C{ch}_T0001.tif").write_bytes(b"")
+    complete, reason = _scene_preprocessing_complete(sd, channels={0, 1, 3}, tp_count=1)
+    assert complete is True
+    assert "all expected channels present" in reason
+
+
+@pytest.mark.unit
+def test_scene_preprocessing_complete_missing_channel(tmp_path):
+    sd = tmp_path / "sample_S0"
+    sd.mkdir()
+    (sd / "sample_S0_C0_T0001.tif").write_bytes(b"")
+    (sd / "sample_S0_C1_T0001.tif").write_bytes(b"")
+    # Missing C3
+    complete, reason = _scene_preprocessing_complete(sd, channels={0, 1, 3}, tp_count=1)
+    assert complete is False
+    assert "C3_T0001" in reason
+
+
+@pytest.mark.unit
+def test_scene_preprocessing_complete_missing_timepoint(tmp_path):
+    sd = tmp_path / "sample_S0"
+    sd.mkdir()
+    (sd / "sample_S0_C0_T0001.tif").write_bytes(b"")
+    # tp_count=2 expects T0001 and T0002
+    complete, reason = _scene_preprocessing_complete(sd, channels={0}, tp_count=2)
+    assert complete is False
+    assert "C0_T0002" in reason
+
+
+# --- _evaluate_scene_skip tests ---
+
+
+@pytest.mark.unit
+def test_evaluate_scene_skip_returns_true_when_all_scenes_complete(tmp_path, caplog):
+    raw_dir = tmp_path / "Raw_Crop"
+    raw_dir.mkdir()
+    for s in (0, 1):
+        sd = raw_dir / f"sample_S{s}"
+        sd.mkdir()
+        for ch in (0, 1, 3):
+            (sd / f"sample_S{s}_C{ch}_T0001.tif").write_bytes(b"")
+
+    with caplog.at_level(logging.INFO, logger="bfs2.preprocessing.orchestrator"):
+        triggered = _evaluate_scene_skip(
+            "save_raw",
+            raw_dir,
+            "sample",
+            "0,1",
+            {"channels_to_process": "0,1,3"},
+            logging.getLogger("bfs2.preprocessing.orchestrator"),
+        )
+    assert triggered is True
+    assert "Skip-if-exists triggered" in caplog.text
+
+
+@pytest.mark.unit
+def test_evaluate_scene_skip_logs_missing_scene(tmp_path, caplog):
+    raw_dir = tmp_path / "Raw_Crop"
+    raw_dir.mkdir()
+    sd = raw_dir / "sample_S0"
+    sd.mkdir()
+    (sd / "sample_S0_C0_T0001.tif").write_bytes(b"")
+    # S1 is missing entirely
+
+    with caplog.at_level(logging.INFO, logger="bfs2.preprocessing.orchestrator"):
+        triggered = _evaluate_scene_skip(
+            "save_raw",
+            raw_dir,
+            "sample",
+            "0,1",
+            {},
+            logging.getLogger("bfs2.preprocessing.orchestrator"),
+        )
+    assert triggered is False
+    assert "Skip-if-exists NOT triggered" in caplog.text
+    assert "sample_S1" in caplog.text
+
+
+@pytest.mark.unit
+def test_evaluate_scene_skip_logs_missing_channel(tmp_path, caplog):
+    raw_dir = tmp_path / "Raw_Crop"
+    raw_dir.mkdir()
+    sd = raw_dir / "sample_S0"
+    sd.mkdir()
+    (sd / "sample_S0_C0_T0001.tif").write_bytes(b"")
+    # Missing C1 and C3
+
+    with caplog.at_level(logging.INFO, logger="bfs2.preprocessing.orchestrator"):
+        triggered = _evaluate_scene_skip(
+            "save_raw",
+            raw_dir,
+            "sample",
+            "0",
+            {"channels_to_process": "0,1,3"},
+            logging.getLogger("bfs2.preprocessing.orchestrator"),
+        )
+    assert triggered is False
+    assert "missing expected channel TIFFs" in caplog.text
+
+
+@pytest.mark.unit
+def test_evaluate_scene_skip_handles_all_scenes(tmp_path, caplog):
+    raw_dir = tmp_path / "Raw_Crop"
+    raw_dir.mkdir()
+    for s in (0, 1):
+        sd = raw_dir / f"sample_S{s}"
+        sd.mkdir()
+        (sd / f"sample_S{s}_C0_T0001.tif").write_bytes(b"")
+
+    with caplog.at_level(logging.INFO, logger="bfs2.preprocessing.orchestrator"):
+        triggered = _evaluate_scene_skip(
+            "save_raw",
+            raw_dir,
+            "sample",
+            "all",
+            {},
+            logging.getLogger("bfs2.preprocessing.orchestrator"),
+        )
+    assert triggered is True
+
+
+@pytest.mark.unit
+def test_evaluate_scene_skip_missing_output_dir_for_all(tmp_path, caplog):
+    raw_dir = tmp_path / "Raw_Crop"  # never created
+    with caplog.at_level(logging.INFO, logger="bfs2.preprocessing.orchestrator"):
+        triggered = _evaluate_scene_skip(
+            "save_raw",
+            raw_dir,
+            "sample",
+            "all",
+            {},
+            logging.getLogger("bfs2.preprocessing.orchestrator"),
+        )
+    assert triggered is False
+    assert "output dir does not exist" in caplog.text
+
+
+@pytest.mark.unit
+def test_evaluate_scene_skip_uses_absolute_path_in_log(tmp_path, caplog):
+    raw_dir = tmp_path / "Raw_Crop"
+    raw_dir.mkdir()
+    with caplog.at_level(logging.INFO, logger="bfs2.preprocessing.orchestrator"):
+        _evaluate_scene_skip(
+            "save_raw",
+            raw_dir,
+            "sample",
+            "0",
+            {},
+            logging.getLogger("bfs2.preprocessing.orchestrator"),
+        )
+    # The diagnostic log should contain the absolute path so users can verify location.
+    assert str(raw_dir.resolve()) in caplog.text or str(raw_dir) in caplog.text
+
+
+@pytest.mark.unit
+def test_evaluate_scene_skip_with_expected_indices_rejects_partial(tmp_path, caplog):
+    """Prior partial run left only S0; expected_scene_indices=[0,1,2] must NOT skip."""
+    raw_dir = tmp_path / "Raw_Crop"
+    raw_dir.mkdir()
+    sd = raw_dir / "sample_S0"
+    sd.mkdir()
+    (sd / "sample_S0_C0_T0001.tif").write_bytes(b"")
+
+    with caplog.at_level(logging.INFO, logger="bfs2.preprocessing.orchestrator"):
+        triggered = _evaluate_scene_skip(
+            "save_raw",
+            raw_dir,
+            "sample",
+            "all",
+            {},
+            logging.getLogger("bfs2.preprocessing.orchestrator"),
+            expected_scene_indices=[0, 1, 2],
+        )
+    assert triggered is False
+    assert "sample S1" in caplog.text or "sample_S1" in caplog.text
+
+
+@pytest.mark.unit
+def test_evaluate_scene_skip_with_expected_indices_accepts_complete(tmp_path):
+    raw_dir = tmp_path / "Raw_Crop"
+    raw_dir.mkdir()
+    for s in (0, 1, 2):
+        sd = raw_dir / f"sample_S{s}"
+        sd.mkdir()
+        (sd / f"sample_S{s}_C0_T0001.tif").write_bytes(b"")
+
+    triggered = _evaluate_scene_skip(
+        "save_raw",
+        raw_dir,
+        "sample",
+        "all",
+        {},
+        logging.getLogger("bfs2.preprocessing.orchestrator"),
+        expected_scene_indices=[0, 1, 2],
+    )
+    assert triggered is True
+
+
+@pytest.mark.unit
+def test_evaluate_scene_skip_with_empty_expected_indices_returns_false(tmp_path, caplog):
+    raw_dir = tmp_path / "Raw_Crop"
+    raw_dir.mkdir()
+    with caplog.at_level(logging.INFO, logger="bfs2.preprocessing.orchestrator"):
+        triggered = _evaluate_scene_skip(
+            "save_raw",
+            raw_dir,
+            "sample",
+            "all",
+            {},
+            logging.getLogger("bfs2.preprocessing.orchestrator"),
+            expected_scene_indices=[],
+        )
+    assert triggered is False
+
+
+@pytest.mark.unit
+def test_resolve_expected_scene_indices_parses_explicit_list(tmp_path):
+    result = _resolve_expected_scene_indices(
+        "0,2,4",
+        str(tmp_path / "fake.nd2"),
+        logging.getLogger("bfs2.preprocessing.orchestrator"),
+    )
+    assert result == [0, 2, 4]
+
+
+@pytest.mark.unit
+def test_resolve_expected_scene_indices_returns_none_on_unreadable_all(tmp_path):
+    # "all" needs to open source metadata; a nonexistent path returns None.
+    result = _resolve_expected_scene_indices(
+        "all",
+        str(tmp_path / "does-not-exist.nd2"),
+        logging.getLogger("bfs2.preprocessing.orchestrator"),
+    )
+    assert result is None
+
+
+@pytest.mark.unit
+def test_resolve_expected_scene_indices_returns_none_on_unparseable(tmp_path):
+    result = _resolve_expected_scene_indices(
+        "not,a,number",
+        str(tmp_path / "fake.nd2"),
+        logging.getLogger("bfs2.preprocessing.orchestrator"),
+    )
+    assert result is None
+
+
+@pytest.mark.unit
+def test_z_attenuation_passthrough_pins_inner_scheduler_to_assigned_gpu(tmp_path):
+    """When the outer orchestrator assigns a GPU, the inner z-attenuation
+    scheduler must be pinned to that single device. Otherwise every concurrent
+    scene spawns an inner multi-GPU pool across all GPUs, which races on both
+    devices' memory pools and surfaces as cudaErrorIllegalAddress."""
+    from bfs2.preprocessing.orchestrator import _run_z_attenuation_or_passthrough
+
+    scene_dir = tmp_path / "input" / "scene_S1"
+    scene_dir.mkdir(parents=True)
+    (scene_dir / "sample_C0_T0001.tif").touch()
+    za_output = tmp_path / "output"
+    za_output.mkdir()
+
+    with (
+        patch("bfs2.preprocessing.orchestrator._is_single_z_scene", return_value=False),
+        patch("bfs2.preprocessing.z_attenuation.run_z_attenuation_correction") as mock_run,
+    ):
+        _run_z_attenuation_or_passthrough(
+            scene_subdirs=[scene_dir],
+            za_output=za_output,
+            stage="z_attenuation",
+            z_attenuation_model="exp",
+            file_params={},
+            gpu_device=1,
+        )
+
+    mock_run.assert_called_once()
+    assert mock_run.call_args.kwargs["gpu_devices"] == [1]
+
+
+@pytest.mark.unit
+def test_z_attenuation_passthrough_falls_back_to_auto_without_gpu_device(tmp_path):
+    """CLI / non-orchestrator callers pass gpu_device=None; in that case the
+    inner scheduler should keep its default multi-GPU behaviour (``"auto"``)."""
+    from bfs2.preprocessing.orchestrator import _run_z_attenuation_or_passthrough
+
+    scene_dir = tmp_path / "input" / "scene_S1"
+    scene_dir.mkdir(parents=True)
+    (scene_dir / "sample_C0_T0001.tif").touch()
+    za_output = tmp_path / "output"
+    za_output.mkdir()
+
+    with (
+        patch("bfs2.preprocessing.orchestrator._is_single_z_scene", return_value=False),
+        patch("bfs2.preprocessing.z_attenuation.run_z_attenuation_correction") as mock_run,
+    ):
+        _run_z_attenuation_or_passthrough(
+            scene_subdirs=[scene_dir],
+            za_output=za_output,
+            stage="z_attenuation",
+            z_attenuation_model="exp",
+            file_params={},
+            gpu_device=None,
+        )
+
+    mock_run.assert_called_once()
+    assert mock_run.call_args.kwargs["gpu_devices"] == "auto"

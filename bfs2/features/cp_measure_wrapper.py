@@ -1,0 +1,1524 @@
+"""
+CellProfiler Measurements Wrapper for BFS 2.0
+
+This module provides a unified interface to the cp_measure package,
+enabling CellProfiler-style morphological feature extraction.
+
+Measurement Types:
+- Type 1: 1 image + 1 mask (intensity, size/shape, texture, granularity)
+- Type 2: 2 images + 1 mask (colocalization)
+- Type 3: 2 masks (neighbors, overlap)
+"""
+
+from __future__ import annotations
+
+import inspect
+import logging
+import sys
+import time
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+
+logger = logging.getLogger(__name__)
+
+
+def _abort_if_fatal_cuda(exc: BaseException, *, context: str) -> None:
+    """Abort the process if ``exc`` indicates an unrecoverable CUDA state.
+
+    When a kernel performs an out-of-bounds access (``cudaErrorIllegalAddress``)
+    or similar, CUDA marks the entire context as destroyed — every subsequent
+    CUDA call will raise the same error, including ``cp.asarray`` for innocuous
+    host arrays. The surrounding measurement loops historically caught every
+    ``Exception`` and logged a warning, so the pipeline would churn through
+    every remaining scene producing zero-feature rows while masking the real
+    first failure.
+
+    We exit with ``SystemExit`` — it inherits from ``BaseException`` so the
+    broad ``except Exception`` blocks in the measurement try/except ladder
+    won't swallow it, but ``finally`` cleanup still runs.
+    """
+    try:
+        from cupy_backends.cuda.api.runtime import CUDARuntimeError
+    except ImportError:
+        return
+    if not isinstance(exc, CUDARuntimeError):
+        return
+    msg = str(exc).lower()
+    fatal_markers = (
+        "illegal memory access",
+        "cudaerrorillegaladdress",
+        "context is destroyed",
+        "launch failure",
+        "cudaerrorlaunchfailure",
+        "invalid device pointer",
+    )
+    if any(marker in msg for marker in fatal_markers):
+        logger.critical(
+            "Fatal CUDA error during %s: %s. Aborting — the CUDA context is "
+            "corrupted and every subsequent call will fail with the same error.",
+            context,
+            exc,
+            exc_info=True,
+        )
+        raise SystemExit(1) from exc
+
+
+# Check for cp_measure availability
+try:
+    from cp_measure.bulk import (
+        get_core_measurements as _get_core_measurements,
+    )
+    from cp_measure.bulk import (
+        get_correlation_measurements,
+        get_multimask_measurements,
+    )
+
+    HAS_CP_MEASURE = True
+
+    # Patch cp_measure's get_intensity to fix 3D bug
+    # The bug: 'img' variable is only assigned for 2D inputs, causing UnboundLocalError for 3D
+    # See: https://github.com/afermg/cp_measure/blob/main/src/cp_measure/core/measureobjectintensity.py
+    def _patch_get_intensity():
+        """
+        Patch get_intensity to work with 3D images when needed.
+
+        Strategy:
+        1. Probe the currently installed function on a tiny 3D example.
+        2. Only if the known UnboundLocalError appears, apply source patch.
+        3. If source is unavailable (common in wheel/zip installs), avoid noisy warnings.
+        """
+        from cp_measure.core import measureobjectintensity
+
+        original_get_intensity = measureobjectintensity.get_intensity
+
+        # Probe runtime behavior first. If this passes, no patch is required.
+        probe_labels = np.zeros((1, 2, 2), dtype=np.int32)
+        probe_labels[0, 0, 0] = 1
+        probe_pixels = np.ones((1, 2, 2), dtype=np.float32)
+        try:
+            _ = original_get_intensity(probe_labels, probe_pixels)
+            return True
+        except UnboundLocalError as e:
+            # Continue only for the specific historical bug.
+            if "img" not in str(e):
+                logger.warning(f"cp_measure get_intensity failed during probe: {e}")
+                return False
+        except Exception:
+            # Non-bug exceptions are not patch targets here.
+            return True
+
+        # Known bug detected: try source-based patch.
+        try:
+            original_source = inspect.getsource(original_get_intensity)
+
+            buggy_pattern = """if pixels.ndim == 2:
+        img = pixels.reshape(1, *pixels.shape)
+        masked_image = img"""
+
+            fixed_pattern = """if pixels.ndim == 2:
+        img = pixels.reshape(1, *pixels.shape)
+        masked_image = img
+    else:
+        img = pixels"""
+
+            if buggy_pattern not in original_source:
+                logger.warning("cp_measure get_intensity 3D bug detected but patch pattern was not found")
+                return False
+
+            fixed_source = original_source.replace(buggy_pattern, fixed_pattern)
+            module_globals = measureobjectintensity.__dict__.copy()
+            exec(compile(fixed_source, "<patched>", "exec"), module_globals)
+            measureobjectintensity.get_intensity = module_globals["get_intensity"]
+            return True
+
+        except OSError:
+            # Source unavailable (e.g., zipped/compiled install). Avoid startup warning spam.
+            logger.info("cp_measure source unavailable; skipping source patch for get_intensity")
+            return False
+        except Exception as e:
+            logger.warning(f"Failed to patch cp_measure get_intensity: {e}")
+            return False
+
+    # Apply the patch
+    _INTENSITY_PATCHED = _patch_get_intensity()
+
+    def get_core_measurements():
+        """Get core measurements with patched intensity function."""
+        return _get_core_measurements()
+
+except ImportError:
+    HAS_CP_MEASURE = False
+    get_core_measurements = None
+    get_correlation_measurements = None
+    get_multimask_measurements = None
+    _INTENSITY_PATCHED = False
+
+
+# ============================================================================
+# MEASUREMENT DEFINITIONS
+# ============================================================================
+
+# Core measurements (Type 1: 1 image + 1 mask)
+CORE_MEASUREMENTS = {
+    "intensity": {
+        "name": "Intensity",
+        "description": "Intensity statistics (mean, std, min, max, integrated, edge, quartiles)",
+        "type": 1,
+        "requires_image": True,
+        "requires_mask": True,
+        "parameters": {},
+    },
+    "sizeshape": {
+        "name": "Size & Shape",
+        "description": "Morphological measurements (area, perimeter, eccentricity, solidity, etc.)",
+        "type": 1,
+        "requires_image": True,
+        "requires_mask": True,
+        "parameters": {
+            "calculate_advanced": {
+                "type": "bool",
+                "default": True,
+                "description": "Calculate advanced moment-based features",
+            },
+            "new_features": {
+                "type": "bool",
+                "default": True,
+                "description": "Include features not in CellProfiler 4",
+            },
+        },
+    },
+    "texture": {
+        "name": "Texture (Haralick)",
+        "description": "Haralick texture features from co-occurrence matrix",
+        "type": 1,
+        "requires_image": True,
+        "requires_mask": True,
+        "parameters": {
+            "scale": {
+                "type": "int",
+                "default": 3,
+                "min": 1,
+                "max": 20,
+                "description": "Distance scale for texture (pixels)",
+            },
+            "gray_levels": {
+                "type": "int",
+                "default": 256,
+                "min": 2,
+                "max": 256,
+                "description": "Gray level quantization",
+            },
+        },
+    },
+    "granularity": {
+        "name": "Granularity",
+        "description": "Granular spectrum for texture size distribution",
+        "type": 1,
+        "requires_image": True,
+        "requires_mask": True,
+        "parameters": {
+            "subsample_size": {
+                "type": "float",
+                "default": 0.25,
+                "min": 0.1,
+                "max": 1.0,
+                "description": "Subsampling factor",
+            },
+            "image_sample_size": {
+                "type": "float",
+                "default": 0.25,
+                "min": 0.1,
+                "max": 1.0,
+                "description": "Background subsampling",
+            },
+            "element_size": {
+                "type": "int",
+                "default": 10,
+                "min": 1,
+                "max": 50,
+                "description": "Structuring element radius",
+            },
+            "granular_spectrum_length": {
+                "type": "int",
+                "default": 16,
+                "min": 1,
+                "max": 64,
+                "description": "Number of granularity bins",
+            },
+        },
+    },
+    "radial_distribution": {
+        "name": "Radial Distribution",
+        "description": "Intensity distribution in radial bins from center",
+        "type": 1,
+        "requires_image": True,
+        "requires_mask": True,
+        "parameters": {
+            "scaled": {
+                "type": "bool",
+                "default": True,
+                "description": "Scale bins to object size",
+            },
+            "bin_count": {
+                "type": "int",
+                "default": 4,
+                "min": 2,
+                "max": 20,
+                "description": "Number of radial bins",
+            },
+            "maximum_radius": {
+                "type": "int",
+                "default": 100,
+                "min": 10,
+                "max": 500,
+                "description": "Max radius for unscaled mode",
+            },
+        },
+    },
+    "radial_zernikes": {
+        "name": "Radial Zernike Moments",
+        "description": "Zernike polynomial descriptors of intensity distribution",
+        "type": 1,
+        "requires_image": True,
+        "requires_mask": True,
+        "parameters": {
+            "zernike_degree": {
+                "type": "int",
+                "default": 9,
+                "min": 1,
+                "max": 20,
+                "description": "Maximum Zernike degree",
+            },
+        },
+    },
+    "zernike": {
+        "name": "Zernike Shape",
+        "description": "Zernike polynomial descriptors of object shape",
+        "type": 1,
+        "requires_image": True,
+        "requires_mask": True,
+        "parameters": {
+            "zernike_numbers": {
+                "type": "int",
+                "default": 9,
+                "min": 1,
+                "max": 20,
+                "description": "Maximum Zernike order",
+            },
+        },
+    },
+    "ferret": {
+        "name": "Feret Diameter",
+        "description": "Min/max Feret diameters via convex hull",
+        "type": 1,
+        "requires_image": True,
+        "requires_mask": True,
+        "parameters": {},
+    },
+}
+
+# Colocalization measurements (Type 2: 2 images + 1 mask)
+COLOCALIZATION_MEASUREMENTS = {
+    "pearson": {
+        "name": "Pearson Correlation",
+        "description": "Pearson correlation coefficient between channels",
+        "type": 2,
+        "requires_image": True,
+        "requires_second_image": True,
+        "requires_mask": True,
+        "parameters": {},
+    },
+    "manders_fold": {
+        "name": "Manders Coefficients",
+        "description": "Manders colocalization coefficients M1/M2",
+        "type": 2,
+        "requires_image": True,
+        "requires_second_image": True,
+        "requires_mask": True,
+        "parameters": {
+            "thr": {
+                "type": "int",
+                "default": 15,
+                "min": 0,
+                "max": 100,
+                "description": "Threshold percentile",
+            },
+        },
+    },
+    "costes": {
+        "name": "Costes Correlation",
+        "description": "Costes automatic threshold correlation",
+        "type": 2,
+        "requires_image": True,
+        "requires_second_image": True,
+        "requires_mask": True,
+        "parameters": {
+            "thr": {
+                "type": "int",
+                "default": 15,
+                "min": 0,
+                "max": 100,
+                "description": "Threshold percentile",
+            },
+        },
+    },
+    "rwc": {
+        "name": "Rank Weighted Colocalization",
+        "description": "RWC with intensity-based weighting",
+        "type": 2,
+        "requires_image": True,
+        "requires_second_image": True,
+        "requires_mask": True,
+        "parameters": {
+            "thr": {
+                "type": "int",
+                "default": 15,
+                "min": 0,
+                "max": 100,
+                "description": "Threshold percentile",
+            },
+        },
+    },
+}
+
+# Multi-mask measurements (Type 3: 2 masks)
+MULTIMASK_MEASUREMENTS = {
+    "overlap": {
+        "name": "Object Overlap",
+        "description": "Overlap metrics between two mask sets",
+        "type": 3,
+        "requires_mask": True,
+        "requires_second_mask": True,
+        "parameters": {},
+    },
+    "neighbors": {
+        "name": "Object Neighbors",
+        "description": "Neighbor relationships between objects",
+        "type": 3,
+        "requires_mask": True,
+        "requires_second_mask": True,
+        "parameters": {},
+    },
+}
+
+
+@dataclass
+class CPMeasureConfig:
+    """
+    Configuration for CellProfiler measurements.
+
+    This dataclass holds all configuration for cp_measure feature extraction,
+    including which measurements to run and their parameters.
+    """
+
+    # Enable/disable measurement categories
+    enable_intensity: bool = False
+    enable_sizeshape: bool = False
+    enable_texture: bool = False
+    enable_granularity: bool = False
+    enable_radial_distribution: bool = False
+    enable_radial_zernikes: bool = False
+    enable_zernike: bool = False
+    enable_ferret: bool = False
+
+    # Colocalization
+    enable_pearson: bool = False
+    enable_manders: bool = False
+    enable_costes: bool = False
+    enable_rwc: bool = False
+
+    # Multi-mask
+    enable_overlap: bool = False
+    enable_neighbors: bool = False
+
+    # Channel configuration
+    intensity_channel: int = 0
+    second_channel: int = 1  # For colocalization
+
+    # Mask configuration
+    primary_mask: str = "tracked"  # 'tracked', 'nuclei', 'cytoplasm'
+    secondary_mask: str = "cytoplasm"  # For multi-mask measurements
+
+    # Texture parameters - supports multiple scales (e.g., "2,3,4,5" or [2,3,4,5])
+    texture_scales: str | list[int] = "3"
+    texture_gray_levels: int = 256
+
+    @property
+    def texture_scale_list(self) -> list[int]:
+        """Parse texture_scales into list of integers."""
+        if isinstance(self.texture_scales, list):
+            return self.texture_scales
+        if isinstance(self.texture_scales, int):
+            return [self.texture_scales]
+        # Parse comma-separated string
+        return [int(s.strip()) for s in str(self.texture_scales).split(",") if s.strip()]
+
+    # Granularity parameters
+    granularity_subsample: float = 0.25
+    granularity_image_sample: float = 0.25
+    granularity_element_size: int = 10
+    granularity_spectrum_length: int = 16
+
+    # Radial parameters
+    radial_scaled: bool = True
+    radial_bin_count: int = 4
+    radial_max_radius: int = 100
+
+    # Zernike parameters
+    zernike_degree: int = 9
+    zernike_3d_mode: str = "projections"  # "projections" or "full3d"
+
+    # Colocalization parameters
+    coloc_threshold: int = 15
+
+    # Size/shape parameters
+    sizeshape_advanced: bool = True
+    sizeshape_new_features: bool = True
+
+    # Physical calibration (for 3D surface area)
+    spacing: tuple[float, float, float] | None = None
+
+    # Neighbor parameters
+    neighbor_distance_method: str = "adjacent"  # "adjacent", "expand", or "within"
+    neighbor_expand_distance: int = 0  # Expansion distance (pixels) for "expand" method
+
+    # GPU acceleration
+    use_gpu: bool = False  # Use GPU-accelerated cp_measure (requires CuPy)
+
+    # Instrumentation
+    timing_logs: bool = False  # Emit per-stage timing logs to stderr
+
+    def get_enabled_measurements(self) -> list[str]:
+        """Return list of enabled measurement names."""
+        enabled = []
+        if self.enable_intensity:
+            enabled.append("intensity")
+        if self.enable_sizeshape:
+            enabled.append("sizeshape")
+        if self.enable_texture:
+            enabled.append("texture")
+        if self.enable_granularity:
+            enabled.append("granularity")
+        if self.enable_radial_distribution:
+            enabled.append("radial_distribution")
+        if self.enable_radial_zernikes:
+            enabled.append("radial_zernikes")
+        if self.enable_zernike:
+            enabled.append("zernike")
+        if self.enable_ferret:
+            enabled.append("ferret")
+        if self.enable_pearson:
+            enabled.append("pearson")
+        if self.enable_manders:
+            enabled.append("manders_fold")
+        if self.enable_costes:
+            enabled.append("costes")
+        if self.enable_rwc:
+            enabled.append("rwc")
+        if self.enable_overlap:
+            enabled.append("overlap")
+        if self.enable_neighbors:
+            enabled.append("neighbors")
+        return enabled
+
+    def any_enabled(self) -> bool:
+        """Check if any CellProfiler measurement is enabled."""
+        return len(self.get_enabled_measurements()) > 0
+
+    def optimize_for_3d(self, ndim: int) -> CPMeasureConfig:
+        """Return a copy with reduced texture gray levels for 3D images.
+
+        GLCM cost scales as O(gray_levels^2). For 3D volumes the number of
+        voxel pairs per label is already large, so 64 gray levels (4K GLCM
+        cells) is sufficient vs 256 (65K cells).
+        """
+        if ndim < 3 or self.texture_gray_levels <= 64:
+            return self
+        from dataclasses import replace
+
+        return replace(self, texture_gray_levels=64)
+
+    def make_image_only_variant(self) -> CPMeasureConfig:
+        """Return a copy with mask-only measurements disabled.
+
+        Used when processing 2nd+ channel of the same mask: the first
+        channel already produced sizeshape, neighbors, overlap, zernike,
+        and ferret results which are mask-only (identical across channels).
+        """
+        from dataclasses import replace
+
+        return replace(
+            self,
+            enable_sizeshape=False,
+            enable_neighbors=False,
+            enable_overlap=False,
+            enable_zernike=False,
+            enable_ferret=False,
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        """Convert to dictionary for serialization."""
+        return {
+            "enable_intensity": self.enable_intensity,
+            "enable_sizeshape": self.enable_sizeshape,
+            "enable_texture": self.enable_texture,
+            "enable_granularity": self.enable_granularity,
+            "enable_radial_distribution": self.enable_radial_distribution,
+            "enable_radial_zernikes": self.enable_radial_zernikes,
+            "enable_zernike": self.enable_zernike,
+            "enable_ferret": self.enable_ferret,
+            "enable_pearson": self.enable_pearson,
+            "enable_manders": self.enable_manders,
+            "enable_costes": self.enable_costes,
+            "enable_rwc": self.enable_rwc,
+            "enable_overlap": self.enable_overlap,
+            "enable_neighbors": self.enable_neighbors,
+            "intensity_channel": self.intensity_channel,
+            "second_channel": self.second_channel,
+            "primary_mask": self.primary_mask,
+            "secondary_mask": self.secondary_mask,
+            "texture_scales": self.texture_scales,
+            "texture_gray_levels": self.texture_gray_levels,
+            "granularity_subsample": self.granularity_subsample,
+            "granularity_image_sample": self.granularity_image_sample,
+            "granularity_element_size": self.granularity_element_size,
+            "granularity_spectrum_length": self.granularity_spectrum_length,
+            "radial_scaled": self.radial_scaled,
+            "radial_bin_count": self.radial_bin_count,
+            "radial_max_radius": self.radial_max_radius,
+            "zernike_degree": self.zernike_degree,
+            "zernike_3d_mode": self.zernike_3d_mode,
+            "coloc_threshold": self.coloc_threshold,
+            "sizeshape_advanced": self.sizeshape_advanced,
+            "sizeshape_new_features": self.sizeshape_new_features,
+            "use_gpu": self.use_gpu,
+            "timing_logs": self.timing_logs,
+        }
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> CPMeasureConfig:
+        """Create from dictionary."""
+        return cls(**{k: v for k, v in d.items() if hasattr(cls, k)})
+
+    @classmethod
+    def from_params(cls, params: dict[str, str], get_param_func) -> CPMeasureConfig:
+        """
+        Create config from BFS parameter dictionary.
+
+        Parameters
+        ----------
+        params : dict[str, str]
+            Parameter dictionary from BFS
+        get_param_func : callable
+            Function to get parameter values (handles defaults)
+
+        Notes
+        -----
+        Uses the shared feat_channels and feat_compartments parameters:
+        - Primary channel: first channel in feat_channels
+        - Secondary channel: second channel in feat_channels (for colocalization)
+        - Primary mask: first compartment in feat_compartments
+        - Secondary mask: second compartment in feat_compartments (for multi-mask)
+        """
+        # Parse channels from shared feat_channels parameter (e.g., "0" or "0,1")
+        channels_str = str(get_param_func(params, "feat_channels", "0"))
+        channels = [int(c.strip()) for c in channels_str.split(",") if c.strip()]
+        primary_channel = channels[0] if channels else 0
+        secondary_channel = channels[1] if len(channels) > 1 else (primary_channel + 1)
+
+        # Parse compartments from shared feat_compartments parameter (e.g., "nuclei" or "nuclei,cytoplasm")
+        compartments_str = str(get_param_func(params, "feat_compartments", "nuclei"))
+        compartments = [c.strip() for c in compartments_str.split(",") if c.strip()]
+        # Map compartment names to mask types
+        primary_mask = compartments[0] if compartments else "nuclei"
+        if primary_mask == "nuclei":
+            primary_mask = "tracked"  # nuclei uses tracked masks
+        secondary_mask = compartments[1] if len(compartments) > 1 else "cytoplasm"
+
+        # Check if GPU should be used for cp_measure (separate from feat_require_gpu)
+        # Default to True - GPU acceleration is enabled by default
+        use_gpu = str(get_param_func(params, "cp_use_gpu", "True")) == "True"
+
+        return cls(
+            enable_intensity=str(get_param_func(params, "cp_enable_intensity", "False")) == "True",
+            enable_sizeshape=str(get_param_func(params, "cp_enable_sizeshape", "False")) == "True",
+            enable_texture=str(get_param_func(params, "cp_enable_texture", "False")) == "True",
+            enable_granularity=str(get_param_func(params, "cp_enable_granularity", "False")) == "True",
+            enable_radial_distribution=str(get_param_func(params, "cp_enable_radial_distribution", "False")) == "True",
+            enable_radial_zernikes=str(get_param_func(params, "cp_enable_radial_zernikes", "False")) == "True",
+            enable_zernike=str(get_param_func(params, "cp_enable_zernike", "False")) == "True",
+            enable_ferret=str(get_param_func(params, "cp_enable_ferret", "False")) == "True",
+            enable_pearson=str(get_param_func(params, "cp_enable_pearson", "False")) == "True",
+            enable_manders=str(get_param_func(params, "cp_enable_manders", "False")) == "True",
+            enable_costes=str(get_param_func(params, "cp_enable_costes", "False")) == "True",
+            enable_rwc=str(get_param_func(params, "cp_enable_rwc", "False")) == "True",
+            enable_overlap=str(get_param_func(params, "cp_enable_overlap", "False")) == "True",
+            enable_neighbors=str(get_param_func(params, "cp_enable_neighbors", "False")) == "True",
+            intensity_channel=primary_channel,
+            second_channel=secondary_channel,
+            primary_mask=primary_mask,
+            secondary_mask=secondary_mask,
+            texture_scales=str(get_param_func(params, "cp_texture_scales", "3")),
+            texture_gray_levels=int(get_param_func(params, "cp_texture_gray_levels", 256)),
+            granularity_subsample=float(get_param_func(params, "cp_granularity_subsample", 0.25)),
+            granularity_image_sample=float(get_param_func(params, "cp_granularity_image_sample", 0.25)),
+            granularity_element_size=int(get_param_func(params, "cp_granularity_element_size", 10)),
+            granularity_spectrum_length=int(get_param_func(params, "cp_granularity_spectrum_length", 16)),
+            radial_scaled=str(get_param_func(params, "cp_radial_scaled", "True")) == "True",
+            radial_bin_count=int(get_param_func(params, "cp_radial_bin_count", 4)),
+            radial_max_radius=int(get_param_func(params, "cp_radial_max_radius", 100)),
+            zernike_degree=int(get_param_func(params, "cp_zernike_degree", 9)),
+            zernike_3d_mode=str(get_param_func(params, "cp_zernike_3d_mode", "projections")),
+            coloc_threshold=int(get_param_func(params, "cp_coloc_threshold", 15)),
+            sizeshape_advanced=str(get_param_func(params, "cp_sizeshape_advanced", "True")) == "True",
+            sizeshape_new_features=str(get_param_func(params, "cp_sizeshape_new_features", "True")) == "True",
+            spacing=(
+                float(get_param_func(params, "voxel_z_um", None) or 0),
+                float(get_param_func(params, "voxel_xy_um", None) or 0),
+                float(get_param_func(params, "voxel_xy_um", None) or 0),
+            ),
+            use_gpu=use_gpu,
+            timing_logs=str(get_param_func(params, "cp_timing_logs", "True")) == "True",
+        )
+
+
+def get_available_measurements() -> dict[str, dict[str, Any]]:
+    """
+    Get all available measurements with their metadata.
+
+    Returns
+    -------
+    dict[str, dict[str, Any]]
+        Dictionary of measurement definitions
+    """
+    all_measurements = {}
+    all_measurements.update(CORE_MEASUREMENTS)
+    all_measurements.update(COLOCALIZATION_MEASUREMENTS)
+    all_measurements.update(MULTIMASK_MEASUREMENTS)
+    return all_measurements
+
+
+def check_cp_measure_available() -> bool:
+    """Check if cp_measure package is installed."""
+    return HAS_CP_MEASURE
+
+
+def check_cp_measure_gpu_available() -> bool:
+    """Check if GPU-accelerated cp_measure is available."""
+    try:
+        from .cp_measure_gpu import GPU_AVAILABLE
+
+        return GPU_AVAILABLE
+    except ImportError:
+        return False
+
+
+class GPUDataContext:
+    """
+    Context manager for sharing GPU data across multiple measurements.
+
+    This optimization prevents redundant CPU→GPU transfers when running
+    multiple measurement types on the same mask and image. The data is
+    transferred once on entry and freed on exit.
+
+    Usage
+    -----
+    >>> with GPUDataContext(mask, image) as ctx:
+    ...     intensity = get_intensity(ctx.mask_gpu, ctx.image_gpu)
+    ...     sizeshape = get_sizeshape(ctx.mask_gpu, ctx.image_gpu)
+    ...     # All measurements share the same GPU arrays
+
+    Parameters
+    ----------
+    mask : np.ndarray
+        Label mask array
+    image : np.ndarray
+        Intensity image array
+    second_image : np.ndarray, optional
+        Second image for colocalization measurements
+    use_gpu : bool, default True
+        Whether to actually use GPU (False = pass-through mode)
+
+    Attributes
+    ----------
+    mask_gpu : cupy.ndarray or np.ndarray
+        Mask on GPU (or CPU if GPU unavailable)
+    image_gpu : cupy.ndarray or np.ndarray
+        Image on GPU (or CPU if GPU unavailable)
+    second_image_gpu : cupy.ndarray or np.ndarray or None
+        Second image on GPU if provided
+    """
+
+    def __init__(
+        self,
+        mask: np.ndarray,
+        image: np.ndarray,
+        second_image: np.ndarray | None = None,
+        use_gpu: bool = True,
+    ):
+        self.mask_cpu = mask
+        self.image_cpu = image
+        self.second_image_cpu = second_image
+        self.use_gpu = use_gpu and check_cp_measure_gpu_available()
+
+        self.mask_gpu = None
+        self.image_gpu = None
+        self.second_image_gpu = None
+        self._cp = None
+
+    def __enter__(self):
+        if self.use_gpu:
+            try:
+                import cupy as cp
+
+                self._cp = cp
+
+                # Single transfer to GPU
+                self.mask_gpu = cp.asarray(self.mask_cpu)
+                self.image_gpu = cp.asarray(self.image_cpu)
+                if self.second_image_cpu is not None:
+                    self.second_image_gpu = cp.asarray(self.second_image_cpu)
+            except Exception:
+                # Fallback to CPU on any GPU error
+                self.use_gpu = False
+                self.mask_gpu = self.mask_cpu
+                self.image_gpu = self.image_cpu
+                self.second_image_gpu = self.second_image_cpu
+        else:
+            # Pass-through mode (no GPU)
+            self.mask_gpu = self.mask_cpu
+            self.image_gpu = self.image_cpu
+            self.second_image_gpu = self.second_image_cpu
+
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        # Free GPU memory
+        if self.use_gpu and self._cp is not None:
+            try:
+                del self.mask_gpu
+                del self.image_gpu
+                if self.second_image_gpu is not None:
+                    del self.second_image_gpu
+
+                # Free GPU memory pool blocks
+                mempool = self._cp.get_default_memory_pool()
+                pinned_mempool = self._cp.get_default_pinned_memory_pool()
+                mempool.free_all_blocks()
+                pinned_mempool.free_all_blocks()
+            except Exception:
+                pass  # Ignore cleanup errors
+
+        return False  # Don't suppress exceptions
+
+
+def run_cp_measurements(
+    mask: np.ndarray,
+    image: np.ndarray,
+    config: CPMeasureConfig,
+    second_image: np.ndarray | None = None,
+    second_mask: np.ndarray | None = None,
+    timing_context: str | None = None,
+    gpu_device: int | None = None,
+) -> dict[str, Any]:
+    """
+    Run CellProfiler measurements on a single timepoint.
+
+    Parameters
+    ----------
+    mask : np.ndarray
+        Primary labeled mask (2D or 3D)
+    image : np.ndarray
+        Primary intensity image
+    config : CPMeasureConfig
+        Measurement configuration
+    second_image : np.ndarray | None
+        Second channel for colocalization
+    second_mask : np.ndarray | None
+        Second mask for multi-mask measurements
+    timing_context : str | None
+        Optional context string (e.g., timepoint/channel/mask) for timing log labels.
+
+    Returns
+    -------
+    dict[str, Any]
+        Dictionary mapping feature names to per-object arrays
+
+    Notes
+    -----
+    cp_measure requires:
+    - Image normalized to 0-1 range (float)
+    - Mask with sequential integer labels (1,2,3...) - use relabel_sequential if needed
+    """
+    if not HAS_CP_MEASURE:
+        raise ImportError("cp_measure package not installed. Install with: pip install cp_measure")
+
+    # Pin CuPy to the assigned device before any GPU allocations
+    if gpu_device is not None:
+        from bfs2.utils.gpu_scheduler import set_gpu_device
+
+        set_gpu_device(gpu_device)
+
+    from skimage.segmentation import relabel_sequential
+
+    results = {}
+
+    timing_enabled = bool(getattr(config, "timing_logs", False))
+    timing_prefix = f" [{timing_context}]" if timing_context else ""
+
+    def _log_timing(stage: str, started_at: float) -> None:
+        if timing_enabled:
+            sys.stderr.write(f"[timing] CP{timing_prefix} {stage}: {time.perf_counter() - started_at:.4f}s\n")
+
+    t_total = time.perf_counter()
+
+    t0 = time.perf_counter()
+    # Defensive check: ensure inputs are numpy arrays (not tuples/lists)
+    # tifffile.imread can return lists for multi-series TIFFs
+    if not isinstance(mask, np.ndarray):
+        logger.warning(f"run_cp_measurements: mask is {type(mask).__name__}, converting to ndarray")
+        mask = np.asarray(mask)
+    if not isinstance(image, np.ndarray):
+        logger.warning(f"run_cp_measurements: image is {type(image).__name__}, converting to ndarray")
+        image = np.asarray(image)
+
+    # Fix dtype=object arrays from heterogeneous list/tuple conversion
+    if mask.dtype == object:
+        mask = np.asarray(mask, dtype=np.int32)
+    if image.dtype == object:
+        image = np.asarray(image, dtype=np.float32)
+    _log_timing("prepare_inputs", t0)
+
+    t0 = time.perf_counter()
+    # Auto-reduce texture gray levels for 3D volumes (GLCM cost is O(levels^2))
+    config = config.optimize_for_3d(image.ndim)
+
+    # Normalize image to 0-1 range as required by cp_measure
+    # Always use 65535 (uint16 max) as divisor for absolute 0-1 scale
+    # This ensures: normalized_value * 65535 = original pixel intensity
+    NORM_SCALE = 65535.0
+    image_norm = image.astype(np.float32) / NORM_SCALE
+
+    # Normalize second image if provided (same absolute normalization)
+    if second_image is not None:
+        second_image_norm = second_image.astype(np.float32) / NORM_SCALE
+    else:
+        second_image_norm = None
+    _log_timing("normalize_images", t0)
+
+    t0 = time.perf_counter()
+    # Relabel mask to have sequential labels (required by cp_measure)
+    # Use GPU relabeling when available for large masks, CPU fallback otherwise.
+    _use_gpu_relabel = config.use_gpu
+    if _use_gpu_relabel:
+        try:
+            import cupy as _cp_relabel
+
+            mask_int32 = mask.astype(np.int32)
+            mask_gpu = _cp_relabel.asarray(mask_int32)
+            unique_labels = _cp_relabel.unique(mask_gpu)
+            # Exclude background (0) so real labels start at sequential 1,
+            # matching the CPU relabel_sequential contract used downstream.
+            unique_labels = unique_labels[unique_labels > 0]
+            unique_labels_cpu = unique_labels.get()
+            # Build forward map: original_label -> sequential_label (1-based)
+            max_label = int(unique_labels_cpu[-1]) + 1 if unique_labels_cpu.size > 0 else 1
+            forward_map_gpu = _cp_relabel.zeros(max_label, dtype=_cp_relabel.int32)
+            forward_map_gpu[unique_labels] = _cp_relabel.arange(1, len(unique_labels) + 1, dtype=_cp_relabel.int32)
+            # Apply mapping on GPU (vectorized, no per-pixel Python loop)
+            mask_relabeled = forward_map_gpu[mask_gpu].get()
+            # inverse_map[i] = original label for sequential label i (0 = background)
+            inverse_map = np.concatenate(
+                (np.array([0], dtype=np.int32), unique_labels_cpu.astype(np.int32, copy=False))
+            )
+        except Exception as e:
+            _abort_if_fatal_cuda(e, context="relabel_primary")
+            # Fallback to CPU if GPU relabel fails
+            _use_gpu_relabel = False
+
+    if not _use_gpu_relabel:
+        mask_relabeled = mask.astype(np.int32)
+        mask_relabeled, _forward_map, inverse_map = relabel_sequential(mask_relabeled)
+        inverse_map = np.asarray(inverse_map)
+
+    # Store inverse_map in results so convert_cp_results_to_dataframe can use it
+    results["__inverse_label_map__"] = inverse_map
+
+    # Relabel second mask if provided
+    second_inverse_map = None
+    if second_mask is not None:
+        if _use_gpu_relabel:
+            try:
+                sm_int32 = second_mask.astype(np.int32)
+                sm_gpu = _cp_relabel.asarray(sm_int32)
+                sm_unique = _cp_relabel.unique(sm_gpu)
+                # Exclude background (0) so real labels start at sequential 1.
+                sm_unique = sm_unique[sm_unique > 0]
+                sm_unique_cpu = sm_unique.get()
+                sm_max = int(sm_unique_cpu[-1]) + 1 if sm_unique_cpu.size > 0 else 1
+                sm_fwd = _cp_relabel.zeros(sm_max, dtype=_cp_relabel.int32)
+                sm_fwd[sm_unique] = _cp_relabel.arange(1, len(sm_unique) + 1, dtype=_cp_relabel.int32)
+                second_mask_relabeled = sm_fwd[sm_gpu].get()
+                second_inverse_map = np.concatenate(
+                    (np.array([0], dtype=np.int32), sm_unique_cpu.astype(np.int32, copy=False))
+                )
+            except Exception as e:
+                _abort_if_fatal_cuda(e, context="relabel_second_mask")
+                second_mask_relabeled = second_mask.astype(np.int32)
+                second_mask_relabeled, _, second_inverse_map = relabel_sequential(second_mask_relabeled)
+                second_inverse_map = np.asarray(second_inverse_map)
+        else:
+            second_mask_relabeled = second_mask.astype(np.int32)
+            second_mask_relabeled, _, second_inverse_map = relabel_sequential(second_mask_relabeled)
+            second_inverse_map = np.asarray(second_inverse_map)
+    else:
+        second_mask_relabeled = None
+    _log_timing("relabel_masks", t0)
+
+    t0 = time.perf_counter()
+    # Get measurement functions (GPU or CPU based on config)
+    if config.use_gpu:
+        try:
+            from .cp_measure_gpu.bulk import (
+                get_core_measurements_gpu,
+                get_correlation_measurements_gpu,
+                get_multimask_measurements_gpu,
+            )
+
+            core_funcs = get_core_measurements_gpu(use_gpu=True)
+            coloc_funcs = get_correlation_measurements_gpu(use_gpu=True)
+            multi_funcs = get_multimask_measurements_gpu(use_gpu=True)
+        except ImportError:
+            # Fall back to CPU if GPU module not available
+            core_funcs = get_core_measurements()
+            coloc_funcs = get_correlation_measurements()
+            multi_funcs = get_multimask_measurements()
+    else:
+        core_funcs = get_core_measurements()
+        coloc_funcs = get_correlation_measurements()
+        multi_funcs = get_multimask_measurements()
+    _log_timing("resolve_measurement_functions", t0)
+
+    t0 = time.perf_counter()
+    # Pre-transfer to GPU once (shared across all measurements)
+    # Each GPU measurement function's internal to_gpu() call becomes a no-op
+    # since the arrays already have __cuda_array_interface__
+    second_image_gpu = second_image_norm
+    second_mask_gpu = second_mask_relabeled
+    if config.use_gpu and check_cp_measure_gpu_available():
+        try:
+            import cupy as _cp
+
+            mask_gpu = _cp.asarray(mask_relabeled)
+            image_gpu = _cp.asarray(image_norm)
+            if second_image_norm is not None:
+                second_image_gpu = _cp.asarray(second_image_norm)
+            if second_mask_relabeled is not None:
+                second_mask_gpu = _cp.asarray(second_mask_relabeled)
+        except Exception as e:
+            _abort_if_fatal_cuda(e, context="gpu_transfer")
+            mask_gpu = mask_relabeled
+            image_gpu = image_norm
+            second_image_gpu = second_image_norm
+            second_mask_gpu = second_mask_relabeled
+    else:
+        mask_gpu = mask_relabeled
+        image_gpu = image_norm
+    _log_timing("transfer_to_gpu", t0)
+
+    # GPU memory debug helper
+    def _log_gpu_mem(label: str):  # pragma: no cover
+        try:
+            import cupy as _cp_mem
+
+            pool = _cp_mem.get_default_memory_pool()
+            used_gb = pool.used_bytes() / (1024**3)
+            total_gb = pool.total_bytes() / (1024**3)
+            free_blocks = pool.n_free_blocks()
+            sys.stderr.write(
+                f"[gpu-mem] {label}: used={used_gb:.2f}GB, pool={total_gb:.2f}GB, free_blocks={free_blocks}\n"
+            )
+        except Exception:
+            pass
+
+    if config.use_gpu:  # pragma: no cover
+        _log_gpu_mem("before_measurements")
+
+    # Run core measurements (3D supported via our patched get_intensity)
+    if config.enable_intensity and "intensity" in core_funcs:
+        t_stage = time.perf_counter()
+        try:
+            intensity_results = core_funcs["intensity"](mask_gpu, image_gpu)
+            results.update(intensity_results)
+        except Exception as e:
+            import traceback
+
+            _abort_if_fatal_cuda(e, context="intensity")
+            logger.warning(f"Intensity measurement failed: {e}\n{traceback.format_exc()}")
+        finally:
+            _log_timing("intensity", t_stage)
+            if config.use_gpu:  # pragma: no cover
+                _log_gpu_mem("after_intensity")
+
+    if config.enable_sizeshape and "sizeshape" in core_funcs:
+        t_stage = time.perf_counter()
+        try:
+            sizeshape_func = core_funcs["sizeshape"]
+            if timing_enabled:
+                try:
+                    n_objects = int(mask_relabeled.max()) if mask_relabeled.size else 0
+                    n_voxels = int(np.count_nonzero(mask_relabeled))
+                except Exception:
+                    n_objects = -1
+                    n_voxels = -1
+
+                impl_name = (
+                    f"{getattr(sizeshape_func, '__module__', 'unknown')}."
+                    f"{getattr(sizeshape_func, '__name__', 'sizeshape')}"
+                )
+                gpu_pref = bool(config.use_gpu)
+                gpu_ready = bool(check_cp_measure_gpu_available())
+                mode = "gpu" if (gpu_pref and gpu_ready) else "cpu"
+                if "cp_measure_gpu.measureobjectsizeshape" in impl_name and mask_relabeled.ndim == 3:
+                    mode = "gpu-native-3d"
+                elif gpu_pref and not gpu_ready:
+                    mode = "cpu-fallback(gpu-unavailable)"
+
+                sys.stderr.write(
+                    f"[timing] CP{timing_prefix} sizeshape_dispatch: mode={mode}, impl={impl_name}, "
+                    f"ndim={mask_relabeled.ndim}, objects={n_objects}, voxels={n_voxels}\n"
+                )
+
+            sizeshape_kwargs = {
+                "calculate_advanced": config.sizeshape_advanced,
+                "new_features": config.sizeshape_new_features,
+                "spacing": config.spacing,
+            }
+            try:
+                sig = inspect.signature(sizeshape_func)
+                if "timing_label" in sig.parameters:
+                    sizeshape_kwargs["timing_label"] = timing_context
+                if "timing_logs" in sig.parameters:
+                    sizeshape_kwargs["timing_logs"] = timing_enabled
+            except (TypeError, ValueError):
+                pass
+
+            sizeshape_results = sizeshape_func(mask_gpu, image_gpu, **sizeshape_kwargs)
+            results.update(sizeshape_results)
+        except Exception as e:
+            _abort_if_fatal_cuda(e, context="sizeshape")
+            logger.warning(f"SizeShape measurement failed: {e}")
+        finally:
+            _log_timing("sizeshape", t_stage)
+            if config.use_gpu:  # pragma: no cover
+                _log_gpu_mem("after_sizeshape")
+
+    if config.enable_texture:
+        if "texture" not in core_funcs:
+            sys.stderr.write(f"[warn] Texture requested but not in core_funcs. Available: {list(core_funcs.keys())}\n")
+        else:
+            # Process each texture scale separately
+            for scale in config.texture_scale_list:
+                t_stage = time.perf_counter()
+                try:
+                    texture_results = core_funcs["texture"](
+                        mask_gpu,
+                        image_gpu,
+                        scale=scale,
+                        gray_levels=config.texture_gray_levels,
+                    )
+                    # Add scale suffix to feature names for multiple scales
+                    if len(config.texture_scale_list) > 1:
+                        texture_results = {f"{k}_scale{scale}": v for k, v in texture_results.items()}
+                    results.update(texture_results)
+                except Exception as e:
+                    import traceback
+
+                    _abort_if_fatal_cuda(e, context=f"texture_scale_{scale}")
+                    sys.stderr.write(f"[error] Texture measurement failed at scale {scale}: {e}\n")
+                    sys.stderr.write(traceback.format_exc())
+                finally:
+                    _log_timing(f"texture_scale_{scale}", t_stage)
+
+    if config.enable_granularity and "granularity" in core_funcs:
+        t_stage = time.perf_counter()
+        try:
+            granularity_results = core_funcs["granularity"](
+                mask_gpu,
+                image_gpu,
+                subsample_size=config.granularity_subsample,
+                image_sample_size=config.granularity_image_sample,
+                element_size=config.granularity_element_size,
+                granular_spectrum_length=config.granularity_spectrum_length,
+            )
+            results.update(granularity_results)
+        except Exception as e:
+            _abort_if_fatal_cuda(e, context="granularity")
+            logger.warning(f"Granularity measurement failed: {e}")
+        finally:
+            _log_timing("granularity", t_stage)
+
+    if config.enable_radial_distribution and "radial_distribution" in core_funcs:
+        t_stage = time.perf_counter()
+        try:
+            radial_results = core_funcs["radial_distribution"](
+                mask_gpu,
+                image_gpu,
+                scaled=config.radial_scaled,
+                bin_count=config.radial_bin_count,
+                maximum_radius=config.radial_max_radius,
+            )
+            results.update(radial_results)
+        except Exception as e:
+            _abort_if_fatal_cuda(e, context="radial_distribution")
+            logger.warning(f"Radial distribution measurement failed: {e}")
+        finally:
+            _log_timing("radial_distribution", t_stage)
+
+    if config.enable_radial_zernikes and "radial_zernikes" in core_funcs:
+        t_stage = time.perf_counter()
+        try:
+            radial_zern_results = core_funcs["radial_zernikes"](
+                mask_gpu,
+                image_gpu,
+                zernike_degree=config.zernike_degree,
+            )
+            results.update(radial_zern_results)
+        except Exception as e:
+            _abort_if_fatal_cuda(e, context="radial_zernikes")
+            logger.warning(f"Radial Zernikes measurement failed: {e}")
+        finally:
+            _log_timing("radial_zernikes", t_stage)
+
+    if config.enable_zernike and "zernike" in core_funcs:
+        t_stage = time.perf_counter()
+        if config.use_gpu:  # pragma: no cover
+            _log_gpu_mem("before_zernike")
+        try:
+            zernike_results = core_funcs["zernike"](
+                mask_gpu,
+                image_gpu,
+                zernike_numbers=config.zernike_degree,
+                zernike_3d_mode=config.zernike_3d_mode,
+            )
+            results.update(zernike_results)
+        except Exception as e:
+            _abort_if_fatal_cuda(e, context="zernike")
+            logger.warning(f"Zernike measurement failed: {e}")
+        finally:
+            _log_timing("zernike", t_stage)
+            # Zernike (especially full3d) allocates many temp GPU arrays;
+            # free them immediately to prevent OOM in subsequent measurements
+            if config.use_gpu:  # pragma: no cover
+                try:
+                    import cupy as _cp_z
+
+                    _cp_z.get_default_memory_pool().free_all_blocks()
+                except Exception:
+                    pass
+                _log_gpu_mem("after_zernike_cleanup")
+
+    if config.enable_ferret and "ferret" in core_funcs:
+        t_stage = time.perf_counter()
+        try:
+            ferret_results = core_funcs["ferret"](mask_gpu, image_gpu)
+            results.update(ferret_results)
+        except Exception as e:
+            _abort_if_fatal_cuda(e, context="ferret")
+            logger.warning(f"Ferret measurement failed: {e}")
+        finally:
+            _log_timing("ferret", t_stage)
+            if config.use_gpu:  # pragma: no cover
+                _log_gpu_mem("after_ferret")
+
+    # Run colocalization measurements (require second image)
+    if second_image_gpu is not None:
+        if config.enable_pearson and "pearson" in coloc_funcs:
+            t_stage = time.perf_counter()
+            try:
+                pearson_results = coloc_funcs["pearson"](image_gpu, second_image_gpu, mask_gpu)
+                results.update(pearson_results)
+            except Exception as e:
+                _abort_if_fatal_cuda(e, context="coloc_pearson")
+                logger.warning(f"Pearson colocalization measurement failed: {e}")
+            finally:
+                _log_timing("coloc_pearson", t_stage)
+
+        if config.enable_manders and "manders_fold" in coloc_funcs:
+            t_stage = time.perf_counter()
+            try:
+                manders_results = coloc_funcs["manders_fold"](
+                    image_gpu,
+                    second_image_gpu,
+                    mask_gpu,
+                    thr=config.coloc_threshold,
+                )
+                results.update(manders_results)
+            except Exception as e:
+                _abort_if_fatal_cuda(e, context="coloc_manders")
+                logger.warning(f"Manders colocalization measurement failed: {e}")
+            finally:
+                _log_timing("coloc_manders", t_stage)
+
+        if config.enable_costes and "costes" in coloc_funcs:
+            t_stage = time.perf_counter()
+            try:
+                costes_results = coloc_funcs["costes"](
+                    image_gpu,
+                    second_image_gpu,
+                    mask_gpu,
+                    thr=config.coloc_threshold,
+                )
+                results.update(costes_results)
+            except Exception as e:
+                _abort_if_fatal_cuda(e, context="coloc_costes")
+                logger.warning(f"Costes colocalization measurement failed: {e}")
+            finally:
+                _log_timing("coloc_costes", t_stage)
+
+        if config.enable_rwc and "rwc" in coloc_funcs:
+            t_stage = time.perf_counter()
+            try:
+                rwc_results = coloc_funcs["rwc"](
+                    image_gpu,
+                    second_image_gpu,
+                    mask_gpu,
+                    thr=config.coloc_threshold,
+                )
+                results.update(rwc_results)
+            except Exception as e:
+                _abort_if_fatal_cuda(e, context="coloc_rwc")
+                logger.warning(f"RWC colocalization measurement failed: {e}")
+            finally:
+                _log_timing("coloc_rwc", t_stage)
+
+    # Run multi-mask measurements (require second mask)
+    if second_mask_gpu is not None:
+        if config.enable_overlap and "overlap" in multi_funcs:
+            t_stage = time.perf_counter()
+            try:
+                overlap_results = multi_funcs["overlap"](mask_gpu, second_mask_gpu)
+                results.update(overlap_results)
+            except Exception as e:
+                _abort_if_fatal_cuda(e, context="overlap")
+                logger.warning(f"Overlap measurement failed: {e}")
+            finally:
+                _log_timing("overlap", t_stage)
+
+        if config.enable_neighbors and "neighbors" in multi_funcs:
+            t_stage = time.perf_counter()
+            try:
+                neighbors_results = multi_funcs["neighbors"](
+                    mask_gpu,
+                    second_mask_gpu,
+                    distance_method=config.neighbor_distance_method,
+                    distance=config.neighbor_expand_distance,
+                )
+                # Remap NeighborLabelIDs from sequential to original labels,
+                # filtering out background (0) entries that can leak in from
+                # GPU shift-based adjacency detection edge cases.
+                if "NeighborLabelIDs" in neighbors_results and second_inverse_map is not None:
+                    remapped = []
+                    for ids_str in neighbors_results["NeighborLabelIDs"]:
+                        if ids_str:
+                            orig_ids = [str(int(second_inverse_map[int(x)])) for x in ids_str.split(",") if int(x) > 0]
+                            remapped.append(",".join(orig_ids))
+                        else:
+                            remapped.append("")
+                    neighbors_results["NeighborLabelIDs"] = remapped
+                results.update(neighbors_results)
+            except Exception as e:
+                _abort_if_fatal_cuda(e, context="neighbors")
+                logger.warning(f"Neighbors measurement failed: {e}")
+            finally:
+                _log_timing("neighbors", t_stage)
+
+    _log_timing("total", t_total)
+    return results
+
+
+def convert_cp_results_to_dataframe(
+    results: dict[str, Any],
+    labels: np.ndarray,
+    timepoint: int = 0,
+    channel: int | None = None,
+    mask_type: str | None = None,
+    scene_id: str | None = None,
+    spacing: tuple[float, float, float] | None = None,
+):
+    """
+    Convert cp_measure results to a pandas DataFrame.
+
+    Parameters
+    ----------
+    results : dict[str, Any]
+        Results from run_cp_measurements (includes __inverse_label_map__)
+    labels : np.ndarray
+        Array of object labels (original, not relabeled)
+    timepoint : int
+        Timepoint index
+    channel : int, optional
+        Channel index used for intensity measurements
+    mask_type : str, optional
+        Mask type used (e.g., 'nuclei', 'cytoplasm') - added as metadata column
+    scene_id : str, optional
+        Scene identifier for merging with GPU features
+    spacing : tuple[float, float, float], optional
+        Physical voxel spacing as ``(z, y, x)`` in micrometers. When real
+        calibration is available, additional physical-unit columns are emitted
+        for geometric centroids and volume-like metrics.
+
+    Returns
+    -------
+    pd.DataFrame
+        DataFrame with one row per object
+    """
+    import logging
+
+    import pandas as pd
+
+    logger = logging.getLogger(__name__)
+
+    # Extract inverse label map if present (maps sequential index -> original label)
+    inverse_map = results.pop("__inverse_label_map__", None)
+
+    if inverse_map is not None:
+        # Use inverse map to get original labels
+        # inverse_map[0] = 0 (background), inverse_map[1] = first original label, etc.
+        # Number of objects is len(inverse_map) - 1 (excluding background)
+        n_objects = len(inverse_map) - 1
+        original_labels = inverse_map[1:]  # Skip background (index 0)
+        logger.info(
+            f"[CP] Using inverse_map: n_objects={n_objects}, first 5 original_labels={list(original_labels[:5])}"
+        )
+    else:
+        # Fallback: get unique labels from mask
+        unique_labels = np.unique(labels)
+        original_labels = unique_labels[unique_labels > 0]
+        n_objects = len(original_labels)
+        logger.warning(
+            f"[CP] No inverse_map found, using mask labels: n_objects={n_objects}, first 5={list(original_labels[:5])}"
+        )
+
+    # Log the results we got from cp_measure
+    result_keys = [k for k in results.keys() if not k.startswith("__")]
+    logger.info(f"[CP] Results contain {len(result_keys)} feature keys: {result_keys[:5]}...")
+
+    # Validate that all result arrays have expected length
+    # cp_measure should return one value per object
+    mismatched_keys = []
+    for key, values in results.items():
+        if isinstance(values, (list, np.ndarray)) and len(values) != n_objects:
+            mismatched_keys.append((key, len(values)))
+
+    if mismatched_keys:
+        logger.warning(f"[CP] Mismatched result lengths: {mismatched_keys[:5]}...")
+
+    # Build column suffix: _C{channel}_{compartment}
+    # e.g., cp_Area_C0_nuclei
+    suffix = ""
+    if channel is not None:
+        suffix += f"_C{channel}"
+    if mask_type is not None:
+        suffix += f"_{mask_type}"
+
+    # Vectorized column-based construction (no per-object Python loop)
+    data: dict[str, Any] = {
+        "object_id": original_labels.astype(int),
+        "timepoint": np.full(n_objects, timepoint, dtype=int),
+    }
+    if scene_id is not None:
+        data["scene_id"] = np.full(n_objects, scene_id)
+    if channel is not None:
+        data["cp_channel"] = np.full(n_objects, channel, dtype=int)
+    if mask_type is not None:
+        data["cp_mask_type"] = np.full(n_objects, mask_type)
+
+    # Tag column names with units so users know what they're looking at.
+    _VOXEL_UNIT_FEATURES = {
+        "Volume",
+        "BoundingBoxVolume",
+        "Area",
+        "BoundingBoxArea",
+        "Center_X",
+        "Center_Y",
+        "Center_Z",
+        "BoundingBoxMinimum_X",
+        "BoundingBoxMaximum_X",
+        "BoundingBoxMinimum_Y",
+        "BoundingBoxMaximum_Y",
+        "BoundingBoxMinimum_Z",
+        "BoundingBoxMaximum_Z",
+    }
+    _UM2_UNIT_FEATURES = {"SurfaceArea"}  # Uses voxel spacing → µm²
+    _UNITLESS_FEATURES = {"Sphericity"}  # Dimensionless ratio (µm³/µm² derived)
+
+    def _is_cupy(arr) -> bool:
+        """Check if array is a CuPy array (not a dict or other object with .get)."""
+        return hasattr(arr, "__cuda_array_interface__")
+
+    def _to_numpy(arr):
+        """Convert to numpy, handling CuPy arrays safely."""
+        if _is_cupy(arr):
+            return arr.get()
+        return np.asarray(arr)
+
+    def _unit_tag(name: str) -> str:
+        if name in _VOXEL_UNIT_FEATURES:
+            return "_voxel"
+        if name in _UM2_UNIT_FEATURES:
+            return "_um2"
+        if name in _UNITLESS_FEATURES:
+            return "_unitless"
+        return ""
+
+    for feature_name, values in results.items():
+        if isinstance(values, (list, np.ndarray)) and len(values) == n_objects:
+            tag = _unit_tag(feature_name)
+            data[f"cp_{feature_name}{tag}{suffix}"] = _to_numpy(values)
+        elif _is_cupy(values) and len(values) == n_objects:
+            tag = _unit_tag(feature_name)
+            data[f"cp_{feature_name}{tag}{suffix}"] = values.get()
+        elif isinstance(values, dict):
+            for sub_key, sub_values in values.items():
+                if isinstance(sub_values, (list, np.ndarray)) and len(sub_values) == n_objects:
+                    tag = _unit_tag(feature_name)
+                    data[f"cp_{feature_name}_{sub_key}{tag}{suffix}"] = _to_numpy(sub_values)
+                elif _is_cupy(sub_values) and len(sub_values) == n_objects:
+                    tag = _unit_tag(feature_name)
+                    data[f"cp_{feature_name}_{sub_key}{tag}{suffix}"] = sub_values.get()
+
+    def _normalize_spacing_zyx(raw_spacing: tuple[float, float, float] | None) -> tuple[float, float, float]:
+        if not raw_spacing or len(raw_spacing) != 3:
+            return (1.0, 1.0, 1.0)
+        try:
+            z_um, y_um, x_um = (float(raw_spacing[0]), float(raw_spacing[1]), float(raw_spacing[2]))
+        except Exception:
+            return (1.0, 1.0, 1.0)
+        if z_um <= 0 or y_um <= 0 or x_um <= 0:
+            return (1.0, 1.0, 1.0)
+        return (z_um, y_um, x_um)
+
+    spacing_zyx = _normalize_spacing_zyx(spacing)
+    has_calibration = spacing_zyx != (1.0, 1.0, 1.0)
+    if has_calibration:
+        z_um, y_um, x_um = spacing_zyx
+        voxel_um3 = z_um * y_um * x_um
+
+        # Add physical-unit geometric centroids even if the backend only emitted voxel centroids.
+        for axis, scale in (("X", x_um), ("Y", y_um), ("Z", z_um)):
+            voxel_col = f"cp_Center_{axis}_voxel{suffix}"
+            um_col = f"cp_Center_{axis}_um{suffix}"
+            if voxel_col in data and um_col not in data:
+                data[um_col] = np.asarray(data[voxel_col], dtype=np.float64) * scale
+
+        # Add physical volumes derived from voxel counts.
+        for base_name in ("Volume", "BoundingBoxVolume"):
+            voxel_col = f"cp_{base_name}_voxel{suffix}"
+            um3_col = f"cp_{base_name}_um3{suffix}"
+            if voxel_col in data and um3_col not in data:
+                data[um3_col] = np.asarray(data[voxel_col], dtype=np.float64) * voxel_um3
+
+    return pd.DataFrame(data)

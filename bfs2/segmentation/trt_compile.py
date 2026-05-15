@@ -1,0 +1,413 @@
+"""TensorRT and torch.compile optimization for Cellpose models.
+
+Provides optional model compilation for faster inference:
+- ``compile_model_trt``: ONNX export → TRT engine build → cached .plan (requires tensorrt)
+- ``compile_model_torch``: Standard torch.compile with max-autotune (no extra deps)
+
+TRT approach follows Cellpose PR #1356 pattern: export model.net to ONNX,
+build a BF16 TensorRT engine via the Builder API, cache the .plan file to disk.
+First run builds the engine (~2 min), subsequent runs load instantly.
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+from pathlib import Path
+from typing import Any
+
+import torch
+import torch.nn as nn
+
+logger = logging.getLogger(__name__)
+
+# TRT dtype → torch dtype mapping (populated at import time if tensorrt available)
+_TRT_DTYPE_MAP: dict[int, torch.dtype] = {}
+
+# Per-engine locks for concurrent compile_model_trt calls. ONNX export uses
+# torch.onnx._globals.GLOBALS.in_onnx_export, a process-wide flag that gets
+# trampled when threads export concurrently. Keyed on
+# (engine_dir, model_name, batch_size, bsize) — *without* the precision flag —
+# so a thread building bf16 and a thread building fp16 of the same model
+# serialize (preventing the bf16→fp16 fallback path from racing fp16 builds).
+_compile_locks: dict[str, threading.Lock] = {}
+_compile_locks_dict_lock = threading.Lock()
+
+
+def _lock_for_compile(engine_dir: Path, model_name: str, batch_size: int, bsize: int) -> threading.Lock:
+    """Return the lock for a (model, batch_size, bsize) build, creating it on first use."""
+    key = f"{engine_dir}|{model_name}|b{batch_size}|s{bsize}"
+    with _compile_locks_dict_lock:
+        lock = _compile_locks.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _compile_locks[key] = lock
+        return lock
+
+
+def _gpu_cache_subdir(device_id: int = 0) -> str:
+    """Build a cache subdirectory name encoding the GPU signature.
+
+    Engines are NOT portable across GPU architectures, so the cache path
+    includes compute capability and GPU name to prevent stale engine reuse.
+    """
+    try:
+        props = torch.cuda.get_device_properties(device_id)
+        name = props.name.replace(" ", "_").replace("/", "_")
+        cc = f"sm{props.major}{props.minor}"
+        return f"trt_engines_{name}_{cc}"
+    except Exception:
+        return "trt_engines_unknown"
+
+
+def _plan_filename(batch_size: int, bsize: int, use_bfloat16: bool, model_name: str = "cpsam") -> str:
+    """Build a unique .plan filename encoding the engine configuration."""
+    precision = "bf16" if use_bfloat16 else "fp16"
+    return f"{model_name}_b{batch_size}_{bsize}x{bsize}_{precision}.plan"
+
+
+class _CPNetWrapper(nn.Module):
+    """Wrap Cellpose net to expose exactly (y, style) for ONNX export."""
+
+    def __init__(self, net: nn.Module):
+        super().__init__()
+        self.net = net
+
+    def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        y, style = self.net(x)[:2]
+        return y, style
+
+
+class TRTEngineModule(nn.Module):
+    """Wraps a TensorRT .plan engine as a torch.nn.Module.
+
+    Implements the same forward(x) → (y, style) interface as Cellpose's net.
+    """
+
+    def __init__(self, plan_path: str | Path, device: torch.device):
+        super().__init__()
+        import tensorrt as trt
+
+        self._device = device
+        self._logger = trt.Logger(trt.Logger.WARNING)
+
+        plan_path = str(plan_path)
+        with open(plan_path, "rb") as f, trt.Runtime(self._logger) as runtime:
+            self._engine = runtime.deserialize_cuda_engine(f.read())
+        if self._engine is None:
+            raise RuntimeError(f"Failed to deserialize TRT engine from {plan_path}")
+
+        self._context = self._engine.create_execution_context()
+        self._stream = torch.cuda.Stream(device=device)
+        # TRT execution contexts are NOT thread-safe (NVIDIA docs). Multiple
+        # threads sharing this TRTEngineModule mutate set_input_shape /
+        # set_tensor_address on the shared context and call execute_async_v3
+        # on the shared stream — calls collide and hang. Per-instance lock
+        # serializes inference within one engine; different engines on
+        # different GPUs still run in parallel.
+        self._inference_lock = threading.Lock()
+
+        # Build dtype map
+        global _TRT_DTYPE_MAP
+        if not _TRT_DTYPE_MAP:
+            _TRT_DTYPE_MAP = {
+                int(trt.bfloat16): torch.bfloat16,
+                int(trt.float16): torch.float16,
+                int(trt.float32): torch.float32,
+                int(trt.int32): torch.int32,
+                int(trt.int8): torch.int8,
+                int(trt.bool): torch.bool,
+            }
+
+        # Discover I/O tensor names and dtypes
+        self._input_name: str = ""
+        self._input_dtype: torch.dtype = torch.float32
+        self._output_names: list[str] = []
+        self._output_dtypes: list[torch.dtype] = []
+        for i in range(self._engine.num_io_tensors):
+            name = self._engine.get_tensor_name(i)
+            mode = self._engine.get_tensor_mode(name)
+            if mode == trt.TensorIOMode.INPUT:
+                self._input_name = name
+                trt_in_dtype = int(self._engine.get_tensor_dtype(name))
+                self._input_dtype = _TRT_DTYPE_MAP.get(trt_in_dtype, torch.float32)
+            else:
+                self._output_names.append(name)
+                trt_dtype = int(self._engine.get_tensor_dtype(name))
+                self._output_dtypes.append(_TRT_DTYPE_MAP.get(trt_dtype, torch.float32))
+
+        logger.info(f"TRT engine loaded: input={self._input_name}, outputs={self._output_names}, device={device}")
+
+    @property
+    def device(self) -> torch.device:
+        """Expose device so Cellpose internals can access model.net.device."""
+        return self._device
+
+    @property
+    def dtype(self) -> torch.dtype:
+        """Expose input dtype so Cellpose internals can access model.net.dtype."""
+        return self._input_dtype
+
+    def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        # Serialize the context-mutation + execute + synchronize sequence.
+        # See _inference_lock comment in __init__.
+        with self._inference_lock:
+            ctx = self._context
+
+            # Set input shape and bind memory
+            ctx.set_input_shape(self._input_name, tuple(x.shape))
+            ctx.set_tensor_address(self._input_name, x.data_ptr())
+
+            # Allocate output tensors
+            outputs = []
+            for name, dtype in zip(self._output_names, self._output_dtypes):
+                shape = tuple(ctx.get_tensor_shape(name))
+                out = torch.empty(shape, dtype=dtype, device=self._device)
+                ctx.set_tensor_address(name, out.data_ptr())
+                outputs.append(out)
+
+            # Execute on dedicated CUDA stream (avoids TRT default-stream overhead)
+            self._stream.wait_stream(torch.cuda.current_stream(self._device))
+            if not ctx.execute_async_v3(self._stream.cuda_stream):
+                raise RuntimeError("TRT execute_async_v3 failed")
+            self._stream.synchronize()
+
+        # Return (y, style) matching Cellpose interface
+        if len(outputs) >= 2:
+            return outputs[0], outputs[1]
+        return outputs[0], torch.empty(0, device=self._device)
+
+
+def _export_onnx(
+    net: nn.Module,
+    onnx_path: Path,
+    batch_size: int,
+    bsize: int,
+    device: torch.device,
+    dtype: torch.dtype,
+) -> None:
+    """Export Cellpose net to ONNX with dynamic batch axis."""
+    # Cast model to export dtype (float32) to avoid mismatch when weights are bf16
+    wrapper = _CPNetWrapper(net).to(device=device, dtype=dtype).eval()
+    dummy = torch.randn(batch_size, 3, bsize, bsize, device=device, dtype=dtype)
+
+    onnx_path.parent.mkdir(parents=True, exist_ok=True)
+    with torch.no_grad():
+        torch.onnx.export(
+            wrapper,
+            dummy,
+            str(onnx_path),
+            opset_version=20,
+            dynamo=False,
+            input_names=["input"],
+            output_names=["y", "style"],
+            dynamic_axes={
+                "input": {0: "batch"},
+                "y": {0: "batch"},
+                "style": {0: "batch"},
+            },
+            do_constant_folding=True,
+        )
+    logger.info(f"Exported ONNX: {onnx_path}")
+
+
+def _build_trt_engine(
+    onnx_path: Path,
+    plan_path: Path,
+    batch_size: int,
+    bsize: int,
+    use_bfloat16: bool,
+    vram_mb: int = 12000,
+) -> None:
+    """Parse ONNX and build a TensorRT engine with BF16/FP16 precision."""
+    import tensorrt as trt
+
+    trt_logger = trt.Logger(trt.Logger.WARNING)
+    builder = trt.Builder(trt_logger)
+    network = builder.create_network(1 << int(trt.NetworkDefinitionCreationFlag.EXPLICIT_BATCH))
+    parser = trt.OnnxParser(network, trt_logger)
+
+    if not parser.parse_from_file(str(onnx_path)):
+        errors = [str(parser.get_error(i)) for i in range(parser.num_errors)]
+        raise RuntimeError(f"ONNX parse failed: {errors}")
+
+    config = builder.create_builder_config()
+    config.builder_optimization_level = 3
+    config.set_memory_pool_limit(trt.MemoryPoolType.WORKSPACE, vram_mb * (1 << 20))
+
+    if use_bfloat16:
+        config.set_flag(trt.BuilderFlag.BF16)
+    else:
+        config.set_flag(trt.BuilderFlag.FP16)
+
+    # Validate input tensor
+    inp = network.get_input(0)
+    if inp.shape is None or len(inp.shape) != 4:
+        raise ValueError(f"Expected NCHW input, got {inp.shape}")
+
+    _, C, _, _ = tuple(inp.shape)
+
+    # Dynamic batch profile: [1, batch_size]
+    profile = builder.create_optimization_profile()
+    min_shape = (1, C, bsize, bsize)
+    opt_shape = (batch_size, C, bsize, bsize)
+    max_shape = (batch_size, C, bsize, bsize)
+    profile.set_shape(inp.name, min_shape, opt_shape, max_shape)
+    config.add_optimization_profile(profile)
+
+    logger.info(
+        f"Building TRT engine: batch=[1,{batch_size}], spatial={bsize}x{bsize}, "
+        f"precision={'bf16' if use_bfloat16 else 'fp16'}, vram={vram_mb}MB"
+    )
+
+    engine_blob = builder.build_serialized_network(network, config)
+    if engine_blob is None:
+        raise RuntimeError("TRT engine build failed (returned empty blob)")
+
+    plan_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(plan_path, "wb") as f:
+        f.write(bytes(engine_blob))
+
+    logger.info(f"Saved TRT engine: {plan_path} ({plan_path.stat().st_size / 1e6:.1f} MB)")
+
+
+def compile_model_trt(
+    model: Any,
+    cache_dir: Path,
+    device_id: int = 0,
+    use_bfloat16: bool = True,
+    batch_size: int = 64,
+    bsize: int = 256,
+    model_name: str = "cpsam",
+) -> Any:
+    """Build or load a TRT engine and replace ``model.net``.
+
+    On first run, exports model.net to ONNX and builds a TRT engine (~2 min).
+    On subsequent runs, loads the cached .plan file (instant).
+    Falls back to unmodified model on any failure.
+
+    Parameters
+    ----------
+    model : CellposeModel
+        Cellpose model instance with ``.net`` attribute.
+    cache_dir : Path
+        Root directory for TRT engine cache files.
+    device_id : int
+        CUDA device ID the model runs on.
+    use_bfloat16 : bool
+        If True, build BF16 engine; else FP16.
+    batch_size : int
+        Maximum batch size for the TRT engine (dynamic range [1, batch_size]).
+    bsize : int
+        Tile size (spatial dimensions are fixed at bsize × bsize).
+    """
+    try:
+        import tensorrt as trt  # noqa: F401
+    except ImportError:
+        logger.warning("tensorrt not installed — TensorRT optimization disabled. Install with: pip install tensorrt")
+        return model
+
+    if not hasattr(model, "net"):
+        logger.warning("Model has no .net attribute — cannot apply TensorRT")
+        return model
+
+    if not torch.cuda.is_available():
+        logger.warning("CUDA not available — TensorRT optimization disabled")
+        return model
+
+    try:
+        device = torch.device(f"cuda:{device_id}")
+
+        # Build cache path — check both bf16 and fp16 plan files (bf16 may have
+        # fallen back to fp16 on a previous run due to unsupported ops)
+        engine_dir = cache_dir / _gpu_cache_subdir(device_id)
+        plan_name = _plan_filename(batch_size, bsize, use_bfloat16, model_name)
+        plan_path = engine_dir / plan_name
+
+        # Check for fp16 fallback cache when bf16 was requested
+        if not plan_path.exists() and use_bfloat16:
+            fp16_plan = engine_dir / _plan_filename(batch_size, bsize, False, model_name)
+            if fp16_plan.exists():
+                logger.info(f"bf16 engine not found but fp16 fallback exists — using {fp16_plan}")
+                plan_path = fp16_plan
+
+        if plan_path.exists():
+            logger.info(f"Loading cached TRT engine: {plan_path}")
+        else:
+            with _lock_for_compile(engine_dir, model_name, batch_size, bsize):
+                # Re-check both precision variants — another thread may have built
+                # one while we were waiting on the lock.
+                if not plan_path.exists() and use_bfloat16:
+                    fp16_plan = engine_dir / _plan_filename(batch_size, bsize, False, model_name)
+                    if fp16_plan.exists():
+                        logger.info(f"TRT engine built by another thread (fp16): {fp16_plan}")
+                        plan_path = fp16_plan
+                if plan_path.exists():
+                    logger.info(f"TRT engine built by another thread, loading: {plan_path}")
+                else:
+                    logger.info("No cached engine found — building TRT engine (this takes ~2 minutes on first run)...")
+
+                    onnx_path = engine_dir / plan_name.replace(".plan", ".onnx")
+
+                    # Step 1: Export ONNX (use float32 for max compatibility; TRT handles precision)
+                    _export_onnx(model.net, onnx_path, batch_size, bsize, device, torch.float32)
+
+                    # Step 2: Build TRT engine (try bf16, auto-fallback to fp16)
+                    build_bf16 = use_bfloat16
+                    try:
+                        _build_trt_engine(onnx_path, plan_path, batch_size, bsize, build_bf16)
+                    except RuntimeError:
+                        if build_bf16:
+                            logger.warning(
+                                "TRT bf16 build failed (GPU may lack bf16 ConvTranspose support), retrying with fp16..."
+                            )
+                            build_bf16 = False
+                            plan_path = engine_dir / _plan_filename(batch_size, bsize, build_bf16, model_name)
+                            _build_trt_engine(onnx_path, plan_path, batch_size, bsize, build_bf16)
+                        else:
+                            raise
+
+                    # Clean up ONNX file (only .plan needed at runtime)
+                    if onnx_path.exists():
+                        onnx_path.unlink()
+                        logger.info("Cleaned up intermediate ONNX file")
+
+        # Step 3: Load engine and replace model.net
+        model.net = TRTEngineModule(plan_path, device)
+        logger.info("TRT engine active — model.net replaced with TRTEngineModule")
+        return model
+
+    except Exception as e:
+        logger.warning(f"TensorRT optimization failed, falling back to standard PyTorch: {e}")
+        return model
+
+
+def compile_model_torch(model: Any) -> Any:
+    """Wrap ``model.net`` with ``torch.compile(mode='max-autotune')``.
+
+    No extra dependencies required — uses PyTorch's built-in Inductor backend.
+    Provides ~1.5× inference speedup via kernel fusion and memory optimization.
+
+    Parameters
+    ----------
+    model : CellposeModel
+        Cellpose model instance with ``.net`` attribute.
+
+    Returns
+    -------
+    model
+        Same model with ``model.net`` replaced by compiled version.
+        On failure, returns the original model unchanged.
+    """
+    if not hasattr(model, "net"):
+        logger.warning("Model has no .net attribute — cannot apply torch.compile")
+        return model
+
+    try:
+        logger.info("Compiling Cellpose model with torch.compile(mode='max-autotune')")
+        model.net = torch.compile(model.net, mode="max-autotune")
+        logger.info("torch.compile configured — compilation will occur on first inference")
+        return model
+    except Exception as e:
+        logger.warning(f"torch.compile failed, falling back to standard PyTorch: {e}")
+        return model

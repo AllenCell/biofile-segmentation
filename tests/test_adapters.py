@@ -1,0 +1,232 @@
+"""
+Tests for parameter adapters that bridge legacy CSV parameters to typed requests.
+"""
+
+from pathlib import Path
+
+import pytest
+
+
+class TestParamsAdapter:
+    """Tests for the params_adapter module."""
+
+    def test_params_to_segmentation_request(self, tmp_path):
+        """Test converting legacy params to SegmentationRequest."""
+        from bfs2.adapters import params_to_segmentation_request
+
+        params = {
+            "cellpose_model": "cpsam",
+            "cellpose_diameter": "30.0",
+            "cellpose_flow_threshold": "0.4",
+            "cellpose_cellprob_threshold": "0.0",
+            "cellpose_min_size": "100",
+            "cellpose_use_gpu": "True",
+            "cellpose_3d": "True",
+            "seg_gpu_devices": "0,1",
+            "seg_gpu_slots_per_device": "2",
+            "seg_gpu_auto_tune": "True",
+        }
+
+        request = params_to_segmentation_request(
+            params,
+            input_path=Path("test.nd2"),
+            output_dir=tmp_path,
+            channel="DAPI",
+        )
+
+        assert request.model_type == "cpsam"
+        assert request.diameter == 30.0
+        assert request.flow_threshold == 0.4
+        assert request.use_gpu is True
+        assert request.seg_method == "3d_flows"
+        assert request.channel == "DAPI"
+        assert request.gpu_devices == [0, 1]
+        assert request.gpu_slots_per_device == 2
+        assert request.gpu_auto_tune is True
+
+    def test_params_to_tracking_request(self, tmp_path):
+        """Test converting legacy params to TrackingRequest."""
+        from bfs2.adapters import params_to_tracking_request
+
+        params = {
+            "track_search_radius": "50.0",
+            "track_gap_frames": "2",
+            "track_min_length": "3",
+            "track_use_gpu": "True",
+            "track_allow_division": "True",
+            "track_gpu_devices": "0,1",
+            "track_gpu_slots_per_device": "3",
+            "track_gpu_auto_tune": "False",
+        }
+
+        request = params_to_tracking_request(
+            params,
+            masks_dir=Path("masks"),
+            output_dir=tmp_path,
+        )
+
+        assert request.search_radius == 50.0
+        assert request.gap_frames == 2
+        assert request.min_track_length == 3
+        assert request.use_gpu is True
+        assert request.allow_division is True
+        assert request.gpu_devices == [0, 1]
+        assert request.gpu_slots_per_device == 3
+        assert request.gpu_auto_tune is False
+
+    def test_params_to_feature_request(self, tmp_path):
+        """Test converting legacy params to FeatureRequest."""
+        from bfs2.adapters import params_to_feature_request
+
+        params = {
+            "feature_measurements": "intensity,shape,texture",
+            "feature_use_gpu": "True",
+            "feature_output_format": "parquet",
+            "feat_gpu_device": "0,1",
+            "feat_gpu_slots": "3",
+            "feat_gpu_auto_tune": "False",
+        }
+
+        request = params_to_feature_request(
+            params,
+            masks_dir=Path("masks"),
+            raw_dir=Path("raw"),
+            output_dir=tmp_path,
+            channels=["DAPI", "GFP"],
+        )
+
+        assert request.use_gpu is True
+        assert request.output_format == "parquet"
+        assert "intensity" in request.measurements
+        assert request.channels == ["DAPI", "GFP"]
+        assert request.gpu_devices == [0, 1]
+        assert request.gpu_slots_per_device == 3
+        assert request.gpu_auto_tune is False
+
+    def test_params_to_pipeline_request(self, tmp_path):
+        """Test converting legacy params to PipelineRequest."""
+        from bfs2.adapters import params_to_pipeline_request
+
+        params = {
+            "pipeline_run_preprocess": "True",
+            "pipeline_run_segment": "True",
+            "pipeline_run_track": "True",
+            "pipeline_run_features": "True",
+            "pipeline_run_classify": "False",
+            "nuclei_channel_index": "0",
+            "channel_count": "2",
+            "ch0_name": "DAPI",
+            "ch1_name": "GFP",
+        }
+
+        request = params_to_pipeline_request(
+            params,
+            input_path=Path("test.nd2"),
+            output_dir=tmp_path,
+        )
+
+        assert "preprocess" in request.stages
+        assert "segment" in request.stages
+        assert "track" in request.stages
+        assert "features" in request.stages
+        assert "classify" not in request.stages
+
+    def test_result_to_legacy_output(self):
+        """Test converting typed result to legacy output dict."""
+        from bfs2.adapters import result_to_legacy_output
+        from bfs2.types import SegmentationResult
+
+        result = SegmentationResult(
+            run_id="test_run",
+            success=True,
+            masks_dir=Path("output/masks"),
+            num_objects=100,
+            num_timepoints=10,
+        )
+
+        output = result_to_legacy_output(result)
+
+        assert output["success"] is True
+        assert output["run_id"] == "test_run"
+        assert output["num_objects"] == 100
+        assert "masks_dir" in output
+
+    def test_get_param_type_conversion(self):
+        """Test parameter type conversion."""
+        from bfs2.adapters.params_adapter import _get_param
+
+        params = {
+            "bool_true": "True",
+            "bool_false": "false",
+            "int_val": "42",
+            "float_val": "3.14",
+            "string_val": "hello",
+        }
+
+        assert _get_param(params, "bool_true", False) is True
+        assert _get_param(params, "bool_false", True) is False
+        assert _get_param(params, "int_val", 0) == 42
+        assert _get_param(params, "float_val", 0.0) == 3.14
+        assert _get_param(params, "string_val", "") == "hello"
+
+    def test_get_param_default_values(self):
+        """Test parameter defaults when key missing."""
+        from bfs2.adapters.params_adapter import _get_param
+
+        params = {}
+
+        assert _get_param(params, "missing_bool", True) is True
+        assert _get_param(params, "missing_int", 42) == 42
+        assert _get_param(params, "missing_float", 3.14) == 3.14
+        assert _get_param(params, "missing_string", "default") == "default"
+
+
+class TestParamsToPreprocessRequest:
+    """Tests for preprocessing request conversion."""
+
+    def test_basic_conversion(self, tmp_path):
+        """Test basic preprocessing request conversion."""
+        from bfs2.adapters import params_to_preprocess_request
+
+        params = {
+            "blackref_enabled": "True",
+            "blackref_mode": "offset",
+            "blackref_pixel_offset": "100",
+            "zatt_enabled": "True",
+            "denoise_enabled": "True",
+            "crop_enabled": "False",
+            "gpu_devices": "0,1",
+            "gpu_slots_per_device": "2",
+            "gpu_auto_tune": "False",
+        }
+
+        request = params_to_preprocess_request(
+            params,
+            input_path=Path("test.nd2"),
+            output_dir=tmp_path,
+        )
+
+        assert request.black_reference is True
+        assert request.black_reference_mode == "offset"
+        assert request.z_attenuation is True
+        assert request.denoise is True
+        assert request.crop_enabled is False
+        assert request.gpu_devices == [0, 1]
+        assert request.gpu_slots_per_device == 2
+        assert request.gpu_auto_tune is False
+
+    def test_channel_parsing(self, tmp_path):
+        """Test channel string parsing."""
+        from bfs2.adapters import params_to_preprocess_request
+
+        params = {
+            "channels_to_process": "DAPI, GFP, mCherry",
+        }
+
+        request = params_to_preprocess_request(
+            params,
+            input_path=Path("test.nd2"),
+            output_dir=tmp_path,
+        )
+
+        assert request.channels == ["DAPI", "GFP", "mCherry"]

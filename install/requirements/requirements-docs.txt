@@ -1,0 +1,20 @@
+# Documentation build dependencies
+# AUTO-GENERATED from pyproject.toml by scripts/sync_deps.py
+# Do not edit manually — run: python scripts/sync_deps.py
+
+# MkDocs with Material theme
+mkdocs>=1.6
+mkdocs-material>=9.7
+pymdown-extensions>=10.21
+mkdocs-with-pdf>=0.9
+mike>=2.1
+Jinja2>=3.1
+PyYAML>=6.0
+mkdocs-exclude>=1.0.2
+
+# PDF generation
+markdown>=3.4.0
+weasyprint>=59.0
+
+# Optional: Better code highlighting
+Pygments>=2.15.0

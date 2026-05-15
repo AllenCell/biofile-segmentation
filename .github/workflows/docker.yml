@@ -1,0 +1,93 @@
+name: Docker Image Build & Push
+
+on:
+  # Called by release-please on new releases (builds versioned image)
+  workflow_call:
+    inputs:
+      tag_name:
+        description: 'Git tag for the release (e.g., v2.1.5)'
+        required: true
+        type: string
+
+  # Manual trigger for ad-hoc builds (use to pre-validate Dockerfile changes
+  # on a feature branch before merge; PR-time validation is intentionally
+  # disabled to keep Actions credit usage off the metered budget).
+  workflow_dispatch:
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository_owner }}/bfs2-gpu
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      # Free maximum disk space on the runner. GitHub ubuntu-latest ships
+      # with ~30 GB free; jlumbroso/free-disk-space frees ~40-44 GB total
+      # by removing pre-installed tools (dotnet, android SDK, haskell,
+      # large apt packages, docker images, swap). Required because the
+      # BFS2 image has two full Python venvs each with CUDA libraries
+      # from CuPy + PyTorch wheels, which previously hit "no space left
+      # on device" during the image export step (libcusolver.so.12).
+      - name: Free Disk Space (Ubuntu)
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: true
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          docker-images: true
+          swap-storage: true
+
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.tag_name || github.sha }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GHCR
+        if: github.event_name == 'workflow_call'
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=ref,event=branch
+            type=ref,event=pr
+            type=semver,pattern={{version}},value=${{ inputs.tag_name || '' }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ inputs.tag_name || '' }}
+            type=sha,prefix=
+            type=raw,value=latest,enable=${{ inputs.tag_name != '' || github.ref == 'refs/heads/main' }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: ${{ github.event_name == 'workflow_call' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=min
+          build-args: |
+            PYTHON_VERSION=3.13
+
+      - name: Print image tags
+        run: |
+          echo "## Docker Image Tags" >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          echo "${{ steps.meta.outputs.tags }}" >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
