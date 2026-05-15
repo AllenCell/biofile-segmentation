@@ -43,6 +43,7 @@ logger = logging.getLogger(__name__)
 
 try:
     import yaml
+
     HAVE_YAML = True
 except ImportError:
     HAVE_YAML = False
@@ -79,17 +80,18 @@ def scan_zarr_outputs(
     for zarr_path in output_dir.glob(pattern):
         if zarr_path.is_dir():
             # Calculate approximate size
-            total_size = sum(
-                f.stat().st_size for f in zarr_path.rglob("*") if f.is_file()
-            )
+            total_size = sum(f.stat().st_size for f in zarr_path.rglob("*") if f.is_file())
             size_mb = total_size / (1024 * 1024)
 
-            zarr_dirs.append({
-                "name": zarr_path.stem,
-                "path": str(zarr_path),
-                "relative_path": str(zarr_path.relative_to(output_dir)),
-                "size_mb": round(size_mb, 2),
-            })
+            zarr_dirs.append(
+                {
+                    "name": zarr_path.stem,
+                    "path": str(zarr_path),
+                    "relative_path": str(zarr_path.relative_to(output_dir)),
+                    "size_mb": round(size_mb, 2),
+                    "item_type": "directory",
+                }
+            )
 
     return sorted(zarr_dirs, key=lambda x: x["name"])
 
@@ -143,10 +145,12 @@ def generate_manifest(
         If format is 'yaml' but PyYAML is not installed
     """
     output_path = Path(output_path)
+    now = datetime.now()
+    generated_at = now.isoformat()
 
     # Add timestamp to filename if requested
     if add_timestamp:
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        timestamp = now.strftime("%Y%m%d_%H%M%S")
         stem = output_path.stem
         suffix = output_path.suffix if output_path.suffix else f".{format}"
         output_path = output_path.parent / f"{stem}_{timestamp}{suffix}"
@@ -154,38 +158,52 @@ def generate_manifest(
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
     # Build locations dict
-    locations = {}
+    locations: dict[str, dict[str, Any]] = {}
     for item in zarr_items:
-        name = item["name"]
+        name = str(item.get("manifest_location_name") or item["name"])
         if network_base_path:
             # Replace local path with network path (cross-platform)
-            full_path = join_paths(network_base_path, item['relative_path'])
+            full_path = join_paths(network_base_path, item["relative_path"])
             # Normalize to POSIX style for consistent manifest format
             full_path = to_posix_path(full_path)
         else:
             full_path = item["path"]
 
-        locations[name] = {"path": full_path}
+        location = {"path": full_path}
+        if "item_type" in item:
+            location["item_type"] = item["item_type"]
+        if "artifact_group" in item:
+            location["artifact_group"] = item["artifact_group"]
+
+        unique_name = name
+        suffix = 2
+        while unique_name in locations:
+            unique_name = f"{name}_{suffix}"
+            suffix += 1
+        locations[unique_name] = location
 
     if format.lower() == "yaml":
         if not HAVE_YAML:
             raise ValueError("PyYAML not installed. Install with: pip install pyyaml")
 
-        # Build comprehensive manifest with all metadata
+        metadata: dict[str, Any] = {
+            "generated": generated_at,
+            "parameters": parameters or {},
+            "item_count": len(zarr_items),
+        }
+        if pixel_metadata:
+            metadata["pixel_metadata"] = pixel_metadata
+        if processing_params_file:
+            metadata["processing_parameters_file"] = processing_params_file
+        if network_base_path:
+            metadata["network_base_path"] = to_posix_path(network_base_path)
+
+        # Build comprehensive manifest with nested metadata
         manifest = {
             "name": manifest_name,
             "workflow": workflow_name,
-            "generated": datetime.now().isoformat(),
-            "parameters": parameters or {},
+            "metadata": metadata,
         }
-
-        # Add pixel/voxel metadata if provided
-        if pixel_metadata:
-            manifest["pixel_metadata"] = pixel_metadata
-
-        # Add processing params file reference if provided
-        if processing_params_file:
-            manifest["processing_parameters_file"] = processing_params_file
 
         # Add locations
         manifest["locations"] = locations
@@ -199,17 +217,27 @@ def generate_manifest(
         with open(output_path, "w", newline="") as f:
             writer = csv.writer(f)
             # Extended header with metadata columns
-            writer.writerow(["name", "path", "size_mb", "voxel_xy_um", "voxel_z_um"])
+            writer.writerow(["name", "path", "item_type", "artifact_group", "size_mb", "voxel_xy_um", "voxel_z_um"])
             voxel_xy = pixel_metadata.get("voxel_xy_um", "") if pixel_metadata else ""
             voxel_z = pixel_metadata.get("voxel_z_um", "") if pixel_metadata else ""
 
             for item in zarr_items:
                 if network_base_path:
                     # Cross-platform path joining with POSIX output
-                    path = to_posix_path(join_paths(network_base_path, item['relative_path']))
+                    path = to_posix_path(join_paths(network_base_path, item["relative_path"]))
                 else:
                     path = item["path"]
-                writer.writerow([item["name"], path, item["size_mb"], voxel_xy, voxel_z])
+                writer.writerow(
+                    [
+                        item["name"],
+                        path,
+                        item.get("item_type", "directory"),
+                        item.get("artifact_group", ""),
+                        item["size_mb"],
+                        voxel_xy,
+                        voxel_z,
+                    ]
+                )
 
         logger.info(f"Generated CSV manifest: {output_path}")
 
@@ -238,13 +266,22 @@ def _copy_file_worker(args: tuple) -> tuple[str, bool, str]:
         # Ensure parent directory exists
         Path(dst_path).parent.mkdir(parents=True, exist_ok=True)
         # Use binary copy with large buffer for network efficiency
-        with open(src_path, 'rb') as fsrc:
-            with open(dst_path, 'wb') as fdst:
+        with open(src_path, "rb") as fsrc:
+            with open(dst_path, "wb") as fdst:
                 # 8MB buffer for optimal 10Gbit throughput
                 shutil.copyfileobj(fsrc, fdst, length=8 * 1024 * 1024)
         return (str(src_path), True, "")
     except Exception as e:
         return (str(src_path), False, str(e))
+
+
+def _copy_single_file(
+    src_path: Path,
+    dst_path: Path,
+) -> None:
+    """Copy one file with metadata-preserving semantics."""
+    dst_path.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src_path, dst_path)
 
 
 def _parallel_copy_directory(
@@ -311,7 +348,7 @@ def copy_to_network(
     output_callback: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     """
-    Copy zarr files to a network location using parallel threads.
+    Copy package items to a network location using parallel threads.
 
     Uses multithreaded file copying to saturate 10Gbit network connections.
     Each zarr directory's files are copied in parallel using n_workers threads.
@@ -319,12 +356,12 @@ def copy_to_network(
     Parameters
     ----------
     source_dir : str or Path
-        Source directory containing zarr files
+        Source directory containing package items
     network_path : str or Path
         Destination network path
     zarr_items : list[dict], optional
-        Specific zarr items to copy (from scan_zarr_outputs).
-        If None, all .zarr folders in source_dir are copied.
+        Specific package items to copy.
+        Directory items are copied recursively; file items are copied directly.
     overwrite : bool
         Overwrite existing files on network
     n_workers : int
@@ -348,7 +385,7 @@ def copy_to_network(
         zarr_items = scan_zarr_outputs(source_dir, recursive=False)
 
     if not zarr_items:
-        msg = "No zarr files found to copy"
+        msg = "No package items found to copy"
         logger.warning(msg)
         if output_callback:
             output_callback(f"WARNING: {msg}")
@@ -371,12 +408,13 @@ def copy_to_network(
     total_time = 0
 
     if output_callback:
-        output_callback(f"Copying {total} zarr files to {network_path}")
+        output_callback(f"Copying {total} package items to {network_path}")
         output_callback(f"Using {n_workers} parallel threads for 10Gbit optimization")
 
     for idx, item in enumerate(zarr_items, start=1):
         src_path = Path(item["path"])
         dst_path = network_path / item["relative_path"]
+        item_type = item.get("item_type", "directory")
 
         if progress_callback:
             progress_callback(idx, total, f"Copying {item['name']}")
@@ -385,24 +423,27 @@ def copy_to_network(
             output_callback(f"[{idx}/{total}] Copying: {item['name']} ({item['size_mb']:.1f} MB)")
 
         try:
-            # Check if destination exists
             if dst_path.exists():
                 if overwrite:
-                    shutil.rmtree(dst_path)
+                    if dst_path.is_dir():
+                        shutil.rmtree(dst_path)
+                    else:
+                        dst_path.unlink()
                 else:
                     if output_callback:
                         output_callback("  SKIPPED (exists)")
                     success_count += 1
                     continue
 
-            # Create destination directory structure
-            dst_path.mkdir(parents=True, exist_ok=True)
-
-            # Use parallel copy for network saturation
             start_time = time.time()
-            files_copied, files_failed, file_errors = _parallel_copy_directory(
-                src_path, dst_path, n_workers=n_workers
-            )
+            if item_type == "file":
+                _copy_single_file(src_path, dst_path)
+                files_copied, files_failed, file_errors = 1, 0, []
+            else:
+                dst_path.mkdir(parents=True, exist_ok=True)
+                files_copied, files_failed, file_errors = _parallel_copy_directory(
+                    src_path, dst_path, n_workers=n_workers
+                )
             elapsed = time.time() - start_time
 
             # Calculate statistics
@@ -449,7 +490,9 @@ def copy_to_network(
 
     if output_callback:
         output_callback(f"\nCopy complete: {success_count}/{total} succeeded")
-        output_callback(f"Total: {total_mb:.1f} MB in {total_time:.1f}s ({avg_speed_mbs:.1f} MB/s, {avg_speed_mbps:.0f} Mbps)")
+        output_callback(
+            f"Total: {total_mb:.1f} MB in {total_time:.1f}s ({avg_speed_mbs:.1f} MB/s, {avg_speed_mbps:.0f} Mbps)"
+        )
         if failed_items:
             output_callback(f"Failed items: {[f[0] for f in failed_items]}")
 

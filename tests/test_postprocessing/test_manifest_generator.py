@@ -20,6 +20,7 @@ import pytest
 # Zarr Scanning Tests
 # =============================================================================
 
+
 @pytest.mark.unit
 def test_scan_zarr_outputs_empty(temp_output_dir):
     """Test scanning empty directory."""
@@ -135,6 +136,7 @@ def test_scan_zarr_outputs_sorted(temp_output_dir):
 # YAML Manifest Tests
 # =============================================================================
 
+
 @pytest.mark.unit
 def test_generate_manifest_yaml_basic(temp_output_dir):
     """Test basic YAML manifest generation."""
@@ -159,6 +161,7 @@ def test_generate_manifest_yaml_basic(temp_output_dir):
 
     # Verify content
     import yaml
+
     with open(result) as f:
         data = yaml.safe_load(f)
 
@@ -187,6 +190,7 @@ def test_generate_manifest_yaml_with_network_path(temp_output_dir):
     )
 
     import yaml
+
     with open(result) as f:
         data = yaml.safe_load(f)
 
@@ -215,11 +219,12 @@ def test_generate_manifest_yaml_with_parameters(temp_output_dir):
     )
 
     import yaml
+
     with open(result) as f:
         data = yaml.safe_load(f)
 
-    assert data["parameters"]["xy_chunk"] == 1024
-    assert data["parameters"]["z_chunk"] == 64
+    assert data["metadata"]["parameters"]["xy_chunk"] == 1024
+    assert data["metadata"]["parameters"]["z_chunk"] == 64
 
 
 @pytest.mark.unit
@@ -241,6 +246,7 @@ def test_generate_manifest_yaml_workflow_name(temp_output_dir):
     )
 
     import yaml
+
     with open(result) as f:
         data = yaml.safe_load(f)
 
@@ -250,6 +256,7 @@ def test_generate_manifest_yaml_workflow_name(temp_output_dir):
 # =============================================================================
 # CSV Manifest Tests
 # =============================================================================
+
 
 @pytest.mark.unit
 def test_generate_manifest_csv_basic(temp_output_dir):
@@ -274,7 +281,7 @@ def test_generate_manifest_csv_basic(temp_output_dir):
     assert result.suffix == ".csv"
 
     # Verify content
-    with open(result, newline='') as f:
+    with open(result, newline="") as f:
         reader = csv.DictReader(f)
         rows = list(reader)
 
@@ -302,7 +309,7 @@ def test_generate_manifest_csv_with_network_path(temp_output_dir):
         network_base_path="//server/share",
     )
 
-    with open(result, newline='') as f:
+    with open(result, newline="") as f:
         reader = csv.DictReader(f)
         rows = list(reader)
 
@@ -327,6 +334,7 @@ def test_generate_manifest_invalid_format(temp_output_dir):
 # =============================================================================
 # Network Copy Tests
 # =============================================================================
+
 
 @pytest.mark.unit
 def test_copy_to_network_no_files(temp_output_dir):
@@ -519,6 +527,7 @@ def test_copy_to_network_creates_directory(temp_output_dir):
 # Project Manifest Tests
 # =============================================================================
 
+
 @pytest.mark.unit
 def test_generate_manifest_from_project_empty(temp_output_dir):
     """Test project manifest with no zarr outputs."""
@@ -588,6 +597,7 @@ def test_generate_manifest_from_project_with_masks(temp_output_dir):
 # Path Normalization Tests
 # =============================================================================
 
+
 @pytest.mark.unit
 def test_network_path_normalization(temp_output_dir):
     """Test that network paths use forward slashes."""
@@ -607,6 +617,7 @@ def test_network_path_normalization(temp_output_dir):
     )
 
     import yaml
+
     with open(result) as f:
         data = yaml.safe_load(f)
 
@@ -619,6 +630,7 @@ def test_network_path_normalization(temp_output_dir):
 # =============================================================================
 # Multithreaded Copy Tests
 # =============================================================================
+
 
 @pytest.mark.unit
 def test_copy_file_worker():
@@ -664,9 +676,7 @@ def test_parallel_copy_directory(temp_output_dir):
     (src_dir / "root.dat").write_bytes(b"root content")
 
     # Copy using parallel function
-    files_copied, files_failed, failed_items = _parallel_copy_directory(
-        src_dir, dst_dir, n_workers=4
-    )
+    files_copied, files_failed, failed_items = _parallel_copy_directory(src_dir, dst_dir, n_workers=4)
 
     assert files_copied == 6  # 5 subdir files + 1 root file
     assert files_failed == 0
