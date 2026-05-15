@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>40x 3D spinning-disk confocal — segmentation and tracking — BFS2 workflow</title>
+<link rel="stylesheet" href="../_assets/workflow.css">
+</head>
+<body>
+
+<div class="page">
+  <main>
+    <div class="breadcrumb">
+      <a href="../home.html">Step-by-step Workflows</a>
+      <span>›</span>
+      <span>40x 3D spinning-disk confocal — segmentation and tracking</span>
+      <span class="version">v2.10.0</span>
+    </div>
+
+    <div class="eyebrow">BFS2 · training · confocal · 3d+t</div>
+    <h1>40x 3D spinning-disk confocal — segmentation and tracking</h1>
+
+    
+    <div class="prompt-box">
+      <span class="label">Outcome</span>
+      Segment nuclei in a 40x spinning-disk confocal time series and produce per-track feature tables ready for downstream analysis.
+    </div>
+    
+
+    <p>A modality-specific recipe for the workhorse spinning-disk confocal acquisition: live cells, multiple channels, isotropic-ish XY, mild Z anisotropy, ~5–10 timepoints per minute. Everything below assumes you've completed the generic <a href="../gui-to-batch.html">GUI to Headless Batch</a> walkthrough at least once.</p>
+<h2 id="what-this-recipe-gives-you">What this recipe gives you</h2>
+<p>A 3D nuclei mask per timepoint, a per-track feature table with morphology and intensity, and a tracked overlay you can drop into napari for QC.</p>
+<h2 id="sample-expectations">Sample expectations</h2>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Expected</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>File format</td>
+<td>ND2 (Nikon) or CZI (Zeiss spinning-disk)</td>
+</tr>
+<tr>
+<td>Voxel size</td>
+<td>0.27 µm XY × 0.5 µm Z (typical)</td>
+</tr>
+<tr>
+<td>Channels</td>
+<td>At least one nuclear channel (e.g. H2B-mCherry, SiR-DNA); membrane optional</td>
+</tr>
+<tr>
+<td>Timepoints</td>
+<td>30–500 frames</td>
+</tr>
+<tr>
+<td>File naming</td>
+<td><code>&lt;experiment&gt;_&lt;scene&gt;_&lt;TS&gt;.nd2</code> or one ND2 with multiple positions</td>
+</tr>
+</tbody>
+</table>
+<h2 id="starter-configuration">Starter configuration</h2>
+<p>A pre-tuned <code>processing_parameters.csv</code> is bundled at <code>configs/40x-spinning-disk-seg-track.csv</code>. Key values that distinguish this recipe:</p>
+<ul>
+<li><code>seg_diameter = 28</code> — typical nucleus diameter at 40x in voxels.</li>
+<li><code>track_search_radius = 50</code> — pixels; tuned for live-cell migration speeds at 5 fpm.</li>
+<li><code>track_method = hybrid</code> — overlap when objects don't move far, Hungarian when they do.</li>
+<li>Cellpose <code>cpsam</code> model with <code>flow_threshold = 0.4</code>, <code>cellprob_threshold = 0.0</code>.</li>
+</ul>
+<h2 id="gui-walkthrough">GUI walkthrough</h2>
+<ol>
+<li><strong>Load Data</strong> — point at your ND2/CZI, select the nuclear channel, set voxel sizes, choose a tight ROI for tuning.</li>
+<li><strong>Preprocess</strong> — enable black-reference subtraction; leave z-attenuation off unless you see depth-dependent dimming.</li>
+<li><strong>Segment</strong> — load the bundled CSV, accept the defaults, run on the cropped ROI, inspect the QC overlay.</li>
+<li><strong>Features</strong> — pick the nuclear channel + any other channels you want intensity stats for.</li>
+<li><strong>Track</strong> — defaults from the CSV are tuned; bump <code>track_search_radius</code> if cells move &gt; 50 px between frames.</li>
+<li><strong>Save Parameters</strong> and run the full timecourse via <code>bfs batch</code>.</li>
+</ol>
+<h2 id="cli-alternative">CLI alternative</h2>
+<pre class="highlight"><code class="language-bash">bfs batch \
+  docs/workflows/training/configs/40x-spinning-disk-seg-track.csv \
+  /path/to/project/paths_csv/file_list.csv \
+  --output-dir /path/to/project \
+  --stages preprocess,segment,features,track \
+  --gpu</code></pre>
+<h2 id="verification-checklist">Verification checklist</h2>
+<ul>
+<li>[ ] Mask volume per timepoint exists under <code>segmented/Raw_Crop_3d_flows/</code> and opens in napari.</li>
+<li>[ ] <code>track_id</code> column populated in <code>tracked/*_tracks.parquet</code> with &gt; 50% of objects assigned a track.</li>
+<li>[ ] Median nucleus volume in the feature table is within 1.5× of your expected biology.</li>
+<li>[ ] No more than 5% of timepoints log a <code>merge_detected</code> warning in the per-stage manifest.</li>
+<li>[ ] <code>manifests/</code> contains one yaml per scene with the CSV's config_hash matching the bundled CSV's.</li>
+</ul>
+<h2 id="common-pitfalls">Common pitfalls</h2>
+<ul>
+<li><strong>Spinning artefacts in the first few Z slices</strong> — crop them out via the 3D bounding box on the Load Data page rather than re-tuning preprocessing.</li>
+<li><strong>Drift between frames</strong> — turn on registration in postprocessing, or pre-register with your usual tool before pointing BFS2 at the data.</li>
+<li><strong>Bright debris</strong> — adjust <code>seg_min_size</code> upward (200–400 voxels) before retraining a model.</li>
+</ul>
+<h2 id="next-steps">Next steps</h2>
+<ul>
+<li>For mitosis-aware tracking, follow up with the <a href="mitotic-classification.html">mitotic classification recipe</a>.</li>
+<li>For label-free spinning-disk acquisitions, switch to <a href="zeiss-20x-labelfree-epithelium.html">Zeiss 20x label-free</a>.</li>
+</ul>
+
+    <section class="changelog">
+      <h2>Changelog for this page</h2>
+      
+      <table>
+        <thead>
+          <tr><th>SHA</th><th>When</th><th>Change</th></tr>
+        </thead>
+        <tbody>
+          
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/ce4018788a5b0c96bc7cbe9ac1593bb3cae62640">ce40187</a></td>
+            <td class="when">2026-05-10</td>
+            <td>fix(docs): switch rendered HTML links to GitHub Pages + fix mike alias-type (#234)</td>
+          </tr>
+          
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/1d51be67036f658e1cb116820d2322614d880436">1d51be6</a></td>
+            <td class="when">2026-05-10</td>
+            <td>fix(docs): use htmlpreview.github.io for HTML links + harden Pages deploy (#231)</td>
+          </tr>
+          
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/ad42f0a1a5cab414728de6a09b3abef7319090d8">ad42f0a</a></td>
+            <td class="when">2026-05-10</td>
+            <td>docs(workflows): add step-by-step example workflow guides (#230)</td>
+          </tr>
+          
+        </tbody>
+      </table>
+      
+    </section>
+
+    <section class="feedback">
+      <h2>Living document</h2>
+      <p>This page evolves with user feedback. The button below opens a structured GitHub Issue with the page URL and source-version hash pre-filled — readers don't edit the workflow Markdown directly; maintainers triage the issue and update the source.</p>
+      <div class="actions">
+        
+        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/40x-spinning-disk-seg-track%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/40x-spinning-disk-seg-track.html&commit=ce4018788a5b0c96bc7cbe9ac1593bb3cae62640" target="_blank" rel="noopener">Suggest changes</a>
+        
+      </div>
+      
+      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/ce4018788a5b0c96bc7cbe9ac1593bb3cae62640"><code>ce40187</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
+      
+    </section>
+
+    
+  </main>
+
+  
+</div>
+
+
+</body>
+</html>

@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Single-File Pipeline — BFS2 workflow</title>
+<link rel="stylesheet" href="./_assets/workflow.css">
+</head>
+<body>
+
+<div class="page">
+  <main>
+    <div class="breadcrumb">
+      <a href="./home.html">Step-by-step Workflows</a>
+      <span>›</span>
+      <span>Single-File Pipeline</span>
+      <span class="version">v2.10.0</span>
+    </div>
+
+    <div class="eyebrow">BFS2 · workflows</div>
+    <h1>Single-File Pipeline</h1>
+
+    
+
+    <p>Run the full BFS2 pipeline on <strong>one</strong> input file using a previously saved <code>processing_parameters.csv</code>. Same configuration as your GUI session, just pointed at a different file.</p>
+<blockquote>
+<p><strong>Use a different doc if…</strong> you have many files (use <a href="gui-to-batch.html">GUI to Headless Batch</a>), you do not yet have a saved CSV (start in the GUI: <a href="gui-to-batch.html">GUI to Headless Batch</a> steps 1-10), or you want to override individual parameters from the CLI (use <a href="direct-cli.html">Direct CLI</a>).</p>
+</blockquote>
+<hr />
+<h2 id="when-to-use-this">When to use this</h2>
+<ul>
+<li>You tuned parameters once in the GUI and now want to re-run a fresh acquisition with the same settings.</li>
+<li>You want to "spot check" a new file before scaling up to a batch.</li>
+<li>You are running interactive analysis from a notebook or a small driver script.</li>
+</ul>
+<hr />
+<h2 id="inputs-at-a-glance">Inputs at a glance</h2>
+<table>
+<thead>
+<tr>
+<th>Input</th>
+<th>Required</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Saved <code>processing_parameters.csv</code></td>
+<td>yes</td>
+<td>From a prior GUI session, version-controlled, or shared by a colleague</td>
+</tr>
+<tr>
+<td>Single input file (ND2, CZI, OME-TIFF, TIFF)</td>
+<td>yes</td>
+<td>Path passed via <code>--input-path</code></td>
+</tr>
+<tr>
+<td>Project output directory</td>
+<td>yes</td>
+<td>Outputs will land here</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="walkthrough">Walkthrough</h2>
+<details open="open">
+<summary>GUI track</summary>
+<p>The GUI is not strictly needed for this workflow — its role is to <strong>produce</strong> the CSV in the first place. If you already have the CSV, skip to the CLI track.</p>
+<ol>
+<li>Open the GUI: <code>bfs2-ui</code>.</li>
+<li>Sidebar &gt; <strong>Import Parameters CSV</strong> — load the saved CSV.</li>
+<li><strong>Load Data</strong> — set only the input file path (and scene / timepoint range if different).</li>
+<li>Sidebar &gt; <strong>Run Pipeline</strong> (or open the <strong>Pipeline</strong> page) and start the run.</li>
+</ol>
+<p>The GUI runs the same code path as <code>bfs pipeline --params-csv</code> under the hood. For headless reproducibility, prefer the CLI track.</p>
+</details>
+<details open="open">
+<summary>CLI track</summary>
+<ol>
+<li>
+<p><strong>Confirm the CSV.</strong></p>
+<pre class="highlight"><code class="language-bash">head -10 /path/to/project/configs/processing_parameters.csv</code></pre>
+</li>
+<li>
+<p><strong>Run the pipeline on a new file.</strong></p>
+<pre class="highlight"><code class="language-bash">bfs pipeline \
+  --params-csv /path/to/project/configs/processing_parameters.csv \
+  --input-path /data/experiment_017.nd2 \
+  --output-dir /path/to/project \
+  --stages preprocess,segment,features,track \
+  --gpu</code></pre>
+<p>The CSV provides every parameter; <code>--input-path</code> overrides the file. Add or drop stages with <code>--stages</code>.</p>
+</li>
+<li>
+<p><strong>(Optional) Override one parameter from the command line.</strong> Any direct-CLI flag overrides the CSV value. For example, to switch the segmentation model on a single run without editing the CSV:</p>
+<pre class="highlight"><code class="language-bash">bfs pipeline \
+  --params-csv /path/to/project/configs/processing_parameters.csv \
+  --input-path /data/experiment_017.nd2 \
+  --seg-model-nuc /models/segmentation_models/Nikon_40x_WI/nuclei/H2B_3D_v2/H2B_3D_v2.pth \
+  --output-dir /path/to/project \
+  --gpu</code></pre>
+</li>
+<li>
+<p><strong>(Optional) Capture the actually-used parameters.</strong> <code>--save-params-csv</code> writes a snapshot of the merged configuration (CSV plus CLI overrides) so the run is reproducible later:</p>
+<pre class="highlight"><code class="language-bash">bfs pipeline \
+  --params-csv /path/to/project/configs/processing_parameters.csv \
+  --input-path /data/experiment_017.nd2 \
+  --save-params-csv /path/to/project/configs/experiment_017_used.csv \
+  --output-dir /path/to/project \
+  --gpu</code></pre>
+</li>
+<li>
+<p><strong>Remote inputs (S3 / HTTPS).</strong> Where supported by the reader, point <code>--input-path</code> at a remote URL:</p>
+<pre class="highlight"><code class="language-bash">bfs pipeline \
+  --params-csv /path/to/project/configs/processing_parameters.csv \
+  --input-path s3://my-bucket/experiments/experiment_017.nd2 \
+  --output-dir /path/to/project \
+  --stages preprocess,segment \
+  --gpu</code></pre>
+</li>
+</ol>
+</details>
+<hr />
+<h2 id="outputs">Outputs</h2>
+<p>Same layout as <a href="gui-to-batch.html#outputs">GUI to Headless Batch</a>, but for a single file. Look for outputs scoped by the input file's stem:</p>
+<pre class="highlight"><code class="language-text">/path/to/project/
+  preprocessed/Raw_Crop/experiment_017_S0/
+  segmented/Raw_Crop_3d_flows/experiment_017_S0_masks.tif
+  features/experiment_017_S0_features.parquet
+  tracked/experiment_017_S0_tracks.parquet
+  manifests/experiment_017_S0_manifest.yaml</code></pre>
+<hr />
+<h2 id="verify-it-worked">Verify it worked</h2>
+<ol>
+<li><strong>Manifest written.</strong> A new <code>*_manifest.yaml</code> appears under <code>manifests/</code> keyed by the input file stem.</li>
+<li><strong>Same config hash as the source CSV</strong> — the manifest's <code>config_hash</code> matches the hash recorded the last time you ran with this CSV. If they differ, a CLI override or a CSV edit changed the configuration.</li>
+<li><strong>Object counts within expected range</strong> — compare the parquet row count to a reference run on a similar file.</li>
+</ol>
+<hr />
+<h2 id="troubleshooting">Troubleshooting</h2>
+<dl>
+<dt><strong><code>Parameter file not found</code></strong></dt>
+<dd>The path passed to <code>--params-csv</code> is wrong or the CSV moved. Use absolute paths.</dd>
+<dt><strong>Outputs landing somewhere unexpected</strong></dt>
+<dd><code>--output-dir</code> was omitted, so BFS2 used the default <code>project/</code> in the current working directory. Always pass an absolute <code>--output-dir</code>.</dd>
+<dt><strong>CLI flag does not seem to override the CSV</strong></dt>
+<dd>Some CSV parameters are nested or stage-scoped; check the canonical name with <code>bfs params --search &lt;keyword&gt;</code> and pass the matching kebab-case flag (e.g. CSV <code>seg_model_nuc</code> becomes <code>--seg-model-nuc</code>).</dd>
+<dt><strong>Reader fails on remote path</strong></dt>
+<dd>Not every reader supports remote byte-range reads. Download the file locally and retry, or open an issue with the file format.</dd>
+</dl>
+<hr />
+<h2 id="try-it-with-sample-data">Try it with sample data</h2>
+<blockquote>
+<p><strong>Note:</strong> Replace <code>/data/bfs_sample/sample.nd2</code> with any small ND2/CZI/OME-TIFF/TIFF file you have on hand.</p>
+</blockquote>
+<pre class="highlight"><code class="language-bash">bfs pipeline \
+  --params-csv /tmp/bfs_sample_project/configs/processing_parameters.csv \
+  --input-path /data/bfs_sample/sample.nd2 \
+  --output-dir /tmp/bfs_sample_project \
+  --stages preprocess,segment,features,track \
+  --gpu</code></pre>
+<hr />
+<h2 id="next-steps">Next steps</h2>
+<ul>
+<li>Re-run only one stage of a previous run: <a href="individual-stages-resume.html">Individual Stages and Resume</a>.</li>
+<li>Run without a CSV: <a href="direct-cli.html">Direct CLI</a>.</li>
+<li>Embed in another program: <a href="python-api-and-service.html">Python API and FastAPI Service</a>.</li>
+</ul>
+
+    <section class="changelog">
+      <h2>Changelog for this page</h2>
+      
+      <table>
+        <thead>
+          <tr><th>SHA</th><th>When</th><th>Change</th></tr>
+        </thead>
+        <tbody>
+          
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/ce4018788a5b0c96bc7cbe9ac1593bb3cae62640">ce40187</a></td>
+            <td class="when">2026-05-10</td>
+            <td>fix(docs): switch rendered HTML links to GitHub Pages + fix mike alias-type (#234)</td>
+          </tr>
+          
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/1d51be67036f658e1cb116820d2322614d880436">1d51be6</a></td>
+            <td class="when">2026-05-10</td>
+            <td>fix(docs): use htmlpreview.github.io for HTML links + harden Pages deploy (#231)</td>
+          </tr>
+          
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/ad42f0a1a5cab414728de6a09b3abef7319090d8">ad42f0a</a></td>
+            <td class="when">2026-05-10</td>
+            <td>docs(workflows): add step-by-step example workflow guides (#230)</td>
+          </tr>
+          
+        </tbody>
+      </table>
+      
+    </section>
+
+    <section class="feedback">
+      <h2>Living document</h2>
+      <p>This page evolves with user feedback. The button below opens a structured GitHub Issue with the page URL and source-version hash pre-filled — readers don't edit the workflow Markdown directly; maintainers triage the issue and update the source.</p>
+      <div class="actions">
+        
+        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/single-file-pipeline%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/single-file-pipeline.html&commit=ce4018788a5b0c96bc7cbe9ac1593bb3cae62640" target="_blank" rel="noopener">Suggest changes</a>
+        
+      </div>
+      
+      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/ce4018788a5b0c96bc7cbe9ac1593bb3cae62640"><code>ce40187</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
+      
+    </section>
+
+    
+  </main>
+
+  
+</div>
+
+
+</body>
+</html>
