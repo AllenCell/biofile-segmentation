@@ -161,7 +161,7 @@ jobs:
 
     - name: Run tests with coverage
       run: |
-        pytest tests/ -m "not slow and not gpu and not requires_cellpose and not gui" --ignore=tests/test_segmentation/test_cellpose_wrapper.py --cov=bfs2 --cov-report=xml --cov-report=term --junitxml=junit.xml -v
+        pytest tests/ -m "not slow and not gpu and not requires_cellpose and not gui" --ignore=tests/test_segmentation/test_cellpose_wrapper.py --cov=bfs2 --cov-report=xml --cov-report=term --junitxml=junit.xml -v -x
 
     - name: Upload coverage to Codecov
       uses: codecov/codecov-action@v4
