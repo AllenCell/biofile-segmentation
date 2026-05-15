@@ -36,6 +36,7 @@ _ARTIFACT_GROUP_LABELS = {
     "classification": "Classification",
     "tracking": "Tracking CSV",
     "config": "Processing Parameters",
+    "performance_reports": "Performance Reports",
 }
 _MANIFEST_SUFFIX_RE = (
     r"([_-](?:"
@@ -99,6 +100,9 @@ def _discover_tiff_folders(project_root: Path) -> list[dict[str, Any]]:
             "configs",
             "manifest_logs",
             "FEATURES",
+            "CLASSIFICATION",
+            "classifier_predictions",
+            "performance_reports",
             "__pycache__",
         ):
             continue
@@ -334,11 +338,26 @@ def _canonical_manifest_group_name(item: dict[str, Any]) -> str:
     return cleaned or base_name or "package"
 
 
-def _group_package_items_for_manifests(package_items: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
-    """Group selected package items into per-FOV manifest bundles."""
+def _group_package_items_for_manifests(
+    package_items: list[dict[str, Any]],
+    grouping: str = "per_scene",
+) -> dict[str, list[dict[str, Any]]]:
+    """Group selected package items for manifest generation.
+
+    Parameters
+    ----------
+    grouping : str
+        ``"per_scene"`` (default) — one manifest per ROI scene with full
+        folder context in the name (e.g., ``Raw_Crop_filename_S0``).
+        ``"per_type"`` — one manifest per output type defined by
+        ``manifest_group`` (e.g., ``zarr_image``, ``artifact_features``).
+    """
     groups: dict[str, list[dict[str, Any]]] = {}
     for item in package_items:
-        group_name = str(item.get("scene_name") or _canonical_manifest_group_name(item))
+        if grouping == "per_type":
+            group_name = str(item.get("manifest_group") or _canonical_manifest_group_name(item))
+        else:
+            group_name = str(item.get("scene_name") or _canonical_manifest_group_name(item))
         groups.setdefault(group_name, []).append(item)
     return groups
 
@@ -352,10 +371,33 @@ def _sanitize_path_component(value: str) -> str:
 
 
 def _extract_scene_name(item: dict[str, Any]) -> str:
-    """Infer a stable scene/FOV identifier from an item path or name."""
+    """Infer a stable scene/FOV identifier including folder context.
+
+    Builds a name like ``Raw_Crop_3500008161_20251118_Nikon1_S0`` from the
+    hierarchy path so that scenes from different folders do not collide
+    (previously bare ``S0`` would overwrite across folders).
+    """
+    # Prefer hierarchy_path (zarr) > relative_path (artifact) > path > name
+    hierarchy = str(item.get("hierarchy_path") or item.get("relative_path") or "")
+    if hierarchy:
+        hp = Path(hierarchy.replace("\\", "/"))
+        # Parent folder provides context (e.g., "Raw_Crop")
+        folder_context = hp.parent.name if hp.parent != Path(".") else ""
+        stem = hp.stem  # e.g., "3500008161_20251118_Nikon1_S0"
+        # Build full context name: folder_stem
+        if folder_context and stem:
+            full_name = f"{folder_context}_{stem}"
+        elif stem:
+            full_name = stem
+        elif folder_context:
+            full_name = folder_context
+        else:
+            full_name = ""
+        if full_name:
+            return _sanitize_path_component(full_name)
+
+    # Fallback: try all candidate strings for a scene pattern
     candidates = [
-        str(item.get("scene_name") or ""),
-        str(item.get("relative_path") or ""),
         str(item.get("path") or ""),
         str(item.get("name") or ""),
     ]
@@ -377,26 +419,34 @@ def _source_label_for_item(item: dict[str, Any]) -> str:
 
 
 def _apply_dataset_layout(package_items: list[dict[str, Any]], dataset_name: str) -> list[dict[str, Any]]:
-    """Rewrite relative paths so copied/package data lands under one dataset root."""
+    """Rewrite relative paths so copied/packaged data lands under one dataset root.
+
+    Preserves the project folder hierarchy instead of flattening to scene/source_label.
+    Zarr items use ``hierarchy_path`` (project-relative, without ZarrOut prefix).
+    Artifact items use their existing ``relative_path`` (project-relative).
+    """
     dataset_root = _sanitize_path_component(dataset_name)
     laid_out: list[dict[str, Any]] = []
     for item in package_items:
         updated = dict(item)
         item_path = Path(str(item.get("path", "")))
         basename = item_path.name or f"{updated.get('name', 'item')}"
-        item_type = updated.get("item_type", "directory")
 
         if updated.get("artifact_group") == "config":
-            rel_path = Path(dataset_root) / "configs" / basename
+            hierarchy = updated.get("relative_path") or f"configs/{basename}"
+            rel_path = Path(dataset_root) / hierarchy
             updated["scene_name"] = "configs"
             updated["manifest_location_name"] = "processing_parameters"
         else:
+            # Use hierarchy_path (zarr items) or relative_path (artifact items)
+            # to preserve the project folder structure
+            hierarchy = updated.get("hierarchy_path") or updated.get("relative_path") or basename
+            rel_path = Path(dataset_root) / hierarchy
+
+            # Set scene_name and manifest_location_name as metadata for grouping
             scene_name = _extract_scene_name(updated)
             source_label = _source_label_for_item(updated)
-            rel_path = Path(dataset_root) / scene_name / source_label / basename
             location_label = f"{source_label}/{updated.get('name', basename)}"
-            if item_type == "file":
-                location_label = f"{source_label}/{basename}"
             updated["scene_name"] = scene_name
             updated["manifest_location_name"] = location_label
 
@@ -503,8 +553,25 @@ def _discover_packaging_artifacts(project_root: Path) -> list[dict[str, Any]]:
 
     for file_path in sorted(project_root.rglob("*.csv")):
         lower_parts = {part.lower() for part in file_path.parts}
+        # Skip files that belong to performance_reports or configs directories
+        if "performance_reports" in lower_parts or "configs" in lower_parts:
+            continue
         if "track" in lower_parts or any("track" in part for part in lower_parts):
             add_file(file_path, "tracking")
+
+    # Performance reports
+    perf_root = project_root / "performance_reports"
+    if perf_root.exists():
+        for file_path in sorted(perf_root.rglob("*")):
+            if file_path.is_file():
+                add_file(file_path, "performance_reports")
+
+    # Config files
+    config_root = project_root / "configs"
+    if config_root.exists():
+        for file_path in sorted(config_root.rglob("*")):
+            if file_path.is_file():
+                add_file(file_path, "config")
 
     return artifacts
 
@@ -971,12 +1038,20 @@ def render_postprocessing_page():
     with artifact_c3:
         sm.checkbox("Include tracking CSVs", "post_include_tracking_artifacts", default=True)
 
+    artifact_c4, artifact_c5 = st.columns(2)
+    with artifact_c4:
+        sm.checkbox("Include performance reports", "post_include_performance_report_artifacts", default=True)
+    with artifact_c5:
+        sm.checkbox("Include configs", "post_include_config_artifacts", default=True)
+
     enabled_groups = {
         group
         for group, enabled in (
             ("features", sm.get("post_include_feature_artifacts")),
             ("classification", sm.get("post_include_classification_artifacts")),
             ("tracking", sm.get("post_include_tracking_artifacts")),
+            ("performance_reports", sm.get("post_include_performance_report_artifacts")),
+            ("config", sm.get("post_include_config_artifacts")),
         )
         if enabled
     }
@@ -1002,6 +1077,13 @@ def render_postprocessing_page():
             default_arts = available_artifact_labels
         if "post_selected_artifact_items" not in st.session_state:
             st.session_state["post_selected_artifact_items"] = default_arts
+        else:
+            # Prune stale selections from disabled groups to avoid InvalidOptionValue
+            st.session_state["post_selected_artifact_items"] = [
+                label
+                for label in st.session_state["post_selected_artifact_items"]
+                if label in available_artifact_labels
+            ]
         st.multiselect(
             "Select artifact files to copy/manifest",
             options=available_artifact_labels,
@@ -1063,16 +1145,37 @@ def render_postprocessing_page():
         help="Short name for the manifest (e.g., experiment name)",
     )
 
+    sm.selectbox(
+        "Manifest Grouping",
+        "post_manifest_grouping",
+        options=["per_scene", "per_type"],
+        default="per_scene",
+        help=(
+            "per_scene: one manifest per ROI scene with full folder context "
+            "(e.g., Raw_Crop_filename_S0). "
+            "per_type: one manifest per output type (e.g., zarr_image, artifact_features)"
+        ),
+    )
+
     selected_zarr_items: list[dict[str, Any]] = []
     _selected_zarrs = sm.get("post_selected_zarr_dirs", [])
+    _zarr_out_prefix = sm.get("post_output_dir_name", "ZarrOut")
     for zf in zarr_folders:
         if zf["name"] in _selected_zarrs:
             items = scan_zarr_outputs(zf["path"], recursive=True)
+            # Build the project-relative folder path without ZarrOut prefix
+            zf_rel = str(zf["name"]).replace("\\", "/")
+            if zf_rel.startswith(f"{_zarr_out_prefix}/"):
+                zf_rel = zf_rel[len(f"{_zarr_out_prefix}/") :]
+            elif zf_rel == _zarr_out_prefix:
+                zf_rel = ""
             for item in items:
                 item["folder_type"] = zf["folder_type"]
                 item["item_type"] = "directory"
                 item["manifest_group"] = f"zarr_{zf['folder_type']}"
                 item["source_label"] = Path(zf["name"]).name
+                # Store full hierarchy path: e.g., preprocessed/Raw_Crop/sample_S0.zarr
+                item["hierarchy_path"] = f"{zf_rel}/{item['relative_path']}" if zf_rel else item["relative_path"]
             selected_zarr_items.extend(items)
 
     _manifest_name = sm.get("post_manifest_name", project_root.name)
@@ -1113,6 +1216,7 @@ def render_postprocessing_page():
                 manifest_format=sm.get("post_manifest_format", "yaml"),
                 manifest_name=_manifest_name,
                 network_base=sm.get("post_network_base", ""),
+                manifest_grouping=sm.get("post_manifest_grouping", "per_scene"),
                 params=params,
             )
 
@@ -1186,6 +1290,7 @@ def render_postprocessing_page():
                 manifest_format=sm.get("post_manifest_format", "yaml"),
                 manifest_name=_manifest_name,
                 network_base=sm.get("post_network_base", ""),
+                manifest_grouping=sm.get("post_manifest_grouping", "per_scene"),
                 params=params,
             )
             add_completed_stage("postprocessing")
@@ -1479,6 +1584,7 @@ def _run_manifest_generation(
     manifest_format: str,
     manifest_name: str,
     network_base: str,
+    manifest_grouping: str = "per_scene",
     params: dict[str, str],
 ) -> None:
     """Generate manifest files for selected zarr directories and artifact files."""
@@ -1529,7 +1635,7 @@ def _run_manifest_generation(
 
     with st.status("Generating manifests...", expanded=True) as status:
         try:
-            groups = _group_package_items_for_manifests(package_items)
+            groups = _group_package_items_for_manifests(package_items, grouping=manifest_grouping)
 
             for group_name, items in groups.items():
                 if not items:

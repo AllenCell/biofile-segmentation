@@ -321,7 +321,15 @@ class BFS2CLI:
 
     For a full description of the batch/headless workflow:
         bfs batch --help
+
+    Beaker (AI2 cluster) commands:
+        bfs beaker spec params.csv dataset.csv --gpu-count 8 --num-nodes 4
+        bfs beaker submit beaker-spec.yaml
+        bfs beaker status 01HXYZ123
     """
+
+    def __init__(self):
+        self.beaker = BeakerCommands()
 
     @staticmethod
     def _write_simple_processing_log(
@@ -843,6 +851,7 @@ class BFS2CLI:
         # --- Network copy filtering ---
         selected_zarr_dirs: list[str] | None = None,
         selected_artifact_items: list[str] | None = None,
+        manifest_grouping: str = "per_scene",
     ) -> bool:
         """Shared TIFF-to-OME-Zarr conversion, network copy, and manifest generation.
 
@@ -860,6 +869,8 @@ class BFS2CLI:
             "manifest_logs",
             "FEATURES",
             "features",
+            "CLASSIFICATION",
+            "classifier_predictions",
             "__pycache__",
             "paths_csv",
             "performance_reports",
@@ -1138,13 +1149,15 @@ class BFS2CLI:
                 return []
             items: list[dict] = []
             for label in selected_artifact_items:
-                artifact_path = project_path / label
+                # Strip display-label prefix (e.g. "Features: FEATURES/morphology.csv" -> "FEATURES/morphology.csv")
+                raw = label.split(": ", 1)[-1] if ": " in label else label
+                artifact_path = project_path / raw
                 if artifact_path.exists():
                     items.append(
                         {
                             "name": artifact_path.name,
                             "path": str(artifact_path),
-                            "relative_path": label,
+                            "relative_path": raw,
                             "item_type": "file",
                         }
                     )
@@ -1158,6 +1171,9 @@ class BFS2CLI:
                 _filter_zarr_items(scan_zarr_outputs(str(zarr_output_base), recursive=True))
             )
             artifact_items = _build_artifact_items()
+            if not artifact_items and not selected_artifact_items:
+                # Auto-discover only when no explicit selection was provided
+                artifact_items = self._discover_project_artifacts(project_path)
             copy_items = zarr_items + artifact_items
             if copy_items:
                 print(f"{indent}  Copying {len(copy_items)} item(s) to network...")
@@ -1186,25 +1202,57 @@ class BFS2CLI:
             # Discover non-zarr artifacts (features, classification, tracking CSVs)
             # so they are also catalogued in the manifest.
             artifact_items = _build_artifact_items()
-            if not artifact_items:
-                # Auto-discover artifacts when no explicit selection
+            if not artifact_items and not selected_artifact_items:
+                # Auto-discover only when no explicit selection was provided
                 artifact_items = self._discover_project_artifacts(project_path)
 
             all_manifest_items = zarr_items + artifact_items
             if all_manifest_items:
                 mname = manifest_name or project_path.name
                 ext = ".yaml" if manifest_format == "yaml" else ".csv"
-                out_file = manifest_dir / f"{mname}{ext}"
-                generate_manifest(
-                    zarr_items=all_manifest_items,
-                    output_path=out_file,
-                    format=manifest_format,
-                    network_base_path=network_base if network_base else None,
-                    manifest_name=mname,
-                )
-                print(
-                    f"{indent}  Manifest generated: {out_file} ({len(zarr_items)} zarr + {len(artifact_items)} artifacts)"
-                )
+
+                # Group items for separate manifests based on manifest_grouping
+                groups: dict[str, list[dict]] = {}
+                for item in all_manifest_items:
+                    if manifest_grouping == "per_type":
+                        key = str(item.get("artifact_group") or item.get("item_type") or "output")
+                    else:  # per_scene
+                        key = str(
+                            item.get("scene_name") or Path(str(item.get("relative_path", ""))).parts[0]
+                            if item.get("relative_path")
+                            else "output"
+                        )
+                    groups.setdefault(key, []).append(item)
+
+                if len(groups) <= 1:
+                    # Single group — generate one manifest as before
+                    out_file = manifest_dir / f"{mname}{ext}"
+                    generate_manifest(
+                        zarr_items=all_manifest_items,
+                        output_path=out_file,
+                        format=manifest_format,
+                        network_base_path=network_base if network_base else None,
+                        manifest_name=mname,
+                    )
+                    print(
+                        f"{indent}  Manifest generated: {out_file} ({len(zarr_items)} zarr + {len(artifact_items)} artifacts)"
+                    )
+                else:
+                    for group_name, items in groups.items():
+                        group_label = group_name.replace("/", "_").replace("\\", "_")
+                        group_mname = f"{mname}_{group_label}"
+                        out_file = manifest_dir / f"{group_mname}{ext}"
+                        generate_manifest(
+                            zarr_items=items,
+                            output_path=out_file,
+                            format=manifest_format,
+                            network_base_path=network_base if network_base else None,
+                            manifest_name=group_mname,
+                        )
+                    print(
+                        f"{indent}  Generated {len(groups)} manifests ({manifest_grouping}): "
+                        f"{len(zarr_items)} zarr + {len(artifact_items)} artifacts"
+                    )
             else:
                 print(f"{indent}  Warning: No outputs found for manifest generation")
 
@@ -1251,8 +1299,25 @@ class BFS2CLI:
         # Tracking CSV outputs
         for file_path in sorted(project_path.rglob("*.csv")):
             lower_parts = {part.lower() for part in file_path.parts}
+            # Skip files that belong to performance_reports or configs directories
+            if "performance_reports" in lower_parts or "configs" in lower_parts:
+                continue
             if "track" in lower_parts or any("track" in part for part in lower_parts):
                 _add_file(file_path, "tracking")
+
+        # Performance reports
+        perf_root = project_path / "performance_reports"
+        if perf_root.exists():
+            for file_path in sorted(perf_root.rglob("*")):
+                if file_path.is_file():
+                    _add_file(file_path, "performance_reports")
+
+        # Config files
+        config_root = project_path / "configs"
+        if config_root.exists():
+            for file_path in sorted(config_root.rglob("*")):
+                if file_path.is_file():
+                    _add_file(file_path, "config")
 
         return artifacts
 
@@ -1362,6 +1427,8 @@ class BFS2CLI:
         output_dir: str = "project",
         gpu: bool = True,
         verbose: bool = False,
+        shard_index: int | None = None,
+        num_shards: int | None = None,
     ) -> int:
         """
         Run batch processing from CSV files.
@@ -1383,10 +1450,15 @@ class BFS2CLI:
             output_dir: Base output directory
             gpu: Use GPU acceleration
             verbose: Show detailed output
+            shard_index: Process only shard N of the dataset (0-based).
+                         Auto-detected from BEAKER_REPLICA_RANK env var if not set.
+            num_shards: Total number of shards to split dataset into.
+                        Auto-detected from BEAKER_REPLICA_COUNT env var if not set.
 
         Examples:
             bfs batch params.csv dataset.csv --stages preprocess,segment
             bfs batch processing_parameter.csv dataset_paths.csv --output-dir /data/output
+            bfs batch params.csv dataset.csv --shard-index 0 --num-shards 4
             bfs batch F:\\Project\\configs\\processing_parameters.csv F:\\Project\\paths_csv\\file_list.csv --stages preprocess,segment,features,classify,track,postprocess --output-dir F:\\Project --gpu
 
         Returns:
@@ -1435,6 +1507,23 @@ class BFS2CLI:
             stage_list = [s.strip() for s in stages]
         else:
             stage_list = [s.strip() for s in str(stages).split(",")]
+
+        # --- Dataset sharding for multi-node (Beaker/distributed) ---
+        import os
+
+        if shard_index is None and "BEAKER_REPLICA_RANK" in os.environ:
+            shard_index = int(os.environ["BEAKER_REPLICA_RANK"])
+            num_shards = int(os.environ.get("BEAKER_REPLICA_COUNT", "1"))
+            print(f"  Auto-detected Beaker replica: rank={shard_index}, count={num_shards}")
+
+        if shard_index is not None and num_shards is not None:
+            if shard_index < 0 or shard_index >= num_shards:
+                print(f"Error: shard_index={shard_index} out of range [0, {num_shards})")
+                return 1
+            total_before = len(dataset_df)
+            dataset_df = dataset_df.iloc[shard_index::num_shards].reset_index(drop=True)
+            print(f"  Shard {shard_index}/{num_shards}: processing {len(dataset_df)} of {total_before} files")
+
         total_files = len(dataset_df)
 
         print("\nBatch Processing Configuration:")
@@ -1443,6 +1532,8 @@ class BFS2CLI:
         print(f"  Stages: {', '.join(stage_list)}")
         print(f"  Output: {output_dir}")
         print(f"  GPU: {gpu}")
+        if shard_index is not None:
+            print(f"  Shard: {shard_index}/{num_shards}")
         print()
 
         # Build per-file info list
@@ -1470,18 +1561,33 @@ class BFS2CLI:
         stopped = False
         last_processed_idx = -1
 
+        from .utils.checkpoint import checkpoint_summary, has_checkpoint, write_checkpoint
         from .utils.stop_flag import StopProcessing, clear_stop, is_stop_requested
 
         # Clear any stale stop flag from previous runs
         clear_stop()
+
+        # Report checkpoint status on startup (helps see resume progress)
+        existing_checkpoints = checkpoint_summary(output_dir)
+        if existing_checkpoints:
+            print("  Resuming from checkpoints:")
+            for cp_stage, cp_count in existing_checkpoints.items():
+                print(f"    {cp_stage}: {cp_count} files already done")
 
         for stage in stage_list:
             if stopped or is_stop_requested():
                 print("\n  [STOP] Skipping remaining stages (stop requested)")
                 break
 
+            # Count how many files can be skipped via checkpoints
+            skip_count = sum(1 for info in file_infos if has_checkpoint(output_dir, stage, info["stem"]))
+            remaining = total_files - skip_count
+
             print(f"\n{'=' * 60}")
-            print(f"Stage: {stage} ({total_files} files)")
+            if skip_count > 0:
+                print(f"Stage: {stage} ({remaining} remaining, {skip_count} checkpointed)")
+            else:
+                print(f"Stage: {stage} ({total_files} files)")
             print(f"{'=' * 60}")
 
             for file_idx, info in enumerate(file_infos):
@@ -1494,7 +1600,14 @@ class BFS2CLI:
                     print(f"\n  [{file_idx + 1}/{total_files}] SKIPPED (prior failure): {info['stem']}")
                     continue
 
+                # Skip files that already have a valid checkpoint
+                if has_checkpoint(output_dir, stage, info["stem"]):
+                    if verbose:
+                        print(f"\n  [{file_idx + 1}/{total_files}] SKIPPED (checkpointed): {info['stem']}")
+                    continue
+
                 print(f"\n  [{file_idx + 1}/{total_files}] {stage}: {info['stem']}")
+                _file_start = time.time()
                 try:
                     result = self._run_batch_pipeline(
                         input_path=info["input_path"],
@@ -1515,10 +1628,23 @@ class BFS2CLI:
                         if result.get("predictions_path"):
                             info["predictions_path"] = result["predictions_path"]
                         last_processed_idx = file_idx
+                        # Write atomic checkpoint after successful completion
+                        write_checkpoint(
+                            output_dir,
+                            stage,
+                            info["stem"],
+                            duration_seconds=time.time() - _file_start,
+                        )
                     elif not result:
                         failed_files.add(file_idx)
                     else:
                         last_processed_idx = file_idx
+                        write_checkpoint(
+                            output_dir,
+                            stage,
+                            info["stem"],
+                            duration_seconds=time.time() - _file_start,
+                        )
                 except StopProcessing:
                     print("    [STOP] Processing stopped by user")
                     stopped = True
@@ -2731,6 +2857,7 @@ class BFS2CLI:
                 layer_name_components=_layer_name_components,
                 selected_zarr_dirs=_selected_zarr_dirs,
                 selected_artifact_items=_selected_artifact_items,
+                manifest_grouping=optional_param("post_manifest_grouping", default="per_scene") or "per_scene",
             )
 
             _post_duration = time.perf_counter() - _post_start
@@ -2852,6 +2979,158 @@ class BFS2CLI:
             # Table format
             print(df.to_string(max_rows=limit))
             print(f"\n({len(df)} rows)")
+
+
+class BeakerCommands:
+    """Beaker experiment management for running BFS2 on AI2 clusters.
+
+    Generate, submit, and monitor Beaker experiments that run the same
+    ``bfs batch`` pipeline used locally, with automatic multi-node
+    dataset sharding via replicas.
+
+    Examples:
+        bfs beaker spec params.csv dataset.csv --gpu-count 8 --num-nodes 4
+        bfs beaker submit beaker-spec.yaml --workspace ai2/bfs2
+        bfs beaker status 01HXYZ123
+    """
+
+    def spec(
+        self,
+        params_csv: str = "",
+        dataset_csv: str = "",
+        docker_image: str = "ghcr.io/allencell/bfs2-gpu:latest",
+        cluster: str = "",
+        budget: str = "",
+        gpu_count: int = 8,
+        gpu_type: str = "h100",
+        memory: str = "64GiB",
+        shared_memory: str = "16GiB",
+        cpu_count: float = 32.0,
+        num_nodes: int = 1,
+        stages: str = "preprocess,segment,features,track",
+        output: str = "beaker-spec.yaml",
+        input_data: str = "",
+        input_mount: str = "/input",
+        priority: str = "normal",
+        preemptible: bool = False,
+        description: str = "",
+        timeout_hours: float = 0,
+        max_retries: int = 3,
+    ) -> None:
+        """Generate a Beaker experiment YAML spec.
+
+        Args:
+            params_csv: Beaker dataset ID containing params CSV (or host path).
+            dataset_csv: Beaker dataset ID containing dataset CSV (or host path).
+            docker_image: Docker image tag for BFS2.
+            cluster: Beaker cluster name (e.g. "ai2/jupiter-cirrascale-2").
+            budget: Beaker budget account.
+            gpu_count: GPUs per node.
+            gpu_type: GPU type (h100, a100, etc.).
+            memory: Memory per node.
+            shared_memory: Shared memory per node.
+            cpu_count: CPUs per node.
+            num_nodes: Number of parallel nodes (dataset auto-sharded).
+            stages: Pipeline stages to run.
+            output: Output YAML file path.
+            input_data: Beaker dataset ID, Weka bucket (weka://...), or host path for raw data.
+            input_mount: Mount point for input data.
+            priority: Task priority (normal, high, urgent, low, preemptible).
+            preemptible: Whether the job can be preempted.
+            description: Experiment description.
+            timeout_hours: Max runtime per node in hours (0 = no limit).
+            max_retries: Auto-retries on preemption/failure (0-10, default 3).
+        """
+        from .beaker import BeakerJobConfig, generate_beaker_yaml
+
+        config = BeakerJobConfig(
+            docker_image=docker_image,
+            cluster=cluster,
+            budget=budget or None,
+            priority=priority,
+            preemptible=preemptible,
+            gpu_count=gpu_count,
+            gpu_type=gpu_type,
+            memory=memory,
+            shared_memory=shared_memory,
+            cpu_count=cpu_count,
+            num_replicas=num_nodes,
+            params_csv_source=params_csv,
+            dataset_csv_source=dataset_csv,
+            input_data_source=input_data,
+            input_data_mount=input_mount,
+            stages=stages,
+            description=description,
+            timeout_hours=timeout_hours,
+            max_retries=max_retries if preemptible else 0,
+        )
+
+        out = generate_beaker_yaml(config, Path(output))
+        print(f"Beaker spec written to: {out}")
+        print("\nSubmit with:")
+        print(f"  beaker experiment create {out}")
+        if num_nodes > 1:
+            print(f"\n  ({num_nodes} replicas — dataset will be auto-sharded across nodes)")
+
+    @staticmethod
+    def submit(
+        spec_yaml: str,
+        workspace: str = "",
+        dry_run: bool = False,
+    ) -> None:
+        """Submit a Beaker experiment from a YAML spec.
+
+        Args:
+            spec_yaml: Path to the Beaker experiment YAML spec.
+            workspace: Beaker workspace (overrides default).
+            dry_run: Print the command without executing.
+        """
+        import subprocess
+
+        cmd = ["beaker", "experiment", "create", spec_yaml]
+        if workspace:
+            cmd.extend(["--workspace", workspace])
+
+        print(f"Command: {' '.join(cmd)}")
+
+        if dry_run:
+            print("(dry run — not submitting)")
+            return
+
+        result = subprocess.run(cmd, capture_output=True, text=True)
+        if result.returncode != 0:
+            print(f"Error: {result.stderr.strip()}")
+        else:
+            print(result.stdout.strip())
+
+    @staticmethod
+    def status(experiment_id: str) -> None:
+        """Check the status of a Beaker experiment.
+
+        Args:
+            experiment_id: Beaker experiment ID.
+        """
+        import subprocess
+
+        cmd = ["beaker", "experiment", "get", experiment_id, "--format", "json"]
+        result = subprocess.run(cmd, capture_output=True, text=True)
+        if result.returncode != 0:
+            print(f"Error: {result.stderr.strip()}")
+        else:
+            import json
+
+            try:
+                data = json.loads(result.stdout)
+                if isinstance(data, list):
+                    data = data[0]
+                status = data.get("status", {})
+                print(f"Experiment: {experiment_id}")
+                print(f"  Status: {status.get('current', 'unknown')}")
+                print(f"  Created: {data.get('created', 'unknown')}")
+                if "completed" in status:
+                    print(f"  Completed: {status['completed']}")
+            except (json.JSONDecodeError, KeyError):
+                print(result.stdout)
 
 
 def _install_signal_handlers():

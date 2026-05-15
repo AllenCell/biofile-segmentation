@@ -1715,13 +1715,17 @@ def _process_timepoint_cp_unified(
                     ]
                 elif first_channel_df is not None and mask_only_cols and first_channel_idx is not None:
                     # Copy mask-only columns from the first channel, renaming
-                    # the suffix to match this channel.
+                    # the suffix to match this channel.  Build all at once to
+                    # avoid DataFrame fragmentation warnings.
                     first_suffix = f"_C{first_channel_idx}_{label}"
                     this_suffix = f"_C{ch['idx']}_{label}"
+                    new_cols = {}
                     for col in mask_only_cols:
                         new_col = col.replace(first_suffix, this_suffix)
                         if new_col not in cp_df.columns:
-                            cp_df[new_col] = first_channel_df[col].values
+                            new_cols[new_col] = first_channel_df[col].values
+                    if new_cols:
+                        cp_df = pd.concat([cp_df, pd.DataFrame(new_cols, index=cp_df.index)], axis=1)
 
                 results.append(cp_df)
 
