@@ -170,6 +170,8 @@ it contacts. A 1-voxel dilation of the exterior (basal) and lumen (apical)
 boundaries defines the contact bands; a cell must have ≥ `min_cell_contact_voxels`
 voxels in a band to count as "touching" that surface.
 
+### CSV columns
+
 | Column | Unit | Definition |
 |--------|------|------------|
 | `n_cells` | count | Number of cells classified for this colony (from instance segmentation). |
@@ -179,6 +181,19 @@ voxels in a band to count as "touching" that surface.
 | `frac_neither` | dimensionless | Fraction touching neither surface (fully interior cells). |
 | `stratification_index` | dimensionless | $\text{SI} = 1 - f_\text{both}$. 0 = perfect monolayer; 1 = no cells span both surfaces. |
 | `multilayering_index` | dimensionless | $\text{MI} = f_\text{neither}$. The fraction of cells with no surface contact — the unambiguous multilayering signal. |
+
+### Cell interface mask TIFF
+
+The plugin also writes `<stem>_cell_interface_mask.tif`, a 3D volume where
+each cell is painted with its interface class label:
+
+| Value | Class | Meaning |
+|-------|-------|---------|
+| 0 | background | Not part of any cell |
+| 1 | basal_only | Cell touches exterior surface only |
+| 2 | apical_only | Cell touches lumen surface only |
+| 3 | both | Cell touches both basal and apical surfaces |
+| 4 | neither | Fully interior cell, no surface contact |
 
 ---
 

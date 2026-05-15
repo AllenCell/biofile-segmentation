@@ -59,14 +59,11 @@ Basic visualization::
     state.track_filter_widget = track_widget
 
     # Add to viewer (re-enable floating so panels can be detached)
+    from bfs2.visualization.resolution_scale_widget import _apply_dock_features
+
     for _w, _a in [(pos_widget, 'left'), (track_widget, 'left')]:
         _dw = state.viewer.window.add_dock_widget(_w, area=_a)
-        try:
-            from qtpy.QtWidgets import QDockWidget as _QDW
-
-            _dw.setFeatures(_QDW.DockWidgetFloatable | _QDW.DockWidgetMovable | _QDW.DockWidgetClosable)
-        except Exception:
-            pass
+        _apply_dock_features(_dw)
 
     # Run
     napari.run()
@@ -96,6 +93,7 @@ _LAZY_IMPORTS = {
     "discover_positions_zarr": (".zarr_loaders", "discover_positions_zarr"),
     "read_zarr_metadata": (".zarr_loaders", "read_zarr_metadata"),
     "load_zarr_channel": (".zarr_loaders", "load_zarr_channel"),
+    "load_zarr_channel_multiscale": (".zarr_loaders", "load_zarr_channel_multiscale"),
     "load_position_data_zarr": (".zarr_loaders", "load_position_data_zarr"),
     "find_tracking_json_for_zarr": (".zarr_loaders", "find_tracking_json_for_zarr"),
     "detect_source_type": (".zarr_loaders", "detect_source_type"),
@@ -130,6 +128,10 @@ _LAZY_IMPORTS = {
     # Resolution scale widget
     "ResolutionScaleWidget": (".resolution_scale_widget", "ResolutionScaleWidget"),
     "add_resolution_widget": (".resolution_scale_widget", "add_resolution_widget"),
+    "apply_dock_features_to_all_viewer_docks": (
+        ".resolution_scale_widget",
+        "apply_dock_features_to_all_viewer_docks",
+    ),
     # Annotation widgets
     "AnnotationState": (".annotation_widget", "AnnotationState"),
     "create_annotation_widgets": (".annotation_widget", "create_annotation_widgets"),
@@ -196,6 +198,7 @@ if TYPE_CHECKING:
     from .resolution_scale_widget import (
         ResolutionScaleWidget,
         add_resolution_widget,
+        apply_dock_features_to_all_viewer_docks,
     )
     from .track_coloring import (
         create_colormap_change_callback,
@@ -211,3 +214,4 @@ if TYPE_CHECKING:
         load_additional_layers,
         update_track_filter_choices,
     )
+    from .zarr_loaders import load_zarr_channel_multiscale

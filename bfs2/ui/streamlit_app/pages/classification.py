@@ -769,9 +769,15 @@ def render_launch_annotator_tab(params: dict, project_root: Path):  # pragma: no
                     if predictions_file_path is not None and predictions_file_path.exists():
                         cmd.extend(["--predictions_file", str(predictions_file_path)])
 
-                    # Launch in background with output captured to timestamped log file
+                    # Launch in background with output captured to a
+                    # timestamped log file under performance_reports/
+                    # napari_launch_log/, keeping these alongside other
+                    # pipeline performance artifacts instead of cluttering
+                    # the annotations JSON directory.
                     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-                    log_file = annotations_dir / f"napari_launch_{timestamp}.log"
+                    launch_log_dir = project_root / "performance_reports" / "napari_launch_log"
+                    launch_log_dir.mkdir(parents=True, exist_ok=True)
+                    log_file = launch_log_dir / f"napari_launch_{timestamp}.log"
                     log_fh = open(log_file, "w", encoding="utf-8")
                     try:
                         if platform.system() == "Windows":

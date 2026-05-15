@@ -919,14 +919,9 @@ def add_classification_to_napari(
         area="right",
         name="Cell Classification",
     )
-    try:
-        from qtpy.QtWidgets import QDockWidget
+    from bfs2.visualization.resolution_scale_widget import _apply_dock_features
 
-        dock_widget.setFeatures(
-            QDockWidget.DockWidgetFloatable | QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetClosable
-        )
-    except Exception:
-        pass
+    _apply_dock_features(dock_widget)
     print("[INFO] Added classification dock widget")
     if project_path:
         print(f"[INFO] Project folder: {project_path}")
