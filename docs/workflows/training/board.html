@@ -27,7 +27,7 @@
 <div style="max-width: 1180px; margin: 0 auto; padding: 32px 32px 0;">
   <div class="eyebrow">BFS2 · training</div>
   <h1>Modality-specific training recipes</h1>
-  <p class="lead">7 self-contained recipes, each pinned to one acquisition modality. Pick a card to start, drag it across the board as you progress, and copy the record back into your lab notebook when you're done.</p>
+  <p class="lead">Six self-contained recipes, each pinned to one acquisition modality. Pick a card to start, drag it across the board as you progress, and copy the record back into your lab notebook when you're done.</p>
 </div>
 
 <section class="recipe-board">
@@ -135,23 +135,6 @@
     </p>
   </article>
   
-  <article class="artboard">
-    <span class="tag">spheroid · plugin</span>
-    <div class="stage">
-      <div class="r-plugin">
-  <h3>3D spheroid thickness pipeline with VAST export</h3>
-  <ol>
-    <li>Open the recipe<span>Read the outcome statement and channel layout.</span></li>
-    <li>Load the starter CSV<span>Drop it into the GUI sidebar to seed every page.</span></li>
-    <li>Run on a small ROI<span>Verify the QC outputs before scaling up.</span></li>
-  </ol>
-</div>
-    </div>
-    <p class="rationale">
-      <strong><a href="3d-spheroid-thickness-pipeline.html">3D spheroid thickness pipeline with VAST export</a></strong> — Full pipeline ending in spheroid wall-thickness metrics and OME-Zarr export to a VAST network share.
-    </p>
-  </article>
-  
 </section>
 
 <section style="max-width: 1180px; margin: 56px auto 0; padding: 0 32px;">
@@ -179,7 +162,7 @@
      training.js. The tojson filter handles HTML-script escaping (e.g.
      </script>, U+2028/U+2029) so injection-unsafe characters in any
      future recipe field can't break out of the <script> tag. -->
-<script id="recipes-json" type="application/json">[{"modality": "r-confocal", "runtime": "M", "slug": "40x-spinning-disk-seg-track", "title": "40x 3D spinning-disk confocal — segmentation and tracking"}, {"modality": "r-mitotic", "runtime": "M", "slug": "mitotic-classification", "title": "Cell mitotic classification"}, {"modality": "r-labelfree", "runtime": "M", "slug": "zeiss-20x-labelfree-epithelium", "title": "Zeiss 20x label-free — segmentation, cell count, 3D epithelium thickness"}, {"modality": "r-lls", "runtime": "M", "slug": "lls-seg-track", "title": "Lattice light sheet — segmentation and tracking"}, {"modality": "r-fixed", "runtime": "M", "slug": "fixed-cell-immunostain", "title": "3D fixed-cell immunostain analysis"}, {"modality": "r-plugin", "runtime": "M", "slug": "seg-cell-sorting-plugin", "title": "3D segmentation and cell sorting plugin"}, {"modality": "r-plugin", "runtime": "M", "slug": "3d-spheroid-thickness-pipeline", "title": "3D spheroid thickness pipeline with VAST export"}]</script>
+<script id="recipes-json" type="application/json">[{"modality": "r-confocal", "runtime": "M", "slug": "40x-spinning-disk-seg-track", "title": "40x 3D spinning-disk confocal \u2014 segmentation and tracking"}, {"modality": "r-mitotic", "runtime": "M", "slug": "mitotic-classification", "title": "Cell mitotic classification"}, {"modality": "r-labelfree", "runtime": "M", "slug": "zeiss-20x-labelfree-epithelium", "title": "Zeiss 20x label-free \u2014 segmentation, cell count, 3D epithelium thickness"}, {"modality": "r-lls", "runtime": "M", "slug": "lls-seg-track", "title": "Lattice light sheet \u2014 segmentation and tracking"}, {"modality": "r-fixed", "runtime": "M", "slug": "fixed-cell-immunostain", "title": "3D fixed-cell immunostain analysis"}, {"modality": "r-plugin", "runtime": "M", "slug": "seg-cell-sorting-plugin", "title": "3D segmentation and cell sorting plugin"}]</script>
 <script>
 window.BFS2_RECIPES = JSON.parse(document.getElementById('recipes-json').textContent);
 </script>

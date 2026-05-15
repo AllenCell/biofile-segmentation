@@ -1,7 +1,7 @@
 # Python API and FastAPI Service
 
 <!-- bfs:md-only-banner-start -->
-> 🌐 **Prefer the styled version?** View it rendered: [interactive HTML page](https://allencell.github.io/biofile-segmentation/latest/workflows/python-api-and-service.html). The live [docs site](https://allencell.github.io/biofile-segmentation/workflows/python-api-and-service/) deploys after each merge to `main`.
+> 🌐 **Prefer the styled version?** View it rendered: [interactive HTML page](https://raw.githack.com/derekthirstrup/BFS/main/docs/workflows/python-api-and-service.html). The live [docs site](https://allencell.github.io/biofile-segmentation/workflows/python-api-and-service/) deploys after each merge to `main`.
 <!-- bfs:md-only-banner-end -->
 
 Embed BFS2 in another Python program with the typed `bfs2.api` entry points, or run it as an HTTP service with the FastAPI app under `bfs2/service/app.py`.

@@ -53,7 +53,6 @@ except ImportError:
 def scan_zarr_outputs(
     output_dir: str | Path,
     recursive: bool = True,
-    compute_size: bool = True,
 ) -> list[dict[str, Any]]:
     """
     Scan directory for .zarr outputs and extract metadata.
@@ -64,11 +63,6 @@ def scan_zarr_outputs(
         Directory to scan for .zarr folders
     recursive : bool
         Search recursively in subdirectories
-    compute_size : bool
-        If True, walk every chunk file to compute ``size_mb``. Pyramid
-        OME-Zarr stores can contain tens of thousands of chunk files, so
-        this can be slow. Pass ``False`` for fast UI listings; ``size_mb``
-        will be ``0.0`` and can be recomputed lazily by the caller.
 
     Returns
     -------
@@ -85,32 +79,21 @@ def scan_zarr_outputs(
 
     for zarr_path in output_dir.glob(pattern):
         if zarr_path.is_dir():
-            if compute_size:
-                total_size = sum(f.stat().st_size for f in zarr_path.rglob("*") if f.is_file())
-                size_mb = round(total_size / (1024 * 1024), 2)
-            else:
-                size_mb = 0.0
+            # Calculate approximate size
+            total_size = sum(f.stat().st_size for f in zarr_path.rglob("*") if f.is_file())
+            size_mb = total_size / (1024 * 1024)
 
             zarr_dirs.append(
                 {
                     "name": zarr_path.stem,
                     "path": str(zarr_path),
                     "relative_path": str(zarr_path.relative_to(output_dir)),
-                    "size_mb": size_mb,
+                    "size_mb": round(size_mb, 2),
                     "item_type": "directory",
                 }
             )
 
     return sorted(zarr_dirs, key=lambda x: x["name"])
-
-
-def compute_zarr_size_mb(zarr_path: str | Path) -> float:
-    """Walk a zarr store and return its total size in MB."""
-    path = Path(zarr_path)
-    if not path.is_dir():
-        return 0.0
-    total = sum(f.stat().st_size for f in path.rglob("*") if f.is_file())
-    return round(total / (1024 * 1024), 2)
 
 
 def generate_manifest(
@@ -244,26 +227,13 @@ def generate_manifest(
                     path = to_posix_path(join_paths(network_base_path, item["relative_path"]))
                 else:
                     path = item["path"]
-                # Compute size_mb lazily: scan_zarr_outputs may have skipped the
-                # walk for performance. Only the CSV writer needs accurate sizes.
-                size_mb = item.get("size_mb") or 0
-                if not size_mb:
-                    src = Path(item["path"])
-                    item_type = item.get("item_type", "directory")
-                    try:
-                        if item_type == "directory" and src.is_dir():
-                            size_mb = compute_zarr_size_mb(src)
-                        elif src.is_file():
-                            size_mb = round(src.stat().st_size / (1024 * 1024), 2)
-                    except OSError:
-                        size_mb = 0
                 writer.writerow(
                     [
                         item["name"],
                         path,
                         item.get("item_type", "directory"),
                         item.get("artifact_group", ""),
-                        size_mb,
+                        item["size_mb"],
                         voxel_xy,
                         voxel_z,
                     ]
