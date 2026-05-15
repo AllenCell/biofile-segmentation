@@ -318,6 +318,87 @@ def _cleanup_stale_channels(
                 tif.unlink()
 
 
+def _is_single_z_scene(scene_dir: Path) -> bool:  # pragma: no cover — requires real TIFF I/O
+    """Probe a scene directory to check if TIFFs are single Z-slice (2D).
+
+    Returns True if a sample TIFF has Z<=1, False otherwise or on error.
+    """
+    sample_tifs = sorted(list(scene_dir.glob("*.tif")) + list(scene_dir.glob("*.tiff")))[:1]
+    if not sample_tifs:
+        return False
+    try:
+        import tifffile
+
+        with tifffile.TiffFile(str(sample_tifs[0])) as tif:
+            shape = tif.series[0].shape
+        return len(shape) <= 2 or (len(shape) == 3 and shape[0] == 1)
+    except Exception as e:
+        logger.warning(f"Failed to probe Z-depth from {sample_tifs[0]}: {e}. Assuming 3D.")
+        return False
+
+
+def _run_z_attenuation_or_passthrough(  # pragma: no cover — requires full preprocessing pipeline
+    scene_subdirs: list[Path],
+    za_output: Path,
+    stage: str,
+    z_attenuation_model: str,
+    file_params: dict,
+    gpu_device: int | None,
+) -> None:
+    """Run z-attenuation correction, or pass-through copy for single-Z (2D) data.
+
+    Checks each scene independently so mixed single-Z/multi-Z batches are handled correctly.
+    """
+    import shutil
+
+    from .z_attenuation import run_z_attenuation_correction
+
+    # Parse z-atten channel filter
+    zatt_channels_to_process = None
+    zatt_channels_str = file_params.get("zatt_channels", "all")
+    if zatt_channels_str and str(zatt_channels_str).lower() != "all":
+        try:
+            channel_indices = [int(x.strip()) for x in str(zatt_channels_str).split(",") if x.strip()]
+            zatt_channels_to_process = []
+            for idx in channel_indices:
+                ch_name = file_params.get(f"ch{idx}_name", "")
+                if ch_name:
+                    zatt_channels_to_process.append(ch_name)
+        except (ValueError, TypeError):
+            zatt_channels_to_process = None
+
+    skip_if_exists = str(file_params.get("zatt_skip_if_exists", "True")).lower() in ("true", "1", "yes")
+
+    for scene_dir in scene_subdirs:
+        scene_out = za_output / scene_dir.name
+        scene_out.mkdir(parents=True, exist_ok=True)
+
+        if _is_single_z_scene(scene_dir):
+            # Pass-through copy for 2D data
+            for tif in sorted(list(scene_dir.glob("*.tif")) + list(scene_dir.glob("*.tiff"))):
+                dst = scene_out / tif.name
+                shutil.copy2(tif, dst)
+            logger.info(f"[{stage}] Pass-through copy for 2D data: {scene_dir.name}")
+        else:
+            logger.info(f"[{stage}] Processing: {scene_dir.name}")
+            with bind_gpu_device(gpu_device):
+                run_z_attenuation_correction(
+                    input_dir=str(scene_dir),
+                    output_dir=str(scene_out),
+                    z_model=z_attenuation_model,
+                    use_gpu=str(file_params.get("zatt_use_gpu", "True")).lower() in ("true", "1", "yes"),
+                    max_gain=float(file_params.get("zatt_max_gain", 10.0)),
+                    skip_if_exists=skip_if_exists,
+                    channels_to_process=zatt_channels_to_process,
+                    save_plots=str(file_params.get("zatt_save_plots", "False")).lower() in ("true", "1", "yes"),
+                    save_fits=str(file_params.get("zatt_save_fits", "False")).lower() in ("true", "1", "yes"),
+                    debug_mode=str(file_params.get("debug_mode_preproc", "False")).lower() in ("true", "1", "yes"),
+                    params_dict=file_params,
+                    regenerate_plots_only=str(file_params.get("zatt_regenerate_plots_only", "False")).lower()
+                    in ("true", "1", "yes"),
+                )
+
+
 def run_preprocessing_pipeline(
     input_path: Path | str,
     output_dir: Path,
@@ -1073,8 +1154,6 @@ def _process_single_stage(
 
         # === STAGE: z_attenuation ===
         elif stage == "z_attenuation":
-            from .z_attenuation import run_z_attenuation_correction
-
             # Find input directory from previous stage
             if black_reference and black_reference_mode == "offset":
                 input_base = output_dir / f"FixedOffsetCorrected{suffix}"
@@ -1103,23 +1182,14 @@ def _process_single_stage(
             else:
                 scene_subdirs = all_scene_dirs
 
-            for scene_dir in scene_subdirs:
-                scene_out = za_output / scene_dir.name
-                scene_out.mkdir(parents=True, exist_ok=True)
-
-                logger.info(f"[{stage}] Processing: {scene_dir.name}")
-                with bind_gpu_device(gpu_device):
-                    run_z_attenuation_correction(
-                        input_dir=str(scene_dir),
-                        output_dir=str(scene_out),
-                        z_model=z_attenuation_model,
-                        use_gpu=str(file_params.get("zatt_use_gpu", "True")).lower() in ("true", "1", "yes"),
-                        max_gain=float(file_params.get("zatt_max_gain", 10.0)),
-                        skip_if_exists=True,
-                        params_dict=file_params,
-                        regenerate_plots_only=str(file_params.get("zatt_regenerate_plots_only", "False")).lower()
-                        in ("true", "1", "yes"),
-                    )
+            _run_z_attenuation_or_passthrough(
+                scene_subdirs=scene_subdirs,
+                za_output=za_output,
+                stage=stage,
+                z_attenuation_model=z_attenuation_model,
+                file_params=file_params,
+                gpu_device=gpu_device,
+            )
 
             return {"success": True, "stage": stage}
 
@@ -2772,42 +2842,49 @@ def _process_single_raw_file(
         if not scene_subdirs:
             logger.warning(f"No scene subdirectories found for {file_stem} in {zatt_input}")
 
-        for scene_dir in scene_subdirs:
+        # Per-scene 2D detection and z-attenuation
+        for scene_dir in scene_subdirs:  # pragma: no cover
             scene_out = za_output / scene_dir.name
-
-            # Skip if output already exists and skip_if_exists is True
-            skip_if_exists = (
-                str(params.get("zatt_skip_if_exists", "True")).lower() in ("true", "1", "yes") if params else True
-            )
-            if skip_if_exists and scene_out.exists() and any(scene_out.glob("*.tif")):
-                logger.info(f"Skipping z-attenuation for {scene_dir.name} (output exists)")
-                continue
-
             scene_out.mkdir(parents=True, exist_ok=True)
 
-            run_z_attenuation_correction(
-                input_dir=str(scene_dir),
-                output_dir=str(scene_out),
-                z_model=z_attenuation_model,
-                use_gpu=str(params.get("zatt_use_gpu", "True")).lower() in ("true", "1", "yes") if params else True,
-                max_gain=float(params.get("zatt_max_gain", 10.0)) if params else 10.0,
-                skip_if_exists=skip_if_exists,
-                save_plots=str(params.get("zatt_save_plots", "False")).lower() in ("true", "1", "yes")
-                if params
-                else False,
-                save_fits=str(params.get("zatt_save_fits", "False")).lower() in ("true", "1", "yes")
-                if params
-                else False,
-                debug_mode=str(params.get("debug_mode_preproc", "False")).lower() in ("true", "1", "yes")
-                if params
-                else False,
-                channels_to_process=zatt_channels_to_process,
-                params_dict=params,
-                regenerate_plots_only=str(params.get("zatt_regenerate_plots_only", "False")).lower()
-                in ("true", "1", "yes")
-                if params
-                else False,
-            )
+            if _is_single_z_scene(scene_dir):  # pragma: no cover
+                import shutil
+
+                for tif in sorted(list(scene_dir.glob("*.tif")) + list(scene_dir.glob("*.tiff"))):
+                    dst = scene_out / tif.name
+                    shutil.copy2(tif, dst)
+                logger.info(f"Pass-through copy for 2D data: {scene_dir.name}")
+            else:
+                skip_if_exists = (
+                    str(params.get("zatt_skip_if_exists", "True")).lower() in ("true", "1", "yes") if params else True
+                )
+                if skip_if_exists and scene_out.exists() and any(scene_out.glob("*.tif")):
+                    logger.info(f"Skipping z-attenuation for {scene_dir.name} (output exists)")
+                    continue
+
+                run_z_attenuation_correction(
+                    input_dir=str(scene_dir),
+                    output_dir=str(scene_out),
+                    z_model=z_attenuation_model,
+                    use_gpu=str(params.get("zatt_use_gpu", "True")).lower() in ("true", "1", "yes") if params else True,
+                    max_gain=float(params.get("zatt_max_gain", 10.0)) if params else 10.0,
+                    skip_if_exists=skip_if_exists,
+                    save_plots=str(params.get("zatt_save_plots", "False")).lower() in ("true", "1", "yes")
+                    if params
+                    else False,
+                    save_fits=str(params.get("zatt_save_fits", "False")).lower() in ("true", "1", "yes")
+                    if params
+                    else False,
+                    debug_mode=str(params.get("debug_mode_preproc", "False")).lower() in ("true", "1", "yes")
+                    if params
+                    else False,
+                    channels_to_process=zatt_channels_to_process,
+                    params_dict=params,
+                    regenerate_plots_only=str(params.get("zatt_regenerate_plots_only", "False")).lower()
+                    in ("true", "1", "yes")
+                    if params
+                    else False,
+                )
 
         current_input = za_output
         stages_run.append("z_attenuation")
@@ -3299,17 +3376,24 @@ def _process_tiff_directory(
             zatt_skip = str(params.get("zatt_skip_if_exists", "True")).lower() in ("true", "1", "yes")
 
             if scene_subdirs:
-                # Process each scene subdirectory separately
+                # Process each scene subdirectory (per-scene 2D detection)
                 logger.info(f"Found {len(scene_subdirs)} scene subdirectory(s) to process")
                 for scene_dir in scene_subdirs:
                     scene_out = za_output / scene_dir.name
+                    scene_out.mkdir(parents=True, exist_ok=True)
 
-                    # Skip if output already exists
+                    if _is_single_z_scene(scene_dir):  # pragma: no cover
+                        import shutil
+
+                        for tif in sorted(list(scene_dir.glob("*.tif")) + list(scene_dir.glob("*.tiff"))):
+                            dst = scene_out / tif.name
+                            shutil.copy2(tif, dst)
+                        logger.info(f"Pass-through copy for 2D data: {scene_dir.name}")
+                        continue
+
                     if zatt_skip and scene_out.exists() and any(scene_out.glob("*.tif")):
                         logger.info(f"Skipping z-attenuation for {scene_dir.name} (output exists)")
                         continue
-
-                    scene_out.mkdir(parents=True, exist_ok=True)
 
                     run_z_attenuation_correction(
                         input_dir=str(scene_dir),
@@ -3338,31 +3422,42 @@ def _process_tiff_directory(
                     )
             else:
                 # No scene subdirs - files are directly in current_input
-                run_z_attenuation_correction(
-                    input_dir=str(current_input),
-                    output_dir=str(za_output),
-                    z_model=z_attenuation_model,
-                    use_gpu=str(params.get("zatt_use_gpu", "True")).lower() in ("true", "1", "yes") if params else True,
-                    max_gain=float(params.get("zatt_max_gain", 10.0)) if params else 10.0,
-                    skip_if_exists=str(params.get("zatt_skip_if_exists", "True")).lower() in ("true", "1", "yes")
-                    if params
-                    else True,
-                    save_plots=str(params.get("zatt_save_plots", "False")).lower() in ("true", "1", "yes")
-                    if params
-                    else False,
-                    save_fits=str(params.get("zatt_save_fits", "False")).lower() in ("true", "1", "yes")
-                    if params
-                    else False,
-                    debug_mode=str(params.get("debug_mode_preproc", "False")).lower() in ("true", "1", "yes")
-                    if params
-                    else False,
-                    channels_to_process=zatt_channels_to_process,
-                    params_dict=params,
-                    regenerate_plots_only=str(params.get("zatt_regenerate_plots_only", "False")).lower()
-                    in ("true", "1", "yes")
-                    if params
-                    else False,
-                )
+                if _is_single_z_scene(current_input):  # pragma: no cover
+                    import shutil
+
+                    za_output.mkdir(parents=True, exist_ok=True)
+                    for tif in sorted(list(current_input.glob("*.tif")) + list(current_input.glob("*.tiff"))):
+                        dst = za_output / tif.name
+                        shutil.copy2(tif, dst)
+                    logger.info(f"Pass-through copy for 2D data: {current_input.name}")
+                else:
+                    run_z_attenuation_correction(
+                        input_dir=str(current_input),
+                        output_dir=str(za_output),
+                        z_model=z_attenuation_model,
+                        use_gpu=str(params.get("zatt_use_gpu", "True")).lower() in ("true", "1", "yes")
+                        if params
+                        else True,
+                        max_gain=float(params.get("zatt_max_gain", 10.0)) if params else 10.0,
+                        skip_if_exists=str(params.get("zatt_skip_if_exists", "True")).lower() in ("true", "1", "yes")
+                        if params
+                        else True,
+                        save_plots=str(params.get("zatt_save_plots", "False")).lower() in ("true", "1", "yes")
+                        if params
+                        else False,
+                        save_fits=str(params.get("zatt_save_fits", "False")).lower() in ("true", "1", "yes")
+                        if params
+                        else False,
+                        debug_mode=str(params.get("debug_mode_preproc", "False")).lower() in ("true", "1", "yes")
+                        if params
+                        else False,
+                        channels_to_process=zatt_channels_to_process,
+                        params_dict=params,
+                        regenerate_plots_only=str(params.get("zatt_regenerate_plots_only", "False")).lower()
+                        in ("true", "1", "yes")
+                        if params
+                        else False,
+                    )
             current_input = za_output
             stages_run.append("z_attenuation")
             logger.info(f"Z-attenuation correction complete: {za_output}")
