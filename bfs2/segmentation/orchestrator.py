@@ -3016,7 +3016,7 @@ def run_segmentation(
             if save_preprocess_seg_crops:
                 submit_async_postprocess(
                     save_preprocess_crop,
-                    nuclei_masks.astype(np.uint16),
+                    _narrow_label_dtype(nuclei_masks),
                     output_dir,
                     base_name,
                     f"_nuclei{method_suffix}_masks",
@@ -3306,7 +3306,7 @@ def run_segmentation(
                 if save_preprocess_seg_crops:
                     submit_async_postprocess(
                         save_preprocess_crop,
-                        cyto_masks.astype(np.uint16),
+                        _narrow_label_dtype(cyto_masks),
                         output_dir,
                         base_name,
                         f"_cyto{method_suffix}_masks",
@@ -4179,6 +4179,34 @@ def run_segmentation_batch(
     return processed_count
 
 
+def _narrow_label_dtype(masks: np.ndarray) -> np.ndarray:
+    """Downcast oversized integer label masks to the smallest unsigned dtype
+    that still represents every label without truncation.
+
+    Cellpose 4 sometimes returns label arrays as int32/uint32 even when the
+    final labels fit in 16 bits. Storing them at the wider dtype inflates
+    on-disk size and can trip downstream readers (zarr 3.1 + numpy 2.4 in
+    particular). This helper picks the smallest safe unsigned width based on
+    the actual max label and is a no-op for already-narrow dtypes.
+
+    Negative values cause the array to be returned unchanged so we never
+    silently wrap a signed mask into an unsigned one.
+    """
+    if masks is None or masks.dtype.itemsize <= 2:
+        return masks
+    if masks.size == 0:
+        return masks
+    max_id = int(masks.max())
+    min_id = int(masks.min())
+    if min_id < 0:
+        return masks
+    if max_id < 2**16:
+        return masks.astype(np.uint16)
+    if max_id < 2**32 and masks.dtype != np.uint32:
+        return masks.astype(np.uint32)
+    return masks
+
+
 def save_segmentation_results(
     nuclei_masks: np.ndarray | None,
     cyto_masks: np.ndarray | None,
@@ -4224,6 +4252,8 @@ def save_segmentation_results(
 
     def _save_mask(masks, stem, label):
         """Save a single mask file with zstd compression (zlib fallback)."""
+        masks = _narrow_label_dtype(masks)
+
         out_file = output_dir / f"{stem}_cp_masks.tif"
         safe_path = _win_safe_path(out_file)
         try:
@@ -4233,7 +4263,7 @@ def save_segmentation_results(
             with open(safe_path, "wb") as fh:
                 tifffile.imwrite(fh, masks, compression="zlib", predictor=True)
         file_size_mb = os.path.getsize(safe_path) / (1024**2)
-        logger.info(f"Saved {label} masks: {out_file} ({file_size_mb:.2f} MB)")
+        logger.info(f"Saved {label} masks ({masks.dtype}): {out_file} ({file_size_mb:.2f} MB)")
 
     # Save nuclei and cyto masks in parallel (independent I/O operations)
     # Use a dedicated local executor to avoid contention with _postprocess_executor

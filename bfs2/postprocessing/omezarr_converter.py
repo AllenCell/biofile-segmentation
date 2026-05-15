@@ -2807,6 +2807,68 @@ def _convert_position_to_zarr(
 
     arr_dtype = first_dtype if dtype is None else np.dtype(dtype)
 
+    # Normalize through the type-string round-trip so the dtype's concrete
+    # class matches zarr's registry expectations. NumPy 2.4 added an abstract
+    # ``numpy.dtypes.UIntDType`` wrapper that tifffile sometimes returns for
+    # uint32 TIFFs, and zarr 3.1's dtype registry does a strict
+    # ``type(dtype) is cls.dtype_cls`` identity check against the concrete
+    # ``UInt32DType``, failing with "No Zarr data type found that matches
+    # dtype 'uint32'". ``np.dtype(arr_dtype.str)`` forces construction of
+    # the canonical concrete class and is a no-op for already-canonical
+    # dtypes.
+    arr_dtype = np.dtype(arr_dtype.str)
+
+    # Downcast oversized integer mask dtypes (uint32/int32) to uint16 when ALL
+    # mask files in this position fit in 16 bits. Cellpose 4 sometimes returns
+    # 32-bit masks even when IDs are small; keeping them 32-bit inflates
+    # storage unnecessarily.
+    #
+    # Critical: we must check every file in ``organized``, not just the first.
+    # If file 0 has labels [0..600] but file 1 has labels [0..70000], or any
+    # file is signed and contains negatives, then naively casting them all to
+    # ``arr_dtype`` later will silently truncate / wrap labels.
+    if is_mask and dtype is None and arr_dtype.kind in ("i", "u") and arr_dtype.itemsize > 2:
+        import tifffile as _tf
+
+        global_max = -1
+        global_min = 0
+        all_readable = True
+        for path in organized.values():
+            try:
+                data = _tf.imread(path)
+            except Exception as e:
+                logger.warning(
+                    "Could not read mask file %s to check label range: %s; skipping downcast",
+                    path,
+                    e,
+                )
+                all_readable = False
+                break
+            file_max = int(data.max()) if data.size else 0
+            file_min = int(data.min()) if data.size else 0
+            if file_max > global_max:
+                global_max = file_max
+            if file_min < global_min:
+                global_min = file_min
+
+        if all_readable and global_min >= 0 and 0 <= global_max < 2**16:
+            logger.info(
+                "Mask dtype %s -> uint16 (global label range [%d, %d] fits 16-bit across %d files)",
+                arr_dtype,
+                global_min,
+                global_max,
+                len(organized),
+            )
+            arr_dtype = np.dtype(np.uint16)
+        else:
+            logger.info(
+                "Mask dtype %s preserved (global label range [%d, %d] across %d files)",
+                arr_dtype,
+                global_min,
+                global_max,
+                len(organized),
+            )
+
     # Create output zarr
     root = open_zarr_group(str(out_path), overwrite=True, zarr_format=zarr_format or 2)
 
