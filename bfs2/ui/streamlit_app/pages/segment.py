@@ -522,8 +522,9 @@ def render_input_model_settings(params: dict):
         with col_nuc:
             st.markdown("### Nuclei Segmentation")
 
+            _discovered_nuc = list_cellpose_models("nuclei", _cellpose_model_dir, variant=_cellpose_variant)
             _nuc_options = ensure_option_for_value(
-                list_cellpose_models("nuclei", _cellpose_model_dir, variant=_cellpose_variant),
+                _discovered_nuc,
                 str(get_param(params, "seg_model_nuc", "") or ""),
             )
             _nuc_labels = {value: label for label, value in _nuc_options}
@@ -535,6 +536,16 @@ def render_input_model_settings(params: dict):
                 format_func=lambda v: _nuc_labels.get(v, v),
                 help="Pick a bundled model from the installer's models folder, or keep built-in.",
             )
+            if len(_discovered_nuc) <= 1:
+                _nuc_expected = (
+                    f"{_cellpose_model_dir}/{_cellpose_variant}/nuclei"
+                    if _cellpose_variant
+                    else f"{_cellpose_model_dir}/nuclei"
+                )
+                st.caption(
+                    f"No bundled nuclei models found under `{_nuc_expected}`. "
+                    "See docs/docker-beaker.md for the expected layout."
+                )
 
             seg_methods = ["2d_stitched", "3d_flows"]
             sm.selectbox(
@@ -654,8 +665,9 @@ def render_input_model_settings(params: dict):
         with col_cell:
             st.markdown("### Cell Segmentation")
 
+            _discovered_cell = list_cellpose_models("cell", _cellpose_model_dir, variant=_cellpose_variant)
             _cell_options = ensure_option_for_value(
-                list_cellpose_models("cell", _cellpose_model_dir, variant=_cellpose_variant),
+                _discovered_cell,
                 str(get_param(params, "seg_model_cyto", "") or ""),
             )
             _cell_labels = {value: label for label, value in _cell_options}
@@ -667,6 +679,16 @@ def render_input_model_settings(params: dict):
                 format_func=lambda v: _cell_labels.get(v, v),
                 help="Pick a bundled model from the installer's models folder, or keep built-in.",
             )
+            if len(_discovered_cell) <= 1:
+                _cell_expected = (
+                    f"{_cellpose_model_dir}/{_cellpose_variant}/cell"
+                    if _cellpose_variant
+                    else f"{_cellpose_model_dir}/cell"
+                )
+                st.caption(
+                    f"No bundled cell models found under `{_cell_expected}`. "
+                    "See docs/docker-beaker.md for the expected layout."
+                )
 
             seg_methods = ["2d_stitched", "3d_flows"]
             sm.selectbox(

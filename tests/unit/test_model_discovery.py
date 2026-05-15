@@ -173,16 +173,42 @@ def test_list_cellpose_models_resolves_relative_path_from_cwd(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Relative cellpose_model_dir is resolved against cwd to find bundled models."""
-    bundled_dir = tmp_path / "models" / "cellpose" / "nuclei" / "bundled"
+    bundled_dir = tmp_path / "models" / "segmentation_models" / "nuclei" / "bundled"
     bundled_dir.mkdir(parents=True)
     (bundled_dir / "bundled").write_bytes(b"w")
     monkeypatch.chdir(tmp_path)
 
-    options = list_cellpose_models("nuclei", "models/cellpose")
+    options = list_cellpose_models("nuclei", "models/segmentation_models")
 
     assert [label for label, _ in options] == [
         "(built-in nuclei: cpsam)",
         "nuclei: bundled",
+    ]
+
+
+@pytest.mark.unit
+def test_list_cellpose_models_matches_installer_layout_flat(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Default CSV path ('models/segmentation_models') discovers the layout the installer writes."""
+    base = tmp_path / "models" / "segmentation_models"
+    (base / "nuclei" / "cpsam_20250926_160202").mkdir(parents=True)
+    (base / "nuclei" / "cpsam_20250926_160202" / "cpsam_20250926_160202").write_bytes(b"w")
+    (base / "cell" / "cpsam_20250930_083829").mkdir(parents=True)
+    (base / "cell" / "cpsam_20250930_083829" / "cpsam_20250930_083829").write_bytes(b"w")
+    monkeypatch.chdir(tmp_path)
+
+    nuc = list_cellpose_models("nuclei", "models/segmentation_models")
+    cell = list_cellpose_models("cell", "models/segmentation_models")
+
+    assert [label for label, _ in nuc] == [
+        "(built-in nuclei: cpsam)",
+        "nuclei: cpsam_20250926_160202",
+    ]
+    assert [label for label, _ in cell] == [
+        "(built-in cell: cpsam)",
+        "cell: cpsam_20250930_083829",
     ]
 
 
@@ -396,13 +422,13 @@ def test_bfs2_models_dir_rebases_relative_cellpose_path(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """BFS2_MODELS_DIR env var rebases a relative models/cellpose path to the mount root."""
-    (tmp_path / "cellpose" / "nuclei" / "mounted_model").mkdir(parents=True)
-    (tmp_path / "cellpose" / "nuclei" / "mounted_model" / "weights").write_bytes(b"x")
+    """BFS2_MODELS_DIR env var rebases a relative models/segmentation_models path to the mount root."""
+    (tmp_path / "segmentation_models" / "nuclei" / "mounted_model").mkdir(parents=True)
+    (tmp_path / "segmentation_models" / "nuclei" / "mounted_model" / "weights").write_bytes(b"x")
     monkeypatch.setenv("BFS2_MODELS_DIR", str(tmp_path))
 
     # Even though CWD has no models/, the env var rebases the relative default.
-    options = list_cellpose_models("nuclei", "models/cellpose")
+    options = list_cellpose_models("nuclei", "models/segmentation_models")
 
     labels = [label for label, _ in options]
     assert labels == ["(built-in nuclei: cpsam)", "nuclei: weights"]

@@ -239,9 +239,9 @@ class TestUpdateExistingCloneFallback:
 
 # ---------------------------------------------------------------------------
 # UI launcher CWD tests — bundled Cellpose models live under <bfs_dir>/models
-# and the CSV default cellpose_model_dir is "models/cellpose" (relative). The
-# UI launchers must cd into bfs_dir before starting Streamlit, otherwise the
-# segmentation page only shows the "(built-in)" fallback.
+# and the CSV default cellpose_model_dir is "models/segmentation_models"
+# (relative). The UI launchers must cd into bfs_dir before starting Streamlit,
+# otherwise the segmentation page only shows the "(built-in)" fallback.
 # ---------------------------------------------------------------------------
 
 

@@ -233,7 +233,7 @@ convention so the runtime discovery helpers pick it up automatically:
 
 ```text
 models/
-├── cellpose/
+├── segmentation_models/
 │   ├── {variant}/                      ← e.g. Nikon_40x_WI, ZSD_20x_air
 │   │   ├── nuclei/<model_folder>/...
 │   │   └── cell/<model_folder>/...
@@ -264,7 +264,7 @@ docker run --rm -v ./models:/app/models:ro --entrypoint sh \
 docker run --rm -v ./models:/app/models:ro --entrypoint /app/.venv/bin/python \
     ghcr.io/allencell/bfs2-gpu:latest -c "\
 from bfs2.ui.streamlit_app.model_discovery import discover_cellpose_variants, list_classification_models
-print('cellpose variants:', discover_cellpose_variants('models/cellpose'))
+print('cellpose variants:', discover_cellpose_variants('models/segmentation_models'))
 print('classifiers:', [l for l, _ in list_classification_models('models/classification')])"
 
 # 3. Real batch run, models mounted
@@ -396,7 +396,7 @@ build.
           # Allow models/ into the build context for this run only.
           sed -i '/^models\/$/d' .dockerignore
           aws s3 sync s3://<your-bucket>/bfs2-models/ ./models/ --no-progress
-          test -d ./models/cellpose || { echo "ERR: models/cellpose missing"; exit 1; }
+          test -d ./models/segmentation_models || { echo "ERR: models/segmentation_models missing"; exit 1; }
 
       - name: Build and push (full)
         if: inputs.bake_models == 'true'
