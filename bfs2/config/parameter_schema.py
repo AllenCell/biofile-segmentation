@@ -627,6 +627,23 @@ class ClassificationParameters:
 
 
 # ============================================================================
+# PLUGINS PARAMETERS
+# ============================================================================
+
+
+@dataclass
+class PluginsParameters:
+    """Plugins stage parameters.
+
+    Per-plugin widget values are stored separately under
+    ``plugin_<plugin_id>_<widget_key>`` keys (managed by the plugin classes
+    themselves). This dataclass owns only the stage-level selection.
+    """
+
+    plugin_selected: str = ""  # comma-separated plugin names to run
+
+
+# ============================================================================
 # POSTPROCESSING PARAMETERS
 # ============================================================================
 
@@ -708,6 +725,7 @@ class BFS2Configuration:
     features: FeatureExtractionParameters = field(default_factory=FeatureExtractionParameters)
     visualization: VisualizationParameters = field(default_factory=VisualizationParameters)
     classification: ClassificationParameters = field(default_factory=ClassificationParameters)
+    plugins: PluginsParameters = field(default_factory=PluginsParameters)
     postprocess: PostprocessParameters = field(default_factory=PostprocessParameters)
 
     @classmethod
