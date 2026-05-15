@@ -12,6 +12,12 @@ import fire
 from bfs2.api import load_params_csv
 from bfs2.cli_parity import CSVParityBFS2CLI as _CSVParityBFS2CLI
 from bfs2.cli_parity import _default_param_rows
+from bfs2.config.parameter_schema import CropParameters
+from bfs2.io.filelist_generator import (
+    generate_filelist_from_paths_csv,
+    generate_filelist_from_single_path,
+)
+from bfs2.io.scene_resolver import SceneSelectionError
 
 _RUNTIME_KEYS_TO_CLEAR = (
     "scene",
@@ -230,6 +236,232 @@ class BFS2Console(_CSVParityBFS2CLI):
             gpu=gpu,
             verbose=verbose,
             save_params_csv=save_params_csv,
+        )
+
+    def run(
+        self,
+        path: str = "",
+        paths_csv: str = "",
+        selected: str = "",
+        br_path: str = "",
+        params_csv: str = "",
+        output_dir: str = "project",
+        stages: str = "preprocess,segment,features,classify,track",
+        crop: bool | None = None,
+        crop_percentage: int | None = None,
+        crop_xy_only: bool | None = None,
+        crop_roi_channel: int | None = None,
+        tp_start: int | None = None,
+        tp_end: int | None = None,
+        channels: str = "all",
+        dry_run: bool = False,
+        gpu: bool = True,
+        verbose: bool = False,
+    ) -> int:
+        """Headless filelist+pipeline entrypoint.
+
+        Provide exactly one of:
+            --path PATH        Single multi-scene CZI/ND2 file.
+            --paths-csv PATH   Skeleton CSV listing one or more files in
+                               the ``path`` column. Other columns optional;
+                               anything missing is filled in.
+
+        Auto-generates a fully-populated filelist CSV (one row per scene per
+        file, with 3D bounding-box crop coords when crop is enabled), saves it
+        under ``<output_dir>/paths_csv/file_list_<timestamp>.csv``, and then
+        invokes the existing batch pipeline on a filtered copy that contains
+        only the selected scenes.
+
+        ``--selected`` accepts comma-separated scene names or 0-based indices,
+        e.g. ``--selected "0,2"`` or ``--selected "D9_1,E10_1"``. When omitted,
+        every scene of every file is selected.
+
+        Crop computation honors ``crop_enabled`` from the params CSV; pass
+        ``--crop`` or ``--no-crop`` to override. Pre-computed crop coords in a
+        skeleton CSV row are used as-is and short-circuit recomputation for
+        that file.
+
+        Examples:
+            bfs run --path movie.czi --selected "0,2" \\
+                    --params-csv params.csv --output-dir out/
+            bfs run --paths-csv skeleton.csv --params-csv params.csv \\
+                    --output-dir out/ --crop
+            bfs run --path movie.czi --params-csv params.csv --dry-run
+        """
+        path_str = (path or "").strip()
+        paths_csv_str = (paths_csv or "").strip()
+
+        if bool(path_str) == bool(paths_csv_str):
+            print("Error: Provide exactly one of --path or --paths-csv.")
+            return 1
+
+        params_csv_str = (params_csv or "").strip()
+        if not params_csv_str:
+            print("Error: --params-csv is required.")
+            return 1
+
+        params_csv_path = Path(params_csv_str).expanduser()
+        if not params_csv_path.exists():
+            print(f"Error: Parameters file not found: {params_csv_path}")
+            return 1
+
+        if path_str and not Path(path_str).exists() and "://" not in path_str:
+            print(f"Error: Input file not found: {path_str}")
+            return 1
+        if paths_csv_str and not Path(paths_csv_str).exists():
+            print(f"Error: Skeleton CSV not found: {paths_csv_str}")
+            return 1
+
+        # Migrate before loading so legacy params files yield the same crop
+        # behavior here that downstream `batch()` will see (it migrates too).
+        from .config.params_io import migrate_params_csv
+
+        migrate_params_csv(params_csv_path)
+        params = load_params_csv(str(params_csv_path))
+        crop_params = self._build_crop_params(
+            params,
+            crop=crop,
+            crop_percentage=crop_percentage,
+            crop_xy_only=crop_xy_only,
+            crop_roi_channel=crop_roi_channel,
+        )
+
+        selected_arg = selected.strip() if selected else None
+        br_arg = br_path.strip() if br_path else None
+
+        try:
+            if path_str:
+                result = generate_filelist_from_single_path(
+                    path=path_str,
+                    output_dir=output_dir,
+                    selected=selected_arg,
+                    br_path=br_arg,
+                    crop_params=crop_params,
+                    tp_start=tp_start,
+                    tp_end=tp_end,
+                    channels=channels,
+                )
+            else:
+                result = generate_filelist_from_paths_csv(
+                    paths_csv=paths_csv_str,
+                    output_dir=output_dir,
+                    selected=selected_arg,
+                    br_path=br_arg,
+                    crop_params=crop_params,
+                    tp_start=tp_start,
+                    tp_end=tp_end,
+                    channels=channels,
+                )
+        except SceneSelectionError as exc:
+            print(f"Error: {exc}")
+            return 1
+        except FileNotFoundError as exc:
+            print(f"Error: {exc}")
+            return 1
+        except ValueError as exc:
+            print(f"Error: {exc}")
+            return 1
+
+        print()
+        print(f"  Filelist written: {result.csv_path}")
+        print(f"  Files: {result.n_input_files}")
+        print(f"  Total scenes: {result.n_total_scenes}")
+        print(f"  Selected: {result.n_selected_scenes}")
+        print(f"  Crop computed: {result.n_crop_computed}")
+        if result.n_crop_failed:
+            print(f"  Crop failures: {result.n_crop_failed}")
+            for file_path, scene_idx, msg in result.crop_errors:
+                print(f"    [{Path(file_path).name} S{scene_idx}] {msg}")
+
+        if result.n_selected_scenes == 0:
+            print("Error: No scenes selected; nothing to run.")
+            return 1
+
+        # Always write the filtered CSV so DAG/cluster workflows can consume the
+        # exact batch input artifact, even when --dry-run skips pipeline execution.
+        filtered_df = result.dataframe.loc[result.dataframe["selected"]].reset_index(drop=True)
+        filtered_csv_path = result.csv_path.with_name(result.csv_path.stem + "__filtered" + result.csv_path.suffix)
+        filtered_df.to_csv(filtered_csv_path, index=False)
+        print(f"  Filtered CSV (selected only): {filtered_csv_path}")
+
+        if dry_run:
+            print("\nDry run complete; pipeline NOT executed.")
+            return 0
+
+        return self.batch(
+            params_csv=str(params_csv_path),
+            dataset_csv=str(filtered_csv_path),
+            stages=stages,
+            output_dir=output_dir,
+            gpu=gpu,
+            verbose=verbose,
+        )
+
+    def _build_crop_params(
+        self,
+        params: dict[str, Any],
+        *,
+        crop: bool | None,
+        crop_percentage: int | None,
+        crop_xy_only: bool | None,
+        crop_roi_channel: int | None,
+    ) -> CropParameters:
+        """Compose ``CropParameters`` from the params CSV with CLI overrides applied."""
+        from .config.parameter_schema import CropParameters
+
+        def _truthy(value: Any, fallback: bool) -> bool:
+            if value is None:
+                return fallback
+            if isinstance(value, bool):
+                return value
+            return str(value).strip().lower() in ("true", "1", "yes", "t", "y")
+
+        def _int_or_default(value: Any, fallback: int) -> int:
+            if value is None or value == "":
+                return fallback
+            try:
+                return int(float(value))
+            except (TypeError, ValueError):
+                return fallback
+
+        defaults = CropParameters()
+        crop_enabled_param = _truthy(params.get("crop_enabled"), defaults.crop_enabled)
+        crop_enabled = crop if crop is not None else crop_enabled_param
+
+        return CropParameters(
+            crop_enabled=crop_enabled,
+            crop_percentage=(
+                crop_percentage
+                if crop_percentage is not None
+                else _int_or_default(params.get("crop_percentage"), defaults.crop_percentage)
+            ),
+            crop_xy_only=(
+                crop_xy_only if crop_xy_only is not None else _truthy(params.get("crop_xy_only"), defaults.crop_xy_only)
+            ),
+            crop_use_gpu=_truthy(params.get("crop_use_gpu"), defaults.crop_use_gpu),
+            crop_roi_channel=(
+                crop_roi_channel
+                if crop_roi_channel is not None
+                else _int_or_default(params.get("crop_roi_channel"), defaults.crop_roi_channel)
+            ),
+            crop_min_component_pct=float(
+                params.get("crop_min_component_pct", defaults.crop_min_component_pct) or defaults.crop_min_component_pct
+            ),
+            crop_threshold_mode=str(
+                params.get("crop_threshold_mode", defaults.crop_threshold_mode) or defaults.crop_threshold_mode
+            ),
+            crop_threshold_percentile=float(
+                params.get("crop_threshold_percentile", defaults.crop_threshold_percentile)
+                or defaults.crop_threshold_percentile
+            ),
+            crop_threshold_manual=float(
+                params.get("crop_threshold_manual", defaults.crop_threshold_manual) or defaults.crop_threshold_manual
+            ),
+            crop_use_specific_timepoint=_truthy(
+                params.get("crop_use_specific_timepoint"),
+                defaults.crop_use_specific_timepoint,
+            ),
+            crop_timepoint=_int_or_default(params.get("crop_timepoint"), defaults.crop_timepoint),
         )
 
 

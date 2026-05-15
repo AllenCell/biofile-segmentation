@@ -666,11 +666,18 @@ def main():
     params = get_params()
     sync_widget_state_from_params(params)
 
-    # Render sidebar (widgets created AFTER sync populated session_state)
-    render_sidebar()
+    try:
+        # Render sidebar (widgets created AFTER sync populated session_state)
+        render_sidebar()
 
-    # Render current page
-    render_current_page()
+        # Render current page
+        render_current_page()
+    finally:
+        # All widgets for this run have rendered (or rendering raised) —
+        # release the on_change-write pause set by reload helpers so a
+        # render exception can't leave callbacks paused across reruns.
+        if st.session_state.get("_widget_callbacks_paused", False):
+            st.session_state["_widget_callbacks_paused"] = False
 
 
 if __name__ == "__main__":
