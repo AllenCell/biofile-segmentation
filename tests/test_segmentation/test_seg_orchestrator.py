@@ -187,3 +187,102 @@ class TestNucleiByCell:
 
         assert fragment1_label == 1, "Fragment 1 should be assigned to Cell 1"
         assert fragment2_label == 1, "Fragment 2 should be assigned to Cell 1"
+
+
+# ---------------------------------------------------------------------------
+# Tests for preload_segmentation_models — warmup_torch_device integration
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def fake_cellpose_modules():
+    """Inject a fake cellpose.models into sys.modules for the duration of the test."""
+    import sys
+    from unittest.mock import MagicMock
+
+    fake_model_instance = MagicMock()
+    fake_models = MagicMock()
+    fake_models.CellposeModel.return_value = fake_model_instance
+    fake_cellpose = MagicMock()
+    fake_cellpose.models = fake_models
+
+    originals = {k: sys.modules.get(k) for k in ("cellpose", "cellpose.models")}
+    sys.modules["cellpose"] = fake_cellpose
+    sys.modules["cellpose.models"] = fake_models
+    try:
+        yield fake_models
+    finally:
+        for k, v in originals.items():
+            if v is None:
+                sys.modules.pop(k, None)
+            else:
+                sys.modules[k] = v
+
+
+def _run_preload(params, devices, mock_warmup):
+    from contextlib import contextmanager
+    from unittest.mock import patch
+
+    @contextmanager
+    def fake_bind(dev):
+        yield
+
+    with (
+        patch("bfs2.segmentation.orchestrator.warmup_torch_device", mock_warmup),
+        patch("bfs2.segmentation.orchestrator.bind_gpu_device", fake_bind),
+        patch("bfs2.segmentation.orchestrator.make_torch_device", return_value=None),
+        patch("bfs2.segmentation.orchestrator._maybe_compile_model", side_effect=lambda m, *a, **kw: m),
+    ):
+        from bfs2.segmentation.orchestrator import preload_segmentation_models
+
+        return preload_segmentation_models(params, devices=devices, use_gpu=False)
+
+
+@pytest.mark.unit
+class TestPreloadSegmentationModelsWarmup:
+    """Verify that warmup_torch_device is called for each device during preload."""
+
+    def _make_params(self, run_nuclei=True, run_cyto=False, use_bfloat16=False):
+        return {
+            "seg_run_nuclei": str(run_nuclei),
+            "seg_run_cyto": str(run_cyto),
+            "seg_model_nuc": "nuclei",
+            "seg_model_cyto": "cpsam",
+            "seg_use_bfloat16": str(use_bfloat16),
+        }
+
+    def test_preload_segmentation_models_nuclei_pool_calls_warmup(self, fake_cellpose_modules):
+        """warmup_torch_device is called once per device when loading nuclei pool."""
+        from unittest.mock import MagicMock
+
+        mock_warmup = MagicMock()
+        params = self._make_params(run_nuclei=True, run_cyto=False)
+        _run_preload(params, devices=[], mock_warmup=mock_warmup)
+        mock_warmup.assert_called_once_with(None, use_bfloat16=False)
+
+    def test_preload_segmentation_models_cyto_pool_calls_warmup(self, fake_cellpose_modules):
+        """warmup_torch_device is called once per device when loading cyto pool."""
+        from unittest.mock import MagicMock
+
+        mock_warmup = MagicMock()
+        params = self._make_params(run_nuclei=False, run_cyto=True)
+        _run_preload(params, devices=[], mock_warmup=mock_warmup)
+        mock_warmup.assert_called_once_with(None, use_bfloat16=False)
+
+    def test_preload_segmentation_models_both_pools_calls_warmup_twice(self, fake_cellpose_modules):
+        """warmup_torch_device is called once per device for each pool."""
+        from unittest.mock import MagicMock
+
+        mock_warmup = MagicMock()
+        params = self._make_params(run_nuclei=True, run_cyto=True)
+        _run_preload(params, devices=[], mock_warmup=mock_warmup)
+        assert mock_warmup.call_count == 2
+
+    def test_preload_segmentation_models_bfloat16_enabled_forwards_flag_to_warmup(self, fake_cellpose_modules):
+        """use_bfloat16=True is forwarded to warmup_torch_device."""
+        from unittest.mock import MagicMock
+
+        mock_warmup = MagicMock()
+        params = self._make_params(run_nuclei=True, run_cyto=False, use_bfloat16=True)
+        _run_preload(params, devices=[], mock_warmup=mock_warmup)
+        mock_warmup.assert_called_once_with(None, use_bfloat16=True)
