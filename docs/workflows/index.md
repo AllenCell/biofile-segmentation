@@ -1,7 +1,7 @@
 # Step-by-Step Workflows
 
 <!-- bfs:md-only-banner-start -->
-> 🌐 **Two formats per workflow.** Each guide ships as both Markdown (this view, on GitHub) and a styled HTML page. View the [overview rendered](https://raw.githack.com/derekthirstrup/BFS/main/docs/workflows/home.html) — every workflow link below has a sibling `*.html` next to its `*.md`. The live [docs site](https://allencell.github.io/biofile-segmentation/) deploys after each merge to `main`.
+> 🌐 **Two formats per workflow.** Each guide ships as both Markdown (this view, on GitHub) and a styled HTML page. View the [overview rendered](https://htmlpreview.github.io/?https://github.com/AllenCell/biofile-segmentation/blob/main/docs/workflows/home.html) — every workflow link below has a sibling `*.html` next to its `*.md`. The live [docs site](https://allencell.github.io/biofile-segmentation/) deploys after each merge to `main`.
 <!-- bfs:md-only-banner-end -->
 
 Concrete, end-to-end walkthroughs of the five primary BFS2 workflows. Each guide has two parallel tracks — a click-by-click **GUI track** for bench scientists and a copy-paste **CLI track** for computational users. Pick the workflow that matches your goal, follow it once, and you have a reproducible recipe.
