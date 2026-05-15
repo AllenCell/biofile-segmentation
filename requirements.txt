@@ -15,8 +15,8 @@ attrs==25.1.0
 babel==2.17.0
 backrefs==5.9
 beautifulsoup4==4.14.2
-bioio==3.0.0
-bioio-base==3.0.0
+bioio==3.1.0
+bioio-base==3.1.0
 bioio-czi==2.4.2
 bioio-nd2==1.5.0
 bioio-ome-zarr==1.1.0
