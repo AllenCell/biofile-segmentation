@@ -312,6 +312,11 @@ class BFS2Console(_CSVParityBFS2CLI):
             print(f"Error: Skeleton CSV not found: {paths_csv_str}")
             return 1
 
+        # Migrate before loading so legacy params files yield the same crop
+        # behavior here that downstream `batch()` will see (it migrates too).
+        from .config.params_io import migrate_params_csv
+
+        migrate_params_csv(params_csv_path)
         params = load_params_csv(str(params_csv_path))
         crop_params = self._build_crop_params(
             params,
@@ -368,18 +373,20 @@ class BFS2Console(_CSVParityBFS2CLI):
             for file_path, scene_idx, msg in result.crop_errors:
                 print(f"    [{Path(file_path).name} S{scene_idx}] {msg}")
 
-        if dry_run:
-            print("\nDry run complete; pipeline NOT executed.")
-            return 0
-
         if result.n_selected_scenes == 0:
             print("Error: No scenes selected; nothing to run.")
             return 1
 
+        # Always write the filtered CSV so DAG/cluster workflows can consume the
+        # exact batch input artifact, even when --dry-run skips pipeline execution.
         filtered_df = result.dataframe.loc[result.dataframe["selected"]].reset_index(drop=True)
         filtered_csv_path = result.csv_path.with_name(result.csv_path.stem + "__filtered" + result.csv_path.suffix)
         filtered_df.to_csv(filtered_csv_path, index=False)
         print(f"  Filtered CSV (selected only): {filtered_csv_path}")
+
+        if dry_run:
+            print("\nDry run complete; pipeline NOT executed.")
+            return 0
 
         return self.batch(
             params_csv=str(params_csv_path),
