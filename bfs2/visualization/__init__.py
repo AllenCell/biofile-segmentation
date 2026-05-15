@@ -121,6 +121,9 @@ _LAZY_IMPORTS = {
     "create_track_filter_widget": (".widgets", "create_track_filter_widget"),
     "load_additional_layers": (".widgets", "load_additional_layers"),
     "update_track_filter_choices": (".widgets", "update_track_filter_choices"),
+    # Resolution scale widget
+    "ResolutionScaleWidget": (".resolution_scale_widget", "ResolutionScaleWidget"),
+    "add_resolution_widget": (".resolution_scale_widget", "add_resolution_widget"),
     # Annotation widgets
     "AnnotationState": (".annotation_widget", "AnnotationState"),
     "create_annotation_widgets": (".annotation_widget", "create_annotation_widgets"),
@@ -183,6 +186,10 @@ if TYPE_CHECKING:
         load_lineage_graph_from_json,
         load_position_data,
         load_tracks_from_json,
+    )
+    from .resolution_scale_widget import (
+        ResolutionScaleWidget,
+        add_resolution_widget,
     )
     from .track_coloring import (
         create_colormap_change_callback,

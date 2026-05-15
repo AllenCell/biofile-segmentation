@@ -288,6 +288,17 @@ def main(  # pragma: no cover
     state.viewer.window.add_dock_widget(position_selector_widget, area="left", name="Position Selector")
     state.viewer.window.add_dock_widget(track_filter_widget, area="left", name="Track Filter")
 
+    # Resolution scale widget — lets the user pick which pyramid level
+    # gets rendered in 3D volume mode. napari defaults to the coarsest
+    # level for volumetric rendering, which loses detail.
+    try:
+        from bfs2.visualization.resolution_scale_widget import add_resolution_widget
+
+        add_resolution_widget(state.viewer, area="right")
+        print("[INFO] Resolution scale widget attached")
+    except Exception as e:
+        print(f"[WARN] Could not attach resolution scale widget: {e}")
+
     # Load the first position by default
     if state.available_positions:
         print(f"[INFO] Loading default position: {state.available_positions[0]}")

@@ -41,6 +41,7 @@ import time
 import traceback
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import UTC
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -1511,15 +1512,258 @@ def _get_zarr_storage_format(root: zarr.Group) -> int:
         return 2
 
 
+# ---------------------------------------------------------------------------
+# OME-Zarr v0.5 (NGFF 0.5) metadata builders
+# ---------------------------------------------------------------------------
+
+# The BFS 2.0 intensity pyramid uses an in-memory block reshape+mean
+# downsample (``downsample_volume(method="mean")``), while mask pyramids
+# use nearest-neighbor stride slicing. These values populate the
+# multiscales ``type`` and ``metadata`` fields per NGFF 0.5 recommendations.
+_PYRAMID_TYPE_INTENSITY = "mean"
+_PYRAMID_TYPE_MASK = "nearest"
+
+
+def _get_bfs_version() -> str:
+    """Return the BFS package version, or ``"unknown"`` if unavailable."""
+    try:
+        from bfs2 import __version__  # noqa: PLC0415 — avoid bootstrap cycles
+
+        return str(__version__)
+    except Exception:
+        return "unknown"
+
+
+def build_pyramid_metadata(is_mask: bool) -> tuple[str, dict[str, Any]]:
+    """Return the ``(type, metadata)`` pair for the multiscales entry.
+
+    The ``type`` is the downsampling method name; ``metadata`` describes
+    the implementation (module, version, kwargs) per OME-Zarr v0.5 SHOULD.
+
+    Parameters
+    ----------
+    is_mask : bool
+        ``True`` for integer masks (nearest-neighbor), ``False`` for
+        intensity images (local-mean).
+    """
+    if is_mask:
+        pyramid_type = _PYRAMID_TYPE_MASK
+        kwargs = {"method": "nearest", "factor_per_level": 2}
+    else:
+        pyramid_type = _PYRAMID_TYPE_INTENSITY
+        kwargs = {"method": "mean", "factor_per_level": 2}
+
+    metadata = {
+        "method": "bfs2.postprocessing.omezarr_converter.downsample_volume",
+        "version": _get_bfs_version(),
+        "kwargs": kwargs,
+    }
+    return pyramid_type, metadata
+
+
+def build_omero_channel(
+    *,
+    label: str,
+    dtype: np.dtype,
+    index: int = 0,
+    extra: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build a single ``omero.channels[]`` entry.
+
+    Populates all OME-Zarr SHOULD fields (``color``, ``window``,
+    ``active``, ``blending``, ``coefficient``, ``family``, ``inverted``,
+    ``label``) and merges any extra provenance keys (excitation/emission
+    wavelengths, fluorophore, exposure, detector gain, laser power,
+    pinhole) from ``extra``.
+
+    Parameters
+    ----------
+    label : str
+        Channel label (e.g. ``"preprocessed_S0_C488"``).
+    dtype : np.dtype
+        Array dtype — used to set the ``window.min/max`` range.
+    index : int
+        Channel index (used by the Zen namespace for reproducibility).
+    extra : dict, optional
+        Additional metadata to merge in (fluor, excitation_wavelength,
+        emission_wavelength, exposure_time_ms, detector_gain, laser_power,
+        pinhole_size_um).
+    """
+    if dtype == np.uint8:
+        dtype_min, dtype_max = 0, 255
+    elif dtype == np.uint16:
+        dtype_min, dtype_max = 0, 65535
+    elif dtype == np.uint32:
+        dtype_min, dtype_max = 0, 4294967295
+    else:
+        dtype_min, dtype_max = 0, 65535
+
+    ch: dict[str, Any] = {
+        "active": True,
+        "blending": "additive",
+        "coefficient": 1,
+        "color": _wavelength_to_color(label),
+        "family": "linear",
+        "inverted": False,
+        "label": label,
+        "window": {
+            "start": float(dtype_min),
+            "end": float(dtype_max),
+            "min": float(dtype_min),
+            "max": float(dtype_max),
+        },
+    }
+
+    if extra:
+        # Merge rich CZI fields (excitation_wavelength, emission_wavelength,
+        # fluor, exposure_time_ms, detector_gain, laser_power,
+        # pinhole_size_um, ...). These are permitted by the spec as
+        # additional keys in the channel dict.
+        for key, value in extra.items():
+            if value is None or key in ch:
+                continue
+            ch[key] = value
+
+    ch.setdefault("index", index)
+    return ch
+
+
+def build_bfs_provenance(
+    *,
+    pipeline_steps: list[str] | None = None,
+    source_file: str | None = None,
+    acquisition_date: str | None = None,
+    instrument: str | None = None,
+    objective: str | None = None,
+    processing_date: str | None = None,
+    extra: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build a BFS provenance block for ``attributes.ome.bfs``.
+
+    The OME-Zarr spec permits additional keys under ``attributes``, so
+    this block captures BFS-specific pipeline provenance: version,
+    pipeline steps applied, source file, acquisition instrument, etc.
+    Missing fields are omitted so the JSON stays compact.
+    """
+    from datetime import datetime  # noqa: PLC0415
+
+    block: dict[str, Any] = {"version": _get_bfs_version()}
+    if pipeline_steps:
+        block["pipeline_steps"] = list(pipeline_steps)
+    if source_file is not None:
+        block["source_file"] = source_file
+    if acquisition_date is not None:
+        block["acquisition_date"] = acquisition_date
+    if instrument is not None:
+        block["instrument"] = instrument
+    if objective is not None:
+        block["objective"] = objective
+    block["processing_date"] = processing_date or datetime.now(UTC).isoformat()
+    if extra:
+        for key, value in extra.items():
+            if value is not None and key not in block:
+                block[key] = value
+    return block
+
+
+def _load_source_acquisition_metadata(
+    source_path: str | None,
+) -> tuple[list[dict[str, Any]] | None, dict[str, Any] | None]:
+    """Pull rich per-channel + acquisition metadata from a source CZI or ND2.
+
+    Returns ``(channel_metadata, acquisition_metadata)`` dicts ready to
+    splice into OME-Zarr ``omero.channels[]`` and the ``bfs`` provenance
+    block. Both values are ``None`` when the source is unsupported,
+    missing, or unreadable — callers should fall back to defaults.
+
+    Supported formats: ``.czi`` (Zeiss), ``.nd2`` (Nikon).
+    """
+    if not source_path:
+        return None, None
+
+    path_str = str(source_path)
+    path_lower = path_str.lower()
+
+    if path_lower.endswith(".czi"):
+        return _load_czi_acquisition_metadata(path_str)
+    elif path_lower.endswith(".nd2"):
+        return _load_nd2_acquisition_metadata(path_str)
+    return None, None
+
+
+def _load_czi_acquisition_metadata(
+    path_str: str,
+) -> tuple[list[dict[str, Any]] | None, dict[str, Any] | None]:
+    """Extract acquisition metadata from a Zeiss CZI file."""
+    if not Path(path_str).exists():
+        logger.warning("Source image %s does not exist; skipping channel metadata", path_str)
+        return None, None
+
+    try:
+        from bfs2.io.czi_channel_metadata import extract_czi_metadata  # noqa: PLC0415
+    except ImportError as exc:
+        logger.debug("czi_channel_metadata module unavailable: %s", exc)
+        return None, None
+
+    try:
+        acq = extract_czi_metadata(path_str)
+    except Exception as exc:
+        logger.warning("Could not extract CZI channel metadata from %s: %s", path_str, exc)
+        return None, None
+
+    return _unpack_acquisition_metadata(acq)
+
+
+def _load_nd2_acquisition_metadata(
+    path_str: str,
+) -> tuple[list[dict[str, Any]] | None, dict[str, Any] | None]:
+    """Extract acquisition metadata from a Nikon ND2 file."""
+    if not Path(path_str).exists():
+        logger.warning("Source image %s does not exist; skipping channel metadata", path_str)
+        return None, None
+
+    try:
+        from bfs2.io.nd2_channel_metadata import extract_nd2_metadata  # noqa: PLC0415
+    except ImportError as exc:
+        logger.debug("nd2_channel_metadata module unavailable: %s", exc)
+        return None, None
+
+    try:
+        acq = extract_nd2_metadata(path_str)
+    except Exception as exc:
+        logger.warning("Could not extract ND2 channel metadata from %s: %s", path_str, exc)
+        return None, None
+
+    return _unpack_acquisition_metadata(acq)
+
+
+def _unpack_acquisition_metadata(
+    acq: Any,
+) -> tuple[list[dict[str, Any]] | None, dict[str, Any] | None]:
+    """Convert a *AcquisitionMetadata dataclass to the dicts the converter expects."""
+    channel_meta = [ch.to_dict() for ch in acq.channels] if acq.channels else None
+    acq_dict: dict[str, Any] = {}
+    if acq.objective is not None:
+        acq_dict["objective"] = acq.objective
+    if acq.instrument is not None:
+        acq_dict["instrument"] = acq.instrument
+    if acq.acquisition_date is not None:
+        acq_dict["acquisition_date"] = acq.acquisition_date
+    return channel_meta, (acq_dict or None)
+
+
 def write_ome_metadata(
     root: zarr.Group,
     multiscales: list[dict],
     omero: dict | None = None,
+    *,
+    bfs: dict[str, Any] | None = None,
 ) -> None:
     """Write OME-NGFF metadata, using the correct format for v2 or v3.
 
     For Zarr v2 (NGFF 0.4): metadata is written as top-level attrs.
-    For Zarr v3 (NGFF 0.5): metadata is wrapped under ``root.attrs["ome"]``.
+    For Zarr v3 (NGFF 0.5): metadata is wrapped under ``root.attrs["ome"]``
+    with ``version = "0.5"`` and an optional ``bfs`` provenance block.
     """
     fmt = _get_zarr_storage_format(root)
 
@@ -1532,12 +1776,154 @@ def write_ome_metadata(
         if omero is not None:
             omero_clean = {k: v for k, v in omero.items() if k != "version"}
             ome_attrs["omero"] = omero_clean
+        if bfs is not None:
+            ome_attrs["bfs"] = bfs
         root.attrs["ome"] = ome_attrs
     else:
         # NGFF 0.4: top-level attrs with per-block version
         root.attrs["multiscales"] = multiscales
         if omero is not None:
             root.attrs["omero"] = omero
+        if bfs is not None:
+            root.attrs["bfs"] = bfs
+
+
+def validate_ome_zarr_metadata(zarr_path: str) -> list[str]:
+    """Validate OME-Zarr metadata completeness against NGFF 0.5 SHOULDs.
+
+    Returns a list of warning strings for any missing or malformed fields.
+    An empty list means the metadata is fully compliant with BFS 2.0's
+    enriched OME-Zarr v0.5 profile (all MUST and SHOULD fields plus rich
+    channel provenance).
+
+    This is a best-effort structural check — it does not validate pixel
+    data, dimension shapes, or dtype consistency.
+
+    Parameters
+    ----------
+    zarr_path : str
+        Path to the root ``.zarr`` directory.
+
+    Returns
+    -------
+    list of str
+        One warning per missing/invalid field. Empty if all checks pass.
+    """
+    warnings: list[str] = []
+
+    try:
+        group = zarr.open_group(zarr_path, mode="r")
+    except Exception as exc:
+        return [f"Could not open zarr group at {zarr_path}: {exc}"]
+
+    try:
+        attrs = dict(group.attrs)
+    except Exception as exc:
+        return [f"Could not read group attrs: {exc}"]
+
+    fmt = _get_zarr_storage_format(group)
+
+    if fmt >= 3:
+        ome = attrs.get("ome")
+        if not isinstance(ome, dict):
+            return ["MUST: attributes.ome is missing or not a dict (Zarr v3 / NGFF 0.5)"]
+        if ome.get("version") != "0.5":
+            warnings.append(f"MUST: ome.version is {ome.get('version')!r}, expected '0.5'")
+        multiscales = ome.get("multiscales")
+        omero = ome.get("omero")
+        bfs_block = ome.get("bfs")
+    else:
+        multiscales = attrs.get("multiscales")
+        omero = attrs.get("omero")
+        bfs_block = attrs.get("bfs")
+
+    if not isinstance(multiscales, list) or not multiscales:
+        warnings.append("MUST: multiscales is missing or empty")
+        return warnings
+
+    ms0 = multiscales[0]
+    axes = ms0.get("axes")
+    if not isinstance(axes, list) or not (2 <= len(axes) <= 5):
+        warnings.append("MUST: multiscales[0].axes must be a list of 2-5 entries")
+    else:
+        for ax in axes:
+            if not isinstance(ax, dict) or "name" not in ax or "type" not in ax:
+                warnings.append(f"MUST: axis entry missing name/type: {ax}")
+
+    datasets = ms0.get("datasets")
+    if not isinstance(datasets, list) or not datasets:
+        warnings.append("MUST: multiscales[0].datasets must be non-empty")
+    else:
+        n_axes = len(axes) if isinstance(axes, list) else 5
+        for idx, ds in enumerate(datasets):
+            if not isinstance(ds, dict) or "path" not in ds:
+                warnings.append(f"MUST: datasets[{idx}] missing 'path'")
+                continue
+            cts = ds.get("coordinateTransformations")
+            if not isinstance(cts, list) or not cts:
+                warnings.append(f"MUST: datasets[{idx}].coordinateTransformations missing")
+                continue
+            scale_ct = next((ct for ct in cts if ct.get("type") == "scale"), None)
+            if scale_ct is None:
+                warnings.append(f"MUST: datasets[{idx}] missing a 'scale' transform")
+            else:
+                scale = scale_ct.get("scale")
+                if not isinstance(scale, list) or len(scale) != n_axes:
+                    warnings.append(
+                        f"MUST: datasets[{idx}].scale length {len(scale) if isinstance(scale, list) else 'n/a'} "
+                        f"does not match axes count {n_axes}"
+                    )
+
+    if "name" not in ms0:
+        warnings.append("SHOULD: multiscales[0].name is missing")
+    if "type" not in ms0:
+        warnings.append("SHOULD: multiscales[0].type (downsampling method) is missing")
+    if "metadata" not in ms0:
+        warnings.append("SHOULD: multiscales[0].metadata (downsampling parameters) is missing")
+
+    if isinstance(omero, dict):
+        channels = omero.get("channels")
+        if not isinstance(channels, list) or not channels:
+            warnings.append("SHOULD: omero.channels is missing or empty")
+        else:
+            for idx, ch in enumerate(channels):
+                color = ch.get("color")
+                if not isinstance(color, str) or len(color) != 6:
+                    warnings.append(f"MUST: omero.channels[{idx}].color must be 6-char hex, got {color!r}")
+                window = ch.get("window")
+                if not isinstance(window, dict) or not all(k in window for k in ("min", "max", "start", "end")):
+                    warnings.append(f"MUST: omero.channels[{idx}].window must have min/max/start/end")
+        rdefs = omero.get("rdefs")
+        if not isinstance(rdefs, dict):
+            warnings.append("SHOULD: omero.rdefs is missing")
+    else:
+        warnings.append("SHOULD: omero block is missing (channel display info)")
+
+    if bfs_block is None:
+        warnings.append("INFO: bfs provenance block is missing (BFS 2.0 reproducibility)")
+
+    # Verify each resolution level's zarr.json has dimension_names that
+    # match the multiscales axes. Only applicable to Zarr v3.
+    if fmt >= 3 and isinstance(datasets, list) and isinstance(axes, list):
+        axis_names = [ax["name"] for ax in axes if isinstance(ax, dict) and "name" in ax]
+        for ds in datasets:
+            path = ds.get("path") if isinstance(ds, dict) else None
+            if not path:
+                continue
+            try:
+                arr = group[path]
+            except Exception:
+                warnings.append(f"MUST: level '{path}' is not a zarr array")
+                continue
+            dim_names = getattr(arr.metadata, "dimension_names", None)
+            if dim_names is None:
+                warnings.append(f"MUST: level '{path}' zarr.json missing dimension_names")
+            elif list(dim_names) != axis_names:
+                warnings.append(
+                    f"MUST: level '{path}' dimension_names {list(dim_names)} do not match multiscales axes {axis_names}"
+                )
+
+    return warnings
 
 
 def open_zarr_group(
@@ -2067,6 +2453,8 @@ def convert_folder(
     is_mask: bool = False,
     enable_sharding: bool = False,
     shard_z_blocks: int | None = None,
+    source_image_path: str | None = None,
+    pipeline_steps: list[str] | None = None,
 ) -> dict[str, Any]:
     """
     Convert all matching files in a folder to OME-Zarr.
@@ -2156,6 +2544,12 @@ def convert_folder(
     else:
         voxel_size_um = (voxel_z_um, voxel_xy_um, voxel_xy_um)  # z, y, x
 
+    # Extract rich per-channel metadata from the source CZI (if one is
+    # supplied and accessible). This populates excitation/emission
+    # wavelengths, fluorophores, exposure, detector gain, laser power,
+    # pinhole and acquisition context used by the OME-Zarr writer.
+    channel_metadata, acquisition_metadata = _load_source_acquisition_metadata(source_image_path)
+
     # Parse selections
     chan_list = parse_index_list(channels)
 
@@ -2195,6 +2589,10 @@ def convert_folder(
             is_mask=is_mask,
             enable_sharding=enable_sharding,
             shard_z_blocks=shard_z_blocks,
+            source_image_path=source_image_path,
+            pipeline_steps=pipeline_steps,
+            channel_metadata=channel_metadata,
+            acquisition_metadata=acquisition_metadata,
         )
 
     # Fallback: collect all files and process
@@ -2430,6 +2828,10 @@ def _convert_position_folders(
     is_mask: bool = False,
     enable_sharding: bool = False,
     shard_z_blocks: int | None = None,
+    source_image_path: str | None = None,
+    pipeline_steps: list[str] | None = None,
+    channel_metadata: list[dict[str, Any]] | None = None,
+    acquisition_metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """
     Convert position subfolders to individual OME-Zarr files.
@@ -2479,6 +2881,10 @@ def _convert_position_folders(
                 is_mask=is_mask,
                 enable_sharding=enable_sharding,
                 shard_z_blocks=shard_z_blocks,
+                source_image_path=source_image_path,
+                pipeline_steps=pipeline_steps,
+                channel_metadata=channel_metadata,
+                acquisition_metadata=acquisition_metadata,
             )
 
             if progress_callback:
@@ -2520,6 +2926,10 @@ def _convert_position_folders(
             is_mask=is_mask,
             enable_sharding=enable_sharding,
             shard_z_blocks=shard_z_blocks,
+            source_image_path=source_image_path,
+            pipeline_steps=pipeline_steps,
+            channel_metadata=channel_metadata,
+            acquisition_metadata=acquisition_metadata,
         )
 
         with ThreadPoolExecutor(max_workers=workers) as executor:
@@ -2601,6 +3011,10 @@ def _convert_position_worker(
     is_mask: bool = False,
     enable_sharding: bool = False,
     shard_z_blocks: int | None = None,
+    source_image_path: str | None = None,
+    pipeline_steps: list[str] | None = None,
+    channel_metadata: list[dict[str, Any]] | None = None,
+    acquisition_metadata: dict[str, Any] | None = None,
 ) -> tuple[str, bool, str]:
     """Convert one position folder and return a compact status tuple."""
     _configure_thread_env(blosc_threads=1)
@@ -2658,6 +3072,10 @@ def _convert_position_worker(
             is_mask=is_mask,
             enable_sharding=enable_sharding,
             shard_z_blocks=shard_z_blocks,
+            source_image_path=source_image_path,
+            pipeline_steps=pipeline_steps,
+            channel_metadata=channel_metadata,
+            acquisition_metadata=acquisition_metadata,
         )
         return pos_name, True, f"SUCCESS: {zarr_out_path.name}"
 
@@ -2752,6 +3170,10 @@ def _convert_position_to_zarr(
     is_mask: bool = False,
     enable_sharding: bool = False,
     shard_z_blocks: int | None = None,
+    source_image_path: str | None = None,
+    pipeline_steps: list[str] | None = None,
+    channel_metadata: list[dict[str, Any]] | None = None,
+    acquisition_metadata: dict[str, Any] | None = None,
 ) -> None:
     """
     Convert organized position files to a single OME-Zarr.
@@ -3019,8 +3441,11 @@ def _convert_position_to_zarr(
     else:
         level_shapes = [shape_5d]
 
-    # Build OME-NGFF metadata following bioio spec
-    # Reference: https://github.com/bioio-devs/bioio-ome-zarr
+    # Build OME-NGFF metadata following NGFF 0.5 / bioio spec.
+    # All required MUST, SHOULD, and recommended fields are populated,
+    # plus rich channel provenance from the CZI source file when
+    # ``channel_metadata`` / ``acquisition_metadata`` are supplied.
+    # Reference: https://ngff.openmicroscopy.org/0.5/
     image_name = out_path.stem
 
     # Build base voxel scale (level 0)
@@ -3048,10 +3473,13 @@ def _convert_position_to_zarr(
             ]
         datasets.append({"path": str(lvl_idx), "coordinateTransformations": [{"type": "scale", "scale": scale}]})
 
-    # Build multiscales metadata (OME-NGFF 0.4 spec)
+    # Build multiscales metadata (NGFF 0.5 spec with SHOULD fields populated)
+    pyramid_type, pyramid_meta = build_pyramid_metadata(is_mask=is_mask)
     multiscales_entry = {
         "version": "0.4",
         "name": image_name,
+        "type": pyramid_type,
+        "metadata": pyramid_meta,
         "axes": [
             {"name": "t", "type": "time", "unit": "second"},
             {"name": "c", "type": "channel"},
@@ -3062,7 +3490,7 @@ def _convert_position_to_zarr(
         "datasets": datasets,
     }
 
-    # Build OMERO channel metadata following bioio spec
+    # Build OMERO channel metadata with rich provenance
     labels = channel_labels if channel_labels else list(range(n_channels))
 
     # Build layer name prefix from zarr filename + subfolder if not provided
@@ -3070,41 +3498,28 @@ def _convert_position_to_zarr(
     if layer_name_prefix is None:
         layer_name_prefix = ""
 
-    # Determine contrast limits based on dtype
-    if arr_dtype == np.uint8:
-        dtype_min, dtype_max = 0, 255
-    elif arr_dtype == np.uint16:
-        dtype_min, dtype_max = 0, 65535
-    else:
-        dtype_min, dtype_max = 0, 65535  # Default for other dtypes
+    channel_metadata_by_index: dict[int, dict[str, Any]] = {}
+    if channel_metadata:
+        for idx, entry in enumerate(channel_metadata):
+            if isinstance(entry, dict):
+                channel_metadata_by_index[idx] = entry
 
-    omero_channels = []
-    for label in labels:
+    omero_channels: list[dict[str, Any]] = []
+    for ch_idx, label in enumerate(labels):
         if isinstance(label, (int, np.integer)):
             label_text = f"C{int(label)}"
         else:
             label_text = str(label).strip() or "Channel"
         if layer_name_prefix:
             label_text = f"{layer_name_prefix}_{label_text}"
-        channel_color = _wavelength_to_color(label_text)
-        channel_meta = {
-            "active": True,
-            "blending": "additive",
-            "coefficient": 1,
-            "color": channel_color,
-            "family": "linear",
-            "inverted": False,
-            "label": label_text,
-            "window": {
-                "start": dtype_min,
-                "end": dtype_max,
-                "min": dtype_min,
-                "max": dtype_max,
-            },
-        }
-        omero_channels.append(channel_meta)
 
-    # Build OMERO metadata
+        extra = dict(channel_metadata_by_index.get(ch_idx, {}))
+        # Don't overwrite the layer-friendly label with the raw CZI name —
+        # the converter's label already encodes the pipeline stage.
+        extra.pop("label", None)
+        omero_channels.append(build_omero_channel(label=label_text, dtype=arr_dtype, index=ch_idx, extra=extra))
+
+    # Build OMERO metadata block
     omero_meta = {
         "id": 1,
         "name": image_name,
@@ -3112,7 +3527,18 @@ def _convert_position_to_zarr(
         "channels": omero_channels,
         "rdefs": {"defaultT": 0, "defaultZ": z_size // 2, "model": "color"},
     }
-    write_ome_metadata(root, [multiscales_entry], omero_meta)
+
+    # BFS pipeline provenance block (additional key permitted by spec)
+    acq = acquisition_metadata or {}
+    bfs_block = build_bfs_provenance(
+        pipeline_steps=pipeline_steps,
+        source_file=source_image_path,
+        acquisition_date=acq.get("acquisition_date"),
+        instrument=acq.get("instrument"),
+        objective=acq.get("objective"),
+    )
+
+    write_ome_metadata(root, [multiscales_entry], omero_meta, bfs=bfs_block)
 
     try:
         zarr.consolidate_metadata(root)

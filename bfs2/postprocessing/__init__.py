@@ -17,13 +17,23 @@ from .manifest_generator import (
     generate_manifest,
 )
 from .omezarr_converter import (
+    build_bfs_provenance,
+    build_omero_channel,
+    build_pyramid_metadata,
     convert_folder,
     convert_single_file,
+    validate_ome_zarr_metadata,
+    write_ome_metadata,
 )
 
 __all__ = [
+    "build_bfs_provenance",
+    "build_omero_channel",
+    "build_pyramid_metadata",
     "convert_folder",
     "convert_single_file",
-    "generate_manifest",
     "copy_to_network",
+    "generate_manifest",
+    "validate_ome_zarr_metadata",
+    "write_ome_metadata",
 ]
