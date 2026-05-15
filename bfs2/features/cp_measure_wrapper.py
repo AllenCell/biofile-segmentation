@@ -23,48 +23,6 @@ import numpy as np
 
 logger = logging.getLogger(__name__)
 
-
-def _abort_if_fatal_cuda(exc: BaseException, *, context: str) -> None:
-    """Abort the process if ``exc`` indicates an unrecoverable CUDA state.
-
-    When a kernel performs an out-of-bounds access (``cudaErrorIllegalAddress``)
-    or similar, CUDA marks the entire context as destroyed — every subsequent
-    CUDA call will raise the same error, including ``cp.asarray`` for innocuous
-    host arrays. The surrounding measurement loops historically caught every
-    ``Exception`` and logged a warning, so the pipeline would churn through
-    every remaining scene producing zero-feature rows while masking the real
-    first failure.
-
-    We exit with ``SystemExit`` — it inherits from ``BaseException`` so the
-    broad ``except Exception`` blocks in the measurement try/except ladder
-    won't swallow it, but ``finally`` cleanup still runs.
-    """
-    try:
-        from cupy_backends.cuda.api.runtime import CUDARuntimeError
-    except ImportError:
-        return
-    if not isinstance(exc, CUDARuntimeError):
-        return
-    msg = str(exc).lower()
-    fatal_markers = (
-        "illegal memory access",
-        "cudaerrorillegaladdress",
-        "context is destroyed",
-        "launch failure",
-        "cudaerrorlaunchfailure",
-        "invalid device pointer",
-    )
-    if any(marker in msg for marker in fatal_markers):
-        logger.critical(
-            "Fatal CUDA error during %s: %s. Aborting — the CUDA context is "
-            "corrupted and every subsequent call will fail with the same error.",
-            context,
-            exc,
-            exc_info=True,
-        )
-        raise SystemExit(1) from exc
-
-
 # Check for cp_measure availability
 try:
     from cp_measure.bulk import (
@@ -933,8 +891,7 @@ def run_cp_measurements(
             inverse_map = np.concatenate(
                 (np.array([0], dtype=np.int32), unique_labels_cpu.astype(np.int32, copy=False))
             )
-        except Exception as e:
-            _abort_if_fatal_cuda(e, context="relabel_primary")
+        except Exception:
             # Fallback to CPU if GPU relabel fails
             _use_gpu_relabel = False
 
@@ -964,8 +921,7 @@ def run_cp_measurements(
                 second_inverse_map = np.concatenate(
                     (np.array([0], dtype=np.int32), sm_unique_cpu.astype(np.int32, copy=False))
                 )
-            except Exception as e:
-                _abort_if_fatal_cuda(e, context="relabel_second_mask")
+            except Exception:
                 second_mask_relabeled = second_mask.astype(np.int32)
                 second_mask_relabeled, _, second_inverse_map = relabel_sequential(second_mask_relabeled)
                 second_inverse_map = np.asarray(second_inverse_map)
@@ -1017,8 +973,7 @@ def run_cp_measurements(
                 second_image_gpu = _cp.asarray(second_image_norm)
             if second_mask_relabeled is not None:
                 second_mask_gpu = _cp.asarray(second_mask_relabeled)
-        except Exception as e:
-            _abort_if_fatal_cuda(e, context="gpu_transfer")
+        except Exception:
             mask_gpu = mask_relabeled
             image_gpu = image_norm
             second_image_gpu = second_image_norm
@@ -1055,7 +1010,6 @@ def run_cp_measurements(
         except Exception as e:
             import traceback
 
-            _abort_if_fatal_cuda(e, context="intensity")
             logger.warning(f"Intensity measurement failed: {e}\n{traceback.format_exc()}")
         finally:
             _log_timing("intensity", t_stage)
@@ -1108,7 +1062,6 @@ def run_cp_measurements(
             sizeshape_results = sizeshape_func(mask_gpu, image_gpu, **sizeshape_kwargs)
             results.update(sizeshape_results)
         except Exception as e:
-            _abort_if_fatal_cuda(e, context="sizeshape")
             logger.warning(f"SizeShape measurement failed: {e}")
         finally:
             _log_timing("sizeshape", t_stage)
@@ -1136,7 +1089,6 @@ def run_cp_measurements(
                 except Exception as e:
                     import traceback
 
-                    _abort_if_fatal_cuda(e, context=f"texture_scale_{scale}")
                     sys.stderr.write(f"[error] Texture measurement failed at scale {scale}: {e}\n")
                     sys.stderr.write(traceback.format_exc())
                 finally:
@@ -1155,7 +1107,6 @@ def run_cp_measurements(
             )
             results.update(granularity_results)
         except Exception as e:
-            _abort_if_fatal_cuda(e, context="granularity")
             logger.warning(f"Granularity measurement failed: {e}")
         finally:
             _log_timing("granularity", t_stage)
@@ -1172,7 +1123,6 @@ def run_cp_measurements(
             )
             results.update(radial_results)
         except Exception as e:
-            _abort_if_fatal_cuda(e, context="radial_distribution")
             logger.warning(f"Radial distribution measurement failed: {e}")
         finally:
             _log_timing("radial_distribution", t_stage)
@@ -1187,7 +1137,6 @@ def run_cp_measurements(
             )
             results.update(radial_zern_results)
         except Exception as e:
-            _abort_if_fatal_cuda(e, context="radial_zernikes")
             logger.warning(f"Radial Zernikes measurement failed: {e}")
         finally:
             _log_timing("radial_zernikes", t_stage)
@@ -1205,7 +1154,6 @@ def run_cp_measurements(
             )
             results.update(zernike_results)
         except Exception as e:
-            _abort_if_fatal_cuda(e, context="zernike")
             logger.warning(f"Zernike measurement failed: {e}")
         finally:
             _log_timing("zernike", t_stage)
@@ -1226,7 +1174,6 @@ def run_cp_measurements(
             ferret_results = core_funcs["ferret"](mask_gpu, image_gpu)
             results.update(ferret_results)
         except Exception as e:
-            _abort_if_fatal_cuda(e, context="ferret")
             logger.warning(f"Ferret measurement failed: {e}")
         finally:
             _log_timing("ferret", t_stage)
@@ -1241,7 +1188,6 @@ def run_cp_measurements(
                 pearson_results = coloc_funcs["pearson"](image_gpu, second_image_gpu, mask_gpu)
                 results.update(pearson_results)
             except Exception as e:
-                _abort_if_fatal_cuda(e, context="coloc_pearson")
                 logger.warning(f"Pearson colocalization measurement failed: {e}")
             finally:
                 _log_timing("coloc_pearson", t_stage)
@@ -1257,7 +1203,6 @@ def run_cp_measurements(
                 )
                 results.update(manders_results)
             except Exception as e:
-                _abort_if_fatal_cuda(e, context="coloc_manders")
                 logger.warning(f"Manders colocalization measurement failed: {e}")
             finally:
                 _log_timing("coloc_manders", t_stage)
@@ -1273,7 +1218,6 @@ def run_cp_measurements(
                 )
                 results.update(costes_results)
             except Exception as e:
-                _abort_if_fatal_cuda(e, context="coloc_costes")
                 logger.warning(f"Costes colocalization measurement failed: {e}")
             finally:
                 _log_timing("coloc_costes", t_stage)
@@ -1289,7 +1233,6 @@ def run_cp_measurements(
                 )
                 results.update(rwc_results)
             except Exception as e:
-                _abort_if_fatal_cuda(e, context="coloc_rwc")
                 logger.warning(f"RWC colocalization measurement failed: {e}")
             finally:
                 _log_timing("coloc_rwc", t_stage)
@@ -1302,7 +1245,6 @@ def run_cp_measurements(
                 overlap_results = multi_funcs["overlap"](mask_gpu, second_mask_gpu)
                 results.update(overlap_results)
             except Exception as e:
-                _abort_if_fatal_cuda(e, context="overlap")
                 logger.warning(f"Overlap measurement failed: {e}")
             finally:
                 _log_timing("overlap", t_stage)
@@ -1330,7 +1272,6 @@ def run_cp_measurements(
                     neighbors_results["NeighborLabelIDs"] = remapped
                 results.update(neighbors_results)
             except Exception as e:
-                _abort_if_fatal_cuda(e, context="neighbors")
                 logger.warning(f"Neighbors measurement failed: {e}")
             finally:
                 _log_timing("neighbors", t_stage)
