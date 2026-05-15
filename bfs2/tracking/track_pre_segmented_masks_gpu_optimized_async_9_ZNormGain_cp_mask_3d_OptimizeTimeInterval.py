@@ -425,6 +425,7 @@ Quick “push interval” preset to try
 
 import gc
 import glob
+import importlib.util
 import json
 import logging
 import os
@@ -499,13 +500,11 @@ except Exception as e:
     print(f"Warning: Could not set up termination signal handlers: {e}")
 
 # Try to import GPU-accelerated libraries
-try:
+USE_GPU = importlib.util.find_spec("cupy") is not None
+if USE_GPU:
     import cupy as cp
-    from cupyx.scipy.ndimage import label as cp_label
-    USE_GPU = True
     print("CuPy available: GPU acceleration enabled for mask labeling and regionprops.")
-except ImportError:
-    USE_GPU = False
+else:
     print("CuPy not available: using CPU for all processing.")
 
 try:
@@ -637,6 +636,7 @@ DEBUG_MODE = True              # Enable additional debugging output
 ASYNC_IO = True               # Overlap file I/O with compute
 IO_WORKERS = 2                # Threads for prefetching/async writes
 SOLVER_TIME_LIMIT = 0.1       # Seconds for CP-SAT in global-window mode
+GLOBAL_WINDOW = 0             # Global window (frames); 0 disables sliding-window optimization
 
 # Plausibility and distance gating (new)
 MAX_JUMP_FACTOR = 1.8          # Per-frame 3D jump must be <= this × avg_diameter (fallback to search_radius)
@@ -1792,7 +1792,7 @@ class NucleusTracker:
 
             # Create detailed nuclei CSV
             nuclei_data = []
-            for track_id, nuclei_list in self.tracks.items():
+            for _track_id, nuclei_list in self.tracks.items():
                 for nucleus in nuclei_list:
                     nuclei_data.append({
                         'track_id': nucleus.track_id,
@@ -1879,7 +1879,7 @@ class NucleusTracker:
 
             # Create lineage relationships CSV (for mitosis tracking)
             lineage_data = []
-            for track_id, nuclei_list in self.tracks.items():
+            for _track_id, nuclei_list in self.tracks.items():
                 for nucleus in nuclei_list:
                     if nucleus.parent_id is not None:
                         lineage_data.append({

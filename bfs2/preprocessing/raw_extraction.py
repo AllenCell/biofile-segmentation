@@ -9,7 +9,7 @@ import logging
 import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 import numpy as np
 import tifffile
@@ -73,8 +73,8 @@ def _extract_single_channel_timepoint(
     num_scenes: int,
     crop_enabled: bool,
     crop_params: dict[str, int],
-    apply_offset: Optional[int],
-    br_image: Optional[np.ndarray],
+    apply_offset: int | None,
+    br_image: np.ndarray | None,
     skip_if_exists: bool,
     debug_mode: bool = False,
 ) -> tuple[str, bool]:
@@ -211,9 +211,9 @@ def extract_scenes_to_tiff(
     raw_path: str,
     output_dir: Path,
     params: dict[str, Any],
-    scenes: Optional[str] = None,
-    apply_offset: Optional[int] = None,
-    br_image: Optional[np.ndarray] = None,
+    scenes: str | None = None,
+    apply_offset: int | None = None,
+    br_image: np.ndarray | None = None,
 ) -> None:
     """Extract scenes from raw files to single-channel TIFF Z-stacks.
 

@@ -11,7 +11,6 @@ Lines: 861-983, 1761-2093
 """
 
 import logging
-from typing import Optional
 
 import numpy as np
 
@@ -40,7 +39,7 @@ def compute_intersection_counts_gpu(
     curr_mask: np.ndarray,
     max_prev_label: int,
     max_curr_label: int
-) -> Optional[np.ndarray]:
+) -> np.ndarray | None:
     """Compute intersection counts between two labeled masks on GPU.
 
     Uses CuPy's bincount to efficiently compute voxel overlap between all pairs
@@ -104,7 +103,7 @@ def compute_intersection_counts_cpu(
     curr_mask: np.ndarray,
     max_prev_label: int,
     max_curr_label: int
-) -> Optional[np.ndarray]:
+) -> np.ndarray | None:
     """Compute intersection counts between two labeled masks on CPU.
 
     CPU fallback for compute_intersection_counts_gpu using NumPy.

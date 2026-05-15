@@ -15,7 +15,6 @@ import os
 import re
 from collections import defaultdict
 from pathlib import Path
-from typing import Optional
 
 import numpy as np
 
@@ -29,7 +28,7 @@ except ImportError:
     logger.warning("tifffile not available, mask loading will fail")
 
 
-def parse_filename(filename: str) -> Optional[dict[str, any]]:
+def parse_filename(filename: str) -> dict[str, any] | None:
     """Parse filename to extract position, channel, and timepoint information.
 
     Supports multiple naming conventions:
@@ -127,7 +126,7 @@ def parse_filename(filename: str) -> Optional[dict[str, any]]:
     return None
 
 
-def extract_timepoint_from_filename(filename: str) -> Optional[int]:
+def extract_timepoint_from_filename(filename: str) -> int | None:
     """Extract timepoint number from filename.
 
     Parameters
@@ -221,7 +220,7 @@ def group_files_by_position_and_channel(file_list: list[str]) -> dict[tuple[str,
     return dict(grouped_files)
 
 
-def load_single_mask(file_path: str, debug_mode: bool = False) -> Optional[np.ndarray]:
+def load_single_mask(file_path: str, debug_mode: bool = False) -> np.ndarray | None:
     """Load a single mask file with error handling.
 
     Uses tifffile's memory-mapped reading where possible to reduce I/O overhead.

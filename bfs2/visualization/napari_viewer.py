@@ -19,7 +19,7 @@ from scipy import ndimage
 from .dask_loaders import create_lazy_stack, extract_timepoint, validate_file_alignment
 
 
-def load_tracks_from_json(json_path: str) -> Optional[np.ndarray]:
+def load_tracks_from_json(json_path: str) -> np.ndarray | None:
     """
     Load tracks from tracking_data.json and format for Napari Tracks layer.
 
@@ -169,7 +169,7 @@ def load_lineage_graph_from_json(json_path: str) -> dict[int, list[int]]:
 def extract_tracks_from_masks_fast(
     mask_files: list[str],
     max_timepoints: int = 3
-) -> Optional[np.ndarray]:
+) -> np.ndarray | None:
     """
     Extract track data directly from mask files (fast, limited timepoints).
 
@@ -262,7 +262,7 @@ def extract_tracks_from_masks_fast(
 def discover_channels(
     raw_dir: str,
     mask_dir: str,
-    position: Optional[str] = None
+    position: str | None = None
 ) -> tuple[list[int], list[int]]:
     """
     Discover available image and mask channels by scanning directories.
@@ -377,9 +377,9 @@ def load_position_data(
     raw_dir: str,
     mask_dir: str,
     voxel_size: tuple[float, float, float] = (0.50, 0.16, 0.16),
-    image_channels: Optional[list[int]] = None,
-    mask_channels: Optional[list[int]] = None
-) -> dict[int, tuple[Optional[object], Optional[object], Optional[np.ndarray]]]:
+    image_channels: list[int] | None = None,
+    mask_channels: list[int] | None = None
+) -> dict[int, tuple[object | None, object | None, np.ndarray | None]]:
     """
     Load all data for a specific position using Dask for lazy loading.
 

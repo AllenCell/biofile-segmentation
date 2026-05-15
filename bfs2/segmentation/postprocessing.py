@@ -7,14 +7,13 @@ Original source: lines 1864-2027
 """
 
 import logging
-from typing import Optional
 
 import numpy as np
 
 logger = logging.getLogger(__name__)
 
 
-def ensure_unique_labels(mask: Optional[np.ndarray]) -> Optional[np.ndarray]:
+def ensure_unique_labels(mask: np.ndarray | None) -> np.ndarray | None:
     """
     Ensure that every connected component has a unique label value.
 

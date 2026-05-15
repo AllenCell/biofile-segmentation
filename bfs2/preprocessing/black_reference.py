@@ -43,7 +43,7 @@ import re
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 import numpy as np
 import tifffile
@@ -114,8 +114,8 @@ def read_channel_from_metadata(file_path: Path) -> str:
                         else:
                             channel_idx = 0
                         return f"C{channel_idx}"
-                except ImportError:
-                    raise ValueError("Neither bioio nor nd2reader available for ND2 files")
+                except ImportError as e:
+                    raise ValueError("Neither bioio nor nd2reader available for ND2 files") from e
 
         elif suffix == '.czi':
             # Use aicspylibczi for CZI files
@@ -130,8 +130,8 @@ def read_channel_from_metadata(file_path: Path) -> str:
                 else:
                     channel_idx = 0
                 return f"C{channel_idx}"
-            except ImportError:
-                raise ValueError("aicspylibczi not available for CZI files")
+            except ImportError as e:
+                raise ValueError("aicspylibczi not available for CZI files") from e
 
         elif suffix in ['.tif', '.tiff']:
             # Use tifffile for TIFF files
@@ -341,7 +341,7 @@ def median_project_stack(
             raise ValueError(f"Unsupported file format: {suffix}")
 
     except Exception as e:
-        raise ValueError(f"Failed to median-project {file_path.name}: {e}")
+        raise ValueError(f"Failed to median-project {file_path.name}: {e}") from e
 
 
 def subtract_black_reference(
@@ -496,7 +496,7 @@ def run_black_reference_subtraction(
     in_path: str,
     out_path: str,
     br_auto_detect: bool = True,
-    br_manual_paths: Optional[dict[str, str]] = None,
+    br_manual_paths: dict[str, str] | None = None,
     br_pattern: str = "*_BR*",
     glob: str = "**/*.tif*",
     workers: int = 8,
@@ -879,11 +879,11 @@ def process_single_file_offset(
                             # Assuming single channel, single timepoint
                             raw_stack = np.array([nd2.get_frame_2D(z=z) for z in range(len(nd2))])
                         logger.info(f"Loaded ND2 file with nd2reader: {raw_stack.shape}")
-                    except ImportError:
-                        raise ValueError("Neither bioio nor nd2reader available for ND2 files")
+                    except ImportError as e:
+                        raise ValueError("Neither bioio nor nd2reader available for ND2 files") from e
                 else:
                     logger.error("bioio required for CZI files")
-                    raise ValueError("bioio not available for CZI files")
+                    raise ValueError("bioio not available for CZI files") from None
 
         else:
             # TIFF files
@@ -1137,7 +1137,7 @@ def black_ref_batch_from_csv(
         output_callback(f"[Batch BR] Using {batch_workers} parallel workers")
 
     # Helper function to process a single file
-    def _process_single_file(idx: int, row) -> tuple[int, str, bool, str, Optional[str]]:
+    def _process_single_file(idx: int, row) -> tuple[int, str, bool, str, str | None]:
         """
         Process a single file. Returns (idx, filepath, success, message, output_dir).
         """

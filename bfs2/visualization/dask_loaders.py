@@ -10,7 +10,6 @@ Lines: 151-224
 
 import os
 import re
-from typing import Optional
 
 import dask.array as da
 import numpy as np
@@ -94,7 +93,7 @@ def get_tiff_metadata(filepath: str) -> tuple[tuple, np.dtype]:
         return (101, 1400, 1640), np.uint16
 
 
-def create_lazy_stack(files: list[str]) -> Optional[da.Array]:
+def create_lazy_stack(files: list[str]) -> da.Array | None:
     """
     Create Dask array from TIFF file list using lazy loading.
 

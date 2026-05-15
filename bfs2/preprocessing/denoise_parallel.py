@@ -10,7 +10,7 @@ import logging
 import subprocess
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 from .denoise import check_denoise_output_exists, parse_timepoint_range
 
@@ -25,7 +25,7 @@ except ImportError:
     logger.warning("bioio not available - 'all' channels mode will not work correctly")
 
 
-def get_expected_output_filename(raw_path: str, channel: int, timepoint: int, scene_idx: Optional[int]) -> str:
+def get_expected_output_filename(raw_path: str, channel: int, timepoint: int, scene_idx: int | None) -> str:
     """
     Generate the expected output filename for a denoise task.
 
@@ -50,15 +50,15 @@ def denoise_single_task(
     norm: str,
     p_low: float,
     p_high: float,
-    raw_max: Optional[int] = None,
-    p99: Optional[int] = None,
-    out_min: Optional[float] = None,
-    out_max: Optional[float] = None,
+    raw_max: int | None = None,
+    p99: int | None = None,
+    out_min: float | None = None,
+    out_max: float | None = None,
     black_offset: int = 100,
     eval_mode: str = "slice",
     save_raw: bool = False,
-    scene_idx: Optional[int] = None,
-    cp3_python: Optional[str] = None,
+    scene_idx: int | None = None,
+    cp3_python: str | None = None,
     cp3_env_name: str = "cellpose3",
 ) -> tuple[int, str]:
     """
@@ -228,8 +228,8 @@ def denoise_cp3_parallel(
     raw_path: str,
     output_dir: str,
     params: dict[str, Any],
-    scene_idx: Optional[int] = None,
-    cp3_python: Optional[str] = None,
+    scene_idx: int | None = None,
+    cp3_python: str | None = None,
     cp3_env_name: str = "cellpose3",
     max_workers: int = 4,
     output_callback=None,

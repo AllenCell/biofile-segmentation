@@ -9,7 +9,6 @@ Lines: 1359-1363, 1463-1534
 """
 
 import logging
-from typing import Optional
 
 import numpy as np
 
@@ -30,7 +29,7 @@ def close_gaps_across_skip(
     timepoint_nuclei: dict[int, list],
     tracks_dict: dict[int, list],
     plausibility_check_gap_fn,
-    avg_diameter: Optional[float],
+    avg_diameter: float | None,
     search_radius: float,
     max_volume_ratio: float = 5.0
 ) -> None:

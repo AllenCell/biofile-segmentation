@@ -316,7 +316,7 @@ def extract_metadata(path: str, scene: int | None = None) -> ImageMetadata:
         else:
             bio = BioImage(path)
     except Exception as e:
-        raise ValueError(f"Could not open file {path}: {e}")
+        raise ValueError(f"Could not open file {path}: {e}") from e
 
     # Extract physical pixel sizes
     voxel_sizes = _extract_voxel_sizes(bio, file_type)

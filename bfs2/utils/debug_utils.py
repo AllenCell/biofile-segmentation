@@ -8,8 +8,9 @@ with wall-clock timestamps, durations, and performance metrics.
 import functools
 import logging
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -75,8 +76,8 @@ def log_step(operation_name: str, debug_mode: bool = True):
         logger.info(f"[{timestamp}] {operation_name}")
 
 
-def log_file_io(operation: str, file_path: Path, file_size_mb: Optional[float] = None,
-                duration: Optional[float] = None, debug_mode: bool = True):
+def log_file_io(operation: str, file_path: Path, file_size_mb: float | None = None,
+                duration: float | None = None, debug_mode: bool = True):
     """Log file I/O operation with throughput.
 
     Parameters
@@ -110,7 +111,7 @@ def log_file_io(operation: str, file_path: Path, file_size_mb: Optional[float] =
 
 
 def log_array_operation(operation: str, array_shape: tuple, dtype: str,
-                         duration: Optional[float] = None, debug_mode: bool = True):
+                         duration: float | None = None, debug_mode: bool = True):
     """Log array/image processing operation.
 
     Parameters

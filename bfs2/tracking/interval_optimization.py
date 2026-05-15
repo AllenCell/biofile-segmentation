@@ -9,8 +9,8 @@ Lines: 2941-3133
 """
 
 import logging
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -22,7 +22,7 @@ def evaluate_time_intervals(
     base_interval_minutes: float = 1.0,
     max_skip: int = 5,
     quality_threshold: float = 0.95,
-    progress_callback: Optional[Callable] = None
+    progress_callback: Callable | None = None
 ) -> dict:
     """Evaluate tracking quality across different time sampling intervals.
 

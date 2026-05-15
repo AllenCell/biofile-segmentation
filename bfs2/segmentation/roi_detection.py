@@ -16,7 +16,6 @@ Original source: lines 899-1687
 
 import logging
 from collections import deque
-from typing import Optional
 
 import numpy as np
 
@@ -30,7 +29,7 @@ def calculate_optimal_threshold(
     volume: np.ndarray,
     method: str = "robust",
     roi_percentile_value: float = 95.0
-) -> Optional[float]:
+) -> float | None:
     """
     Calculate optimal threshold using vectorized, sample-based approach.
 
@@ -107,7 +106,7 @@ def calculate_robust_threshold(
     max_foreground_fraction: float = 0.10,
     mad_multiplier: float = 5.0,
     verbose: bool = True
-) -> tuple[Optional[float], str, dict]:
+) -> tuple[float | None, str, dict]:
     """
     Calculate robust threshold for sparse foreground volumes using multiple strategies.
 
@@ -596,7 +595,7 @@ def _slicewise_threshold_cp(vol_gpu) -> float:
 
 def detect_roi_gpu(
     volume: np.ndarray,
-    threshold: Optional[float] = None,
+    threshold: float | None = None,
     padding: tuple[int, int, int] = (5, 20, 20),
     min_size: int = 5000,
     method: str = "robust",
@@ -604,7 +603,7 @@ def detect_roi_gpu(
     roi_skip_first_slice: bool = True,
     roi_top_z_include_margin: int = 2,
     roi_min_component_size: int = 5000
-) -> Optional[tuple[int, int, int, int, int, int]]:
+) -> tuple[int, int, int, int, int, int] | None:
     """
     GPU-accelerated ROI detection using CuPy with multi-component support.
 
@@ -792,7 +791,7 @@ def detect_roi_gpu(
 
 def detect_multi_roi_gpu(
     volume: np.ndarray,
-    threshold: Optional[float] = None,
+    threshold: float | None = None,
     padding: tuple[int, int, int] = (5, 20, 20),
     min_size: int = 5000,
     method: str = "robust",
@@ -942,14 +941,14 @@ def detect_multi_roi_gpu(
 
 def detect_roi_connected_components(
     volume: np.ndarray,
-    threshold: Optional[float] = None,
+    threshold: float | None = None,
     padding: tuple[int, int, int] = (5, 20, 20),
     min_size: int = 100,
     method: str = "robust",
     roi_percentile_value: float = 95.0,
     roi_skip_first_slice: bool = True,
     roi_top_z_include_margin: int = 2
-) -> Optional[tuple[int, int, int, int, int, int]]:
+) -> tuple[int, int, int, int, int, int] | None:
     """
     CPU-based single ROI detection using connected components analysis.
 
@@ -1145,7 +1144,7 @@ def detect_roi_connected_components(
 
 def detect_multi_roi_connected_components(
     volume: np.ndarray,
-    threshold: Optional[float] = None,
+    threshold: float | None = None,
     padding: tuple[int, int, int] = (5, 20, 20),
     min_size: int = 100,
     method: str = "robust",
@@ -1249,7 +1248,7 @@ def detect_multi_roi_connected_components(
 
 def detect_roi_smart(
     volume: np.ndarray,
-    threshold: Optional[float] = None,
+    threshold: float | None = None,
     padding: tuple[int, int, int] = (5, 20, 20),
     min_size: int = 100,
     method: str = "robust",
@@ -1258,7 +1257,7 @@ def detect_roi_smart(
     roi_skip_first_slice: bool = True,
     roi_top_z_include_margin: int = 2,
     roi_min_component_size: int = 5000
-) -> Optional[tuple[int, int, int, int, int, int]]:
+) -> tuple[int, int, int, int, int, int] | None:
     """
     Smart ROI detection that automatically chooses between GPU and CPU.
 
@@ -1349,7 +1348,7 @@ def detect_roi_smart(
 
 def detect_multi_roi_smart(
     volume: np.ndarray,
-    threshold: Optional[float] = None,
+    threshold: float | None = None,
     padding: tuple[int, int, int] = (5, 20, 20),
     min_size: int = 100,
     method: str = "robust",

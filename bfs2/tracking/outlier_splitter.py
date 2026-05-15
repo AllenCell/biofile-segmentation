@@ -15,7 +15,6 @@ Lines: 2667-2688
 """
 
 import logging
-from typing import Optional
 
 import numpy as np
 
@@ -26,7 +25,7 @@ def split_tracks_on_outlier_steps(
     tracks: dict[int, list],
     next_track_id: int,
     k_sigma: float = 4.0,
-    avg_diameter: Optional[float] = None,
+    avg_diameter: float | None = None,
     search_radius: float = 50.0
 ) -> tuple[dict[int, list], int]:
     """Split tracks at single-step outlier displacements.

@@ -23,7 +23,7 @@ Example
 """
 
 import logging
-from typing import Any, Optional
+from typing import Any
 
 import numpy as np
 
@@ -125,7 +125,7 @@ def calculate_test_crop_coords(
     volume: np.ndarray,
     crop_percentage: float,
     crop_xy_only: bool = True,
-    params: Optional[dict[str, Any]] = None
+    params: dict[str, Any] | None = None
 ) -> tuple[tuple[int, ...], tuple[int, ...], tuple[int, ...]]:
     """
     Calculate crop coordinates using GPU bounding box detection.
@@ -210,7 +210,7 @@ def calculate_test_crop_coords(
         roi = detect_roi_gpu(roi_volume, **roi_kwargs)
     except Exception as e:
         logger.error(f"ROI detection failed: {e}")
-        raise RuntimeError(f"Failed to detect ROI for crop calculation: {e}")
+        raise RuntimeError(f"Failed to detect ROI for crop calculation: {e}") from e
 
     # roi format: (z_min, z_max, y_min, y_max, x_min, x_max)
 
