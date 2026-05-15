@@ -28,6 +28,8 @@ import logging
 import math
 import os
 import re
+import threading
+import time
 import warnings
 from dataclasses import dataclass
 from pathlib import Path
@@ -45,6 +47,7 @@ from bfs2.utils.xp import (
 )
 
 logger = logging.getLogger(__name__)
+_MATPLOTLIB_SAVE_LOCK = threading.Lock()
 
 # Known glob patterns for mask TIFFs produced by the BFS2 pipeline, checked
 # in priority order during auto-discovery.  The segmentation stage writes
@@ -413,6 +416,20 @@ class SpheroidThicknessPlugin(BFS2Plugin):
                 ),
             ),
             PluginWidget(
+                key="exclude_edge_colonies",
+                label="Exclude colonies touching the XY edge",
+                widget_type="checkbox",
+                default=False,
+                help=(
+                    "Discard colonies whose voxels touch the ±Y or ±X face "
+                    "of the image volume. These colonies are laterally clipped "
+                    "by the field of view so their shell volume, thickness, "
+                    "and lumen geometry are unreliable. The top and bottom Z "
+                    "planes are ignored because spheroids commonly fill the "
+                    "Z-stack."
+                ),
+            ),
+            PluginWidget(
                 key="opening_radius",
                 label="Morphological Opening Radius",
                 widget_type="number_input",
@@ -640,6 +657,7 @@ class SpheroidThicknessPlugin(BFS2Plugin):
         min_cell_contact_voxels = int(params.get("min_cell_contact_voxels", 3))
         use_gpu_value = str(params.get("use_gpu", "auto")).strip().lower() or "auto"
         min_colony_volume_um3 = float(params.get("min_colony_volume_um3", 1000))
+        exclude_edge_colonies = bool(params.get("exclude_edge_colonies", False))
         opening_radius = int(params.get("opening_radius", 0))
         fill_holes_2d = bool(params.get("fill_holes_2d", False))
         max_gap_area_um2 = float(params.get("max_gap_area_um2", 10.0))
@@ -700,6 +718,7 @@ class SpheroidThicknessPlugin(BFS2Plugin):
                     min_cell_contact_voxels=min_cell_contact_voxels,
                     use_gpu=use_gpu_value,
                     min_colony_volume_um3=min_colony_volume_um3,
+                    exclude_edge_colonies=exclude_edge_colonies,
                     opening_radius=opening_radius,
                     fill_holes_2d=fill_holes_2d,
                     channel_filter=channel_filter,
@@ -729,6 +748,7 @@ class SpheroidThicknessPlugin(BFS2Plugin):
                     min_cell_contact_voxels=min_cell_contact_voxels,
                     use_gpu=use_gpu_value,
                     min_colony_volume_um3=min_colony_volume_um3,
+                    exclude_edge_colonies=exclude_edge_colonies,
                     opening_radius=opening_radius,
                     fill_holes_2d=fill_holes_2d,
                     max_gap_area_um2=max_gap_area_um2,
@@ -1362,6 +1382,13 @@ def _build_classification_volume(
         # Crop to bounding box with padding so binary_fill_holes isn't
         # defeated by the colony touching the array border.
         slz, sly, slx = _label_bbox(colony_full, pad=2)
+        crop_shape = (slz.stop - slz.start, sly.stop - sly.start, slx.stop - slx.start)
+        logger.info(
+            "_build_classification_volume: colony %d crop=%s (%d voxels)",
+            lid,
+            crop_shape,
+            int(crop_shape[0]) * int(crop_shape[1]) * int(crop_shape[2]),
+        )
         colony_crop = _fill_small_holes_per_slice(colony_full[slz, sly, slx], max_hole_area=max_gap_area)
         # Use pre-exclusion union (if provided) so apoptotic-cell-shaped
         # holes don't leak lumen_fill to the exterior.
@@ -1390,6 +1417,14 @@ def _build_classification_volume(
         out_crop[lumen_crop] = 2
         out[slz, sly, slx] = out_crop
 
+        # Drop per-colony device arrays before the next iteration so
+        # the cupy default pool can reclaim them; otherwise each
+        # ~150M-voxel bool crop stays allocated across all N colonies.
+        try:
+            del colony_full, colony_crop, lumen_crop, lumen_src, out_crop
+        except Exception:
+            pass
+
     return out
 
 
@@ -1406,6 +1441,12 @@ def _save_classification_volume(
 
     Returns the output path.
     """
+    # Classification export is debug/visualisation output, not the hot
+    # quantitative path. Always run it on CPU so a second large GPU crop
+    # does not overlap the main metrics pass and spike device memory.
+    labels = asnumpy(labels)
+    if lumen_reference_union is not None:
+        lumen_reference_union = asnumpy(lumen_reference_union)
     volume = _build_classification_volume(
         labels,
         max_gap_area=max_gap_area,
@@ -1911,6 +1952,26 @@ def _load_cells_csv(path: str | None) -> dict[int, float]:
 # ---------------------------------------------------------------------------
 
 
+def _find_edge_touching_labels(colony_labels: np.ndarray) -> set[int]:
+    """Return colony label IDs whose voxels touch an ±Y or ±X volume face.
+
+    Only the four lateral (XY) faces are checked; the ±Z faces are skipped
+    because spheroids routinely span the entire Z-stack and would otherwise
+    always be flagged. Background (0) is excluded.
+    """
+    faces = (
+        colony_labels[:, 0, :],
+        colony_labels[:, -1, :],
+        colony_labels[:, :, 0],
+        colony_labels[:, :, -1],
+    )
+    edge_ids: set[int] = set()
+    for face in faces:
+        unique = asnumpy(get_array_module_from_array(face).unique(face))
+        edge_ids.update(int(v) for v in unique if int(v) != 0)
+    return edge_ids
+
+
 def _label_bbox(mask: np.ndarray, pad: int = 2) -> tuple[slice, slice, slice]:
     coords = np.argwhere(mask)
     z0, y0, x0 = coords.min(axis=0)
@@ -2084,6 +2145,7 @@ def _fill_small_holes_per_slice(
 def _find_lumen(
     mask: np.ndarray,
     min_lumen_voxels: int = 0,
+    cpu_fallback: bool = False,
 ) -> np.ndarray:
     """Return the interior cavity (lumen) of a hollow shell.
 
@@ -2110,27 +2172,178 @@ def _find_lumen(
     """
     from scipy import ndimage as _ndi_cpu
 
-    xp = get_array_module_from_array(mask)
-    mask_np = asnumpy(mask)
+    xp_in = get_array_module_from_array(mask)
+    shape = tuple(int(s) for s in mask.shape)
+    nvox = int(shape[0]) * int(shape[1]) * int(shape[2])
 
+    # For large volumes, route the entire binary_fill_holes + CC-filter
+    # pipeline through GPU (cupyx.scipy.ndimage). scipy.ndimage's CPU
+    # binary_fill_holes is iterative and costs minutes on >100M-voxel
+    # volumes; the GPU CC-based equivalent finishes in seconds.
+    LARGE_VOXEL_THRESHOLD = 50_000_000
+    use_gpu = xp_in is not np
+    gpu_xp = xp_in if use_gpu else None
+    # ``cpu_fallback=True`` signals that the caller deliberately spilled to
+    # CPU to cap GPU peak memory; re-routing back to GPU here would negate
+    # that safety mechanism, so skip the CPU→GPU promotion in that case.
+    if not cpu_fallback and not use_gpu and nvox >= LARGE_VOXEL_THRESHOLD:
+        try:
+            import cupy as _cp  # noqa: PLC0415
+
+            gpu_xp = _cp
+            use_gpu = True
+        except Exception as exc:
+            logger.info(
+                "_find_lumen: cupy unavailable for %d-voxel fill-holes (%s); using CPU scipy.ndimage.binary_fill_holes",
+                nvox,
+                exc,
+            )
+
+    if use_gpu and gpu_xp is not None:
+        return _find_lumen_gpu(mask, gpu_xp, nvox, shape, min_lumen_voxels)
+
+    t0 = time.perf_counter()
+    mask_np = asnumpy(mask)
+    logger.info(
+        "_find_lumen: asnumpy shape=%s nvox=%d nnz=%d in %.2fs",
+        shape,
+        nvox,
+        int(mask_np.sum()),
+        time.perf_counter() - t0,
+    )
+
+    t0 = time.perf_counter()
     solid_np = _ndi_cpu.binary_fill_holes(mask_np)
+    logger.info(
+        "_find_lumen: CPU binary_fill_holes done in %.2fs (shape=%s)",
+        time.perf_counter() - t0,
+        shape,
+    )
     lumen_np = solid_np & ~mask_np
 
     if not lumen_np.any():
-        return xp.asarray(lumen_np) if xp is not np else lumen_np
+        return xp_in.asarray(lumen_np) if xp_in is not np else lumen_np
 
     # Discard small artefact CCs (residual inter-cell pockets) while
     # keeping all genuine lumen cavities above the size threshold.
     if min_lumen_voxels > 0:
+        t0 = time.perf_counter()
         cc, n_cc = _ndi_cpu.label(lumen_np)
         if n_cc > 0:
             sizes = np.bincount(cc.ravel())
-            sizes[0] = 0  # ignore background
+            sizes[0] = 0
             keep = sizes >= min_lumen_voxels
             keep[0] = False
             lumen_np = keep[cc]
+        logger.info(
+            "_find_lumen: CPU CC-filter (n_cc=%d, min=%d, nvox=%d) done in %.2fs",
+            int(n_cc),
+            int(min_lumen_voxels),
+            nvox,
+            time.perf_counter() - t0,
+        )
 
-    return xp.asarray(lumen_np) if xp is not np else lumen_np
+    return xp_in.asarray(lumen_np) if xp_in is not np else lumen_np
+
+
+def _find_lumen_gpu(
+    mask: np.ndarray,
+    gpu_xp: Any,
+    nvox: int,
+    shape: tuple[int, ...],
+    min_lumen_voxels: int,
+) -> np.ndarray:
+    """GPU-vectorised lumen detection via connected-components fill-holes.
+
+    Avoids scipy's CPU ``binary_fill_holes`` (iterative, minutes on
+    >100M-voxel volumes). Instead: pad with a 1-voxel background border,
+    label the complement with 6-connectivity, and treat everything NOT in
+    the border-touching CC as interior hole. Then (optionally) drop small
+    CC artefacts from the lumen.
+    """
+    xp_in = get_array_module_from_array(mask)
+    gpu_xndi = get_scipy_ndimage(gpu_xp.zeros(1, dtype=bool))
+
+    t0 = time.perf_counter()
+    mask_dev = gpu_xp.asarray(mask)
+    logger.info(
+        "_find_lumen[GPU]: upload shape=%s nvox=%d in %.2fs",
+        shape,
+        nvox,
+        time.perf_counter() - t0,
+    )
+
+    t0 = time.perf_counter()
+    z, y, x = int(shape[0]), int(shape[1]), int(shape[2])
+    padded = gpu_xp.zeros((z + 2, y + 2, x + 2), dtype=bool)
+    padded[1:-1, 1:-1, 1:-1] = mask_dev
+    inv = ~padded
+    structure = gpu_xndi.generate_binary_structure(3, 1)
+    cc, n_cc = gpu_xndi.label(inv, structure=structure)
+    # The CC containing the padded border [0,0,0] is the exterior.
+    border_label = int(cc[0, 0, 0])
+    filled = cc != border_label
+    lumen_dev = filled[1:-1, 1:-1, 1:-1] & ~mask_dev
+    logger.info(
+        "_find_lumen[GPU]: CC-based fill_holes done in %.2fs (n_cc=%d)",
+        time.perf_counter() - t0,
+        int(n_cc),
+    )
+
+    # Release the large intermediates we no longer need before the
+    # CC-filter step — cupy's memory pool keeps freed blocks in-device
+    # but at least marks them reusable, preventing the per-colony
+    # working set from growing unboundedly.
+    del padded, inv, cc, filled
+
+    if min_lumen_voxels > 0 and bool(lumen_dev.any()):
+        t0 = time.perf_counter()
+        cc_l, n_cc_l = gpu_xndi.label(lumen_dev, structure=structure)
+        if n_cc_l > 0:
+            sizes = gpu_xp.bincount(cc_l.ravel(), minlength=int(n_cc_l) + 1)
+            sizes[0] = 0
+            keep = sizes >= min_lumen_voxels
+            keep[0] = False
+            lumen_dev = keep[cc_l]
+            del sizes, keep
+        del cc_l
+        logger.info(
+            "_find_lumen[GPU]: CC-filter (n_cc=%d, min=%d) done in %.2fs",
+            int(n_cc_l),
+            int(min_lumen_voxels),
+            time.perf_counter() - t0,
+        )
+
+    # Return on the caller's original backend, then drop device refs
+    # so the pool can reclaim the working arrays after this call.
+    if xp_in is np:
+        result = asnumpy(lumen_dev)
+    else:
+        result = xp_in.asarray(lumen_dev)
+    del lumen_dev, mask_dev
+    # No per-call pool drain: `free_all_blocks` on every lumen call
+    # is wasteful (called many times per colony) and fragments the
+    # pool. The per-file drain in `_run_on_device` catches leaks.
+    return result
+
+
+def _release_gpu_memory(gpu_xp: Any | None = None) -> None:
+    """Drain the current device's cupy memory pool (best-effort).
+
+    Intentionally minimal: runs on the CALLER'S current device only,
+    and does NOT touch process-wide state (set_allocator, deviceReset,
+    pinned pool on foreign devices) because those race with the other
+    worker thread in multi-GPU round-robin mode and can deadlock.
+
+    No-op when cupy isn't available.
+    """
+    try:
+        if gpu_xp is None:
+            import cupy as gpu_xp  # noqa: PLC0415
+        pool = gpu_xp.get_default_memory_pool()
+        pool.free_all_blocks()
+    except Exception as exc:
+        logger.debug("_release_gpu_memory skipped: %s", exc)
 
 
 def _boundary_voxels(mask: np.ndarray, lumen: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -2189,10 +2402,27 @@ def _spherical_thickness_map(
     spacing: tuple[float, float, float],
     n_theta: int = 181,
     n_phi: int = 360,
+    log_label: int | None = None,
 ) -> dict[str, Any]:
+    lbl = log_label if log_label is not None else 0
     xndi = get_scipy_ndimage(mask)
+    t0 = time.perf_counter()
     lumen = _find_lumen(mask)
+    logger.info(
+        "colony %d: [thickness] find_lumen done in %.2fs (lumen_voxels=%d, mask_shape=%s)",
+        lbl,
+        time.perf_counter() - t0,
+        int(lumen.sum()),
+        tuple(int(s) for s in mask.shape),
+    )
+    t0 = time.perf_counter()
     inner_b, _outer_b = _boundary_voxels(mask, lumen)
+    logger.info(
+        "colony %d: [thickness] boundary_voxels done in %.2fs (inner_voxels=%d)",
+        lbl,
+        time.perf_counter() - t0,
+        int(inner_b.sum()),
+    )
 
     if bool(lumen.any()):
         center_zyx_raw = xndi.center_of_mass(lumen)
@@ -2205,17 +2435,20 @@ def _spherical_thickness_map(
     if any(math.isnan(c) for c in center_zyx):
         center_zyx = tuple(float(s) / 2.0 for s in mask.shape)  # type: ignore[assignment]
 
-    # --- Use ALL shell voxels for dense (θ, φ) heatmaps ---
+    # --- Shell voxels for dense (θ, φ) heatmaps (uniformly subsampled) ---
     #
-    # Previous approach binned only boundary voxels (1-voxel-thick surfaces),
-    # which left most angular bins empty for small or irregularly shaped
-    # spheroids.  Using the full shell gives orders of magnitude more samples.
-    # Remaining empty bins are filled via nearest-neighbour interpolation so
-    # the heatmap is contiguous over all angles.
-    sz_x, sy_x, sx_x = mask.nonzero()
-    sz_np = asnumpy(sz_x)
-    sy_np = asnumpy(sy_x)
-    sx_np = asnumpy(sx_x)
+    # The 181×360 heatmap has 65k bins. Even capping the sample at 5M
+    # leaves ~75 voxels per bin — plenty for R_inner/R_outer min/max
+    # stats. The cap avoids the 3.5 GB int64-index allocation that
+    # triggered the WDDM TDR hang on large colonies.
+    t0 = time.perf_counter()
+    sz_np, sy_np, sx_np = _subsampled_nonzero_to_host(mask, _MAX_COORDS_HEATMAP)
+    logger.info(
+        "colony %d: [thickness] shell nonzero+asnumpy done in %.2fs (%d voxels)",
+        lbl,
+        time.perf_counter() - t0,
+        sz_np.size,
+    )
 
     sX, sY, sZ = _coords_to_physical(sz_np, sy_np, sx_np, spacing, center_zyx)
     sR = np.sqrt(sX**2 + sY**2 + sZ**2)
@@ -2245,8 +2478,14 @@ def _spherical_thickness_map(
     # the (θ, φ) grid (correct per-bin) and fill remaining empty bins via
     # nearest-neighbour interpolation for full angular coverage.
     # Derive solid from lumen (already computed on CPU via _find_lumen).
+    t0 = time.perf_counter()
     solid = mask | lumen
     dt_from_exterior = xndi.distance_transform_edt(solid, sampling=spacing)
+    logger.info(
+        "colony %d: [thickness] distance_transform_edt done in %.2fs",
+        lbl,
+        time.perf_counter() - t0,
+    )
 
     iz_x, iy_x, ix_x = inner_b.nonzero()
     iz_np = asnumpy(iz_x)
@@ -2289,6 +2528,63 @@ def _spherical_thickness_map(
     }
 
 
+# Peak-memory cap for coordinate transfers — prevents 240M-voxel colonies
+# from allocating 3.5 GB of int64 indices per ``nonzero`` call just to
+# feed a PCA. Subsampling to ~1M points preserves principal-axis accuracy
+# to <0.1% while reducing host/device coord memory ~100×. The PCA and the
+# (θ,φ) binned heatmap are both statistical aggregates, so uniform
+# subsampling does not bias them.
+_MAX_COORDS_PCA = 1_000_000
+_MAX_COORDS_HEATMAP = 5_000_000
+_CPU_FALLBACK_VOXELS = int(os.environ.get("BFS2_SPHEROID_CPU_FALLBACK_VOXELS", "100000000"))
+
+
+def _should_spill_large_volume_to_cpu(arr: np.ndarray) -> bool:
+    """Return True when a large CuPy-backed volume should run on CPU.
+
+    The goal is to cap peak device memory on very large colonies where the
+    GPU EDT / morphology path can transiently allocate tens of GB. Smaller
+    crops stay on GPU for throughput.
+    """
+    xp = get_array_module_from_array(arr)
+    if xp is np:
+        return False
+    if _CPU_FALLBACK_VOXELS <= 0:
+        return False
+    nvox = int(np.prod(arr.shape, dtype=np.int64))
+    return nvox >= _CPU_FALLBACK_VOXELS
+
+
+def _subsampled_nonzero_to_host(
+    mask: np.ndarray,
+    max_points: int,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Return subsampled host coordinates of nonzero voxels.
+
+    Important for GPU inputs: do NOT call ``mask.nonzero()`` on-device for a
+    100M+ voxel shell just to discard most of the coordinates afterwards.
+    That allocates three giant int64 arrays on the GPU and was the main
+    source of the repeated 30+ GB device spikes. Instead, copy the boolean
+    mask to CPU once, compute flat indices there, subsample those, and only
+    then unravel to ``(z, y, x)``.
+    """
+    mask_np = np.asarray(asnumpy(mask), dtype=bool)
+    flat_idx = np.flatnonzero(mask_np)
+    n = int(flat_idx.size)
+    if n == 0:
+        empty = np.asarray([], dtype=np.int64)
+        return empty, empty, empty
+    if n > max_points and max_points > 0:
+        sample_idx = np.linspace(0, n - 1, max_points, dtype=np.int64)
+        flat_idx = flat_idx[sample_idx]
+    z, y, x = np.unravel_index(flat_idx, mask_np.shape)
+    return (
+        np.asarray(z, dtype=np.int64),
+        np.asarray(y, dtype=np.int64),
+        np.asarray(x, dtype=np.int64),
+    )
+
+
 # ---------------------------------------------------------------------------
 # Per-label metric computation
 # ---------------------------------------------------------------------------
@@ -2311,26 +2607,68 @@ def _compute_metrics_for_label(
     lumen_reference_mask: np.ndarray | None = None,
     cap_open_z_for_lumen: bool = False,
 ) -> dict[str, Any]:
+    t_label0 = time.perf_counter()
+    logger.info("colony %d: starting metrics computation", label_id)
+
     mask_all = labels == label_id
     if not bool(mask_all.any()):
+        logger.info("colony %d: empty mask, skipping", label_id)
         return {}
 
+    t0 = time.perf_counter()
     slz, sly, slx = _label_bbox(mask_all, pad=2)
     mask = mask_all[slz, sly, slx]
+    try:
+        del mask_all
+    except Exception:
+        pass
+    bbox_shape = tuple(int(s) for s in mask.shape)
+    n_shell_vox = int(mask.sum())
+    logger.info(
+        "colony %d: bbox=%s (%d voxels shell) in %.2fs",
+        label_id,
+        bbox_shape,
+        n_shell_vox,
+        time.perf_counter() - t0,
+    )
 
     # Fill small inter-cell gaps before lumen detection. This closes
     # 1-2 voxel Cellpose boundary gaps so binary_fill_holes can
     # detect the lumen without the 2D fallback leaking gap voxels
     # into the inner boundary.
+    t0 = time.perf_counter()
     mask = _fill_small_holes_per_slice(mask, max_hole_area=max_gap_area)
+    logger.info(
+        "colony %d: fill_small_holes_per_slice done in %.2fs",
+        label_id,
+        time.perf_counter() - t0,
+    )
+
+    cpu_spilled = _should_spill_large_volume_to_cpu(mask)
+    if cpu_spilled:
+        logger.info(
+            "colony %d: spilling large crop %s (%d voxels) to CPU to cap GPU peak memory",
+            label_id,
+            bbox_shape,
+            int(np.prod(bbox_shape, dtype=np.int64)),
+        )
+        mask = np.asarray(asnumpy(mask), dtype=bool)
+        if lumen_reference_mask is not None:
+            lumen_reference_mask = np.asarray(asnumpy(lumen_reference_mask[slz, sly, slx]), dtype=bool)
+        if cell_mask is not None:
+            cell_mask_local = np.asarray(asnumpy(cell_mask[slz, sly, slx]), dtype=np.uint32)
+        else:
+            cell_mask_local = None
+    else:
+        cell_mask_local = None
 
     # Restrict cell instance labels to this colony's bounding box and zero
     # out any voxels not belonging to the colony shell. This lets one call
     # to _classify_cells_by_interface_contact handle only cells in THIS
     # colony even when the full-volume cell mask spans many colonies.
-    cell_mask_local: np.ndarray | None = None
-    if cell_mask is not None:
+    if cell_mask is not None and cell_mask_local is None:
         cell_mask_local = cell_mask[slz, sly, slx].copy()
+    if cell_mask_local is not None:
         cell_mask_local[~mask] = 0
 
     vox_um3 = _voxel_volume_um3(spacing)
@@ -2342,8 +2680,12 @@ def _compute_metrics_for_label(
     # binary_fill_holes leaks and returns zero lumen voxels. Fall back to
     # the pre-exclusion union for lumen detection only — everything else
     # (shell volume, thickness, per-cell metrics) stays on ``mask``.
+    t0 = time.perf_counter()
     if lumen_reference_mask is not None:
-        lumen_mask = lumen_reference_mask[slz, sly, slx] | mask
+        if lumen_reference_mask.shape == mask.shape:
+            lumen_mask = lumen_reference_mask | mask
+        else:
+            lumen_mask = lumen_reference_mask[slz, sly, slx] | mask
         lumen_mask = _fill_small_holes_per_slice(lumen_mask, max_hole_area=max_gap_area)
     else:
         lumen_mask = mask
@@ -2354,7 +2696,13 @@ def _compute_metrics_for_label(
     # ``mask`` is untouched so shell/thickness/N_cells metrics stay honest.
     if cap_open_z_for_lumen:
         lumen_mask = _cap_open_z_faces(lumen_mask)
-    lumen = _find_lumen(lumen_mask)
+    lumen = _find_lumen(lumen_mask, cpu_fallback=cpu_spilled)
+    logger.info(
+        "colony %d: find_lumen done in %.2fs (lumen_voxels=%d)",
+        label_id,
+        time.perf_counter() - t0,
+        int(lumen.sum()),
+    )
     solid = mask | lumen
     outer_vol = float(solid.sum()) * vox_um3
     lumen_vol = float(lumen.sum()) * vox_um3
@@ -2370,19 +2718,37 @@ def _compute_metrics_for_label(
         else np.nan
     )
 
-    # Principal axes — the PCA-on-coordinates step is cheap and numeric, so
-    # pull the coordinate arrays to host. For large shells this is still a
-    # small fraction of total work because we only visit boundary voxels.
-    oz, oy, ox = (asnumpy(a) for a in solid.nonzero())
-    iz, iy, ix = (asnumpy(a) for a in lumen.nonzero())
+    # Principal axes — PCA on a subsampled set of shell/lumen voxels.
+    # A full nonzero() on a 240M-voxel colony allocates ~3.5 GB of
+    # int64 indices on-device and then transfers the whole thing to
+    # host; with two concurrent GPU workers this has pushed the
+    # display GPU over the edge and triggered a TDR hang. PCA only
+    # needs a uniform sample of points — see _MAX_COORDS_PCA for the
+    # cap and derivation.
+    t0 = time.perf_counter()
+    oz, oy, ox = _subsampled_nonzero_to_host(solid, _MAX_COORDS_PCA)
+    iz, iy, ix = _subsampled_nonzero_to_host(lumen, _MAX_COORDS_PCA)
     oX, oY, oZ = _coords_to_physical(oz, oy, ox, spacing, (0, 0, 0))
     iX, iY, iZ = _coords_to_physical(iz, iy, ix, spacing, (0, 0, 0))
     outer_axes = _principal_axis_diameters(np.c_[oX, oY, oZ])
     inner_axes = _principal_axis_diameters(np.c_[iX, iY, iZ]) if iz.size else (np.nan, np.nan, np.nan)
+    logger.info(
+        "colony %d: principal axes done in %.2fs (outer_pts=%d, inner_pts=%d)",
+        label_id,
+        time.perf_counter() - t0,
+        oz.size,
+        iz.size,
+    )
 
     # Spherical thickness — both the centroid-ray (radial) map and the true
     # surface-normal thickness computed from the 3D distance transform.
-    sph = _spherical_thickness_map(mask, spacing, n_theta=n_theta, n_phi=n_phi)
+    t0 = time.perf_counter()
+    sph = _spherical_thickness_map(mask, spacing, n_theta=n_theta, n_phi=n_phi, log_label=label_id)
+    logger.info(
+        "colony %d: spherical_thickness_map done in %.2fs",
+        label_id,
+        time.perf_counter() - t0,
+    )
     thickness = sph["thickness"]  # surface-normal, primary metric
     radial_thickness = sph["radial_thickness"]
     R_in = sph["R_inner"]
@@ -2501,6 +2867,26 @@ def _compute_metrics_for_label(
         mitotic_count = float(n_mitotic)
         mitotic_fraction = float(n_mitotic / n_total) if n_total > 0 else np.nan
 
+    # Drop the large per-colony device arrays so the pool can reclaim
+    # them before the next colony. Python GC plus the per-file pool
+    # drain in `_run_on_device` does the actual pool release — calling
+    # `free_all_blocks()` per colony raced with the other GPU worker
+    # under multi-GPU round-robin and hung the batch at S16. ``mask_all``
+    # is already dropped right after the bbox crop; it is deliberately
+    # not listed here.
+    try:
+        del mask, lumen, solid, lumen_mask
+        if cell_mask_local is not None:
+            del cell_mask_local
+    except Exception:
+        pass
+
+    logger.info(
+        "colony %d: metrics computation TOTAL %.2fs",
+        label_id,
+        time.perf_counter() - t_label0,
+    )
+
     return {
         "label": int(label_id),
         "solid_volume_um3": float(outer_vol),
@@ -2582,50 +2968,62 @@ def _save_thickness_pngs(
         import matplotlib
 
         matplotlib.use("Agg")
-        import matplotlib.pyplot as plt
+        from matplotlib.backends.backend_agg import FigureCanvasAgg
+        from matplotlib.figure import Figure
     except ImportError:
         return
 
     os.makedirs(save_png_dir, exist_ok=True)
 
-    # Primary heatmap: surface-normal thickness (equirectangular projection).
-    if opts.surface_normal_heatmap:
-        plt.figure(figsize=(8, 4))
-        plt.imshow(thickness, origin="lower", aspect="auto")
-        plt.colorbar(label="Surface-normal thickness (µm)")
-        plt.xlabel("φ bins (−180° → 180°)")
-        plt.ylabel("θ bins (0°=top → 180°=bottom)")
-        plt.title(f"Label {label_id}: Surface-Normal Thickness Map")
-        plt.tight_layout()
-        plt.savefig(os.path.join(save_png_dir, f"label_{label_id:04d}_thickness_map.png"), dpi=200)
-        plt.close()
+    def _new_figure(figsize: tuple[float, float]) -> tuple[Figure, Any]:
+        fig = Figure(figsize=figsize)
+        FigureCanvasAgg(fig)
+        ax = fig.add_subplot(111)
+        return fig, ax
 
-    if opts.theta_profile:
-        theta_centers = np.degrees(0.5 * (theta_edges[:-1] + theta_edges[1:]))
-        theta_profile = np.nanmean(thickness, axis=1)
-        plt.figure(figsize=(6, 4))
-        plt.plot(theta_centers, theta_profile)
-        plt.xlabel("θ (°)  [0°=top, 180°=bottom]")
-        plt.ylabel("Mean surface-normal thickness (µm)")
-        plt.title(f"Label {label_id}: θ-profile")
-        plt.tight_layout()
-        plt.savefig(os.path.join(save_png_dir, f"label_{label_id:04d}_theta_profile.png"), dpi=200)
-        plt.close()
+    # Matplotlib's global font manager / backend state is not thread-safe.
+    # Multi-GPU mode saves plots from two worker threads at once, so guard the
+    # whole save block to keep the plotting path from failing one file and
+    # stranding that thread's GPU allocations.
+    with _MATPLOTLIB_SAVE_LOCK:
+        # Primary heatmap: surface-normal thickness (equirectangular projection).
+        if opts.surface_normal_heatmap:
+            fig, ax = _new_figure((8, 4))
+            im = ax.imshow(thickness, origin="lower", aspect="auto")
+            fig.colorbar(im, ax=ax, label="Surface-normal thickness (µm)")
+            ax.set_xlabel("phi bins (-180deg -> 180deg)")
+            ax.set_ylabel("theta bins (0deg=top -> 180deg=bottom)")
+            ax.set_title(f"Label {label_id}: Surface-Normal Thickness Map")
+            fig.tight_layout()
+            fig.savefig(os.path.join(save_png_dir, f"label_{label_id:04d}_thickness_map.png"), dpi=200)
 
-    # Secondary heatmap: centroid-ray (radial) thickness for comparison.
-    if opts.radial_heatmap and radial_thickness is not None:
-        plt.figure(figsize=(8, 4))
-        plt.imshow(radial_thickness, origin="lower", aspect="auto")
-        plt.colorbar(label="Radial thickness (µm)")
-        plt.xlabel("φ bins (−180° → 180°)")
-        plt.ylabel("θ bins (0°=top → 180°=bottom)")
-        plt.title(f"Label {label_id}: Radial (centroid-ray) Thickness Map")
-        plt.tight_layout()
-        plt.savefig(
-            os.path.join(save_png_dir, f"label_{label_id:04d}_radial_thickness_map.png"),
-            dpi=200,
-        )
-        plt.close()
+        if opts.theta_profile:
+            theta_centers = np.degrees(0.5 * (theta_edges[:-1] + theta_edges[1:]))
+            if np.isfinite(thickness).any():
+                theta_profile = np.nanmean(thickness, axis=1)
+            else:
+                theta_profile = np.full(theta_edges.size - 1, np.nan, dtype=np.float64)
+            fig, ax = _new_figure((6, 4))
+            ax.plot(theta_centers, theta_profile)
+            ax.set_xlabel("theta (deg)  [0deg=top, 180deg=bottom]")
+            ax.set_ylabel("Mean surface-normal thickness (um)")
+            ax.set_title(f"Label {label_id}: Theta Profile")
+            fig.tight_layout()
+            fig.savefig(os.path.join(save_png_dir, f"label_{label_id:04d}_theta_profile.png"), dpi=200)
+
+        # Secondary heatmap: centroid-ray (radial) thickness for comparison.
+        if opts.radial_heatmap and radial_thickness is not None:
+            fig, ax = _new_figure((8, 4))
+            im = ax.imshow(radial_thickness, origin="lower", aspect="auto")
+            fig.colorbar(im, ax=ax, label="Radial thickness (um)")
+            ax.set_xlabel("phi bins (-180deg -> 180deg)")
+            ax.set_ylabel("theta bins (0deg=top -> 180deg=bottom)")
+            ax.set_title(f"Label {label_id}: Radial (centroid-ray) Thickness Map")
+            fig.tight_layout()
+            fig.savefig(
+                os.path.join(save_png_dir, f"label_{label_id:04d}_radial_thickness_map.png"),
+                dpi=200,
+            )
 
     if opts.npy_arrays:
         np.save(os.path.join(save_png_dir, f"label_{label_id:04d}_thickness.npy"), thickness)
@@ -2706,6 +3104,7 @@ def _process_file(
     mitotic_classes: set[str] | None = None,
     apoptotic_classes: set[str] | None = None,
     cap_open_z_for_lumen: bool = False,
+    exclude_edge_colonies: bool = False,
 ) -> tuple[str, list[dict[str, Any]]]:
     if spacing is not None:
         sp = _parse_spacing(spacing)
@@ -2821,6 +3220,17 @@ def _process_file(
             min_colony_volume_um3,
             n_before,
             len(label_ids),
+        )
+
+    if exclude_edge_colonies and label_ids:
+        edge_ids = _find_edge_touching_labels(colony_labels)
+        n_before = len(label_ids)
+        label_ids = [lid for lid in label_ids if lid not in edge_ids]
+        logger.info(
+            "Edge-touching colony filter: %d → %d colonies (removed %d touching FOV)",
+            n_before,
+            len(label_ids),
+            n_before - len(label_ids),
         )
 
     logger.info("%s: %d colony labels (excluding 0)", labels_path, len(label_ids))
@@ -2943,6 +3353,20 @@ def _process_file(
             indent=2,
         )
 
+    # Drop the big file-level arrays before returning so the cupy pool
+    # can reclaim them before the next file's upload. Keep this
+    # cleanup strictly local to the worker thread's device — any
+    # cross-thread / process-wide cupy API (set_allocator, deviceReset)
+    # races with the concurrent worker on the other GPU and has
+    # historically hung the whole batch after one scene.
+    try:
+        del colony_labels, cell_mask, lumen_reference_union
+    except Exception:
+        pass
+    import gc  # noqa: PLC0415
+
+    gc.collect()
+
     logger.info("Done: %s -> %s", labels_path, csv_path)
     return csv_path, rows
 
@@ -2983,6 +3407,7 @@ def _batch_process(
     mitotic_classes: set[str] | None = None,
     apoptotic_classes: set[str] | None = None,
     cap_open_z_for_lumen: bool = False,
+    exclude_edge_colonies: bool = False,
 ) -> tuple[str, list[dict[str, Any]]]:
     import glob as _glob
 
@@ -3038,7 +3463,12 @@ def _batch_process(
     on_gpu = backend_label == "cupy"
 
     # Detect available GPUs and assign files round-robin across devices.
+    # Two env-var overrides let the user sidestep the WDDM-display-GPU
+    # memory-leak / TDR hang observed on multi-GPU workstations:
+    #   BFS2_SPHEROID_SINGLE_GPU=1   → force sequential single-GPU mode
+    #   BFS2_SPHEROID_GPU_DEVICES=1  → comma-separated allowed device IDs
     n_gpus = 1
+    allowed_devices: list[int] | None = None
     if on_gpu:
         try:
             import cupy as _cp
@@ -3047,6 +3477,24 @@ def _batch_process(
         except Exception:
             n_gpus = 1
 
+        if os.environ.get("BFS2_SPHEROID_SINGLE_GPU", "").strip() == "1":
+            n_gpus = 1
+            logger.info("BFS2_SPHEROID_SINGLE_GPU=1 → forcing sequential single-GPU mode")
+        gpu_devices_env = os.environ.get("BFS2_SPHEROID_GPU_DEVICES", "").strip()
+        if gpu_devices_env:
+            try:
+                allowed_devices = [int(x) for x in gpu_devices_env.split(",") if x.strip() != ""]
+                n_gpus = len(allowed_devices)
+                logger.info(
+                    "BFS2_SPHEROID_GPU_DEVICES=%s → restricting to %d device(s): %s",
+                    gpu_devices_env,
+                    n_gpus,
+                    allowed_devices,
+                )
+            except Exception as exc:
+                logger.warning("Ignoring BFS2_SPHEROID_GPU_DEVICES=%s: %s", gpu_devices_env, exc)
+                allowed_devices = None
+
     logger.info(
         "Found %d files. Writing to: %s (backend=%s, %d GPU(s))",
         len(paths),
@@ -3054,6 +3502,38 @@ def _batch_process(
         backend_label,
         n_gpus,
     )
+
+    # Report each device's pre-run memory footprint so the user can see
+    # whether a zombie python process from a prior force-killed run is
+    # holding GPU memory before our batch even starts.
+    if on_gpu:
+        try:
+            import cupy as _cp
+
+            for dev in allowed_devices if allowed_devices else range(n_gpus):
+                with _cp.cuda.Device(dev):
+                    free_b, total_b = _cp.cuda.runtime.memGetInfo()
+                    used_mb = (total_b - free_b) / (1024**2)
+                    total_mb = total_b / (1024**2)
+                    if used_mb > 1024:
+                        logger.warning(
+                            "GPU%d has %.0f/%.0f MB already in use before this "
+                            "run — a previous force-killed python process is "
+                            "likely leaking. Kill stale python PIDs via "
+                            "`taskkill /F /IM python.exe` to free it.",
+                            dev,
+                            used_mb,
+                            total_mb,
+                        )
+                    else:
+                        logger.info(
+                            "GPU%d baseline: %.0f/%.0f MB in use",
+                            dev,
+                            used_mb,
+                            total_mb,
+                        )
+        except Exception as exc:
+            logger.debug("GPU baseline check skipped: %s", exc)
     args_list = [
         (
             p,
@@ -3079,15 +3559,88 @@ def _batch_process(
             mitotic_classes,
             apoptotic_classes,
             cap_open_z_for_lumen,
+            exclude_edge_colonies,
         )
         for p in paths
     ]
 
     all_rows: list[dict[str, Any]] = []
+    combined_csv = os.path.join(outdir, "spheroid_metrics_all.csv")
+
+    def _flush_combined_csv() -> None:
+        if not all_rows:
+            return
+        keys = sorted({k for r in all_rows for k in r.keys()})
+        with open(combined_csv, "w", newline="") as f:
+            writer = csv.DictWriter(f, fieldnames=keys)
+            writer.writeheader()
+            writer.writerows(all_rows)
+
+    # No-progress timeout (seconds). If no future completes within this
+    # window the batch abandons the pending files, flushes what it has,
+    # and returns — otherwise a single hung worker deadlocks the whole run.
+    no_progress_timeout_s = float(os.environ.get("BFS2_SPHEROID_BATCH_TIMEOUT_S", "600"))
+
+    def _drain_with_timeout(futs: list[Any], fut_to_path: dict[Any, str]) -> None:
+        from concurrent.futures import FIRST_COMPLETED, wait
+
+        pending = set(futs)
+        done_count = 0
+        while pending:
+            done, pending = wait(
+                pending,
+                timeout=no_progress_timeout_s,
+                return_when=FIRST_COMPLETED,
+            )
+            if not done:
+                stuck = [fut_to_path.get(f, "?") for f in pending]
+                logger.error(
+                    "No progress for %.0fs; abandoning %d pending file(s): %s. Partial combined CSV written to %s.",
+                    no_progress_timeout_s,
+                    len(pending),
+                    stuck[:5] + (["..."] if len(stuck) > 5 else []),
+                    combined_csv,
+                )
+                # Cancel any pending futures so executor shutdown doesn't
+                # block on them.
+                for fut in pending:
+                    fut.cancel()
+                break
+            for fut in done:
+                done_count += 1
+                try:
+                    csv_path, rows = fut.result()
+                    logger.info("[%d/%d] Done: %s", done_count, len(paths), csv_path)
+                    all_rows.extend(rows)
+                    _flush_combined_csv()
+                except Exception as e:
+                    warnings.warn(f"One file failed in pool: {e}", stacklevel=2)
 
     if workers and workers > 1:
         if on_gpu:
-            from concurrent.futures import ThreadPoolExecutor, as_completed
+            import threading
+            from concurrent.futures import ThreadPoolExecutor
+
+            class _DaemonThreadPoolExecutor(ThreadPoolExecutor):
+                """ThreadPoolExecutor whose worker threads are daemon=True at
+                creation time. Setting daemon on an already-started thread
+                raises RuntimeError, so we temporarily monkey-patch
+                ``threading.Thread`` during the upstream spawn so every new
+                thread starts as a daemon."""
+
+                def _adjust_thread_count(self) -> None:  # type: ignore[override]
+                    original_thread_cls = threading.Thread
+
+                    class _DaemonThread(original_thread_cls):  # type: ignore[misc, valid-type]
+                        def __init__(self, *args: Any, **kwargs: Any) -> None:
+                            kwargs["daemon"] = True
+                            super().__init__(*args, **kwargs)
+
+                    threading.Thread = _DaemonThread  # type: ignore[misc]
+                    try:
+                        super()._adjust_thread_count()
+                    finally:
+                        threading.Thread = original_thread_cls  # type: ignore[misc]
 
             if n_gpus > 1:
                 # Multi-GPU: 1 file per GPU at a time to avoid OOM.
@@ -3102,66 +3655,120 @@ def _batch_process(
 
                 def _run_on_device(device_id: int, args: tuple[Any, ...]) -> tuple[str, list[dict[str, Any]]]:
                     with _cp.cuda.Device(device_id):
-                        result = _process_file(*args)
-                        _cp.get_default_memory_pool().free_all_blocks()
-                        return result
+                        try:
+                            return _process_file(*args)
+                        finally:
+                            # One-shot per-file cleanup on THIS worker's
+                            # device only — safe because the other worker
+                            # is on a different device and cupy's default
+                            # memory pool is per-device. We synchronize
+                            # first so pending kernels release their
+                            # workspace blocks before free_all_blocks.
+                            try:
+                                _cp.cuda.Device(device_id).synchronize()
+                            except Exception as exc:
+                                logger.debug("dev %d sync skipped: %s", device_id, exc)
+                            import gc  # noqa: PLC0415
 
-                # Partition files across GPUs round-robin.
-                gpu_buckets: list[list[tuple[int, tuple[Any, ...]]]] = [[] for _ in range(n_gpus)]
+                            gc.collect()
+                            pool = _cp.get_default_memory_pool()
+                            try:
+                                before_mb = pool.used_bytes() / (1024**2)
+                                total_before_mb = pool.total_bytes() / (1024**2)
+                                pool.free_all_blocks()
+                                after_mb = pool.used_bytes() / (1024**2)
+                                total_after_mb = pool.total_bytes() / (1024**2)
+                                try:
+                                    free_b, total_b = _cp.cuda.runtime.memGetInfo()
+                                    dev_mb = (total_b - free_b) / (1024**2)
+                                except Exception:
+                                    dev_mb = -1.0
+                                logger.info(
+                                    "GPU%d pool: used %.0f→%.0f MB, total %.0f→%.0f MB, device %.0f MB",
+                                    device_id,
+                                    before_mb,
+                                    after_mb,
+                                    total_before_mb,
+                                    total_after_mb,
+                                    dev_mb,
+                                )
+                            except Exception as exc:
+                                logger.warning("GPU%d cleanup failed: %s", device_id, exc)
+
+                # Partition files across GPUs round-robin. When the
+                # user set BFS2_SPHEROID_GPU_DEVICES we use the allow
+                # list; otherwise all detected devices 0..n_gpus-1.
+                device_ids = allowed_devices if allowed_devices else list(range(n_gpus))
+                gpu_buckets: list[list[tuple[int, tuple[Any, ...]]]] = [[] for _ in device_ids]
                 for idx, a in enumerate(args_list):
-                    gpu_buckets[idx % n_gpus].append((idx, a))
+                    gpu_buckets[idx % len(device_ids)].append((idx, a))
 
                 futs: list[Any] = []
+                fut_to_path: dict[Any, str] = {}
                 executors = []
-                for dev_id in range(n_gpus):
-                    ex = ThreadPoolExecutor(max_workers=1)
+                # Use _DaemonThreadPoolExecutor so worker threads are daemon
+                # at creation time — without this the Streamlit process
+                # refuses to exit until every pending file on a hung GPU
+                # kernel has "finished", which it never does if a cupy
+                # kernel is stuck on a WDDM device. Setting ``daemon`` on
+                # already-started threads would raise RuntimeError.
+                for bucket_idx, dev_id in enumerate(device_ids):
+                    ex = _DaemonThreadPoolExecutor(
+                        max_workers=1,
+                        thread_name_prefix=f"spheroid-gpu{dev_id}",
+                    )
                     executors.append(ex)
-                    for _orig_idx, a in gpu_buckets[dev_id]:
-                        futs.append(ex.submit(_run_on_device, dev_id, a))
+                    for _orig_idx, a in gpu_buckets[bucket_idx]:
+                        fut = ex.submit(_run_on_device, dev_id, a)
+                        futs.append(fut)
+                        fut_to_path[fut] = a[0]
 
-                for i, fut in enumerate(as_completed(futs), 1):
-                    try:
-                        csv_path, rows = fut.result()
-                        logger.info("[%d/%d] Done: %s", i, len(paths), csv_path)
-                        all_rows.extend(rows)
-                    except Exception as e:
-                        warnings.warn(f"One file failed in pool: {e}", stacklevel=2)
+                _drain_with_timeout(futs, fut_to_path)
                 for ex in executors:
                     ex.shutdown(wait=False)
             else:
                 # Single GPU: process one file at a time, free memory between.
                 logger.info("Using sequential GPU processing (1 file at a time)")
                 for i, a in enumerate(args_list, 1):
-                    csv_path, rows = _process_file(*a)
-                    _cp.get_default_memory_pool().free_all_blocks()
+                    csv_path: str | None = None
+                    rows: list[dict[str, Any]] = []
+                    try:
+                        csv_path, rows = _process_file(*a)
+                    finally:
+                        try:
+                            _cp.get_default_memory_pool().free_all_blocks()
+                        except Exception as exc:
+                            logger.warning("free_all_blocks failed: %s", exc)
+                    if csv_path is None:
+                        continue
                     logger.info("[%d/%d] Done: %s", i, len(paths), csv_path)
                     all_rows.extend(rows)
+                    _flush_combined_csv()
         else:
-            from concurrent.futures import ProcessPoolExecutor, as_completed
+            from concurrent.futures import ProcessPoolExecutor
 
             logger.info("Using multiprocessing with %d workers", workers)
-            with ProcessPoolExecutor(max_workers=workers) as ex:
-                futs = [ex.submit(_process_file_mp, a) for a in args_list]
-                for i, fut in enumerate(as_completed(futs), 1):
-                    try:
-                        csv_path, rows = fut.result()
-                        logger.info("[%d/%d] Done: %s", i, len(paths), csv_path)
-                        all_rows.extend(rows)
-                    except Exception as e:
-                        warnings.warn(f"One file failed in pool: {e}", stacklevel=2)
+            # Avoid the ``with`` context manager: it forces
+            # ``shutdown(wait=True)`` on exit, which hangs when
+            # ``_drain_with_timeout`` abandoned futures on a stuck worker.
+            ex = ProcessPoolExecutor(max_workers=workers)
+            try:
+                futs = []
+                fut_to_path: dict[Any, str] = {}
+                for a in args_list:
+                    fut = ex.submit(_process_file_mp, a)
+                    futs.append(fut)
+                    fut_to_path[fut] = a[0]
+                _drain_with_timeout(futs, fut_to_path)
+            finally:
+                ex.shutdown(wait=False)
     else:
         for i, a in enumerate(args_list, 1):
             csv_path, rows = _process_file(*a)
             logger.info("[%d/%d] Done: %s", i, len(paths), csv_path)
             all_rows.extend(rows)
+            _flush_combined_csv()
 
-    combined_csv = os.path.join(outdir, "spheroid_metrics_all.csv")
-    if all_rows:
-        keys = sorted(all_rows[0].keys())
-        with open(combined_csv, "w", newline="") as f:
-            writer = csv.DictWriter(f, fieldnames=keys)
-            writer.writeheader()
-            writer.writerows(all_rows)
-
+    _flush_combined_csv()
     logger.info("Combined CSV -> %s", combined_csv)
     return combined_csv, all_rows
