@@ -15,6 +15,8 @@ import numpy as np
 from .backend import (
     GPU_AVAILABLE,
     ensure_numpy,
+    get_buffer,
+    release_buffer,
     to_cpu,
     to_gpu,
 )
@@ -84,6 +86,9 @@ def _compute_radius_stats_gpu(
     """
     Compute maximum, mean, and median radius for each object on GPU.
 
+    Optimized to minimize GPU→CPU syncs by batching all computations
+    and transferring results only at the end.
+
     Parameters
     ----------
     masks : cupy.ndarray
@@ -97,60 +102,151 @@ def _compute_radius_stats_gpu(
         (max_radius, mean_radius, median_radius) arrays
     """
     nobjects = len(unique_labels)
-    max_radius = cp.zeros(nobjects, dtype=cp.float64)
-    mean_radius = cp.zeros(nobjects, dtype=cp.float64)
-    median_radius = cp.zeros(nobjects, dtype=cp.float64)
+    # Use buffer pool for result arrays (reduces allocation overhead)
+    max_radius = get_buffer((nobjects,), cp.float64)
+    mean_radius = get_buffer((nobjects,), cp.float64)
+    median_radius = get_buffer((nobjects,), cp.float64)
+    max_radius.fill(0)
+    mean_radius.fill(0)
+    median_radius.fill(0)
 
-    for i, label in enumerate(unique_labels):
-        # Get object mask with padding
-        obj_mask = masks == label
+    # Pre-compute bounding boxes for all labels using bincount (vectorized)
+    # This is more efficient than calling cp.where for each label
+    masks_flat = masks.ravel().astype(cp.int32)
+    max_label = int(masks_flat.max())
 
-        # Get bounding box
-        coords = cp.where(obj_mask)
-        if len(coords[0]) == 0:
-            continue
+    # Create coordinate arrays for bbox computation (reuse across labels)
+    if masks.ndim == 2:
+        H, W = masks.shape
+        y_coords = cp.arange(H, dtype=cp.float32)[:, None]
+        x_coords = cp.arange(W, dtype=cp.float32)[None, :]
+        y_flat = cp.broadcast_to(y_coords, (H, W)).ravel()
+        x_flat = cp.broadcast_to(x_coords, (H, W)).ravel()
 
-        if obj_mask.ndim == 2:
-            y_min, y_max = int(cp.min(coords[0])), int(cp.max(coords[0])) + 1
-            x_min, x_max = int(cp.min(coords[1])), int(cp.max(coords[1])) + 1
+        # Compute bbox for all labels at once
+        ymin_all = cp.full(max_label + 1, cp.inf, dtype=cp.float32)
+        ymax_all = cp.full(max_label + 1, -cp.inf, dtype=cp.float32)
+        xmin_all = cp.full(max_label + 1, cp.inf, dtype=cp.float32)
+        xmax_all = cp.full(max_label + 1, -cp.inf, dtype=cp.float32)
+
+        fg = masks_flat > 0
+        fg_labels = masks_flat[fg]
+        cp.minimum.at(ymin_all, fg_labels, y_flat[fg])
+        cp.maximum.at(ymax_all, fg_labels, y_flat[fg])
+        cp.minimum.at(xmin_all, fg_labels, x_flat[fg])
+        cp.maximum.at(xmax_all, fg_labels, x_flat[fg])
+
+        # Single batch GPU→CPU transfer (avoids per-object syncs)
+        ymin_cpu = ymin_all.get()
+        ymax_cpu = ymax_all.get()
+        xmin_cpu = xmin_all.get()
+        xmax_cpu = xmax_all.get()
+        labels_cpu = unique_labels.get()
+
+        for i, label in enumerate(labels_cpu):
+            label_int = int(label)
+            if ymin_cpu[label_int] == float('inf'):
+                continue
+
+            # Get pre-computed bbox (CPU-side, no GPU sync)
+            y_min, y_max = int(ymin_cpu[label_int]), int(ymax_cpu[label_int]) + 1
+            x_min, x_max = int(xmin_cpu[label_int]), int(xmax_cpu[label_int]) + 1
 
             # Extract ROI with padding
             y_start = max(0, y_min - 1)
             x_start = max(0, x_min - 1)
-            y_end = min(masks.shape[0], y_max + 1)
-            x_end = min(masks.shape[1], x_max + 1)
+            y_end = min(H, y_max + 1)
+            x_end = min(W, x_max + 1)
 
-            roi = obj_mask[y_start:y_end, x_start:x_end]
+            obj_mask = masks[y_start:y_end, x_start:x_end] == label_int
+            roi_padded = cp.pad(obj_mask, 1, mode='constant', constant_values=False)
 
-            # Pad the ROI
-            roi_padded = cp.pad(roi, 1, mode='constant', constant_values=False)
-        else:
-            z_min, z_max = int(cp.min(coords[0])), int(cp.max(coords[0])) + 1
-            y_min, y_max = int(cp.min(coords[1])), int(cp.max(coords[1])) + 1
-            x_min, x_max = int(cp.min(coords[2])), int(cp.max(coords[2])) + 1
+            # Compute distance transform
+            distances = _distance_transform_gpu(roi_padded)
+            obj_distances = distances[roi_padded]
 
+            if len(obj_distances) > 0:
+                max_radius[i] = cp.max(obj_distances)
+                mean_radius[i] = cp.mean(obj_distances)
+                median_radius[i] = cp.median(obj_distances)
+    else:
+        # 3D case
+        Z, H, W = masks.shape
+        z_coords = cp.arange(Z, dtype=cp.float32)[:, None, None]
+        y_coords = cp.arange(H, dtype=cp.float32)[None, :, None]
+        x_coords = cp.arange(W, dtype=cp.float32)[None, None, :]
+
+        z_flat = cp.broadcast_to(z_coords, (Z, H, W)).ravel()
+        y_flat = cp.broadcast_to(y_coords, (Z, H, W)).ravel()
+        x_flat = cp.broadcast_to(x_coords, (Z, H, W)).ravel()
+
+        # Compute bbox for all labels at once
+        zmin_all = cp.full(max_label + 1, cp.inf, dtype=cp.float32)
+        zmax_all = cp.full(max_label + 1, -cp.inf, dtype=cp.float32)
+        ymin_all = cp.full(max_label + 1, cp.inf, dtype=cp.float32)
+        ymax_all = cp.full(max_label + 1, -cp.inf, dtype=cp.float32)
+        xmin_all = cp.full(max_label + 1, cp.inf, dtype=cp.float32)
+        xmax_all = cp.full(max_label + 1, -cp.inf, dtype=cp.float32)
+
+        fg = masks_flat > 0
+        fg_labels = masks_flat[fg]
+        cp.minimum.at(zmin_all, fg_labels, z_flat[fg])
+        cp.maximum.at(zmax_all, fg_labels, z_flat[fg])
+        cp.minimum.at(ymin_all, fg_labels, y_flat[fg])
+        cp.maximum.at(ymax_all, fg_labels, y_flat[fg])
+        cp.minimum.at(xmin_all, fg_labels, x_flat[fg])
+        cp.maximum.at(xmax_all, fg_labels, x_flat[fg])
+
+        # Single batch GPU→CPU transfer (avoids per-object syncs)
+        zmin_cpu = zmin_all.get()
+        zmax_cpu = zmax_all.get()
+        ymin_cpu = ymin_all.get()
+        ymax_cpu = ymax_all.get()
+        xmin_cpu = xmin_all.get()
+        xmax_cpu = xmax_all.get()
+        labels_cpu = unique_labels.get()
+
+        for i, label in enumerate(labels_cpu):
+            label_int = int(label)
+            if zmin_cpu[label_int] == float('inf'):
+                continue
+
+            # Get pre-computed bbox (CPU-side, no GPU sync)
+            z_min, z_max = int(zmin_cpu[label_int]), int(zmax_cpu[label_int]) + 1
+            y_min, y_max = int(ymin_cpu[label_int]), int(ymax_cpu[label_int]) + 1
+            x_min, x_max = int(xmin_cpu[label_int]), int(xmax_cpu[label_int]) + 1
+
+            # Extract ROI with padding
             z_start = max(0, z_min - 1)
             y_start = max(0, y_min - 1)
             x_start = max(0, x_min - 1)
-            z_end = min(masks.shape[0], z_max + 1)
-            y_end = min(masks.shape[1], y_max + 1)
-            x_end = min(masks.shape[2], x_max + 1)
+            z_end = min(Z, z_max + 1)
+            y_end = min(H, y_max + 1)
+            x_end = min(W, x_max + 1)
 
-            roi = obj_mask[z_start:z_end, y_start:y_end, x_start:x_end]
-            roi_padded = cp.pad(roi, 1, mode='constant', constant_values=False)
+            obj_mask = masks[z_start:z_end, y_start:y_end, x_start:x_end] == label_int
+            roi_padded = cp.pad(obj_mask, 1, mode='constant', constant_values=False)
 
-        # Compute distance transform
-        distances = _distance_transform_gpu(roi_padded)
+            # Compute distance transform
+            distances = _distance_transform_gpu(roi_padded)
+            obj_distances = distances[roi_padded]
 
-        # Get distances within the object
-        obj_distances = distances[roi_padded]
+            if len(obj_distances) > 0:
+                max_radius[i] = cp.max(obj_distances)
+                mean_radius[i] = cp.mean(obj_distances)
+                median_radius[i] = cp.median(obj_distances)
 
-        if len(obj_distances) > 0:
-            max_radius[i] = cp.max(obj_distances)
-            mean_radius[i] = cp.mean(obj_distances)
-            median_radius[i] = cp.median(obj_distances)
+    # Copy results before releasing buffers (buffers will be reused)
+    result_max = max_radius.copy()
+    result_mean = mean_radius.copy()
+    result_median = median_radius.copy()
 
-    return max_radius, mean_radius, median_radius
+    # Release buffers back to pool
+    release_buffer(max_radius)
+    release_buffer(mean_radius)
+    release_buffer(median_radius)
+
+    return result_max, result_mean, result_median
 
 
 def _compute_zernike_gpu(

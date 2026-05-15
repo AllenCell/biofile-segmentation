@@ -1,0 +1,488 @@
+"""Unit tests for bfs2.config.parameter_schema module.
+
+Tests cover:
+- BFS2Configuration creation and defaults
+- Configuration presets (standard, high_quality, fast, minimal)
+- Configuration validation
+- Individual parameter dataclasses
+- Convenience functions
+"""
+
+import pytest
+
+from bfs2.config.parameter_schema import (
+    AttenuationParameters,
+    BFS2Configuration,
+    BlackReferenceParameters,
+    BleachParameters,
+    DenoiseParameters,
+    FeatureExtractionParameters,
+    InputParameters,
+    SegmentationParameters,
+    TrackingParameters,
+    VisualizationParameters,
+    create_default_config,
+    validate_config,
+)
+
+# ============================================================================
+# InputParameters Tests
+# ============================================================================
+
+
+class TestInputParameters:
+    """Tests for InputParameters dataclass."""
+
+    @pytest.mark.unit
+    def test_default_values(self):
+        """Test default values for InputParameters."""
+        params = InputParameters()
+        assert params.input_path == ""
+        assert params.input_type == "auto"
+        assert params.raw_pattern is None
+        assert params.scene is None
+        assert params.timepoint_range == "all"
+        assert params.channels == [0]
+        assert params.voxel_size_xy_um == 0.16
+        assert params.voxel_size_z_um == 0.5
+        assert params.output_base_dir == "output"
+
+    @pytest.mark.unit
+    def test_custom_values(self):
+        """Test custom values for InputParameters."""
+        params = InputParameters(
+            input_path="/data/experiment.nd2",
+            input_type="nd2",
+            scene=2,
+            channels=[0, 1],
+            voxel_size_xy_um=0.163,
+        )
+        assert params.input_path == "/data/experiment.nd2"
+        assert params.input_type == "nd2"
+        assert params.scene == 2
+        assert params.channels == [0, 1]
+        assert params.voxel_size_xy_um == 0.163
+
+
+# ============================================================================
+# DenoiseParameters Tests
+# ============================================================================
+
+
+class TestDenoiseParameters:
+    """Tests for DenoiseParameters dataclass."""
+
+    @pytest.mark.unit
+    def test_default_values(self):
+        """Test default values for DenoiseParameters."""
+        params = DenoiseParameters()
+        assert params.enable_denoise is True
+        assert params.denoise_mode == "percentile"
+        assert params.denoise_p_low == 1.0
+        assert params.denoise_p_high == 99.0
+        assert params.denoise_channel == 0
+        assert params.denoise_max == 2.0
+
+    @pytest.mark.unit
+    def test_custom_values(self):
+        """Test custom values for DenoiseParameters."""
+        params = DenoiseParameters(
+            enable_denoise=False,
+            denoise_mode="minmax",
+            denoise_channel=1,
+        )
+        assert params.enable_denoise is False
+        assert params.denoise_mode == "minmax"
+        assert params.denoise_channel == 1
+
+
+# ============================================================================
+# SegmentationParameters Tests
+# ============================================================================
+
+
+class TestSegmentationParameters:
+    """Tests for SegmentationParameters dataclass."""
+
+    @pytest.mark.unit
+    def test_default_values(self):
+        """Test default values for SegmentationParameters."""
+        params = SegmentationParameters()
+        assert params.nuclei_seg_model == ""
+        assert params.diameter is None
+        assert params.flow_threshold == 0.4
+        assert params.cellprob_threshold == 0.0
+        assert params.anisotropy == 2.0
+        assert params.seg_method == "3d"
+        assert params.seg_enable_merged is True
+
+    @pytest.mark.unit
+    def test_custom_values(self):
+        """Test custom values for SegmentationParameters."""
+        params = SegmentationParameters(
+            nuclei_seg_model="/path/to/model.pth",
+            diameter=40.0,
+            seg_method="2d_stitch",
+            seg_enable_merged=False,
+        )
+        assert params.nuclei_seg_model == "/path/to/model.pth"
+        assert params.diameter == 40.0
+        assert params.seg_method == "2d_stitch"
+        assert params.seg_enable_merged is False
+
+    @pytest.mark.unit
+    def test_roi_parameters(self):
+        """Test ROI detection parameters."""
+        params = SegmentationParameters()
+        assert params.seg_roi_enable is True
+        assert params.seg_gpu_roi is True
+        assert params.seg_roi_timeout == 120
+        assert params.seg_roi_padding == (1, 1, 1)
+
+    @pytest.mark.unit
+    def test_merge_detection_parameters(self):
+        """Test merge detection parameters."""
+        params = SegmentationParameters()
+        assert params.seg_merge_vol_thr == 2.5
+        assert params.seg_merge_z_peaks is True
+        assert params.seg_merge_score_thr == 0.5
+        assert params.seg_merge_sigma == 1.0
+
+
+# ============================================================================
+# TrackingParameters Tests
+# ============================================================================
+
+
+class TestTrackingParameters:
+    """Tests for TrackingParameters dataclass."""
+
+    @pytest.mark.unit
+    def test_default_values(self):
+        """Test default values for TrackingParameters."""
+        params = TrackingParameters()
+        assert params.search_radius == "auto"
+        assert params.tracking_method == "overlap"
+        assert params.cost_weights == [0.7, 0.2, 0.1]
+        assert params.global_window == 6
+        assert params.max_jump_factor == 1.8
+        assert params.max_z_step == 6.0
+        assert params.z_scale == 3.125
+
+    @pytest.mark.unit
+    def test_gap_closing_parameters(self):
+        """Test gap closing parameters."""
+        params = TrackingParameters()
+        assert params.enable_gap_closing is True
+        assert params.max_gap_length == 3
+
+    @pytest.mark.unit
+    def test_mitosis_parameters(self):
+        """Test mitosis detection parameters."""
+        params = TrackingParameters()
+        assert params.enable_mitosis is True
+        assert params.mitosis_cost_threshold == 0.7
+
+    @pytest.mark.unit
+    def test_post_processing_parameters(self):
+        """Test post-processing parameters."""
+        params = TrackingParameters()
+        assert params.post_filter is False
+        assert params.post_filter_min_track_len == 3
+        assert params.split_on_outlier_step is False
+
+
+# ============================================================================
+# FeatureExtractionParameters Tests
+# ============================================================================
+
+
+class TestFeatureExtractionParameters:
+    """Tests for FeatureExtractionParameters dataclass."""
+
+    @pytest.mark.unit
+    def test_default_values(self):
+        """Test default values for FeatureExtractionParameters."""
+        params = FeatureExtractionParameters()
+        assert params.gpu_metrics == ["voxels", "int_mean"]
+        assert params.norm == "none"
+        assert params.workers == 8
+        assert params.features_output_file == "features.csv"
+
+    @pytest.mark.unit
+    def test_cellprofiler_measurements(self):
+        """Test CellProfiler measurement flags."""
+        params = FeatureExtractionParameters()
+        assert params.cp_enable_intensity is False
+        assert params.cp_enable_sizeshape is False
+        assert params.cp_enable_texture is False
+        assert params.cp_enable_granularity is False
+
+    @pytest.mark.unit
+    def test_texture_parameters(self):
+        """Test texture measurement parameters."""
+        params = FeatureExtractionParameters()
+        assert params.cp_texture_scale == 3
+        assert params.cp_texture_gray_levels == 256
+
+
+# ============================================================================
+# BFS2Configuration Tests
+# ============================================================================
+
+
+class TestBFS2Configuration:
+    """Tests for BFS2Configuration dataclass."""
+
+    @pytest.mark.unit
+    def test_default_creation(self):
+        """Test default BFS2Configuration creation."""
+        config = BFS2Configuration()
+        assert config.bfs2_version == "2.0.0"
+        assert isinstance(config.input, InputParameters)
+        assert isinstance(config.denoise, DenoiseParameters)
+        assert isinstance(config.segmentation, SegmentationParameters)
+        assert isinstance(config.tracking, TrackingParameters)
+        assert isinstance(config.features, FeatureExtractionParameters)
+
+    @pytest.mark.unit
+    def test_from_defaults_standard(self):
+        """Test standard preset configuration."""
+        config = BFS2Configuration.from_defaults("standard")
+        # Standard uses defaults
+        assert config.segmentation.seg_method == "3d"
+        assert config.tracking.global_window == 6
+
+    @pytest.mark.unit
+    def test_from_defaults_high_quality(self):
+        """Test high_quality preset configuration."""
+        config = BFS2Configuration.from_defaults("high_quality")
+        assert config.segmentation.seg_method == "3d"
+        assert config.segmentation.flow_threshold == 0.3
+        assert config.segmentation.seg_enable_merged is True
+        assert config.tracking.global_window == 8
+        assert "voxels" in config.features.gpu_metrics
+        assert "centroid" in config.features.gpu_metrics
+
+    @pytest.mark.unit
+    def test_from_defaults_fast(self):
+        """Test fast preset configuration."""
+        config = BFS2Configuration.from_defaults("fast")
+        assert config.denoise.enable_denoise is False
+        assert config.attenuation.enable_z_correction is False
+        assert config.bleach.enable_time_correction is False
+        assert config.segmentation.seg_method == "2d_stitch"
+        assert config.segmentation.seg_enable_merged is False
+        assert config.tracking.global_window == 0
+
+    @pytest.mark.unit
+    def test_from_defaults_minimal(self):
+        """Test minimal preset configuration."""
+        config = BFS2Configuration.from_defaults("minimal")
+        assert config.denoise.enable_denoise is False
+        assert config.black_ref.enable_black_ref is False
+        assert config.attenuation.enable_z_correction is False
+        assert config.bleach.enable_time_correction is False
+        assert config.segmentation.seg_roi_enable is False
+        assert config.segmentation.seg_enable_merged is False
+
+
+# ============================================================================
+# Configuration Validation Tests
+# ============================================================================
+
+
+class TestBFS2ConfigurationValidation:
+    """Tests for BFS2Configuration.validate()."""
+
+    @pytest.mark.unit
+    def test_validate_missing_input_path(self):
+        """Test validation fails for missing input path."""
+        config = BFS2Configuration()
+        messages = config.validate()
+        assert any("input.input_path is required" in msg for msg in messages)
+
+    @pytest.mark.unit
+    def test_validate_missing_model(self):
+        """Test validation fails for missing segmentation model."""
+        config = BFS2Configuration()
+        config.input.input_path = "/path/to/input.nd2"
+        messages = config.validate()
+        assert any("nuclei_seg_model is required" in msg for msg in messages)
+
+    @pytest.mark.unit
+    def test_validate_nonexistent_paths(self, tmp_path):
+        """Test validation warns for nonexistent paths."""
+        config = BFS2Configuration()
+        config.input.input_path = "/nonexistent/path/input.nd2"
+        config.segmentation.nuclei_seg_model = "/nonexistent/path/model.pth"
+        messages = config.validate()
+        assert any("does not exist" in msg for msg in messages)
+
+    @pytest.mark.unit
+    def test_validate_invalid_seg_method(self):
+        """Test validation fails for invalid segmentation method."""
+        config = BFS2Configuration()
+        config.input.input_path = "/path/to/input.nd2"
+        config.segmentation.nuclei_seg_model = "/path/to/model.pth"
+        config.segmentation.seg_method = "invalid_method"
+        messages = config.validate()
+        assert any("Invalid seg_method" in msg for msg in messages)
+
+    @pytest.mark.unit
+    def test_validate_small_z_step(self):
+        """Test validation warns for small z_step."""
+        config = BFS2Configuration()
+        config.input.input_path = "/path/to/input.nd2"
+        config.segmentation.nuclei_seg_model = "/path/to/model.pth"
+        config.tracking.max_z_step = 0.5
+        messages = config.validate()
+        assert any("max_z_step should be >= 1" in msg for msg in messages)
+
+    @pytest.mark.unit
+    def test_validate_valid_config(self, tmp_path):
+        """Test validation passes for valid config."""
+        # Create temp files
+        input_path = tmp_path / "input.nd2"
+        model_path = tmp_path / "model.pth"
+        input_path.touch()
+        model_path.touch()
+
+        config = BFS2Configuration()
+        config.input.input_path = str(input_path)
+        config.segmentation.nuclei_seg_model = str(model_path)
+
+        messages = config.validate()
+        errors = [m for m in messages if "ERROR" in m]
+        assert len(errors) == 0
+
+
+# ============================================================================
+# Convenience Functions Tests
+# ============================================================================
+
+
+class TestConvenienceFunctions:
+    """Tests for convenience functions."""
+
+    @pytest.mark.unit
+    def test_create_default_config(self):
+        """Test create_default_config function."""
+        config = create_default_config("standard")
+        assert isinstance(config, BFS2Configuration)
+
+    @pytest.mark.unit
+    def test_create_default_config_fast(self):
+        """Test create_default_config with fast preset."""
+        config = create_default_config("fast")
+        assert config.denoise.enable_denoise is False
+
+    @pytest.mark.unit
+    def test_validate_config_invalid(self, capsys):
+        """Test validate_config with invalid config."""
+        config = BFS2Configuration()
+        result = validate_config(config)
+        assert result is False  # Has errors
+
+    @pytest.mark.unit
+    def test_validate_config_valid(self, tmp_path, capsys):
+        """Test validate_config with valid config."""
+        input_path = tmp_path / "input.nd2"
+        model_path = tmp_path / "model.pth"
+        input_path.touch()
+        model_path.touch()
+
+        config = BFS2Configuration()
+        config.input.input_path = str(input_path)
+        config.segmentation.nuclei_seg_model = str(model_path)
+
+        result = validate_config(config)
+        assert result is True
+
+
+# ============================================================================
+# Metadata Tests
+# ============================================================================
+
+
+class TestConfigMetadata:
+    """Tests for configuration metadata fields."""
+
+    @pytest.mark.unit
+    def test_timestamp_auto_generated(self):
+        """Test that timestamp is auto-generated."""
+        config = BFS2Configuration()
+        assert config.timestamp is not None
+        assert len(config.timestamp) > 0
+
+    @pytest.mark.unit
+    def test_version_is_set(self):
+        """Test that version is set correctly."""
+        config = BFS2Configuration()
+        assert config.bfs2_version == "2.0.0"
+
+    @pytest.mark.unit
+    def test_pipeline_stages_empty(self):
+        """Test that pipeline_stages_run starts empty."""
+        config = BFS2Configuration()
+        assert config.pipeline_stages_run == []
+
+    @pytest.mark.unit
+    def test_user_notes_optional(self):
+        """Test that user and notes are optional."""
+        config = BFS2Configuration()
+        assert config.user is None
+        assert config.notes is None
+
+        config.user = "test_user"
+        config.notes = "Test notes"
+        assert config.user == "test_user"
+        assert config.notes == "Test notes"
+
+
+# ============================================================================
+# Edge Cases Tests
+# ============================================================================
+
+
+class TestParameterSchemaEdgeCases:
+    """Tests for edge cases in parameter schema."""
+
+    @pytest.mark.unit
+    def test_empty_list_defaults(self):
+        """Test that empty list defaults work correctly."""
+        config1 = BFS2Configuration()
+        config2 = BFS2Configuration()
+
+        # Modifying one should not affect the other
+        config1.features.gpu_metrics.append("new_metric")
+        assert "new_metric" not in config2.features.gpu_metrics
+
+    @pytest.mark.unit
+    def test_tuple_parameters(self):
+        """Test tuple parameters."""
+        params = SegmentationParameters()
+        assert params.seg_roi_padding == (1, 1, 1)
+        assert params.seg_merge_padding == (1, 1, 1)
+
+    @pytest.mark.unit
+    def test_literal_types(self):
+        """Test Literal type parameters."""
+        config = BFS2Configuration()
+
+        # Valid values
+        config.segmentation.seg_method = "3d"
+        config.segmentation.seg_method = "2d_stitch"
+
+        config.denoise.denoise_mode = "none"
+        config.denoise.denoise_mode = "percentile"
+        config.denoise.denoise_mode = "minmax"
+
+    @pytest.mark.unit
+    def test_nested_dataclass_independence(self):
+        """Test that nested dataclasses are independent."""
+        config1 = BFS2Configuration()
+        config2 = BFS2Configuration()
+
+        config1.tracking.z_scale = 5.0
+        assert config2.tracking.z_scale == 3.125  # Default unchanged

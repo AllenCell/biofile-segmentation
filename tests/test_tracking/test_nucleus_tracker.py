@@ -98,29 +98,35 @@ def test_first_timepoint_tracking():
 @pytest.mark.unit
 def test_two_timepoint_tracking():
     """Test tracking across two timepoints."""
-    tracker = NucleusTracker(search_radius=50.0)
+    from bfs2.utils.context import context_scope
 
-    # Frame 1: single nucleus at position (5, 5, 5)
-    mask1 = np.zeros((10, 10, 10), dtype=np.uint16)
-    mask1[4:6, 4:6, 4:6] = 1
+    with context_scope(analysis_id="test", stage="tracking"):
+        tracker = NucleusTracker(search_radius=50.0)
 
-    nuclei1 = extract_nuclei_from_mask(mask1, timepoint=1)
-    tracker.add_timepoint(1, nuclei1, mask1)
-    tracker.track_timepoint(1)
+        # Frame 1: single nucleus at position (5, 5, 5)
+        mask1 = np.zeros((10, 10, 10), dtype=np.uint16)
+        mask1[3:6, 3:6, 3:6] = 1  # 3x3x3 cube = 27 voxels
 
-    # Frame 2: nucleus moved slightly to (6, 6, 6)
-    mask2 = np.zeros((10, 10, 10), dtype=np.uint16)
-    mask2[5:7, 5:7, 5:7] = 1
+        nuclei1 = extract_nuclei_from_mask(mask1, timepoint=1)
+        tracker.add_timepoint(1, nuclei1, mask1)
+        tracker.track_timepoint(1)
 
-    nuclei2 = extract_nuclei_from_mask(mask2, timepoint=2)
-    tracker.add_timepoint(2, nuclei2, mask2)
-    tracker.track_timepoint(2)
+        # Frame 2: nucleus moved slightly - now with ~30% overlap
+        mask2 = np.zeros((10, 10, 10), dtype=np.uint16)
+        mask2[4:7, 4:7, 4:7] = 1  # 3x3x3 cube = 27 voxels, overlaps 2x2x2=8 voxels
 
-    # Should have one continuous track
-    assert len(tracker.tracks) == 1
-    assert len(tracker.tracks[1]) == 2
-    assert tracker.tracks[1][0].timepoint == 1
-    assert tracker.tracks[1][1].timepoint == 2
+        nuclei2 = extract_nuclei_from_mask(mask2, timepoint=2)
+        tracker.add_timepoint(2, nuclei2, mask2)
+        tracker.track_timepoint(2)
+
+        # Should have one continuous track with 2 timepoints
+        # The tracker may create tracks starting from ID 1
+        assert len(tracker.tracks) == 1
+        # Get the first (and only) track
+        track_id = list(tracker.tracks.keys())[0]
+        assert len(tracker.tracks[track_id]) == 2
+        assert tracker.tracks[track_id][0].timepoint == 1
+        assert tracker.tracks[track_id][1].timepoint == 2
 
 
 @pytest.mark.unit

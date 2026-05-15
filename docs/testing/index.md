@@ -116,8 +116,8 @@ pytest -n auto
 
 ## Status Badges
 
-[![Tests](https://img.shields.io/github/actions/workflow/status/your-org/bfs2/test.yml?branch=main&label=tests)](https://github.com/your-org/bfs2/actions)
-[![Coverage](https://img.shields.io/codecov/c/github/your-org/bfs2?label=coverage)](https://codecov.io/gh/your-org/bfs2)
+[![Tests](https://img.shields.io/github/actions/workflow/status/derekthirstrup/BFS/test.yml?branch=main&label=tests)](https://github.com/AllenCell/biofile-segmentation/actions)
+[![Coverage](https://img.shields.io/codecov/c/github/derekthirstrup/BFS?label=coverage)](https://codecov.io/gh/AllenCell/biofile-segmentation)
 [![Python](https://img.shields.io/badge/python-3.12-blue)](https://www.python.org)
 
 ## Need Help?

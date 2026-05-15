@@ -39,8 +39,8 @@ def eval_3d_flows(
     anisotropy: float = 3.125,
     min_size: int = 1000,
     channel_axis: int | None = None,
-    cyto_channel_index: int = 0,
-    nuclei_channel_index: int = 1
+    normalize: bool = True,
+    niter: int = 0,
 ) -> tuple[np.ndarray, np.ndarray | None, np.ndarray | None]:
     """
     Run Cellpose 3D flows segmentation.
@@ -51,6 +51,7 @@ def eval_3d_flows(
         Loaded Cellpose model
     volume : np.ndarray
         Input volume (Z,Y,X) or (Z,C,Y,X)
+        For multichannel: channel 0 = cyto, channel 1 = nuclei (Cellpose 4+ convention)
     flow_threshold : float, optional
         Flow error threshold (default: 0.4)
     cellprob_threshold : float, optional
@@ -65,10 +66,12 @@ def eval_3d_flows(
         Minimum object size in voxels (default: 1000)
     channel_axis : int or None, optional
         Channel axis (None for 3D, 1 for 4D Z,C,Y,X)
-    cyto_channel_index : int, optional
-        Cyto channel index (0-based, for multichannel) (default: 0)
-    nuclei_channel_index : int, optional
-        Nuclei channel index (0-based, for multichannel) (default: 1)
+    normalize : bool, optional
+        Whether Cellpose should normalize the input (default: True).
+        Set to False if input is already normalized to [0,1] to avoid double normalization.
+    niter : int, optional
+        Number of iterations for flow dynamics (default: 0 = auto, scaled by diameter).
+        Higher values can improve segmentation quality but increase runtime.
 
     Returns
     -------
@@ -83,8 +86,8 @@ def eval_3d_flows(
     -----
     Based on original lines 3017-3778 (scattered throughout main processing)
 
-    For multichannel, channels parameter is 1-based in Cellpose API, so we add 1.
-    For single-channel 3D, channel_axis=None and channels parameter is omitted.
+    For Cellpose 4+, the deprecated 'channels' parameter is not used.
+    For multichannel input, ensure volume is ordered as (Z, C, Y, X) with cyto at C=0, nuclei at C=1.
 
     Examples
     --------
@@ -96,26 +99,28 @@ def eval_3d_flows(
     (50, 512, 512)
     """
     try:
-        logger.info(f"Starting 3D flows segmentation on volume shape: {volume.shape}")
+        logger.info(f"Starting 3D flows segmentation on volume shape: {volume.shape}, dtype: {volume.dtype}")
         logger.info(f"Parameters: batch_size={batch_size}, flow_threshold={flow_threshold}, "
-                   f"anisotropy={anisotropy}, channel_axis={channel_axis}")
+                   f"anisotropy={anisotropy}, channel_axis={channel_axis}, normalize={normalize}")
 
         if channel_axis is not None:
             # Multichannel 4D input (Z,C,Y,X)
-            logger.info(f"Running MULTICHANNEL segmentation (channels: cyto={cyto_channel_index+1}, nuclei={nuclei_channel_index+1})")
-            # Cellpose channels parameter is 1-based
+            # Cellpose 4+ expects: channel 0 = cyto, channel 1 = nuclei
+            # The 'channels' parameter is deprecated in v4.0.1+; just use channel_axis
+            logger.info(f"Running MULTICHANNEL 3D segmentation (channel_axis={channel_axis})")
             masks, flows, styles = model.eval(
                 volume,
                 z_axis=0,
                 channel_axis=channel_axis,
-                channels=(cyto_channel_index + 1, nuclei_channel_index + 1),
+                normalize=normalize,
                 flow_threshold=flow_threshold,
-                cellprob_threshold=cellprob_threshold,  # Often -1.0 for multichannel
+                cellprob_threshold=cellprob_threshold,
                 batch_size=batch_size,
                 do_3D=True,
                 flow3D_smooth=flow3D_smooth,
                 anisotropy=anisotropy,
-                min_size=min_size
+                min_size=min_size,
+                niter=niter
             )
         else:
             # Single-channel 3D input (Z,Y,X)
@@ -123,6 +128,7 @@ def eval_3d_flows(
             masks, flows, styles = model.eval(
                 volume,
                 z_axis=0,
+                normalize=normalize,
                 flow_threshold=flow_threshold,
                 cellprob_threshold=cellprob_threshold,
                 batch_size=batch_size,
@@ -130,7 +136,8 @@ def eval_3d_flows(
                 flow3D_smooth=flow3D_smooth,
                 channel_axis=None,
                 anisotropy=anisotropy,
-                min_size=min_size
+                min_size=min_size,
+                niter=niter
             )
 
         logger.info(f"3D flows segmentation complete. Found {masks.max()} objects")
@@ -151,8 +158,8 @@ def eval_2d_stitched(
     anisotropy: float = 3.125,
     min_size: int = 1000,
     channel_axis: int | None = None,
-    cyto_channel_index: int = 0,
-    nuclei_channel_index: int = 1
+    normalize: bool = True,
+    niter: int = 0,
 ) -> tuple[np.ndarray, np.ndarray | None, np.ndarray | None]:
     """
     Run Cellpose 2D+stitching segmentation.
@@ -163,6 +170,7 @@ def eval_2d_stitched(
         Loaded Cellpose model
     volume : np.ndarray
         Input volume (Z,Y,X) or (Z,C,Y,X)
+        For multichannel: channel 0 = cyto, channel 1 = nuclei (Cellpose 4+ convention)
     stitch_threshold : float, optional
         Stitching threshold (default: 0.5; use 0.0 if <3 slices)
     flow_threshold : float, optional
@@ -177,10 +185,12 @@ def eval_2d_stitched(
         Minimum object size in voxels (default: 1000)
     channel_axis : int or None, optional
         Channel axis (None for 3D, 1 for 4D Z,C,Y,X)
-    cyto_channel_index : int, optional
-        Cyto channel index (0-based, for multichannel) (default: 0)
-    nuclei_channel_index : int, optional
-        Nuclei channel index (0-based, for multichannel) (default: 1)
+    normalize : bool, optional
+        Whether Cellpose should normalize the input (default: True).
+        Set to False if input is already normalized to [0,1] to avoid double normalization.
+    niter : int, optional
+        Number of iterations for flow dynamics (default: 0 = auto, scaled by diameter).
+        Higher values can improve segmentation quality but increase runtime.
 
     Returns
     -------
@@ -195,6 +205,8 @@ def eval_2d_stitched(
     -----
     Based on original lines 3017-3778
 
+    For Cellpose 4+, the deprecated 'channels' parameter is not used.
+    For multichannel input, ensure volume is ordered as (Z, C, Y, X) with cyto at C=0, nuclei at C=1.
     For volumes with <3 slices, use stitch_threshold=0.0.
     For single-slice volumes, z_axis should be None.
 
@@ -211,26 +223,29 @@ def eval_2d_stitched(
         # Determine z_axis parameter
         z_axis = 0 if volume.shape[0] > 1 else None
 
-        logger.info(f"Starting 2D+stitching segmentation on volume shape: {volume.shape}")
+        logger.info(f"Starting 2D+stitching segmentation on volume shape: {volume.shape}, dtype: {volume.dtype}")
         logger.info(f"Parameters: batch_size={batch_size}, flow_threshold={flow_threshold}, "
                    f"cellprob_threshold={cellprob_threshold}, stitch_threshold={stitch_threshold}, "
-                   f"anisotropy={anisotropy}, z_axis={z_axis}, channel_axis={channel_axis}")
+                   f"anisotropy={anisotropy}, z_axis={z_axis}, channel_axis={channel_axis}, normalize={normalize}")
 
         if channel_axis is not None:
             # Multichannel 4D input (Z,C,Y,X)
-            logger.info(f"Running MULTICHANNEL 2D+stitching (channels: cyto={cyto_channel_index+1}, nuclei={nuclei_channel_index+1})")
+            # Cellpose 4+ expects: channel 0 = cyto, channel 1 = nuclei
+            # The 'channels' parameter is deprecated in v4.0.1+; just use channel_axis
+            logger.info(f"Running MULTICHANNEL 2D+stitching (channel_axis={channel_axis})")
             masks, flows, styles = model.eval(
                 volume,
                 z_axis=z_axis,
                 channel_axis=channel_axis,
-                channels=(cyto_channel_index + 1, nuclei_channel_index + 1),
+                normalize=normalize,
                 do_3D=False,
                 batch_size=batch_size,
                 flow_threshold=flow_threshold,
                 cellprob_threshold=cellprob_threshold,
                 stitch_threshold=stitch_threshold,
                 anisotropy=anisotropy,
-                min_size=min_size
+                min_size=min_size,
+                niter=niter
             )
         else:
             # Single-channel 3D input (Z,Y,X)
@@ -239,13 +254,15 @@ def eval_2d_stitched(
                 volume,
                 z_axis=z_axis,
                 channel_axis=None,
+                normalize=normalize,
                 do_3D=False,
                 batch_size=batch_size,
                 flow_threshold=flow_threshold,
                 cellprob_threshold=cellprob_threshold,
                 stitch_threshold=stitch_threshold,
                 anisotropy=anisotropy,
-                min_size=min_size
+                min_size=min_size,
+                niter=niter
             )
 
         logger.info(f"2D+stitching segmentation complete. Found {masks.max()} objects")

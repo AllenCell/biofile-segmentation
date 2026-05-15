@@ -174,10 +174,11 @@ class AnnotationTemplate:
 @dataclass
 class Annotation:
     """A single annotation instance."""
-    track_id: int
+    object_id: int
     timepoint: int
     label: str
     scene_id: str = ""  # Scene identifier
+    track_id: int | None = None  # Track ID from tracking (linked to object_id via LUT)
     timestamp: str = ""
     confidence: float | None = None
     notes: str = ""
@@ -189,10 +190,11 @@ class Annotation:
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "track_id": self.track_id,
+            "object_id": self.object_id,
             "timepoint": self.timepoint,
             "label": self.label,
             "scene_id": self.scene_id,
+            "track_id": self.track_id,
             "timestamp": self.timestamp,
             "confidence": self.confidence,
             "notes": self.notes,
@@ -202,10 +204,13 @@ class Annotation:
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> Annotation:
         """Create Annotation from dictionary, filtering to valid fields only."""
-        # Handle backwards compatibility: 'position' -> 'scene_id'
+        # Handle backwards compatibility: 'position' -> 'scene_id', 'track_id' -> 'object_id'
         data = dict(d)
         if "position" in data and "scene_id" not in data:
             data["scene_id"] = data.pop("position")
+        # Backwards compatibility: support old 'track_id' key
+        if "track_id" in data and "object_id" not in data:
+            data["object_id"] = data.pop("track_id")
         return cls(**{k: v for k, v in data.items() if k in cls.__dataclass_fields__})
 
 
@@ -226,8 +231,8 @@ class AnnotationManager:
     Examples
     --------
     >>> manager = AnnotationManager()
-    >>> manager.add_annotation(track_id=1, timepoint=0, label="metaphase")
-    >>> manager.get_annotation(track_id=1, timepoint=0)
+    >>> manager.add_annotation(object_id=1, timepoint=0, label="metaphase")
+    >>> manager.get_annotation(object_id=1, timepoint=0)
     'metaphase'
     >>> manager.save("annotations.json")
     """
@@ -256,21 +261,22 @@ class AnnotationManager:
 
     def add_annotation(
         self,
-        track_id: int,
-        timepoint: int,
-        label: str,
+        object_id: int = None,
+        timepoint: int = None,
+        label: str = None,
         scene_id: str = "",
         confidence: float | None = None,
         notes: str = "",
         annotator: str = "",
+        track_id: int | None = None,
     ) -> None:
         """
         Add or update an annotation.
 
         Parameters
         ----------
-        track_id : int
-            Object track ID
+        object_id : int
+            Object ID (label value from segmentation mask)
         timepoint : int
             Time point index
         label : str
@@ -283,19 +289,29 @@ class AnnotationManager:
             Additional notes
         annotator : str, optional
             Annotator name/ID
+        track_id : int, optional
+            Track ID from tracking (linked to object_id via LUT)
+            If object_id is None and track_id is provided, track_id is used as object_id
+            for backwards compatibility
         """
+        # Handle backwards compatibility: if only track_id provided, use it as object_id
+        if object_id is None and track_id is not None:
+            object_id = track_id
+            track_id = None  # Clear track_id since it was used as object_id alias
+
         if label not in self.class_names:
             raise ValueError(
                 f"Invalid label '{label}'. "
                 f"Valid labels: {self.class_names}"
             )
 
-        key = (track_id, timepoint)
+        key = (object_id, timepoint)
         annotation = Annotation(
-            track_id=track_id,
+            object_id=object_id,
             timepoint=timepoint,
             label=label,
             scene_id=scene_id,
+            track_id=track_id,
             confidence=confidence,
             notes=notes,
             annotator=annotator,
@@ -320,9 +336,12 @@ class AnnotationManager:
         if self.save_path:
             self.save(self.save_path)
 
-    def remove_annotation(self, track_id: int, timepoint: int) -> None:
+    def remove_annotation(self, object_id: int = None, timepoint: int = None, track_id: int = None) -> None:
         """Remove an annotation."""
-        key = (track_id, timepoint)
+        # Backwards compatibility
+        if object_id is None and track_id is not None:
+            object_id = track_id
+        key = (object_id, timepoint)
         if key in self._annotations:
             self._history.append({
                 "action": "remove",
@@ -335,37 +354,49 @@ class AnnotationManager:
 
     def get_annotation(
         self,
-        track_id: int,
-        timepoint: int
+        object_id: int = None,
+        timepoint: int = None,
+        track_id: int = None,
     ) -> str | None:
         """Get annotation label for a specific object."""
-        key = (track_id, timepoint)
+        # Backwards compatibility
+        if object_id is None and track_id is not None:
+            object_id = track_id
+        key = (object_id, timepoint)
         if key in self._annotations:
             return self._annotations[key].label
         return None
 
     def get_annotation_full(
         self,
-        track_id: int,
-        timepoint: int
+        object_id: int = None,
+        timepoint: int = None,
+        track_id: int = None,
     ) -> Annotation | None:
         """Get full annotation object."""
-        key = (track_id, timepoint)
+        # Backwards compatibility
+        if object_id is None and track_id is not None:
+            object_id = track_id
+        key = (object_id, timepoint)
         return self._annotations.get(key)
 
-    def get_annotations_for_track(self, track_id: int) -> dict[int, str]:
-        """Get all annotations for a track."""
+    def get_annotations_for_object(self, object_id: int) -> dict[int, str]:
+        """Get all annotations for an object across timepoints."""
         return {
             tp: ann.label
-            for (tid, tp), ann in self._annotations.items()
-            if tid == track_id
+            for (oid, tp), ann in self._annotations.items()
+            if oid == object_id
         }
+
+    def get_annotations_for_track(self, track_id: int) -> dict[int, str]:
+        """Deprecated: Use get_annotations_for_object instead."""
+        return self.get_annotations_for_object(track_id)
 
     def get_annotations_for_timepoint(self, timepoint: int) -> dict[int, str]:
         """Get all annotations for a timepoint."""
         return {
-            tid: ann.label
-            for (tid, tp), ann in self._annotations.items()
+            oid: ann.label
+            for (oid, tp), ann in self._annotations.items()
             if tp == timepoint
         }
 
@@ -395,7 +426,7 @@ class AnnotationManager:
         Parameters
         ----------
         features_df : DataFrame
-            Features DataFrame with track_id and timepoint columns
+            Features DataFrame with object_id and timepoint columns
         label_column : str
             Column name for annotation labels
 
@@ -408,8 +439,11 @@ class AnnotationManager:
         df = features_df.copy()
         df[label_column] = None
 
-        for (track_id, timepoint), ann in self._annotations.items():
-            mask = (df['track_id'] == track_id) & (df['timepoint'] == timepoint)
+        # Determine which column to use for object ID (support both object_id and track_id)
+        id_col = 'object_id' if 'object_id' in df.columns else 'track_id'
+
+        for (object_id, timepoint), ann in self._annotations.items():
+            mask = (df[id_col] == object_id) & (df['timepoint'] == timepoint)
             df.loc[mask, label_column] = ann.label
 
         return df
@@ -470,7 +504,7 @@ class AnnotationManager:
 
         for ann_dict in data.get("annotations", []):
             ann = Annotation.from_dict(ann_dict)
-            manager._annotations[(ann.track_id, ann.timepoint)] = ann
+            manager._annotations[(ann.object_id, ann.timepoint)] = ann
 
         logger.info(f"Loaded {len(manager._annotations)} annotations from {path}")
 

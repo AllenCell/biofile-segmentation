@@ -76,7 +76,7 @@ class ClassifierConfig:
     # Feature selection
     feature_columns: list[str] = field(default_factory=list)
     exclude_columns: list[str] = field(default_factory=lambda: [
-        "track_id", "timepoint", "label", "annotation", "class",
+        "object_id", "track_id", "timepoint", "label", "annotation", "class",
         "predicted_class", "prediction_confidence"
     ])
 

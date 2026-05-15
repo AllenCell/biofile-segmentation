@@ -8,12 +8,16 @@ Original source: view_tracked_nuclei_magicgui_fast_nojson_ViewSingleTrack_SetBle
 Lines: 226-450, 883-1111, 1185-1433
 """
 
-import glob
 import json
 import os
 
 import numpy as np
 from scipy import ndimage
+
+# Import cross-platform path utilities
+from bfs2.utils.path_utils import (
+    safe_glob,
+)
 
 from .dask_loaders import create_lazy_stack, extract_timepoint, validate_file_alignment
 
@@ -316,7 +320,7 @@ def discover_channels(
                 pos_has_channel_masks = False
 
                 # Look for mask files with channel patterns
-                mask_files = glob.glob(os.path.join(pos_dir, "*_C*_*.tif"))
+                mask_files = safe_glob(os.path.join(pos_dir, "*_C*_*.tif"))
                 for f in mask_files:
                     basename = os.path.basename(f)
                     # Match patterns like: pos_C0_T001_tracked.tif or pos_C1_cyto.tif
@@ -336,7 +340,7 @@ def discover_channels(
                         "*_masks.tif",
                     ]
                     for pattern in generic_patterns:
-                        generic_files = glob.glob(os.path.join(pos_dir, pattern))
+                        generic_files = safe_glob(os.path.join(pos_dir, pattern))
                         # Filter out files that have channel patterns (e.g., _C0_ in name)
                         generic_files = [f for f in generic_files if not re.search(r'_C\d+_', os.path.basename(f))]
                         if generic_files:
@@ -349,40 +353,75 @@ def discover_channels(
     if os.path.exists(raw_dir):
         # Try to detect folder structure
         raw_files = []
+        print(f"[DEBUG] Scanning raw_dir for image files: {raw_dir}")
+
+        # Try multiple patterns to handle different naming conventions
+        raw_patterns = [
+            "*_C*_T*.tif",  # Standard: pos_C0_T001.tif
+            "*C*T*.tif",    # Compact: posC0T001.tif
+            "*_C*.tif",     # No time: pos_C0.tif
+            "*.tif",        # Any tif (fallback)
+        ]
 
         if position:
             # Check if position has subfolder
             pos_subdir = os.path.join(raw_dir, position)
             if os.path.exists(pos_subdir) and os.path.isdir(pos_subdir):
                 # Subfolder structure
-                raw_files = glob.glob(os.path.join(pos_subdir, "*_C*_T*.tif"))
-                print("[DEBUG] Detected subfolder structure for raw files")
+                print(f"[DEBUG] Checking position subfolder: {pos_subdir}")
+                for pattern in raw_patterns:
+                    raw_files = safe_glob(os.path.join(pos_subdir, pattern))
+                    if raw_files:
+                        print(f"[DEBUG] Found {len(raw_files)} files with pattern: {pattern}")
+                        break
             else:
                 # Flat structure
-                raw_files = glob.glob(os.path.join(raw_dir, f"{position}_C*_T*.tif"))
-                print("[DEBUG] Detected flat structure for raw files")
+                print(f"[DEBUG] Checking flat structure with position prefix: {position}")
+                for pattern in raw_patterns:
+                    raw_files = safe_glob(os.path.join(raw_dir, f"{position}{pattern[1:]}"))
+                    if raw_files:
+                        print(f"[DEBUG] Found {len(raw_files)} files with pattern: {pattern}")
+                        break
         else:
             # Scan all files (try both structures)
             # First try subfolders
             subdirs = [d for d in os.listdir(raw_dir)
                       if os.path.isdir(os.path.join(raw_dir, d))]
             if subdirs:
+                print(f"[DEBUG] Found {len(subdirs)} subdirectories in raw_dir")
                 for subdir in subdirs:
-                    raw_files.extend(glob.glob(os.path.join(raw_dir, subdir, "*_C*_T*.tif")))
+                    for pattern in raw_patterns[:-1]:  # Skip fallback pattern for subdir scan
+                        found = safe_glob(os.path.join(raw_dir, subdir, pattern))
+                        raw_files.extend(found)
+                        if found:
+                            break
                 if raw_files:
-                    print("[DEBUG] Detected subfolder structure for raw files")
+                    print(f"[DEBUG] Detected subfolder structure, found {len(raw_files)} raw files")
 
             # If no files found in subfolders, try flat
             if not raw_files:
-                raw_files = glob.glob(os.path.join(raw_dir, "*_C*_T*.tif"))
-                if raw_files:
-                    print("[DEBUG] Detected flat structure for raw files")
+                for pattern in raw_patterns:
+                    raw_files = safe_glob(os.path.join(raw_dir, pattern))
+                    if raw_files:
+                        print(f"[DEBUG] Found {len(raw_files)} files with flat pattern: {pattern}")
+                        break
 
-        # Extract channel numbers
+        # Show sample of found files
+        if raw_files:
+            print(f"[DEBUG] Sample raw files: {[os.path.basename(f) for f in raw_files[:3]]}")
+
+        # Extract channel numbers using multiple regex patterns
         for f in raw_files:
             basename = os.path.basename(f)
-            # Match patterns like: pos_C0_T001.tif or pos_C1_T002.tif
-            match = re.search(r'_C(\d+)_T', basename)
+            # Try multiple patterns
+            # Pattern 1: _C0_T or _C0_ (standard)
+            match = re.search(r'_C(\d+)[_T]', basename)
+            if not match:
+                # Pattern 2: C0T or C0. (compact)
+                match = re.search(r'C(\d+)[T.]', basename)
+            if not match:
+                # Pattern 3: _C0. (no time)
+                match = re.search(r'_C(\d+)\.', basename)
             if match:
                 image_channels.add(int(match.group(1)))
 
@@ -470,6 +509,13 @@ def load_position_data(
         print(f"[INFO] Using subfolder structure for raw files: {pos_subdir}")
     else:
         print(f"[INFO] Using flat structure for raw files in: {raw_dir}")
+        # Debug: show sample of files in raw_dir to help diagnose naming issues
+        try:
+            sample_files = [f for f in os.listdir(raw_dir) if f.endswith('.tif')][:5]
+            if sample_files:
+                print(f"[DEBUG] Sample files in raw_dir: {sample_files}")
+        except Exception:
+            pass
 
     # Mask directory is always in subfolders
     pos_mask_dir = os.path.join(mask_dir, position)
@@ -526,14 +572,44 @@ def load_position_data(
         try:
             # Load image channel if requested
             if channel in image_channels:
-                # Build raw file pattern based on folder structure
+                # Try multiple patterns to find raw files
+                raw_patterns = []
                 if use_raw_subfolders:
-                    raw_pattern = os.path.join(pos_subdir, f"*_C{channel}_T*.tif")
+                    raw_patterns = [
+                        os.path.join(pos_subdir, f"*_C{channel}_T*.tif"),
+                        os.path.join(pos_subdir, f"*_C{channel}T*.tif"),
+                        os.path.join(pos_subdir, f"*C{channel}_T*.tif"),
+                        os.path.join(pos_subdir, f"*C{channel}T*.tif"),
+                        os.path.join(pos_subdir, f"*_C{channel}_*.tif"),
+                        os.path.join(pos_subdir, f"*_C{channel}.tif"),
+                        os.path.join(pos_subdir, f"C{channel}_T*.tif"),  # No position prefix
+                        os.path.join(pos_subdir, f"C{channel}*.tif"),    # Minimal pattern
+                    ]
                 else:
-                    raw_pattern = os.path.join(raw_dir, f"{position}_C{channel}_T*.tif")
+                    raw_patterns = [
+                        # With full position prefix
+                        os.path.join(raw_dir, f"{position}_C{channel}_T*.tif"),
+                        os.path.join(raw_dir, f"{position}_C{channel}T*.tif"),
+                        # With partial position prefix
+                        os.path.join(raw_dir, f"{position}*_C{channel}_T*.tif"),
+                        os.path.join(raw_dir, f"*{position}*_C{channel}_T*.tif"),
+                        # Check position subfolders that might exist
+                        os.path.join(raw_dir, position, f"*_C{channel}_T*.tif"),
+                        os.path.join(raw_dir, position, f"*_C{channel}*.tif"),
+                        # Generic patterns (any file with channel marker)
+                        os.path.join(raw_dir, f"*_C{channel}_T*.tif"),
+                        os.path.join(raw_dir, f"*_C{channel}_*.tif"),
+                        os.path.join(raw_dir, f"*C{channel}T*.tif"),
+                        os.path.join(raw_dir, f"*C{channel}_*.tif"),
+                    ]
 
-                print(f"[DEBUG] Raw pattern: {raw_pattern}")
-                raw_files = sorted(glob.glob(raw_pattern), key=extract_timepoint)
+                raw_files = []
+                for raw_pattern in raw_patterns:
+                    print(f"[DEBUG] Trying raw pattern: {raw_pattern}")
+                    raw_files = sorted(safe_glob(raw_pattern), key=extract_timepoint)
+                    if raw_files:
+                        print(f"[DEBUG] Found {len(raw_files)} files with pattern")
+                        break
 
                 if raw_files:
                     print(f"[INFO] Found {len(raw_files)} raw files for channel {channel}")
@@ -546,6 +622,21 @@ def load_position_data(
                         print(f"[INFO] Created raw Dask array: {img_dask.shape}")
                 else:
                     print(f"[WARN] No raw files found for channel {channel}")
+                    # Show what files are actually in the directory to help debug
+                    try:
+                        all_tifs = safe_glob(os.path.join(raw_dir, "*.tif"))
+                        if all_tifs:
+                            print(f"[DEBUG] Files in raw_dir ({len(all_tifs)} total): {[os.path.basename(f) for f in all_tifs[:5]]}")
+                        else:
+                            # Check subdirectories
+                            for subdir in os.listdir(raw_dir)[:3]:
+                                subdir_path = os.path.join(raw_dir, subdir)
+                                if os.path.isdir(subdir_path):
+                                    sub_tifs = safe_glob(os.path.join(subdir_path, "*.tif"))
+                                    if sub_tifs:
+                                        print(f"[DEBUG] Files in {subdir}/: {[os.path.basename(f) for f in sub_tifs[:3]]}")
+                    except Exception:
+                        pass
 
             # Load mask channel if requested
             if channel in mask_channels:
@@ -583,7 +674,7 @@ def load_position_data(
                 mask_files = []
                 is_tracked_masks = False
                 for mask_pattern in tracked_mask_patterns:
-                    found = glob.glob(mask_pattern)
+                    found = safe_glob(mask_pattern)
                     if found:
                         mask_files = sorted(found, key=extract_timepoint)
                         is_tracked_masks = True
@@ -593,7 +684,7 @@ def load_position_data(
                 # If no tracked masks found, try segmentation patterns
                 if not mask_files:
                     for mask_pattern in segmentation_mask_patterns:
-                        found = glob.glob(mask_pattern)
+                        found = safe_glob(mask_pattern)
                         if found:
                             mask_files = sorted(found, key=extract_timepoint)
                             is_tracked_masks = False
@@ -677,7 +768,8 @@ def add_image_layer(
     position: str,
     scale: tuple[float, float, float],
     blending: str = 'additive',
-    channel: int | None = None
+    channel: int | None = None,
+    layer_suffix: str = "raw"
 ):
     """
     Add raw image layer to Napari viewer with optimized 3D settings.
@@ -696,6 +788,8 @@ def add_image_layer(
         Blending mode ('additive', 'translucent', 'opaque')
     channel : int, optional
         Channel number for colormap selection (GFP channels get green)
+    layer_suffix : str, default='raw'
+        Suffix for layer name (e.g., folder name like 'FixedOffsetCorrected_Denoised_Crop')
 
     Returns
     -------
@@ -730,7 +824,7 @@ def add_image_layer(
     # cache=True is required for proper 3D mode support with Dask arrays
     img_layer = viewer.add_image(
         img_dask,
-        name=f"{position} raw",
+        name=f"{position} {layer_suffix}",
         scale=full_scale,
         cache=True,
         colormap=colormap,
@@ -1048,7 +1142,7 @@ def discover_positions(mask_dir: str) -> list[str]:
         pos_mask_dir = os.path.join(mask_dir, pos)
         # Check each pattern until we find mask files
         for pattern in mask_patterns:
-            mask_files = glob.glob(os.path.join(pos_mask_dir, pattern))
+            mask_files = safe_glob(os.path.join(pos_mask_dir, pattern))
             if mask_files:
                 valid_positions.append(pos)
                 break  # Found masks, no need to check other patterns

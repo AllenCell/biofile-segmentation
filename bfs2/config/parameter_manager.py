@@ -2,13 +2,89 @@
 CSV serialization/deserialization for BFS2Configuration.
 Handles conversion to/from the processing_parameters.csv format.
 """
+import ast
 import csv
 import json
+import types
 from dataclasses import fields, is_dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Union, get_args, get_origin, get_type_hints
 
 from .parameter_schema import BFS2Configuration
+
+
+def _is_optional_type(field_type) -> tuple[bool, type | None]:
+    """
+    Check if a type is Optional (Union with None) and return the inner type.
+
+    Handles both:
+    - typing.Optional[X] which is Union[X, None]
+    - Python 3.10+ syntax: X | None
+
+    Returns
+    -------
+    tuple[bool, type | None]
+        (is_optional, inner_type) where inner_type is the non-None type if optional
+    """
+    origin = get_origin(field_type)
+
+    # Handle typing.Union and types.UnionType (Python 3.10+ `X | Y` syntax)
+    if origin is Union or isinstance(field_type, types.UnionType):
+        args = get_args(field_type)
+        # Optional[X] is Union[X, None], so check if None is in args
+        non_none_args = [a for a in args if a is not type(None)]
+        if len(non_none_args) == 1 and type(None) in args:
+            return True, non_none_args[0]
+    return False, None
+
+
+def _is_list_or_tuple_type(field_type) -> bool:
+    """
+    Check if a type is a list or tuple (including generic forms).
+
+    Handles both:
+    - typing.List[X], typing.Tuple[X, ...]
+    - Python 3.9+ syntax: list[X], tuple[X, ...]
+    """
+    origin = get_origin(field_type)
+    if origin is not None:
+        return origin in (list, tuple)
+    return field_type in (list, tuple)
+
+
+def _convert_value(field_type, value_str: str) -> Any:
+    """
+    Convert a string value to the appropriate Python type.
+
+    Handles:
+    - Basic types: bool, int, float, str
+    - Optional/Union types with None
+    - List and tuple types (parsed as JSON)
+    """
+    # Check for Optional types first
+    is_optional, inner_type = _is_optional_type(field_type)
+    if is_optional:
+        if value_str.lower() in ['none', '']:
+            return None
+        # Use inner type for conversion
+        field_type = inner_type
+
+    # Handle basic types
+    if field_type is bool or field_type == 'bool':
+        return value_str.lower() in ['true', '1', 'yes']
+    elif field_type is int or field_type == 'int':
+        return int(value_str)
+    elif field_type is float or field_type == 'float':
+        return float(value_str)
+    elif _is_list_or_tuple_type(field_type):
+        try:
+            return json.loads(value_str)
+        except (json.JSONDecodeError, ValueError):
+            # Fallback for Python literal syntax (safe - only parses literals)
+            return ast.literal_eval(value_str)
+    else:
+        # String or other type - return as-is
+        return value_str
 
 
 class ParameterManager:
@@ -52,6 +128,12 @@ class ParameterManager:
                 field_name = field.name
                 field_value = getattr(obj, field_name)
 
+                # Skip nested dataclass fields - they have their own stage
+                # This prevents saving "segmentation: SegmentationParameters(...)"
+                # as a string in the metadata stage
+                if is_dataclass(field_value):
+                    continue
+
                 # Convert to string
                 if isinstance(field_value, (list, tuple)):
                     value_str = json.dumps(field_value)
@@ -66,7 +148,7 @@ class ParameterManager:
                     desc = descriptions[field_name]
                 elif field.metadata and 'description' in field.metadata:
                     desc = field.metadata['description']
-                elif field.type.__doc__:
+                elif hasattr(field.type, '__doc__') and field.type.__doc__:
                     # Try to extract from type hint
                     desc = str(field.type.__doc__).split('\n')[0][:100]
 
@@ -89,6 +171,7 @@ class ParameterManager:
             ("black_ref", self.config.black_ref),
             ("attenuation", self.config.attenuation),
             ("bleach", self.config.bleach),
+            ("crop", self.config.crop),
             ("segmentation", self.config.segmentation),
             ("tracking", self.config.tracking),
             ("features", self.config.features),
@@ -101,7 +184,7 @@ class ParameterManager:
             writer = csv.writer(f)
             writer.writerows(rows)
 
-        print(f"✓ Saved parameters to: {path}")
+        print(f"Saved parameters to: {path}")
         print(f"  Total parameters: {len(rows) - 1}")
 
     @classmethod
@@ -146,40 +229,25 @@ class ParameterManager:
             if not is_dataclass(obj):
                 return
 
+            # Use get_type_hints() to resolve stringified annotations
+            # (from `from __future__ import annotations`)
+            try:
+                type_hints = get_type_hints(type(obj))
+            except Exception:
+                type_hints = {}
+
             for field in fields(obj):
                 if field.name not in param_dict:
                     continue
 
                 value_str = param_dict[field.name]
 
-                # Type conversion
-                try:
-                    if field.type is bool or field.type == 'bool':
-                        value = value_str.lower() in ['true', '1', 'yes']
-                    elif field.type is int or field.type == 'int':
-                        value = int(value_str)
-                    elif field.type is float or field.type == 'float':
-                        value = float(value_str)
-                    elif 'Optional' in str(field.type):
-                        # Handle Optional types
-                        if value_str.lower() in ['none', '']:
-                            value = None
-                        else:
-                            # Try to infer type
-                            try:
-                                value = json.loads(value_str)
-                            except (json.JSONDecodeError, ValueError):
-                                value = value_str
-                    elif 'List' in str(field.type) or 'Tuple' in str(field.type):
-                        # Parse JSON for lists/tuples
-                        try:
-                            value = json.loads(value_str)
-                        except (json.JSONDecodeError, ValueError):
-                            value = eval(value_str)  # Fallback (be careful)
-                    else:
-                        # String or literal
-                        value = value_str
+                # Get the resolved type (or fall back to field.type if not in hints)
+                field_type = type_hints.get(field.name, field.type)
 
+                # Type conversion using helper function
+                try:
+                    value = _convert_value(field_type, value_str)
                     setattr(obj, field.name, value)
 
                 except Exception as e:
@@ -193,6 +261,7 @@ class ParameterManager:
             ("black_ref", config.black_ref),
             ("attenuation", config.attenuation),
             ("bleach", config.bleach),
+            ("crop", config.crop),
             ("segmentation", config.segmentation),
             ("tracking", config.tracking),
             ("features", config.features),
@@ -201,7 +270,7 @@ class ParameterManager:
             if stage_name in params_by_stage:
                 set_fields(stage_obj, params_by_stage[stage_name])
 
-        print(f"✓ Loaded parameters from: {path}")
+        print(f"Loaded parameters from: {path}")
         return config
 
     def _get_stage_descriptions(self) -> dict[str, dict[str, str]]:
@@ -210,11 +279,22 @@ class ParameterManager:
             "input": {
                 "input_path": "Path to raw data file or directory",
                 "input_type": "File type (nd2, czi, ome_tiff, tiff_folder, auto)",
+                "nd2_reader_mode": "ND2 reader mode (nd2_direct or auto)",
                 "raw_pattern": "Filename pattern for TIFF directories",
                 "scene": "Scene/position name or index",
                 "channels": "List of channel indices to process",
                 "voxel_size_xy_um": "XY pixel size in micrometers",
                 "voxel_size_z_um": "Z step size in micrometers",
+            },
+            "crop": {
+                "crop_enabled": "Enable test crop (ROI detection)",
+                "crop_percentage": "Percentage of detected ROI to keep",
+                "crop_xy_only": "Only crop XY dimensions, keep full Z",
+                "crop_use_gpu": "Use GPU for ROI detection",
+                "crop_roi_channel": "Channel to use for ROI detection",
+                "crop_threshold_mode": "Threshold mode (Auto, Percentile, Manual)",
+                "crop_threshold_percentile": "Percentile for threshold (if mode=Percentile)",
+                "crop_threshold_manual": "Manual threshold value (if mode=Manual)",
             },
             "segmentation": {
                 "nuclei_seg_model": "Path to Cellpose model file",

@@ -45,10 +45,7 @@ try:
         GPU_AVAILABLE = True
     except cp.cuda.runtime.CUDARuntimeError:
         GPU_AVAILABLE = False
-        warnings.warn(
-            "CuPy is installed but no CUDA device found. Falling back to CPU.",
-            RuntimeWarning, stacklevel=2
-        )
+        warnings.warn("CuPy is installed but no CUDA device found. Falling back to CPU.", RuntimeWarning, stacklevel=2)
 except ImportError:
     GPU_AVAILABLE = False
     cp = None
@@ -58,6 +55,7 @@ except ImportError:
 # Try to import cuCIM for faster morphology (Linux only)
 try:
     from cucim.core.operations import morphology as cucim_morphology
+
     HAS_CUCIM = True
 except ImportError:
     HAS_CUCIM = False
@@ -75,10 +73,12 @@ ArrayModule = Any  # numpy or cupy module
 # OPTIMIZATION 2: Stream Pool for Async Execution
 # =============================================================================
 
+
 class StreamPool:
     """
     Pool of CUDA streams for parallel async execution.
     """
+
     def __init__(self, num_streams: int = 4):
         self.num_streams = num_streams
         self._streams: list = []
@@ -86,8 +86,7 @@ class StreamPool:
         self._current_idx = 0
 
         if GPU_AVAILABLE:
-            self._streams = [cp.cuda.Stream(non_blocking=True)
-                           for _ in range(num_streams)]
+            self._streams = [cp.cuda.Stream(non_blocking=True) for _ in range(num_streams)]
 
     def get_stream(self) -> Optional["cp.cuda.Stream"]:
         """Get next available stream in round-robin fashion."""
@@ -103,6 +102,7 @@ class StreamPool:
         if GPU_AVAILABLE:
             for stream in self._streams:
                 stream.synchronize()
+
 
 # Global stream pool
 _stream_pool = StreamPool(num_streams=4) if GPU_AVAILABLE else None
@@ -129,10 +129,12 @@ def use_stream(stream: Optional["cp.cuda.Stream"] = None):
 # OPTIMIZATION 3: Pre-allocated Buffer Pool
 # =============================================================================
 
+
 class BufferPool:
     """
     Pool of pre-allocated GPU buffers to reduce allocation overhead.
     """
+
     def __init__(self, max_buffers: int = 32):
         self.max_buffers = max_buffers
         self._buffers: dict[tuple, list] = {}  # (shape, dtype) -> list of buffers
@@ -151,7 +153,7 @@ class BufferPool:
 
     def release(self, buffer: Union[np.ndarray, "cp.ndarray"]):
         """Return a buffer to the pool for reuse."""
-        if not GPU_AVAILABLE or not hasattr(buffer, '__cuda_array_interface__'):
+        if not GPU_AVAILABLE or not hasattr(buffer, "__cuda_array_interface__"):
             return
 
         key = (buffer.shape, buffer.dtype)
@@ -165,6 +167,7 @@ class BufferPool:
         """Clear all buffers."""
         with self._lock:
             self._buffers.clear()
+
 
 # Global buffer pool
 _buffer_pool = BufferPool() if GPU_AVAILABLE else None
@@ -187,11 +190,12 @@ def release_buffer(buffer: Union[np.ndarray, "cp.ndarray"]):
 # Core Array Module Functions
 # =============================================================================
 
+
 def get_array_module(arr: Union[np.ndarray, "cp.ndarray"]) -> ArrayModule:
     """
     Return the appropriate array module (numpy or cupy) for the given array.
     """
-    if GPU_AVAILABLE and hasattr(arr, '__cuda_array_interface__'):
+    if GPU_AVAILABLE and hasattr(arr, "__cuda_array_interface__"):
         return cp
     return np
 
@@ -200,7 +204,7 @@ def get_scipy_module(arr: Union[np.ndarray, "cp.ndarray"]) -> tuple[Any, Any]:
     """
     Return the appropriate scipy.ndimage and scipy.sparse modules.
     """
-    if GPU_AVAILABLE and hasattr(arr, '__cuda_array_interface__'):
+    if GPU_AVAILABLE and hasattr(arr, "__cuda_array_interface__"):
         return cp_ndimage, cp_sparse
     return scipy_ndimage, scipy_sparse
 
@@ -209,7 +213,7 @@ def to_gpu(arr: np.ndarray, stream: Optional["cp.cuda.Stream"] = None) -> Union[
     """
     Transfer array to GPU if available, optionally using a specific stream.
     """
-    if GPU_AVAILABLE and not hasattr(arr, '__cuda_array_interface__'):
+    if GPU_AVAILABLE and not hasattr(arr, "__cuda_array_interface__"):
         if stream is not None:
             with stream:
                 return cp.asarray(arr)
@@ -221,7 +225,7 @@ def to_cpu(arr: Union[np.ndarray, "cp.ndarray"], stream: Optional["cp.cuda.Strea
     """
     Transfer array to CPU (numpy), optionally using a specific stream.
     """
-    if GPU_AVAILABLE and hasattr(arr, '__cuda_array_interface__'):
+    if GPU_AVAILABLE and hasattr(arr, "__cuda_array_interface__"):
         if stream is not None:
             with stream:
                 return cp.asnumpy(arr)
@@ -232,8 +236,96 @@ def to_cpu(arr: Union[np.ndarray, "cp.ndarray"], stream: Optional["cp.cuda.Strea
 def ensure_numpy(result: dict) -> dict:
     """
     Ensure all arrays in result dictionary are numpy arrays (CPU).
+
+    Optimized to batch all GPU→CPU transfers with a single sync point.
     """
-    return {k: to_cpu(v) if hasattr(v, '__array__') else v for k, v in result.items()}
+    if not GPU_AVAILABLE:
+        return result
+
+    # Collect all GPU arrays
+    gpu_keys = []
+    for k, v in result.items():
+        if hasattr(v, "__cuda_array_interface__"):
+            gpu_keys.append(k)
+
+    if not gpu_keys:
+        return result
+
+    # Use a stream for async transfers
+    stream = _stream_pool.get_stream() if _stream_pool else None
+
+    if stream is not None:
+        with stream:
+            # Initiate all transfers asynchronously
+            for k in gpu_keys:
+                result[k] = cp.asnumpy(result[k])
+        # Single sync point after all transfers initiated
+        stream.synchronize()
+    else:
+        # Fallback: sequential transfers
+        for k in gpu_keys:
+            result[k] = cp.asnumpy(result[k])
+
+    return result
+
+
+def ensure_numpy_batch(arrays: list) -> list:
+    """
+    Batch transfer multiple GPU arrays to CPU with single sync.
+
+    Parameters
+    ----------
+    arrays : list
+        List of cupy or numpy arrays
+
+    Returns
+    -------
+    list
+        List of numpy arrays
+    """
+    if not GPU_AVAILABLE:
+        return arrays
+
+    stream = _stream_pool.get_stream() if _stream_pool else None
+
+    if stream is not None:
+        with stream:
+            result = [cp.asnumpy(arr) if hasattr(arr, "__cuda_array_interface__") else arr for arr in arrays]
+        stream.synchronize()
+        return result
+    else:
+        return [cp.asnumpy(arr) if hasattr(arr, "__cuda_array_interface__") else arr for arr in arrays]
+
+
+def to_gpu_batch(arrays: list, stream: Optional["cp.cuda.Stream"] = None) -> list:
+    """
+    Batch transfer multiple CPU arrays to GPU with optional stream.
+
+    Parameters
+    ----------
+    arrays : list
+        List of numpy arrays
+    stream : cp.cuda.Stream, optional
+        CUDA stream for async transfer
+
+    Returns
+    -------
+    list
+        List of cupy arrays (or original if GPU unavailable)
+    """
+    if not GPU_AVAILABLE:
+        return arrays
+
+    if stream is None:
+        stream = _stream_pool.get_stream() if _stream_pool else None
+
+    if stream is not None:
+        with stream:
+            result = [cp.asarray(arr) if not hasattr(arr, "__cuda_array_interface__") else arr for arr in arrays]
+            stream.synchronize()  # Ensure data transfer completes before returning
+        return result
+    else:
+        return [cp.asarray(arr) if not hasattr(arr, "__cuda_array_interface__") else arr for arr in arrays]
 
 
 def get_optimal_block_size(arr_shape: tuple[int, ...], max_threads: int = 1024) -> tuple[int, ...]:
@@ -259,6 +351,7 @@ def get_optimal_block_size(arr_shape: tuple[int, ...], max_threads: int = 1024) 
 # =============================================================================
 # Memory Management
 # =============================================================================
+
 
 class GPUMemoryManager:
     """
@@ -313,9 +406,9 @@ def get_device_properties() -> dict:
         return {}
     device = cp.cuda.Device()
     return {
-        'id': device.id,
-        'compute_capability': device.compute_capability,
-        'total_memory': device.mem_info[1],
+        "id": device.id,
+        "compute_capability": device.compute_capability,
+        "total_memory": device.mem_info[1],
     }
 
 
@@ -361,8 +454,7 @@ def cleanup_gpu_resources():
     pinned_mempool.free_all_blocks()
 
     logger.debug(
-        f"GPU cleanup complete. Memory pool: {mempool.used_bytes()} bytes used, "
-        f"{mempool.total_bytes()} bytes total"
+        f"GPU cleanup complete. Memory pool: {mempool.used_bytes()} bytes used, {mempool.total_bytes()} bytes total"
     )
 
 
@@ -405,7 +497,7 @@ def get_memory_usage() -> dict:
 
 if GPU_AVAILABLE:
     # Fused kernel for computing sum, count, min, max in one pass per label
-    _fused_stats_kernel_code = r'''
+    _fused_stats_kernel_code = r"""
     extern "C" __global__
     void fused_label_stats(
         const float* values,
@@ -468,12 +560,12 @@ if GPU_AVAILABLE:
             atomicMax((int*)&maxs[label_idx], __float_as_int(s_max[0]));
         }
     }
-    '''
+    """
 
-    _fused_stats_kernel = cp.RawKernel(_fused_stats_kernel_code, 'fused_label_stats')
+    _fused_stats_kernel = cp.RawKernel(_fused_stats_kernel_code, "fused_label_stats")
 
     # Optimized GLCM kernel with shared memory
-    _glcm_kernel_optimized_code = r'''
+    _glcm_kernel_optimized_code = r"""
     extern "C" __global__
     void compute_glcm_optimized(
         const unsigned char* image,
@@ -525,12 +617,12 @@ if GPU_AVAILABLE:
             }
         }
     }
-    '''
+    """
 
-    _glcm_kernel_optimized = cp.RawKernel(_glcm_kernel_optimized_code, 'compute_glcm_optimized')
+    _glcm_kernel_optimized = cp.RawKernel(_glcm_kernel_optimized_code, "compute_glcm_optimized")
 
     # Fused Haralick features kernel - compute multiple features in one pass
-    _haralick_fused_kernel_code = r'''
+    _haralick_fused_kernel_code = r"""
     extern "C" __global__
     void compute_haralick_fused(
         const float* p,          // Normalized GLCM (levels x levels)
@@ -579,15 +671,13 @@ if GPU_AVAILABLE:
             atomicAdd(&features[4], s_idm[0]);      // IDM
         }
     }
-    '''
+    """
 
-    _haralick_fused_kernel = cp.RawKernel(_haralick_fused_kernel_code, 'compute_haralick_fused')
+    _haralick_fused_kernel = cp.RawKernel(_haralick_fused_kernel_code, "compute_haralick_fused")
 
 
 def compute_fused_label_stats(
-    values: "cp.ndarray",
-    labels: "cp.ndarray",
-    num_labels: int
+    values: "cp.ndarray", labels: "cp.ndarray", num_labels: int
 ) -> tuple["cp.ndarray", "cp.ndarray", "cp.ndarray", "cp.ndarray"]:
     """
     Compute sum, count, min, max for all labels in a single fused kernel call.
@@ -619,9 +709,10 @@ def compute_fused_label_stats(
     block = (block_size,)
 
     _fused_stats_kernel(
-        grid, block,
+        grid,
+        block,
         (values_flat, labels_flat, n_elements, num_labels, sums, counts, mins, maxs),
-        shared_mem=shared_mem_size
+        shared_mem=shared_mem_size,
     )
 
     return sums, counts, mins, maxs
@@ -630,6 +721,7 @@ def compute_fused_label_stats(
 # =============================================================================
 # OPTIMIZATION 5: Morphology with cuCIM fallback
 # =============================================================================
+
 
 def grey_erosion_gpu(image: "cp.ndarray", size: tuple[int, ...]) -> "cp.ndarray":
     """
@@ -671,8 +763,9 @@ def grey_opening_gpu(image: "cp.ndarray", size: tuple[int, ...]) -> "cp.ndarray"
         return cp_ndimage.grey_opening(image, size=size)
 
 
-def binary_dilation_gpu(image: "cp.ndarray", structure: Optional["cp.ndarray"] = None,
-                       iterations: int = 1) -> "cp.ndarray":
+def binary_dilation_gpu(
+    image: "cp.ndarray", structure: Optional["cp.ndarray"] = None, iterations: int = 1
+) -> "cp.ndarray":
     """
     GPU binary dilation with cuCIM optimization if available.
     """
@@ -689,12 +782,8 @@ def binary_dilation_gpu(image: "cp.ndarray", structure: Optional["cp.ndarray"] =
 # Optimized GLCM Computation
 # =============================================================================
 
-def compute_glcm_gpu(
-    image: "cp.ndarray",
-    dx: int,
-    dy: int,
-    levels: int = 256
-) -> "cp.ndarray":
+
+def compute_glcm_gpu(image: "cp.ndarray", dx: int, dy: int, levels: int = 256) -> "cp.ndarray":
     """
     Compute Gray-Level Co-occurrence Matrix on GPU with optimized shared memory.
     """
@@ -706,15 +795,15 @@ def compute_glcm_gpu(
 
     # Use optimized kernel with shared memory
     block = (16, 16)
-    grid = ((width + block[0] - 1) // block[0],
-            (height + block[1] - 1) // block[1])
+    grid = ((width + block[0] - 1) // block[0], (height + block[1] - 1) // block[1])
 
     shared_mem_size = levels * levels * 4  # int32
 
     _glcm_kernel_optimized(
-        grid, block,
+        grid,
+        block,
         (image.ravel(), glcm, width, height, dx, dy, levels),
-        shared_mem=min(shared_mem_size, 48 * 1024)  # Max 48KB shared mem
+        shared_mem=min(shared_mem_size, 48 * 1024),  # Max 48KB shared mem
     )
 
     return glcm
@@ -746,14 +835,14 @@ def compute_haralick_features_gpu(glcm: "cp.ndarray") -> "cp.ndarray":
     # Means and standard deviations
     mu_x = cp.sum(i_idx.ravel() * px)
     mu_y = cp.sum(j_idx.ravel() * py)
-    sigma_x = cp.sqrt(cp.sum((i_idx.ravel() - mu_x)**2 * px))
-    sigma_y = cp.sqrt(cp.sum((j_idx.ravel() - mu_y)**2 * py))
+    sigma_x = cp.sqrt(cp.sum((i_idx.ravel() - mu_x) ** 2 * px))
+    sigma_y = cp.sqrt(cp.sum((j_idx.ravel() - mu_y) ** 2 * py))
 
     # Features calculation - vectorized for GPU efficiency
     features = cp.zeros(13, dtype=cp.float64)
 
     # 0: Angular Second Moment (Energy)
-    features[0] = cp.sum(p ** 2)
+    features[0] = cp.sum(p**2)
 
     # 1: Contrast
     diff_sq = (i_idx - j_idx) ** 2
@@ -766,10 +855,10 @@ def compute_haralick_features_gpu(glcm: "cp.ndarray") -> "cp.ndarray":
         features[2] = 0
 
     # 3: Variance
-    features[3] = cp.sum((i_idx - mu_x)**2 * p)
+    features[3] = cp.sum((i_idx - mu_x) ** 2 * p)
 
     # 4: Inverse Difference Moment (Homogeneity)
-    features[4] = cp.sum(p / (1 + (i_idx - j_idx)**2))
+    features[4] = cp.sum(p / (1 + (i_idx - j_idx) ** 2))
 
     # 5-7: Sum statistics - vectorized
     k_range = cp.arange(2 * levels - 1, dtype=cp.float64)
@@ -779,7 +868,7 @@ def compute_haralick_features_gpu(glcm: "cp.ndarray") -> "cp.ndarray":
         pxy[k] = cp.sum(p[mask])
 
     features[5] = cp.sum(k_range * pxy)  # Sum Average
-    features[6] = cp.sum((k_range - features[5])**2 * pxy)  # Sum Variance
+    features[6] = cp.sum((k_range - features[5]) ** 2 * pxy)  # Sum Variance
 
     pxy_nonzero = pxy[pxy > 0]
     features[7] = -cp.sum(pxy_nonzero * cp.log(pxy_nonzero + 1e-10))  # Sum Entropy
@@ -795,7 +884,7 @@ def compute_haralick_features_gpu(glcm: "cp.ndarray") -> "cp.ndarray":
         pxy_diff[k] = cp.sum(p[mask])
 
     diff_mean = cp.sum(cp.arange(levels, dtype=cp.float64) * pxy_diff)
-    features[9] = cp.sum((cp.arange(levels, dtype=cp.float64) - diff_mean)**2 * pxy_diff)
+    features[9] = cp.sum((cp.arange(levels, dtype=cp.float64) - diff_mean) ** 2 * pxy_diff)
 
     pxy_diff_nonzero = pxy_diff[pxy_diff > 0]
     features[10] = -cp.sum(pxy_diff_nonzero * cp.log(pxy_diff_nonzero + 1e-10))
@@ -831,10 +920,9 @@ def compute_haralick_features_gpu(glcm: "cp.ndarray") -> "cp.ndarray":
 # OPTIMIZATION 6: Batch Operations with Streams
 # =============================================================================
 
+
 def batch_labeled_sum(
-    values: Union[np.ndarray, "cp.ndarray"],
-    labels: Union[np.ndarray, "cp.ndarray"],
-    num_labels: int
+    values: Union[np.ndarray, "cp.ndarray"], labels: Union[np.ndarray, "cp.ndarray"], num_labels: int
 ) -> Union[np.ndarray, "cp.ndarray"]:
     """
     Compute sum of values for each label in a batch-optimized way.
@@ -854,9 +942,7 @@ def batch_labeled_sum(
 
 
 def batch_labeled_mean(
-    values: Union[np.ndarray, "cp.ndarray"],
-    labels: Union[np.ndarray, "cp.ndarray"],
-    num_labels: int
+    values: Union[np.ndarray, "cp.ndarray"], labels: Union[np.ndarray, "cp.ndarray"], num_labels: int
 ) -> Union[np.ndarray, "cp.ndarray"]:
     """
     Compute mean of values for each label.
@@ -868,9 +954,7 @@ def batch_labeled_mean(
 
 
 def batch_labeled_std(
-    values: Union[np.ndarray, "cp.ndarray"],
-    labels: Union[np.ndarray, "cp.ndarray"],
-    num_labels: int
+    values: Union[np.ndarray, "cp.ndarray"], labels: Union[np.ndarray, "cp.ndarray"], num_labels: int
 ) -> Union[np.ndarray, "cp.ndarray"]:
     """
     Compute standard deviation of values for each label.
@@ -888,9 +972,7 @@ def batch_labeled_std(
 
 
 def batch_labeled_minmax(
-    values: Union[np.ndarray, "cp.ndarray"],
-    labels: Union[np.ndarray, "cp.ndarray"],
-    num_labels: int
+    values: Union[np.ndarray, "cp.ndarray"], labels: Union[np.ndarray, "cp.ndarray"], num_labels: int
 ) -> tuple[Union[np.ndarray, "cp.ndarray"], Union[np.ndarray, "cp.ndarray"]]:
     """
     Compute min and max of values for each label.
@@ -904,9 +986,7 @@ def batch_labeled_minmax(
     else:
         # Use fused kernel for GPU
         _sums, counts, mins, maxs = compute_fused_label_stats(
-            values.astype(cp.float32),
-            labels.astype(cp.int32),
-            num_labels
+            values.astype(cp.float32), labels.astype(cp.int32), num_labels
         )
         # Handle labels with no pixels
         mins = cp.where(counts > 0, mins, 0)
@@ -916,9 +996,7 @@ def batch_labeled_minmax(
 
 
 def batch_labeled_all_stats(
-    values: Union[np.ndarray, "cp.ndarray"],
-    labels: Union[np.ndarray, "cp.ndarray"],
-    num_labels: int
+    values: Union[np.ndarray, "cp.ndarray"], labels: Union[np.ndarray, "cp.ndarray"], num_labels: int
 ) -> dict[str, Union[np.ndarray, "cp.ndarray"]]:
     """
     Compute all basic statistics (sum, count, mean, min, max, std) in one optimized call.
@@ -933,9 +1011,7 @@ def batch_labeled_all_stats(
     if xp == cp and GPU_AVAILABLE:
         # Use fused kernel for GPU
         sums, counts, mins, maxs = compute_fused_label_stats(
-            values.astype(cp.float32),
-            labels.astype(cp.int32),
-            num_labels
+            values.astype(cp.float32), labels.astype(cp.int32), num_labels
         )
 
         # Compute mean and std from sum/count
@@ -952,12 +1028,12 @@ def batch_labeled_all_stats(
         stds = cp.sqrt(variance)
 
         return {
-            'sum': sums,
-            'count': counts,
-            'mean': means,
-            'min': mins,
-            'max': maxs,
-            'std': stds,
+            "sum": sums,
+            "count": counts,
+            "mean": means,
+            "min": mins,
+            "max": maxs,
+            "std": stds,
         }
     else:
         # CPU fallback
@@ -968,12 +1044,12 @@ def batch_labeled_all_stats(
         stds = batch_labeled_std(values, labels, num_labels)
 
         return {
-            'sum': sums,
-            'count': counts,
-            'mean': means,
-            'min': mins,
-            'max': maxs,
-            'std': stds,
+            "sum": sums,
+            "count": counts,
+            "mean": means,
+            "min": mins,
+            "max": maxs,
+            "std": stds,
         }
 
 
@@ -981,13 +1057,14 @@ def batch_labeled_all_stats(
 # Parallel Object Processing
 # =============================================================================
 
+
 def process_objects_parallel(
     func,
     masks: Union[np.ndarray, "cp.ndarray"],
     pixels: Union[np.ndarray, "cp.ndarray"],
     num_objects: int,
     batch_size: int = 32,
-    **kwargs
+    **kwargs,
 ) -> list[Any]:
     """
     Process multiple objects in parallel using CUDA streams.
@@ -1035,7 +1112,7 @@ def process_objects_parallel(
                 results[obj_id - 1] = func(obj_mask, pixels, **kwargs)
 
         # Sync batch
-        for stream in streams[:batch_end - batch_start]:
+        for stream in streams[: batch_end - batch_start]:
             stream.synchronize()
 
     return results
@@ -1044,6 +1121,7 @@ def process_objects_parallel(
 # =============================================================================
 # Utility Functions
 # =============================================================================
+
 
 def warmup_gpu():
     """
@@ -1068,9 +1146,9 @@ def get_optimization_info() -> dict:
     Get information about available optimizations.
     """
     return {
-        'gpu_available': GPU_AVAILABLE,
-        'cucim_available': HAS_CUCIM,
-        'device_properties': get_device_properties(),
-        'num_streams': _stream_pool.num_streams if _stream_pool else 0,
-        'buffer_pool_enabled': _buffer_pool is not None,
+        "gpu_available": GPU_AVAILABLE,
+        "cucim_available": HAS_CUCIM,
+        "device_properties": get_device_properties(),
+        "num_streams": _stream_pool.num_streams if _stream_pool else 0,
+        "buffer_pool_enabled": _buffer_pool is not None,
     }

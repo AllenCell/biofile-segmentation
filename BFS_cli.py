@@ -194,14 +194,14 @@ For more information, visit: https://github.com/your-repo/bfs2
             logger.error(f"  - {error}")
         sys.exit(1)
 
-    logger.info("✓ Input validation passed")
+    logger.info("[OK]Input validation passed")
     logger.info("")
 
     # Load parameters
     logger.info("Loading processing parameters...")
     try:
         params = load_params_csv(params_csv)
-        logger.info(f"✓ Loaded {len(params)} parameters")
+        logger.info(f"[OK]Loaded {len(params)} parameters")
         logger.debug(f"Parameters: {list(params.keys())[:10]}...")
     except Exception as e:
         logger.error(f"Failed to load parameters: {e}")
@@ -217,7 +217,7 @@ For more information, visit: https://github.com/your-repo/bfs2
             lambda x: x is True or (isinstance(x, str) and x.lower() in ('true', '1', 'yes'))
         )
         selected_files = len(dataset_paths[selected_mask])
-        logger.info(f"✓ Loaded {total_files} files ({selected_files} selected)")
+        logger.info(f"[OK]Loaded {total_files} files ({selected_files} selected)")
     except Exception as e:
         logger.error(f"Failed to load dataset paths: {e}")
         sys.exit(1)
@@ -239,7 +239,7 @@ For more information, visit: https://github.com/your-repo/bfs2
     }
 
     for stage_name, enabled in stages.items():
-        status = "✓ Enabled" if enabled else "✗ Disabled"
+        status = "[OK]Enabled" if enabled else "[X]Disabled"
         logger.info(f"  {stage_name}: {status}")
 
     enabled_count = sum(stages.values())
@@ -286,7 +286,7 @@ For more information, visit: https://github.com/your-repo/bfs2
         logger.info("")
 
         if result['success']:
-            logger.info("✓ Pipeline completed successfully!")
+            logger.info("[OK]Pipeline completed successfully!")
             logger.info("")
             logger.info("Output Summary:")
             for stage_name, output_path in result['outputs'].items():
@@ -301,7 +301,7 @@ For more information, visit: https://github.com/your-repo/bfs2
 
             sys.exit(0)
         else:
-            logger.error("✗ Pipeline failed!")
+            logger.error("[X]Pipeline failed!")
             logger.error("")
             logger.error("Errors:")
             for error in result['errors']:

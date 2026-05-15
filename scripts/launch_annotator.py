@@ -121,6 +121,9 @@ def main(
     classes: str | None = None,
     voxel_size: tuple = (0.50, 0.16, 0.16),
     predictions_file: str | None = None,
+    positions: list[str] | None = None,
+    image_channels: list[int] | None = None,
+    mask_channels: list[int] | None = None,
 ):
     """
     Main entry point for annotation tool.
@@ -141,6 +144,12 @@ def main(
         Voxel dimensions in microns (Z, Y, X)
     predictions_file : str, optional
         Path to predictions CSV file for viewing predicted classes
+    positions : list[str], optional
+        List of specific positions to load. If None, loads all available.
+    image_channels : list[int], optional
+        List of image channel numbers to load. If None, loads all available.
+    mask_channels : list[int], optional
+        List of mask channel numbers to load. If None, loads all available.
     """
     from bfs2.classification.annotation_manager import AnnotationManager
     from bfs2.classification.annotations import AnnotationTemplate
@@ -187,6 +196,8 @@ def main(
     state = VisualizationState(voxel_size=voxel_size)
     state.raw_dir = raw_dir
     state.mask_dir = mask_dir
+    state.image_channels = image_channels
+    state.mask_channels = mask_channels
 
     # Initialize class colors from existing annotations if available
     if existing_class_colors:
@@ -216,7 +227,15 @@ def main(
     if not all_positions:
         raise SystemExit(f"No valid positions found in {mask_dir}")
 
-    state.available_positions = all_positions
+    # Filter to selected positions if specified
+    if positions:
+        state.available_positions = [p for p in positions if p in all_positions]
+        if not state.available_positions:
+            raise SystemExit(f"None of the specified positions found in {mask_dir}")
+        print(f"[INFO] Filtered to {len(state.available_positions)} selected position(s)")
+    else:
+        state.available_positions = all_positions
+
     print(f"[INFO] Found {len(state.available_positions)} positions: {state.available_positions}")
 
     # Create viewer
@@ -262,6 +281,10 @@ def main(
             has_labels_name = 'labels' in layer.name.lower() or 'tracked' in layer.name.lower()
             if is_labels_layer or has_labels_name:
                 print(f"[INFO] Adding annotation widget for layer: {layer.name} (type: {type(layer).__name__})")
+                print(f"[DEBUG] Layer is Labels type: {is_labels_layer}")
+                print(f"[DEBUG] Layer has events.selected_label: {hasattr(layer, 'events') and hasattr(layer.events, 'selected_label')}")
+                print(f"[DEBUG] Layer data shape: {layer.data.shape if hasattr(layer, 'data') else 'N/A'}")
+                print(f"[DEBUG] Layer selected_label initial value: {layer.selected_label if hasattr(layer, 'selected_label') else 'N/A'}")
                 pred_df = state._predictions_df
                 print(f"[DEBUG] predictions_df is None: {pred_df is None}")
                 if pred_df is not None:
@@ -322,11 +345,36 @@ Examples:
         "--voxel_xy", type=float, default=0.16,
         help="XY voxel size in microns (default: 0.16)"
     )
+    ap.add_argument(
+        "--positions", type=str, default=None,
+        help="Comma-separated list of positions to load (e.g., 'pos1,pos2,pos3'). If not specified, loads all."
+    )
+    ap.add_argument(
+        "--image_channels", type=str, default=None,
+        help="Comma-separated list of image channels to load (e.g., '0,1,2'). If not specified, loads all."
+    )
+    ap.add_argument(
+        "--mask_channels", type=str, default=None,
+        help="Comma-separated list of mask channels to load (e.g., '0,1'). If not specified, loads all."
+    )
 
     args = ap.parse_args()
 
     voxel_size = (args.voxel_z, args.voxel_xy, args.voxel_xy)
     print(f"[INFO] Using voxel size (Z, Y, X): {voxel_size}")
+
+    # Parse comma-separated lists
+    positions = None
+    if args.positions:
+        positions = [p.strip() for p in args.positions.split(',')]
+
+    image_channels = None
+    if args.image_channels:
+        image_channels = [int(c.strip()) for c in args.image_channels.split(',')]
+
+    mask_channels = None
+    if args.mask_channels:
+        mask_channels = [int(c.strip()) for c in args.mask_channels.split(',')]
 
     try:
         main(
@@ -337,6 +385,9 @@ Examples:
             classes=args.classes,
             voxel_size=voxel_size,
             predictions_file=args.predictions_file,
+            positions=positions,
+            image_channels=image_channels,
+            mask_channels=mask_channels,
         )
     except Exception as e:
         import traceback

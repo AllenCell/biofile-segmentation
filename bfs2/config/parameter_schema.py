@@ -28,6 +28,9 @@ class InputParameters:
     input_path: str = ""  # Single file or directory
     input_type: str = "auto"  # 'nd2', 'czi', 'ome_tiff', 'tiff_folder', 'auto'
 
+    # ND2 reader mode
+    nd2_reader_mode: str = "nd2_direct"  # 'auto' (bioio for local), 'nd2_direct' (faster)
+
     # For directory inputs (TIFF folders)
     raw_pattern: str | None = None  # e.g., "pos_{p}_C{c}_T{t:03d}.tif"
 
@@ -193,6 +196,45 @@ class BleachParameters:
 
 
 # ============================================================================
+# PREPROCESSING STAGE 5: TEST CROP (ROI DETECTION)
+# ============================================================================
+
+@dataclass
+class CropParameters:
+    """
+    Test crop / ROI detection parameters for preprocessing.
+    Used to crop volumes to region of interest before processing.
+    """
+    # Enable/disable crop
+    crop_enabled: bool = False
+
+    # Crop percentage (% of detected ROI to keep)
+    crop_percentage: int = 20
+
+    # Crop mode
+    crop_xy_only: bool = True  # Only crop XY, keep full Z
+
+    # GPU acceleration
+    crop_use_gpu: bool = True
+
+    # ROI detection settings
+    crop_roi_channel: int = 0  # Channel to use for ROI detection
+    crop_min_component_pct: float = 5.0  # Min component size (% of image)
+
+    # Zero-padding removal
+    crop_remove_zero_padding: bool = False
+
+    # Timepoint selection for ROI detection
+    crop_use_specific_timepoint: bool = False
+    crop_timepoint: int = 0
+
+    # Threshold mode for ROI detection
+    crop_threshold_mode: str = "Auto (robust)"  # "Auto (robust)", "Percentile", "Manual"
+    crop_threshold_percentile: float = 97.0  # Used if mode is "Percentile"
+    crop_threshold_manual: float = 150.0  # Used if mode is "Manual"
+
+
+# ============================================================================
 # SEGMENTATION PARAMETERS
 # ============================================================================
 
@@ -244,6 +286,10 @@ class SegmentationParameters:
     seg_resize_method: str = "bicubic"  # Resize method for downsampling
     seg_skip_roi_if_slow: bool = True  # Skip ROI if detection is slow
 
+    # ===== ROI Modal Stretch (removes camera offset for better thresholding) =====
+    seg_roi_modal_stretch: bool = True  # Enable modal contrast stretch
+    seg_roi_modal_stretch_high_pct: float = 99.9  # High percentile for stretch
+
     # ===== Merge Detection & Resegmentation =====
     seg_enable_merged: bool = True
 
@@ -294,6 +340,10 @@ class TrackingParameters:
     3D nucleus tracking with IoU bipartite matching.
     From: track_pre_segmented_masks_gpu_optimized_async_9.py
     """
+    # ===== Input Selection =====
+    track_masks_folder: str | None = None  # Path to masks folder (e.g., "segmented/FixedOffsetCorrected_3d_flow")
+    track_input_source: str = "Raw_Denoised_2d_stitched"  # Legacy: folder name for backwards compatibility
+
     # ===== Core Tracking =====
     search_radius: float | Literal["auto"] = "auto"  # Max search distance (pixels)
     tracking_method: Literal["overlap", "legacy"] = "overlap"
@@ -495,6 +545,7 @@ class BFS2Configuration:
     black_ref: BlackReferenceParameters = field(default_factory=BlackReferenceParameters)
     attenuation: AttenuationParameters = field(default_factory=AttenuationParameters)
     bleach: BleachParameters = field(default_factory=BleachParameters)
+    crop: CropParameters = field(default_factory=CropParameters)
     segmentation: SegmentationParameters = field(default_factory=SegmentationParameters)
     tracking: TrackingParameters = field(default_factory=TrackingParameters)
     features: FeatureExtractionParameters = field(default_factory=FeatureExtractionParameters)
@@ -597,7 +648,7 @@ def validate_config(config: BFS2Configuration) -> bool:
     messages = config.validate()
 
     if not messages:
-        print("✓ Configuration is valid")
+        print("Configuration is valid")
         return True
 
     print("Configuration validation:")

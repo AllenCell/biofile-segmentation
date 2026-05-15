@@ -1,0 +1,34 @@
+# Patch file showing changes to add to nd2/__init__.py
+#
+# Add these lines to the existing __init__.py:
+
+# At the top with other imports:
+from nd2._fsspec import ND2FsspecReader, read_fsspec
+
+# Add to __all__ list:
+__all__ = [
+    # ... existing exports ...
+    "ND2FsspecReader",
+    "read_fsspec",
+]
+
+# Full example of what the updated __init__.py might look like:
+"""
+from nd2._nd2file import ND2File
+from nd2._fsspec import ND2FsspecReader, read_fsspec
+
+__all__ = [
+    "ND2File",
+    "ND2FsspecReader",
+    "imread",
+    "read_fsspec",
+    # ... other exports ...
+]
+
+def imread(path, *, dask=False, **kwargs):
+    '''Read an ND2 file.'''
+    with ND2File(path, **kwargs) as f:
+        if dask:
+            return f.to_dask()
+        return f.asarray()
+"""

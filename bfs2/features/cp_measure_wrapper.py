@@ -398,9 +398,19 @@ class CPMeasureConfig:
     primary_mask: str = "tracked"  # 'tracked', 'nuclei', 'cytoplasm'
     secondary_mask: str = "cytoplasm"  # For multi-mask measurements
 
-    # Texture parameters
-    texture_scale: int = 3
+    # Texture parameters - supports multiple scales (e.g., "2,3,4,5" or [2,3,4,5])
+    texture_scales: str | list[int] = "3"
     texture_gray_levels: int = 256
+
+    @property
+    def texture_scale_list(self) -> list[int]:
+        """Parse texture_scales into list of integers."""
+        if isinstance(self.texture_scales, list):
+            return self.texture_scales
+        if isinstance(self.texture_scales, int):
+            return [self.texture_scales]
+        # Parse comma-separated string
+        return [int(s.strip()) for s in str(self.texture_scales).split(",") if s.strip()]
 
     # Granularity parameters
     granularity_subsample: float = 0.25
@@ -487,7 +497,7 @@ class CPMeasureConfig:
             "second_channel": self.second_channel,
             "primary_mask": self.primary_mask,
             "secondary_mask": self.secondary_mask,
-            "texture_scale": self.texture_scale,
+            "texture_scales": self.texture_scales,
             "texture_gray_levels": self.texture_gray_levels,
             "granularity_subsample": self.granularity_subsample,
             "granularity_image_sample": self.granularity_image_sample,
@@ -565,7 +575,7 @@ class CPMeasureConfig:
             second_channel=secondary_channel,
             primary_mask=primary_mask,
             secondary_mask=secondary_mask,
-            texture_scale=int(get_param_func(params, "cp_texture_scale", 3)),
+            texture_scales=str(get_param_func(params, "cp_texture_scales", "3")),
             texture_gray_levels=int(get_param_func(params, "cp_texture_gray_levels", 256)),
             granularity_subsample=float(get_param_func(params, "cp_granularity_subsample", 0.25)),
             granularity_image_sample=float(get_param_func(params, "cp_granularity_image_sample", 0.25)),
@@ -615,6 +625,104 @@ def check_cp_measure_gpu_available() -> bool:
         return GPU_AVAILABLE
     except ImportError:
         return False
+
+
+class GPUDataContext:
+    """
+    Context manager for sharing GPU data across multiple measurements.
+
+    This optimization prevents redundant CPU→GPU transfers when running
+    multiple measurement types on the same mask and image. The data is
+    transferred once on entry and freed on exit.
+
+    Usage
+    -----
+    >>> with GPUDataContext(mask, image) as ctx:
+    ...     intensity = get_intensity(ctx.mask_gpu, ctx.image_gpu)
+    ...     sizeshape = get_sizeshape(ctx.mask_gpu, ctx.image_gpu)
+    ...     # All measurements share the same GPU arrays
+
+    Parameters
+    ----------
+    mask : np.ndarray
+        Label mask array
+    image : np.ndarray
+        Intensity image array
+    second_image : np.ndarray, optional
+        Second image for colocalization measurements
+    use_gpu : bool, default True
+        Whether to actually use GPU (False = pass-through mode)
+
+    Attributes
+    ----------
+    mask_gpu : cupy.ndarray or np.ndarray
+        Mask on GPU (or CPU if GPU unavailable)
+    image_gpu : cupy.ndarray or np.ndarray
+        Image on GPU (or CPU if GPU unavailable)
+    second_image_gpu : cupy.ndarray or np.ndarray or None
+        Second image on GPU if provided
+    """
+
+    def __init__(
+        self,
+        mask: np.ndarray,
+        image: np.ndarray,
+        second_image: np.ndarray | None = None,
+        use_gpu: bool = True,
+    ):
+        self.mask_cpu = mask
+        self.image_cpu = image
+        self.second_image_cpu = second_image
+        self.use_gpu = use_gpu and check_cp_measure_gpu_available()
+
+        self.mask_gpu = None
+        self.image_gpu = None
+        self.second_image_gpu = None
+        self._cp = None
+
+    def __enter__(self):
+        if self.use_gpu:
+            try:
+                import cupy as cp
+                self._cp = cp
+
+                # Single transfer to GPU
+                self.mask_gpu = cp.asarray(self.mask_cpu)
+                self.image_gpu = cp.asarray(self.image_cpu)
+                if self.second_image_cpu is not None:
+                    self.second_image_gpu = cp.asarray(self.second_image_cpu)
+            except Exception:
+                # Fallback to CPU on any GPU error
+                self.use_gpu = False
+                self.mask_gpu = self.mask_cpu
+                self.image_gpu = self.image_cpu
+                self.second_image_gpu = self.second_image_cpu
+        else:
+            # Pass-through mode (no GPU)
+            self.mask_gpu = self.mask_cpu
+            self.image_gpu = self.image_cpu
+            self.second_image_gpu = self.second_image_cpu
+
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        # Free GPU memory
+        if self.use_gpu and self._cp is not None:
+            try:
+                del self.mask_gpu
+                del self.image_gpu
+                if self.second_image_gpu is not None:
+                    del self.second_image_gpu
+
+                # Free GPU memory pool blocks
+                mempool = self._cp.get_default_memory_pool()
+                pinned_mempool = self._cp.get_default_pinned_memory_pool()
+                mempool.free_all_blocks()
+                pinned_mempool.free_all_blocks()
+            except Exception:
+                pass  # Ignore cleanup errors
+
+        return False  # Don't suppress exceptions
 
 
 def run_cp_measurements(
@@ -730,16 +838,33 @@ def run_cp_measurements(
         except Exception as e:
             logger.warning(f"SizeShape measurement failed: {e}")
 
-    if config.enable_texture and "texture" in core_funcs:
-        try:
-            texture_results = core_funcs["texture"](
-                mask_relabeled, image_norm,
-                scale=config.texture_scale,
-                gray_levels=config.texture_gray_levels,
-            )
-            results.update(texture_results)
-        except Exception as e:
-            logger.warning(f"Texture measurement failed: {e}")
+    if config.enable_texture:
+        if "texture" not in core_funcs:
+            import sys
+            sys.stderr.write(f"[warn] Texture requested but not in core_funcs. Available: {list(core_funcs.keys())}\n")
+        else:
+            # Process each texture scale separately
+            for scale in config.texture_scale_list:
+                try:
+                    texture_results = core_funcs["texture"](
+                        mask_relabeled, image_norm,
+                        scale=scale,
+                        gray_levels=config.texture_gray_levels,
+                    )
+                    # Add scale suffix to feature names for multiple scales
+                    if len(config.texture_scale_list) > 1:
+                        texture_results = {
+                            f"{k}_scale{scale}": v for k, v in texture_results.items()
+                        }
+                    results.update(texture_results)
+                except Exception as e:
+                    import sys
+                    import traceback
+                    sys.stderr.write(f"[error] Texture measurement failed at scale {scale}: {e}\n")
+                    sys.stderr.write(traceback.format_exc())
+    else:
+        if not config.enable_texture:
+            pass  # Texture not enabled, skip silently
 
     if config.enable_granularity and "granularity" in core_funcs:
         try:
@@ -922,7 +1047,7 @@ def convert_cp_results_to_dataframe(
     rows = []
     for i in range(n_objects):
         original_label = int(original_labels[i])
-        row = {"track_id": original_label, "timepoint": timepoint}
+        row = {"object_id": original_label, "timepoint": timepoint}
 
         # Add scene_id first (required for merge with GPU features)
         if scene_id is not None:
@@ -934,18 +1059,26 @@ def convert_cp_results_to_dataframe(
         if mask_type is not None:
             row["cp_mask_type"] = mask_type
 
+        # Build column suffix: _C{channel}_{compartment}
+        # e.g., cp_Area_C0_nuclei
+        suffix = ""
+        if channel is not None:
+            suffix += f"_C{channel}"
+        if mask_type is not None:
+            suffix += f"_{mask_type}"
+
         for feature_name, values in results.items():
             if isinstance(values, (list, np.ndarray)):
                 if i < len(values):
                     val = values[i]
                     if isinstance(val, (np.floating, np.integer)):
                         val = float(val) if np.issubdtype(type(val), np.floating) else int(val)
-                    row[f"cp_{feature_name}"] = val
+                    row[f"cp_{feature_name}{suffix}"] = val
             elif isinstance(values, dict):
                 # Nested dict (some measurements return this)
                 for sub_key, sub_values in values.items():
                     if isinstance(sub_values, (list, np.ndarray)) and i < len(sub_values):
-                        row[f"cp_{feature_name}_{sub_key}"] = sub_values[i]
+                        row[f"cp_{feature_name}_{sub_key}{suffix}"] = sub_values[i]
 
         rows.append(row)
 

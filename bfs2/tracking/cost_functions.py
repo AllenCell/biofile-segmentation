@@ -14,14 +14,20 @@ import numpy as np
 from scipy.optimize import linear_sum_assignment
 from scipy.spatial.distance import cdist
 
+from bfs2.utils.xp import (
+    HAS_CUPY as USE_GPU,
+)
+from bfs2.utils.xp import (
+    get_array_module_from_array,
+    xp_sum,
+)
+
 logger = logging.getLogger(__name__)
 
 # Try to import GPU libraries
 try:
     import cupy as cp
-    USE_GPU = True
 except ImportError:
-    USE_GPU = False
     cp = None
 
 
@@ -54,18 +60,21 @@ def calculate_single_cost(
         Assignment cost (lower is better).
     """
     try:
-        if USE_GPU:
+        if USE_GPU and cp is not None:
             a = cp.asarray(n_prev.centroid, dtype=cp.float32)
             b = cp.asarray(n_curr.centroid, dtype=cp.float32)
             dist = float(cp.sqrt(cp.sum((a - b) ** 2)).get())
         else:
-            dist = np.sqrt(
-                np.sum((np.array(n_prev.centroid) - np.array(n_curr.centroid)) ** 2)
-            )
+            # GPU-ready using xp_ functions
+            a = np.array(n_prev.centroid)
+            b = np.array(n_curr.centroid)
+            xp = get_array_module_from_array(a)
+            dist = float(xp.sqrt(xp_sum((a - b) ** 2)))
     except Exception:
-        dist = np.sqrt(
-            np.sum((np.array(n_prev.centroid) - np.array(n_curr.centroid)) ** 2)
-        )
+        a = np.array(n_prev.centroid)
+        b = np.array(n_curr.centroid)
+        xp = get_array_module_from_array(a)
+        dist = float(xp.sqrt(xp_sum((a - b) ** 2)))
 
     area_diff = abs(n_prev.area - n_curr.area) / max(n_prev.area, n_curr.area, 1)
     cost = (
@@ -157,9 +166,10 @@ def build_overlap_cost_matrix(
         if p_labels.size:
             inter_vals = inter_mat[p_labels, c_labels].astype(np.float32)
 
-            # Compute overlaps
-            overlap_prev = inter_vals / np.maximum(areas_prev[p_labels], 1)
-            overlap_curr = inter_vals / np.maximum(areas_curr[c_labels], 1)
+            # Compute overlaps (GPU-ready)
+            xp = get_array_module_from_array(inter_vals)
+            overlap_prev = inter_vals / xp.maximum(areas_prev[p_labels], 1)
+            overlap_curr = inter_vals / xp.maximum(areas_curr[c_labels], 1)
 
             # Filter by 20% threshold in both directions
             good = (overlap_prev >= 0.20) & (overlap_curr >= 0.20)
@@ -189,7 +199,8 @@ def build_overlap_cost_matrix(
                     dtype=np.float32
                 )
                 diffs = cent_prev[p_indices] - cent_curr[c_indices]
-                dists = np.sqrt(np.sum(diffs * diffs, axis=1))
+                xp = get_array_module_from_array(diffs)
+                dists = xp.sqrt(xp_sum(diffs * diffs, axis=1))
 
                 # Compute IoU
                 overlap_frac = inter_vals / (
@@ -270,6 +281,9 @@ def solve_assignment(
 
         curr_n.track_id = prev_n.track_id
         curr_n.track_length = prev_n.track_length + 1
+        # Record parent linkage for CellProfiler compatibility
+        curr_n.parent_object_number = prev_n.label_id
+        curr_n.parent_image_number = prev_n.timepoint
         tracks_dict[prev_n.track_id].append(curr_n)
 
         matched_prev.add(r)
@@ -348,6 +362,9 @@ def swap_if_better(
 
             curr_n.track_id = prev_n.track_id
             curr_n.track_length = prev_n.track_length + 1
+            # Record parent linkage for CellProfiler compatibility
+            curr_n.parent_object_number = prev_n.label_id
+            curr_n.parent_image_number = prev_n.timepoint
             tracks_dict[prev_n.track_id].append(curr_n)
 
             matched_prev.add(best_row)
@@ -362,24 +379,42 @@ def swap_if_better(
         # Case A: Both links are strong -> mitosis
         if old_cost < mitosis_cost_threshold and best_cost < mitosis_cost_threshold:
             parent_prev = prev_nuclei[best_row]
-            child_n = curr_nuclei[curr_idx_unmatched]
+            child_n = curr_nuclei[curr_idx_unmatched]  # Second child
+            old_curr_n = curr_nuclei[old_curr_idx]     # First child (already linked)
 
             if not plausibility_check_fn(parent_prev, child_n):
                 continue
 
-            # Start new child track
+            # FIX: First child also needs new track_id (currently has parent's)
+            # Remove first child from parent's track
+            try:
+                tracks_dict[parent_prev.track_id].remove(old_curr_n)
+            except (ValueError, KeyError):
+                pass
+
+            # Give first child new track ID with parent linkage
+            old_curr_n.track_id = next_track_id
+            old_curr_n.parent_id = parent_prev.track_id
+            old_curr_n.parent_object_number = parent_prev.label_id
+            old_curr_n.parent_image_number = parent_prev.timepoint
+            tracks_dict[next_track_id] = [old_curr_n]
+            track_history_dict[next_track_id] = [old_curr_n.timepoint]
+            try:
+                parent_prev.children_ids.append(old_curr_n.track_id)
+            except Exception:
+                parent_prev.children_ids = [old_curr_n.track_id]
+            next_track_id += 1
+
+            # Second child: new track with parent linkage
             child_n.track_id = next_track_id
             child_n.parent_id = parent_prev.track_id
+            child_n.parent_object_number = parent_prev.label_id
+            child_n.parent_image_number = parent_prev.timepoint
             tracks_dict[next_track_id] = [child_n]
             track_history_dict[next_track_id] = [child_n.timepoint]
-
-            # Record on parent
-            try:
-                parent_prev.children_ids.append(child_n.track_id)
-            except Exception:
-                parent_prev.children_ids = [child_n.track_id]
-
+            parent_prev.children_ids.append(child_n.track_id)
             next_track_id += 1
+
             matched_curr.add(curr_idx_unmatched)
             continue
 
@@ -397,8 +432,10 @@ def swap_if_better(
                     f"{prev_nuclei[best_row].track_id}"
                 )
 
-            # Give it a fresh track ID
+            # Give it a fresh track ID (no parent linkage - starts new track)
             old_curr_n.track_id = next_track_id
+            old_curr_n.parent_object_number = None
+            old_curr_n.parent_image_number = None
             tracks_dict[next_track_id] = [old_curr_n]
             track_history_dict[next_track_id] = [old_curr_n.timepoint]
             next_track_id += 1
@@ -414,6 +451,9 @@ def swap_if_better(
 
             new_curr_n.track_id = prev_n.track_id
             new_curr_n.track_length = prev_n.track_length + 1
+            # Record parent linkage for CellProfiler compatibility
+            new_curr_n.parent_object_number = prev_n.label_id
+            new_curr_n.parent_image_number = prev_n.timepoint
             tracks_dict[prev_n.track_id].append(new_curr_n)
 
             matched_curr.add(curr_idx_unmatched)
@@ -548,6 +588,9 @@ def distance_rescue(
 
         curr_n.track_id = prev_n.track_id
         curr_n.track_length = prev_n.track_length + 1
+        # Record parent linkage for CellProfiler compatibility
+        curr_n.parent_object_number = prev_n.label_id
+        curr_n.parent_image_number = prev_n.timepoint
         tracks_dict[prev_n.track_id].append(curr_n)
 
         matched_prev.add(prev_idx)

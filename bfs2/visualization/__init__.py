@@ -115,6 +115,9 @@ _LAZY_IMPORTS = {
     "create_predictions_viewer_widget": (".annotation_widget", "create_predictions_viewer_widget"),
     "setup_keyboard_shortcuts": (".annotation_widget", "setup_keyboard_shortcuts"),
     "export_annotated_features": (".annotation_widget", "export_annotated_features"),
+    "load_object_id_track_id_lut": (".annotation_widget", "load_object_id_track_id_lut"),
+    "lookup_track_id": (".annotation_widget", "lookup_track_id"),
+    "lookup_object_id": (".annotation_widget", "lookup_object_id"),
 }
 
 __all__ = list(_LAZY_IMPORTS.keys())
@@ -144,6 +147,9 @@ if TYPE_CHECKING:
         create_full_annotation_interface,
         create_predictions_viewer_widget,
         export_annotated_features,
+        load_object_id_track_id_lut,
+        lookup_object_id,
+        lookup_track_id,
         setup_keyboard_shortcuts,
     )
     from .dask_loaders import (

@@ -142,11 +142,12 @@ Parameters are organized by processing stage and saved to `processing_parameters
 - **Purpose:** Select timepoint range for processing
 - **Options:**
   - `""` - All timepoints
-  - `"0-10"` - First 11 timepoints (0-indexed)
+  - `"1-10"` - First 10 timepoints (1-indexed, inclusive)
   - `"5"` - Single timepoint (frame 5)
+- **Indexing:** **1-based** (1 = first timepoint, 120 = last for a 120-frame dataset)
 - **When to use:**
-  - Testing: `"0-5"` (process 6 frames quickly)
-  - Specific interval: `"100-200"` (frames 100-200)
+  - Testing: `"1-5"` (process first 5 frames quickly)
+  - Specific interval: `"100-200"` (frames 100-200 inclusive)
   - Production: `""` (all frames)
 
 ### 2.3 Channel Specification
@@ -278,6 +279,39 @@ project_root/
 ```
 
 **Advantage:** Full FOV and cropped outputs coexist (no overwriting).
+
+### 3.5 Bandwidth Optimization for Remote Files
+
+**NEW FEATURE** (v2.0): When reading ND2 files from remote URLs (S3, HTTPS), the `RemoteND2Reader` can use crop coordinates to minimize network I/O.
+
+**How it works:**
+- When crop coordinates exist in the dataset CSV, the reader uses them automatically
+- **Z-dimension**: Only fetches Z-slices within `[z_min, z_max)` range - no data transfer for slices outside the crop
+- **Y/X dimensions**: Crops after decode (still fetches full frames due to ND2 compression format)
+
+**Bandwidth savings example:**
+```
+Full volume: 100 Z-slices × 2048×2048 × 2 bytes = 838 MB per timepoint
+Cropped (Z[10:80], Y[400:1200], X[500:1400]):
+  - Z savings: 70/100 = 70% of slices fetched (saves 30%)
+  - Memory: 70 × 800 × 900 × 2 = 100 MB output array
+```
+
+**Usage in Python API:**
+```python
+from bfs2.io.remote_file_utils import RemoteND2Reader
+
+reader = RemoteND2Reader("https://s3.../file.nd2")
+
+# Without crop - fetches all Z slices
+vol_full = reader.read_zstack(t=0, c=0, s=0)
+
+# With crop - skips Z slices outside range
+crop = (10, 80, 400, 1200, 500, 1400)  # z_min, z_max, y_min, y_max, x_min, x_max
+vol_cropped = reader.read_zstack(t=0, c=0, s=0, crop=crop)
+```
+
+**Note:** X/Y cropping cannot reduce network bandwidth due to the ND2 format storing each Z-slice as a compressed chunk. The entire frame must be decompressed before spatial cropping can be applied.
 
 ---
 

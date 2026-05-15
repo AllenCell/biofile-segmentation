@@ -67,7 +67,7 @@ class ClassificationState:
         self.feature_loader: FeatureLoader | None = None
         self.trainer: ClassifierTrainer | None = None
         self.current_class = "unlabeled"
-        self.current_track_id: int | None = None
+        self.current_object_id: int | None = None
         self.current_timepoint: int | None = None
         self.current_scene_id: str = ""  # Current scene identifier
         self.features_path: Path | None = None
@@ -195,37 +195,37 @@ def create_annotation_widget(state: ClassificationState):
     state.scene_id_selector = scene_id_selector
 
     @magicgui(
-        track_id={"widget_type": "SpinBox", "min": 0, "max": 100000, "label": "Track ID"},
+        object_id={"widget_type": "SpinBox", "min": 0, "max": 100000, "label": "Object ID"},
         timepoint={"widget_type": "SpinBox", "min": -1, "max": 10000, "label": "Timepoint (-1=all)"},
         call_button="Annotate",
         layout="horizontal",
     )
-    def annotate_widget(track_id: int = 0, timepoint: int = -1):
+    def annotate_widget(object_id: int = 0, timepoint: int = -1):
         """Annotate a cell with current class."""
         if state.current_class == "unlabeled":
             print("[WARN] Select a class first")
             return
 
         state.annotation_manager.annotate(
-            track_id=track_id,
+            object_id=object_id,
             timepoint=timepoint,
             class_label=state.current_class,
             scene_id=state.current_scene_id,
             source="manual",
         )
 
-        print(f"[INFO] Annotated track {track_id} at t={timepoint} (scene={state.current_scene_id}) as '{state.current_class}'")
+        print(f"[INFO] Annotated object {object_id} at t={timepoint} (scene={state.current_scene_id}) as '{state.current_class}'")
 
         # Update counts display
         if hasattr(state, "counts_display"):
             _update_counts_display(state)
 
     @magicgui(
-        call_button="Annotate Selected Track",
+        call_button="Annotate Selected Object",
         layout="horizontal",
     )
     def annotate_selected_widget():
-        """Annotate currently selected track from Napari."""
+        """Annotate currently selected object from Napari."""
         if state.viewer is None:
             print("[WARN] No viewer connected")
             return
@@ -234,7 +234,7 @@ def create_annotation_widget(state: ClassificationState):
             print("[WARN] Select a class first")
             return
 
-        # Try to get selected track from tracks layer
+        # Try to get selected object from tracks layer (for tracked data)
         tracks_layer = None
         for layer in state.viewer.layers:
             if layer.name.endswith("tracks"):
@@ -249,25 +249,25 @@ def create_annotation_widget(state: ClassificationState):
         # This depends on napari tracks layer implementation
         try:
             if hasattr(tracks_layer, "selected_data") and len(tracks_layer.selected_data) > 0:
-                # Get track ID from selected point
+                # Get object ID from selected point
                 selected_idx = list(tracks_layer.selected_data)[0]
-                track_id = int(tracks_layer.data[selected_idx, 0])
+                object_id = int(tracks_layer.data[selected_idx, 0])
 
                 # Get current timepoint from viewer
                 timepoint = int(state.viewer.dims.current_step[0]) + 1  # Convert to 1-based
 
                 state.annotation_manager.annotate(
-                    track_id=track_id,
+                    object_id=object_id,
                     timepoint=timepoint,
                     class_label=state.current_class,
                     scene_id=state.current_scene_id,
                     source="manual",
                 )
 
-                print(f"[INFO] Annotated track {track_id} at t={timepoint} (scene={state.current_scene_id}) as '{state.current_class}'")
+                print(f"[INFO] Annotated object {object_id} at t={timepoint} (scene={state.current_scene_id}) as '{state.current_class}'")
                 _update_counts_display(state)
             else:
-                print("[WARN] No track selected. Click on a track first.")
+                print("[WARN] No object selected. Click on an object first.")
         except Exception as e:
             print(f"[ERROR] Failed to annotate: {e}")
 

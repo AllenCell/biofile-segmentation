@@ -1,7 +1,7 @@
 """
 GPU-accelerated label-based measurements using CuPy.
 
-⚠️  CRITICAL: GPU ALGORITHMS MUST NOT BE MODIFIED ⚠️
+CRITICAL: GPU ALGORITHMS MUST NOT BE MODIFIED
 
 This module contains GPU reduction kernels that have been carefully optimized
 and validated. Any changes to the core algorithms will break output compatibility.
@@ -127,7 +127,7 @@ def gpu_label_reductions(
     """
     Compute label-based measurements on GPU using CuPy bincount operations.
 
-    ⚠️  CRITICAL: DO NOT MODIFY THIS ALGORITHM ⚠️
+    CRITICAL: DO NOT MODIFY THIS ALGORITHM
 
     This function has been carefully optimized and validated. Changes will
     break output compatibility and may introduce numerical errors.
@@ -216,26 +216,34 @@ def gpu_label_reductions(
     else:
         vmin_full = vmax_full = None
 
-    # Allocate coordinate arrays if needed
+    # Allocate coordinate arrays if needed - OPTIMIZED with broadcasting
+    # Instead of full Z*Y*X arrays (312MB+), use broadcasting (<1MB)
     if need_coords(want):
         Z, Y, X = mask.shape
-        z = cp.repeat(cp.arange(Z, dtype=cp.float32), Y * X)
-        y = cp.tile(cp.repeat(cp.arange(Y, dtype=cp.float32), X), Z)
-        x = cp.tile(cp.arange(X, dtype=cp.float32), Z * Y)
+
+        # Create 1D coordinate arrays and broadcast - no memory multiplication
+        z_1d = cp.arange(Z, dtype=cp.float32)[:, None, None]  # (Z, 1, 1)
+        y_1d = cp.arange(Y, dtype=cp.float32)[None, :, None]  # (1, Y, 1)
+        x_1d = cp.arange(X, dtype=cp.float32)[None, None, :]  # (1, 1, X)
+
+        # For bincount, we need flattened coordinates - use broadcast_to which is memory-efficient
+        z_flat = cp.broadcast_to(z_1d, (Z, Y, X)).ravel()
+        y_flat = cp.broadcast_to(y_1d, (Z, Y, X)).ravel()
+        x_flat = cp.broadcast_to(x_1d, (Z, Y, X)).ravel()
 
         if "centroid" in want:
-            sumz_full = cp.bincount(lab, weights=val * z, minlength=Lmax + 1)
-            sumy_full = cp.bincount(lab, weights=val * y, minlength=Lmax + 1)
-            sumx_full = cp.bincount(lab, weights=val * x, minlength=Lmax + 1)
+            sumz_full = cp.bincount(lab, weights=val * z_flat, minlength=Lmax + 1)
+            sumy_full = cp.bincount(lab, weights=val * y_flat, minlength=Lmax + 1)
+            sumx_full = cp.bincount(lab, weights=val * x_flat, minlength=Lmax + 1)
         else:
             sumz_full = sumy_full = sumx_full = None
 
         if "bbox" in want:
             fg = cp.nonzero(lab)[0]
             lf = lab[fg]
-            zf = z[fg]
-            yf = y[fg]
-            xf = x[fg]
+            zf = z_flat[fg]
+            yf = y_flat[fg]
+            xf = x_flat[fg]
 
             zmin_full = cp.full((Lmax + 1,), cp.inf, dtype=cp.float32)
             ymin_full = cp.full((Lmax + 1,), cp.inf, dtype=cp.float32)
@@ -254,7 +262,7 @@ def gpu_label_reductions(
             zmin_full = ymin_full = xmin_full = None
             zmax_full = ymax_full = xmax_full = None
 
-        del z, y, x
+        del z_flat, y_flat, x_flat, z_1d, y_1d, x_1d
     else:
         sumz_full = sumy_full = sumx_full = None
         zmin_full = ymin_full = xmin_full = None

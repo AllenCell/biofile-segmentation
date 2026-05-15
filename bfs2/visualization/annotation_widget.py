@@ -52,8 +52,8 @@ def create_annotation_summary_widget(state: AnnotationState, template: Any):
     count_label = Label(value="Total annotations: 0")
 
     # Create table widget for annotations
-    # Table columns: Scene ID, Object ID, Timepoint, Training Class
-    annotations_table = Table(value={"Scene ID": [], "Object ID": [], "Timepoint": [], "Training Class": []})
+    # Table columns: Scene ID, Object ID, Track ID, Timepoint, Training Class
+    annotations_table = Table(value={"Scene ID": [], "Object ID": [], "Track ID": [], "Timepoint": [], "Training Class": []})
 
     # Configure table to expand and show more rows
     try:
@@ -85,12 +85,16 @@ def create_annotation_summary_widget(state: AnnotationState, template: Any):
         # Build table data
         scene_ids = []
         object_ids = []
+        track_ids = []
         timepoints = []
         classes = []
 
         for ann in all_annotations:
             scene_ids.append(str(ann.get("scene_id", "")))
-            object_ids.append(str(ann.get("track_id", "")))
+            object_ids.append(str(ann.get("object_id", "")))
+            # Track ID may be None/missing in older annotations
+            track_id = ann.get("track_id")
+            track_ids.append(str(track_id) if track_id is not None else "")
             timepoints.append(str(ann.get("timepoint", "")))
             classes.append(ann.get("label", ""))
 
@@ -99,6 +103,7 @@ def create_annotation_summary_widget(state: AnnotationState, template: Any):
             annotations_table.value = {
                 "Scene ID": scene_ids,
                 "Object ID": object_ids,
+                "Track ID": track_ids,
                 "Timepoint": timepoints,
                 "Training Class": classes,
             }
@@ -160,13 +165,128 @@ class AnnotationState:
         self.viewer: napari.Viewer | None = None
         self.labels_layer: Any = None  # napari.layers.Labels
         self.annotation_manager: Any = None  # AnnotationManager
-        self.current_track_id: int | None = None
+        self.current_object_id: int | None = None
+        self.current_track_id: int | None = None  # Track ID from tracked layer
         self.current_timepoint: int = 0
         self.current_scene_id: str = ""  # Scene identifier
         self.annotation_callback: Callable | None = None
         self.features_df: Any = None  # pandas DataFrame
         self._click_callback_connected: bool = False
         self.template: Any = None  # AnnotationTemplate
+        # Object ID to Track ID lookup table (loaded from object_id_to_track_id.csv)
+        # Format: {(scene_id, timepoint, object_id): track_id}
+        self.object_id_to_track_id_lut: dict = {}
+        # Reverse lookup: {(scene_id, timepoint, track_id): object_id}
+        self.track_id_to_object_id_lut: dict = {}
+
+
+def load_object_id_track_id_lut(mask_dir: Path, scene_id: str, state: AnnotationState) -> bool:
+    """
+    Load the object_id_to_track_id.csv LUT for a scene.
+
+    Parameters
+    ----------
+    mask_dir : Path
+        Root directory containing tracked masks (e.g., tracked/{name}_tracked)
+    scene_id : str
+        Scene identifier (position name)
+    state : AnnotationState
+        Annotation state to store the LUT
+
+    Returns
+    -------
+    bool
+        True if LUT was loaded successfully, False otherwise
+    """
+    import csv
+
+    # Clear existing LUT
+    state.object_id_to_track_id_lut.clear()
+    state.track_id_to_object_id_lut.clear()
+
+    # Look for object_id_to_track_id.csv in the scene directory
+    lut_path = Path(mask_dir) / scene_id / "object_id_to_track_id.csv"
+    if not lut_path.exists():
+        logger.debug(f"No object_id_to_track_id.csv found at {lut_path}")
+        print(f"[DEBUG] No object_id_to_track_id.csv found at {lut_path}")
+        return False
+
+    try:
+        with open(lut_path, newline='', encoding='utf-8') as f:
+            reader = csv.DictReader(f)
+            for row in reader:
+                # CSV columns: scene_id, timepoint, object_id, track_id, parent_id
+                csv_scene_id = row.get('scene_id', scene_id)
+                timepoint = int(row.get('timepoint', 0))
+                object_id = int(row.get('object_id', 0))
+                track_id = int(row.get('track_id', 0))
+
+                # Build forward lookup: (scene_id, timepoint, object_id) -> track_id
+                key = (csv_scene_id, timepoint, object_id)
+                state.object_id_to_track_id_lut[key] = track_id
+
+                # Build reverse lookup: (scene_id, timepoint, track_id) -> object_id
+                # Note: multiple object_ids can map to same track_id (across timepoints)
+                # This reverse lookup is for finding object_id from a tracked layer selection
+                reverse_key = (csv_scene_id, timepoint, track_id)
+                state.track_id_to_object_id_lut[reverse_key] = object_id
+
+        n_entries = len(state.object_id_to_track_id_lut)
+        print(f"[INFO] Loaded object_id_to_track_id LUT with {n_entries} entries from {lut_path}")
+        return True
+
+    except Exception as e:
+        logger.warning(f"Failed to load object_id_to_track_id.csv: {e}")
+        print(f"[WARN] Failed to load object_id_to_track_id.csv: {e}")
+        return False
+
+
+def lookup_track_id(state: AnnotationState, scene_id: str, timepoint: int, object_id: int) -> int | None:
+    """
+    Look up track_id from object_id using the LUT.
+
+    Parameters
+    ----------
+    state : AnnotationState
+        Annotation state with loaded LUT
+    scene_id : str
+        Scene identifier
+    timepoint : int
+        Timepoint (1-based as stored in LUT)
+    object_id : int
+        Object ID (label from segmentation mask)
+
+    Returns
+    -------
+    int or None
+        Track ID if found, None otherwise
+    """
+    key = (scene_id, timepoint, object_id)
+    return state.object_id_to_track_id_lut.get(key)
+
+
+def lookup_object_id(state: AnnotationState, scene_id: str, timepoint: int, track_id: int) -> int | None:
+    """
+    Look up object_id from track_id using the reverse LUT.
+
+    Parameters
+    ----------
+    state : AnnotationState
+        Annotation state with loaded LUT
+    scene_id : str
+        Scene identifier
+    timepoint : int
+        Timepoint (1-based as stored in LUT)
+    track_id : int
+        Track ID from tracked layer
+
+    Returns
+    -------
+    int or None
+        Object ID if found, None otherwise
+    """
+    key = (scene_id, timepoint, track_id)
+    return state.track_id_to_object_id_lut.get(key)
 
 
 def create_annotation_widgets(
@@ -230,6 +350,7 @@ def create_annotation_widgets(
         call_button="Apply Annotation",
         layout="vertical",
         object_id={"label": "Object ID"},
+        track_id={"label": "Track ID", "enabled": False},
         timepoint={"label": "Timepoint"},
         scene_id={"label": "Scene ID", "enabled": False},
         selected_class={"widget_type": "ComboBox", "choices": class_choices, "label": "Class"},
@@ -237,6 +358,7 @@ def create_annotation_widgets(
     )
     def annotation_widget(
         object_id: str = "",
+        track_id: str = "",
         timepoint: int = 0,
         scene_id: str = "",
         selected_class: str = default_class,
@@ -248,24 +370,35 @@ def create_annotation_widgets(
             return
 
         try:
-            track_id = int(object_id)
+            obj_id = int(object_id)
         except ValueError:
             print(f"[WARN] Invalid object ID: {object_id}")
             return
 
-        # Add annotation with scene_id
+        # Add annotation with scene_id and track_id
         # Convert from 0-based napari timepoint to 1-based storage timepoint
         storage_timepoint = timepoint + 1
         print(f"[DEBUG] Timepoint conversion: viewer_t={timepoint} -> storage_t={storage_timepoint}")
+
+        # Parse track_id if available
+        trk_id = None
+        if track_id:
+            try:
+                trk_id = int(track_id)
+            except ValueError:
+                trk_id = None
+
         state.annotation_manager.add_annotation(
-            track_id=track_id,
+            object_id=obj_id,
             timepoint=storage_timepoint,
             label=selected_class,
             scene_id=scene_id,
             notes=notes,
+            track_id=trk_id,
         )
 
-        print(f"[INFO] Annotated object {track_id} at t={storage_timepoint} (viewer t={timepoint}) scene={scene_id} as '{selected_class}'")
+        track_info = f", track={trk_id}" if trk_id is not None else ""
+        print(f"[INFO] Annotated object {obj_id}{track_info} at t={storage_timepoint} (viewer t={timepoint}) scene={scene_id} as '{selected_class}'")
 
         # Clear notes after recording
         annotation_widget.notes.value = ""
@@ -276,7 +409,7 @@ def create_annotation_widgets(
 
         # Call callback if provided
         if on_annotation_change:
-            on_annotation_change(track_id, storage_timepoint, selected_class)
+            on_annotation_change(obj_id, storage_timepoint, selected_class)
 
     # Create save widget
     @magicgui(call_button="Save Annotations")
@@ -390,7 +523,7 @@ def create_annotation_widgets(
         # This is set up in create_full_annotation_interface
         native_table = getattr(state, '_annotations_table_native', None)
 
-        annotations_to_clear = []  # List of (track_id, timepoint) tuples
+        annotations_to_clear = []  # List of (object_id, timepoint) tuples
 
         # Try to get from table selection first (using annotation_manager directly)
         if native_table is not None:
@@ -404,10 +537,10 @@ def create_annotation_widgets(
                         row_idx = idx.row()
                         if row_idx < len(all_annotations):
                             ann = all_annotations[row_idx]
-                            track_id = ann.get("track_id")
+                            obj_id = ann.get("object_id", ann.get("track_id"))
                             timepoint = ann.get("timepoint")
-                            if track_id is not None and timepoint is not None:
-                                annotations_to_clear.append((track_id, timepoint))
+                            if obj_id is not None and timepoint is not None:
+                                annotations_to_clear.append((obj_id, timepoint))
 
         # Fall back to annotation widget fields if no table selection
         if not annotations_to_clear:
@@ -416,20 +549,20 @@ def create_annotation_widgets(
                 return
 
             try:
-                track_id = int(annotation_widget.object_id.value)
+                obj_id = int(annotation_widget.object_id.value)
                 # Convert 0-based viewer timepoint to 1-based storage timepoint
                 storage_timepoint = int(annotation_widget.timepoint.value) + 1
-                annotations_to_clear.append((track_id, storage_timepoint))
+                annotations_to_clear.append((obj_id, storage_timepoint))
             except (ValueError, TypeError) as e:
                 print(f"[ERROR] Could not parse object_id or timepoint: {e}")
                 return
 
         # Clear all selected annotations
         cleared_count = 0
-        for track_id, timepoint in annotations_to_clear:
-            existing = state.annotation_manager.get_annotation(track_id, timepoint)
+        for obj_id, timepoint in annotations_to_clear:
+            existing = state.annotation_manager.get_annotation(obj_id, timepoint)
             if existing is not None:
-                state.annotation_manager.remove_annotation(track_id=track_id, timepoint=timepoint)
+                state.annotation_manager.remove_annotation(object_id=obj_id, timepoint=timepoint)
                 cleared_count += 1
 
         if cleared_count > 0:
@@ -525,7 +658,7 @@ def create_annotation_widgets(
                 if existing is None:
                     # Add annotation with selected class
                     state.annotation_manager.add_annotation(
-                        track_id=label_id_int,
+                        object_id=label_id_int,
                         timepoint=storage_t,
                         label=selected_class,
                         scene_id=current_pos,
@@ -660,50 +793,137 @@ def create_annotation_widgets(
         layout="horizontal",
     )
 
-    # Connect to labels layer selected_label event to auto-populate object_id
-    def _update_object_id_on_select(event=None):
-        """Update object_id field when a label is selected in napari.
+    # Connect to labels layer selected_label event to auto-populate object_id and track_id
+    # Create a factory to make handlers for each labels layer (supports C0, C1, tracked, etc.)
+    def make_update_object_id_handler(layer):
+        """Create a handler for a specific labels layer."""
+        def _update_object_id_on_select(event=None):
+            """Update object_id and track_id fields when a label is selected in napari.
 
-        Note: Bidirectional table sync is handled separately in create_full_annotation_interface
-        via the sync_table_to_canvas_selection handler connected to labels_layer.events.selected_label.
-        This function only updates the annotation widget fields.
-        """
-        # Check if we're syncing from table to avoid redundant updates
-        syncing_flag = getattr(state, '_syncing', None)
-        if syncing_flag is not None and syncing_flag[0]:
-            return
+            For segmentation layers: selected_label = object_id, look up track_id
+            For tracked layers: selected_label = track_id, look up object_id
 
-        try:
-            selected_label = getattr(labels_layer, 'selected_label', None)
-            if selected_label is not None and selected_label > 0:
-                selected_label_int = int(selected_label)
-                annotation_widget.object_id.value = str(selected_label_int)
-                # Also update timepoint from viewer
-                current_t = 0
-                if viewer.dims.ndim >= 1:
-                    current_t = int(viewer.dims.current_step[0])
-                    annotation_widget.timepoint.value = current_t
+            Note: Bidirectional table sync is handled separately in create_full_annotation_interface
+            via the sync_table_to_canvas_selection handler connected to labels_layer.events.selected_label.
+            This function only updates the annotation widget fields.
+            """
+            layer_name = getattr(layer, 'name', 'unknown')
+            print(f"[DEBUG] _update_object_id_on_select called for layer: {layer_name}")
 
-                # Update position from visualization state if available
-                vis_state = getattr(state, '_visualization_state', None)
-                if vis_state is not None:
-                    current_pos = getattr(vis_state, 'current_scene_id', '')
-                    if hasattr(annotation_widget, 'scene_id'):
-                        annotation_widget.scene_id.value = current_pos
-                    state.current_scene_id = current_pos
+            # Check if we're syncing from table to avoid redundant updates
+            syncing_flag = getattr(state, '_syncing', None)
+            if syncing_flag is not None and syncing_flag[0]:
+                print("[DEBUG] Returning early due to syncing flag")
+                return
 
-                # Check for existing annotation (use 1-based storage timepoint)
-                storage_timepoint = annotation_widget.timepoint.value + 1
-                existing = state.annotation_manager.get_annotation(
-                    selected_label_int, storage_timepoint
-                )
-                if existing:
-                    annotation_widget.selected_class.value = existing
-                    print(f"[INFO] Selected object {selected_label} (annotated: {existing})")
-                else:
-                    print(f"[INFO] Selected object {selected_label} (not annotated)")
-        except Exception as e:
-            logger.debug(f"Error updating object_id: {e}")
+            try:
+                selected_label = getattr(layer, 'selected_label', None)
+                print(f"[DEBUG] selected_label from layer {layer_name} = {selected_label}")
+                if selected_label is not None and selected_label > 0:
+                    selected_label_int = int(selected_label)
+
+                    # Determine if this is a tracked layer
+                    is_tracked_layer = 'tracked' in layer_name.lower()
+
+                    # Get current timepoint (0-based viewer, then convert to 1-based for LUT)
+                    current_t = 0
+                    if viewer.dims.ndim >= 1:
+                        current_t = int(viewer.dims.current_step[0])
+                        annotation_widget.timepoint.value = current_t
+                    storage_timepoint = current_t + 1
+
+                    # Update position from visualization state if available
+                    vis_state = getattr(state, '_visualization_state', None)
+                    current_pos = ""
+                    if vis_state is not None:
+                        current_pos = getattr(vis_state, 'current_scene_id', '')
+                        if hasattr(annotation_widget, 'scene_id'):
+                            annotation_widget.scene_id.value = current_pos
+                        state.current_scene_id = current_pos
+
+                    # Helper function to update track filter field
+                    def update_track_filter_field(track_id_value):
+                        """Update the track filter field to show the selected track_id."""
+                        if vis_state is not None and track_id_value is not None:
+                            vis_state.current_selected_track_id = track_id_value
+                            # Also update the track filter widget field directly
+                            track_filter = getattr(vis_state, 'track_filter_widget', None)
+                            if track_filter is not None:
+                                available_ids = getattr(vis_state, 'available_track_ids', [])
+                                if track_id_value in available_ids:
+                                    try:
+                                        track_filter.track_id.value = str(track_id_value)
+                                        print(f"[INFO] Updated track filter field to: {track_id_value}")
+                                    except Exception as e:
+                                        print(f"[DEBUG] Could not update track filter field: {e}")
+
+                    # Update object_id and track_id based on layer type
+                    if is_tracked_layer:
+                        # Tracked layer: selected_label is track_id
+                        track_id_val = selected_label_int
+                        annotation_widget.track_id.value = str(track_id_val)
+                        state.current_track_id = track_id_val
+
+                        # Update track filter dropdown
+                        update_track_filter_field(track_id_val)
+
+                        # Look up corresponding object_id from LUT
+                        object_id_val = lookup_object_id(state, current_pos, storage_timepoint, track_id_val)
+                        if object_id_val is not None:
+                            annotation_widget.object_id.value = str(object_id_val)
+                            state.current_object_id = object_id_val
+                            print(f"[INFO] Tracked layer: track_id={track_id_val} -> object_id={object_id_val}")
+                        else:
+                            annotation_widget.object_id.value = ""
+                            state.current_object_id = None
+                            print(f"[WARN] Tracked layer: track_id={track_id_val}, no object_id mapping found")
+                    else:
+                        # Segmentation layer: selected_label is object_id
+                        object_id_val = selected_label_int
+                        annotation_widget.object_id.value = str(object_id_val)
+                        state.current_object_id = object_id_val
+
+                        # Look up corresponding track_id from LUT
+                        track_id_val = lookup_track_id(state, current_pos, storage_timepoint, object_id_val)
+                        if track_id_val is not None:
+                            annotation_widget.track_id.value = str(track_id_val)
+                            state.current_track_id = track_id_val
+                            # Update track filter dropdown
+                            update_track_filter_field(track_id_val)
+                            print(f"[INFO] Segmentation layer: object_id={object_id_val} -> track_id={track_id_val}")
+                        else:
+                            annotation_widget.track_id.value = ""
+                            state.current_track_id = None
+                            if vis_state is not None:
+                                vis_state.current_selected_track_id = None
+                            print(f"[DEBUG] Segmentation layer: object_id={object_id_val}, no track_id mapping found")
+
+                    # Auto-enable "show selected" when an object is clicked
+                    # This keeps all masks visible on startup but highlights when selecting
+                    try:
+                        if hasattr(layer, 'show_selected_label') and not layer.show_selected_label:
+                            layer.show_selected_label = True
+                            print(f"[INFO] Enabled 'show selected' on labels layer: {layer_name}")
+                    except Exception:
+                        pass
+
+                    # Check for existing annotation using object_id (use 1-based storage timepoint)
+                    obj_id_for_lookup = state.current_object_id
+                    if obj_id_for_lookup is not None:
+                        existing = state.annotation_manager.get_annotation(
+                            obj_id_for_lookup, storage_timepoint
+                        )
+                        if existing:
+                            annotation_widget.selected_class.value = existing
+                            print(f"[INFO] Selected object {obj_id_for_lookup} from {layer_name} (annotated: {existing})")
+                        else:
+                            print(f"[INFO] Selected object {obj_id_for_lookup} from {layer_name} (not annotated)")
+            except Exception as e:
+                print(f"[ERROR] Error in _update_object_id_on_select: {e}")
+                import traceback
+                traceback.print_exc()
+                logger.debug(f"Error updating object_id: {e}")
+        return _update_object_id_on_select
 
     # Connect to viewer dims to auto-update timepoint when slider changes
     def _update_timepoint_on_slider(event=None):
@@ -715,12 +935,33 @@ def create_annotation_widgets(
         except Exception as e:
             logger.debug(f"Error updating timepoint: {e}")
 
-    # Try to connect the events
-    try:
-        labels_layer.events.selected_label.connect(_update_object_id_on_select)
-        print("[INFO] Connected label selection handler")
-    except Exception as e:
-        logger.warning(f"Could not connect label selection handler: {e}")
+    # Try to connect the events to ALL labels layers in the viewer (supports C0, C1, etc.)
+    # First, get all Labels layers from the viewer
+    import napari
+    connected_layers = []
+    for layer in viewer.layers:
+        if isinstance(layer, napari.layers.Labels):
+            try:
+                handler = make_update_object_id_handler(layer)
+                layer.events.selected_label.connect(handler)
+                connected_layers.append(layer.name)
+                print(f"[INFO] Connected label selection handler for layer: {layer.name}")
+            except Exception as e:
+                logger.warning(f"Could not connect label selection handler for {layer.name}: {e}")
+
+    # Store connected layer names in state for reference
+    state._connected_labels_layers = connected_layers
+
+    if not connected_layers:
+        # Fallback: connect to the passed-in labels_layer
+        try:
+            handler = make_update_object_id_handler(labels_layer)
+            labels_layer.events.selected_label.connect(handler)
+            print(f"[INFO] Connected label selection handler (fallback) for: {labels_layer.name}")
+        except Exception as e:
+            logger.warning(f"Could not connect label selection handler: {e}")
+    else:
+        print(f"[INFO] Connected label selection handlers for {len(connected_layers)} layers: {connected_layers}")
 
     try:
         viewer.dims.events.current_step.connect(_update_timepoint_on_slider)
@@ -770,19 +1011,19 @@ def setup_keyboard_shortcuts(
                 # If an object is selected, also record the annotation
                 if annotation_widget.object_id.value:
                     try:
-                        track_id = int(annotation_widget.object_id.value)
+                        obj_id = int(annotation_widget.object_id.value)
                         timepoint = annotation_widget.timepoint.value
                         # Convert from 0-based napari timepoint to 1-based storage timepoint
                         storage_timepoint = timepoint + 1
                         scene_id_widget = getattr(annotation_widget, 'scene_id', None)
                         scene_id_value = scene_id_widget.value if scene_id_widget else state.current_scene_id
                         state.annotation_manager.add_annotation(
-                            track_id=track_id,
+                            object_id=obj_id,
                             timepoint=storage_timepoint,
                             label=cn,
                             scene_id=scene_id_value,
                         )
-                        print(f"[INFO] Quick annotated {track_id} at t={storage_timepoint} scene={scene_id_value} as '{cn}'")
+                        print(f"[INFO] Quick annotated {obj_id} at t={storage_timepoint} scene={scene_id_value} as '{cn}'")
                         # Update summary display
                         if update_summary_func:
                             update_summary_func()
@@ -1286,17 +1527,27 @@ def create_full_annotation_interface(
 
     # Set up scene_id field update when scene changes in visualization state
     if visualization_state is not None:
+        # Track last loaded scene to avoid redundant LUT reloads
+        _last_loaded_scene = [None]
+
         def update_scene_id_field():
-            """Update scene_id field from visualization state."""
+            """Update scene_id field from visualization state and load LUT."""
             try:
                 current_scene = getattr(visualization_state, 'current_scene_id', '')
                 if hasattr(annotation_widget, 'scene_id'):
                     annotation_widget.scene_id.value = current_scene
                 state.current_scene_id = current_scene
-            except Exception as e:
-                logger.debug(f"Could not update scene_id field: {e}")
 
-        # Initial scene_id update
+                # Load object_id_to_track_id LUT if scene changed
+                if current_scene and current_scene != _last_loaded_scene[0]:
+                    mask_dir = getattr(visualization_state, 'mask_dir', None)
+                    if mask_dir:
+                        load_object_id_track_id_lut(Path(mask_dir), current_scene, state)
+                        _last_loaded_scene[0] = current_scene
+            except Exception as e:
+                logger.debug(f"Could not update scene_id field or load LUT: {e}")
+
+        # Initial scene_id update and LUT load
         update_scene_id_field()
 
         # Connect to viewer layer events to detect scene changes
@@ -1324,12 +1575,16 @@ def create_full_annotation_interface(
         # Build table data
         scene_ids = []
         object_ids = []
+        track_ids = []
         timepoints = []
         classes = []
 
         for ann in all_annotations:
             scene_ids.append(str(ann.get("scene_id", "")))
-            object_ids.append(str(ann.get("track_id", "")))
+            object_ids.append(str(ann.get("object_id", "")))
+            # Track ID may be None/missing in older annotations
+            track_id = ann.get("track_id")
+            track_ids.append(str(track_id) if track_id is not None else "")
             timepoints.append(str(ann.get("timepoint", "")))
             classes.append(ann.get("label", ""))
 
@@ -1339,6 +1594,7 @@ def create_full_annotation_interface(
             annotations_table.value = {
                 "Scene ID": scene_ids,
                 "Object ID": object_ids,
+                "Track ID": track_ids,
                 "Timepoint": timepoints,
                 "Training Class": classes,
             }
@@ -1622,7 +1878,15 @@ def create_full_annotation_interface(
                 # Set first selected as the "active" one
                 labels_layer.selected_label = selected_object_ids[0]
 
+                # Force refresh of the labels layer to ensure colormap is applied
+                try:
+                    labels_layer.refresh()
+                    print("[DEBUG] Forced labels_layer.refresh()")
+                except Exception as refresh_err:
+                    print(f"[DEBUG] labels_layer.refresh() failed: {refresh_err}")
+
                 print(f"[INFO] Highlighted {len(selected_object_ids)} objects with class colors")
+                print(f"[DEBUG] Color map sample: {[(k, list(v) if hasattr(v, '__iter__') else v) for k, v in list(color_map.items())[:3]]}")
 
             except Exception as e:
                 print(f"[WARN] Could not highlight objects with colors: {e}")
@@ -1634,15 +1898,20 @@ def create_full_annotation_interface(
 
         def sync_canvas_to_table_selection():
             """When user clicks rows in the table, update the canvas selection."""
+            print(f"[DEBUG] sync_canvas_to_table_selection called, _syncing[0]={_syncing[0]}")
             if _syncing[0]:
+                print("[DEBUG] Returning early due to _syncing flag")
                 return  # Prevent recursion
 
             selection_model = native_table.selectionModel()
             if selection_model is None:
+                print("[DEBUG] selection_model is None")
                 return
 
             selected_indexes = selection_model.selectedRows()
+            print(f"[DEBUG] selected_indexes count: {len(selected_indexes)}")
             if not selected_indexes:
+                print("[DEBUG] No rows selected")
                 return
 
             # Get all selected row indices
@@ -1664,7 +1933,7 @@ def create_full_annotation_interface(
                     continue
                 ann = all_annotations[row_idx]
                 try:
-                    obj_id = int(ann.get("track_id", 0))
+                    obj_id = int(ann.get("object_id", ann.get("track_id", 0)))
                     timepoint = int(ann.get("timepoint", 0))
                     scene_id = str(ann.get("scene_id", ""))
                     class_label = ann.get("label", "")
@@ -1724,79 +1993,107 @@ def create_full_annotation_interface(
 
         # --------------------------------------------------------------------
         # SYNC 2: Canvas Selection (labels_layer.selected_label) -> Table Row
+        # Factory to create handlers for each labels layer (supports C0, C1, etc.)
         # --------------------------------------------------------------------
-        def sync_table_to_canvas_selection(event=None):
-            """When user selects a label on canvas (e.g., picker tool), highlight table row and apply class color."""
-            if _syncing[0]:
-                return  # Prevent recursion
+        def make_sync_table_to_canvas_handler(layer):
+            """Create a sync handler for a specific labels layer."""
+            def sync_table_to_canvas_selection(event=None):
+                """When user selects a label on canvas (e.g., picker tool), highlight table row and apply class color."""
+                layer_name = getattr(layer, 'name', 'unknown')
+                print(f"[DEBUG] sync_table_to_canvas_selection called for layer {layer_name}, _syncing[0]={_syncing[0]}")
+                if _syncing[0]:
+                    print("[DEBUG] Returning early due to _syncing flag")
+                    return  # Prevent recursion
 
-            # Get selected label from the layer itself (napari events don't have .value)
-            selected_id = labels_layer.selected_label
-            if selected_id is None or selected_id <= 0:
-                # Background selected - optionally clear table selection
-                native_table.clearSelection()
-                return
+                # Get selected label from the layer itself (napari events don't have .value)
+                selected_id = layer.selected_label
+                print(f"[DEBUG] sync_table_to_canvas ({layer_name}): selected_id={selected_id}")
+                if selected_id is None or selected_id <= 0:
+                    # Background selected - optionally clear table selection
+                    print(f"[DEBUG] Background selected (id <= 0) on {layer_name}, clearing table selection")
+                    native_table.clearSelection()
+                    return
 
-            # Get current timepoint (0-based from viewer)
-            viewer_t = 0
-            if viewer.dims.ndim >= 1:
-                viewer_t = int(viewer.dims.current_step[0])
-            # Convert to 1-based storage timepoint
-            storage_t = viewer_t + 1
+                # Get current timepoint (0-based from viewer)
+                viewer_t = 0
+                if viewer.dims.ndim >= 1:
+                    viewer_t = int(viewer.dims.current_step[0])
+                # Convert to 1-based storage timepoint
+                storage_t = viewer_t + 1
 
-            # Get data directly from annotation_manager (most reliable source)
-            all_annotations = state.annotation_manager.get_all_annotations()
-            if not all_annotations:
-                return
+                # Get data directly from annotation_manager (most reliable source)
+                all_annotations = state.annotation_manager.get_all_annotations()
+                if not all_annotations:
+                    return
 
-            _syncing[0] = True
-            try:
-                # Look for matching row (object_id AND timepoint)
-                for row_idx, ann in enumerate(all_annotations):
-                    obj_id = ann.get("track_id")
-                    t = ann.get("timepoint")
-                    if obj_id == selected_id and t == storage_t:
-                        print(f"[INFO] Canvas selection: highlighting table row {row_idx} (object={selected_id}, storage_t={storage_t})")
-                        native_table.selectRow(row_idx)
-                        # Scroll to make visible
-                        model = native_table.model()
-                        if model is not None:
-                            native_table.scrollTo(model.index(row_idx, 0))
-                        # Apply class color to the selected object
-                        class_label = ann.get("label", "")
-                        if class_label:
-                            highlight_selected_objects([selected_id], [class_label])
-                        return
+                _syncing[0] = True
+                try:
+                    # Look for matching row (object_id AND timepoint)
+                    for row_idx, ann in enumerate(all_annotations):
+                        obj_id = ann.get("object_id", ann.get("track_id"))
+                        t = ann.get("timepoint")
+                        if obj_id == selected_id and t == storage_t:
+                            print(f"[INFO] Canvas selection ({layer_name}): highlighting table row {row_idx} (object={selected_id}, storage_t={storage_t})")
+                            native_table.selectRow(row_idx)
+                            # Scroll to make visible
+                            model = native_table.model()
+                            if model is not None:
+                                native_table.scrollTo(model.index(row_idx, 0))
+                            # Apply class color to the selected object
+                            class_label = ann.get("label", "")
+                            if class_label:
+                                highlight_selected_objects([selected_id], [class_label])
+                            return
 
-                # No exact match found - try matching just object_id (any timepoint)
-                for row_idx, ann in enumerate(all_annotations):
-                    obj_id = ann.get("track_id")
-                    if obj_id == selected_id:
-                        print(f"[INFO] Canvas selection: highlighting table row {row_idx} (object={selected_id}, any timepoint)")
-                        native_table.selectRow(row_idx)
-                        model = native_table.model()
-                        if model is not None:
-                            native_table.scrollTo(model.index(row_idx, 0))
-                        # Apply class color to the selected object
-                        class_label = ann.get("label", "")
-                        if class_label:
-                            highlight_selected_objects([selected_id], [class_label])
-                        return
+                    # No exact match found - try matching just object_id (any timepoint)
+                    for row_idx, ann in enumerate(all_annotations):
+                        obj_id = ann.get("object_id", ann.get("track_id"))
+                        if obj_id == selected_id:
+                            print(f"[INFO] Canvas selection ({layer_name}): highlighting table row {row_idx} (object={selected_id}, any timepoint)")
+                            native_table.selectRow(row_idx)
+                            model = native_table.model()
+                            if model is not None:
+                                native_table.scrollTo(model.index(row_idx, 0))
+                            # Apply class color to the selected object
+                            class_label = ann.get("label", "")
+                            if class_label:
+                                highlight_selected_objects([selected_id], [class_label])
+                            return
 
-                # No match - this object is not annotated yet
-                native_table.clearSelection()
+                    # No match - this object is not annotated yet
+                    native_table.clearSelection()
 
-            finally:
-                _syncing[0] = False
+                finally:
+                    _syncing[0] = False
+            return sync_table_to_canvas_selection
 
-        # Connect to labels_layer.events.selected_label
-        labels_layer.events.selected_label.connect(sync_table_to_canvas_selection)
-        print("[INFO] Connected labels_layer.events.selected_label handler for canvas->table sync")
+        # Connect to ALL labels layers in the viewer (supports C0, C1, etc.)
+        import napari
+        sync_connected_layers = []
+        for layer in viewer.layers:
+            if isinstance(layer, napari.layers.Labels):
+                try:
+                    handler = make_sync_table_to_canvas_handler(layer)
+                    layer.events.selected_label.connect(handler)
+                    sync_connected_layers.append(layer.name)
+                except Exception as e:
+                    print(f"[WARN] Could not connect sync handler for {layer.name}: {e}")
+
+        if sync_connected_layers:
+            print(f"[INFO] Connected canvas->table sync handlers for {len(sync_connected_layers)} layers: {sync_connected_layers}")
+        else:
+            # Fallback: connect to the passed-in labels_layer
+            handler = make_sync_table_to_canvas_handler(labels_layer)
+            labels_layer.events.selected_label.connect(handler)
+            print(f"[INFO] Connected canvas->table sync handler (fallback) for: {labels_layer.name}")
 
     except Exception as e:
         print(f"[ERROR] Could not set up bidirectional sync: {e}")
         import traceback
         traceback.print_exc()
+
+    # Note: show_selected_label is enabled when an object is clicked/selected
+    # (handled in _update_object_id_on_select) to keep all masks visible on startup
 
     # Add widgets to viewer as separate dock widgets (following working example pattern)
     viewer.window.add_dock_widget(annotation_widget, area='right', name='Annotations')
@@ -1837,6 +2134,8 @@ def create_full_annotation_interface(
     print(f"[INFO] Keyboard shortcuts: {template.shortcuts}")
     print(f"[INFO] Default class for bulk annotation: '{template.class_names[0]}'")
     print("[INFO] Class colors can be edited in 'Edit Class Colors' panel")
+    print("[TIP] To select objects: Press 'P' for picker tool, then click on a cell")
+    print("[TIP] Or click a row in the Annotation Summary table to navigate to that cell")
 
     logger.info("Created annotation interface")
 

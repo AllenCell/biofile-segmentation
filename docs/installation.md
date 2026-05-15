@@ -523,7 +523,7 @@ conda env remove -n bfs2-gpu
 conda env remove -n bfs2-cp3
 
 # Remove repository
-rm -rf bfs2_refactor/
+rm -rf BFS/
 
 # Clean conda cache
 conda clean --all

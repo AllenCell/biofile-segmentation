@@ -17,6 +17,7 @@ from pathlib import Path
 from threading import Lock
 from typing import TYPE_CHECKING, Any
 
+import numpy as np
 import pandas as pd
 
 if TYPE_CHECKING:
@@ -137,6 +138,11 @@ def track_batch_from_csv(
 
         return scene_folders
 
+    def _extract_scene_number(subfolder_name: str) -> int | None:
+        """Extract scene number from subfolder name like 'filename_S0' -> 0."""
+        match = re.search(r'_[Ss](\d+)$', subfolder_name)
+        return int(match.group(1)) if match else None
+
     # Initialize batch logger
     logger_obj = BatchProcessingLogger(log_dir=str(output_base_dir.parent / "logs"))
 
@@ -165,22 +171,49 @@ def track_batch_from_csv(
             # Generate directory names
             file_dirname = sanitize_dirname(filepath)
 
-            # Use track_input_source parameter to select which segmentation output to use
+            # Use track_masks_folder parameter for explicit mask folder path
+            # Falls back to track_input_source for backwards compatibility
+            track_masks_folder = params.get("track_masks_folder", None)
             track_input_source = params.get("track_input_source", "Raw_Denoised_2d_stitched")
-            segment_base_dir = output_base_dir.parent / track_input_source
+
+            if track_masks_folder:
+                # Use explicit masks folder path (can be relative from project root)
+                if track_masks_folder.startswith("segmented/"):
+                    segment_base_dir = output_base_dir.parent / track_masks_folder
+                else:
+                    # Assume it's a folder name, look in segmented/
+                    segment_base_dir = output_base_dir.parent / "segmented" / track_masks_folder
+            else:
+                # Default: look in segmented/ folder with track_input_source name
+                segment_base_dir = output_base_dir.parent / "segmented" / track_input_source
 
             # Log processing details (with defensive error handling for thread-safety)
             try:
                 if output_callback:
                     output_callback(f"  File: {Path(filepath).name}")
                     output_callback(f"  Base dirname: {file_dirname}")
-                    output_callback(f"  Track input source: {track_input_source}")
+                    output_callback(f"  Track masks folder: {track_masks_folder or track_input_source}")
                     output_callback(f"  Segment base dir: {segment_base_dir}")
             except Exception:
                 pass  # Ignore callback errors in parallel execution
 
             # Detect scene subfolders (e.g., filename_S0, filename_S1)
             scene_subfolders = detect_scene_subfolders(segment_base_dir, file_dirname)
+
+            # Filter to only the scene specified in this row (if row.scene exists)
+            row_scene = getattr(row_tuple, 'scene', None)
+            if row_scene is not None and scene_subfolders:
+                try:
+                    # Handle both numeric and string scene values, and NaN
+                    if not (isinstance(row_scene, float) and np.isnan(row_scene)):
+                        scene_num = int(row_scene)
+                        filtered = [sf for sf in scene_subfolders if _extract_scene_number(sf) == scene_num]
+                        if filtered:
+                            scene_subfolders = filtered
+                            if output_callback:
+                                output_callback(f"  Filtering to scene {scene_num}: {scene_subfolders}")
+                except (ValueError, TypeError):
+                    pass  # Fall back to processing all scenes if scene value is invalid
 
             try:
                 if output_callback:
@@ -320,7 +353,7 @@ def track_batch_from_csv(
                             output_dir=result['output_dir']
                         )
                         if output_callback:
-                            output_callback(f"[{current}/{total_files}] ✓ {Path(result['filepath']).name}")
+                            output_callback(f"[{current}/{total_files}] OK:{Path(result['filepath']).name}")
                     else:
                         logger_obj.add_record(
                             filepath=result['filepath'],
@@ -329,7 +362,7 @@ def track_batch_from_csv(
                             error_message=result['error']
                         )
                         if output_callback:
-                            output_callback(f"[{current}/{total_files}] ✗ {Path(result['filepath']).name}: {result['error']}")
+                            output_callback(f"[{current}/{total_files}] FAIL:{Path(result['filepath']).name}: {result['error']}")
 
                 except Exception as e:
                     import traceback
@@ -345,7 +378,7 @@ def track_batch_from_csv(
                         error_message=error_details
                     )
                     if output_callback:
-                        output_callback(f"[{current}/{total_files}] ✗ {Path(filepath).name}: {error_details}")
+                        output_callback(f"[{current}/{total_files}] FAIL:{Path(filepath).name}: {error_details}")
 
     else:
         # Sequential processing
@@ -368,7 +401,7 @@ def track_batch_from_csv(
                     output_dir=result['output_dir']
                 )
                 if output_callback:
-                    output_callback("  ✓ Success: Tracking complete")
+                    output_callback("  OK:: Tracking complete")
             else:
                 logger_obj.add_record(
                     filepath=result['filepath'],
@@ -377,7 +410,7 @@ def track_batch_from_csv(
                     error_message=result['error']
                 )
                 if output_callback:
-                    output_callback(f"  ✗ Error: {result['error']}")
+                    output_callback(f"  ERROR:: {result['error']}")
 
     # Save batch processing log
     logger_obj.save_to_csv()

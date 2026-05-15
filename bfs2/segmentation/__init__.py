@@ -200,6 +200,7 @@ _LAZY_IMPORTS = {
     "run_segmentation_batch": (".orchestrator", "run_segmentation_batch"),
     "save_segmentation_results": (".orchestrator", "save_segmentation_results"),
     # Preprocessing
+    "contrast_stretch_uint16": (".percentile_stretch", "contrast_stretch_uint16"),
     "normalize_then_filter": (".percentile_stretch", "normalize_then_filter"),
     "preprocess_flow_volume": (".percentile_stretch", "preprocess_flow_volume"),
     "preprocess_merged_nucleus_crop": (".percentile_stretch", "preprocess_merged_nucleus_crop"),
@@ -218,6 +219,21 @@ _LAZY_IMPORTS = {
     "detect_roi_gpu": (".roi_detection", "detect_roi_gpu"),
     "detect_roi_smart": (".roi_detection", "detect_roi_smart"),
     "refine_roi_z_edges": (".roi_detection", "refine_roi_z_edges"),
+    # Step functions (new API)
+    "VolumeData": (".steps", "VolumeData"),
+    "ROIResult": (".steps", "ROIResult"),
+    "PreprocessResult": (".steps", "PreprocessResult"),
+    "CellposeResult": (".steps", "CellposeResult"),
+    "SegmentationStepResult": (".steps", "SegmentationStepResult"),
+    "SegmentationConfig": (".steps", "SegmentationConfig"),
+    "SegmentationPipeline": (".steps", "SegmentationPipeline"),
+    "load_volume": (".steps", "load_volume"),
+    "detect_roi": (".steps", "detect_roi"),
+    "preprocess_for_cellpose": (".steps", "preprocess_for_cellpose"),
+    "run_cellpose_step": (".steps", "run_cellpose_step"),
+    "postprocess_masks": (".steps", "postprocess_masks"),
+    "filter_objects": (".steps", "filter_objects"),
+    "run_segmentation_pipeline": (".steps", "run_segmentation_pipeline"),
 }
 
 __all__ = [
@@ -242,6 +258,7 @@ __all__ = [
     'integrate_resegmented_results_gpu',
     'save_merged_nucleus_crops',
     # Preprocessing
+    'contrast_stretch_uint16',
     'preprocess_flow_volume',
     'preprocess_stitched_volume',
     'preprocess_merged_nucleus_crop',
@@ -265,6 +282,21 @@ __all__ = [
     'run_segmentation_batch',
     'filter_cyto_by_nuclei',
     'save_segmentation_results',
+    # Step functions (new API)
+    'VolumeData',
+    'ROIResult',
+    'PreprocessResult',
+    'CellposeResult',
+    'SegmentationStepResult',
+    'SegmentationConfig',
+    'SegmentationPipeline',
+    'load_volume',
+    'detect_roi',
+    'preprocess_for_cellpose',
+    'run_cellpose_step',
+    'postprocess_masks',
+    'filter_objects',
+    'run_segmentation_pipeline',
 ]
 
 __version__ = '2.0.0'
@@ -320,6 +352,7 @@ if TYPE_CHECKING:
         save_segmentation_results,
     )
     from .percentile_stretch import (
+        contrast_stretch_uint16,
         normalize_then_filter,
         preprocess_flow_volume,
         preprocess_merged_nucleus_crop,

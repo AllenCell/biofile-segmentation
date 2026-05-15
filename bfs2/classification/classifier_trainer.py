@@ -62,6 +62,7 @@ try:
     )
     from sklearn.neighbors import KNeighborsClassifier
     from sklearn.svm import SVC
+
     HAS_SKLEARN = True
     SKLEARN_VERSION = tuple(map(int, sklearn.__version__.split(".")[:2]))
 except ImportError:
@@ -80,6 +81,7 @@ except ImportError:
 # Check for CuPy availability (for GPU-accelerated Ridge classifier)
 try:
     import cupy as cp
+
     HAS_CUPY = True
 except ImportError:
     HAS_CUPY = False
@@ -106,13 +108,7 @@ class GPURidgeClassifierCV:
         Additional arguments passed to RidgeClassifierCV
     """
 
-    def __init__(
-        self,
-        alphas: tuple = (0.1, 1.0, 10.0),
-        cv: int = 5,
-        device: str = "auto",
-        **kwargs
-    ):
+    def __init__(self, alphas: tuple = (0.1, 1.0, 10.0), cv: int = 5, device: str = "auto", **kwargs):
         self.alphas = alphas
         self.cv = cv
         self.device = device
@@ -154,8 +150,9 @@ class GPURidgeClassifierCV:
         # Encode string labels to integers if necessary
         # CuPy doesn't support string arrays, so we need to convert labels
         y_arr = np.asarray(y)
-        if y_arr.dtype.kind in ('U', 'S', 'O'):  # Unicode, byte string, or object
+        if y_arr.dtype.kind in ("U", "S", "O"):  # Unicode, byte string, or object
             from sklearn.preprocessing import LabelEncoder
+
             self._label_encoder = LabelEncoder()
             y_encoded = self._label_encoder.fit_transform(y_arr)
         else:
@@ -167,18 +164,14 @@ class GPURidgeClassifierCV:
         y_gpu = cp.asarray(y_encoded, dtype=cp.int32)
 
         # Create model
-        self._model = RidgeClassifierCV(
-            alphas=self.alphas,
-            cv=self.cv,
-            **self.kwargs
-        )
+        self._model = RidgeClassifierCV(alphas=self.alphas, cv=self.cv, **self.kwargs)
 
         # Enable Array API dispatch and fit
         with sklearn.config_context(array_api_dispatch=True):
             self._model.fit(X_gpu, y_gpu)
 
         # Store coefficients (convert back to numpy for compatibility)
-        self.coef_ = cp.asnumpy(self._model.coef_) if hasattr(self._model.coef_, 'get') else self._model.coef_
+        self.coef_ = cp.asnumpy(self._model.coef_) if hasattr(self._model.coef_, "get") else self._model.coef_
         self.alpha_ = self._model.alpha_
 
         logger.info(f"GPU training complete, best alpha: {self.alpha_}")
@@ -188,11 +181,7 @@ class GPURidgeClassifierCV:
         """Fit using CPU."""
         logger.info("Training RidgeClassifierCV on CPU")
 
-        self._model = RidgeClassifierCV(
-            alphas=self.alphas,
-            cv=self.cv,
-            **self.kwargs
-        )
+        self._model = RidgeClassifierCV(alphas=self.alphas, cv=self.cv, **self.kwargs)
         self._model.fit(X, y)
 
         self.coef_ = self._model.coef_
@@ -210,7 +199,7 @@ class GPURidgeClassifierCV:
                 X_gpu = cp.asarray(X, dtype=cp.float32)
                 with sklearn.config_context(array_api_dispatch=True):
                     pred = self._model.predict(X_gpu)
-                pred = cp.asnumpy(pred) if hasattr(pred, 'get') else pred
+                pred = cp.asnumpy(pred) if hasattr(pred, "get") else pred
                 # Inverse transform if labels were encoded
                 if self._label_encoder is not None:
                     pred = self._label_encoder.inverse_transform(pred)
@@ -234,7 +223,7 @@ class GPURidgeClassifierCV:
                 X_gpu = cp.asarray(X, dtype=cp.float32)
                 with sklearn.config_context(array_api_dispatch=True):
                     scores = self._model.decision_function(X_gpu)
-                return cp.asnumpy(scores) if hasattr(scores, 'get') else scores
+                return cp.asnumpy(scores) if hasattr(scores, "get") else scores
             except Exception:
                 pass
 
@@ -265,12 +254,7 @@ class GPURidgeClassifierCV:
 
     def get_params(self, deep=True):
         """Get parameters for this estimator."""
-        return {
-            "alphas": self.alphas,
-            "cv": self.cv,
-            "device": self.device,
-            **self.kwargs
-        }
+        return {"alphas": self.alphas, "cv": self.cv, "device": self.device, **self.kwargs}
 
     def set_params(self, **params):
         """Set parameters for this estimator."""
@@ -597,17 +581,17 @@ class TrainingResult:
     Attributes
     ----------
     accuracy : float
-        Overall classification accuracy
+        Overall classification accuracy (cross-validated if available)
     balanced_accuracy : float
-        Balanced accuracy (average of class recalls)
+        Balanced accuracy (average of class recalls, cross-validated if available)
     precision : np.ndarray
-        Per-class precision scores
+        Per-class precision scores (cross-validated if available)
     recall : np.ndarray
-        Per-class recall scores
+        Per-class recall scores (cross-validated if available)
     f1 : np.ndarray
-        Per-class F1 scores
+        Per-class F1 scores (cross-validated if available)
     confusion_matrix : np.ndarray
-        Confusion matrix
+        Confusion matrix (from cross-validated predictions if available)
     class_names : list[str]
         Class names in order
     feature_importances : Optional[np.ndarray]
@@ -615,9 +599,13 @@ class TrainingResult:
     feature_names : list[str]
         Feature names
     cv_scores : Optional[np.ndarray]
-        Cross-validation scores
+        Cross-validation scores per fold
     cv_predictions : Optional[np.ndarray]
-        Cross-validated predictions
+        Cross-validated predictions (out-of-fold)
+    cv_probabilities : Optional[np.ndarray]
+        Cross-validated class probabilities (for ROC curves)
+    y_true : Optional[np.ndarray]
+        True labels (for evaluation plots)
     training_time : float
         Training time in seconds
     n_samples : int
@@ -628,6 +616,8 @@ class TrainingResult:
         Classifier type name
     model_params : dict
         Classifier parameters
+    roc_auc : Optional[dict]
+        ROC AUC scores per class (one-vs-rest)
     """
 
     accuracy: float
@@ -641,11 +631,14 @@ class TrainingResult:
     feature_names: list[str]
     cv_scores: np.ndarray | None = None
     cv_predictions: np.ndarray | None = None
+    cv_probabilities: np.ndarray | None = None
+    y_true: np.ndarray | None = None
     training_time: float = 0.0
     n_samples: int = 0
     n_features: int = 0
     model_type: str = ""
     model_params: dict = field(default_factory=dict)
+    roc_auc: dict | None = None
     timestamp: str = field(default_factory=lambda: datetime.now().isoformat())
     annotations_file: str = ""  # Path to annotations file used for training
     features_file: str = ""  # Path to features file used for training
@@ -661,14 +654,11 @@ class TrainingResult:
             "confusion_matrix": self.confusion_matrix.tolist(),
             "class_names": self.class_names,
             "feature_importances": (
-                self.feature_importances.tolist()
-                if self.feature_importances is not None
-                else None
+                self.feature_importances.tolist() if self.feature_importances is not None else None
             ),
             "feature_names": self.feature_names,
-            "cv_scores": (
-                self.cv_scores.tolist() if self.cv_scores is not None else None
-            ),
+            "cv_scores": (self.cv_scores.tolist() if self.cv_scores is not None else None),
+            "roc_auc": self.roc_auc,
             "training_time": self.training_time,
             "n_samples": self.n_samples,
             "n_features": self.n_features,
@@ -730,10 +720,7 @@ class ClassifierTrainer:
             Random seed for reproducibility
         """
         if model_type not in AVAILABLE_CLASSIFIERS:
-            raise ValueError(
-                f"Unknown model type: {model_type}. "
-                f"Available: {list(AVAILABLE_CLASSIFIERS.keys())}"
-            )
+            raise ValueError(f"Unknown model type: {model_type}. Available: {list(AVAILABLE_CLASSIFIERS.keys())}")
 
         self.model_type = model_type
         self.random_state = random_state
@@ -805,9 +792,7 @@ class ClassifierTrainer:
             logger.warning(f"Reduced CV folds to {cv_folds} due to small sample size")
 
         # Validate class distribution and filter out classes with insufficient samples
-        validation = validate_class_distribution(
-            y, class_names=class_names, cv_folds=cv_folds
-        )
+        validation = validate_class_distribution(y, class_names=class_names, cv_folds=cv_folds)
 
         # Log warnings about class distribution
         for warn_msg in validation["warnings"]:
@@ -825,10 +810,7 @@ class ClassifierTrainer:
         excluded_classes = validation["excluded_classes"]
 
         if excluded_classes:
-            logger.info(
-                f"Excluding {len(excluded_classes)} class(es) with insufficient samples: "
-                f"{excluded_classes}"
-            )
+            logger.info(f"Excluding {len(excluded_classes)} class(es) with insufficient samples: {excluded_classes}")
             # Create mask for valid samples
             valid_mask = np.isin(y, valid_classes)
             X = X[valid_mask]
@@ -837,9 +819,7 @@ class ClassifierTrainer:
 
         # Disable CV if not enough samples per class
         if not validation["can_cv"] and compute_cv:
-            logger.warning(
-                "Disabling cross-validation due to insufficient samples per class"
-            )
+            logger.warning("Disabling cross-validation due to insufficient samples per class")
             compute_cv = False
 
         # Store metadata
@@ -856,10 +836,7 @@ class ClassifierTrainer:
                 f"unique classes in y ({n_classes}). Using auto-generated names."
             )
             class_id_to_name = validation.get("class_id_to_name", {}) if validation else {}
-            class_names = [
-                class_id_to_name.get(c, f"class_{c}")
-                for c in unique_y
-            ]
+            class_names = [class_id_to_name.get(c, f"class_{c}") for c in unique_y]
         # else: use class_names as provided (length matches)
         self.class_names = class_names
 
@@ -867,29 +844,37 @@ class ClassifierTrainer:
             feature_names = [f"feature_{i}" for i in range(X.shape[1])]
         self.feature_names = feature_names
 
-        logger.info(
-            f"Training {self.model_type} on {len(X)} samples, "
-            f"{X.shape[1]} features, {n_classes} classes"
-        )
+        logger.info(f"Training {self.model_type} on {len(X)} samples, {X.shape[1]} features, {n_classes} classes")
 
-        # Create and train model
+        # Cross-validation FIRST to get out-of-fold predictions for metrics
+        # This provides realistic performance estimates (not overfitting to training data)
+        cv_scores = None
+        cv_predictions = None
+        cv_probabilities = None
+        roc_auc_scores = None
+        unique_labels = sorted(np.unique(y))
+
+        if compute_cv and len(X) >= cv_folds * 2:
+            try:
+                cv = StratifiedKFold(n_splits=cv_folds, shuffle=True, random_state=self.random_state)
+                cv_scores = cross_val_score(self._create_model(), X, y, cv=cv, scoring="accuracy")
+                cv_predictions = cross_val_predict(self._create_model(), X, y, cv=cv)
+                # Get cross-validated probabilities for ROC curves
+                try:
+                    cv_probabilities = cross_val_predict(self._create_model(), X, y, cv=cv, method="predict_proba")
+                except Exception:
+                    # Some models don't support predict_proba
+                    cv_probabilities = None
+
+                logger.info(f"CV accuracy: {cv_scores.mean():.3f} (+/- {cv_scores.std() * 2:.3f})")
+            except Exception as e:
+                logger.warning(f"Cross-validation failed: {e}")
+
+        # Create and train FINAL model on ALL data
         self.model = self._create_model()
         self.model.fit(X, y)
 
-        # Predictions on training data
-        y_pred = self.model.predict(X)
-
-        # Compute metrics
-        # Use explicit labels to ensure metrics arrays match class_names
-        unique_labels = sorted(np.unique(y))
-        accuracy = accuracy_score(y, y_pred)
-        balanced_acc = balanced_accuracy_score(y, y_pred)
-        precision = precision_score(y, y_pred, labels=unique_labels, average=None, zero_division=0)
-        recall = recall_score(y, y_pred, labels=unique_labels, average=None, zero_division=0)
-        f1 = f1_score(y, y_pred, labels=unique_labels, average=None, zero_division=0)
-        cm = confusion_matrix(y, y_pred, labels=unique_labels)
-
-        # Feature importances
+        # Feature importances (from final model trained on all data)
         feature_importances = None
         if hasattr(self.model, "feature_importances_"):
             feature_importances = self.model.feature_importances_
@@ -901,29 +886,54 @@ class ClassifierTrainer:
             else:
                 feature_importances = np.abs(coef)
 
-        # Cross-validation
-        cv_scores = None
-        cv_predictions = None
-        if compute_cv and len(X) >= cv_folds * 2:
+        # Compute metrics using CROSS-VALIDATED predictions (not training predictions!)
+        # This gives realistic performance estimates
+        if cv_predictions is not None:
+            # Use CV predictions for metrics - these are out-of-fold predictions
+            y_pred = cv_predictions
+            logger.info("Computing metrics from cross-validated predictions (realistic estimate)")
+        else:
+            # Fall back to training predictions if CV failed
+            y_pred = self.model.predict(X)
+            logger.warning("Using training predictions for metrics (may be overly optimistic)")
+
+        accuracy = accuracy_score(y, y_pred)
+        balanced_acc = balanced_accuracy_score(y, y_pred)
+        precision = precision_score(y, y_pred, labels=unique_labels, average=None, zero_division=0)
+        recall = recall_score(y, y_pred, labels=unique_labels, average=None, zero_division=0)
+        f1 = f1_score(y, y_pred, labels=unique_labels, average=None, zero_division=0)
+        cm = confusion_matrix(y, y_pred, labels=unique_labels)
+
+        # Compute ROC AUC scores if we have probabilities
+        if cv_probabilities is not None and len(unique_labels) >= 2:
             try:
-                cv = StratifiedKFold(
-                    n_splits=cv_folds, shuffle=True, random_state=self.random_state
-                )
-                cv_scores = cross_val_score(
-                    self._create_model(), X, y, cv=cv, scoring="accuracy"
-                )
-                cv_predictions = cross_val_predict(
-                    self._create_model(), X, y, cv=cv
-                )
-                logger.info(
-                    f"CV accuracy: {cv_scores.mean():.3f} (+/- {cv_scores.std()*2:.3f})"
-                )
+                from sklearn.preprocessing import label_binarize
+
+                # Binarize labels for one-vs-rest ROC
+                y_bin = label_binarize(y, classes=unique_labels)
+                if y_bin.shape[1] == 1:
+                    # Binary classification - use column directly
+                    y_bin = np.hstack([1 - y_bin, y_bin])
+
+                roc_auc_scores = {}
+                for i, cls_id in enumerate(unique_labels):
+                    if i < cv_probabilities.shape[1]:
+                        try:
+                            auc = roc_auc_score(y_bin[:, i], cv_probabilities[:, i])
+                            cls_name = class_names[i] if i < len(class_names) else f"class_{cls_id}"
+                            roc_auc_scores[cls_name] = float(auc)
+                        except Exception:
+                            pass
+
+                # Compute macro average
+                if roc_auc_scores:
+                    roc_auc_scores["macro_avg"] = float(np.mean(list(roc_auc_scores.values())))
             except Exception as e:
-                logger.warning(f"Cross-validation failed: {e}")
+                logger.warning(f"ROC AUC computation failed: {e}")
 
         training_time = time.time() - start_time
 
-        # Create result
+        # Create result with all evaluation data
         self.training_result = TrainingResult(
             accuracy=accuracy,
             balanced_accuracy=balanced_acc,
@@ -936,11 +946,14 @@ class ClassifierTrainer:
             feature_names=feature_names,
             cv_scores=cv_scores,
             cv_predictions=cv_predictions,
+            cv_probabilities=cv_probabilities,
+            y_true=y,  # Store true labels for evaluation plots
             training_time=training_time,
             n_samples=len(X),
             n_features=X.shape[1],
             model_type=self.model_type,
             model_params=self.model_params,
+            roc_auc=roc_auc_scores,
         )
 
         logger.info(
@@ -991,10 +1004,7 @@ class ClassifierTrainer:
 
         return self.model.predict_proba(X)
 
-    def predict_with_confidence(
-        self,
-        X: np.ndarray
-    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    def predict_with_confidence(self, X: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """
         Predict with confidence scores.
 
@@ -1067,9 +1077,7 @@ class ClassifierTrainer:
 
         logger.info(f"Starting hyperparameter search with {cv_folds}-fold CV")
 
-        cv = StratifiedKFold(
-            n_splits=cv_folds, shuffle=True, random_state=self.random_state
-        )
+        cv = StratifiedKFold(n_splits=cv_folds, shuffle=True, random_state=self.random_state)
 
         grid_search = GridSearchCV(
             self._create_model(),
@@ -1124,9 +1132,7 @@ class ClassifierTrainer:
             "recall_macro": recall_score(y, y_pred, average="macro", zero_division=0),
             "f1_macro": f1_score(y, y_pred, average="macro", zero_division=0),
             "confusion_matrix": confusion_matrix(y, y_pred).tolist(),
-            "classification_report": classification_report(
-                y, y_pred, target_names=self.class_names, zero_division=0
-            ),
+            "classification_report": classification_report(y, y_pred, target_names=self.class_names, zero_division=0),
         }
 
         # Add ROC AUC for binary or multiclass with probability support
@@ -1135,9 +1141,7 @@ class ClassifierTrainer:
             if len(self.class_names) == 2:
                 metrics["roc_auc"] = roc_auc_score(y, y_proba[:, 1])
             else:
-                metrics["roc_auc_ovr"] = roc_auc_score(
-                    y, y_proba, multi_class="ovr", average="macro"
-                )
+                metrics["roc_auc_ovr"] = roc_auc_score(y, y_proba, multi_class="ovr", average="macro")
         except Exception:
             pass
 
@@ -1155,12 +1159,255 @@ class ClassifierTrainer:
         if self.training_result is None or self.training_result.feature_importances is None:
             return None
 
-        df = pd.DataFrame({
-            "feature": self.feature_names,
-            "importance": self.training_result.feature_importances,
-        })
+        df = pd.DataFrame(
+            {
+                "feature": self.feature_names,
+                "importance": self.training_result.feature_importances,
+            }
+        )
 
         return df.sort_values("importance", ascending=False).reset_index(drop=True)
+
+    def get_top_features(self, n_features: int) -> list[str]:
+        """
+        Get names of top N most important features.
+
+        Parameters
+        ----------
+        n_features : int
+            Number of top features to return
+
+        Returns
+        -------
+        list[str]
+            Names of top N features sorted by importance
+        """
+        importance_df = self.get_feature_importance_df()
+        if importance_df is None:
+            # No feature importances available (model type may not support it)
+            logger.warning(
+                f"No feature importances available for get_top_features(n={n_features}). "
+                f"This model type may not support feature importances."
+            )
+            return []
+
+        return importance_df.head(n_features)["feature"].tolist()
+
+    def get_roc_curve_data(self) -> dict[str, dict] | None:
+        """
+        Get ROC curve data for plotting.
+
+        Returns dict with FPR, TPR, and AUC for each class (one-vs-rest).
+
+        Returns
+        -------
+        dict or None
+            ROC curve data per class: {class_name: {"fpr": [], "tpr": [], "auc": float}}
+        """
+        if self.training_result is None:
+            return None
+
+        result = self.training_result
+        if result.cv_probabilities is None or result.y_true is None:
+            return None
+
+        try:
+            from sklearn.metrics import auc, roc_curve
+            from sklearn.preprocessing import label_binarize
+
+            y_true = result.y_true
+            y_proba = result.cv_probabilities
+            unique_labels = sorted(np.unique(y_true))
+
+            # Binarize labels for one-vs-rest
+            y_bin = label_binarize(y_true, classes=unique_labels)
+            if y_bin.shape[1] == 1:
+                # Binary classification
+                y_bin = np.hstack([1 - y_bin, y_bin])
+
+            roc_data = {}
+            for i, _cls_id in enumerate(unique_labels):
+                if i < y_proba.shape[1] and i < len(result.class_names):
+                    cls_name = result.class_names[i]
+                    try:
+                        fpr, tpr, _ = roc_curve(y_bin[:, i], y_proba[:, i])
+                        roc_auc = auc(fpr, tpr)
+                        roc_data[cls_name] = {
+                            "fpr": fpr.tolist(),
+                            "tpr": tpr.tolist(),
+                            "auc": float(roc_auc),
+                        }
+                    except ValueError as e:
+                        # Can happen if a class has only one label value
+                        logger.warning(f"Could not compute ROC for class '{cls_name}': {e}")
+                        continue
+
+            return roc_data if roc_data else None
+
+        except Exception as e:
+            logger.warning(f"Failed to compute ROC curves: {e}")
+            return None
+
+    def get_evaluation_summary(self) -> dict[str, Any] | None:
+        """
+        Get comprehensive evaluation summary for display.
+
+        Returns
+        -------
+        dict or None
+            Summary including metrics, confusion matrix, ROC data, feature importance
+        """
+        if self.training_result is None:
+            return None
+
+        result = self.training_result
+        summary = {
+            "accuracy": result.accuracy,
+            "balanced_accuracy": result.balanced_accuracy,
+            "cv_accuracy_mean": float(result.cv_scores.mean()) if result.cv_scores is not None else None,
+            "cv_accuracy_std": float(result.cv_scores.std()) if result.cv_scores is not None else None,
+            "class_names": result.class_names,
+            "per_class_metrics": [],
+            "confusion_matrix": result.confusion_matrix.tolist(),
+            "n_samples": result.n_samples,
+            "n_features": result.n_features,
+            "model_type": result.model_type,
+            "roc_auc": result.roc_auc,
+            "roc_curves": self.get_roc_curve_data(),
+        }
+
+        # Per-class metrics table
+        for i, cls_name in enumerate(result.class_names):
+            if i < len(result.precision):
+                summary["per_class_metrics"].append(
+                    {
+                        "class": cls_name,
+                        "precision": float(result.precision[i]),
+                        "recall": float(result.recall[i]),
+                        "f1": float(result.f1[i]),
+                        "auc": result.roc_auc.get(cls_name) if result.roc_auc else None,
+                    }
+                )
+
+        # Top features
+        importance_df = self.get_feature_importance_df()
+        if importance_df is not None:
+            summary["top_features"] = importance_df.head(20).to_dict("records")
+
+        return summary
+
+    def compute_feature_selection_curve(
+        self,
+        X: np.ndarray,
+        y: np.ndarray,
+        feature_counts: list[int] | None = None,
+        cv_folds: int = 5,
+        progress_callback: callable | None = None,
+    ) -> dict[str, list]:
+        """
+        Compute CV accuracy for different numbers of top features.
+
+        This helps identify the optimal number of features where accuracy saturates.
+
+        Parameters
+        ----------
+        X : np.ndarray
+            Full feature matrix
+        y : np.ndarray
+            Class labels
+        feature_counts : list[int], optional
+            Numbers of features to test. If None, uses logarithmic spacing.
+        cv_folds : int
+            Number of CV folds
+        progress_callback : callable, optional
+            Function(current, total, message) for progress updates
+
+        Returns
+        -------
+        dict with keys:
+            - n_features: list of feature counts tested
+            - cv_accuracy_mean: list of mean CV accuracies
+            - cv_accuracy_std: list of CV accuracy standard deviations
+            - balanced_accuracy: list of balanced accuracies
+        """
+        n_total_features = X.shape[1]
+
+        # Default feature counts: logarithmic spacing from 5 to all features
+        if feature_counts is None:
+            # Create roughly 10-15 points
+            feature_counts = sorted(
+                {
+                    5,
+                    10,
+                    15,
+                    20,
+                    30,
+                    50,
+                    75,
+                    100,
+                    150,
+                    200,
+                    300,
+                    n_total_features // 4,
+                    n_total_features // 2,
+                    n_total_features,
+                }
+            )
+            feature_counts = [n for n in feature_counts if 5 <= n <= n_total_features]
+
+        # First train on all features to get importance ranking
+        if self.model is None or self.training_result is None:
+            logger.info("Training initial model to get feature importances...")
+            self.fit(X, y, cv_folds=cv_folds, compute_cv=False)
+
+        importance_df = self.get_feature_importance_df()
+        if importance_df is None:
+            logger.warning("Cannot compute feature selection curve - no feature importances")
+            return {"n_features": [], "cv_accuracy_mean": [], "cv_accuracy_std": [], "balanced_accuracy": []}
+
+        # Get feature ranking by importance
+        ranked_features = importance_df["feature"].tolist()
+
+        results = {
+            "n_features": [],
+            "cv_accuracy_mean": [],
+            "cv_accuracy_std": [],
+            "balanced_accuracy": [],
+        }
+
+        cv = StratifiedKFold(n_splits=cv_folds, shuffle=True, random_state=self.random_state)
+
+        for i, n_features in enumerate(feature_counts):
+            if progress_callback:
+                progress_callback(i + 1, len(feature_counts), f"Testing {n_features} features...")
+
+            # Select top N features
+            selected_features = ranked_features[:n_features]
+            feature_indices = [self.feature_names.index(f) for f in selected_features if f in self.feature_names]
+
+            if len(feature_indices) == 0:
+                continue
+
+            X_subset = X[:, feature_indices]
+
+            try:
+                # Compute CV scores
+                cv_scores = cross_val_score(self._create_model(), X_subset, y, cv=cv, scoring="accuracy")
+                cv_predictions = cross_val_predict(self._create_model(), X_subset, y, cv=cv)
+                balanced_acc = balanced_accuracy_score(y, cv_predictions)
+
+                results["n_features"].append(n_features)
+                results["cv_accuracy_mean"].append(float(cv_scores.mean()))
+                results["cv_accuracy_std"].append(float(cv_scores.std()))
+                results["balanced_accuracy"].append(float(balanced_acc))
+
+                logger.info(f"  {n_features} features: CV accuracy = {cv_scores.mean():.3f} ± {cv_scores.std():.3f}")
+
+            except Exception as e:
+                logger.warning(f"Failed for {n_features} features: {e}")
+                continue
+
+        return results
 
     def save(self, path: str | Path) -> None:
         """
@@ -1183,9 +1430,7 @@ class ClassifierTrainer:
             "model_params": self.model_params,
             "class_names": self.class_names,
             "feature_names": self.feature_names,
-            "training_result": (
-                self.training_result.to_dict() if self.training_result else None
-            ),
+            "training_result": (self.training_result.to_dict() if self.training_result else None),
             "version": "1.0",
             "timestamp": datetime.now().isoformat(),
         }
@@ -1243,9 +1488,7 @@ class ClassifierTrainer:
             "model_params": self.model_params,
             "class_names": self.class_names,
             "feature_names": self.feature_names,
-            "training_result": (
-                self.training_result.to_dict() if self.training_result else None
-            ),
+            "training_result": (self.training_result.to_dict() if self.training_result else None),
             "timestamp": datetime.now().isoformat(),
         }
 
@@ -1264,10 +1507,7 @@ class ClassifierTrainer:
         dict
             Mapping of classifier name to description
         """
-        return {
-            name: config["description"]
-            for name, config in AVAILABLE_CLASSIFIERS.items()
-        }
+        return {name: config["description"] for name, config in AVAILABLE_CLASSIFIERS.items()}
 
     def __repr__(self) -> str:
         """String representation."""

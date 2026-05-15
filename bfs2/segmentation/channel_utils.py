@@ -332,6 +332,34 @@ def select_segmentation_input_path(
     raw_path = Path(raw_path)
     if not raw_path.exists():
         raise FileNotFoundError(f"Raw input path does not exist: {raw_path}")
+
+    # If raw_path is a directory, search for channel-specific TIFF file within it
+    if raw_path.is_dir():
+        # Search for channel-specific file (pattern: *_C{channel_index}_*.tif*)
+        channel_pattern = f"*_C{channel_index}_*.tif*"
+        tiff_files = list(raw_path.glob(channel_pattern))
+
+        if tiff_files:
+            # Sort by name to get consistent ordering
+            tiff_files = sorted(tiff_files, key=lambda p: p.name)
+            logger.info(f"Using raw channel {channel_index} from directory: {tiff_files[0]}")
+            return tiff_files[0]
+        else:
+            # Fallback: find any TIFF and warn
+            tiff_files = list(raw_path.glob("*.tif")) + list(raw_path.glob("*.tiff"))
+            if tiff_files:
+                tiff_files = sorted(tiff_files, key=lambda p: p.name)
+                logger.warning(
+                    f"No file matching channel pattern '{channel_pattern}' found in {raw_path}. "
+                    f"Using first TIFF: {tiff_files[0]}"
+                )
+                return tiff_files[0]
+            else:
+                raise FileNotFoundError(
+                    f"No TIFF files found in directory: {raw_path}. "
+                    f"Expected files matching pattern '{channel_pattern}'"
+                )
+
     logger.info(f"Using original raw input path: {raw_path}")
     return raw_path
 
@@ -390,9 +418,18 @@ def create_composite_image(
             f"cyto {cyto_channel.shape}"
         )
 
-    # Stack into (Z, 2, Y, X)
+    # Stack into (Z, 2, Y, X) - cyto first, nuclei second (Cellpose 4+ expects this order)
+    # Cellpose cytoplasm models (cyto3, cpsam) expect: channel 0 = cyto, channel 1 = nuclei
     z, y, x = nuclei_channel.shape
-    composite = np.stack([nuclei_channel, cyto_channel], axis=1)
+    composite = np.stack([cyto_channel, nuclei_channel], axis=1)
 
-    logger.debug(f"Created composite image: shape {composite.shape}, dtype {composite.dtype}")
+    # Log detailed info for debugging
+    logger.info("Created composite image:")
+    logger.info(f"  Input nuclei: shape={nuclei_channel.shape}, dtype={nuclei_channel.dtype}, "
+                f"min={nuclei_channel.min():.4f}, max={nuclei_channel.max():.4f}")
+    logger.info(f"  Input cyto: shape={cyto_channel.shape}, dtype={cyto_channel.dtype}, "
+                f"min={cyto_channel.min():.4f}, max={cyto_channel.max():.4f}")
+    logger.info(f"  Output composite: shape={composite.shape}, dtype={composite.dtype}, "
+                f"min={composite.min():.4f}, max={composite.max():.4f}")
+
     return composite

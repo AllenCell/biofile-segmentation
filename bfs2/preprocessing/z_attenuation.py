@@ -21,17 +21,17 @@ For batch processing with scene subfolders, the module supports nested paralleli
 1. **Subfolder-level parallelism**: `scene_workers` parameter (in z_atten_batch_from_csv)
 2. **File-level parallelism**: `workers` parameter (within each subfolder)
 
-**Total concurrent threads** = scene_workers × workers
+**Total concurrent threads** = scene_workers x workers
 
 Recommended Configurations:
-- **Small batches (2-4 subfolders)**: scene_workers=2, workers=2 → 4 threads
-- **Many subfolders (>4)**: scene_workers=4, workers=1 → 4 threads
+- **Small batches (2-4 subfolders)**: scene_workers=2, workers=2 -> 4 threads
+- **Many subfolders (>4)**: scene_workers=4, workers=1 -> 4 threads
 - **CPU-only processing**: scene_workers=min(subfolders, CPU cores)
 - **GPU with limited memory**: Lower scene_workers to avoid OOM errors
 
 Performance Impact:
-- Sequential (scene_workers=1): 4 subfolders × 5 min = 20 min total
-- Parallel (scene_workers=4): 4 subfolders × 5 min = ~5 min total (4x speedup)
+- Sequential (scene_workers=1): 4 subfolders x 5 min = 20 min total
+- Parallel (scene_workers=4): 4 subfolders x 5 min = ~5 min total (4x speedup)
 
 Example (Batch Processing)
 ---------------------------
@@ -76,8 +76,9 @@ import gc
 import logging
 import re
 import threading
+import time
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
@@ -88,6 +89,9 @@ from matplotlib.backends.backend_pdf import PdfPages
 from tifffile import TiffWriter, imread, imwrite
 from tifffile import memmap as tiff_memmap
 from tqdm import tqdm
+
+from bfs2.utils.xp import HAS_CUPY as _HAVE_CUPY
+from bfs2.utils.xp import xp_median, xp_percentile
 
 logger = logging.getLogger(__name__)
 
@@ -108,11 +112,68 @@ except ImportError:
         def update(self, *args): pass
         def finish(self): pass
 
+
+class PipelinedTiffSaver:
+    """Async saver for z-attenuation output files.
+
+    Writes TIFF files in background threads to overlap I/O with compute,
+    improving overall throughput by keeping disk utilization high.
+    """
+
+    def __init__(self, max_pending: int = 4):
+        self.executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="zatt_saver")
+        self.futures: list[Future] = []
+        self.max_pending = max_pending
+
+    def save_async(self, path: Path, data: np.ndarray, compress: bool = True,
+                   compression: str = "zstd", photometric: str = "minisblack"):
+        """Queue a save operation to run in background."""
+        # Limit queue depth to avoid memory accumulation
+        while len([f for f in self.futures if not f.done()]) >= self.max_pending:
+            time.sleep(0.01)
+
+        future = self.executor.submit(
+            self._write_tiff, path, data, compress, compression, photometric
+        )
+        self.futures.append(future)
+
+        # Clean up completed futures
+        self.futures = [f for f in self.futures if not f.done()]
+
+    @staticmethod
+    def _write_tiff(path: Path, data: np.ndarray, compress: bool,
+                    compression: str, photometric: str):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if compress:
+            try:
+                imwrite(str(path), data, bigtiff=True, photometric=photometric,
+                        compression=compression, compressionargs={"level": 3},
+                        metadata={'axes': 'ZYX'})
+            except TypeError:
+                # Fallback for older tifffile versions
+                imwrite(str(path), data, bigtiff=True, photometric=photometric,
+                        compression=compression, metadata={'axes': 'ZYX'})
+        else:
+            imwrite(str(path), data, bigtiff=True, photometric=photometric,
+                    metadata={'axes': 'ZYX'})
+
+    def wait_all(self):
+        """Wait for all pending saves to complete."""
+        for future in self.futures:
+            try:
+                future.result()
+            except Exception as e:
+                logging.error(f"Error in async save: {e}")
+        self.futures.clear()
+
+    def shutdown(self):
+        """Shutdown the executor."""
+        self.wait_all()
+        self.executor.shutdown(wait=True)
+
 # ---------------- GPU (CuPy) ----------------
-_HAVE_CUPY = False
 try:
     import cupy as cp
-    _HAVE_CUPY = True
 except Exception:
     cp = None  # type: ignore
 
@@ -130,7 +191,7 @@ def _extract_channel_from_filename(filename: str, channel_names: list[str]) -> s
     """Extract channel name from filename.
 
     Tries multiple patterns to match filename to channel names:
-    1. Channel index pattern (_C0_, _C1_, etc.) → maps to channel_names[idx]
+    1. Channel index pattern (_C0_, _C1_, etc.) -> maps to channel_names[idx]
     2. Direct channel name match (channel name appears in filename)
     3. Wavelength/number pattern (_488_, _640_, etc.)
 
@@ -283,9 +344,9 @@ def _percentiles_multi_chunked(arr3d, qs: list[float], use_gpu: bool,
             ae = a[s:s+z_chunk]
             flat = ae.reshape(ae.shape[0], -1)
             try:
-                p = np.percentile(flat, qs, axis=1, method="linear")
+                p = xp_percentile(flat, qs, axis=1)
             except TypeError:
-                p = np.percentile(flat, qs, axis=1)
+                p = xp_percentile(flat, qs, axis=1)
             out[:, s:s+ae.shape[0]] = p.astype(np.float32, copy=False)
     return out
 
@@ -438,7 +499,7 @@ def compute_z_gain(arr3d,
         z_exp_b = np.nan
         z_model_used = z_model
 
-    target = float(np.percentile(stat, float(target_percentile)))
+    target = float(xp_percentile(stat, float(target_percentile)))
     gain_z_raw = target / np.clip(stat_model, 1e-6, None)
     gain_z = np.clip(gain_z_raw, (1.0 if boost_only_z else 1.0/max_gain), max_gain).astype(np.float32)
 
@@ -510,12 +571,13 @@ def apply_and_write_full(vol3d, info, t_gain: float, use_gpu: bool,
     out_path.parent.mkdir(parents=True, exist_ok=True)
     if compress:
         try:
+            # Use zstd for faster compression with similar ratio (releases GIL)
             imwrite(str(out_path), out_np, photometric=photometric,
-                    compression="zlib", compressionargs={"level": 8},
+                    compression="zstd", compressionargs={"level": 3},
                     metadata={'axes': 'ZYX'})
         except TypeError:
             imwrite(str(out_path), out_np, photometric=photometric,
-                    compression="zlib",
+                    compression="zstd",
                     metadata={'axes': 'ZYX'})
     else:
         imwrite(str(out_path), out_np, photometric=photometric,
@@ -556,56 +618,121 @@ def apply_and_write_streaming(vol3d, info, t_gain: float, use_gpu: bool,
                 else:
                     buf = np.maximum(tmp, 0).astype(dtype, copy=False)
 
-            for k in range(buf.shape[0]):
-                # Add metadata only on first page
-                meta = {'axes': 'ZYX'} if page_num == 0 else None
-                page_num += 1
+            # Batch write entire chunk at once (faster than page-by-page)
+            meta = {'axes': 'ZYX'} if page_num == 0 else None
+            page_num += buf.shape[0]
 
-                if compress:
-                    # tifffile >=2022 prefers compressionargs; fall back if not supported
-                    try:
-                        tw.write(buf[k],
-                                 photometric=photometric,
-                                 metadata=meta,
-                                 compression="zlib",
-                                 compressionargs={"level": 6},
-                                 predictor=True)
-                    except TypeError:
-                        tw.write(buf[k],
-                                 photometric=photometric,
-                                 metadata=meta,
-                                 compression="zlib",
-                                 predictor=True)
-                else:
-                    tw.write(buf[k], photometric=photometric, metadata=meta)
+            if compress:
+                # Use zstd for faster compression (releases GIL better than zlib)
+                try:
+                    tw.write(buf,
+                             photometric=photometric,
+                             metadata=meta,
+                             compression="zstd",
+                             compressionargs={"level": 3})
+                except TypeError:
+                    tw.write(buf,
+                             photometric=photometric,
+                             metadata=meta,
+                             compression="zstd")
+            else:
+                tw.write(buf, photometric=photometric, metadata=meta)
             del buf
+
+
+def apply_and_write_full_async(vol3d, info, t_gain: float, use_gpu: bool,
+                               scale_factor: float, out_path: Path, compress: bool,
+                               saver: PipelinedTiffSaver, photometric="minisblack"):
+    """Apply gains to full volume and queue async write via PipelinedTiffSaver.
+
+    This variant returns immediately after queuing the write, allowing the caller
+    to continue processing while I/O happens in the background.
+    """
+    dtype = vol3d.dtype
+    dtype_max_val = (np.iinfo(dtype).max if np.issubdtype(dtype, np.integer) else None)
+    if use_gpu and _HAVE_CUPY:
+        g = cp.asarray(vol3d, dtype=cp.float32)
+        bg = cp.asarray(info["bg"], dtype=cp.float32)[:, None, None]
+        gz = cp.asarray(info["gain_z"], dtype=cp.float32)[:, None, None]
+        out = (g - bg) * (gz * float(t_gain)) * float(scale_factor)
+        if dtype_max_val is not None:
+            out = cp.clip(out, 0, float(dtype_max_val)).astype(dtype, copy=False)
+        else:
+            out = cp.maximum(out, 0).astype(dtype, copy=False)
+        out_np = cp.asnumpy(out)
+        del g, bg, gz, out
+        try:
+            cp.get_default_memory_pool().free_all_blocks()
+            cp.get_default_pinned_memory_pool().free_all_blocks()
+        except Exception:
+            pass
+    else:
+        a = vol3d.astype(np.float32, copy=False)
+        bg = info["bg"][:, None, None]
+        gz = info["gain_z"][:, None, None]
+        tmp = (a - bg) * (gz * float(t_gain)) * float(scale_factor)
+        if dtype_max_val is not None:
+            out_np = np.clip(tmp, 0, dtype_max_val).astype(dtype, copy=False)
+        else:
+            out_np = np.maximum(tmp, 0).astype(dtype, copy=False)
+
+    out_np = np.squeeze(out_np)
+    # Queue async write - returns immediately
+    saver.save_async(out_path, out_np, compress, photometric=photometric)
+
 
 # ---------------- time stat & model chooser ----------------
 def estimate_time_stat(arr, q_bg: float, q_hi: float, z_model: str, use_gpu: bool,
                        prepass_fast: bool, xy_stride: int, nz_samples: int, z_chunk: int,
-                       snr_lo_q: float, snr_hi_q: float) -> tuple[float, float]:
-    r"""Return (median_z(\hat{Δ}_z), median_z SNR) for the file (used to fit time bleach)."""
+                       snr_lo_q: float, snr_hi_q: float,
+                       z_indices: np.ndarray | None = None) -> tuple[float, float, np.ndarray | None]:
+    r"""Return (median_z(\hat{Δ}_z), median_z SNR, z_indices_used) for the file.
+
+    Parameters
+    ----------
+    z_indices : np.ndarray | None
+        If provided, use these z-plane indices for all calculations instead of
+        computing them fresh. This ensures consistent z-plane sampling across
+        all timepoints for accurate time curve comparison.
+
+    Returns
+    -------
+    tuple[float, float, np.ndarray | None]
+        (stat, snr, z_indices_used) where z_indices_used is the z-planes that were
+        actually sampled (either the provided z_indices or newly computed ones).
+    """
+    z_indices_used = None
+
     def _one(vol3d) -> tuple[float, float]:
+        nonlocal z_indices_used
         Z = vol3d.shape[0]
         if prepass_fast:
-            z_idx = np.arange(Z, dtype=int) if nz_samples >= Z else np.linspace(0, Z-1, nz_samples).round().astype(int)
+            # Use cached z_indices if provided, otherwise compute fresh
+            if z_indices is not None:
+                z_idx = z_indices
+            else:
+                z_idx = np.arange(Z, dtype=int) if nz_samples >= Z else np.linspace(0, Z-1, nz_samples).round().astype(int)
+            z_indices_used = z_idx  # Record which z-planes were used
             P = _percentiles_multi_chunked(vol3d[z_idx], [q_bg, q_hi, snr_lo_q, snr_hi_q], use_gpu,
                                            xy_stride=xy_stride, z_chunk=z_chunk)
             stat = (P[1]-P[0]).astype(np.float32)
             noise_sigma = 0.5 * np.clip(P[3]-P[2], 1e-6, None).astype(np.float32)
             stat_model = _smooth_1d(stat, model=z_model, window=5)
             snr_z = stat / np.clip(noise_sigma, 1e-6, None)
-            return float(np.median(stat_model)), float(np.median(snr_z))
+            return float(xp_median(stat_model)), float(xp_median(snr_z))
+        # Full z-stack mode (no subsampling)
+        z_indices_used = np.arange(Z, dtype=int)
         P = _percentiles_multi_chunked(vol3d, [q_bg, q_hi, snr_lo_q, snr_hi_q], use_gpu, xy_stride=1, z_chunk=z_chunk)
         stat = (P[1]-P[0]).astype(np.float32)
         noise_sigma = 0.5 * np.clip(P[3]-P[2], 1e-6, None).astype(np.float32)
         stat_model = _smooth_1d(stat, model=z_model, window=9)
         snr_z = stat / np.clip(noise_sigma, 1e-6, None)
-        return float(np.median(stat_model)), float(np.median(snr_z))
+        return float(xp_median(stat_model)), float(xp_median(snr_z))
     if arr.ndim == 4:
         vals = [_one(arr[c]) for c in range(arr.shape[0])]
-        return float(np.median([v[0] for v in vals])), float(np.median([v[1] for v in vals]))
-    return _one(arr)
+        return float(np.median([v[0] for v in vals])), float(np.median([v[1] for v in vals])), z_indices_used
+    stat, snr = _one(arr)
+    return stat, snr, z_indices_used
 
 def choose_time_model(stats_t: np.ndarray, time_window: int, time_edge_trim: int = 3, auto_exp_margin: float = 0.98) -> tuple[str, np.ndarray, np.ndarray, float, float, float, float]:
     """Return (model_name, model_exp, model_ma, rmse_exp, rmse_ma, exp_a, exp_b).
@@ -630,8 +757,11 @@ def choose_time_model(stats_t: np.ndarray, time_window: int, time_edge_trim: int
     b, a = np.polyfit(idx, y, 1)
     model_exp = np.exp(a + b*idx_full).astype(np.float32)
     model_ma  = _smooth_1d(stats_t, model="ma",  window=time_window)
-    rmse_exp  = _rmse_log(stats_t, model_exp)
-    rmse_ma   = _rmse_log(stats_t, model_ma)
+    # RMSE calculation: Use smoothed data for exp (since fit was on smoothed data)
+    # This ensures RMSE reflects actual fit quality, not mismatch with noisy raw data.
+    # For MA, use raw data since MA inherently handles noise.
+    rmse_exp  = _rmse_log(s_for_fit, model_exp)  # Compare smoothed to smoothed-fit
+    rmse_ma   = _rmse_log(stats_t, model_ma)     # Compare raw to MA (which is itself a smoother)
     is_monotone = np.all(np.diff(model_exp) <= 1e-12)
     use_exp = (rmse_exp <= float(auto_exp_margin) * rmse_ma) and is_monotone
     return ("exp" if use_exp else "ma", model_exp, model_ma, rmse_exp, rmse_ma, float(a), float(b))
@@ -679,13 +809,14 @@ def _run_z_normalization(input_dir: str,
         time_anchor_index: int | None = None,
         time_freeze_until: int | None = None,
         # Apply chunk size & anti-clip scale
-        z_apply_chunk: int = 16,
+        z_apply_chunk: int = 64,  # Increased from 16 for better I/O batching
         safety_headroom: float = 0.98,
         # SNR quantiles
         snr_lo_q: float = 16.0, snr_hi_q: float = 84.0,
         # I/O & memory
         stream_write: bool = True,
         read_memmap: bool = True,
+        async_write: bool = True,  # Enable pipelined async writes for better throughput
         # Parallelism, plots, compression
         workers: int = 2,
         save_plots: bool = True,
@@ -703,7 +834,9 @@ def _run_z_normalization(input_dir: str,
         reuse_z_fits: str | None = None,
         skip_if_exists: bool = False,
         channels_to_process: list[str] | None = None,
-        params_dict: dict[str, Any] | None = None):
+        params_dict: dict[str, Any] | None = None,
+        regenerate_plots_only: bool = False,
+        diag_data_file: str = "z_attenuation_diag.pkl"):
     """Internal function that performs z-attenuation and photobleaching correction.
 
     If channels_to_process is provided, only files matching those channel names
@@ -724,8 +857,135 @@ def _run_z_normalization(input_dir: str,
         logging.error("No files matched pattern.")
         return
 
+    # Early exit: Check if ALL output files already exist
+    # Only skip completely if we don't need to generate plots (for diagnostic z_overlay collection)
+    if skip_if_exists and not save_plots:
+        all_outputs_exist = True
+        for p in files:
+            out_path = out_dir / (p.stem + suffix + p.suffix)
+            if not out_path.exists():
+                all_outputs_exist = False
+                break
+        if all_outputs_exist:
+            logging.info(f"All {len(files)} output files already exist. Skipping z-attenuation (including prepass).")
+            return
+
+    # ---------- Regenerate plots only mode ----------
+    # Load saved diagnostic data and skip all processing
+    if regenerate_plots_only:
+        import pickle
+        diag_path = out_dir / diag_data_file
+        if not diag_path.exists():
+            logging.error(f"Cannot regenerate plots: diagnostic data file not found at {diag_path}")
+            logging.error("Run z-attenuation with save_plots=True first to generate this file.")
+            return
+
+        logging.info(f"Loading diagnostic data from {diag_path} for plot regeneration...")
+        with open(diag_path, "rb") as f:
+            diag_data = pickle.load(f)
+
+        diag = diag_data["diag"]
+        # Convert z_overlays keys back from string to tuple
+        z_overlays = {tuple(k.rsplit("_", 1)): v for k, v in diag_data["z_overlays"].items()}
+        # Fix: convert time index back to int
+        z_overlays = {(ch, int(t)): v for (ch, t), v in z_overlays.items()}
+        rows = diag_data["rows"]
+        by_chan_keys = diag_data["by_chan_keys"]
+        time_window = diag_data.get("time_window", time_window)
+
+        # Create minimal by_chan dict for iteration
+        by_chan = {ch: [] for ch in by_chan_keys}
+
+        logging.info(f"Loaded: {len(diag)} channel(s), {len(z_overlays)} z_overlay entries, {len(rows)} rows")
+
+        # Jump directly to plot generation
+        if save_plots:
+            pdf_path = out_dir / plots_pdf_name
+            with PdfPages(pdf_path) as pdf:
+                # Time curves per channel
+                for ch in by_chan.keys():
+                    d = diag[ch]
+                    stats_t = d["stats_t"]
+                    mexp, mma = d["model_exp"], d["model_ma"]
+                    rmse_exp, rmse_ma, chosen = d["rmse_exp"], d["rmse_ma"], d["chosen"]
+                    a = float(d.get("exp_a", np.nan))
+                    b = float(d.get("exp_b", np.nan))
+                    t = np.arange(len(stats_t))
+                    fig, ax1 = plt.subplots(figsize=(7.2, 4.5))
+                    # Add z-plane info to title if available
+                    z_idx = d.get("z_indices")
+                    z_info = ""
+                    if z_idx is not None:
+                        if len(z_idx) <= 5:
+                            z_info = f" | z-planes: {z_idx.tolist()}"
+                        else:
+                            z_info = f" | z-planes: [{z_idx[0]}..{z_idx[-1]}] (n={len(z_idx)})"
+                    ax1.set_title(f"Time curve (ch {ch}) — chosen: {chosen}{z_info}")
+                    ax1.plot(t, stats_t, marker="o", linestyle="", label="M_t data")
+                    ax1.plot(t, mexp, label="exp fit")
+                    ax1.plot(t, mma, label="MA fit")
+                    ax1.set_xlabel("time index")
+                    ax1.set_ylabel("median_z(Δ̂_z)")
+                    # Right axis for SNR if available
+                    snr_t = d.get("snr_t", None)
+                    ax2 = ax1.twinx()
+                    if snr_t is not None and not (isinstance(snr_t, float) and np.isnan(snr_t)):
+                        ax2.plot(t, snr_t, color="purple", linestyle="--", label="SNR")
+                        ax2.set_ylabel("SNR (median_z)")
+                    # Compose equation text
+                    exp_txt = (f"exp: y = exp({a:.3g} + {b:.3g}·t)  |  RMSE={rmse_exp:.4g}" if np.isfinite(a) and np.isfinite(b) else f"exp fit  |  RMSE={rmse_exp:.4g}")
+                    ma_txt = f"MA(window={time_window}, reflect)  |  RMSE={rmse_ma:.4g}"
+                    ax1.text(0.99, 0.12, exp_txt, transform=ax1.transAxes, va="bottom", ha="right", fontsize=8, bbox={"boxstyle": "round", "facecolor": "#fff", "alpha": 0.6})
+                    ax1.text(0.99, 0.02, ma_txt, transform=ax1.transAxes, va="bottom", ha="right", fontsize=8, bbox={"boxstyle": "round", "facecolor": "#fff", "alpha": 0.6})
+                    # Unified legend
+                    lines1, labels1 = ax1.get_legend_handles_labels()
+                    lines2, labels2 = ax2.get_legend_handles_labels()
+                    ax1.legend(lines1 + lines2, labels1 + labels2, loc="best")
+                    fig.tight_layout()
+                    pdf.savefig(fig)
+                    plt.close(fig)
+
+                # Z overlays (Δ_z raw + fitted + post) for first/last time of each channel
+                df = pd.DataFrame(rows)
+                if df.empty or "channel" not in df.columns:
+                    logging.warning("Skipping Z overlay plots: DataFrame missing 'channel' column")
+                else:
+                    for ch in df["channel"].unique():
+                        sub = df[df["channel"] == ch]
+                        for t_pick in [sub["time_index"].min(), sub["time_index"].max()]:
+                            zz = z_overlays.get((ch, t_pick))
+                            if zz is None:
+                                continue
+                            z = np.arange(len(zz["stat_model"]))
+                            fig, ax = plt.subplots(figsize=(7.2, 4.5))
+                            ax.plot(z, zz["stat"], "o", markersize=3, label="Δ_z raw")
+                            ax.plot(z, zz["stat_model"], "-", label="Δ_z model")
+                            ax.plot(z, zz["stat_post"], "--", label="Δ_z post")
+                            ax.axhline(zz["target_val"], color="gray", linestyle=":", label=f"target={zz['target_val']:.1f}")
+                            ax.set_xlabel("z index")
+                            ax.set_ylabel("Δ̂_z")
+                            ax.set_title(f"Z profile (ch {ch}, T={t_pick})")
+                            ax.legend(loc="best")
+                            fig.tight_layout()
+                            pdf.savefig(fig)
+                            plt.close(fig)
+                            # SNR plot
+                            fig2, ax2 = plt.subplots(figsize=(7.2, 4.5))
+                            ax2.plot(z, zz["snr_pre"], "o", markersize=3, label="SNR pre")
+                            ax2.plot(z, zz["snr_post"], "--", label="SNR post")
+                            ax2.set_xlabel("z index")
+                            ax2.set_ylabel("SNR")
+                            ax2.set_title(f"SNR (ch {ch}, T={t_pick})")
+                            ax2.legend(loc="best")
+                            fig2.tight_layout()
+                            pdf.savefig(fig2)
+                            plt.close(fig2)
+
+            logging.info(f"Regenerated PDF -> {pdf_path}")
+        return
+
     # Get full channel list from metadata (prioritizes processing_parameters.csv)
-    # Always retrieve channel names for both filtering and C0→name mapping
+    # Always retrieve channel names for both filtering and C0->name mapping
     logging.info(f"DEBUG: About to call _get_channel_names_from_files with params_dict={'present' if params_dict else 'None'}")
     if params_dict:
         logging.info(f"DEBUG: params_dict keys (first 10): {list(params_dict.keys())[:10]}")
@@ -752,7 +1012,7 @@ def _run_z_normalization(input_dir: str,
                         if ch_name and ch_name in channels_to_process:
                             # Add the file code (C0, C1, etc.) to the filter list
                             expanded_channels.add(f'C{i}')
-                            logging.info(f"  Mapped '{ch_name}' → 'C{i}'")
+                            logging.info(f"  Mapped '{ch_name}' -> 'C{i}'")
                             mapped_count += 1
                 except (ValueError, KeyError):
                     pass
@@ -762,7 +1022,7 @@ def _run_z_normalization(input_dir: str,
             for idx, ch_name in enumerate(all_channel_names):
                 if ch_name in channels_to_process:
                     expanded_channels.add(f'C{idx}')
-                    logging.info(f"  Inferred mapping '{ch_name}' → 'C{idx}' from file list")
+                    logging.info(f"  Inferred mapping '{ch_name}' -> 'C{idx}' from file list")
                     mapped_count += 1
 
         # If still no mappings, warn and process all (fallback)
@@ -874,11 +1134,16 @@ def _run_z_normalization(input_dir: str,
         for ch, lst in by_chan.items():
             stats_t: list[float] = []
             snr_t: list[float] = []
+            z_indices_cache: np.ndarray | None = None  # Cache z-plane indices for consistency
             for p in tqdm(lst, desc=f"[Prepass] {ch}"):
                 arr = _open_stack(p, read_memmap)
-                s, snr = estimate_time_stat(arr, q_bg, q_hi, z_model, use_gpu,
+                s, snr, z_idx_used = estimate_time_stat(arr, q_bg, q_hi, z_model, use_gpu,
                                             prepass_fast, xy_stride, nz_samples, z_chunk,
-                                            snr_lo_q, snr_hi_q)
+                                            snr_lo_q, snr_hi_q, z_indices=z_indices_cache)
+                # Cache z_indices from first file for consistent sampling across all timepoints
+                if z_indices_cache is None and z_idx_used is not None:
+                    z_indices_cache = z_idx_used
+                    logging.info(f"  [Ch{ch}] Using z-planes: {z_indices_cache.tolist()} (cached for all timepoints)")
                 stats_t.append(s)
                 snr_t.append(snr)
                 del arr
@@ -919,7 +1184,8 @@ def _run_z_normalization(input_dir: str,
             diag[ch] = {"stats_t": stats_t, "model_exp": model_exp, "model_ma": model_ma,
                             "chosen": chosen, "rmse_exp": rmse_exp, "rmse_ma": rmse_ma,
                             "stats_model": stats_model, "baseline": baseline, "gains_t": gains_t,
-                            "exp_a": float(exp_a), "exp_b": float(exp_b), "snr_t": snr_t}
+                            "exp_a": float(exp_a), "exp_b": float(exp_b), "snr_t": snr_t,
+                            "z_indices": z_indices_cache}
         if save_fits:
             params_rows, series_rows = [], []
             for ch, _lst in by_chan.items():
@@ -962,6 +1228,12 @@ def _run_z_normalization(input_dir: str,
     z_overlays: dict[tuple[str,int], dict[str,np.ndarray]] = {}
     z_fit_rows: list[dict[str, object]] = []
 
+    # Initialize async saver for pipelined I/O (overlaps writes with compute)
+    saver: PipelinedTiffSaver | None = None
+    if async_write and write_images and not stream_write:
+        saver = PipelinedTiffSaver(max_pending=4)
+        logging.info("Using pipelined async writes for improved throughput")
+
     def _process_file(p: Path):
         ch, t = parse_channel_time(p.name)
         # Map channel code (e.g., 'C1') to name (e.g., 'mEGFP') for diag lookup
@@ -970,9 +1242,7 @@ def _run_z_normalization(input_dir: str,
         t_gain_raw = time_gain_raw_by_file.get(p, float(t_gain))
         arr = _open_stack(p, read_memmap)
         out_path = out_dir / (p.stem + suffix + p.suffix)
-        if out_path.exists() and skip_if_exists:
-            # Minimal bookkeeping when skipping
-            return [], (ch, t, None, True, 1.0)
+        skip_write = out_path.exists() and skip_if_exists
 
         rparams = None
         if (ch, t) in z_reuse_map:
@@ -1001,11 +1271,17 @@ def _run_z_normalization(input_dir: str,
             est_hi_max = float(np.max(est_hi))
             scale_factor = 1.0 if est_hi_max <= 0 else min(1.0, float(safety_headroom) * float(dtype_max) / est_hi_max)
 
-            if write_images:
+            # Write output image unless skip_write is set (output already exists)
+            if write_images and not skip_write:
                 if stream_write:
                     apply_and_write_streaming(vol3d, info, t_gain, use_gpu,
                                               z_apply_chunk, scale_factor,
                                               out_path, tiff_compress)
+                elif saver is not None:
+                    # Use async write for pipelined I/O (returns immediately)
+                    apply_and_write_full_async(vol3d, info, t_gain, use_gpu,
+                                               scale_factor, out_path, tiff_compress,
+                                               saver)
                 else:
                     apply_and_write_full(vol3d, info, t_gain, use_gpu,
                                          scale_factor, out_path, tiff_compress)
@@ -1137,6 +1413,13 @@ def _run_z_normalization(input_dir: str,
                             "z_boost_min_frac": float(z_boost_min_frac) if z_boost_min_frac is not None else np.nan
                         })
 
+    # Wait for all async writes to complete before writing CSVs
+    if saver is not None:
+        logging.info("Waiting for async writes to complete...")
+        saver.wait_all()
+        saver.shutdown()
+        logging.info("All async writes completed")
+
     # ---------- CSV (per-slice) ----------
     csv_path = out_dir / csv_name
     with open(csv_path, "w", newline="") as f:
@@ -1162,6 +1445,23 @@ def _run_z_normalization(input_dir: str,
         pd.DataFrame(z_fit_rows).to_csv(zfits_path, index=False)
         logging.info(f"Saved Z fits -> {zfits_path}")
 
+    # ---------- Save diagnostic data for plot regeneration ----------
+    if save_plots:
+        import pickle
+        diag_path = out_dir / diag_data_file
+        # Convert z_overlays keys from tuple to string for JSON compatibility
+        z_overlays_serializable = {f"{ch}_{t}": v for (ch, t), v in z_overlays.items()}
+        diag_data = {
+            "diag": diag,
+            "z_overlays": z_overlays_serializable,
+            "rows": rows,
+            "by_chan_keys": list(by_chan.keys()),  # Just the channel names
+            "time_window": time_window,
+        }
+        with open(diag_path, "wb") as f:
+            pickle.dump(diag_data, f)
+        logging.info(f"Saved diagnostic data -> {diag_path} (use regenerate_plots_only=True to regenerate PDF without reprocessing)")
+
     # ---------- QC plots ----------
     if save_plots:
         pdf_path = out_dir / plots_pdf_name
@@ -1176,7 +1476,15 @@ def _run_z_normalization(input_dir: str,
                 b = float(d.get("exp_b", np.nan))
                 t = np.arange(len(stats_t))
                 fig, ax1 = plt.subplots(figsize=(7.2, 4.5))
-                ax1.set_title(f"Time curve (ch {ch}) — chosen: {chosen}")
+                # Add z-plane info to title if available
+                z_idx = d.get("z_indices")
+                z_info = ""
+                if z_idx is not None:
+                    if len(z_idx) <= 5:
+                        z_info = f" | z-planes: {z_idx.tolist()}"
+                    else:
+                        z_info = f" | z-planes: [{z_idx[0]}..{z_idx[-1]}] (n={len(z_idx)})"
+                ax1.set_title(f"Time curve (ch {ch}) — chosen: {chosen}{z_info}")
                 ax1.plot(t, stats_t, marker="o", linestyle="", label="M_t data")
                 ax1.plot(t, mexp, label="exp fit")
                 ax1.plot(t, mma, label="MA fit")
@@ -1274,6 +1582,7 @@ def run_z_attenuation_correction(
     channels_to_process: list[str] | None = None,
     params_dict: dict[str, Any] | None = None,
     debug_mode: bool = False,
+    regenerate_plots_only: bool = False,
     **kwargs
 ) -> str:
     """Run z-attenuation and photobleaching correction.
@@ -1337,6 +1646,10 @@ def run_z_attenuation_correction(
         Channel names should match metadata (e.g., ['mEGFP', 'CollagenIV']), by default None
     debug_mode : bool, optional
         Enable verbose debug logging with wall-clock timestamps, by default False
+    regenerate_plots_only : bool, optional
+        If True, skip all processing and regenerate PDF from saved diagnostic data.
+        Requires a prior run with save_plots=True to have created the diagnostic file.
+        This is nearly instant compared to full reprocessing, by default False
     **kwargs
         Additional parameters passed to internal run function (see full docs)
 
@@ -1393,7 +1706,7 @@ def run_z_attenuation_correction(
     qc_dir = output_dir / "QC_Diagnostics"
     qc_dir.mkdir(parents=True, exist_ok=True)
 
-    logger.info(f"Z-attenuation correction: {input_dir} → {output_dir}")
+    logger.info(f"Z-attenuation correction: {input_dir} -> {output_dir}")
     logger.info(f"Diagnostics will be saved to: {qc_dir}")
     logger.info(f"Z-model: {z_model}, Time-model: {time_model}, GPU: {use_gpu}, Workers: {workers}")
     if channels_to_process:
@@ -1432,7 +1745,7 @@ def run_z_attenuation_correction(
         'channels_to_process': channels_to_process,
         'params_dict': params_dict,
 
-        # Diagnostic outputs → QC_Diagnostics/
+        # Diagnostic outputs -> QC_Diagnostics/
         'save_plots': save_plots,
         'plots_pdf_name': str(qc_dir / "Normalization_QC.pdf"),
         'save_fits': save_fits,
@@ -1441,6 +1754,8 @@ def run_z_attenuation_correction(
         'save_z_fits': save_z_fits,
         'z_fits_csv': str(qc_dir / "z_fit_params.csv"),
         'csv_name': str(qc_dir / "z_time_gains.csv"),
+        'regenerate_plots_only': regenerate_plots_only,
+        'diag_data_file': str(qc_dir / "z_attenuation_diag.pkl"),
     }
 
     # Merge in any additional kwargs
@@ -1456,7 +1771,7 @@ def run_z_attenuation_correction(
         with PerformanceTimer("Z-attenuation correction execution", debug_mode):
             _run_z_normalization(**params)
 
-        logger.info("✓ Z-attenuation correction complete")
+        logger.info("[OK] Z-attenuation correction complete")
         logger.info(f"  Corrected files: {output_dir}")
         logger.info(f"  Diagnostics: {qc_dir}")
         log_step("Z-attenuation correction completed successfully", debug_mode)
@@ -1486,6 +1801,12 @@ def detect_scene_subfolders(parent_dir: Path, base_name: str) -> list[str]:
     pattern = f"{base_name}_S*"
     scene_dirs = sorted([d.name for d in parent_dir.glob(pattern) if d.is_dir()])
     return scene_dirs
+
+
+def _extract_scene_number(subfolder_name: str) -> int | None:
+    """Extract scene number from subfolder name like 'filename_S0' -> 0."""
+    match = re.search(r'_[Ss](\d+)$', subfolder_name)
+    return int(match.group(1)) if match else None
 
 
 class ThreadSafeCallbacks:
@@ -1553,7 +1874,7 @@ def z_atten_batch_from_csv(
     scene_workers : int, optional
         Number of parallel workers for processing scene subfolders, by default 1.
         Set to >1 to process multiple scene subfolders in parallel.
-        Total threads = scene_workers × workers (from params).
+        Total threads = scene_workers x workers (from params).
         Recommended: For 4 subfolders with GPU, use scene_workers=2, workers=2.
 
     Returns
@@ -1566,7 +1887,7 @@ def z_atten_batch_from_csv(
     Performance considerations:
     - scene_workers controls parallelism at the subfolder level
     - Each subfolder runs z-normalization with its own 'workers' parameter
-    - Total concurrent threads = scene_workers × workers
+    - Total concurrent threads = scene_workers x workers
     - GPU memory limits may require lower scene_workers
     - Optimal configurations:
         * Small batches (2-4 subfolders): scene_workers=2, workers=2
@@ -1645,7 +1966,7 @@ def z_atten_batch_from_csv(
         run_z_attenuation_correction(
             input_dir=str(scene_input_dir),
             output_dir=str(scene_output_dir),
-            pattern=params.get('zatt_pattern', '*_T*.tif'),
+            pattern='*_T*.tif',  # Standard timepoint pattern generated by extraction
             use_gpu=params.get('zatt_use_gpu', True),
             apply_gain=params.get('zatt_apply_gain', True),
             z_model=params.get('zatt_z_model', 'exp'),
@@ -1685,6 +2006,20 @@ def z_atten_batch_from_csv(
             # Detect scene subfolders (e.g., filename_S0, filename_S1)
             scene_subfolders = detect_scene_subfolders(input_base, file_dirname)
 
+            # Filter to only the scene specified in this row (if row.scene exists)
+            row_scene = getattr(row, 'scene', None)
+            if row_scene is not None and scene_subfolders:
+                try:
+                    # Handle both numeric and string scene values, and NaN
+                    if not (isinstance(row_scene, float) and np.isnan(row_scene)):
+                        scene_num = int(row_scene)
+                        filtered = [sf for sf in scene_subfolders if _extract_scene_number(sf) == scene_num]
+                        if filtered:
+                            scene_subfolders = filtered
+                            safe_callbacks.report_output(f"  Filtering to scene {scene_num}: {scene_subfolders}")
+                except (ValueError, TypeError):
+                    pass  # Fall back to processing all scenes if scene value is invalid
+
             if scene_subfolders:
                 # Process each scene independently
                 safe_callbacks.report_output(f"  Detected {len(scene_subfolders)} scene subfolder(s): {scene_subfolders}")
@@ -1708,7 +2043,7 @@ def z_atten_batch_from_csv(
                                 _, output_dir = future.result()
                                 output_dirs.append(output_dir)
                             except Exception as e:
-                                safe_callbacks.report_output(f"  ✗ Error processing scene {scene_name}: {e}")
+                                safe_callbacks.report_output(f"  [X] Error processing scene {scene_name}: {e}")
                                 raise
 
                 # Thread-safe logger update
@@ -1719,7 +2054,7 @@ def z_atten_batch_from_csv(
                         step="z_attenuation",
                         output_dir=", ".join(output_dirs)
                     )
-                safe_callbacks.report_output("  ✓ Success: Z-attenuation correction complete for all scenes")
+                safe_callbacks.report_output("  [OK] Success: Z-attenuation correction complete for all scenes")
 
             else:
                 # Fallback: no scene subfolders detected (backward compatibility)
@@ -1742,7 +2077,7 @@ def z_atten_batch_from_csv(
                 run_z_attenuation_correction(
                     input_dir=str(input_dir),
                     output_dir=str(atten_output_dir),
-                    pattern=params.get('zatt_pattern', '*_T*.tif'),
+                    pattern='*_T*.tif',  # Standard timepoint pattern generated by extraction
                     use_gpu=params.get('zatt_use_gpu', True),
                     apply_gain=params.get('zatt_apply_gain', True),
                     z_model=params.get('zatt_z_model', 'exp'),
@@ -1775,7 +2110,7 @@ def z_atten_batch_from_csv(
                         step="z_attenuation",
                         output_dir=str(atten_output_dir)
                     )
-                safe_callbacks.report_output("  ✓ Success: Z-attenuation correction complete")
+                safe_callbacks.report_output("  [OK] Success: Z-attenuation correction complete")
 
         except Exception as e:
             # Thread-safe logger update
@@ -1786,7 +2121,7 @@ def z_atten_batch_from_csv(
                     step="z_attenuation",
                     error_message=str(e)
                 )
-            safe_callbacks.report_output(f"  ✗ Error: {e}")
+            safe_callbacks.report_output(f"  [X] Error: {e}")
 
     # Save batch processing log
     logger_obj.save_to_csv()

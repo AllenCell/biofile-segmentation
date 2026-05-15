@@ -146,10 +146,10 @@ def find_local_raw_tiffs(project_root: Path, filename_stem: str) -> Path | None:
             # Check if directory contains TIFF files
             tiff_files = list(raw_dir.glob("*.tif")) + list(raw_dir.glob("*.tiff"))
             if tiff_files:
-                logger.info(f"✓ Found local Raw TIFFs: {raw_dir} ({len(tiff_files)} files)")
+                logger.info(f"[OK] Found local Raw TIFFs: {raw_dir} ({len(tiff_files)} files)")
                 return raw_dir
 
-    logger.info(f"⚠ No local Raw TIFFs found for {filename_stem}")
+    logger.info(f"[!] No local Raw TIFFs found for {filename_stem}")
     return None
 
 
@@ -190,25 +190,18 @@ def check_denoise_output_exists(output_dir: Path, channels_spec: str, timepoint_
 
     # If no timepoint range provided, use simple existence check
     if timepoint_range is None:
-        # Check for denoised output files
-        denoised_dir = output_dir / "Denoised"
-        if denoised_dir.exists():
-            tif_files = list(denoised_dir.glob("*.tif")) + list(denoised_dir.glob("*.tiff"))
-            if len(tif_files) > 0:
-                return True
-
-        # Also check for raw output files (if save_raw was enabled)
-        raw_dir = output_dir / "Raw"
-        if raw_dir.exists():
-            tif_files = list(raw_dir.glob("*.tif")) + list(raw_dir.glob("*.tiff"))
-            if len(tif_files) > 0:
-                return True
-
+        # Check for denoised output files - check both output_dir directly AND subdirectories
+        # Files may be directly in output_dir or in a "Denoised" subdirectory
+        dirs_to_check = [output_dir, output_dir / "Denoised", output_dir / "Raw"]
+        for check_dir in dirs_to_check:
+            if check_dir.exists():
+                tif_files = list(check_dir.glob("*.tif")) + list(check_dir.glob("*.tiff"))
+                if len(tif_files) > 0:
+                    return True
         return False
 
     # For timepoint range: check that ALL expected files exist
     timepoints = list(range(timepoint_range[0], timepoint_range[1] + 1))
-    denoised_dir = output_dir / "Denoised"
 
     # Build list of expected files
     expected_files = []
@@ -217,22 +210,32 @@ def check_denoise_output_exists(output_dir: Path, channels_spec: str, timepoint_
             # Expected filename pattern: *_C{ch}_T{tp:04d}.tif
             expected_files.append(f"_C{ch}_T{tp:04d}.tif")
 
-    if not denoised_dir.exists():
-        return False
+    # Check both output_dir directly AND "Denoised" subdirectory
+    dirs_to_check = [output_dir, output_dir / "Denoised"]
+    for check_dir in dirs_to_check:
+        if not check_dir.exists():
+            continue
 
-    # Get actual files
-    actual_files = [f.name for f in denoised_dir.glob("*.tif")] + \
-                   [f.name for f in denoised_dir.glob("*.tiff")]
+        # Get actual files
+        actual_files = [f.name for f in check_dir.glob("*.tif")] + \
+                       [f.name for f in check_dir.glob("*.tiff")]
 
-    # Check if all expected files exist
-    for expected in expected_files:
-        found = any(expected in actual for actual in actual_files)
-        if not found:
-            # Missing at least one expected file
-            return False
+        if not actual_files:
+            continue
 
-    # All expected files exist
-    return True
+        # Check if all expected files exist in this directory
+        all_found = True
+        for expected in expected_files:
+            found = any(expected in actual for actual in actual_files)
+            if not found:
+                all_found = False
+                break
+
+        if all_found:
+            return True
+
+    # No directory had all expected files
+    return False
 
 
 def parse_channel_selection(channels_str: str) -> list[int]:
@@ -371,20 +374,39 @@ def resolve_denoise_input_path(
     except ImportError:
         crop_suffix = "_Crop" if params.get("crop_enabled", "").lower() in ("true", "1", "yes") else ""
 
-    # Map input source selection to folder name
+    # Map input source selection to specific folder name
     source_to_folder = {
+        # New specific options (param values)
+        "raw": "Raw",
+        "fixedoffset_corrected": "FixedOffsetCorrected",
+        "br_corrected": "BROffsetCorrected",
+        "fixedoffset_attenuationcorrected": "FixedOffsetCorrected_AttenuationCorrected",
+        "br_attenuationcorrected": "BROffsetCorrected_AttenuationCorrected",
+        "raw_attenuationcorrected": "Raw_AttenuationCorrected",
+        # Legacy display labels (for backward compatibility)
         "Raw (no preprocessing)": "Raw",
         "Fixed Offset Corrected": "FixedOffsetCorrected",
+        "BR Offset Corrected": "BROffsetCorrected",
         "Attenuation Corrected": "FixedOffsetCorrected_AttenuationCorrected",
         "Fixed Offset + Attenuation Corrected": "FixedOffsetCorrected_AttenuationCorrected",
+        "BR Offset + Attenuation Corrected": "BROffsetCorrected_AttenuationCorrected",
+        "Raw + Attenuation Corrected": "Raw_AttenuationCorrected",
     }
 
     # Determine folder name
-    if denoise_input_source == "Auto (use preprocessing chain)":
-        # Auto mode - try folders in order of preference
+    if denoise_input_source in ("auto", "Auto (use preprocessing chain)"):
+        # Auto mode - try folders in order of preference (most processed first)
         folders_to_try = [
+            # Z-attenuation outputs (new naming convention)
             "FixedOffsetCorrected_AttenuationCorrected",
+            "BROffsetCorrected_AttenuationCorrected",
+            "Raw_AttenuationCorrected",
+            # Legacy z-attenuation naming
+            "AttenuationCorrected",
+            # Black reference outputs
             "FixedOffsetCorrected",
+            "BROffsetCorrected",
+            # Raw
             "Raw",
         ]
     elif denoise_input_source in source_to_folder:
@@ -414,15 +436,15 @@ def resolve_denoise_input_path(
             # Check for TIFF files
             tiff_files = list(scene_dir.glob("*.tif")) + list(scene_dir.glob("*.tiff"))
             if tiff_files:
-                logger.info(f"[resolve_denoise_input] ✓ Found {len(tiff_files)} TIFFs in {scene_dir}")
-                print(f"[resolve_denoise_input] ✓ Found {len(tiff_files)} TIFFs in {scene_dir}", flush=True)
+                logger.info(f"[resolve_denoise_input] [OK] Found {len(tiff_files)} TIFFs in {scene_dir}")
+                print(f"[resolve_denoise_input] [OK] Found {len(tiff_files)} TIFFs in {scene_dir}", flush=True)
                 return scene_dir
             else:
                 logger.warning(f"[resolve_denoise_input] Directory exists but no TIFFs: {scene_dir}")
-                print(f"[resolve_denoise_input] ✗ No TIFFs in {scene_dir}", flush=True)
+                print(f"[resolve_denoise_input] [X] No TIFFs in {scene_dir}", flush=True)
 
-    logger.error(f"[resolve_denoise_input] ✗ No preprocessed input found for {filename_stem}_S{scene_idx}")
-    print(f"[resolve_denoise_input] ✗ NOT FOUND for {filename_stem}_S{scene_idx}", flush=True)
+    logger.error(f"[resolve_denoise_input] [X] No preprocessed input found for {filename_stem}_S{scene_idx}")
+    print(f"[resolve_denoise_input] [X] NOT FOUND for {filename_stem}_S{scene_idx}", flush=True)
     return None
 
 
@@ -483,9 +505,9 @@ def build_denoise_command(
     if not runner_script.exists():
         raise FileNotFoundError(f"CP3 runner script not found: {runner_script}")
 
-    # Determine rescaling mode
-    denoise_method = str(params.get("denoise_method", "Dynamic Rescaling")).strip()
-    is_constant_mode = "Constant" in denoise_method
+    # Determine rescaling mode (case-insensitive check)
+    denoise_method = str(params.get("denoise_method", "dynamic")).strip().lower()
+    is_constant_mode = "constant" in denoise_method
 
     # Parse common parameters
     channels_spec = str(params.get("denoise_channels", "0")).strip()
@@ -498,6 +520,8 @@ def build_denoise_command(
 
     # DEBUG: Log parameter reading
     print("\n[DEBUG denoise.py] Reading parameters from params dict:", flush=True)
+    print(f"  denoise_method from params: '{params.get('denoise_method', '')}'", flush=True)
+    print(f"  is_constant_mode: {is_constant_mode}", flush=True)
     print(f"  tp_range from params: '{params.get('tp_range', '')}'", flush=True)
     print(f"  Parsed tp_range: {tp_range}", flush=True)
     print(f"  channels_spec: '{channels_spec}'", flush=True)
@@ -519,21 +543,32 @@ def build_denoise_command(
 
     # Add mode-specific parameters
     if is_constant_mode:
-        # Constant rescaling mode
+        # Constant rescaling mode with per-channel parameters
         base_args.append("--mode")
         base_args.append("constant")
 
-        const_raw_max = int(params.get("const_raw_max", 2000))
-        const_p99 = int(params.get("const_p99", 8000))
-        const_out_min = float(params.get("const_out_min", 0.0))
-        const_out_max = float(params.get("const_out_max", 65535.0))
+        # Parse channels to get per-channel params
+        if channels_spec.lower() == "all":
+            # Assume channels 0-3 for "all"
+            channel_indices = [0, 1, 2, 3]
+        else:
+            channel_indices = [int(c.strip()) for c in channels_spec.split(",") if c.strip().isdigit()]
 
-        base_args.extend([
-            "--raw_max", str(const_raw_max),
-            "--p99", str(const_p99),
-            "--out_min", str(const_out_min),
-            "--out_max", str(const_out_max),
-        ])
+        # Add per-channel rescaling parameters
+        print(f"[DEBUG denoise.py] Building CONSTANT mode args for channels: {channel_indices}", flush=True)
+        for ch in channel_indices:
+            ch_raw_max = int(params.get(f"const_ch{ch}_raw_max", 2000))
+            ch_out_min = float(params.get(f"const_ch{ch}_out_min", 0.0))
+            ch_out_max = float(params.get(f"const_ch{ch}_out_max", 65535.0))
+
+            print(f"[DEBUG denoise.py] Ch{ch}: raw_max={ch_raw_max}, out_min={ch_out_min}, out_max={ch_out_max}", flush=True)
+
+            base_args.extend([
+                f"--ch{ch}_raw_max", str(ch_raw_max),
+                f"--ch{ch}_out_min", str(ch_out_min),
+                f"--ch{ch}_out_max", str(ch_out_max),
+            ])
+            logger.info(f"Channel {ch} rescaling: raw_max={ch_raw_max}, out_min={ch_out_min}, out_max={ch_out_max}")
     else:
         # Dynamic rescaling mode (default)
         base_args.append("--mode")
@@ -557,13 +592,62 @@ def build_denoise_command(
     if scene_idx is not None:
         base_args.extend(["--scene", str(scene_idx)])
 
-    # Build full command
+    # Add GPU flag if disabled
+    use_gpu = params.get("denoise_use_gpu", True)
+    if isinstance(use_gpu, str):
+        use_gpu = use_gpu.lower() in ("true", "1", "yes")
+    if not use_gpu:
+        base_args.append("--no-gpu")
+
+    # Build full command based on environment type
+    # Priority: 1) cp3_python (explicit path), 2) cp3_env_type + cp3_env_name/cp3_env_path
     if cp3_python and Path(cp3_python).exists():
+        # Explicit Python executable path takes priority
         cmd = [cp3_python, str(runner_script)] + base_args
-    elif cp3_env_name:
-        cmd = ["conda", "run", "-n", cp3_env_name, "python", str(runner_script)] + base_args
+        logger.info(f"Using explicit CP3 Python: {cp3_python}")
     else:
-        return None
+        # Check environment type from params
+        cp3_env_type = str(params.get("cp3_env_type", "conda")).lower()
+        cp3_env_path = params.get("cp3_env_path", "")
+
+        if cp3_env_type == "uv" and cp3_env_path:
+            # uv managed environment - use the python from the venv
+            if Path(cp3_env_path).is_dir():
+                # cp3_env_path is the venv directory
+                if (Path(cp3_env_path) / "Scripts" / "python.exe").exists():
+                    python_path = str(Path(cp3_env_path) / "Scripts" / "python.exe")  # Windows
+                elif (Path(cp3_env_path) / "bin" / "python").exists():
+                    python_path = str(Path(cp3_env_path) / "bin" / "python")  # Linux/Mac
+                else:
+                    logger.error(f"Cannot find python in uv environment: {cp3_env_path}")
+                    return None
+                cmd = [python_path, str(runner_script)] + base_args
+                logger.info(f"Using uv environment: {cp3_env_path}")
+            else:
+                logger.error(f"uv environment path does not exist: {cp3_env_path}")
+                return None
+        elif cp3_env_type == "venv" and cp3_env_path:
+            # Standard venv environment
+            if Path(cp3_env_path).is_dir():
+                if (Path(cp3_env_path) / "Scripts" / "python.exe").exists():
+                    python_path = str(Path(cp3_env_path) / "Scripts" / "python.exe")  # Windows
+                elif (Path(cp3_env_path) / "bin" / "python").exists():
+                    python_path = str(Path(cp3_env_path) / "bin" / "python")  # Linux/Mac
+                else:
+                    logger.error(f"Cannot find python in venv: {cp3_env_path}")
+                    return None
+                cmd = [python_path, str(runner_script)] + base_args
+                logger.info(f"Using venv: {cp3_env_path}")
+            else:
+                logger.error(f"venv path does not exist: {cp3_env_path}")
+                return None
+        elif cp3_env_name:
+            # Conda environment (default)
+            cmd = ["conda", "run", "-n", cp3_env_name, "python", str(runner_script)] + base_args
+            logger.info(f"Using conda environment: {cp3_env_name}")
+        else:
+            logger.error("No CP3 environment configured. Set cp3_python, cp3_env_path, or cp3_env_name.")
+            return None
 
     # Log the command for debugging
     logger.info(f"Denoise command: {' '.join(cmd)}")
@@ -635,7 +719,7 @@ def denoise_cp3(
     params: dict[str, Any],
     scene_idx: int | None = None,
     cp3_python: str | None = None,
-    cp3_env_name: str = "cellpose3",
+    cp3_env_name: str = "bfs2-cp3",
     output_callback=None,
     use_parallel: bool = True,
     debug_mode: bool = False,
@@ -713,12 +797,17 @@ def denoise_cp3(
     if skip_if_exists and check_denoise_output_exists(output_dir, channels_spec, tp_range):
         logger.info("Denoised output already exists and skip_if_exists is enabled - skipping denoising")
         if output_callback:
-            output_callback("⏭️ [Denoise] Output already exists - skipping (skip_if_exists enabled)")
+            output_callback("[Denoise] Output already exists - skipping (skip_if_exists enabled)")
         return 0, output_dir
 
-    # Use parallel processing if enabled and multiple tasks
-    if use_parallel and ("," in channels_spec or channels_spec.lower() == "all"):
+    # Determine if we have multiple tasks (multiple channels OR multiple timepoints)
+    has_multiple_channels = "," in channels_spec or channels_spec.lower() == "all"
+    has_multiple_timepoints = tp_range is not None and tp_range[0] != tp_range[1]
+
+    # Use parallel processing if enabled and we have multiple (channel, timepoint) combinations
+    if use_parallel and (has_multiple_channels or has_multiple_timepoints):
         logger.info(f"Using parallel denoising with {max_workers} workers")
+        logger.info(f"  Multiple channels: {has_multiple_channels}, Multiple timepoints: {has_multiple_timepoints}")
         if output_callback:
             output_callback(f"[Denoise] Using parallel processing with {max_workers} workers")
 
@@ -775,7 +864,7 @@ def denoise_batch_from_csv(
     params: dict[str, Any],
     scene_sel: str = "",
     cp3_python: str | None = None,
-    cp3_env_name: str = "cellpose3",
+    cp3_env_name: str = "bfs2-cp3",
     progress_callback=None,
     output_callback=None,
     output_folder_name: str = "Raw_Denoised",
@@ -937,7 +1026,7 @@ def denoise_batch_from_csv(
                 if input_path is None:
                     # Could not find preprocessed input - fail for this scene
                     if output_callback:
-                        output_callback(f"  ✗ Scene {scene_idx} FAILED: Could not find preprocessed input for '{denoise_input_source}'")
+                        output_callback(f"  [X] Scene {scene_idx} FAILED: Could not find preprocessed input for '{denoise_input_source}'")
                         output_callback(f"    Expected: {output_base_dir.parent}/FixedOffsetCorrected*/{sanitize_dirname(filepath)}_S{scene_idx}/")
                     all_success = False
                     failed_scenes.append(scene_idx)
@@ -970,28 +1059,28 @@ def denoise_batch_from_csv(
 
                 if exit_code == 0:
                     if output_callback:
-                        output_callback(f"  ✓ Scene {scene_idx} success")
+                        output_callback(f"  [OK] Scene {scene_idx} success")
                     last_output_dir = str(denoised_dir)
                 else:
                     all_success = False
                     failed_scenes.append(scene_idx)
                     if output_callback:
-                        output_callback(f"  ✗ Scene {scene_idx} failed (exit code {exit_code})")
+                        output_callback(f"  [X] Scene {scene_idx} failed (exit code {exit_code})")
 
             # Return overall result for this file
             if all_success:
                 if output_callback:
-                    output_callback(f"  ✓ All {len(scene_indices)} scene(s) completed successfully: {filepath}")
+                    output_callback(f"  [OK] All {len(scene_indices)} scene(s) completed successfully: {filepath}")
                 return (idx, filepath, True, "success", last_output_dir)
             else:
                 msg = f"Failed scenes: {failed_scenes}"
                 if output_callback:
-                    output_callback(f"  ✗ {msg}: {filepath}")
+                    output_callback(f"  [X] {msg}: {filepath}")
                 return (idx, filepath, False, msg, last_output_dir)
 
         except Exception as e:
             if output_callback:
-                output_callback(f"  ✗ Error: {e}")
+                output_callback(f"  [X] Error: {e}")
             return (idx, filepath, False, str(e), None)
 
     # Process files (parallel or sequential based on batch_workers)

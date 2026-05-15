@@ -15,11 +15,13 @@ Original source: lines 2321-2676
 
 import json
 import logging
-import os
 from typing import Any
 
 import numpy as np
 import tifffile as tiff
+
+# Import cross-platform path utilities
+from bfs2.utils.path_utils import join_paths, safe_mkdir
 
 logger = logging.getLogger(__name__)
 
@@ -349,9 +351,9 @@ def save_merged_nucleus_crops(
         return
 
     try:
-        # Create MergedNucleiCrops subdirectory
-        crops_dir = os.path.join(output_path, "MergedNucleiCrops")
-        os.makedirs(crops_dir, exist_ok=True)
+        # Create MergedNucleiCrops subdirectory (cross-platform)
+        crops_dir = join_paths(output_path, "MergedNucleiCrops")
+        safe_mkdir(crops_dir)
 
         obj_id = merged_info['obj_id']
 
@@ -361,10 +363,10 @@ def save_merged_nucleus_crops(
         mask_filename = f"{base_name}_obj{obj_id}_mask.tif"
         split_filename = f"{base_name}_obj{obj_id}_splitmask.tif"
 
-        raw_path = os.path.join(crops_dir, raw_filename)
-        filtered_path = os.path.join(crops_dir, filtered_filename)
-        mask_path = os.path.join(crops_dir, mask_filename)
-        split_path = os.path.join(crops_dir, split_filename)
+        raw_path = join_paths(crops_dir, raw_filename)
+        filtered_path = join_paths(crops_dir, filtered_filename)
+        mask_path = join_paths(crops_dir, mask_filename)
+        split_path = join_paths(crops_dir, split_filename)
 
         # Save raw volume crop
         volume_crop_safe = np.clip(volume_crop, 0, 65535).astype(np.uint16)
@@ -426,7 +428,7 @@ def save_merged_nucleus_crops(
 
         # Save metadata as JSON
         metadata_filename = f"{base_name}_obj{obj_id}_metadata.json"
-        metadata_path = os.path.join(crops_dir, metadata_filename)
+        metadata_path = join_paths(crops_dir, metadata_filename)
 
         metadata = {
             'obj_id': int(obj_id),

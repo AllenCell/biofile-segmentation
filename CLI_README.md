@@ -128,7 +128,7 @@ Processing 1/5: sample1.nd2
   - Black Reference: sample1.nd2
   - Z-Attenuation: sample1.nd2
   - Denoise: sample1.nd2
-  ✓ Complete: C:/project/BROffsetCorrected_AttenuationCorrected_Denoised/sample1
+  Complete: C:/project/BROffsetCorrected_AttenuationCorrected_Denoised/sample1
 
 [Stage 2/3] Segmenting...
 Segmenting 1/5: sample1.nd2

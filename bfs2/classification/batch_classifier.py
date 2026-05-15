@@ -250,7 +250,7 @@ class BatchClassifier:
         for _, row in predictions_df.iterrows():
             if row["confidence"] >= min_confidence and row["predicted_class"] != "uncertain":
                 manager.annotate(
-                    track_id=int(row.get("object_id", 0)),
+                    object_id=int(row.get("object_id", 0)),
                     timepoint=int(row.get("timepoint", -1)),
                     class_label=row["predicted_class"],
                     confidence=float(row["confidence"]),

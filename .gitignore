@@ -164,6 +164,11 @@ Desktop.ini
 output/
 results/
 project/
+project2/
+original_scripts/
+configs/
+
+# Windows paths (removed C:\* - gitignore doesn't support Windows drive paths)
 Raw/
 Raw_Denoised/
 BlackRefSubtracted/
@@ -204,3 +209,8 @@ logs/
 # Virtual environment names
 cellpose3/
 bfs2-gpu/
+Miniconda3-latest-Linux-x86_64.sh
+
+# Claude Code local settings (team settings in .claude/settings.json are tracked)
+.claude/settings.local.json
+projectemt/

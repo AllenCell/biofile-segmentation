@@ -128,10 +128,20 @@ class Nucleus:
 
         # Tracking metadata
         self.track_id: int | None = None
-        self.parent_id: int | None = None
+        self.parent_id: int | None = None  # Track ID of parent (for mitosis lineage)
         self.children_ids: list[int] = []
         self.track_length = 1
         self.last_seen = timepoint
+
+        # Frame-to-frame parent linkage (CellProfiler compatible)
+        self.parent_object_number: int | None = None  # label_id in previous frame
+        self.parent_image_number: int | None = None   # timepoint of parent
+
+        # Per-frame trajectory (3D) - computed by GPU batch after tracking
+        self.trajectory_x: float | None = None
+        self.trajectory_y: float | None = None
+        self.trajectory_z: float | None = None  # 3D extension
+        self.distance_traveled: float | None = None
 
     def _calculate_centroid(self) -> tuple[float, float, float]:
         """Calculate centroid from mask (slow, avoid in normal path).
@@ -387,15 +397,35 @@ class NucleusTracker:
             self.next_track_id += 1
 
         # Estimate average diameter from first frame
+        # Note: n.area is actually 3D volume (voxel count), so use 3D sphere formula
         if current_nuclei:
-            areas = np.array([n.area for n in current_nuclei], dtype=float)
-            equiv_diam = 2.0 * np.sqrt(areas / np.pi)
-            self.avg_diameter = float(np.median(equiv_diam))
+            volumes = np.array([n.area for n in current_nuclei], dtype=float)
+            # 3D equivalent diameter: diameter of sphere with same volume
+            # Volume = (4/3) * π * r³, so r = (3V / 4π)^(1/3), diameter = 2r
+            equiv_diam_3d = 2.0 * np.cbrt(3.0 * volumes / (4.0 * np.pi))
+            self.avg_diameter = float(np.median(equiv_diam_3d))
 
         logger.info(
             f"Assigned {len(current_nuclei)} new tracks for first timepoint "
             f"{timepoint} (avg_diameter={self.avg_diameter:.1f})"
         )
+
+        # Warn if search_radius seems inappropriate for the nucleus size
+        if self.avg_diameter is not None:
+            recommended_min = self.avg_diameter * 0.5
+            recommended_max = self.avg_diameter * 2.5
+            if self.search_radius < recommended_min:
+                logger.warning(
+                    f"search_radius ({self.search_radius:.1f}px) is very small compared to "
+                    f"avg_diameter ({self.avg_diameter:.1f}px). Recommended: {recommended_min:.0f}-{recommended_max:.0f}px. "
+                    f"This may cause excessive track fragmentation."
+                )
+            elif self.search_radius > recommended_max:
+                logger.warning(
+                    f"search_radius ({self.search_radius:.1f}px) is very large compared to "
+                    f"avg_diameter ({self.avg_diameter:.1f}px). Recommended: {recommended_min:.0f}-{recommended_max:.0f}px. "
+                    f"This may cause incorrect cross-linking between distant nuclei."
+                )
 
         # Return this timepoint as committed so it gets saved immediately
         # First timepoint is just 1:1 mapping of labels to track IDs
@@ -701,11 +731,67 @@ class NucleusTracker:
             self.track_history[self.next_track_id] = [curr_n.timepoint]
             self.next_track_id += 1
 
-        logger.info(
-            f"Timepoint {curr_timepoint}: {len(matched_curr)} matched, "
-            f"{n_curr - len(matched_curr)} new tracks, "
-            f"{n_prev - len(matched_prev)} lost"
-        )
+        # Calculate statistics about matches and losses
+        n_matched = len(matched_curr)
+        n_new = n_curr - n_matched
+        n_lost = n_prev - len(matched_prev)
+
+        # Log detailed tracking metrics when there are significant losses
+        if n_new > 2 or n_lost > 2:
+            # Get costs for matched pairs from cost matrix if available
+            matched_costs = []
+            if cost_mat is not None:
+                for prev_idx in matched_prev:
+                    # row_to_curr maps prev_idx to a single curr_idx (not a list)
+                    matched_curr_idx = row_to_curr.get(prev_idx)
+                    if matched_curr_idx is not None:
+                        cost = cost_mat[prev_idx, matched_curr_idx]
+                        if cost < DUMMY_COST:
+                            matched_costs.append(cost)
+
+            # Get info about unmatched nuclei
+            unmatched_curr_info = []
+            for curr_idx in (set(range(n_curr)) - matched_curr):
+                curr_n = curr_nuclei[curr_idx]
+                # Find closest previous nucleus
+                min_dist = float('inf')
+                for prev_n in prev_nuclei:
+                    dist = np.sqrt(sum((c - p) ** 2 for c, p in zip(curr_n.centroid, prev_n.centroid)))
+                    min_dist = min(min_dist, dist)
+                unmatched_curr_info.append((curr_n.label_id, min_dist, curr_n.area))
+
+            unmatched_prev_info = []
+            for prev_idx in (set(range(n_prev)) - matched_prev):
+                prev_n = prev_nuclei[prev_idx]
+                # Find closest current nucleus
+                min_dist = float('inf')
+                for curr_n in curr_nuclei:
+                    dist = np.sqrt(sum((c - p) ** 2 for c, p in zip(curr_n.centroid, prev_n.centroid)))
+                    min_dist = min(min_dist, dist)
+                unmatched_prev_info.append((prev_n.label_id, min_dist, prev_n.area))
+
+            logger.info(
+                f"Timepoint {curr_timepoint}: {n_matched} matched, {n_new} new tracks, {n_lost} lost | "
+                f"search_radius={self.search_radius:.1f}px, avg_diameter={self.avg_diameter:.1f}px"
+            )
+
+            if matched_costs:
+                logger.info(f"  Matched costs: min={min(matched_costs):.3f}, max={max(matched_costs):.3f}, mean={np.mean(matched_costs):.3f}")
+
+            if unmatched_curr_info:
+                logger.info(f"  New tracks (no match found): {len(unmatched_curr_info)}")
+                for label_id, min_dist, area in sorted(unmatched_curr_info, key=lambda x: x[1])[:3]:
+                    logger.info(f"    label={label_id}, closest_prev_dist={min_dist:.1f}px, area={area}")
+
+            if unmatched_prev_info:
+                logger.info(f"  Lost tracks (prev not matched): {len(unmatched_prev_info)}")
+                for label_id, min_dist, area in sorted(unmatched_prev_info, key=lambda x: x[1])[:3]:
+                    logger.info(f"    label={label_id}, closest_curr_dist={min_dist:.1f}px, area={area}")
+        else:
+            logger.info(
+                f"Timepoint {curr_timepoint}: {n_matched} matched, "
+                f"{n_new} new tracks, {n_lost} lost"
+            )
 
     def build_tracked_mask(
         self,
@@ -810,12 +896,21 @@ class NucleusTracker:
             track_data['tracks'][str(track_id)] = [
                 {
                     'timepoint': n.timepoint,
-                    'label_id': n.label_id,
+                    'object_id': n.label_id,  # Renamed from label_id for consistency with features
+                    'label_id': n.label_id,   # Keep for backwards compatibility
                     'centroid': n.centroid,
                     'area': n.area,
                     'track_id': n.track_id,
                     'parent_id': n.parent_id,
-                    'children_ids': n.children_ids
+                    'children_ids': n.children_ids,
+                    # Frame-to-frame parent linkage (CellProfiler compatible)
+                    'parent_object_number': n.parent_object_number,
+                    'parent_image_number': n.parent_image_number,
+                    # Trajectory (computed by GPU batch)
+                    'trajectory_x': n.trajectory_x,
+                    'trajectory_y': n.trajectory_y,
+                    'trajectory_z': n.trajectory_z,
+                    'distance_traveled': n.distance_traveled,
                 }
                 for n in nuclei_list
             ]
@@ -831,6 +926,50 @@ class NucleusTracker:
         with open(pkl_path, 'wb') as f:
             pickle.dump(track_data, f)
         logger.info(f"Saved tracking data (pickle) to {pkl_path}")
+
+        # Save object_id → track_id lookup table (LUT)
+        # This allows features (indexed by object_id) to be mapped to tracks
+        self._save_object_id_lut(position_output_dir, position_key)
+
+    def _save_object_id_lut(
+        self,
+        output_dir: Path,
+        position_key: str
+    ) -> None:
+        """Save object_id to track_id lookup table.
+
+        Creates a CSV file mapping (scene_id, timepoint, object_id) → track_id.
+        This allows feature tables (which use object_id from masks) to be
+        joined with tracking results without re-computing features when
+        tracking parameters change.
+
+        Parameters
+        ----------
+        output_dir : Path
+            Output directory for the LUT file.
+        position_key : str
+            Position identifier (used as scene_id).
+        """
+        import pandas as pd
+
+        rows = []
+        for track_id, nuclei_list in self.tracks.items():
+            for nucleus in nuclei_list:
+                rows.append({
+                    'scene_id': position_key,
+                    'timepoint': nucleus.timepoint,
+                    'object_id': nucleus.label_id,  # label_id from mask = object_id
+                    'track_id': int(track_id),
+                    'parent_id': nucleus.parent_id,
+                })
+
+        if rows:
+            df = pd.DataFrame(rows)
+            # Sort for consistent output
+            df.sort_values(['timepoint', 'object_id'], inplace=True)
+            lut_path = output_dir / 'object_id_to_track_id.csv'
+            df.to_csv(lut_path, index=False)
+            logger.info(f"Saved object_id→track_id LUT ({len(df)} rows) to {lut_path}")
 
     def split_on_outlier_step(self, k_sigma: float = 4.0) -> int:
         """Split tracks at single-step outlier displacements.
