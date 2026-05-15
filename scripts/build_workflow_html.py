@@ -90,6 +90,13 @@ TRAINING_RECIPES = [
         "stage_class": "r-plugin",
         "rationale": "Phenotype-driven sorting using a downstream plugin against extracted features.",
     },
+    {
+        "slug": "3d-spheroid-thickness-pipeline",
+        "title": "3D spheroid thickness pipeline with VAST export",
+        "modality_label": "spheroid · plugin",
+        "stage_class": "r-plugin",
+        "rationale": "Full pipeline ending in spheroid wall-thickness metrics and OME-Zarr export to a VAST network share.",
+    },
 ]
 
 
@@ -500,6 +507,13 @@ def main() -> int:
         autoescape=select_autoescape(["html"]),
         keep_trailing_newline=True,
     )
+    # Emit UTF-8 literals in tojson output instead of ASCII escapes. Jinja's
+    # default policy mirrors json.dumps (ensure_ascii=True) and turns em-dashes
+    # into six-char backslash-u escapes inside the recipes-json script island;
+    # the file is served as UTF-8 with a UTF-8 meta charset, so literal
+    # em-dashes parse identically and survive round-tripping through the
+    # GitHub API (which JSON-decodes content payloads on the way in).
+    env.policies["json.dumps_kwargs"] = {"ensure_ascii": False, "sort_keys": True}
     # Make the global feature flags available to every template render.
     env.globals["discussions_enabled"] = DISCUSSIONS_ENABLED
     workflow_template = env.get_template("workflow.html.j2")

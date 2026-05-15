@@ -47,6 +47,7 @@ nav:
           - Lattice light sheet seg+track: workflows/training/lls-seg-track.md
           - Fixed-cell immunostain: workflows/training/fixed-cell-immunostain.md
           - Cell sorting plugin: workflows/training/seg-cell-sorting-plugin.md
+          - 3D spheroid thickness pipeline: workflows/training/3d-spheroid-thickness-pipeline.md
   - User Guide:
       - Parameter Guide: BFS2_Parameter_Guide.md
       - Nellie Structure Tuning: nellie_structure_tuning.md
