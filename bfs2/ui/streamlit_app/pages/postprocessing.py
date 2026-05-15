@@ -1762,6 +1762,33 @@ def _run_manifest_generation(
 # =============================================================================
 
 
+def _coerce_numeric_widget_args(
+    default: Any,
+    min_value: Any,
+    max_value: Any,
+    step: Any,
+) -> tuple[Any, Any, Any, Any]:
+    """Normalize numeric widget args to a single type.
+
+    Streamlit's ``number_input`` and ``slider`` reject mixed int/float for
+    ``value``, ``min_value``, ``max_value`` and ``step``. If any argument is a
+    float the rest are coerced to float; otherwise everything is coerced to
+    int. ``None`` values are left as-is.
+    """
+    values = [default, min_value, max_value, step]
+    has_float = any(isinstance(v, float) for v in values if v is not None)
+    if has_float:
+
+        def cast(v: Any) -> Any:
+            return float(v) if v is not None else None
+    else:
+
+        def cast(v: Any) -> Any:
+            return int(v) if v is not None else None
+
+    return cast(default), cast(min_value), cast(max_value), cast(step)
+
+
 def _render_plugin_widget(widget: Any, plugin: Any, params: dict) -> Any:
     """Render a single PluginWidget as a Streamlit widget and return its value.
 
@@ -1777,23 +1804,32 @@ def _render_plugin_widget(widget: Any, plugin: Any, params: dict) -> Any:
     csv_key = plugin.csv_key(widget.key)
 
     if widget.widget_type == "number_input":
+        default, min_value, max_value, step = _coerce_numeric_widget_args(
+            widget.default, widget.min_value, widget.max_value, widget.step
+        )
         sm.number_input(
             widget.label,
             csv_key,
-            default=widget.default,
-            min_value=widget.min_value,
-            max_value=widget.max_value,
-            step=widget.step,
+            default=default,
+            min_value=min_value,
+            max_value=max_value,
+            step=step,
             help=widget.help,
         )
     elif widget.widget_type == "slider":
+        default, min_value, max_value, step = _coerce_numeric_widget_args(
+            widget.default,
+            widget.min_value if widget.min_value is not None else 0.0,
+            widget.max_value if widget.max_value is not None else 100.0,
+            widget.step,
+        )
         sm.slider(
             widget.label,
             csv_key,
-            default=widget.default,
-            min_value=widget.min_value or 0.0,
-            max_value=widget.max_value or 100.0,
-            step=widget.step,
+            default=default,
+            min_value=min_value,
+            max_value=max_value,
+            step=step,
             help=widget.help,
         )
     elif widget.widget_type == "checkbox":
@@ -1863,71 +1899,65 @@ def _render_plugins_tab() -> None:
     can be read by headless/CLI mode. Each widget is stored as:
     ``plugin_<plugin_id>_<widget_key>`` in the CSV.
     """
-    from bfs2.plugins import discover_plugins
+    from bfs2.plugins import builtin_plugins_dir, discover_all_plugins
 
     st.markdown("### Plugins")
 
     project_root = Path(get_state("project_root", "project"))
-    plugins_dir = project_root / "plugins"
+    project_plugins_dir = project_root / "plugins"
+    builtin_dir = builtin_plugins_dir()
     params = get_params()
 
-    st.caption(f"Plugin directory: `{plugins_dir}`")
-    st.info(
-        "Place Python plugin scripts in the plugins/ folder of your project. "
-        "Plugins are auto-discovered and must subclass `BFS2Plugin`. "
-        "See example plugins in `bfs2/plugins/` (files starting with `plugin_`)."
-    )
+    # Discover plugins from BOTH the project's plugins/ directory and the
+    # installed bfs2/plugins/ package directory. Project plugins take priority
+    # on name collision so users can shadow built-ins with local variants.
+    # This keeps headless runs working even when project_plugins_dir doesn't
+    # exist yet (it's created as part of the pipeline output).
+    plugins = discover_all_plugins(project_plugins_dir, builtin_dir)
 
-    plugins = discover_plugins(plugins_dir)
+    with st.expander("Plugin sources", expanded=False):
+        st.markdown(
+            f"- **Project plugins** (overrides built-ins): `{project_plugins_dir}` "
+            f"{'(not present)' if not project_plugins_dir.exists() else ''}\n"
+            f"- **Built-in plugins**: `{builtin_dir}`"
+        )
+        st.caption(
+            "Place `plugin_*.py` files in the project plugins folder to extend or "
+            "override the built-ins. Each plugin must subclass `BFS2Plugin`."
+        )
 
     if not plugins:
         st.warning(
-            "No plugins found. To add a plugin:\n"
-            f"1. Create the folder: `{plugins_dir}`\n"
-            "2. Copy a `plugin_*.py` file into it\n"
-            "3. The plugin must subclass `BFS2Plugin` from `bfs2.plugins`"
+            "No plugins found in either the project plugin directory or the "
+            "built-in bfs2/plugins/ package. Check that the package is installed."
         )
         return
 
-    # Plugin selection - saved to CSV so CLI knows which plugin was configured
     plugin_names = list(plugins.keys())
-    sm.selectbox(
-        "Select Plugin",
-        "plugin_selector",
+
+    # Multi-select so the user can queue more than one plugin per run. The CSV
+    # value is persisted as a comma-separated list of plugin names so the CLI
+    # can pick it up in headless mode.
+    sm.multiselect(
+        "Select Plugin(s) to Run",
+        "plugin_selector_multi",
         options=plugin_names,
-        default=plugin_names[0] if plugin_names else None,
+        default=[plugin_names[0]] if plugin_names else [],
         param_name="plugin_selected",
+        help=(
+            "Choose one or more plugins. Selected plugins will run in order "
+            "when you click Run. The selection is saved to "
+            "processing_parameters.csv so headless CLI runs can reuse it."
+        ),
     )
+    selected_names = sm.get("plugin_selector_multi") or []
+    # Normalise to a concrete list.
+    if not isinstance(selected_names, list):
+        selected_names = [selected_names] if selected_names else []
 
-    selected_name = sm.get("plugin_selector")
-    if selected_name is None:
+    if not selected_names:
+        st.info("No plugin selected.")
         return
-
-    plugin = plugins[selected_name]
-
-    col1, col2 = st.columns(2)
-    with col1:
-        st.caption(f"**Version:** {plugin.version}")
-    with col2:
-        if plugin.author:
-            st.caption(f"**Author:** {plugin.author}")
-
-    if plugin.description:
-        st.markdown(plugin.description)
-
-    st.divider()
-
-    # Render plugin widgets and collect parameter values
-    # Each widget value is saved to processing_parameters.csv automatically
-    st.markdown("**Parameters:**")
-    widgets = plugin.get_widgets()
-    widget_params: dict[str, Any] = {}
-
-    for widget in widgets:
-        value = _render_plugin_widget(widget, plugin, params)
-        widget_params[widget.key] = value
-
-    st.divider()
 
     input_images = _collect_input_images(project_root)
 
@@ -1938,51 +1968,87 @@ def _render_plugins_tab() -> None:
     else:
         st.warning("No pipeline output data found in the project directory.")
 
-    validation_error = plugin.validate_inputs(widget_params, input_images)
-    if validation_error:
-        st.error(f"Validation: {validation_error}")
+    # Render each selected plugin's widgets and track per-plugin validation.
+    plugin_widget_params: dict[str, dict[str, Any]] = {}
+    plugin_validation_errors: dict[str, str | None] = {}
+    for selected_name in selected_names:
+        plugin = plugins.get(selected_name)
+        if plugin is None:
+            st.error(f"Plugin `{selected_name}` is no longer available.")
+            continue
 
+        with st.expander(f"{selected_name} (v{plugin.version})", expanded=True):
+            if plugin.author:
+                st.caption(f"**Author:** {plugin.author}")
+            if plugin.description:
+                st.markdown(plugin.description)
+
+            st.markdown("**Parameters:**")
+            widget_params: dict[str, Any] = {}
+            for widget in plugin.get_widgets():
+                value = _render_plugin_widget(widget, plugin, params)
+                widget_params[widget.key] = value
+
+            plugin_widget_params[selected_name] = widget_params
+            err = plugin.validate_inputs(widget_params, input_images)
+            plugin_validation_errors[selected_name] = err
+            if err:
+                st.error(f"Validation: {err}")
+
+    st.divider()
+
+    any_validation_error = any(err for err in plugin_validation_errors.values())
+    run_label = f"Run {len(selected_names)} Plugin(s)" if len(selected_names) > 1 else f"Run {selected_names[0]}"
     if st.button(
-        f"Run {selected_name}",
+        run_label,
         type="primary",
         use_container_width=True,
-        disabled=bool(validation_error),
+        disabled=any_validation_error,
         key="run_plugin_btn",
     ):
-        with st.spinner(f"Running {selected_name}..."):
-            try:
-                result = plugin.run(widget_params, project_root, input_images)
-                result_dict = {
-                    "plugin_name": selected_name,
-                    "success": result.success,
-                    "error_message": result.error_message,
-                    "output_paths": {k: str(v) for k, v in result.output_paths.items()},
-                    "summary": result.summary,
-                }
-                set_state("plugin_result", result_dict)
-            except Exception as exc:
-                logger.exception("Plugin %s failed", selected_name)
-                set_state(
-                    "plugin_result",
-                    {
-                        "plugin_name": selected_name,
-                        "success": False,
-                        "error_message": str(exc),
-                    },
-                )
+        results: list[dict[str, Any]] = []
+        for selected_name in selected_names:
+            plugin = plugins.get(selected_name)
+            if plugin is None:
+                continue
+            widget_params = plugin_widget_params.get(selected_name, {})
+            with st.spinner(f"Running {selected_name}..."):
+                try:
+                    result = plugin.run(widget_params, project_root, input_images)
+                    results.append(
+                        {
+                            "plugin_name": selected_name,
+                            "success": result.success,
+                            "error_message": result.error_message,
+                            "output_paths": {k: str(v) for k, v in result.output_paths.items()},
+                            "summary": result.summary,
+                        }
+                    )
+                except Exception as exc:
+                    logger.exception("Plugin %s failed", selected_name)
+                    results.append(
+                        {
+                            "plugin_name": selected_name,
+                            "success": False,
+                            "error_message": str(exc),
+                        }
+                    )
+        set_state("plugin_results", results)
 
-    last_result = get_state("plugin_result", None)
-    if last_result and last_result.get("plugin_name") == selected_name:
+    last_results = get_state("plugin_results", None)
+    if last_results:
         st.divider()
-        if last_result.get("success"):
-            st.success(f"{selected_name} completed successfully")
-            if last_result.get("summary"):
-                st.markdown("**Results:**")
-                for key, value in last_result["summary"].items():
-                    st.markdown(f"- **{key}:** {value}")
-            if last_result.get("output_paths"):
-                st.markdown("**Output files:**")
-                for name, path in last_result["output_paths"].items():
-                    st.markdown(f"- {name}: `{path}`")
-        else:
-            st.error(f"Plugin failed: {last_result.get('error_message', 'Unknown error')}")
+        for last_result in last_results:
+            name = last_result.get("plugin_name", "?")
+            if last_result.get("success"):
+                st.success(f"{name} completed successfully")
+                if last_result.get("summary"):
+                    st.markdown("**Results:**")
+                    for key, value in last_result["summary"].items():
+                        st.markdown(f"- **{key}:** {value}")
+                if last_result.get("output_paths"):
+                    st.markdown("**Output files:**")
+                    for out_name, path in last_result["output_paths"].items():
+                        st.markdown(f"- {out_name}: `{path}`")
+            else:
+                st.error(f"{name} failed: {last_result.get('error_message', 'Unknown error')}")

@@ -66,9 +66,9 @@ class MaskOverlayExportPlugin(BFS2Plugin):
                 label="Z Slice Index",
                 widget_type="number_input",
                 default=0,
-                min_value=0.0,
-                max_value=999.0,
-                step=1.0,
+                min_value=0,
+                max_value=999,
+                step=1,
                 help="Which Z slice to export (for 3D volumes). 0 = middle slice auto",
             ),
             PluginWidget(

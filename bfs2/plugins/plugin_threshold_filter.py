@@ -66,9 +66,9 @@ class ThresholdFilterPlugin(BFS2Plugin):
                 label="Global Threshold Value",
                 widget_type="number_input",
                 default=500,
-                min_value=0.0,
-                max_value=65535.0,
-                step=10.0,
+                min_value=0,
+                max_value=65535,
+                step=10,
                 help="Intensity threshold (used when method is 'global')",
             ),
             PluginWidget(

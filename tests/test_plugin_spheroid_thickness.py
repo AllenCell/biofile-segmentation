@@ -1,0 +1,1029 @@
+"""Tests for Spheroid Thickness plugin auto-detection helpers.
+
+These tests focus on the auto-detection logic added so the plugin can run
+without the user having to type pixel spacing or labels path: the helpers
+read ``processing_parameters.csv`` and discover labeled TIFFs in the standard
+pipeline output folders. Also covers the connected-components labeling step
+that converts binary cell masks into uniquely-labeled colony volumes.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from bfs2.plugins.plugin_spheroid_thickness import (
+    PlotOptions,
+    SpheroidThicknessPlugin,
+    _auto_discover_labels_path,
+    _auto_discover_spacing,
+    _build_classification_volume,
+    _classify_cells_by_interface_contact,
+    _compute_metrics_for_label,
+    _connected_component_labels,
+    _ensure_labeled_volume,
+    _is_binary_mask,
+    _process_file,
+    _resolve_backend,
+    _save_classification_volume,
+    _spherical_thickness_map,
+    _split_cells_and_colonies,
+    _summarize_multilayering,
+)
+
+
+def _write_params_csv(project_root: Path, rows: list[tuple[str, str]]) -> Path:
+    configs = project_root / "configs"
+    configs.mkdir(parents=True, exist_ok=True)
+    csv_path = configs / "processing_parameters.csv"
+    lines = ["Parameter,Value,Stage,Description"]
+    for name, value in rows:
+        lines.append(f"{name},{value},metadata,test")
+    csv_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return csv_path
+
+
+@pytest.mark.unit
+class TestAutoDiscoverSpacing:
+    def test_reads_voxel_values(self, tmp_path):
+        _write_params_csv(
+            tmp_path,
+            [("voxel_z_um", "0.4"), ("voxel_xy_um", "0.108")],
+        )
+        assert _auto_discover_spacing(tmp_path) == "0.4,0.108,0.108"
+
+    def test_returns_none_when_csv_missing(self, tmp_path):
+        assert _auto_discover_spacing(tmp_path) is None
+
+    def test_returns_none_when_values_blank(self, tmp_path):
+        _write_params_csv(
+            tmp_path,
+            [("voxel_z_um", ""), ("voxel_xy_um", "")],
+        )
+        assert _auto_discover_spacing(tmp_path) is None
+
+    def test_returns_none_when_only_one_value(self, tmp_path):
+        _write_params_csv(tmp_path, [("voxel_z_um", "0.5")])
+        assert _auto_discover_spacing(tmp_path) is None
+
+    def test_pixel_size_xy_alias(self, tmp_path):
+        # pixel_size_xy is documented as an alias for voxel_xy_um
+        _write_params_csv(
+            tmp_path,
+            [("voxel_z_um", "0.5"), ("pixel_size_xy", "0.2")],
+        )
+        assert _auto_discover_spacing(tmp_path) == "0.5,0.2,0.2"
+
+    def test_voxel_xy_um_wins_over_alias(self, tmp_path):
+        _write_params_csv(
+            tmp_path,
+            [
+                ("voxel_z_um", "0.5"),
+                ("voxel_xy_um", "0.15"),
+                ("pixel_size_xy", "0.2"),
+            ],
+        )
+        assert _auto_discover_spacing(tmp_path) == "0.5,0.15,0.15"
+
+    def test_rejects_non_numeric(self, tmp_path):
+        _write_params_csv(
+            tmp_path,
+            [("voxel_z_um", "oops"), ("voxel_xy_um", "0.108")],
+        )
+        assert _auto_discover_spacing(tmp_path) is None
+
+    def test_rejects_non_positive(self, tmp_path):
+        _write_params_csv(
+            tmp_path,
+            [("voxel_z_um", "0"), ("voxel_xy_um", "0.108")],
+        )
+        assert _auto_discover_spacing(tmp_path) is None
+
+
+@pytest.mark.unit
+class TestAutoDiscoverLabelsPath:
+    def test_finds_matching_files_under_segmented(self, tmp_path):
+        segmented = tmp_path / "segmented"
+        segmented.mkdir()
+        (segmented / "sampleA_colony_mask_3d.tif").touch()
+        (segmented / "sampleB_colony_mask_3d.tif").touch()
+
+        result = _auto_discover_labels_path(
+            {"segmented": segmented},
+            "*_colony_mask_3d.tif",
+        )
+        assert result == segmented
+
+    def test_returns_single_parent_when_all_matches_in_subdir(self, tmp_path):
+        segmented = tmp_path / "segmented"
+        sub = segmented / "scene_01"
+        sub.mkdir(parents=True)
+        (sub / "colony_mask_3d.tif").touch()
+        (sub / "other_colony_mask_3d.tif").touch()
+
+        result = _auto_discover_labels_path(
+            {"segmented": segmented},
+            "*_colony_mask_3d.tif",
+        )
+        assert result == sub
+
+    def test_prefers_directory_with_matches(self, tmp_path):
+        segmented = tmp_path / "segmented"
+        tracked = tmp_path / "tracked"
+        segmented.mkdir()
+        tracked.mkdir()
+        (tracked / "sampleA_colony_mask_3d.tif").touch()
+
+        result = _auto_discover_labels_path(
+            {"segmented": segmented, "tracked": tracked},
+            "*_colony_mask_3d.tif",
+        )
+        assert result == tracked
+
+    def test_falls_back_to_first_existing_candidate(self, tmp_path):
+        features = tmp_path / "features"
+        features.mkdir()
+        result = _auto_discover_labels_path(
+            {"features": features},
+            "*_colony_mask_3d.tif",
+        )
+        assert result == features
+
+    def test_returns_none_when_nothing_available(self, tmp_path):
+        result = _auto_discover_labels_path({}, "*_colony_mask_3d.tif")
+        assert result is None
+
+
+@pytest.mark.unit
+class TestPluginValidateInputs:
+    def test_blank_labels_path_with_matches_passes(self, tmp_path):
+        plugin = SpheroidThicknessPlugin()
+        segmented = tmp_path / "segmented"
+        segmented.mkdir()
+        (segmented / "scene_colony_mask_3d.tif").touch()
+
+        assert (
+            plugin.validate_inputs(
+                {"labels_path": "", "batch_glob": "*_colony_mask_3d.tif"},
+                {"segmented": segmented},
+            )
+            is None
+        )
+
+    def test_blank_labels_path_without_matches_fails(self, tmp_path):
+        plugin = SpheroidThicknessPlugin()
+        error = plugin.validate_inputs(
+            {"labels_path": "", "batch_glob": "*_colony_mask_3d.tif"},
+            {},
+        )
+        assert error is not None
+        assert "auto-discover" in error
+
+    def test_explicit_labels_path_bypasses_autodiscovery(self, tmp_path):
+        plugin = SpheroidThicknessPlugin()
+        assert (
+            plugin.validate_inputs(
+                {"labels_path": "/some/path.tif"},
+                {},
+            )
+            is None
+        )
+
+    def test_widget_defaults_are_blank_for_autodetection(self):
+        plugin = SpheroidThicknessPlugin()
+        widgets = {w.key: w for w in plugin.get_widgets()}
+        assert widgets["labels_path"].default == ""
+        assert widgets["spacing"].default == ""
+
+
+@pytest.mark.unit
+class TestIsBinaryMask:
+    def test_uint8_binary(self):
+        arr = np.zeros((5, 5, 5), dtype=np.uint8)
+        arr[1:3, 1:3, 1:3] = 255
+        assert _is_binary_mask(arr) is True
+
+    def test_bool_binary(self):
+        arr = np.zeros((4, 4, 4), dtype=bool)
+        arr[0, 0, 0] = True
+        assert _is_binary_mask(arr) is True
+
+    def test_already_labeled(self):
+        arr = np.zeros((4, 4, 4), dtype=np.int32)
+        arr[0, 0, 0] = 1
+        arr[1, 1, 1] = 2
+        arr[2, 2, 2] = 3
+        assert _is_binary_mask(arr) is False
+
+    def test_all_zero_treated_as_binary(self):
+        # A fully-empty mask has no non-zero values, so it's trivially "binary".
+        arr = np.zeros((3, 3, 3), dtype=np.uint8)
+        assert _is_binary_mask(arr) is True
+
+
+@pytest.mark.unit
+class TestConnectedComponentLabels:
+    def test_two_disjoint_blobs(self):
+        arr = np.zeros((5, 5, 5), dtype=np.uint8)
+        arr[0, 0, 0] = 1
+        arr[4, 4, 4] = 1
+        labels, n = _connected_component_labels(arr)
+        assert n == 2
+        assert set(np.unique(labels)) == {0, 1, 2}
+
+    def test_single_connected_blob(self):
+        arr = np.zeros((5, 5, 5), dtype=np.uint8)
+        arr[1:4, 1:4, 1:4] = 1
+        labels, n = _connected_component_labels(arr)
+        assert n == 1
+        assert set(np.unique(labels)) == {0, 1}
+
+    def test_connectivity_3_merges_diagonals(self):
+        # Two voxels touching only at a corner are separate under 6-connectivity
+        # (connectivity=1) but merge under 26-connectivity (connectivity=3).
+        arr = np.zeros((4, 4, 4), dtype=np.uint8)
+        arr[0, 0, 0] = 1
+        arr[1, 1, 1] = 1
+        _, n_face = _connected_component_labels(arr, connectivity=1)
+        _, n_corner = _connected_component_labels(arr, connectivity=3)
+        assert n_face == 2
+        assert n_corner == 1
+
+
+@pytest.mark.unit
+class TestEnsureLabeledVolume:
+    def test_binary_mask_is_labeled_and_saved(self, tmp_path):
+        import tifffile as tiff
+
+        arr = np.zeros((5, 5, 5), dtype=np.uint8)
+        arr[0, 0, 0] = 255
+        arr[4, 4, 4] = 255
+
+        src = tmp_path / "scene_colony_mask_3d.tif"
+        tiff.imwrite(str(src), arr)
+        outdir = tmp_path / "out"
+        outdir.mkdir()
+
+        result = _ensure_labeled_volume(arr, source_path=str(src), outdir=str(outdir))
+
+        assert result.dtype == np.int32
+        assert set(np.unique(result).tolist()) == {0, 1, 2}
+        saved = outdir / "scene_colony_mask_3d_cc_labels.tif"
+        assert saved.is_file()
+        reloaded = tiff.imread(str(saved))
+        assert reloaded.shape == arr.shape
+
+    def test_already_labeled_pass_through(self, tmp_path):
+        arr = np.zeros((5, 5, 5), dtype=np.int32)
+        arr[0, 0, 0] = 1
+        arr[1, 1, 1] = 2
+        arr[2, 2, 2] = 3
+
+        result = _ensure_labeled_volume(arr, source_path="whatever.tif", outdir=str(tmp_path))
+
+        # No new file written, array returned unchanged.
+        assert result is arr
+        assert not any(p.name.endswith("_cc_labels.tif") for p in tmp_path.iterdir())
+
+    def test_save_disabled(self, tmp_path):
+        arr = np.zeros((3, 3, 3), dtype=np.uint8)
+        arr[0, 0, 0] = 1
+        result = _ensure_labeled_volume(
+            arr,
+            source_path="x.tif",
+            outdir=str(tmp_path),
+            save_labels_tif=False,
+        )
+        assert result.dtype == np.int32
+        assert not any(p.name.endswith("_cc_labels.tif") for p in tmp_path.iterdir())
+
+
+def _make_spherical_shell(
+    grid: int = 60,
+    r_inner: float = 15.0,
+    r_outer: float = 22.0,
+) -> np.ndarray:
+    """Build a synthetic spherical shell as a boolean volume, centered.
+
+    Every voxel v with ``r_inner <= ||v|| < r_outer`` is True. The expected
+    surface-normal thickness is exactly ``r_outer - r_inner`` everywhere.
+    """
+    zz, yy, xx = np.indices((grid, grid, grid), dtype=np.float64)
+    c = (grid - 1) / 2.0
+    r = np.sqrt((zz - c) ** 2 + (yy - c) ** 2 + (xx - c) ** 2)
+    return (r >= r_inner) & (r < r_outer)
+
+
+@pytest.mark.unit
+class TestSurfaceNormalThickness:
+    """Verify the distance-transform surface-normal thickness replaces the
+    centroid-ray metric as the primary output.
+    """
+
+    def test_thickness_on_isotropic_shell_matches_r_outer_minus_r_inner(self):
+        mask = _make_spherical_shell(grid=60, r_inner=15.0, r_outer=22.0)
+        sph = _spherical_thickness_map(mask, spacing=(1.0, 1.0, 1.0), n_theta=91, n_phi=180)
+        samples = sph["normal_inner_samples"]
+
+        # Expected shell thickness = r_outer - r_inner = 7 voxels (== 7 µm with unit spacing).
+        # Euclidean distance transform on discrete voxel grids rounds to the
+        # nearest voxel centres, so allow ±1 voxel tolerance.
+        assert samples.size > 0
+        mean_sn = float(np.nanmean(samples))
+        assert 6.0 <= mean_sn <= 8.0, f"got mean surface-normal thickness {mean_sn}"
+
+        # Heatmap should also be populated with non-NaN values close to 7.
+        tmap = sph["thickness"]
+        finite = tmap[np.isfinite(tmap)]
+        assert finite.size > 0
+        assert 6.0 <= float(np.mean(finite)) <= 8.0
+
+    def test_thickness_respects_anisotropic_spacing(self):
+        """Shell thickness is independent of direction, but anisotropic voxels
+        must still yield a thickness equal to the physical shell width in µm.
+        """
+        mask = _make_spherical_shell(grid=50, r_inner=12.0, r_outer=18.0)
+        # Z has double the physical voxel size. Shell is 6 voxels radial.
+        sph = _spherical_thickness_map(
+            mask,
+            spacing=(2.0, 0.5, 0.5),
+            n_theta=61,
+            n_phi=120,
+        )
+        samples = sph["normal_inner_samples"]
+        # True surface-normal thickness in µm depends on local orientation.
+        # At equator (normal along x/y) it's 6 * 0.5 = 3 µm.
+        # At poles (normal along z) it's 6 * 2.0 = 12 µm.
+        # The distance transform with proper sampling should produce values
+        # bounded by these extremes.
+        assert samples.size > 0
+        assert samples.min() >= 2.0
+        assert samples.max() <= 13.0
+
+    def test_metrics_reports_both_surface_normal_and_radial(self):
+        mask = _make_spherical_shell(grid=50, r_inner=12.0, r_outer=18.0)
+        labels = np.zeros_like(mask, dtype=np.int32)
+        labels[mask] = 1
+
+        result = _compute_metrics_for_label(
+            label_id=1,
+            labels=labels,
+            spacing=(1.0, 1.0, 1.0),
+            n_theta=91,
+            n_phi=180,
+            save_png_dir=None,
+            cells_meta=None,
+        )
+        assert result["thickness_method"] == "surface_normal"
+        # Both metric families must be present.
+        for key in (
+            "thickness_mean_um",
+            "thickness_std_um",
+            "thickness_min_um",
+            "thickness_max_um",
+            "thickness_n_inner_samples",
+            "radial_thickness_mean_um",
+            "radial_thickness_std_um",
+            "radial_thickness_min_um",
+            "radial_thickness_max_um",
+        ):
+            assert key in result, f"{key} missing from metrics"
+        # Expected shell width = 6 µm, with 1 voxel discretisation slack.
+        assert 5.0 <= float(result["thickness_mean_um"]) <= 7.0
+
+    def test_thickness_png_filenames_present_when_all_enabled(self, tmp_path):
+        mask = _make_spherical_shell(grid=40, r_inner=10.0, r_outer=14.0)
+        labels = np.zeros_like(mask, dtype=np.int32)
+        labels[mask] = 1
+
+        _compute_metrics_for_label(
+            label_id=1,
+            labels=labels,
+            spacing=(1.0, 1.0, 1.0),
+            n_theta=61,
+            n_phi=120,
+            save_png_dir=str(tmp_path),
+            cells_meta=None,
+            plot_opts=PlotOptions(
+                surface_normal_heatmap=True,
+                theta_profile=True,
+                radial_heatmap=True,
+                npy_arrays=True,
+            ),
+        )
+
+        files = {p.name for p in tmp_path.iterdir()}
+        assert "label_0001_thickness_map.png" in files  # surface-normal
+        assert "label_0001_theta_profile.png" in files
+        assert "label_0001_radial_thickness_map.png" in files  # secondary
+        assert "label_0001_thickness.npy" in files
+        assert "label_0001_radial_thickness.npy" in files
+        assert "label_0001_R_inner.npy" in files
+        assert "label_0001_R_outer.npy" in files
+
+
+@pytest.mark.unit
+class TestPlotOptionsToggles:
+    """Each plot toggle controls exactly one file independently."""
+
+    def _run(self, tmp_path, opts: PlotOptions) -> set[str]:
+        mask = _make_spherical_shell(grid=40, r_inner=10.0, r_outer=14.0)
+        labels = np.zeros_like(mask, dtype=np.int32)
+        labels[mask] = 1
+        _compute_metrics_for_label(
+            label_id=1,
+            labels=labels,
+            spacing=(1.0, 1.0, 1.0),
+            n_theta=61,
+            n_phi=120,
+            save_png_dir=str(tmp_path),
+            cells_meta=None,
+            plot_opts=opts,
+        )
+        return {p.name for p in tmp_path.iterdir()}
+
+    def test_all_off_writes_nothing(self, tmp_path):
+        files = self._run(
+            tmp_path,
+            PlotOptions(
+                surface_normal_heatmap=False,
+                theta_profile=False,
+                radial_heatmap=False,
+                npy_arrays=False,
+            ),
+        )
+        assert files == set()
+
+    def test_only_surface_normal_heatmap(self, tmp_path):
+        files = self._run(
+            tmp_path,
+            PlotOptions(
+                surface_normal_heatmap=True,
+                theta_profile=False,
+                radial_heatmap=False,
+                npy_arrays=False,
+            ),
+        )
+        assert "label_0001_thickness_map.png" in files
+        assert "label_0001_theta_profile.png" not in files
+        assert "label_0001_radial_thickness_map.png" not in files
+        assert not any(f.endswith(".npy") for f in files)
+
+    def test_only_theta_profile(self, tmp_path):
+        files = self._run(
+            tmp_path,
+            PlotOptions(
+                surface_normal_heatmap=False,
+                theta_profile=True,
+                radial_heatmap=False,
+                npy_arrays=False,
+            ),
+        )
+        assert files == {"label_0001_theta_profile.png"}
+
+    def test_only_radial_heatmap(self, tmp_path):
+        files = self._run(
+            tmp_path,
+            PlotOptions(
+                surface_normal_heatmap=False,
+                theta_profile=False,
+                radial_heatmap=True,
+                npy_arrays=False,
+            ),
+        )
+        assert files == {"label_0001_radial_thickness_map.png"}
+
+    def test_only_npy_arrays(self, tmp_path):
+        files = self._run(
+            tmp_path,
+            PlotOptions(
+                surface_normal_heatmap=False,
+                theta_profile=False,
+                radial_heatmap=False,
+                npy_arrays=True,
+            ),
+        )
+        assert files == {
+            "label_0001_thickness.npy",
+            "label_0001_R_inner.npy",
+            "label_0001_R_outer.npy",
+            "label_0001_radial_thickness.npy",
+        }
+
+    def test_plugin_widget_defaults(self):
+        """Plot toggles default to reasonable values."""
+        plugin = SpheroidThicknessPlugin()
+        widgets = {w.key: w for w in plugin.get_widgets()}
+        assert widgets["plot_surface_normal_heatmap"].default is True
+        assert widgets["plot_theta_profile"].default is True
+        assert widgets["plot_radial_heatmap"].default is False
+        assert widgets["save_npy_arrays"].default is False
+        assert widgets["save_classification_tif"].default is True
+        # The old single flag is gone.
+        assert "save_png" not in widgets
+
+
+@pytest.mark.unit
+class TestClassificationVolume:
+    """The classification TIFF uses label value 1 for exterior, 2 for lumen
+    (all lumens merged), and 3..n for each disconnected shell CC.
+    """
+
+    def test_single_hollow_sphere_labels(self):
+        # One colony → shell gets label 3, lumen 2, exterior 1.
+        mask = _make_spherical_shell(grid=30, r_inner=6.0, r_outer=10.0)
+        labels = np.zeros(mask.shape, dtype=np.int32)
+        labels[mask] = 1
+
+        vol = _build_classification_volume(labels)
+        uniq = sorted(int(v) for v in np.unique(vol))
+        assert uniq == [1, 2, 3]
+        assert int((vol == 1).sum()) > 0  # some exterior voxels
+        assert int((vol == 2).sum()) > 0  # lumen present
+        assert int((vol == 3).sum()) == int(mask.sum())
+
+    def test_two_disjoint_colonies_get_distinct_shell_labels(self):
+        grid = 60
+        zz, yy, xx = np.indices((grid, grid, grid), dtype=np.float64)
+
+        def shell(cz, cy, cx, r_in, r_out):
+            r = np.sqrt((zz - cz) ** 2 + (yy - cy) ** 2 + (xx - cx) ** 2)
+            return (r >= r_in) & (r < r_out)
+
+        shell_a = shell(15, 15, 15, r_in=5, r_out=9)
+        shell_b = shell(15, 15, 45, r_in=5, r_out=9)
+        labels = np.zeros((grid, grid, grid), dtype=np.int32)
+        labels[shell_a] = 1
+        labels[shell_b] = 2
+
+        vol = _build_classification_volume(labels)
+        uniq = sorted(int(v) for v in np.unique(vol))
+        # 1 exterior, 2 lumen (both lumens merge), 3 first shell, 4 second shell.
+        assert uniq == [1, 2, 3, 4]
+        # Both shells share lumen label 2; shell_a has its own label 3,
+        # shell_b has label 4.
+        assert int((vol == 3).sum()) == int(shell_a.sum())
+        assert int((vol == 4).sum()) == int(shell_b.sum())
+        # Merged lumens: both inner cavities contribute to label 2.
+        lumen_a = shell(15, 15, 15, r_in=0, r_out=5)
+        lumen_b = shell(15, 15, 45, r_in=0, r_out=5)
+        assert int((vol == 2).sum()) == int(lumen_a.sum() + lumen_b.sum())
+
+    def test_multi_cavity_colony_merges_lumens(self):
+        # A single colony with two separate interior cavities should still
+        # collapse both cavities to label 2.
+        mask = np.zeros((20, 20, 20), dtype=bool)
+        # Outer wall
+        mask[5:15, 5:15, 5:15] = True
+        # Two carved-out cavities inside
+        mask[7:9, 7:9, 7:9] = False
+        mask[11:13, 11:13, 11:13] = False
+
+        labels = np.zeros(mask.shape, dtype=np.int32)
+        labels[mask] = 7  # arbitrary non-1 label id
+
+        vol = _build_classification_volume(labels)
+        # Shell → 3 (first CC), two lumens both → 2, exterior → 1.
+        assert int((vol == 2).sum()) == 16  # 8 + 8 cavity voxels
+        assert int((vol == 3).sum()) == int(mask.sum())
+
+    def test_save_classification_volume_writes_tif(self, tmp_path):
+        import tifffile as tiff
+
+        mask = _make_spherical_shell(grid=25, r_inner=4.0, r_outer=8.0)
+        labels = np.zeros(mask.shape, dtype=np.int32)
+        labels[mask] = 1
+
+        out = _save_classification_volume(labels, str(tmp_path), "sample")
+        assert out.is_file()
+        assert out.name == "sample_classification.tif"
+
+        reloaded = tiff.imread(str(out))
+        assert reloaded.shape == labels.shape
+        assert reloaded.dtype == np.int32
+        # Must contain the three expected label values.
+        assert set(np.unique(reloaded).tolist()) == {1, 2, 3}
+
+
+def _make_slab_shell(
+    thickness: int = 6,
+    width: int = 20,
+    pad: int = 4,
+) -> np.ndarray:
+    """Build a simple flat slab "shell" with a rectangular lumen for exact tests.
+
+    The shell is an axis-aligned cuboid wall of the given ``thickness`` around
+    a rectangular lumen cavity. Flat walls make it trivial to place individual
+    cells that touch one, both, or neither interface — avoiding the
+    voxelisation noise that makes hand-constructed spherical tests brittle.
+
+    Returns the boolean shell mask. The returned volume has shape:
+        (thickness + 2 + 2*pad,
+         width + 2*thickness + 2*pad,
+         width + 2*thickness + 2*pad)
+    with the lumen cavity centred in Y/X and extending full depth in Z.
+    """
+    z = thickness + 2 + 2 * pad
+    yx = width + 2 * thickness + 2 * pad
+    vol = np.zeros((z, yx, yx), dtype=bool)
+    # Outer solid cuboid
+    outer = (
+        slice(pad, z - pad),
+        slice(pad, yx - pad),
+        slice(pad, yx - pad),
+    )
+    vol[outer] = True
+    # Carve out a lumen cavity
+    lumen = (
+        slice(pad + thickness // 2, z - pad - thickness // 2),
+        slice(pad + thickness, yx - pad - thickness),
+        slice(pad + thickness, yx - pad - thickness),
+    )
+    vol[lumen] = False
+    return vol
+
+
+@pytest.mark.unit
+class TestClassifyCellsByInterfaceContact:
+    """Hand-constructed slab geometries let us place individual cells at
+    known locations and assert that the classification picks the right class.
+    """
+
+    def test_empty_inputs_return_empty_list(self):
+        colony = np.zeros((5, 5, 5), dtype=bool)
+        cells = np.zeros((5, 5, 5), dtype=np.int32)
+        rows = _classify_cells_by_interface_contact(cells, colony, spacing=(1.0, 1.0, 1.0))
+        assert rows == []
+
+    def test_single_cell_spanning_shell_is_classified_both(self):
+        # Build a flat 6-voxel-thick wall and place one cell that occupies
+        # a column spanning the full wall thickness — it must touch both
+        # the basal (exterior) AND apical (lumen) interfaces.
+        shell = _make_slab_shell(thickness=6, width=10, pad=3)
+        colony_mask = shell.copy()
+        cells = np.zeros(shell.shape, dtype=np.int32)
+        # Wall on the +Y side: between y=[pad+thickness ..? no.
+        # Simpler: grab a Z-column in the +Y wall, at (z=10, y=pad, x=pad+12)
+        # and walk across the full wall thickness in Y.
+        z0 = shell.shape[0] // 2
+        x0 = shell.shape[2] // 2
+        y_start = 3  # pad
+        y_end = 3 + 6  # pad + thickness — 6 voxels through the wall
+        cells[z0, y_start:y_end, x0 - 1 : x0 + 2] = 1  # thin Z-slab spanning the wall
+        # Only keep voxels that are actually in the shell
+        cells[~colony_mask] = 0
+
+        rows = _classify_cells_by_interface_contact(cells, colony_mask, spacing=(1.0, 1.0, 1.0))
+        by_id = {r["cell_id"]: r for r in rows}
+        assert 1 in by_id
+        assert by_id[1]["interface_class"] == "both"
+        assert by_id[1]["touches_basal"]
+        assert by_id[1]["touches_apical"]
+
+    def test_cell_at_basal_only(self):
+        # Place a cell that's ONLY at the basal (exterior) side of the wall
+        # so it touches the outer interface but not the lumen wall.
+        shell = _make_slab_shell(thickness=6, width=10, pad=3)
+        cells = np.zeros(shell.shape, dtype=np.int32)
+        z0 = shell.shape[0] // 2
+        x0 = shell.shape[2] // 2
+        # First 2 voxels of the +Y wall (basal side of the wall)
+        cells[z0, 3:5, x0 - 1 : x0 + 2] = 7
+        cells[~shell] = 0
+
+        rows = _classify_cells_by_interface_contact(cells, shell, spacing=(1.0, 1.0, 1.0), min_contact_voxels=1)
+        by_id = {r["cell_id"]: r for r in rows}
+        assert by_id[7]["interface_class"] == "basal_only"
+        assert by_id[7]["touches_basal"]
+        assert not by_id[7]["touches_apical"]
+
+    def test_cell_at_apical_only(self):
+        shell = _make_slab_shell(thickness=6, width=10, pad=3)
+        cells = np.zeros(shell.shape, dtype=np.int32)
+        z0 = shell.shape[0] // 2
+        x0 = shell.shape[2] // 2
+        # Last 2 voxels of the +Y wall (apical / lumen side)
+        cells[z0, 7:9, x0 - 1 : x0 + 2] = 5
+        cells[~shell] = 0
+
+        rows = _classify_cells_by_interface_contact(cells, shell, spacing=(1.0, 1.0, 1.0), min_contact_voxels=1)
+        by_id = {r["cell_id"]: r for r in rows}
+        assert by_id[5]["interface_class"] == "apical_only"
+        assert not by_id[5]["touches_basal"]
+        assert by_id[5]["touches_apical"]
+
+    def test_fully_interior_cell_is_classified_neither(self):
+        # Place a cell strictly in the middle of the wall, one voxel deep
+        # in from both faces. It should be "neither".
+        shell = _make_slab_shell(thickness=6, width=10, pad=3)
+        cells = np.zeros(shell.shape, dtype=np.int32)
+        z0 = shell.shape[0] // 2
+        x0 = shell.shape[2] // 2
+        # Middle 2 voxels of the +Y wall (dilation_iters=1 so we need to be
+        # strictly more than 1 voxel away from each face).
+        cells[z0, 5:7, x0 - 1 : x0 + 2] = 42
+        cells[~shell] = 0
+
+        rows = _classify_cells_by_interface_contact(
+            cells, shell, spacing=(1.0, 1.0, 1.0), min_contact_voxels=1, dilation_iters=1
+        )
+        by_id = {r["cell_id"]: r for r in rows}
+        assert by_id[42]["interface_class"] == "neither"
+        assert not by_id[42]["touches_basal"]
+        assert not by_id[42]["touches_apical"]
+
+    def test_min_contact_voxels_filters_grazing_contacts(self):
+        # A cell with only a single-voxel basal contact should be ignored
+        # when min_contact_voxels > 1.
+        shell = _make_slab_shell(thickness=6, width=10, pad=3)
+        cells = np.zeros(shell.shape, dtype=np.int32)
+        z0 = shell.shape[0] // 2
+        x0 = shell.shape[2] // 2
+        # Put the cell mostly mid-wall (3 voxels at y=5,6 — neither) plus
+        # ONE grazing voxel at y=3 (basal touching).
+        cells[z0, 5:7, x0] = 11
+        cells[z0, 3, x0] = 11
+        cells[~shell] = 0
+
+        # With the default threshold (1) → 'basal_only'
+        rows_low = _classify_cells_by_interface_contact(
+            cells, shell, spacing=(1.0, 1.0, 1.0), min_contact_voxels=1, dilation_iters=1
+        )
+        assert rows_low[0]["interface_class"] == "basal_only"
+
+        # Raise the threshold → 'neither' (grazing contact is ignored)
+        rows_hi = _classify_cells_by_interface_contact(
+            cells, shell, spacing=(1.0, 1.0, 1.0), min_contact_voxels=2, dilation_iters=1
+        )
+        assert rows_hi[0]["interface_class"] == "neither"
+
+
+@pytest.mark.unit
+class TestSummarizeMultilayering:
+    def test_empty_rows_returns_nan_fractions(self):
+        out = _summarize_multilayering([])
+        assert out["n_cells"] == 0
+        assert out["frac_both"] != out["frac_both"]  # NaN
+        assert out["multilayering_index"] != out["multilayering_index"]
+
+    def test_mixed_classes_match_counts(self):
+        rows = [
+            {"interface_class": "both"},
+            {"interface_class": "both"},
+            {"interface_class": "basal_only"},
+            {"interface_class": "apical_only"},
+            {"interface_class": "neither"},
+        ]
+        s = _summarize_multilayering(rows)
+        assert s["n_cells"] == 5
+        assert s["frac_both"] == pytest.approx(0.4)
+        assert s["frac_basal_only"] == pytest.approx(0.2)
+        assert s["frac_apical_only"] == pytest.approx(0.2)
+        assert s["frac_neither"] == pytest.approx(0.2)
+        assert s["stratification_index"] == pytest.approx(0.6)
+        assert s["multilayering_index"] == pytest.approx(0.2)
+
+    def test_all_both_gives_zero_multilayering_index(self):
+        rows = [{"interface_class": "both"} for _ in range(10)]
+        s = _summarize_multilayering(rows)
+        assert s["frac_both"] == 1.0
+        assert s["stratification_index"] == 0.0
+        assert s["multilayering_index"] == 0.0
+
+    def test_all_neither_gives_full_multilayering(self):
+        rows = [{"interface_class": "neither"} for _ in range(3)]
+        s = _summarize_multilayering(rows)
+        assert s["frac_neither"] == 1.0
+        assert s["multilayering_index"] == 1.0
+        assert s["stratification_index"] == 1.0  # frac_both == 0
+
+
+@pytest.mark.unit
+class TestSplitCellsAndColonies:
+    def test_binary_input_returns_cc_labels_and_none_cell_mask(self, tmp_path):
+        shell = _make_slab_shell(thickness=4, width=6, pad=2)
+        arr = shell.astype(np.uint8)
+        colony_labels, cell_mask = _split_cells_and_colonies(
+            arr, source_path=str(tmp_path / "binary.tif"), outdir=str(tmp_path), save_labels_tif=False
+        )
+        assert cell_mask is None
+        assert colony_labels.dtype == np.int32
+        # Single-cuboid shell → exactly one colony CC.
+        assert int(colony_labels.max()) == 1
+
+    def test_multilabel_input_preserves_cells_and_derives_colonies(self, tmp_path):
+        # Cellpose output tiles the whole colony so the binary union of
+        # cell voxels IS the connected shell. We reproduce that here by
+        # placing three face-adjacent cells that together form one CC.
+        vol = np.zeros((5, 5, 10), dtype=np.int32)
+        vol[2, 2, 1:4] = 1  # cell 1 voxels at x=1,2,3
+        vol[2, 2, 4:6] = 2  # cell 2 voxels at x=4,5 (face-adjacent to cell 1 at x=3↔4)
+        vol[2, 2, 6:9] = 3  # cell 3 voxels at x=6,7,8 (face-adjacent to cell 2 at x=5↔6)
+
+        colony_labels, cell_mask = _split_cells_and_colonies(
+            vol, source_path=str(tmp_path / "multi.tif"), outdir=str(tmp_path), save_labels_tif=False
+        )
+        assert cell_mask is not None
+        assert set(np.unique(cell_mask).tolist()) == {0, 1, 2, 3}
+        # All three cells share face neighbours along the x axis so the
+        # binary union is a single connected component.
+        assert int(colony_labels.max()) == 1
+
+    def test_multilabel_input_with_two_disjoint_colonies(self, tmp_path):
+        # Two shells placed far apart so they form two colony CCs, each
+        # containing one cell.
+        grid = 30
+        vol = np.zeros((grid, grid, grid), dtype=np.int32)
+        vol[5:10, 5:10, 5:10] = 1  # colony 1 (cell id 1)
+        vol[20:25, 20:25, 20:25] = 2  # colony 2 (cell id 2)
+
+        colony_labels, cell_mask = _split_cells_and_colonies(
+            vol, source_path=str(tmp_path / "two.tif"), outdir=str(tmp_path), save_labels_tif=False
+        )
+        assert cell_mask is not None
+        assert int(colony_labels.max()) == 2
+        assert set(np.unique(cell_mask).tolist()) == {0, 1, 2}
+
+
+@pytest.mark.unit
+class TestPluginWidgetsForMultilayering:
+    def test_widgets_include_new_classification_toggles(self):
+        plugin = SpheroidThicknessPlugin()
+        widgets = {w.key: w for w in plugin.get_widgets()}
+        assert "classify_cells_by_interface" in widgets
+        assert widgets["classify_cells_by_interface"].default is True
+        assert "min_cell_contact_voxels" in widgets
+        assert widgets["min_cell_contact_voxels"].default == 3
+
+
+@pytest.mark.unit
+class TestProcessFileMultilabelEndToEnd:
+    """End-to-end run through _process_file with a multi-label input that
+    has hand-placed cells of every interface class. Verifies that:
+    - per-cell CSV is written alongside the main metrics CSV
+    - main CSV rows gain multilayering summary columns
+    - per-cell CSV has the expected classes for the constructed cells
+    """
+
+    def test_multilayering_end_to_end(self, tmp_path):
+        import csv as _csv
+
+        import tifffile as tiff
+
+        # Realistic multi-label Cellpose input: every shell voxel is owned
+        # by SOME cell, so that the binary union of cells IS the shell
+        # (that's what enables _split_cells_and_colonies to derive a valid
+        # colony with a real lumen). We tile the shell with a default
+        # "spanning" cell 1 and then overwrite individual voxels with
+        # cells 2, 3, 4 placed at known interface positions.
+        grid = 14
+        shell_mask = np.zeros((grid, grid, grid), dtype=bool)
+        shell_mask[2:12, 2:12, 2:12] = True  # 10x10x10 solid
+        shell_mask[5:9, 5:9, 5:9] = False  # 4x4x4 lumen → 3-voxel walls
+
+        cells = np.zeros(shell_mask.shape, dtype=np.int32)
+        cells[shell_mask] = 1  # default cell fills the rest of the shell
+        # With a 3-voxel-thick wall, y=2 is basal, y=3 is middle, y=4 is
+        # apical-adjacent (dilation of lumen@y=5). Drop individual cells
+        # into those three positions in the -Y wall at (z=6, x=6).
+        cells[6, 3, 6] = 2  # mid-wall → "neither"
+        cells[6, 2, 6] = 3  # basal face → "basal_only"
+        cells[6, 4, 6] = 4  # apical-adjacent → "apical_only"
+
+        src = tmp_path / "sample_multilabel.tif"
+        tiff.imwrite(str(src), cells.astype(np.int32))
+
+        outdir = tmp_path / "out"
+        outdir.mkdir()
+
+        csv_path, rows = _process_file(
+            labels_path=str(src),
+            outdir=str(outdir),
+            spacing="1.0,1.0,1.0",
+            theta=31,
+            phi=60,
+            labels_min=1,
+            labels_max=None,
+            plot_opts=PlotOptions(
+                surface_normal_heatmap=False,
+                theta_profile=False,
+                radial_heatmap=False,
+                npy_arrays=False,
+            ),
+            save_classification_tif=False,
+            prefer_ome_spacing=False,
+            cells_csv=None,
+            time_regex=None,
+            classify_cells_by_interface=True,
+            min_cell_contact_voxels=1,
+        )
+
+        # Main metrics CSV exists and has multilayering summary columns.
+        assert Path(csv_path).is_file()
+        assert rows  # at least one colony
+        colony_row = rows[0]
+        for key in (
+            "n_cells",
+            "frac_both",
+            "frac_basal_only",
+            "frac_apical_only",
+            "frac_neither",
+            "stratification_index",
+            "multilayering_index",
+        ):
+            assert key in colony_row, f"{key} missing from main metrics row"
+        # We tiled the shell with a default cell 1 and carved out three
+        # individual test cells, so n_cells should be exactly 4.
+        assert colony_row["n_cells"] == 4
+
+        # Per-cell CSV is written alongside the main CSV.
+        cell_csv = outdir / "sample_multilabel_cell_interface_classification.csv"
+        assert cell_csv.is_file()
+        with open(cell_csv, newline="") as f:
+            cell_rows = list(_csv.DictReader(f))
+        assert len(cell_rows) == 4
+        classes = {int(r["cell_id"]): r["interface_class"] for r in cell_rows}
+        # Default cell 1 spans the shell → touches both surfaces
+        assert classes[1] == "both"
+        # Individually placed test cells hit each of the remaining classes.
+        assert classes[2] == "neither"
+        assert classes[3] == "basal_only"
+        assert classes[4] == "apical_only"
+        # Summary fractions: 4 cells, one in each class → 0.25 each for the
+        # three "non-both" classes and 0.25 for "both".
+        assert colony_row["frac_both"] == pytest.approx(0.25)
+        assert colony_row["frac_neither"] == pytest.approx(0.25)
+        assert colony_row["stratification_index"] == pytest.approx(0.75)
+        assert colony_row["multilayering_index"] == pytest.approx(0.25)
+        # Every row carries the owning colony.
+        assert all(r["colony_id"] == "1" for r in cell_rows)
+
+
+@pytest.mark.unit
+class TestResolveBackend:
+    """The backend resolver maps the widget value to (xp, xndi, label).
+
+    Exercises the CPU path exhaustively; GPU-path correctness still depends
+    on running with CuPy installed, but the resolver's fallback logic
+    (requesting GPU without CuPy should warn and degrade to numpy) is
+    covered here.
+    """
+
+    def test_off_returns_numpy(self):
+        xp, xndi, label = _resolve_backend("off")
+        assert label == "numpy"
+        assert xp is np
+        assert xndi.__name__.endswith("scipy.ndimage")
+
+    def test_false_returns_numpy(self):
+        xp, _, label = _resolve_backend(False)
+        assert label == "numpy"
+        assert xp is np
+
+    def test_auto_without_cupy_returns_numpy(self, monkeypatch):
+        import bfs2.plugins.plugin_spheroid_thickness as plugin_mod
+
+        monkeypatch.setattr(plugin_mod, "HAS_CUPY", False, raising=False)
+        xp, _, label = plugin_mod._resolve_backend("auto")
+        assert label == "numpy"
+        assert xp is np
+
+    def test_on_without_cupy_falls_back_with_warning(self, monkeypatch, caplog):
+        import logging
+
+        import bfs2.plugins.plugin_spheroid_thickness as plugin_mod
+
+        monkeypatch.setattr(plugin_mod, "HAS_CUPY", False, raising=False)
+
+        def _raise(_backend):
+            raise ImportError("cupy not installed")
+
+        monkeypatch.setattr(plugin_mod, "get_array_module", _raise)
+
+        with caplog.at_level(logging.WARNING, logger="bfs2.plugins.plugin_spheroid_thickness"):
+            xp, _, label = plugin_mod._resolve_backend("on")
+        assert label == "numpy"
+        assert xp is np
+        # Resolver should have logged a warning explaining the fallback.
+        assert any("CuPy unavailable" in rec.message or "cupy" in rec.message.lower() for rec in caplog.records)
+
+    def test_empty_string_is_auto(self, monkeypatch):
+        import bfs2.plugins.plugin_spheroid_thickness as plugin_mod
+
+        monkeypatch.setattr(plugin_mod, "HAS_CUPY", False, raising=False)
+        _, _, label = plugin_mod._resolve_backend("")
+        assert label == "numpy"
+
+
+@pytest.mark.unit
+class TestUseGpuWidgetDefault:
+    def test_use_gpu_widget_exists_with_auto_default(self):
+        plugin = SpheroidThicknessPlugin()
+        widgets = {w.key: w for w in plugin.get_widgets()}
+        assert "use_gpu" in widgets
+        w = widgets["use_gpu"]
+        assert w.widget_type == "selectbox"
+        assert w.default == "auto"
+        assert w.options == ["auto", "on", "off"]

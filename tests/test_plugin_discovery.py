@@ -444,3 +444,59 @@ class TestBuiltinPluginDiscovery:
         assert isinstance(result, dict)
         # Should find at least the 6 built-in plugins
         assert len(result) >= 4
+
+
+@pytest.mark.unit
+class TestDiscoverAllPlugins:
+    """discover_all_plugins merges multiple directories and lets project
+    plugins override built-in ones so that headless runs work even when the
+    project output directory does not exist yet.
+    """
+
+    def test_builtin_plugins_dir_returns_package_path(self):
+        import bfs2.plugins
+        from bfs2.plugins import builtin_plugins_dir
+
+        expected = Path(bfs2.plugins.__file__).resolve().parent
+        assert builtin_plugins_dir() == expected
+
+    def test_discover_all_handles_missing_project_dir(self, tmp_path):
+        """Missing project dir + valid built-in dir should still return built-ins."""
+        from bfs2.plugins import builtin_plugins_dir, discover_all_plugins
+
+        missing = tmp_path / "does_not_exist"
+        assert not missing.exists()
+        result = discover_all_plugins(missing, builtin_plugins_dir())
+        # Built-in plugins should still come through.
+        assert "Spheroid Thickness Metrics" in result
+
+    def test_discover_all_none_entries_are_skipped(self):
+        from bfs2.plugins import builtin_plugins_dir, discover_all_plugins
+
+        result = discover_all_plugins(None, builtin_plugins_dir(), None)
+        assert "Spheroid Thickness Metrics" in result
+
+    def test_discover_all_project_overrides_builtin(self, tmp_path):
+        """A project-local plugin with the same name as a built-in must win."""
+        from bfs2.plugins import builtin_plugins_dir, discover_all_plugins
+
+        override = tmp_path / "plugin_override.py"
+        override.write_text(
+            "from bfs2.plugins.base import BFS2Plugin, PluginResult, PluginWidget\n"
+            "class OverridePlugin(BFS2Plugin):\n"
+            '    name = "Spheroid Thickness Metrics"\n'
+            '    version = "99.0.0"\n'
+            "    def get_widgets(self):\n"
+            "        return []\n"
+            "    def run(self, params, project_root, input_images):\n"
+            "        return PluginResult(success=True)\n"
+        )
+
+        result = discover_all_plugins(tmp_path, builtin_plugins_dir())
+        # The project version wins on name collision.
+        assert result["Spheroid Thickness Metrics"].version == "99.0.0"
+
+    def test_discover_all_empty_call_returns_empty(self):
+        from bfs2.plugins import discover_all_plugins
+
+        assert discover_all_plugins() == {}

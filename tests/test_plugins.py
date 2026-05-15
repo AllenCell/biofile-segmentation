@@ -422,3 +422,54 @@ class TestPluginIdAndCsvKey:
         plugin = SpecialPlugin()
         assert plugin.plugin_id == "my_custom_analysis_v2"
         assert plugin.csv_key("x") == "plugin_my_custom_analysis_v2_x"
+
+
+# ============================================================================
+# Regression Guard: every built-in plugin must have internally consistent
+# numeric widget types (default/min/max/step all int OR all float). Mixing
+# them raises StreamlitMixedNumericTypesError at widget render time. The
+# state_manager coerces at runtime as a safety net, but the declarations
+# themselves should be clean so the widgets stay type-stable in session state.
+# ============================================================================
+
+
+@pytest.mark.unit
+def test_all_builtin_plugins_have_consistent_numeric_types():
+    """Scan every plugin_*.py in bfs2/plugins/ and fail on mixed int/float."""
+    import importlib.util
+    import sys
+
+    plugins_dir = Path(__file__).resolve().parents[1] / "bfs2" / "plugins"
+    offenders: list[str] = []
+
+    for py in sorted(plugins_dir.glob("plugin_*.py")):
+        spec = importlib.util.spec_from_file_location(f"_audit_{py.stem}", py)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = mod
+        spec.loader.exec_module(mod)
+
+        plugin_cls = next(
+            (
+                obj
+                for obj in vars(mod).values()
+                if isinstance(obj, type) and issubclass(obj, BFS2Plugin) and obj is not BFS2Plugin
+            ),
+            None,
+        )
+        assert plugin_cls is not None, f"No BFS2Plugin subclass found in {py.name}"
+
+        instance = plugin_cls()
+        for w in instance.get_widgets():
+            if w.widget_type not in ("number_input", "slider"):
+                continue
+            types: set[type] = set()
+            for v in (w.default, w.min_value, w.max_value, w.step):
+                if v is None or isinstance(v, bool):
+                    continue
+                if isinstance(v, (int, float)):
+                    types.add(type(v))
+            if len(types) > 1:
+                offenders.append(f"{py.name}::{plugin_cls.__name__}.{w.key} mixes {sorted(t.__name__ for t in types)}")
+
+    assert not offenders, "Mixed numeric widget types found:\n  " + "\n  ".join(offenders)

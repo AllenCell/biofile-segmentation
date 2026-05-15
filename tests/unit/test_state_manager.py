@@ -251,3 +251,52 @@ class TestStateManagerGet:
         mock_st.session_state = {}
         mgr = StateManager()
         assert mgr.get("missing", "fallback") == "fallback"
+
+
+@pytest.mark.unit
+class TestCoerceNumberArgs:
+    """Guard against StreamlitMixedNumericTypesError by ensuring all numeric
+    widget args share a single type before they hit st.number_input/st.slider.
+    """
+
+    def test_all_int_stays_int(self):
+        from bfs2.ui.streamlit_app.state_manager import _coerce_number_args
+
+        value, lo, hi, step = _coerce_number_args(5, 0, 10, 1)
+        assert (value, lo, hi, step) == (5, 0, 10, 1)
+        assert all(isinstance(v, int) for v in (value, lo, hi, step))
+
+    def test_int_value_with_float_bounds_promotes_to_float(self):
+        """This is the exact crash from the field report: int value + float bounds."""
+        from bfs2.ui.streamlit_app.state_manager import _coerce_number_args
+
+        value, lo, hi, step = _coerce_number_args(181, 10.0, 1000.0, 1.0)
+        assert (value, lo, hi, step) == (181.0, 10.0, 1000.0, 1.0)
+        assert all(isinstance(v, float) for v in (value, lo, hi, step))
+
+    def test_float_value_with_int_bounds_promotes_to_float(self):
+        from bfs2.ui.streamlit_app.state_manager import _coerce_number_args
+
+        value, lo, hi, step = _coerce_number_args(0.5, 0, 1, 1)
+        assert all(isinstance(v, float) for v in (value, lo, hi, step))
+
+    def test_none_values_preserved(self):
+        from bfs2.ui.streamlit_app.state_manager import _coerce_number_args
+
+        value, lo, hi, step = _coerce_number_args(5, None, None, None)
+        assert value == 5
+        assert lo is None
+        assert hi is None
+        assert step is None
+
+    def test_bool_value_not_coerced(self):
+        """Booleans are a subclass of int in Python; don't silently cast them."""
+        from bfs2.ui.streamlit_app.state_manager import _coerce_number_args
+
+        value, lo, hi, step = _coerce_number_args(True, None, None, None)
+        assert value is True
+
+    def test_all_none_is_noop(self):
+        from bfs2.ui.streamlit_app.state_manager import _coerce_number_args
+
+        assert _coerce_number_args(None, None, None, None) == (None, None, None, None)

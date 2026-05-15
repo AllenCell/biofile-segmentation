@@ -65,6 +65,44 @@ def validate_plugin(plugin_class: type) -> list[str]:
     return errors
 
 
+def builtin_plugins_dir() -> Path:
+    """Return the path to the built-in ``bfs2/plugins/`` package directory.
+
+    Used by the UI and CLI as a fallback plugin source so that headless runs
+    work even when the user's ``project_root / "plugins"`` directory does not
+    exist yet (for example when the project output path is created during the
+    run itself).
+    """
+    return Path(__file__).resolve().parent
+
+
+def discover_all_plugins(*plugins_dirs: Path | str | None) -> dict[str, BFS2Plugin]:
+    """Discover plugins from multiple directories, preserving override order.
+
+    The first directory has the highest priority — if two directories expose a
+    plugin with the same ``name``, the one from the earlier directory wins.
+    This lets a project-local ``<project>/plugins/my_plugin.py`` override a
+    built-in ``bfs2/plugins/plugin_my_plugin.py`` of the same display name.
+
+    ``None`` entries and non-existent directories are silently skipped, so the
+    caller can always pass something like ``(project_root / "plugins",
+    builtin_plugins_dir())`` without having to check existence first.
+    """
+    merged: dict[str, BFS2Plugin] = {}
+    for raw in plugins_dirs:
+        if raw is None:
+            continue
+        plugins_dir = Path(raw)
+        if not plugins_dir.is_dir():
+            continue
+        for name, plugin in discover_plugins(plugins_dir).items():
+            if name in merged:
+                # First occurrence wins (project dirs come before built-ins).
+                continue
+            merged[name] = plugin
+    return merged
+
+
 def discover_plugins(plugins_dir: Path) -> dict[str, BFS2Plugin]:
     """Scan a directory for Python files containing BFS2Plugin subclasses.
 
