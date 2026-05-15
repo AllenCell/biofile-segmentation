@@ -15,6 +15,8 @@ The same param-coercion logic must also handle these stored states gracefully:
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 
 from bfs2.config.params_io import get_param
@@ -33,9 +35,14 @@ def _build_nuc_options(n_ch: int) -> list[int]:
     return [-1] + list(range(n_ch))
 
 
-def _store_nuc_param(nuclei_ch: int) -> str:
-    """Reproduce the store conversion: -1 -> '' to mark None for downstream."""
-    return "" if nuclei_ch == -1 else str(nuclei_ch)
+def _store_nuc_param(nuclei_ch: int) -> Any:
+    """Mirror load_data.py:2295 exactly: '' for -1, raw int otherwise.
+
+    The production widget stores raw ints (not stringified ints) for real
+    channels; mirroring that here keeps these regression tests honest if the
+    widget storage convention drifts again.
+    """
+    return "" if nuclei_ch == -1 else nuclei_ch
 
 
 @pytest.mark.unit
@@ -86,6 +93,8 @@ class TestNucleiChannelStorage:
         """Matches the cyto/bf widget convention so downstream `if not val` checks fire."""
         assert _store_nuc_param(-1) == ""
 
-    def test_real_channel_stored_as_string(self):
-        assert _store_nuc_param(0) == "0"
-        assert _store_nuc_param(2) == "2"
+    def test_real_channel_stored_as_raw_int(self):
+        """Production stores raw ints (not stringified) so the param-collector
+        sees the same type Streamlit emitted from the selectbox."""
+        assert _store_nuc_param(0) == 0
+        assert _store_nuc_param(2) == 2

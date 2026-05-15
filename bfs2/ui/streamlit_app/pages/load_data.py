@@ -2303,9 +2303,14 @@ def render_processing_params(meta: dict, params: dict, file_path: str = ""):
         # -1 (None) is the default — preserves single-channel behavior.
         # Uses selectbox (not multiselect) per CLAUDE.md to avoid stale empty-list state.
         current_nuc2 = int(get_param(params, "nuclei_channel_index_secondary", -1))
-        # Exclude -1 from real-channel candidates and the currently selected nuclei
-        # channel; the leading -1 below is the explicit None option.
-        nuc2_options = [-1] + [i for i in range(_n_ch) if i != nuclei_ch]
+        # When the primary nuclei channel is None, a real secondary channel is
+        # meaningless (downstream merge code requires a primary). Restrict the
+        # options to None-only and disable the widget so stale selections don't
+        # silently persist.
+        if nuclei_ch == -1:
+            nuc2_options = [-1]
+        else:
+            nuc2_options = [-1] + [i for i in range(_n_ch) if i != nuclei_ch]
         nuc2_default = current_nuc2 if current_nuc2 in nuc2_options else -1
         if (
             "nuclei_channel_index_secondary_sel" not in st.session_state
@@ -2319,6 +2324,7 @@ def render_processing_params(meta: dict, params: dict, file_path: str = ""):
                 "— None —" if x == -1 else (_names[x] if x < len(_names) else f"Channel {x}")
             ),
             key="nuclei_channel_index_secondary_sel",
+            disabled=(nuclei_ch == -1),
             help=(
                 "Optional second nuclei channel for dual H2B sorting experiments. "
                 "Both channels are preprocessed independently, then summed into a "
@@ -2331,7 +2337,7 @@ def render_processing_params(meta: dict, params: dict, file_path: str = ""):
         st.session_state["nuclei_channel_index_secondary"] = nuclei_ch2
         set_state("nuclei_ch_idx_secondary", nuclei_ch2)
 
-        if nuclei_ch2 != -1:
+        if nuclei_ch != -1 and nuclei_ch2 != -1:
             merged_idx = int(get_param(params, "channel_count", _n_ch))
             st.info(
                 f"Dual nuclei mode active: C{nuclei_ch} + C{nuclei_ch2} will be "
