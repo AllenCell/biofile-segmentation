@@ -26,7 +26,7 @@ tifffile==2026.3.3
 imagecodecs==2026.1.14
 ImageIO==2.37.3
 nd2==0.11.2
-pylibCZIrw==5.1.1
+pylibCZIrw==6.0.1
 roifile==2026.2.10
 
 # Zarr and OME support
