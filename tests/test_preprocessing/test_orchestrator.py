@@ -453,3 +453,63 @@ def test_resolve_expected_scene_indices_returns_none_on_unparseable(tmp_path):
         logging.getLogger("bfs2.preprocessing.orchestrator"),
     )
     assert result is None
+
+
+@pytest.mark.unit
+def test_z_attenuation_passthrough_pins_inner_scheduler_to_assigned_gpu(tmp_path):
+    """When the outer orchestrator assigns a GPU, the inner z-attenuation
+    scheduler must be pinned to that single device. Otherwise every concurrent
+    scene spawns an inner multi-GPU pool across all GPUs, which races on both
+    devices' memory pools and surfaces as cudaErrorIllegalAddress."""
+    from bfs2.preprocessing.orchestrator import _run_z_attenuation_or_passthrough
+
+    scene_dir = tmp_path / "input" / "scene_S1"
+    scene_dir.mkdir(parents=True)
+    (scene_dir / "sample_C0_T0001.tif").touch()
+    za_output = tmp_path / "output"
+    za_output.mkdir()
+
+    with (
+        patch("bfs2.preprocessing.orchestrator._is_single_z_scene", return_value=False),
+        patch("bfs2.preprocessing.z_attenuation.run_z_attenuation_correction") as mock_run,
+    ):
+        _run_z_attenuation_or_passthrough(
+            scene_subdirs=[scene_dir],
+            za_output=za_output,
+            stage="z_attenuation",
+            z_attenuation_model="exp",
+            file_params={},
+            gpu_device=1,
+        )
+
+    mock_run.assert_called_once()
+    assert mock_run.call_args.kwargs["gpu_devices"] == [1]
+
+
+@pytest.mark.unit
+def test_z_attenuation_passthrough_falls_back_to_auto_without_gpu_device(tmp_path):
+    """CLI / non-orchestrator callers pass gpu_device=None; in that case the
+    inner scheduler should keep its default multi-GPU behaviour (``"auto"``)."""
+    from bfs2.preprocessing.orchestrator import _run_z_attenuation_or_passthrough
+
+    scene_dir = tmp_path / "input" / "scene_S1"
+    scene_dir.mkdir(parents=True)
+    (scene_dir / "sample_C0_T0001.tif").touch()
+    za_output = tmp_path / "output"
+    za_output.mkdir()
+
+    with (
+        patch("bfs2.preprocessing.orchestrator._is_single_z_scene", return_value=False),
+        patch("bfs2.preprocessing.z_attenuation.run_z_attenuation_correction") as mock_run,
+    ):
+        _run_z_attenuation_or_passthrough(
+            scene_subdirs=[scene_dir],
+            za_output=za_output,
+            stage="z_attenuation",
+            z_attenuation_model="exp",
+            file_params={},
+            gpu_device=None,
+        )
+
+    mock_run.assert_called_once()
+    assert mock_run.call_args.kwargs["gpu_devices"] == "auto"

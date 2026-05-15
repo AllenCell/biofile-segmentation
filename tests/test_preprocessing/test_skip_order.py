@@ -1,0 +1,294 @@
+"""Regression tests for skip-check ordering in preprocessing workers.
+
+These tests verify the contract documented after the PR fixing PR#168 / PR#171:
+- Worker entry points reject relative output_dir with a clear ValueError.
+- When skip_if_exists fires, none of the worker-config / tuning-guide / metadata
+  logging runs — the function must return before any of that work.
+"""
+
+from __future__ import annotations
+
+import logging
+import sys
+from pathlib import Path
+from unittest.mock import MagicMock
+
+import pytest
+
+from bfs2.preprocessing.raw_extraction import extract_scenes_to_tiff
+
+
+@pytest.mark.unit
+def test_extract_scenes_rejects_relative_output_dir(tmp_path, monkeypatch):
+    """extract_scenes_to_tiff raises on a relative output_dir even if it would
+    resolve to an existing directory under CWD."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "out").mkdir()
+    with pytest.raises(ValueError, match="relative output_dir"):
+        extract_scenes_to_tiff(
+            raw_path=str(tmp_path / "sample.nd2"),
+            output_dir=Path("out"),
+            params={"io_workers": "4"},
+        )
+
+
+@pytest.mark.unit
+def test_extract_scenes_skip_fires_before_worker_logs(tmp_path, caplog):
+    """When outputs already exist with explicit channel list, skip fires before
+    the ND2 pipeline/tuning logs would have been emitted."""
+    output_dir = tmp_path / "out"
+    scene_dir = output_dir / "sample_S0"
+    scene_dir.mkdir(parents=True)
+    (scene_dir / "sample_S0_C0_T0001.tif").touch()
+
+    with caplog.at_level(logging.INFO, logger="bfs2.preprocessing.raw_extraction"):
+        extract_scenes_to_tiff(
+            raw_path=str(tmp_path / "sample.nd2"),
+            output_dir=output_dir,
+            # Pass explicit channel list so scenes='all' skip path can fire
+            params={"io_workers": "4", "channels_to_process": "0"},
+        )
+
+    messages = [rec.getMessage() for rec in caplog.records]
+    assert any("Skip-if-exists triggered" in m for m in messages), messages
+    # The worker-config and tuning-guide logs must not appear on the skip path.
+    assert not any("ND2 extraction pipeline" in m for m in messages), messages
+    assert not any("Extraction tuning guide" in m for m in messages), messages
+    assert not any(m.startswith("Extracting scenes from:") for m in messages), messages
+
+
+@pytest.mark.unit
+def test_extract_scenes_skip_bypassed_for_all_scenes_unknown_channels(tmp_path, caplog):
+    """When scenes='all' and channels_to_process is not set, the early skip is
+    bypassed to avoid false-positives on partial multi-scene extractions."""
+    output_dir = tmp_path / "out"
+    scene_dir = output_dir / "sample_S0"
+    scene_dir.mkdir(parents=True)
+    (scene_dir / "sample_S0_C0_T0001.tif").touch()
+
+    with caplog.at_level(logging.INFO, logger="bfs2.preprocessing.raw_extraction"):
+        # skip_if_exists=True but channels_to_process not set — fall-through expected.
+        # File does not exist so we expect a failure after the skip check.
+        with pytest.raises((FileNotFoundError, OSError, ValueError, Exception)):
+            extract_scenes_to_tiff(
+                raw_path=str(tmp_path / "sample.nd2"),
+                output_dir=output_dir,
+                params={"io_workers": "4"},
+            )
+
+    messages = [rec.getMessage() for rec in caplog.records]
+    assert any("bypassed" in m.lower() for m in messages), messages
+
+
+@pytest.mark.unit
+def test_extract_scenes_no_skip_still_logs_worker_config(tmp_path, caplog):
+    """When skip is disabled and no outputs exist, the worker-config logs
+    still run — confirming we hoisted the skip check without deleting setup."""
+    output_dir = tmp_path / "out"
+    output_dir.mkdir()
+    raw_path = str(tmp_path / "sample.nd2")
+
+    with caplog.at_level(logging.INFO, logger="bfs2.preprocessing.raw_extraction"):
+        # skip_if_exists=False forces fall-through past the skip block.
+        # File does not actually exist, so we expect the function to fail once
+        # it tries to read metadata — we only care that the worker-config logs
+        # fired before that point, so suppress the inevitable failure.
+        with pytest.raises((FileNotFoundError, OSError, ValueError)):
+            extract_scenes_to_tiff(
+                raw_path=raw_path,
+                output_dir=output_dir,
+                params={"io_workers": "4", "raw_skip_if_exists": "False"},
+            )
+
+    messages = [rec.getMessage() for rec in caplog.records]
+    assert any("ND2 extraction pipeline" in m for m in messages), messages
+    assert any("Extraction tuning guide" in m for m in messages), messages
+
+
+@pytest.mark.unit
+def test_denoise_cp3_rejects_relative_output_dir(tmp_path, monkeypatch):
+    """denoise_cp3 raises ValueError on a relative output_dir."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "denoised").mkdir()
+    raw_file = tmp_path / "test.nd2"
+    raw_file.touch()
+
+    from bfs2.preprocessing.denoise import denoise_cp3
+
+    with pytest.raises(ValueError, match="relative output_dir"):
+        denoise_cp3(
+            raw_path=str(raw_file),
+            output_dir=Path("denoised"),
+            params={"denoise_method": "Dynamic Rescaling", "denoise_channels": "0"},
+            cp3_env_name="cellpose3",
+        )
+
+
+@pytest.mark.unit
+def test_denoise_cp3_skip_with_output_callback(tmp_path):
+    """denoise_cp3 invokes output_callback when skip fires."""
+    raw_file = tmp_path / "test.nd2"
+    raw_file.touch()
+
+    denoised_dir = tmp_path / "Denoised"
+    denoised_dir.mkdir()
+    (denoised_dir / "test_C0_T0001.tif").touch()
+
+    callback_messages: list[str] = []
+
+    from bfs2.preprocessing.denoise import denoise_cp3
+
+    exit_code, _ = denoise_cp3(
+        raw_path=str(raw_file),
+        output_dir=tmp_path,
+        params={"denoise_channels": "0", "denoise_skip_if_exists": "True"},
+        cp3_env_name="cellpose3",
+        output_callback=callback_messages.append,
+    )
+
+    assert exit_code == 0
+    assert any("skip" in m.lower() for m in callback_messages), callback_messages
+
+
+@pytest.mark.unit
+def test_denoise_cp3_invalid_channel_count_falls_back_gracefully(tmp_path, monkeypatch):
+    """denoise_cp3 handles a non-integer channel_count by treating it as None
+    (expected_channel_count stays None) and proceeds without crashing."""
+    raw_file = tmp_path / "test.nd2"
+    raw_file.touch()
+
+    import bfs2.preprocessing.denoise as denoise_mod
+
+    captured: dict = {}
+
+    def fake_check(output_dir, channels_spec, tp_range, *, expected_channel_count=None):
+        captured["expected_channel_count"] = expected_channel_count
+        return False  # don't skip
+
+    monkeypatch.setattr(denoise_mod, "check_denoise_output_exists", fake_check)
+
+    # Patch run_denoise_subprocess to avoid real subprocess execution
+    monkeypatch.setattr(denoise_mod, "run_denoise_subprocess", lambda *a, **kw: (0, []))
+
+    denoise_mod.denoise_cp3(
+        raw_path=str(raw_file),
+        output_dir=tmp_path,
+        params={
+            "denoise_channels": "0",
+            "denoise_skip_if_exists": "True",
+            "channel_count": "bad",
+        },
+        cp3_env_name="cellpose3",
+    )
+
+    # "bad" channel_count should be caught by the except clause → expected_channel_count=None
+    assert captured.get("expected_channel_count") is None
+
+
+@pytest.mark.unit
+def test_process_single_stage_rejects_relative_output_dir(tmp_path):
+    """_process_single_stage raises ValueError on a relative output_dir."""
+    import pandas as pd
+
+    from bfs2.preprocessing.orchestrator import _process_single_stage
+
+    row = pd.Series({"path": str(tmp_path / "test.nd2")})
+
+    with pytest.raises(ValueError, match="relative output_dir"):
+        _process_single_stage(
+            row=row,
+            path_col="path",
+            output_dir=Path("relative/path"),
+            params={},
+            stage="save_raw",
+            black_reference=False,
+            black_reference_mode="offset",
+            black_reference_offset=0,
+            black_reference_path=None,
+            z_attenuation=False,
+            z_attenuation_model="exp",
+            denoise=False,
+            denoise_model="denoise_cyto3",
+        )
+
+
+@pytest.mark.unit
+def test_extract_scenes_explicit_scene_skip_fires(tmp_path, caplog):
+    """When scenes are specified explicitly and outputs exist, skip fires."""
+    output_dir = tmp_path / "out"
+    scene_dir = output_dir / "sample_S0"
+    scene_dir.mkdir(parents=True)
+    (scene_dir / "sample_S0_C0_T0001.tif").touch()
+
+    with caplog.at_level(logging.INFO, logger="bfs2.preprocessing.raw_extraction"):
+        extract_scenes_to_tiff(
+            raw_path=str(tmp_path / "sample.nd2"),
+            output_dir=output_dir,
+            scenes="0",
+            params={"io_workers": "4", "channels_to_process": "0"},
+        )
+
+    messages = [rec.getMessage() for rec in caplog.records]
+    assert any("Skip-if-exists triggered" in m for m in messages), messages
+
+
+@pytest.mark.unit
+def test_extract_scenes_explicit_scene_skip_not_fired_incomplete(tmp_path, caplog):
+    """When scenes are explicit but scene dir is incomplete, skip does not fire."""
+    output_dir = tmp_path / "out"
+    # Create scene dir but no TIF files (incomplete)
+    scene_dir = output_dir / "sample_S0"
+    scene_dir.mkdir(parents=True)
+
+    with caplog.at_level(logging.INFO, logger="bfs2.preprocessing.raw_extraction"):
+        with pytest.raises((FileNotFoundError, OSError, ValueError, Exception)):
+            extract_scenes_to_tiff(
+                raw_path=str(tmp_path / "sample.nd2"),
+                output_dir=output_dir,
+                scenes="0",
+                params={"io_workers": "4", "channels_to_process": "0"},
+            )
+
+    messages = [rec.getMessage() for rec in caplog.records]
+    assert any("Skip-if-exists NOT triggered" in m for m in messages), messages
+
+
+@pytest.mark.unit
+def test_denoise_cp3_second_chance_skip_via_bioimage(tmp_path):
+    """denoise_cp3 second-chance skip fires when BioImage metadata reveals channel count."""
+    raw_file = tmp_path / "test.nd2"
+    raw_file.touch()
+
+    # Create denoised outputs for 2 channels (check_denoise_output_exists looks in Denoised/)
+    denoised_dir = tmp_path / "Denoised"
+    denoised_dir.mkdir()
+    (denoised_dir / "test_C0_T0001.tif").touch()
+    (denoised_dir / "test_C1_T0001.tif").touch()
+
+    callback_messages: list[str] = []
+
+    # Fake bioio module so `from bioio import BioImage` gets our mock
+    fake_dims = MagicMock()
+    fake_dims.C = 2
+    fake_bio_instance = MagicMock()
+    fake_bio_instance.dims = fake_dims
+    fake_bio_class = MagicMock(return_value=fake_bio_instance)
+    fake_bioio = MagicMock()
+    fake_bioio.BioImage = fake_bio_class
+
+    from bfs2.preprocessing.denoise import denoise_cp3
+
+    with pytest.MonkeyPatch().context() as mp:
+        mp.setitem(sys.modules, "bioio", fake_bioio)
+        exit_code, _ = denoise_cp3(
+            raw_path=str(raw_file),
+            output_dir=tmp_path,
+            # channels_spec="all" + no channel_count → first-chance skip skipped,
+            # second-chance skip reads BioImage to get C=2 then checks outputs
+            params={"denoise_channels": "all", "denoise_skip_if_exists": "True"},
+            cp3_env_name="cellpose3",
+            output_callback=callback_messages.append,
+        )
+
+    assert exit_code == 0
+    assert any("skip" in m.lower() for m in callback_messages), callback_messages
