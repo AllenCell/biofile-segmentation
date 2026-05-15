@@ -450,7 +450,7 @@ The installer uses `uv` which automatically downloads and manages Python version
 - **[Installation Guide](docs/installation.md)** - Detailed setup for all platforms
 - **[Quick Start Tutorial](docs/quickstart.md)** - 5-minute walkthrough
 - **[Testing Guide](TESTING.md)** - For contributors and developers
-- **[Environment Setup](ENVIRONMENT_SETUP.md)** - Dual environment configuration
+- **[Environment Setup](docs/environment-setup.md)** - Dual environment configuration
 
 ---
 
@@ -875,6 +875,7 @@ If you experience issues viewing OME-Zarr files in napari with the `napari-ome-z
 
 ---
 
+<!-- Screenshots section: uncomment when images are added to docs/images/
 ##  Screenshots
 
 ### Streamlit GUI
@@ -888,6 +889,7 @@ If you experience issues viewing OME-Zarr files in napari with the `napari-ome-z
 ### Results Dashboard
 ![Results Dashboard](docs/images/results_dashboard.png)
 *Feature extraction and analysis results*
+-->
 
 ---
 
