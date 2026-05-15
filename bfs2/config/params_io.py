@@ -189,7 +189,8 @@ def migrate_params_csv(csv_path: Path) -> tuple[int, int, int]:
     for idx, row in df.iterrows():
         param_name = row["Parameter"]
         if param_name in params_default_true:
-            current_val = str(row.get("Value", "")).strip().lower()
+            raw_value = row.get("Value", "")
+            current_val = "" if pd.isna(raw_value) else str(raw_value).strip().lower()
             if current_val in ("false", "0", "no", ""):
                 df.at[idx, "Value"] = "True"
 
