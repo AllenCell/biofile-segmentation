@@ -6,7 +6,7 @@
 [![Python](https://img.shields.io/badge/python-3.9%20%7C%203.10%20%7C%203.11-blue)](https://www.python.org)
 [![License](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](LICENSE)
 
-**BFS2** is a comprehensive pipeline for 3D bioimage analysis, specializing in nuclei segmentation, tracking, and feature extraction from microscopy data.
+**BFS2** is a comprehensive pipeline for 3D bioimage analysis, specializing in nuclei and cell segmentation, tracking, and feature extraction from microscopy data.
 
 ---
 
