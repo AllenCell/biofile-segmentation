@@ -52,8 +52,27 @@ jobs:
       - name: Install uv for fast package management
         run: pip install uv
 
-      - name: Install dependencies
-        run: uv pip install --system -r install/requirements/requirements-docs.txt
+      - name: Install core docs deps (must succeed)
+        # Install only the packages mkdocs and mike actually need so the
+        # deploy step is reliable on a fresh ubuntu-latest runner.
+        # The full requirements-docs.txt also lists weasyprint and
+        # mkdocs-with-pdf, which need system libraries (Cairo/Pango)
+        # that aren't preinstalled — putting them on this critical-path
+        # `pip install` previously caused the whole deploy to fail and
+        # blocked mike from creating the gh-pages branch.
+        run: |
+          uv pip install --system \
+            "mkdocs>=1.6" \
+            "mkdocs-material>=9.7" \
+            "pymdown-extensions>=10.21" \
+            "mike>=2.1"
+
+      - name: Install optional PDF deps
+        # PDF generation is best-effort. If weasyprint's system libs
+        # aren't available, skip without failing the deploy.
+        continue-on-error: true
+        run: |
+          uv pip install --system "mkdocs-with-pdf>=0.9" "weasyprint>=59.0"
 
       - name: Build documentation (smoke test before deploy)
         run: mkdocs build --clean --verbose

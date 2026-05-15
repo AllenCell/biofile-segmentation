@@ -15,7 +15,7 @@ outcome: |
 # 3D fixed-cell immunostain analysis
 
 <!-- bfs:md-only-banner-start -->
-> 🌐 **Prefer the styled version?** View it rendered: [interactive HTML page](https://raw.githack.com/derekthirstrup/BFS/main/docs/workflows/training/fixed-cell-immunostain.html) · [training board](https://raw.githack.com/derekthirstrup/BFS/main/docs/workflows/training/board.html). Live docs site at <https://allencell.github.io/biofile-segmentation/workflows/training/fixed-cell-immunostain/> after the next deploy.
+> 🌐 **Prefer the styled version?** View it rendered: [interactive HTML page](https://htmlpreview.github.io/?https://github.com/AllenCell/biofile-segmentation/blob/main/docs/workflows/training/fixed-cell-immunostain.html) · [training board](https://htmlpreview.github.io/?https://github.com/AllenCell/biofile-segmentation/blob/main/docs/workflows/training/board.html). Live docs site at <https://allencell.github.io/biofile-segmentation/workflows/training/fixed-cell-immunostain/> after the next deploy.
 <!-- bfs:md-only-banner-end -->
 
 The simplest BFS2 recipe: one timepoint, one ROI, multiple fluorescent channels. Because there's no time component, this skips tracking entirely and runs preprocess → segment → features → postprocess.

@@ -1,7 +1,7 @@
 # Direct CLI (no CSV)
 
 <!-- bfs:md-only-banner-start -->
-> 🌐 **Prefer the styled version?** View it rendered: [interactive HTML page](https://raw.githack.com/derekthirstrup/BFS/main/docs/workflows/direct-cli.html). The live [docs site](https://allencell.github.io/biofile-segmentation/workflows/direct-cli/) deploys after each merge to `main`.
+> 🌐 **Prefer the styled version?** View it rendered: [interactive HTML page](https://htmlpreview.github.io/?https://github.com/AllenCell/biofile-segmentation/blob/main/docs/workflows/direct-cli.html). The live [docs site](https://allencell.github.io/biofile-segmentation/workflows/direct-cli/) deploys after each merge to `main`.
 <!-- bfs:md-only-banner-end -->
 
 Script BFS2 with no GUI step and no `processing_parameters.csv`. Every parameter is a command-line flag, discoverable with `bfs params`. Useful for CI, notebooks, and one-off automation.
