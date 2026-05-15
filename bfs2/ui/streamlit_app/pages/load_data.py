@@ -170,7 +170,7 @@ def _build_crop_gpu_scheduler(params: dict, *, use_gpu: bool, worker_count: int)
             autotune_gpu_slots_per_device,
             resolve_gpu_devices,
         )
-    except Exception:
+    except ImportError:
         return None
 
     raw_devices = get_param(params, "gpu_devices", get_param(params, "gpu_device", "0"))
@@ -1032,11 +1032,9 @@ def get_cached_preview_slice(
     use_gpu_max = z_slice == -2
     is_max_proj = z_slice == -1 or z_slice == -2
 
-    # For max projection, try to reuse cached Z-stack from crop calculation
-    # This leverages Streamlit's cache - if already cached, returns instantly
+    # For max projection, reuse the Streamlit-cached Z-stack from crop calculation.
     if is_max_proj:
         try:
-            # This will use cache if available, or download and cache if not
             cached_zstack = get_cached_zstack_for_crop(file_path, timepoint, channel, scene)
             if cached_zstack is not None:
                 if use_gpu_max:
@@ -1678,11 +1676,8 @@ def render_single_file_mode(file_path: str, params: dict):
         _tp_start_str, _tp_end_str = "", ""
         if _tp_range and "-" in _tp_range:
             _tp_parts = _tp_range.split("-")
-            try:
-                _tp_start_str = _tp_parts[0].strip()
-                _tp_end_str = _tp_parts[1].strip() if len(_tp_parts) > 1 else _tp_start_str
-            except (ValueError, IndexError):
-                pass
+            _tp_start_str = _tp_parts[0].strip()
+            _tp_end_str = _tp_parts[1].strip() if len(_tp_parts) > 1 else _tp_start_str
         elif _tp_range:
             _tp_start_str = _tp_range.strip()
             _tp_end_str = _tp_start_str
@@ -1949,7 +1944,7 @@ def render_scene_selector_csv(df: pd.DataFrame, file_path: str, meta: dict, para
                 cb_key = f"csv_file_scene_{path_hash}_{idx}"
                 try:
                     del st.session_state[cb_key]
-                except (KeyError, Exception):
+                except KeyError:
                     pass
                 st.session_state[cb_key] = idx in selected_scenes
             set_state("_scene_selected_changed_by_table", False)
@@ -2788,7 +2783,6 @@ def _display_crop_histogram(
     save_outputs: bool = False,
     save_base_name: str = "",
     project_root: Path | None = None,
-    plotly_key: str = "crop_histogram_plotly",
 ) -> None:
     """Display histogram chart, threshold table, and binary mask from session state.
 
@@ -3313,7 +3307,7 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
                 _roi_sel = _valid
         try:
             del st.session_state["crop_roi_channel"]
-        except Exception:
+        except KeyError:
             pass
 
     # When LF crop is enabled, always use the LF channel from params
@@ -3365,7 +3359,7 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
                 _z_sel = _valid
         try:
             del st.session_state["crop_z_channels"]
-        except Exception:
+        except KeyError:
             pass
 
     def _on_z_channels_change():
@@ -3575,7 +3569,6 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
         _display_crop_histogram(
             state_key="crop_histogram_data",
             channel_names=channel_names_list,
-            plotly_key="crop_histogram_plotly",
             save_outputs=save_crop_outputs,
             save_base_name=_save_name,
             project_root=_proj_root,
@@ -4066,7 +4059,7 @@ def render_crop_settings_csv(file_path: str, params: dict, meta: dict, selected_
                 _roi_sel = _valid
         try:
             del st.session_state["csv_crop_roi_channel_sel"]
-        except Exception:
+        except KeyError:
             pass
 
     # When LF crop is enabled, always use the LF channel from params
@@ -4118,7 +4111,7 @@ def render_crop_settings_csv(file_path: str, params: dict, meta: dict, selected_
                 _z_sel = _valid
         try:
             del st.session_state["csv_crop_z_channels"]
-        except Exception:
+        except KeyError:
             pass
 
     def _on_csv_z_channels_change():
@@ -4324,7 +4317,6 @@ def render_crop_settings_csv(file_path: str, params: dict, meta: dict, selected_
         _display_crop_histogram(
             state_key="csv_crop_histogram_data",
             channel_names=channel_names,
-            plotly_key="csv_crop_histogram_plotly",
             save_outputs=save_crop_outputs,
             save_base_name=_csv_save_name,
             project_root=_csv_proj_root,

@@ -8,7 +8,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from bfs2.classification.annotation_manager import Annotation, AnnotationManager
+from bfs2.classification.annotation_manager import CellAnnotation as Annotation
+from bfs2.classification.annotation_manager import CellAnnotationManager as AnnotationManager
 
 
 class TestAnnotation:
@@ -192,11 +193,13 @@ class TestAnnotationManager:
 
     def test_from_dataframe(self):
         """Test importing from DataFrame."""
-        df = pd.DataFrame({
-            "track_id": [1, 2, 3],
-            "timepoint": [1, 1, 1],
-            "class_label": ["healthy", "healthy", "apoptotic"],
-        })
+        df = pd.DataFrame(
+            {
+                "track_id": [1, 2, 3],
+                "timepoint": [1, 1, 1],
+                "class_label": ["healthy", "healthy", "apoptotic"],
+            }
+        )
 
         manager = AnnotationManager()
         count = manager.from_dataframe(df)

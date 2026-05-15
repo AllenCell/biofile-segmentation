@@ -6,7 +6,6 @@ This module provides CuPy-based GPU acceleration for:
 - Radial Zernike features
 """
 
-
 import numpy as np
 
 from .backend import (
@@ -55,11 +54,7 @@ def _distance_to_edge_gpu(labels: "cp.ndarray") -> "cp.ndarray":
     return d_to_edge
 
 
-def _find_centers_gpu(
-    labels: "cp.ndarray",
-    d_to_edge: "cp.ndarray",
-    unique_labels: "cp.ndarray"
-):
+def _find_centers_gpu(labels: "cp.ndarray", d_to_edge: "cp.ndarray", unique_labels: "cp.ndarray"):
     """
     Find the center (farthest from edge) for each labeled region.
 
@@ -103,7 +98,7 @@ def get_radial_distribution_gpu(
     scaled: bool = True,
     bin_count: int = 4,
     maximum_radius: int = 100,
-    use_gpu: bool | None = None
+    use_gpu: bool | None = None,
 ) -> dict[str, np.ndarray]:
     """
     GPU-accelerated radial distribution measurements.
@@ -135,6 +130,7 @@ def get_radial_distribution_gpu(
 
     if not use_gpu:
         from cp_measure.core.measureobjectintensitydistribution import get_radial_distribution
+
         return get_radial_distribution(labels, pixels, scaled, bin_count, maximum_radius)
 
     # GPU implementation
@@ -158,7 +154,7 @@ def get_radial_distribution_gpu(
     i_centers, j_centers = _find_centers_gpu(labels_gpu, d_to_edge, unique_labels)
 
     # Create coordinate grids
-    i_grid, j_grid = cp.mgrid[0:labels_gpu.shape[0], 0:labels_gpu.shape[1]]
+    i_grid, j_grid = cp.mgrid[0 : labels_gpu.shape[0], 0 : labels_gpu.shape[1]]
 
     # Initialize arrays for distance from center
     d_from_center = cp.zeros_like(labels_gpu, dtype=cp.float64)
@@ -171,7 +167,7 @@ def get_radial_distribution_gpu(
 
         di = i_grid[mask] - i_centers[idx]
         dj = j_grid[mask] - j_centers[idx]
-        d_from_center[mask] = cp.sqrt(di.astype(cp.float64)**2 + dj.astype(cp.float64)**2)
+        d_from_center[mask] = cp.sqrt(di.astype(cp.float64) ** 2 + dj.astype(cp.float64) ** 2)
 
     # Compute normalized distance
     good_mask = labels_gpu > 0
@@ -242,10 +238,7 @@ def get_radial_distribution_gpu(
 
 
 def get_radial_zernikes_gpu(
-    labels: np.ndarray,
-    pixels: np.ndarray,
-    zernike_degree: int = 9,
-    use_gpu: bool | None = None
+    labels: np.ndarray, pixels: np.ndarray, zernike_degree: int = 9, use_gpu: bool | None = None
 ) -> dict[str, np.ndarray]:
     """
     GPU-accelerated radial Zernike features.
@@ -273,6 +266,7 @@ def get_radial_zernikes_gpu(
 
     if not use_gpu:
         from cp_measure.core.measureobjectintensitydistribution import get_radial_zernikes
+
         return get_radial_zernikes(labels, pixels, zernike_degree)
 
     labels_gpu = to_gpu(labels)
@@ -343,11 +337,12 @@ def get_radial_zernikes_gpu(
                         result *= i
                     return result
 
-                coef = ((-1)**k * factorial(n - k) /
-                        (factorial(k) *
-                         factorial((n + m) // 2 - k) *
-                         factorial((n - m) // 2 - k)))
-                R += coef * rho**(n - 2*k)
+                coef = (
+                    (-1) ** k
+                    * factorial(n - k)
+                    / (factorial(k) * factorial((n + m) // 2 - k) * factorial((n - m) // 2 - k))
+                )
+                R += coef * rho ** (n - 2 * k)
 
             # Complex Zernike
             Z_real = R * cp.cos(m * theta)
@@ -364,8 +359,3 @@ def get_radial_zernikes_gpu(
             results[f"{M_CATEGORY}_ZernikePhase_{n}_{m}"][obj_idx] = phase
 
     return ensure_numpy(results)
-
-
-# Aliases for backward compatibility
-get_radial_distribution = get_radial_distribution_gpu
-get_radial_zernikes = get_radial_zernikes_gpu

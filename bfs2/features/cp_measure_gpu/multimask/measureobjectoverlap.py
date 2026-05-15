@@ -7,7 +7,6 @@ This module provides CuPy-based GPU acceleration for overlap analysis:
 - Earth Mover's Distance (EMD)
 """
 
-
 import numpy as np
 
 from ..backend import (
@@ -19,10 +18,7 @@ if GPU_AVAILABLE:
     import cupy as cp
 
 
-def _compute_overlap_stats_gpu(
-    ground_truth: "cp.ndarray",
-    test: "cp.ndarray"
-) -> tuple[float, float, float]:
+def _compute_overlap_stats_gpu(ground_truth: "cp.ndarray", test: "cp.ndarray") -> tuple[float, float, float]:
     """
     Compute precision, recall, and F-factor for overlap.
 
@@ -56,10 +52,7 @@ def _compute_overlap_stats_gpu(
     return precision, recall, f_factor
 
 
-def _compute_rand_index_gpu(
-    ground_truth: "cp.ndarray",
-    test: "cp.ndarray"
-) -> tuple[float, float]:
+def _compute_rand_index_gpu(ground_truth: "cp.ndarray", test: "cp.ndarray") -> tuple[float, float]:
     """
     Compute Rand Index and Adjusted Rand Index on GPU.
 
@@ -115,13 +108,13 @@ def _compute_rand_index_gpu(
 
     # Compute sums
     a = cp.sum(contingency**2)
-    sum_gt = cp.sum(contingency.sum(axis=1)**2)
-    sum_test = cp.sum(contingency.sum(axis=0)**2)
+    sum_gt = cp.sum(contingency.sum(axis=1) ** 2)
+    sum_test = cp.sum(contingency.sum(axis=0) ** 2)
 
     n_pairs = n * (n - 1) / 2
 
     # Rand index
-    rand_index = float((a - n) / 2 + (n_pairs - sum_gt/2 - sum_test/2 + a/2)) / n_pairs
+    rand_index = float((a - n) / 2 + (n_pairs - sum_gt / 2 - sum_test / 2 + a / 2)) / n_pairs
 
     # Adjusted Rand Index
     expected = float(sum_gt * sum_test) / (4 * n_pairs**2) if n_pairs > 0 else 0
@@ -136,11 +129,7 @@ def _compute_rand_index_gpu(
     return rand_index, adjusted_rand
 
 
-def _compute_emd_approximation_gpu(
-    source: "cp.ndarray",
-    destination: "cp.ndarray",
-    n_points: int = 50
-) -> float:
+def _compute_emd_approximation_gpu(source: "cp.ndarray", destination: "cp.ndarray", n_points: int = 50) -> float:
     """
     Compute approximate Earth Mover's Distance using K-means representative points.
 
@@ -163,7 +152,7 @@ def _compute_emd_approximation_gpu(
     dest_coords = cp.column_stack(cp.where(destination > 0))
 
     if len(source_coords) == 0 or len(dest_coords) == 0:
-        return float('nan')
+        return float("nan")
 
     # Sample points if too many
     if len(source_coords) > n_points:
@@ -189,7 +178,7 @@ def _compute_emd_approximation_gpu(
 
     for i in range(n_source):
         # Find closest destination point
-        dists = cp.sqrt(cp.sum((dest_points - source_points[i])**2, axis=1))
+        dists = cp.sqrt(cp.sum((dest_points - source_points[i]) ** 2, axis=1))
 
         # Weight by remaining capacity
         weighted_dists = dists / (dest_weights + 1e-10)
@@ -206,10 +195,7 @@ def _compute_emd_approximation_gpu(
 
 
 def measureobjectoverlap_gpu(
-    ground_truth: np.ndarray,
-    test: np.ndarray,
-    compute_emd: bool = False,
-    use_gpu: bool | None = None
+    ground_truth: np.ndarray, test: np.ndarray, compute_emd: bool = False, use_gpu: bool | None = None
 ) -> dict[str, float]:
     """
     GPU-accelerated object overlap measurements.
@@ -237,6 +223,7 @@ def measureobjectoverlap_gpu(
 
     if not use_gpu:
         from cp_measure.multimask.measureobjectoverlap import measureobjectoverlap
+
         return measureobjectoverlap(ground_truth, test, compute_emd)
 
     gt_gpu = to_gpu(ground_truth)
@@ -246,19 +233,19 @@ def measureobjectoverlap_gpu(
 
     # Precision, Recall, F-factor
     precision, recall, f_factor = _compute_overlap_stats_gpu(gt_gpu, test_gpu)
-    results['Precision'] = precision
-    results['Recall'] = recall
-    results['F-factor'] = f_factor
+    results["Precision"] = precision
+    results["Recall"] = recall
+    results["F-factor"] = f_factor
 
     # Rand Index
     rand_index, adjusted_rand = _compute_rand_index_gpu(gt_gpu, test_gpu)
-    results['RandIndex'] = rand_index
-    results['AdjustedRandIndex'] = adjusted_rand
+    results["RandIndex"] = rand_index
+    results["AdjustedRandIndex"] = adjusted_rand
 
     # Earth Mover's Distance (optional, computationally expensive)
     if compute_emd:
         emd = _compute_emd_approximation_gpu(gt_gpu, test_gpu)
-        results['EarthMoversDistance'] = emd
+        results["EarthMoversDistance"] = emd
 
     # Additional metrics
     gt_binary = gt_gpu > 0
@@ -270,13 +257,9 @@ def measureobjectoverlap_gpu(
     fn = float(cp.sum(gt_binary & ~test_binary))
     tn = float(cp.sum(~gt_binary & ~test_binary))
 
-    results['TruePositiveRate'] = tp / (tp + fn) if (tp + fn) > 0 else 0
-    results['FalsePositiveRate'] = fp / (fp + tn) if (fp + tn) > 0 else 0
-    results['TrueNegativeRate'] = tn / (tn + fp) if (tn + fp) > 0 else 0
-    results['FalseNegativeRate'] = fn / (fn + tp) if (fn + tp) > 0 else 0
+    results["TruePositiveRate"] = tp / (tp + fn) if (tp + fn) > 0 else 0
+    results["FalsePositiveRate"] = fp / (fp + tn) if (fp + tn) > 0 else 0
+    results["TrueNegativeRate"] = tn / (tn + fp) if (tn + fp) > 0 else 0
+    results["FalseNegativeRate"] = fn / (fn + tp) if (fn + tp) > 0 else 0
 
     return results
-
-
-# Alias for backward compatibility
-measureobjectoverlap = measureobjectoverlap_gpu

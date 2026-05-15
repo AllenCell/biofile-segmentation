@@ -443,7 +443,3 @@ def measureobjectneighbors_gpu(
         "SecondClosestDistance": to_cpu(second_closest),
         "AngleBetweenNeighbors": to_cpu(angle_between),
     }
-
-
-# Alias for backward compatibility
-measureobjectneighbors = measureobjectneighbors_gpu

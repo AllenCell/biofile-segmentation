@@ -778,7 +778,7 @@ def main():
         print(f"[CP3 Runner] Unknown compression '{args.compression}', using zstd", flush=True)
         compression = "zstd"
 
-    # Helper to get per-channel params (falls back to legacy if per-channel not set)
+    # Falls back to legacy (non per-channel) attrs if per-channel not set.
     def get_channel_params(ch: int):
         raw_max = getattr(args, f"ch{ch}_raw_max", args.raw_max)
         out_min = getattr(args, f"ch{ch}_out_min", args.out_min)

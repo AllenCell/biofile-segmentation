@@ -120,7 +120,7 @@ def clear_br_qc_tracking() -> None:
 
 # Import debug utilities
 try:
-    from ..utils.debug_utils import BatchProgressLogger, PerformanceTimer, log_array_operation, log_file_io, log_step
+    from ..utils.debug_utils import PerformanceTimer, log_array_operation, log_file_io, log_step
 except ImportError:
     # Fallback if debug_utils not available
     def log_step(msg, debug_mode=True):
@@ -141,16 +141,6 @@ except ImportError:
 
         def __exit__(self, *args):
             return False
-
-    class BatchProgressLogger:
-        def __init__(self, *args, **kwargs):
-            pass
-
-        def update(self, *args):
-            pass
-
-        def finish(self):
-            pass
 
 
 # =============================================================================
@@ -314,7 +304,7 @@ def extract_acquisition_date(file_path: Path) -> datetime | None:
     try:
         mtime = file_path.stat().st_mtime
         return datetime.fromtimestamp(mtime)
-    except Exception:
+    except OSError:
         return None
 
 

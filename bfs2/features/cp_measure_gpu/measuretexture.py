@@ -836,7 +836,3 @@ def get_texture_gpu(
 
     # Single batch GPU→CPU transfer
     return ensure_numpy(results)
-
-
-# Alias for backward compatibility
-get_texture = get_texture_gpu
