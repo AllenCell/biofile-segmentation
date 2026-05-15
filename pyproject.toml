@@ -110,8 +110,10 @@ dependencies = [
 
 [project.optional-dependencies]
 # GPU acceleration (CUDA 13.x)
+# Pinned to match install/requirements/requirements.txt lockfile so that
+# Docker images and installers use identical CuPy versions.
 gpu = [
-    "cupy-cuda13x>=14.0",
+    "cupy-cuda13x==14.0.1",
     "cuda-pathfinder>=1.5",
     "torch>=2.11",
     "torchvision>=0.26",
@@ -120,7 +122,7 @@ gpu = [
 
 # Alternative: GPU acceleration (CUDA 12.x)
 gpu-cuda12 = [
-    "cupy-cuda12x>=14.0",
+    "cupy-cuda12x==14.0.1",
     "cuda-pathfinder>=1.5",
     "torch>=2.11",
     "torchvision>=0.26",
