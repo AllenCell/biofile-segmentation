@@ -263,6 +263,276 @@ def test_extract_roi_source_volume_3d_passthrough():
     assert result is vol
 
 
+def _make_uniform_background_with_sparse_signal(seed: int = 0):
+    """Build a volume whose background MAD is ~0 (triggers the MAD-too-small
+    fallback) with a small bright region that both Otsu and the hardcoded 97th
+    percentile would clip aggressively."""
+    rng = np.random.default_rng(seed)
+    volume = np.full((32, 128, 128), 100, dtype=np.uint16)  # flat background -> MAD=0
+    # Broad dim tissue ring (the "cell edges") at modest intensity
+    volume[4:28, 20:108, 20:108] += rng.integers(1000, 2000, size=(24, 88, 88), dtype=np.uint16)
+    # Sparse bright core
+    volume[8:24, 50:78, 50:78] += rng.integers(20000, 30000, size=(16, 28, 28), dtype=np.uint16)
+    return volume
+
+
+@pytest.mark.unit
+def test_calculate_robust_threshold_uses_user_percentile_in_mad_fallback():
+    """When MAD is too small, the user's roi_percentile_value should control
+    the percentile threshold instead of the hardcoded 97th-percentile start."""
+    from bfs2.segmentation.roi_detection import calculate_robust_threshold
+
+    volume = _make_uniform_background_with_sparse_signal(seed=1)
+
+    # Default (no user value) -> hardcoded safety list starting at 97
+    _, _, debug_default = calculate_robust_threshold(volume, verbose=False)
+    assert debug_default["mad_too_small"] is True
+    assert debug_default["percentile_used"] in (97.0, 98.0, 99.0, 99.5)
+
+    # User override -> user's value wins
+    _, _, debug_user = calculate_robust_threshold(volume, verbose=False, roi_percentile_value=50.0)
+    assert debug_user["mad_too_small"] is True
+    assert debug_user["percentile_used"] == 50.0
+    # 50th percentile on a flat-background volume should be much lower than the
+    # 97th-percentile default, confirming the threshold actually moved.
+    assert debug_user["percentile_threshold"] < debug_default["percentile_threshold"]
+
+
+@pytest.mark.unit
+def test_calculate_optimal_threshold_forwards_user_percentile_to_robust():
+    """calculate_optimal_threshold(method='robust', roi_percentile_value=X)
+    must thread X down into the robust threshold computation."""
+    from bfs2.segmentation.roi_detection import (
+        calculate_optimal_threshold,
+        calculate_robust_threshold,
+    )
+
+    volume = _make_uniform_background_with_sparse_signal(seed=2)
+
+    thr_user = calculate_optimal_threshold(volume, method="robust", roi_percentile_value=50.0)
+    # Compare to direct call with same arg: should land in the same ballpark
+    # (both routes honor the user value).
+    thr_direct, _, _ = calculate_robust_threshold(volume, verbose=False, roi_percentile_value=50.0)
+    assert thr_user == pytest.approx(thr_direct)
+
+    # And distinct from the hardcoded-fallback result
+    thr_default = calculate_optimal_threshold(volume, method="robust")
+    assert thr_user != pytest.approx(thr_default)
+
+
+@pytest.mark.unit
+def test_orchestrator_roi_viz_uses_detection_channel():
+    """Regression guard for the ROI visualization channel mismatch bug.
+
+    The orchestrator previously hardcoded `nuclei_vol` and the nuclei channel
+    suffix (`_C1_`) for the ROI visualization PNG, even when ROI detection was
+    configured to use a different channel. Verify the source now:
+      (a) passes `_roi_primary_vol` to `visualize_roi` and `roi_subvol`
+      (b) builds the channel suffix from `_roi_ch_idx`
+    """
+    from pathlib import Path
+
+    src = (Path(__file__).resolve().parents[2] / "bfs2" / "segmentation" / "orchestrator.py").read_text()
+
+    # The fix: viz volume and subvolume must come from _roi_primary_vol
+    assert "volume=_roi_primary_vol" in src, "visualize_roi(volume=...) must use _roi_primary_vol, not nuclei_vol"
+    assert "_roi_primary_vol[z_min:z_max" in src, "roi_subvol must be sliced from _roi_primary_vol, not nuclei_vol"
+
+    # The fix: channel suffix derived from detection channel index
+    assert 'channel_suffix = f"_C{_roi_ch_idx}"' in src, (
+        "channel_suffix must be derived from _roi_ch_idx (the ROI detection "
+        "channel), not parsed from the nuclei filename"
+    )
+
+    # The fix: the log message should include the detection channel so ops can
+    # audit which channel was actually rendered from the log alone.
+    assert 'f"Generating ROI visualization (C{_roi_ch_idx})' in src, (
+        "ROI viz log message must include the detection channel index"
+    )
+
+
+@pytest.mark.unit
+def test_validate_roi_percentile_value_accepts_valid_range():
+    """Values on the [0, 100] closed interval are accepted and returned as float."""
+    from bfs2.segmentation.roi_detection import _validate_roi_percentile_value
+
+    assert _validate_roi_percentile_value(0) == 0.0
+    assert _validate_roi_percentile_value(0.0) == 0.0
+    assert _validate_roi_percentile_value(50) == 50.0
+    assert _validate_roi_percentile_value(99.5) == 99.5
+    assert _validate_roi_percentile_value(100) == 100.0
+    # Return type is always float, even for int input
+    assert isinstance(_validate_roi_percentile_value(50), float)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "bad_value",
+    [
+        -0.1,
+        -1.0,
+        100.1,
+        101.0,
+        float("nan"),
+        float("inf"),
+        float("-inf"),
+    ],
+)
+def test_validate_roi_percentile_value_rejects_out_of_range(bad_value):
+    """Out-of-range / non-finite values raise ValueError with a helpful message."""
+    from bfs2.segmentation.roi_detection import _validate_roi_percentile_value
+
+    with pytest.raises(ValueError, match=r"roi_percentile_value must be a finite percentile in \[0, 100\]"):
+        _validate_roi_percentile_value(bad_value)
+
+
+@pytest.mark.unit
+def test_validate_roi_percentile_value_rejects_non_numeric():
+    """A non-numeric value (e.g. a string that can't parse) raises ValueError."""
+    from bfs2.segmentation.roi_detection import _validate_roi_percentile_value
+
+    with pytest.raises(ValueError, match=r"roi_percentile_value must be a finite percentile in \[0, 100\]"):
+        _validate_roi_percentile_value("not-a-number")
+
+
+@pytest.mark.unit
+def test_calculate_robust_threshold_rejects_invalid_percentile():
+    """An out-of-range user percentile in the MAD-too-small branch surfaces as a
+    clear ValueError rather than silently falling through to the 95th-percentile
+    fallback."""
+    from bfs2.segmentation.roi_detection import calculate_robust_threshold
+
+    volume = _make_uniform_background_with_sparse_signal(seed=3)
+
+    with pytest.raises(ValueError, match=r"roi_percentile_value must be a finite percentile in \[0, 100\]"):
+        calculate_robust_threshold(volume, verbose=False, roi_percentile_value=150.0)
+
+    with pytest.raises(ValueError, match=r"roi_percentile_value must be a finite percentile in \[0, 100\]"):
+        calculate_robust_threshold(volume, verbose=False, roi_percentile_value=float("nan"))
+
+
+@pytest.mark.unit
+def test_compute_robust_threshold_cp_rejects_invalid_percentile():
+    """The GPU-branch robust threshold must validate user percentile the same
+    way as its CPU twin — *before* importing CuPy, so bad config surfaces even
+    on CPU-only test machines.
+    """
+    from bfs2.segmentation.roi_detection import _compute_robust_threshold_cp
+
+    # A dummy array-like is fine because validation runs first. Using a real
+    # numpy array so ``vol_gpu[::3, ::4, ::4]`` wouldn't crash if reached.
+    dummy_vol = np.zeros((4, 4, 4), dtype=np.uint16)
+
+    with pytest.raises(ValueError, match=r"roi_percentile_value must be a finite percentile in \[0, 100\]"):
+        _compute_robust_threshold_cp(dummy_vol, roi_percentile_value=-5.0)
+
+
+@pytest.mark.unit
+def test_detect_roi_gpu_exception_fallback_preserves_config():
+    """When the GPU path raises before labeling, the outer exception handler
+    must forward ``method`` and ``roi_percentile_value`` into the CPU fallback
+    instead of hardcoding ``"otsu"`` / dropping the user's setting.
+    """
+    from unittest.mock import patch
+
+    from bfs2.segmentation import roi_detection
+
+    volume = _make_uniform_background_with_sparse_signal(seed=4)
+
+    captured_kwargs: dict = {}
+
+    def _fake_cpu(
+        vol,
+        threshold=None,
+        padding=(5, 8, 8),
+        min_size=100,
+        method="robust",
+        **kwargs,
+    ):
+        captured_kwargs["threshold"] = threshold
+        captured_kwargs["method"] = method
+        captured_kwargs["roi_percentile_value"] = kwargs.get("roi_percentile_value")
+        captured_kwargs["roi_top_z_include_margin"] = kwargs.get("roi_top_z_include_margin")
+        captured_kwargs["br_subtracted"] = kwargs.get("br_subtracted")
+        return (0, vol.shape[0], 0, vol.shape[1], 0, vol.shape[2])
+
+    # Force CuPy import to fail -> outer except handler runs the CPU fallback.
+    # Patching builtins.__import__ is the simplest way to make a conditional
+    # ``import cupy`` inside detect_roi_gpu raise.
+    real_import = __builtins__["__import__"] if isinstance(__builtins__, dict) else __builtins__.__import__
+
+    def _import_raising_cupy(name, *args, **kwargs):
+        if name == "cupy":
+            raise RuntimeError("simulated GPU failure")
+        return real_import(name, *args, **kwargs)
+
+    with patch.object(roi_detection, "detect_roi_connected_components", side_effect=_fake_cpu):
+        with patch("builtins.__import__", side_effect=_import_raising_cupy):
+            result = roi_detection.detect_roi_gpu(
+                volume,
+                method="robust",
+                roi_percentile_value=50.0,
+                roi_top_z_include_margin=3,
+                br_subtracted=True,
+            )
+
+    assert result is not None, "CPU fallback should return an ROI"
+    # The outer except now preserves the caller's method and percentile (the
+    # bug before this fix was that it hardcoded ``"otsu"`` and dropped
+    # ``roi_percentile_value`` entirely).
+    assert captured_kwargs["method"] == "robust"
+    assert captured_kwargs["roi_percentile_value"] == 50.0
+    assert captured_kwargs["roi_top_z_include_margin"] == 3
+    assert captured_kwargs["br_subtracted"] is True
+    # threshold stays None on this path because the exception fired before thr
+    # was computed — the CPU fallback must recompute it consistently.
+    assert captured_kwargs["threshold"] is None
+
+
+@pytest.mark.unit
+def test_detect_roi_smart_forwards_percentile_on_import_error():
+    """``detect_roi_smart`` falls back to CPU when CuPy isn't importable and
+    must forward the user's ``roi_percentile_value`` instead of dropping it.
+    """
+    from unittest.mock import patch
+
+    from bfs2.segmentation import roi_detection
+
+    volume = _make_uniform_background_with_sparse_signal(seed=5)
+    captured: dict = {}
+
+    def _fake_cpu(
+        vol,
+        threshold=None,
+        padding=(5, 8, 8),
+        min_size=100,
+        method="robust",
+        **kwargs,
+    ):
+        captured["roi_percentile_value"] = kwargs.get("roi_percentile_value")
+        captured["method"] = method
+        return (0, 1, 0, 1, 0, 1)
+
+    real_import = __builtins__["__import__"] if isinstance(__builtins__, dict) else __builtins__.__import__
+
+    def _import_raising_cupy(name, *args, **kwargs):
+        if name == "cupy":
+            raise ImportError("no cupy")
+        return real_import(name, *args, **kwargs)
+
+    with patch.object(roi_detection, "detect_roi_connected_components", side_effect=_fake_cpu):
+        with patch("builtins.__import__", side_effect=_import_raising_cupy):
+            roi_detection.detect_roi_smart(
+                volume,
+                gpu_roi_detection=True,
+                method="percentile",
+                roi_percentile_value=42.0,
+            )
+
+    assert captured["method"] == "percentile"
+    assert captured["roi_percentile_value"] == 42.0
+
+
 @pytest.mark.gpu
 @pytest.mark.skipif(True, reason="Requires CuPy - optional GPU test")
 def test_gpu_roi_detection():

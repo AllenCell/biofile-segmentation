@@ -949,58 +949,76 @@ def render_channels_tab(params: dict):
         feat_input_source_display = [display for display, _ in merged]
         feat_input_source_options = [dir_name for _, dir_name in merged]
 
-    # Get current selection from params
-    current_feat_input = get_param(params, "feat_input_source", "")
+    # Get current selection from params (pipe-delimited for multi-select; comma/single for legacy)
+    current_feat_input_raw = get_param(params, "feat_input_source", "")
+    if "|" in current_feat_input_raw:
+        current_feat_inputs = [s.strip() for s in current_feat_input_raw.split("|") if s.strip()]
+    elif current_feat_input_raw:
+        current_feat_inputs = [current_feat_input_raw.strip()]
+    else:
+        current_feat_inputs = []
 
     # Handle empty or "Auto" selection
-    if not current_feat_input or current_feat_input == "Auto (use latest preprocessing)":
+    if not current_feat_inputs or current_feat_inputs == ["Auto (use latest preprocessing)"]:
         if available_preproc_dirs:
             # If crop is enabled, prefer cropped version; otherwise use last (most processed)
             if crop_enabled:
-                # Find a cropped version
                 cropped_options = [opt for opt in feat_input_source_options if "_Crop" in opt or "Crop" in opt]
                 if cropped_options:
-                    current_feat_input = cropped_options[-1]  # Use last cropped option
+                    current_feat_inputs = [cropped_options[-1]]
                 else:
-                    current_feat_input = feat_input_source_options[-1]
+                    current_feat_inputs = [feat_input_source_options[-1]]
             else:
-                # Find a non-cropped version
                 non_cropped = [opt for opt in feat_input_source_options if "_Crop" not in opt and "Crop" not in opt]
                 if non_cropped:
-                    current_feat_input = non_cropped[-1]
+                    current_feat_inputs = [non_cropped[-1]]
                 else:
-                    current_feat_input = feat_input_source_options[-1]
+                    current_feat_inputs = [feat_input_source_options[-1]]
 
-    # Find index of current selection
-    try:
-        if current_feat_input in feat_input_source_options:
-            current_index = feat_input_source_options.index(current_feat_input)
-        else:
-            current_index = len(feat_input_source_options) - 1 if feat_input_source_options else 0
-    except (ValueError, IndexError):
-        current_index = 0
+    # Map current dir_name selections to display labels for multiselect default
+    dir_to_display = {dn: disp for disp, dn in zip(feat_input_source_display, feat_input_source_options)}
+    default_displays = [dir_to_display[dn] for dn in current_feat_inputs if dn in dir_to_display]
+    # If saved selection no longer matches available options, fall back to last option
+    if not default_displays and feat_input_source_display:
+        default_displays = [feat_input_source_display[-1]]
 
-    # Dropdown selector
-    feat_input_source_selected_display = st.selectbox(
-        "Feature Extraction Input Source",
+    # Guard against stale widget state referencing options that no longer exist
+    widget_key = "feat_input_source_display"
+    if widget_key in st.session_state:
+        existing = st.session_state[widget_key]
+        if not isinstance(existing, list) or not all(opt in feat_input_source_display for opt in existing):
+            del st.session_state[widget_key]
+
+    # Multi-select: extract features from one or more preprocessing input sources
+    feat_input_source_selected_displays = st.multiselect(
+        "Feature Extraction Input Source(s)",
         options=feat_input_source_display,
-        index=current_index,
-        key="feat_input_source_display",
-        help="Select which preprocessing output directory to use for feature extraction",
+        default=default_displays,
+        key=widget_key,
+        help=(
+            "Select one or more preprocessing outputs. Feature extraction will run once per "
+            "source, saving each table with the source name as a prefix."
+        ),
     )
 
-    # Get actual directory name from selection
-    if feat_input_source_selected_display in feat_input_source_display:
-        selected_idx = feat_input_source_display.index(feat_input_source_selected_display)
-        feat_input_source = feat_input_source_options[selected_idx]
-    else:
-        feat_input_source = "Raw"
+    # Map display labels back to directory names
+    display_to_dir = dict(zip(feat_input_source_display, feat_input_source_options))
+    feat_input_source_list = [display_to_dir[d] for d in feat_input_source_selected_displays if d in display_to_dir]
 
-    # Save selection
+    # Persist only real project-relative source paths; empty when nothing selected
+    if not feat_input_source_list:
+        feat_input_source = ""
+    elif len(feat_input_source_list) == 1:
+        feat_input_source = feat_input_source_list[0]
+    else:
+        feat_input_source = "|".join(feat_input_source_list)
     if feat_input_source != get_param(params, "feat_input_source", ""):
         set_param("feat_input_source", feat_input_source, save=True)
 
-    st.caption(f"Using directory: `{feat_input_source}/`")
+    if len(feat_input_source_list) == 1:
+        st.caption(f"Using directory: `{feat_input_source_list[0]}/`")
+    else:
+        st.caption("Using directories: " + ", ".join(f"`{dn}/`" for dn in feat_input_source_list))
 
     # ==================== MASK SELECTION ====================
     st.divider()
@@ -1129,8 +1147,10 @@ def render_channels_tab(params: dict):
     channel_count = get_param(params, "channel_count", 0)
 
     # If we have a selected input source, detect channels from files
-    if feat_input_source and channel_count == 0:
-        input_dir = project_root / feat_input_source
+    # Use the first selected source for channel detection (all sources should share channels)
+    _primary_feat_input = feat_input_source_list[0] if feat_input_source_list else ""
+    if _primary_feat_input and channel_count == 0:
+        input_dir = project_root / _primary_feat_input
         if input_dir.exists():
             import re
 
@@ -1572,33 +1592,52 @@ def run_features_action(params: dict):
 
     project_root = Path(get_state("project_root", "project"))
 
-    # Get input source (preprocessing directory)
-    feat_input_source = get_param(params, "feat_input_source", "")
-    if not feat_input_source:
+    # Get input source(s) (preprocessing directory) — supports multi-select via "|"-delimited values
+    feat_input_source_raw = get_param(params, "feat_input_source", "")
+    if "|" in feat_input_source_raw:
+        feat_input_sources = [s.strip() for s in feat_input_source_raw.split("|") if s.strip()]
+    elif feat_input_source_raw:
+        feat_input_sources = [feat_input_source_raw.strip()]
+    else:
+        feat_input_sources = []
+
+    if not feat_input_sources:
         # Try to auto-detect
         available_preproc = scan_preprocessing_directories(project_root)
         if available_preproc:
-            feat_input_source = available_preproc[-1][1]  # Use last (most processed)
+            feat_input_sources = [available_preproc[-1][1]]  # Use last (most processed)
         else:
             st.error("No preprocessing output found. Please run preprocessing first.")
             return
 
-    raw_dir = project_root / feat_input_source
-    if not raw_dir.exists():
-        # Auto-discover: scan for any existing preprocessing output
-        available_preproc = scan_preprocessing_directories(project_root)
-        if available_preproc:
-            # Use the last (most processed) available source
-            _resolved_display, _resolved_dir = available_preproc[-1]
-            raw_dir = project_root / _resolved_dir
-            st.caption(f"Input source `{feat_input_source}/` pending — using available: `{_resolved_dir}/`")
-            feat_input_source = _resolved_dir
-        else:
-            st.caption(f"Input source pending: `{feat_input_source}/`")
+    # Resolve each source to a (source_name, raw_dir) pair, auto-falling back to available
+    # preprocessing outputs only when a single source is selected (multi-select preserves
+    # the user's explicit list and defers to the pending check below).
+    source_jobs: list[tuple[str, Path]] = []
+    if len(feat_input_sources) == 1:
+        feat_input_source = feat_input_sources[0]
+        raw_dir = project_root / feat_input_source
+        if not raw_dir.exists():
+            available_preproc = scan_preprocessing_directories(project_root)
+            if available_preproc:
+                _resolved_display, _resolved_dir = available_preproc[-1]
+                raw_dir = project_root / _resolved_dir
+                st.caption(f"Input source `{feat_input_source}/` pending — using available: `{_resolved_dir}/`")
+                feat_input_source = _resolved_dir
+            else:
+                st.caption(f"Input source pending: `{feat_input_source}/`")
+        source_jobs.append((feat_input_source, raw_dir))
+    else:
+        for src in feat_input_sources:
+            source_jobs.append((src, project_root / src))
 
-    _raw_pending = not raw_dir.exists()
-    if not _raw_pending:
-        st.info(f"Using input source: `{feat_input_source}/`")
+    _existing_sources = [name for name, rd in source_jobs if rd.exists()]
+    if _existing_sources:
+        st.info(f"Using {len(_existing_sources)} input source(s): {', '.join(_existing_sources)}")
+
+    # Representative values used by downstream channel detection (channels should be identical across sources)
+    feat_input_source = source_jobs[0][0]
+    raw_dir = source_jobs[0][1]
 
     # Get selected masks
     masks_selected_str = get_param(params, "feat_masks_selected", "")
@@ -1723,8 +1762,9 @@ def run_features_action(params: dict):
     # --- Validate paths exist before running ---
     # Parameters have been saved; now check if we can actually execute.
     _missing = []
-    if _raw_pending:
-        _missing.append(f"Input source: {feat_input_source}")
+    for _src_name, _src_dir in source_jobs:
+        if not _src_dir.exists():
+            _missing.append(f"Input source: {_src_name}")
     for dir_name, mask_dir, _, _ in valid_masks:
         if not mask_dir.exists():
             _missing.append(f"Mask: {dir_name}")
@@ -1733,18 +1773,27 @@ def run_features_action(params: dict):
         st.info("Parameters saved. Run upstream pipeline stages first, then re-run features.")
         return
 
-    # Check skip existing (account for input source prefix in filename)
+    # Check skip existing (account for input source prefix in filename) per source
     if get_param(params, "feat_skip_existing", False):
         features_dir = project_root / "features"
         output_format = get_param(params, "feature_output_format", "csv")
-        source_tag = f"_{feat_input_source}" if feat_input_source else ""
-        # Check for any file matching the prefix (ignore timestamp)
         import glob as _glob
 
-        pattern = str(features_dir / f"features{source_tag}*.{output_format}")
-        if _glob.glob(pattern):
-            st.warning("Feature output exists. Skipping (disable 'Skip if exists' to override)")
+        remaining_jobs: list[tuple[str, Path]] = []
+        for _src_name, _src_dir in source_jobs:
+            source_tag = f"_{Path(_src_name).name}" if _src_name else ""
+            pattern = str(features_dir / f"features{source_tag}*.{output_format}")
+            if _glob.glob(pattern):
+                st.caption(f"Skipping `{_src_name}/` — feature output already exists.")
+            else:
+                remaining_jobs.append((_src_name, _src_dir))
+
+        if not remaining_jobs:
+            st.warning(
+                "All selected sources already have feature outputs. Skipping (disable 'Skip if exists' to override)."
+            )
             return
+        source_jobs = remaining_jobs
 
     # Build measurements list
     measurements = []
@@ -1841,134 +1890,150 @@ def run_features_action(params: dict):
             get_param(params, "feat_position_metrics", ""), valid_position_metrics, "centroid,bbox"
         )
 
-        request = FeatureRequest(
-            masks_dir=primary_mask_dir,  # Use selected masks directory
-            raw_dir=raw_dir,  # Use selected input source
-            channels=channels,
-            output_dir=project_root,
-            measurements=measurements,
-            gpu_basic_enabled=get_param(params, "feat_gpu_basic_enabled", True),
-            # Store selected masks info for multi-compartment processing
-            compartments=[{"dir": m[0], "pattern": m[2], "label": m[3] or "nuclei"} for m in valid_masks],
-            mask_pattern_nuclei=primary_mask_pattern,
-            mask_pattern_nuclei_seg=primary_mask_pattern,
-            mask_pattern_cyto=primary_mask_pattern,
-            mask_pattern_cyto_seg=primary_mask_pattern,
-            # Detailed measurement categories (sanitized)
-            basic_metrics=",".join(sanitized_basic),
-            position_metrics=",".join(sanitized_position),
-            percentiles=get_param(params, "feat_percentiles", "p25,p50,p75"),
-            shape_basic=get_param(params, "feat_shape_basic", "volume,surface_area,sphericity"),
-            shape_advanced=get_param(params, "feat_shape_advanced", "major_axis,minor_axis"),
-            # CellProfiler measurements
-            cp_enabled=get_param(params, "feat_cp_enabled", False),
-            cp_use_gpu=get_param(params, "cp_use_gpu", True),
-            # Individual measurement enable flags from checkboxes
-            cp_enable_intensity=get_param(params, "cp_enable_intensity", False),
-            cp_enable_sizeshape=get_param(params, "cp_enable_sizeshape", False),
-            cp_enable_texture=get_param(params, "cp_enable_texture", False),
-            cp_enable_granularity=get_param(params, "cp_enable_granularity", False),
-            cp_enable_neighbors=get_param(params, "cp_enable_neighbors", False),
-            cp_enable_overlap=get_param(params, "cp_enable_overlap", False),
-            cp_enable_zernike=get_param(params, "cp_enable_zernike", False),
-            cp_enable_ferret=get_param(params, "cp_enable_ferret", False),
-            cp_enable_radial_distribution=get_param(params, "cp_enable_radial_distribution", False),
-            cp_enable_radial_zernikes=get_param(params, "cp_enable_radial_zernikes", False),
-            # Colocalization enable flags
-            cp_enable_pearson=get_param(params, "cp_enable_pearson", False),
-            cp_enable_manders=get_param(params, "cp_enable_manders", False),
-            cp_enable_costes=get_param(params, "cp_enable_costes", False),
-            cp_enable_rwc=get_param(params, "cp_enable_rwc", False),
-            # Legacy feature list strings
-            cp_intensity=get_param(params, "feat_cp_intensity", "IntegratedIntensity,MeanIntensity,StdIntensity"),
-            cp_areashape=get_param(params, "feat_cp_areashape", "Area,Perimeter,FormFactor"),
-            cp_texture=get_param(params, "feat_cp_texture", ""),
-            cp_neighbors=get_param(params, "feat_cp_neighbors", ""),
-            # CellProfiler advanced parameters
-            cp_texture_scale=get_param(params, "cp_texture_scales", "3"),
-            cp_texture_gray_levels=get_param(params, "cp_texture_gray_levels", 256),
-            cp_granularity_subsample=get_param(params, "cp_granularity_subsample", 0.25),
-            cp_granularity_image_sample=get_param(params, "cp_granularity_image_sample", 0.25),
-            cp_granularity_element_size=get_param(params, "cp_granularity_element_size", 10),
-            cp_granularity_spectrum_length=get_param(params, "cp_granularity_spectrum_length", 16),
-            cp_sizeshape_advanced=get_param(params, "cp_sizeshape_advanced", True),
-            cp_sizeshape_new_features=get_param(params, "cp_sizeshape_new_features", True),
-            cp_zernike_degree=get_param(params, "cp_zernike_degree", 9),
-            cp_zernike_3d_mode=get_param(params, "cp_zernike_3d_mode", "projections"),
-            # Radial distribution parameters
-            cp_radial_scaled=get_param(params, "cp_radial_scaled", True),
-            cp_radial_bin_count=get_param(params, "cp_radial_bin_count", 4),
-            cp_radial_max_radius=get_param(params, "cp_radial_max_radius", 100),
-            # Colocalization parameters
-            cp_coloc_threshold=get_param(params, "cp_coloc_threshold", 15),
-            # Neighbor configuration
-            cp_neighbor_distance_method=get_param(params, "cp_neighbor_distance_method", "Adjacent (touching)"),
-            cp_neighbor_expand_distance=get_param(params, "cp_neighbor_expand_distance", 5),
-            cp_neighbor_mask_path=get_param(params, "cp_neighbor_mask_path", ""),
-            cp_neighbor_mask_pattern=get_param(params, "cp_neighbor_mask_pattern", ""),
-            # Additional measurements
-            calc_neighbors=get_param(params, "feat_neighbors", False),
-            n_neighbors=get_param(params, "feat_n_neighbors", 5),
-            calc_radial=get_param(params, "feat_radial", False),
-            n_rings=get_param(params, "feat_n_rings", 5),
-            # Channel settings
-            all_channels=get_param(params, "feat_all_channels", True),
-            selected_channels=get_param(params, "feat_selected_channels", ""),
-            selected_channel_indices=get_param(params, "feat_selected_channel_indices", ""),
-            normalize_channel=get_param(params, "feat_normalize_channel", True),
-            channel_prefix=get_param(params, "feat_channel_prefix", True),
-            # Timepoint range
-            all_timepoints=get_param(params, "feat_all_timepoints", True),
-            start_timepoint=get_param(params, "feat_start_tp", 0),
-            end_timepoint=get_param(params, "feat_end_tp", -1),
-            timepoint_step=get_param(params, "feat_tp_step", 1),
-            # Physical calibration
-            voxel_xy_um=get_param(params, "voxel_xy_um", None),
-            voxel_z_um=get_param(params, "voxel_z_um", None),
-            physical_units=get_param(params, "feat_physical_units", True),
-            # Processing options
-            use_gpu=get_param(params, "feature_use_gpu", True),
-            gpu_device=_parse_primary_gpu(get_param(params, "feat_gpu_device", "auto")),
-            gpu_devices=_parse_gpu_devices(get_param(params, "feat_gpu_device", "auto")),
-            gpu_slots_per_device=get_param(params, "feat_gpu_slots", 2),
-            gpu_auto_tune=get_param(params, "feat_gpu_auto_tune", True),
-            gpu_batch_size=get_param(params, "feat_gpu_batch", 10000),
-            clear_cache=get_param(params, "feat_clear_cache", True),
-            batch_size=get_param(params, "feat_chunk_size", 1000),
-            io_workers=get_param(params, "feat_io_workers", 4),
-            compute_workers=get_param(params, "feat_compute_workers", 8),
-            chunk_size=get_param(params, "feat_chunk_size", 1000),
-            prefetch=get_param(params, "feat_prefetch", 16),
-            memory_limit_gb=get_param(params, "feat_memory_limit", 16),
-            # Output options
-            output_format=get_param(params, "feature_output_format", "csv"),
-            csv_compression=get_param(params, "feat_csv_compression", "none"),
-            split_by_timepoint=get_param(params, "feat_split_tp", True),
-            split_by_scene=get_param(params, "feat_split_scene", False),
-            include_metadata=get_param(params, "feat_include_meta", True),
-            # Filename options
-            input_source=feat_input_source,
-            add_timestamp=get_param(params, "feat_output_add_timestamp", False),
-        )
+        # Run feature extraction once per selected input source. Each run produces a feature
+        # table prefixed by the source basename (handled downstream in batch_processor).
+        total_jobs = len(source_jobs)
+        any_failed = False
+        last_result = None
+        for job_idx, (src_name, src_raw_dir) in enumerate(source_jobs, start=1):
+            job_header = f"[{job_idx}/{total_jobs}] {src_name}" if total_jobs > 1 else src_name
+            status_text.markdown(f"**Starting feature extraction for `{job_header}`...**")
+            progress_bar.progress(0)
 
-        status_text.markdown("**Starting feature extraction...**")
+            request = FeatureRequest(
+                masks_dir=primary_mask_dir,  # Use selected masks directory
+                raw_dir=src_raw_dir,  # Use selected input source
+                channels=channels,
+                output_dir=project_root,
+                measurements=measurements,
+                gpu_basic_enabled=get_param(params, "feat_gpu_basic_enabled", True),
+                # Store selected masks info for multi-compartment processing
+                compartments=[{"dir": m[0], "pattern": m[2], "label": m[3] or "nuclei"} for m in valid_masks],
+                mask_pattern_nuclei=primary_mask_pattern,
+                mask_pattern_nuclei_seg=primary_mask_pattern,
+                mask_pattern_cyto=primary_mask_pattern,
+                mask_pattern_cyto_seg=primary_mask_pattern,
+                # Detailed measurement categories (sanitized)
+                basic_metrics=",".join(sanitized_basic),
+                position_metrics=",".join(sanitized_position),
+                percentiles=get_param(params, "feat_percentiles", "p25,p50,p75"),
+                shape_basic=get_param(params, "feat_shape_basic", "volume,surface_area,sphericity"),
+                shape_advanced=get_param(params, "feat_shape_advanced", "major_axis,minor_axis"),
+                # CellProfiler measurements
+                cp_enabled=get_param(params, "feat_cp_enabled", False),
+                cp_use_gpu=get_param(params, "cp_use_gpu", True),
+                # Individual measurement enable flags from checkboxes
+                cp_enable_intensity=get_param(params, "cp_enable_intensity", False),
+                cp_enable_sizeshape=get_param(params, "cp_enable_sizeshape", False),
+                cp_enable_texture=get_param(params, "cp_enable_texture", False),
+                cp_enable_granularity=get_param(params, "cp_enable_granularity", False),
+                cp_enable_neighbors=get_param(params, "cp_enable_neighbors", False),
+                cp_enable_overlap=get_param(params, "cp_enable_overlap", False),
+                cp_enable_zernike=get_param(params, "cp_enable_zernike", False),
+                cp_enable_ferret=get_param(params, "cp_enable_ferret", False),
+                cp_enable_radial_distribution=get_param(params, "cp_enable_radial_distribution", False),
+                cp_enable_radial_zernikes=get_param(params, "cp_enable_radial_zernikes", False),
+                # Colocalization enable flags
+                cp_enable_pearson=get_param(params, "cp_enable_pearson", False),
+                cp_enable_manders=get_param(params, "cp_enable_manders", False),
+                cp_enable_costes=get_param(params, "cp_enable_costes", False),
+                cp_enable_rwc=get_param(params, "cp_enable_rwc", False),
+                # Legacy feature list strings
+                cp_intensity=get_param(params, "feat_cp_intensity", "IntegratedIntensity,MeanIntensity,StdIntensity"),
+                cp_areashape=get_param(params, "feat_cp_areashape", "Area,Perimeter,FormFactor"),
+                cp_texture=get_param(params, "feat_cp_texture", ""),
+                cp_neighbors=get_param(params, "feat_cp_neighbors", ""),
+                # CellProfiler advanced parameters
+                cp_texture_scale=get_param(params, "cp_texture_scales", "3"),
+                cp_texture_gray_levels=get_param(params, "cp_texture_gray_levels", 256),
+                cp_granularity_subsample=get_param(params, "cp_granularity_subsample", 0.25),
+                cp_granularity_image_sample=get_param(params, "cp_granularity_image_sample", 0.25),
+                cp_granularity_element_size=get_param(params, "cp_granularity_element_size", 10),
+                cp_granularity_spectrum_length=get_param(params, "cp_granularity_spectrum_length", 16),
+                cp_sizeshape_advanced=get_param(params, "cp_sizeshape_advanced", True),
+                cp_sizeshape_new_features=get_param(params, "cp_sizeshape_new_features", True),
+                cp_zernike_degree=get_param(params, "cp_zernike_degree", 9),
+                cp_zernike_3d_mode=get_param(params, "cp_zernike_3d_mode", "projections"),
+                # Radial distribution parameters
+                cp_radial_scaled=get_param(params, "cp_radial_scaled", True),
+                cp_radial_bin_count=get_param(params, "cp_radial_bin_count", 4),
+                cp_radial_max_radius=get_param(params, "cp_radial_max_radius", 100),
+                # Colocalization parameters
+                cp_coloc_threshold=get_param(params, "cp_coloc_threshold", 15),
+                # Neighbor configuration
+                cp_neighbor_distance_method=get_param(params, "cp_neighbor_distance_method", "Adjacent (touching)"),
+                cp_neighbor_expand_distance=get_param(params, "cp_neighbor_expand_distance", 5),
+                cp_neighbor_mask_path=get_param(params, "cp_neighbor_mask_path", ""),
+                cp_neighbor_mask_pattern=get_param(params, "cp_neighbor_mask_pattern", ""),
+                # Additional measurements
+                calc_neighbors=get_param(params, "feat_neighbors", False),
+                n_neighbors=get_param(params, "feat_n_neighbors", 5),
+                calc_radial=get_param(params, "feat_radial", False),
+                n_rings=get_param(params, "feat_n_rings", 5),
+                # Channel settings
+                all_channels=get_param(params, "feat_all_channels", True),
+                selected_channels=get_param(params, "feat_selected_channels", ""),
+                selected_channel_indices=get_param(params, "feat_selected_channel_indices", ""),
+                normalize_channel=get_param(params, "feat_normalize_channel", True),
+                channel_prefix=get_param(params, "feat_channel_prefix", True),
+                # Timepoint range
+                all_timepoints=get_param(params, "feat_all_timepoints", True),
+                start_timepoint=get_param(params, "feat_start_tp", 0),
+                end_timepoint=get_param(params, "feat_end_tp", -1),
+                timepoint_step=get_param(params, "feat_tp_step", 1),
+                # Physical calibration
+                voxel_xy_um=get_param(params, "voxel_xy_um", None),
+                voxel_z_um=get_param(params, "voxel_z_um", None),
+                physical_units=get_param(params, "feat_physical_units", True),
+                # Processing options
+                use_gpu=get_param(params, "feature_use_gpu", True),
+                gpu_device=_parse_primary_gpu(get_param(params, "feat_gpu_device", "auto")),
+                gpu_devices=_parse_gpu_devices(get_param(params, "feat_gpu_device", "auto")),
+                gpu_slots_per_device=get_param(params, "feat_gpu_slots", 2),
+                gpu_auto_tune=get_param(params, "feat_gpu_auto_tune", True),
+                gpu_batch_size=get_param(params, "feat_gpu_batch", 10000),
+                clear_cache=get_param(params, "feat_clear_cache", True),
+                batch_size=get_param(params, "feat_chunk_size", 1000),
+                io_workers=get_param(params, "feat_io_workers", 4),
+                compute_workers=get_param(params, "feat_compute_workers", 8),
+                chunk_size=get_param(params, "feat_chunk_size", 1000),
+                prefetch=get_param(params, "feat_prefetch", 16),
+                memory_limit_gb=get_param(params, "feat_memory_limit", 16),
+                # Output options
+                output_format=get_param(params, "feature_output_format", "csv"),
+                csv_compression=get_param(params, "feat_csv_compression", "none"),
+                split_by_timepoint=get_param(params, "feat_split_tp", True),
+                split_by_scene=get_param(params, "feat_split_scene", False),
+                include_metadata=get_param(params, "feat_include_meta", True),
+                # Filename options
+                input_source=src_name,
+                add_timestamp=get_param(params, "feat_output_add_timestamp", False),
+            )
 
-        result = run_features(
-            request,
-            progress_callback=progress_callback,
-            output_callback=output_callback,
-        )
+            result = run_features(
+                request,
+                progress_callback=progress_callback,
+                output_callback=output_callback,
+            )
 
-        progress_bar.progress(1.0)
+            progress_bar.progress(1.0)
+            last_result = result
 
-        if result.success:
-            status_text.markdown("**Feature extraction complete!**")
-            st.success(f"Feature extraction complete! {result.num_objects} objects, {result.num_features} features")
-            set_state("features_result", result.to_dict())
+            if result.success:
+                status_text.markdown(f"**Feature extraction complete for `{job_header}`!**")
+                st.success(f"`{src_name}`: {result.num_objects} objects, {result.num_features} features")
+            else:
+                any_failed = True
+                status_text.markdown(f"**Feature extraction failed for `{job_header}`**")
+                st.error(f"`{src_name}` failed: {result.error_message}")
+
+        # Summarize across sources once all jobs attempted
+        if last_result is not None and not any_failed:
+            status_text.markdown("**All feature extractions complete!**")
+            set_state("features_result", last_result.to_dict())
             add_completed_stage("features")
-        else:
-            status_text.markdown("**Feature extraction failed**")
-            st.error(f"Feature extraction failed: {result.error_message}")
+        elif last_result is not None and any_failed and total_jobs > 1:
+            status_text.markdown("**Feature extraction completed with failures**")
 
     except Exception as e:
         from bfs2.utils.stop_flag import StopProcessing, clear_stop
