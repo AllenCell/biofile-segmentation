@@ -21,10 +21,10 @@ dependencies:
   - scipy>=1.17
   - scikit-image>=0.26
 
-  # PyTorch (required for Cellpose 3 denoising)
-  - pytorch>=2.11
-  - torchvision>=0.26
-  - pytorch-cuda=13.1
+  # PyTorch (required for Cellpose 3 denoising; matches main env's CUDA 13.2)
+  - pytorch==2.12.0
+  - torchvision==0.27.0
+  - pytorch-cuda=13.2
 
   # Image I/O (minimal set for denoising)
   - tifffile>=2026.2

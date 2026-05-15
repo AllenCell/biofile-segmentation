@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Zeiss 20x label-free — segmentation, cell count, 3D epithelium thickness — BFS2 workflow</title>
+<link rel="stylesheet" href="../_assets/workflow.css">
+</head>
+<body>
+
+<div class="page">
+  <main>
+    <div class="breadcrumb">
+      <a href="../home.html">Step-by-step Workflows</a>
+      <span>›</span>
+      <span>Zeiss 20x label-free — segmentation, cell count, 3D epithelium thickness</span>
+      <span class="version">v2.10.0</span>
+    </div>
+
+    <div class="eyebrow">BFS2 · training · label-free · plugin</div>
+    <h1>Zeiss 20x label-free — segmentation, cell count, 3D epithelium thickness</h1>
+
+    
+    <div class="prompt-box">
+      <span class="label">Outcome</span>
+      Run the label-free predictor against a Zeiss 20x brightfield acquisition, segment the predicted nuclei, count cells, and produce a 3D epithelium thickness map via the bundled postprocess plugin.
+    </div>
+    
+
+    <p>A workflow for label-free 3D acquisitions on a Zeiss 20x objective: predict fluorescent-equivalent nuclei from brightfield, segment the prediction, count, then run the <a href="../../PLUGINS/">epithelium-thickness plugin</a> for tissue-scale geometry.</p>
+<h2 id="what-this-recipe-gives-you">What this recipe gives you</h2>
+<ul>
+<li>A predicted nuclear-channel volume per scene (<code>preprocessed/Raw_Crop/&lt;scene&gt;_pred_nuclei.tif</code>).</li>
+<li>A 3D mask + per-cell feature table from the predicted volume.</li>
+<li>A scalar epithelium thickness map and a CSV of per-position thickness statistics produced by the plugin.</li>
+</ul>
+<h2 id="sample-expectations">Sample expectations</h2>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Expected</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>File format</td>
+<td>CZI (Zeiss native) preferred; OME-TIFF accepted</td>
+</tr>
+<tr>
+<td>Voxel size</td>
+<td>0.46 µm XY × 1.0 µm Z (typical for 20x air)</td>
+</tr>
+<tr>
+<td>Channels</td>
+<td>One brightfield channel; no fluorescence required</td>
+</tr>
+<tr>
+<td>Sample geometry</td>
+<td>Continuous epithelium (monolayer or stratified)</td>
+</tr>
+</tbody>
+</table>
+<h2 id="starter-configuration">Starter configuration</h2>
+<p><code>configs/zeiss-20x-labelfree-epithelium.csv</code> enables:</p>
+<ul>
+<li><code>label_free_enabled = True</code> with the bundled label-free model.</li>
+<li><code>seg_diameter = 22</code> — nuclei look smaller at 20x.</li>
+<li><code>pp_plugins = epithelium_thickness</code> and the plugin's required parameters.</li>
+</ul>
+<h2 id="gui-walkthrough">GUI walkthrough</h2>
+<ol>
+<li><strong>Load Data</strong> — pick the CZI, set voxel sizes, select the brightfield channel as input.</li>
+<li><strong>Preprocess</strong> — turn on label-free; black-reference and z-attenuation off (label-free predictor handles those internally).</li>
+<li><strong>Segment</strong> — run on the predicted nuclei channel; verify counts on a small ROI.</li>
+<li><strong>Features</strong> — pick the predicted channel + brightfield (intensity in BF reflects density).</li>
+<li><strong>Plugins</strong> — enable <code>epithelium_thickness</code>, set <code>thickness_xy_grid_um = 5</code>, run.</li>
+<li><strong>Save Parameters</strong> and run the rest of the dataset via <code>bfs batch</code>.</li>
+</ol>
+<h2 id="cli-alternative">CLI alternative</h2>
+<pre class="highlight"><code class="language-bash">bfs batch \
+  docs/workflows/training/configs/zeiss-20x-labelfree-epithelium.csv \
+  /path/to/project/paths_csv/file_list.csv \
+  --output-dir /path/to/project \
+  --stages preprocess,segment,features,plugins,postprocess \
+  --gpu</code></pre>
+<h2 id="verification-checklist">Verification checklist</h2>
+<ul>
+<li>[ ] <code>preprocessed/Raw_Crop/*_pred_nuclei.tif</code> exists per scene.</li>
+<li>[ ] Predicted-nuclei mean intensity is non-flat (label-free predictor produced a real prediction, not a constant).</li>
+<li>[ ] Per-scene cell counts are within the same order of magnitude as your expected biology.</li>
+<li>[ ] Plugin output <code>&lt;project&gt;/plugin_outputs/epithelium_thickness/&lt;scene&gt;.csv</code> exists.</li>
+<li>[ ] Median thickness in the plugin CSV is within ±20% of the value you expect from a quick manual measurement.</li>
+</ul>
+<h2 id="common-pitfalls">Common pitfalls</h2>
+<ul>
+<li><strong>Out-of-focus stacks</strong> — label-free models are sensitive to the focus quality of the brightfield; reject stacks with broad PSF before predicting.</li>
+<li><strong>Bubbles or debris in the well</strong> — they fool the label-free predictor into predicting nuclei. Crop the ROI to the tissue.</li>
+<li><strong>Curved sample surface</strong> — the thickness plugin assumes a near-flat XY footprint; for spheroids, switch to the <a href="../../plugins/spheroid_thickness_metrics/">spheroid thickness plugin</a>.</li>
+</ul>
+<h2 id="next-steps">Next steps</h2>
+<ul>
+<li>For organoid / spheroid samples, see <a href="../../plugins/spheroid_thickness_metrics/"><code>spheroid_thickness_metrics</code></a>.</li>
+<li>To verify on a fluorescent ground-truth acquisition, point the same recipe at a co-acquired DAPI stack and compare counts.</li>
+</ul>
+
+    <section class="changelog">
+      <h2>Changelog for this page</h2>
+      
+      <table>
+        <thead>
+          <tr><th>SHA</th><th>When</th><th>Change</th></tr>
+        </thead>
+        <tbody>
+          
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/ce4018788a5b0c96bc7cbe9ac1593bb3cae62640">ce40187</a></td>
+            <td class="when">2026-05-10</td>
+            <td>fix(docs): switch rendered HTML links to GitHub Pages + fix mike alias-type (#234)</td>
+          </tr>
+          
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/1d51be67036f658e1cb116820d2322614d880436">1d51be6</a></td>
+            <td class="when">2026-05-10</td>
+            <td>fix(docs): use htmlpreview.github.io for HTML links + harden Pages deploy (#231)</td>
+          </tr>
+          
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/ad42f0a1a5cab414728de6a09b3abef7319090d8">ad42f0a</a></td>
+            <td class="when">2026-05-10</td>
+            <td>docs(workflows): add step-by-step example workflow guides (#230)</td>
+          </tr>
+          
+        </tbody>
+      </table>
+      
+    </section>
+
+    <section class="feedback">
+      <h2>Living document</h2>
+      <p>This page evolves with user feedback. The button below opens a structured GitHub Issue with the page URL and source-version hash pre-filled — readers don't edit the workflow Markdown directly; maintainers triage the issue and update the source.</p>
+      <div class="actions">
+        
+        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/zeiss-20x-labelfree-epithelium%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/zeiss-20x-labelfree-epithelium.html&commit=ce4018788a5b0c96bc7cbe9ac1593bb3cae62640" target="_blank" rel="noopener">Suggest changes</a>
+        
+      </div>
+      
+      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/ce4018788a5b0c96bc7cbe9ac1593bb3cae62640"><code>ce40187</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
+      
+    </section>
+
+    
+  </main>
+
+  
+</div>
+
+
+</body>
+</html>

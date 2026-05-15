@@ -8,6 +8,7 @@ BFS2 is a GPU-accelerated bioimage analysis pipeline for 3D+time microscopy data
 
 - **[Installation Guide](installation.md)** - Detailed setup for all platforms
 - **[Quick Start Tutorial](quickstart.md)** - GUI-to-headless workflow
+- **[Step-by-Step Workflows](workflows/index.md)** - End-to-end walkthroughs of the five primary workflows
 - **[CLI Usage](cli.md)** - Batch mode, CSV-backed standalone parity mode, and direct CLI commands
 - **[Parameter Guide](BFS2_Parameter_Guide.md)** - Parameter reference and tuning notes
 - **[Troubleshooting](troubleshooting.md)** - Common issues and fixes

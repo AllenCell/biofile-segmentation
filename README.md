@@ -114,6 +114,36 @@ The installer automates the entire setup process:
 
 > **Other install methods** (install scripts, manual uv, conda): See the **[Installation Guide](docs/installation.md)** for all options.
 
+### Step-by-Step Workflows
+
+End-to-end walkthroughs of every primary BFS2 workflow — pick one and follow it click-by-click or copy-paste. Each ships as both Markdown (which GitHub renders inline below) and a styled HTML page (served from the GitHub Pages site so you can preview the design-system version without cloning).
+
+**Generic pipelines**
+
+| Workflow | Markdown | Rendered HTML |
+|---|---|---|
+| Workflows overview | [view](docs/workflows/index.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/home.html) |
+| GUI to Headless Batch | [view](docs/workflows/gui-to-batch.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/gui-to-batch.html) |
+| Single-File Pipeline | [view](docs/workflows/single-file-pipeline.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/single-file-pipeline.html) |
+| Individual Stages and Resume | [view](docs/workflows/individual-stages-resume.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/individual-stages-resume.html) |
+| Direct CLI (no CSV) | [view](docs/workflows/direct-cli.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/direct-cli.html) |
+| Python API and FastAPI Service | [view](docs/workflows/python-api-and-service.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/python-api-and-service.html) |
+
+**Modality-specific training recipes**
+
+| Recipe | Markdown | Rendered HTML |
+|---|---|---|
+| Training overview and progress board | [view](docs/workflows/training/index.md) | [progress board](https://allencell.github.io/biofile-segmentation/latest/workflows/training/board.html) |
+| 40x 3D spinning-disk confocal — segmentation and tracking | [view](docs/workflows/training/40x-spinning-disk-seg-track.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/training/40x-spinning-disk-seg-track.html) |
+| Cell mitotic classification | [view](docs/workflows/training/mitotic-classification.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/training/mitotic-classification.html) |
+| Zeiss 20x label-free — segmentation, cell count, 3D epithelium thickness | [view](docs/workflows/training/zeiss-20x-labelfree-epithelium.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/training/zeiss-20x-labelfree-epithelium.html) |
+| Lattice light sheet — segmentation and tracking | [view](docs/workflows/training/lls-seg-track.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/training/lls-seg-track.html) |
+| 3D fixed-cell immunostain analysis | [view](docs/workflows/training/fixed-cell-immunostain.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/training/fixed-cell-immunostain.html) |
+| 3D segmentation and cell sorting plugin | [view](docs/workflows/training/seg-cell-sorting-plugin.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/training/seg-cell-sorting-plugin.html) |
+| 3D spheroid thickness pipeline with VAST export | [view](docs/workflows/training/3d-spheroid-thickness-pipeline.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/training/3d-spheroid-thickness-pipeline.html) |
+
+> **Why two columns.** GitHub's web UI shows committed `.html` files as raw source code, not rendered pages. The "Rendered HTML" links point at the GitHub Pages site at <https://allencell.github.io/biofile-segmentation/> — `latest` is an alias for whichever release is current (and tracks `dev` between releases). The Pages site is deployed by `.github/workflows/docs.yml` on every push to `main`, with frozen per-release snapshots from `release-please.yml`'s `build-versioned-docs` job on each tag. The Pages site is publicly viewable; the source repo remains private. Click "Suggest an edit" or "Report a problem" on any rendered page to propose changes — the docs evolve with the codebase.
+
 ### Quick Python API Example
 
 ```python
@@ -157,12 +187,16 @@ track_result = run_tracking(track_request)
 | 3.12 | Stable | Maximum compatibility |
 | 3.13 | Recommended | Best balance of features and stability |
 | 3.14 | Supported | Latest Python features |
-| 3.14t | Experimental | Free-threading (GIL disabled) |
+| 3.14t | Experimental | Free-threading (GIL disabled). Torch 2.12.0 ships `cp314t` wheels, but `cupy-cuda13x` has no `cp314t` wheel yet ([cupy/cupy#8998](https://github.com/cupy/cupy/issues/8998)); the installer attempts a source build of cupy (requires CUDA Toolkit + C++ compiler, ~30–60 min first build). On Windows, 3.14 / 3.14t are collapsed to 3.13 because of a `bioio-czi` build failure. |
 
 ### GPU Requirements (Recommended)
 - **GPU**: NVIDIA GPU with 6GB+ VRAM (compute capability >= 6.0)
-- **CUDA**: 13.x
-- **Drivers**: Latest NVIDIA drivers
+- **CUDA**: 13.2 (default — recommended for Blackwell RTX 50 / B100 / B200) or 13.0 (fallback)
+- **Drivers**:
+  - **R580+** required for the default CUDA 13.2 build (Blackwell optimizations in Cellpose 4)
+  - **R570+** acceptable for the CUDA 13.0 fallback build (installer auto-detects and substitutes)
+  - CUDA 12.x is not supported in this release; users on R555–R569 must update drivers to R570+ before installing
+- **Driver detection**: the installer runs `nvidia-smi --query-gpu=driver_version` at install time and picks the correct PyTorch wheel index (`cu132` ≥ R580, `cu130` for R570–R579). Drivers below R570 are unsupported in this release — upgrade first. PyTorch is the same version (2.12.0) on both supported paths.
 
 ### No Pre-installed Python Required
 The installer uses `uv` which automatically downloads and manages Python versions.

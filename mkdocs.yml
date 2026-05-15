@@ -32,6 +32,23 @@ nav:
       - Installation: installation.md
       - Quick Start: quickstart.md
       - Troubleshooting: troubleshooting.md
+  - Workflows:
+      - Overview: workflows/index.md
+      - GUI to Headless Batch: workflows/gui-to-batch.md
+      - Single-File Pipeline: workflows/single-file-pipeline.md
+      - Individual Stages and Resume: workflows/individual-stages-resume.md
+      - Direct CLI (no CSV): workflows/direct-cli.md
+      - Python API and FastAPI Service: workflows/python-api-and-service.md
+      - Analytics (Cross-Run Training): workflows/analytics.md
+      - Training Recipes:
+          - Overview: workflows/training/index.md
+          - 40x spinning-disk seg+track: workflows/training/40x-spinning-disk-seg-track.md
+          - Mitotic classification: workflows/training/mitotic-classification.md
+          - Zeiss 20x label-free epithelium: workflows/training/zeiss-20x-labelfree-epithelium.md
+          - Lattice light sheet seg+track: workflows/training/lls-seg-track.md
+          - Fixed-cell immunostain: workflows/training/fixed-cell-immunostain.md
+          - Cell sorting plugin: workflows/training/seg-cell-sorting-plugin.md
+          - 3D spheroid thickness pipeline: workflows/training/3d-spheroid-thickness-pipeline.md
   - User Guide:
       - Parameter Guide: BFS2_Parameter_Guide.md
       - Nellie Structure Tuning: nellie_structure_tuning.md
@@ -88,7 +105,12 @@ markdown_extensions:
 
 # Extra configuration
 extra:
-  version: 2.8.6
+  # Version selector dropdown is sourced from the `mike` deployments on
+  # the gh-pages branch. `latest` is the alias that always tracks the
+  # most recent release; `dev` tracks the main branch.
+  version:
+    provider: mike
+    default: latest
 
 # Build directory
 site_dir: site
