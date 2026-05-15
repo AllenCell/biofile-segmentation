@@ -1192,3 +1192,76 @@ class TestTimepointClamping:
         assert (isinstance(result, dict) and result.get("success")) or result is True
         request = mock_run_preprocess.call_args.args[0]
         assert request.timepoints == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+
+
+class TestResolvePredictionsPath:
+    """Tests for _resolve_predictions_path helper."""
+
+    @pytest.mark.unit
+    def test_resolve_predictions_path_explicit_absolute(self, tmp_path):
+        """Explicit absolute path that exists is returned as-is."""
+        from bfs2.cli import _resolve_predictions_path
+
+        pred_file = tmp_path / "predictions.csv"
+        pred_file.write_text("label,pred\n")
+        params = {"phenotype_split_predictions": str(pred_file)}
+        assert _resolve_predictions_path(tmp_path, params) == str(pred_file)
+
+    @pytest.mark.unit
+    def test_resolve_predictions_path_explicit_relative_to_project_root(self, tmp_path):
+        """Explicit relative path is resolved against project_root, not CWD."""
+        from bfs2.cli import _resolve_predictions_path
+
+        cls_dir = tmp_path / "classification"
+        cls_dir.mkdir()
+        pred_file = cls_dir / "predictions.csv"
+        pred_file.write_text("label,pred\n")
+
+        params = {"phenotype_split_predictions": "classification/predictions.csv"}
+        result = _resolve_predictions_path(tmp_path, params)
+        assert result == str(pred_file)
+
+    @pytest.mark.unit
+    def test_resolve_predictions_path_artifact_takes_priority_over_auto_detect(self, tmp_path):
+        """predictions_artifact from classify stage is used over auto-detected newest file."""
+        from bfs2.cli import _resolve_predictions_path
+
+        cls_dir = tmp_path / "classification"
+        cls_dir.mkdir()
+        # Auto-detect candidate (would be picked without artifact)
+        auto_file = cls_dir / "predictions_fileB.csv"
+        auto_file.write_text("label,pred\n")
+
+        # Artifact from this file's classify run
+        artifact_file = cls_dir / "predictions_fileA.csv"
+        artifact_file.write_text("label,pred\n")
+
+        params = {}
+        result = _resolve_predictions_path(tmp_path, params, predictions_artifact=artifact_file)
+        assert result == str(artifact_file)
+
+    @pytest.mark.unit
+    def test_resolve_predictions_path_auto_detect_fallback(self, tmp_path):
+        """Auto-detect fallback finds newest predictions*.csv when no explicit param or artifact."""
+        import time
+
+        from bfs2.cli import _resolve_predictions_path
+
+        cls_dir = tmp_path / "classification"
+        cls_dir.mkdir()
+        old_file = cls_dir / "predictions_old.csv"
+        old_file.write_text("label,pred\n")
+        time.sleep(0.01)
+        new_file = cls_dir / "predictions_new.csv"
+        new_file.write_text("label,pred\n")
+
+        result = _resolve_predictions_path(tmp_path, {})
+        assert result == str(new_file)
+
+    @pytest.mark.unit
+    def test_resolve_predictions_path_returns_none_when_nothing_found(self, tmp_path):
+        """Returns None when no explicit path, no artifact, and no classification dir."""
+        from bfs2.cli import _resolve_predictions_path
+
+        result = _resolve_predictions_path(tmp_path, {})
+        assert result is None

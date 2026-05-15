@@ -657,3 +657,97 @@ class TestPostprocessGpuDf:
         assert "gpu_centroid_z_um_C0_nuclei_FixedOffset" in result.columns
         assert "gpu_centroid_y_um_C0_nuclei_FixedOffset" in result.columns
         assert "gpu_centroid_x_um_C0_nuclei_FixedOffset" in result.columns
+
+
+@pytest.mark.unit
+class TestProcessTimepointCpUnifiedMaskOnlyColumnCopy:
+    """Tests for the mask-only column batch-concat optimization (lines 1722-1728).
+
+    The elif branch copies mask-only columns from the first channel DataFrame
+    into subsequent channel DataFrames via pd.concat to avoid PerformanceWarning.
+    """
+
+    def _make_channel_df(self, ch_idx: int, label: str, include_mask_col: bool) -> pd.DataFrame:
+        data: dict = {
+            "timepoint": [1],
+            "object_id": [1],
+            f"cp_Intensity_C{ch_idx}_{label}": [float(100 + ch_idx * 10)],
+        }
+        if include_mask_col:
+            data[f"cp_Area_C{ch_idx}_{label}"] = [500.0]
+        return pd.DataFrame(data)
+
+    def _run_two_channel(self, ch0_df: pd.DataFrame, ch1_df: pd.DataFrame) -> list:
+        """Drive _process_timepoint_cp_unified with two channels and controlled DataFrames."""
+        from pathlib import Path
+        from unittest.mock import MagicMock, patch
+
+        from bfs2.features.batch_processor import _process_timepoint_cp_unified
+
+        fake_array = np.zeros((2, 4, 4), dtype=np.float32)
+        fake_array[0, 0, 0] = 1.0
+
+        mock_mask_path = MagicMock(spec=Path)
+        mock_mask_path.stem = "file_T0001"
+        mock_mask_path.__str__ = lambda self: "/fake/mask.tif"
+
+        mock_raw_path = MagicMock(spec=Path)
+        mock_raw_path.__str__ = lambda self: "/fake/raw.tif"
+
+        cp_config = MagicMock()
+        cp_config.enable_sizeshape = False
+        cp_config.any_enabled.return_value = True
+        cp_config.use_gpu = False
+        cp_config.timing_logs = False
+
+        call_order = iter([ch0_df, ch1_df])
+
+        with (
+            patch("bfs2.features.batch_processor._find_mask_for_timepoint", return_value=mock_mask_path),
+            patch("bfs2.features.batch_processor._find_raw_for_timepoint", return_value=(mock_raw_path, True)),
+            patch("bfs2.features.batch_processor._load_direct", return_value=fake_array),
+            patch("bfs2.features.batch_processor.run_cp_measurements", create=True, return_value={"__result": True}),
+            patch(
+                "bfs2.features.batch_processor.convert_cp_results_to_dataframe",
+                create=True,
+                side_effect=lambda *a, **kw: next(call_order),
+            ),
+        ):
+            return _process_timepoint_cp_unified(
+                timepoint=1,
+                compartment_specs=[{"masks_dir": Path("/fake/masks"), "pattern": "*.tif", "label": "nuclei"}],
+                channel_specs=[{"idx": 0, "name": None}, {"idx": 1, "name": None}],
+                raw_dir=Path("/fake/raw"),
+                cp_config=cp_config,
+                cp_config_image_only=cp_config,
+                scene_id="test_scene",
+                neighbor_mask_by_tp={},
+                gpu_device=None,
+            )
+
+    def test_mask_only_cols_copied_to_second_channel(self):
+        """Mask-only columns from ch0 are batch-concat'd into ch1 DataFrame."""
+        label = "nuclei"
+        ch0_df = self._make_channel_df(0, label, include_mask_col=True)
+        ch1_df = self._make_channel_df(1, label, include_mask_col=False)
+
+        results = self._run_two_channel(ch0_df, ch1_df)
+
+        assert len(results) == 2
+        ch1_result = results[1]
+        assert "cp_Area_C1_nuclei" in ch1_result.columns
+        np.testing.assert_array_equal(ch1_result["cp_Area_C1_nuclei"].values, [500.0])
+
+    def test_mask_only_cols_not_duplicated_if_already_present(self):
+        """If the column already exists in ch1 DataFrame, it is not overwritten."""
+        label = "nuclei"
+        ch0_df = self._make_channel_df(0, label, include_mask_col=True)
+        # ch1 already has cp_Area_C1_nuclei with a different value
+        ch1_df = self._make_channel_df(1, label, include_mask_col=True)
+        ch1_df["cp_Area_C1_nuclei"] = [999.0]
+
+        results = self._run_two_channel(ch0_df, ch1_df)
+
+        assert len(results) == 2
+        # Existing value should be preserved, not overwritten
+        np.testing.assert_array_equal(results[1]["cp_Area_C1_nuclei"].values, [999.0])
