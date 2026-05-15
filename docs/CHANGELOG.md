@@ -5,25 +5,6 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [2.7.2](https://github.com/AllenCell/biofile-segmentation/compare/v2.7.1...v2.7.2) (2026-04-16)
-
-
-### Fixed
-
-* **preprocessing:** extend skip-if-exists fix to single-path and deno… ([7cf46be](https://github.com/AllenCell/biofile-segmentation/commit/7cf46be49834e797a3d80758d797bb52b21653e1))
-* **preprocessing:** extend skip-if-exists fix to single-path and denoise stages ([e53981e](https://github.com/AllenCell/biofile-segmentation/commit/e53981e3aaccaefd8dc6c08cf94cb5d667ef5b44))
-* **preprocessing:** make skip-if-exists detect partial channel outputs and log decisions ([1ba43e6](https://github.com/AllenCell/biofile-segmentation/commit/1ba43e68842b7c7acdfd5105bef1a6536666a31e))
-* **preprocessing:** resolve CodeRabbit review issues on PR [#171](https://github.com/AllenCell/biofile-segmentation/issues/171) ([bf39c65](https://github.com/AllenCell/biofile-segmentation/commit/bf39c65f29dd2f26daa5ccdfef4efb17630ff08c))
-* **preprocessing:** resolve remaining CodeRabbit findings on PR [#171](https://github.com/AllenCell/biofile-segmentation/issues/171) ([c2890ad](https://github.com/AllenCell/biofile-segmentation/commit/c2890adfa882162f3dfd8810085184421ace069c))
-* **preprocessing:** wire z-attenuation to multi-GPU scheduler and resolve output paths ([3eb6291](https://github.com/AllenCell/biofile-segmentation/commit/3eb6291decbb8d56d91382a0db1a1c79e3fad73e))
-* **ui:** also sync project dir on Browse Directory "Select This" ([fdb35a8](https://github.com/AllenCell/biofile-segmentation/commit/fdb35a83013ff3f07519be42f5b60edb91dc7d66))
-* **ui:** auto-sync project_root and file_list_csv on changes ([b89511d](https://github.com/AllenCell/biofile-segmentation/commit/b89511d1c1e22af0f21e7c3adc454b39f28a38e5))
-
-
-### Testing
-
-* **preprocessing:** cover new z-attenuation dispatch + cleanup helpers ([e7347a6](https://github.com/AllenCell/biofile-segmentation/commit/e7347a6d22f41cf00913498a4af42da6dff102ee))
-
 ## [2.7.1](https://github.com/AllenCell/biofile-segmentation/compare/v2.7.0...v2.7.1) (2026-04-16)
 
 
