@@ -22,6 +22,8 @@ import os
 from pathlib import Path
 from typing import Literal
 
+import streamlit as st
+
 from bfs2.classification.model_paths import resolve_classification_model as _resolve_classification_model
 
 logger = logging.getLogger(__name__)
@@ -124,6 +126,7 @@ def _resolve_model_weights_file(entry: Path) -> Path:
     return candidates[0].resolve()
 
 
+@st.cache_data(ttl=10, show_spinner=False)
 def discover_cellpose_variants(cellpose_model_dir: str | Path) -> list[str]:
     """Return sorted variant names under ``cellpose_model_dir``.
 
@@ -131,6 +134,9 @@ def discover_cellpose_variants(cellpose_model_dir: str | Path) -> list[str]:
     a ``nuclei/`` or ``cell/`` child with at least one model-shaped entry. The
     top-level ``nuclei/`` and ``cell/`` directories are *not* variants — those
     indicate the flat layout.
+
+    Cached for 10s so widget reruns don't re-walk the bundle every time the
+    user toggles an unrelated control on the Segment page.
     """
     root = _resolve_models_root(cellpose_model_dir)
     if not root.is_dir():
@@ -152,6 +158,7 @@ def discover_cellpose_variants(cellpose_model_dir: str | Path) -> list[str]:
     return variants
 
 
+@st.cache_data(ttl=10, show_spinner=False)
 def list_cellpose_models(
     role: Role,
     cellpose_model_dir: str | Path,
@@ -168,6 +175,10 @@ def list_cellpose_models(
     * Empty variant → ``<dir>/<role>/`` (flat layout)
 
     Hidden entries (``.ds_store`` etc.) are skipped.
+
+    Cached for 10s so toggling unrelated Segment-page controls doesn't
+    re-walk the bundle on every rerun (each call resolves weights for every
+    model folder, which dominated page-toggle latency on large bundles).
     """
     builtin_label = f"(built-in {role}: {BUILTIN_DEFAULTS[role]})"
     options: list[tuple[str, str]] = [(builtin_label, "")]
@@ -175,7 +186,10 @@ def list_cellpose_models(
     base = _resolve_models_root(cellpose_model_dir)
     role_dir = (base / variant / role) if variant else (base / role)
     if not role_dir.is_dir():
-        logger.warning(
+        # Cached + downgraded to info: the UI already surfaces this state as a
+        # caption ("No bundled <role> models found under ..."), and a WARNING
+        # repeating on every rerun was visible to users as console noise.
+        logger.info(
             "No bundled %s models discovered: %s does not exist. "
             "Configure cellpose_model_dir in processing_parameters.csv or drop "
             "models under <cellpose_model_dir>/%s/.",
@@ -194,11 +208,15 @@ def list_cellpose_models(
     return options
 
 
+@st.cache_data(ttl=10, show_spinner=False)
 def list_cellpose_variant_options(cellpose_model_dir: str | Path) -> list[tuple[str, str]]:
     """Return variant-selector options including the flat-layout sentinel.
 
     Always prepends ``(FLAT_VARIANT_LABEL, "")`` so the UI has a consistent
     default when no variant folders exist.
+
+    Cached for 10s; transitively benefits from
+    :func:`discover_cellpose_variants`'s cache too.
     """
     options: list[tuple[str, str]] = [(FLAT_VARIANT_LABEL, FLAT_VARIANT)]
     for name in discover_cellpose_variants(cellpose_model_dir):
@@ -206,6 +224,7 @@ def list_cellpose_variant_options(cellpose_model_dir: str | Path) -> list[tuple[
     return options
 
 
+@st.cache_data(ttl=10, show_spinner=False)
 def list_classification_models(
     classification_model_dir: str | Path,
 ) -> list[tuple[str, str]]:
@@ -216,6 +235,9 @@ def list_classification_models(
     includes a leading ``"(no bundled classifier)"`` mapped to ``""`` so the
     selector has a safe default; headless runs with no classifier selected
     fall through to whatever absolute path the caller specified.
+
+    Cached for 10s so the Classification page's Trained Model selector
+    doesn't re-iterate the bundle on every widget rerun.
     """
     options: list[tuple[str, str]] = [("(no bundled classifier)", "")]
 
