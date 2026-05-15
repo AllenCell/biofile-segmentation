@@ -5,6 +5,14 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.8.4](https://github.com/AllenCell/biofile-segmentation/compare/v2.8.3...v2.8.4) (2026-04-19)
+
+
+### Fixed
+
+* **ui:** point cellpose discovery at models/segmentation_models ([3ae616b](https://github.com/AllenCell/biofile-segmentation/commit/3ae616b2f973573cef8f6af5d3383e6ed4abe126))
+* **ui:** point cellpose discovery at models/segmentation_models ([62d0ec3](https://github.com/AllenCell/biofile-segmentation/commit/62d0ec303f852b70e70c262a5bcc461455cd2502))
+
 ## [2.8.3](https://github.com/AllenCell/biofile-segmentation/compare/v2.8.2...v2.8.3) (2026-04-19)
 
 
