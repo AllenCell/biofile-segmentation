@@ -82,9 +82,11 @@ def check_dependencies():
     Original function at line 1661
     """
     try:
-        import dask_image
-        print("[INFO] dask_image available - using optimized loading")
-        return True
+        import importlib.util
+        if importlib.util.find_spec("dask_image") is not None:
+            print("[INFO] dask_image available - using optimized loading")
+            return True
+        raise ImportError("dask_image not found")
     except ImportError:
         print("[WARN] dask_image not installed. For better performance, install with:")
         print("      conda install -c conda-forge dask-image")
@@ -131,7 +133,7 @@ def main(raw_dir: str, mask_dir: str, voxel_size=(0.50, 0.16, 0.16),
 
     if not all_positions:
         raise SystemExit(f"No valid positions found in {mask_dir}")
-    
+
     # Filter to selected positions if specified
     if positions:
         state.available_positions = [p for p in positions if p in all_positions]
@@ -153,12 +155,12 @@ def main(raw_dir: str, mask_dir: str, voxel_size=(0.50, 0.16, 0.16),
     )
 
     # Create the track filter widget (line 1698)
-    print(f"[INFO] Creating track filter widget")
+    print("[INFO] Creating track filter widget")
     track_filter_widget = create_track_filter_widget(state)
 
     # Store track filter widget globally for easy access (line 1702)
     state.track_filter_widget = track_filter_widget
-    print(f"[DEBUG] Stored track filter widget globally")
+    print("[DEBUG] Stored track filter widget globally")
 
     # Add the widgets to viewer (line 1706)
     state.viewer.window.add_dock_widget(
@@ -178,7 +180,7 @@ def main(raw_dir: str, mask_dir: str, voxel_size=(0.50, 0.16, 0.16),
         # Trigger the callback with the default position
         try:
             position_selector_widget()
-            print(f"[DEBUG] Default position loaded successfully")
+            print("[DEBUG] Default position loaded successfully")
         except Exception as e:
             print(f"[ERROR] Failed to load default position: {e}")
             import traceback
@@ -239,16 +241,16 @@ Expected directory structure:
     args = ap.parse_args()
 
     voxel_size = (args.voxel_z, args.voxel_xy, args.voxel_xy)
-    
+
     # Parse comma-separated lists
     positions = None
     if args.positions:
         positions = [p.strip() for p in args.positions.split(',')]
-    
+
     image_channels = None
     if args.image_channels:
         image_channels = [int(c.strip()) for c in args.image_channels.split(',')]
-    
+
     mask_channels = None
     if args.mask_channels:
         mask_channels = [int(c.strip()) for c in args.mask_channels.split(',')]

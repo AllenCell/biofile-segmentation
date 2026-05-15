@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -130,7 +131,7 @@ def features_batch_from_csv(
     dataset_paths: pd.DataFrame,
     output_base_dir: Path,
     params: dict[str, Any],
-    features_function: callable,
+    features_function: Callable[..., Any],
     progress_callback=None,
     output_callback=None,
 ) -> BatchProcessingLogger:
@@ -249,6 +250,18 @@ def features_batch_from_csv(
                 track_base_dir = tracked_dirs[-1]  # Use most recent/last one
                 if output_callback:
                     output_callback(f"[Batch Features] Auto-detected track dir: {track_base_dir.name}")
+
+    # Determine the preprocessing directory to search for scene subfolders
+    if input_dir_name:
+        preproc_base_dir = project_root / input_dir_name
+    else:
+        # For auto mode, try common preprocessing directories
+        preproc_base_dir = None
+        for candidate in ["FixedOffsetCorrected", "Raw", "BROffsetCorrected"]:
+            candidate_dir = project_root / candidate
+            if candidate_dir.exists():
+                preproc_base_dir = candidate_dir
+                break
 
     # Determine the preprocessing directory to search for scene subfolders
     if input_dir_name:

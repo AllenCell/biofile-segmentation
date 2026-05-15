@@ -48,15 +48,11 @@ def get_label_layer_colors(
     [0.12, 0.47, 0.71, 1.0]
     """
     try:
-        print("[DEBUG] Getting Napari's exact label colors...")
-
         colormap = labels_layer.colormap
-        print(f"[DEBUG] Labels colormap type: {type(colormap)}")
 
         # Method 1: Use colormap.colors for CyclicLabelColormap (line 672)
         if hasattr(colormap, 'colors') and colormap.colors is not None:
             colors = colormap.colors
-            print(f"[DEBUG] Found {len(colors)} colors in colormap")
 
             # Create mapping for each track ID
             color_mapping = {}
@@ -65,13 +61,10 @@ def get_label_layer_colors(
                 color_idx = (int(track_id) - 1) % len(colors) if track_id > 0 else 0
                 color_mapping[int(track_id)] = colors[color_idx]
 
-            print(f"[DEBUG] Created color mapping for {len(color_mapping)} track IDs")
             return color_mapping
 
         # Method 2: Try to call the colormap directly (line 687)
         elif callable(colormap):
-            print("[DEBUG] Calling colormap as function")
-
             # Create normalized values for the track IDs
             track_ids_array = np.array(track_ids)
             if len(track_ids_array) > 1:
@@ -89,12 +82,10 @@ def get_label_layer_colors(
             for track_id, color in zip(track_ids, colors):
                 color_mapping[int(track_id)] = color
 
-            print("[DEBUG] Created color mapping from callable colormap")
             return color_mapping
 
         # Method 3: Fallback to matplotlib colormap (line 709)
         else:
-            print("[DEBUG] Using matplotlib fallback")
             from matplotlib.pyplot import get_cmap
 
             # Try to get colormap name
@@ -112,7 +103,6 @@ def get_label_layer_colors(
                 normalized_id = (track_id % 20) / 20.0  # Cycle through 20 colors
                 color_mapping[int(track_id)] = cmap(normalized_id)
 
-            print(f"[DEBUG] Created color mapping from matplotlib {cmap_name}")
             return color_mapping
 
     except Exception as e:
@@ -157,9 +147,6 @@ def create_direct_label_colormap(
     try:
         from napari.utils import DirectLabelColormap
 
-        print("[DEBUG] Creating synchronized colormap...")
-        print(f"[DEBUG] Track IDs to map: {unique_track_ids[:10]}...")
-
         # Get the exact colors used by the labels layer
         color_mapping = get_label_layer_colors(labels_layer, unique_track_ids)
 
@@ -167,15 +154,11 @@ def create_direct_label_colormap(
             print("[ERROR] Could not get label colors")
             return None
 
-        print(f"[DEBUG] Got color mapping for {len(color_mapping)} track IDs")
-        print(f"[DEBUG] Sample color mapping: {dict(list(color_mapping.items())[:3])}")
-
         # Add default color for missing keys to prevent transparency warning (line 756)
         color_mapping[None] = [0.5, 0.5, 0.5, 1.0]  # Gray default for missing track IDs
 
         # Create DirectLabelColormap with the exact color mapping
         synchronized_colormap = DirectLabelColormap(color_dict=color_mapping)
-        print(f"[DEBUG] Created DirectLabelColormap: {type(synchronized_colormap)}")
 
         return synchronized_colormap
 
@@ -226,37 +209,18 @@ def sync_track_colors_via_colormap(
     ...     print("Colors synchronized!")
     """
     try:
-        print("[DEBUG] Attempting colormaps_dict synchronization...")
-
         # Get unique track IDs (line 776)
         unique_track_ids = np.unique(track_data[:, 0]).astype(int)
-        print(f"[DEBUG] Found {len(unique_track_ids)} unique tracks")
-        print(f"[DEBUG] Track ID range: {unique_track_ids.min()} to {unique_track_ids.max()}")
-
-        # Debug labels layer colormap
-        print(f"[DEBUG] Labels layer colormap type: {type(labels_layer.colormap)}")
-        print(f"[DEBUG] Labels layer colormap name: {getattr(labels_layer.colormap, 'name', 'no name')}")
 
         # Create synchronized colormap
         sync_colormap = create_direct_label_colormap(labels_layer, unique_track_ids)
 
         if sync_colormap is not None:
             # Apply the synchronized colormap using colormaps_dict (line 788)
-            print("[DEBUG] Applying colormaps_dict to tracks layer...")
-            print(f"[DEBUG] Before: tracks_layer.color_by = {tracks_layer.color_by}")
-            print(f"[DEBUG] Before: tracks_layer.colormap = {tracks_layer.colormap}")
-
             tracks_layer.colormaps_dict = {'track_id': sync_colormap}
             tracks_layer.color_by = 'track_id'
-
-            print(f"[DEBUG] After: tracks_layer.color_by = {tracks_layer.color_by}")
-            print(f"[DEBUG] After: tracks_layer.colormap = {tracks_layer.colormap}")
-            print(f"[DEBUG] After: tracks_layer.colormaps_dict = {tracks_layer.colormaps_dict}")
-
-            print("[INFO] Successfully synchronized colors using colormaps_dict")
             return True
         else:
-            print("[DEBUG] Could not create synchronized colormap, trying direct approach...")
             return sync_track_colors_direct(tracks_layer, labels_layer, track_data)
 
     except Exception as e:
@@ -302,17 +266,13 @@ def sync_track_colors_direct(
     ... )
     """
     try:
-        print("[DEBUG] Using direct color assignment fallback...")
-
         # Get unique track IDs (line 818)
         unique_track_ids = np.unique(track_data[:, 0]).astype(int)
-        print(f"[DEBUG] Processing {len(unique_track_ids)} unique track IDs")
 
         # Get colors using the extraction method
         color_mapping = get_label_layer_colors(labels_layer, unique_track_ids)
         if color_mapping is None:
             # Use tab20 colormap as final fallback (line 824)
-            print("[DEBUG] Using matplotlib tab20 as final fallback")
             from matplotlib.pyplot import get_cmap
             cmap = get_cmap('tab20')
 
@@ -320,9 +280,6 @@ def sync_track_colors_direct(
             for track_id in unique_track_ids:
                 normalized_id = (track_id % 20) / 20.0
                 color_mapping[int(track_id)] = cmap(normalized_id)
-
-        print(f"[DEBUG] Using color mapping for {len(color_mapping)} track IDs")
-        print(f"[DEBUG] Sample mappings: {dict(list(color_mapping.items())[:3])}")
 
         # Create color array for each track point (line 838)
         track_colors = np.zeros((len(track_data), 4))  # RGBA
@@ -336,18 +293,8 @@ def sync_track_colors_direct(
                 fallback_color = [0.5, 0.5, 0.5, 1.0]  # Gray
                 track_colors[i] = fallback_color
 
-        print(f"[DEBUG] Created color array with shape: {track_colors.shape}")
-        print(f"[DEBUG] First few track colors: {track_colors[:3]}")
-
         # Set the track colors directly (line 853)
-        print("[DEBUG] Setting tracks_layer.color directly...")
         tracks_layer.color = track_colors
-
-        # Verify the color was set
-        print(f"[DEBUG] tracks_layer.color shape after setting: "
-              f"{tracks_layer.color.shape if hasattr(tracks_layer.color, 'shape') else 'no shape'}")
-
-        print(f"[INFO] Successfully set direct colors for {len(track_data)} track points")
 
         return True
 
@@ -396,10 +343,9 @@ def create_colormap_change_callback(
     """
     def on_labels_colormap_change():
         """Re-sync colors when labels colormap changes"""
-        print("[DEBUG] Labels colormap changed, re-syncing track colors...")
         try:
             sync_track_colors_via_colormap(tracks_layer, labels_layer, track_data)
         except Exception as e:
-            print(f"[DEBUG] Color sync failed: {e}")
+            print(f"[ERROR] Color sync failed: {e}")
 
     return on_labels_colormap_change

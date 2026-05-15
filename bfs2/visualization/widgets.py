@@ -74,6 +74,7 @@ class VisualizationState:
         self.raw_dir = ""
         self.mask_dir = ""
         self.available_positions = []
+        self.current_scene_id = ""  # Currently loaded scene identifier
         self.current_track_data = None
         self.current_tracks_layer = None
         self.available_track_ids = []
@@ -89,25 +90,25 @@ def create_position_selector_widget(
     available_positions: list[str]
 ):
     """
-    Create position selector widget with magicgui.
+    Create scene ID selector widget with magicgui.
 
     Parameters
     ----------
     state : VisualizationState
         Visualization state manager
     available_positions : List[str]
-        List of valid position identifiers
+        List of valid scene identifiers
 
     Returns
     -------
     widget : magicgui widget
-        Position selector widget with ComboBox and Load button
+        Scene ID selector widget with ComboBox and Load button
 
     Notes
     -----
     Original function: create_position_selector() at line 1115
 
-    The widget loads all data for selected position and creates
+    The widget loads all data for selected scene and creates
     three Napari layers: raw image, tracked labels, and tracks.
 
     Examples
@@ -119,18 +120,18 @@ def create_position_selector_widget(
     >>> viewer.window.add_dock_widget(widget, area='left')
     """
     @magicgui(
-        position={"widget_type": "ComboBox", "choices": available_positions},
-        call_button="Load Position",
+        scene_id={"widget_type": "ComboBox", "choices": available_positions, "label": "Scene ID"},
+        call_button="Load Scene",
         layout="vertical"
     )
-    def position_selector_widget(
-        position: str = available_positions[0] if available_positions else ""
+    def scene_id_selector_widget(
+        scene_id: str = available_positions[0] if available_positions else ""
     ):
-        """Select and load a specific position for visualization."""
-        print(f"[DEBUG] position_selector called with: '{position}'")
+        """Select and load a specific scene for visualization."""
+        print(f"[DEBUG] scene_id_selector called with: '{scene_id}'")
 
-        if not position or position not in available_positions:
-            print(f"[DEBUG] Skipping invalid position: '{position}'")
+        if not scene_id or scene_id not in available_positions:
+            print(f"[DEBUG] Skipping invalid scene_id: '{scene_id}'")
             return
 
         # Remember the current display mode so we can restore it after loading
@@ -179,12 +180,12 @@ def create_position_selector_widget(
         # Process events and delay to let Qt finish cleanup
         process_qt_events()
         time.sleep(0.1)
-        print("[DEBUG] Layers cleared, loading new position...")
+        print("[DEBUG] Layers cleared, loading new scene...")
 
-        # Load data for selected position (line 1146)
+        # Load data for selected scene (line 1146)
         try:
             channel_data = load_position_data(
-                position, state.raw_dir, state.mask_dir, state.voxel_size,
+                scene_id, state.raw_dir, state.mask_dir, state.voxel_size,
                 image_channels=state.image_channels,
                 mask_channels=state.mask_channels
             )
@@ -195,7 +196,7 @@ def create_position_selector_widget(
             return
 
         if not channel_data:
-            print(f"[ERROR] Could not load data for position {position}")
+            print(f"[ERROR] Could not load data for scene_id {scene_id}")
             return
 
         scale = state.voxel_size  # (z, y, x) - napari will prepend time axis
@@ -219,10 +220,10 @@ def create_position_selector_widget(
                         continue
 
                     add_image_layer(
-                        state.viewer, img, f"{position}_C{channel}", scale,
+                        state.viewer, img, f"{scene_id}_C{channel}", scale,
                         blending='additive', channel=channel
                     )
-                    print(f"[INFO] Added image layer: {position}_C{channel} raw")
+                    print(f"[INFO] Added image layer: {scene_id}_C{channel} raw")
 
                 # Add labels layer if available
                 if lbl is not None:
@@ -232,9 +233,9 @@ def create_position_selector_widget(
                         continue
 
                     lbl_layer = add_labels_layer(
-                        state.viewer, lbl, f"{position}_C{channel}", scale, blending='additive'
+                        state.viewer, lbl, f"{scene_id}_C{channel}", scale, blending='additive'
                     )
-                    print(f"[INFO] Added labels layer: {position}_C{channel} labels")
+                    print(f"[INFO] Added labels layer: {scene_id}_C{channel} labels")
 
                     # Store first labels layer for track color synchronization
                     if first_lbl_layer is None:
@@ -251,7 +252,7 @@ def create_position_selector_widget(
         if tr_data is not None and len(tr_data):
             try:
                 tracks_layer = add_tracks_layer(
-                    state.viewer, tr_data, position, scale,
+                    state.viewer, tr_data, scene_id, scale,
                     state.mask_dir, blending='additive'
                 )
 
@@ -292,7 +293,7 @@ def create_position_selector_widget(
                 print(f"[ERROR] Failed to add tracks layer: {e}")
                 print("[WARN] Continuing without tracks...")
         else:
-            print(f"[WARN] No tracking data found for position {position}")
+            print(f"[WARN] No tracking data found for scene_id {scene_id}")
             update_track_filter_choices(state)
 
         # Process Qt events and reset camera to ensure clean state
@@ -330,10 +331,14 @@ def create_position_selector_widget(
         # Final Qt event processing after mode restoration
         process_qt_events()
 
-        print(f"[INFO] Loaded position {position} with {len(channel_data)} channel(s)")
+        # Store current scene_id in state for annotation tracking
+        state.current_scene_id = scene_id
+        print(f"[INFO] Set current_scene_id to: {scene_id}")
+
+        print(f"[INFO] Loaded scene_id {scene_id} with {len(channel_data)} channel(s)")
         print(f"[INFO] Display mode: {original_ndisplay}D. Use Ctrl+Y to toggle between 2D/3D")
 
-    return position_selector_widget
+    return scene_id_selector_widget
 
 
 def create_track_filter_widget(state: VisualizationState):
@@ -372,7 +377,7 @@ def create_track_filter_widget(state: VisualizationState):
     def track_filter_widget(show_selected: bool = False, track_id=None):
         """Filter tracks to show only selected track or all tracks."""
         if state.current_track_data is None or state.current_tracks_layer is None:
-            print("[WARN] No track data loaded. Load a position first.")
+            print("[WARN] No track data loaded. Load a scene first.")
             return
 
         print(f"[DEBUG] Track filter called: show_selected={show_selected}, track_id={track_id}")
