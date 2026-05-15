@@ -239,7 +239,7 @@ class TestMigrateSkipIfExists:
     def _write(self, csv_path: Path, rows: list[dict[str, str]]) -> None:
         save_params_csv(csv_path, rows, backup=False)
 
-    @pytest.mark.parametrize("legacy_value", ["false", "False", "0", "no", "  false  ", "\tFalse\n"])
+    @pytest.mark.parametrize("legacy_value", ["false", "False", "0", "no", "  false  ", "\tFalse\n", ""])
     def test_legacy_false_synonyms_promoted_to_true(self, tmp_path: Path, legacy_value: str) -> None:
         csv_path = tmp_path / "old.csv"
         self._write(
