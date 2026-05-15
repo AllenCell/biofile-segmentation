@@ -905,35 +905,13 @@ if ($InstallCp3) {
         # Install packages - cellpose<4.0 gets Cellpose 3.x
         & uv pip install --python .venv-cp3 "cellpose>=3.0,<4.0" bioio tifffile numpy psutil 2>&1 | Write-Host
 
-        # Install PyTorch for GPU support if requested.
-        # Default to cu132 (CUDA 13.2 - needs NVIDIA driver R580+). If
-        # nvidia-smi reports an older driver, fall back to cu130 (R570+).
+        # Install PyTorch for GPU support if requested
         if ($InstallGpu) {
             Write-Host "  Installing PyTorch with CUDA for CP3..." -ForegroundColor Cyan
-            $TorchIndex = "https://download.pytorch.org/whl/cu132"
-            $nvSmi = Get-Command nvidia-smi -ErrorAction SilentlyContinue
-            if ($nvSmi) {
-                try {
-                    $driverLine = (& nvidia-smi --query-gpu=driver_version --format=csv,noheader 2>$null | Select-Object -First 1)
-                    if ($driverLine) {
-                        $driverVer = $driverLine.Trim()
-                        $driverMajor = [int]($driverVer -split '\.')[0]
-                        if ($driverMajor -lt 570) {
-                            Write-Host "    Driver $driverVer < R570 - CUDA 13.x is unsupported. Please upgrade your NVIDIA driver to R570 or newer." -ForegroundColor Red
-                            throw "Unsupported NVIDIA driver for GPU install (requires R570+)."
-                        } elseif ($driverMajor -lt 580) {
-                            Write-Host "    Driver $driverVer < R580 - using cu130 fallback for CP3" -ForegroundColor Cyan
-                            $TorchIndex = "https://download.pytorch.org/whl/cu130"
-                        }
-                    }
-                } catch {
-                    Write-Host "    WARNING: Could not parse NVIDIA driver version ($($_.Exception.Message)); defaulting to cu132." -ForegroundColor Yellow
-                }
-            }
-            & uv pip install --python .venv-cp3 torch==2.12.0 torchvision==0.27.0 --index-url $TorchIndex 2>&1 | Write-Host
+            & uv pip install --python .venv-cp3 torch torchvision --index-url https://download.pytorch.org/whl/cu130 2>&1 | Write-Host
         } else {
             Write-Host "  Installing PyTorch CPU-only for CP3..." -ForegroundColor Cyan
-            & uv pip install --python .venv-cp3 torch==2.12.0 torchvision==0.27.0 2>&1 | Write-Host
+            & uv pip install --python .venv-cp3 torch torchvision 2>&1 | Write-Host
         }
 
         $ErrorActionPreference = $oldErrorAction

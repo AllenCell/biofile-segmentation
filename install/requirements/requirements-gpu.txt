@@ -19,10 +19,10 @@ nvidia-nvcomp-cu13>=5.1
 cuml-cu12>=24.10.0
 
 # Note: PyTorch with CUDA 13.x should be installed via pip:
-#   pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu132
+#   pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu130
 
 # GPU Requirements:
 # - NVIDIA GPU with compute capability >= 6.0 (Pascal or newer)
-# - NVIDIA driver R570 or newer (R580+ for CUDA 13.2 default; R570-R579 uses CUDA 13.0 fallback)
+# - CUDA 12.x or 13.x drivers installed
 # - At least 6GB VRAM recommended
 # - For large 3D volumes, 8GB+ VRAM recommended

@@ -218,21 +218,6 @@ When implementing detection logic (e.g., checking if a library supports a featur
 - Use `git config core.autocrlf input` to prevent this
 - All text files must use LF (`\n`), not CRLF (`\r\n`)
 
-### Workflow / Actions Bumps
-- **Never `gh run rerun` a docker job.** Burns paid Actions minutes from a metered monthly budget. `build-and-push` is non-blocking; it re-fires on the release-please tag, so PR-time docker failures get covered by the release build. If a docker run fails, diagnose + surface to the user; do not retry.
-- **Path-filtered workflows skip most Dependabot PRs.** `test.yml`'s path filter excludes most `.github/workflows/*.yml`, so bumps to `build-installer.yml` / `docs.yml` / `docker.yml` show only the `claude` (skipped) check and look untested. Pre-validate with `gh workflow run <wf>.yml --ref <branch>` against any workflow that supports `workflow_dispatch`.
-- **Land paired action bumps together.** `actions/upload-artifact` + `actions/download-artifact`, the docker-stack (`setup-buildx`, `login`, `metadata`, `build-push`), and any other matched pairs — merge same-major bumps back-to-back to minimize asymmetric prod windows. Merge order: fully CI-green PRs first, then paired bumps adjacent in time.
-- **Release-only actions can't be pre-validated on a branch.** `softprops/action-gh-release` and `googleapis/release-please-action` only run on tags / push-to-main. Don't dispatch synthetic tags (creates junk GitHub releases). Trust-merge dependabot bumps and accept that revert is one-line per action if a regression appears at the next release.
-- **Dependabot `github-actions` limit is 10** (`.github/dependabot.yml:64`). Lowering it queues bumps silently — we lost a week on checkout/setup-python/cache when the cap was 3 because the prior trio (upload/download/codecov) filled the quota.
-- **Node-runtime deprecation deadlines.** Current cutover: Node 20 → 24. Forced default `2026-06-02`; Node 20 removed `2026-09-16`. Sweep deprecation annotations across recent runs:
-  ```bash
-  gh api repos/derekthirstrup/BFS/actions/runs/<id>/jobs --jq '.jobs[].id' | \
-    xargs -I{} gh api "repos/derekthirstrup/BFS/check-runs/{}/annotations" \
-      --jq '.[] | select(.message | contains("Node.js 20")) | .message'
-  ```
-  Transitive Node-20 warnings often come from a bundled action inside another (e.g., `actions/github-script` was bundled by `release-please-action@v4`; bumping the parent to v5 fixed the child).
-- **Before clicking merge.** Per CLAUDE.md "Before Merging": all required checks must be green and every CodeRabbit inline comment resolved or explicitly dismissed. For Dependabot bumps where path filters block CI from running, "green" means a successful `workflow_dispatch` on the affected workflow, not the absence of failures.
-
 ---
 
 ## Testing Conventions

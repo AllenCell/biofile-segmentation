@@ -17,30 +17,6 @@ import numpy as np
 
 logger = logging.getLogger(__name__)
 
-# Default upper trim percentile for outlier suppression. P99.99 removes
-# the top 0.01% of voxels — typically enough to drop camera hot pixels
-# (which are usually <100 isolated pixels in a 200M-voxel volume) while
-# preserving sparse legitimate signal like mitotic nuclei (which occupy
-# ≥0.01% of voxels). Adjust higher (e.g. 99.999) if you have unusually
-# bright but real features.
-OUTLIER_TRIM_HI_PERCENTILE = 99.99
-
-
-def _trim_high_outliers(arr: np.ndarray, p_hi: float = OUTLIER_TRIM_HI_PERCENTILE) -> tuple[np.ndarray, float]:
-    """Return ``(trimmed, trim_hi)`` where trimmed = arr[arr <= P(arr, p_hi)].
-
-    Used to focus histograms and percentile stats on the real signal
-    distribution instead of having a few hot pixels stretch the bin range
-    over empty space. The full array's min/max should still be reported
-    separately so the original extremes remain visible to the user.
-    """
-    if arr.size == 0:
-        return arr, 0.0
-    trim_hi = float(np.percentile(arr, p_hi))
-    if trim_hi >= float(arr.max()):
-        return arr, trim_hi
-    return arr[arr <= trim_hi], trim_hi
-
 
 def analyze_channel_intensities(
     input_dir: Path,
@@ -107,15 +83,7 @@ def analyze_channel_intensities(
     all_max: list[int] = []
     all_p99: list[int] = []
     all_p999: list[int] = []
-    # Accumulate full flat arrays across sampled timepoints, bounded by a
-    # byte cap so analyzing many large Z-stacks doesn't push Streamlit into
-    # multi-GB allocations. Above the cap, each volume is uniformly
-    # random-downsampled to an equal per-volume budget (reservoir-style).
-    flats: list[np.ndarray] = []
-    flats_bytes = 0
-    # ~2 GB float32 = ~500M values — large enough that typical single-tp
-    # volumes fit whole; only multi-tp aggregates trigger the rebalance.
-    flats_cap_bytes = 2 * 1024 * 1024 * 1024
+    all_pixels_sampled: list[int] = []  # For combined histogram
 
     for tiff_path in sampled_files:
         try:
@@ -125,11 +93,8 @@ def analyze_channel_intensities(
             tp_match = re.search(r"_T(\d+)", tiff_path.name)
             tp_name = f"T{tp_match.group(1)}" if tp_match else tiff_path.stem
 
-            # Compute statistics — percentiles on the outlier-trimmed
-            # distribution so a handful of hot pixels don't pull p99/p99.9;
-            # min/max are still reported from the raw data.
-            img_flat = img.ravel()
-            trimmed, _trim_hi = _trim_high_outliers(img_flat)
+            # Compute statistics
+            img_flat = img.flatten()
             stats = {
                 "timepoint": tp_name,
                 "file": tiff_path.name,
@@ -137,9 +102,9 @@ def analyze_channel_intensities(
                 "max": int(img.max()),
                 "mean": round(float(img.mean()), 1),
                 "median": int(np.median(img)),
-                "p95": int(np.percentile(trimmed, 95)),
-                "p99": int(np.percentile(trimmed, 99)),
-                "p99.9": int(np.percentile(trimmed, 99.9)),
+                "p95": int(np.percentile(img_flat, 95)),
+                "p99": int(np.percentile(img_flat, 99)),
+                "p99.9": int(np.percentile(img_flat, 99.9)),
             }
             results["timepoints"].append(stats)
 
@@ -148,25 +113,10 @@ def analyze_channel_intensities(
             all_p99.append(stats["p99"])
             all_p999.append(stats["p99.9"])
 
-            # Reservoir-style bounded accumulation: every sampled volume
-            # contributes equally to the histogram. When the cap is exceeded,
-            # all volumes (including older ones) get uniformly downsampled to
-            # an equal per-volume budget so we don't bias toward early files.
-            img_flat_f32 = np.ascontiguousarray(img_flat, dtype=np.float32)
-            flats.append(img_flat_f32)
-            flats_bytes += img_flat_f32.nbytes
-            if flats_bytes > flats_cap_bytes:
-                per_volume_values = max(1, (flats_cap_bytes // img_flat_f32.itemsize) // len(flats))
-                rng = np.random.default_rng()
-                for i, vol_arr in enumerate(flats):
-                    if vol_arr.size <= per_volume_values:
-                        continue
-                    if per_volume_values <= 10_000_000:
-                        idx = rng.choice(vol_arr.size, size=per_volume_values, replace=False)
-                    else:
-                        idx = rng.permutation(vol_arr.size)[:per_volume_values]
-                    flats[i] = np.ascontiguousarray(vol_arr[idx], dtype=np.float32)
-                flats_bytes = sum(a.nbytes for a in flats)
+            # Sample pixels for histogram (subsample to limit memory)
+            # Take ~10000 pixels per image max
+            step = max(1, len(img_flat) // 10000)
+            all_pixels_sampled.extend(img_flat[::step].tolist())
 
             logger.debug(f"Analyzed {tp_name}: min={stats['min']}, max={stats['max']}, p99={stats['p99']}")
 
@@ -187,19 +137,14 @@ def analyze_channel_intensities(
         "p99.9_max": max(all_p999),
     }
 
-    if flats:
-        full = np.concatenate(flats) if len(flats) > 1 else flats[0]
-        # Trim the top OUTLIER_TRIM_HI_PERCENTILE before histogramming so
-        # bins focus on the real distribution rather than spanning empty
-        # space up to a few camera hot pixels.
-        trimmed, trim_hi = _trim_high_outliers(full)
-        hist_counts, hist_edges = np.histogram(trimmed, bins=400)
+    # Compute histogram from sampled pixels
+    if all_pixels_sampled:
+        # Use 100 bins, auto-range
+        hist_counts, hist_edges = np.histogram(all_pixels_sampled, bins=100)
         results["histogram"] = {
             "counts": hist_counts.tolist(),
             "bin_edges": hist_edges.tolist(),
             "bin_centers": [(hist_edges[i] + hist_edges[i + 1]) / 2 for i in range(len(hist_counts))],
-            "trim_hi": float(trim_hi),
-            "trim_hi_percentile": float(OUTLIER_TRIM_HI_PERCENTILE),
         }
 
     # Recommendations with 2x mitotic headroom
@@ -613,14 +558,7 @@ def create_float_histogram_figure(
         x_right_limit = max(x_right_limit, current_out_max * 1.1)
     # For float data, typically 0-1 or 0-2 range, ensure reasonable display
     x_right_limit = max(x_right_limit, 0.1)  # Minimum display range
-    # Label-free model heads can produce signed floats; let the left edge
-    # follow the actual minimum (or out_min) so users can see the negative
-    # tail and verify their thresholds visually.
-    x_left_candidates = [0.0, float(min_val)]
-    if current_out_min is not None:
-        x_left_candidates.append(float(current_out_min) * 1.1)
-    x_left_limit = min(x_left_candidates)
-    ax.set_xlim(left=x_left_limit, right=x_right_limit)
+    ax.set_xlim(left=0, right=x_right_limit)
 
     plt.tight_layout()
     return fig, pixel_stats
@@ -644,19 +582,17 @@ def compute_float_stats(volume: np.ndarray) -> dict[str, Any]:
         Keys: min, max, mean, p99, p99.9, mode, histogram {counts, bin_edges, bin_centers}.
     """
     flat = volume.ravel()
+    # Subsample for histogram if very large
+    step = max(1, len(flat) // 500_000)
+    sampled = flat[::step]
 
     min_val = float(np.min(flat))
     max_val = float(np.max(flat))
     mean_val = float(np.mean(flat))
+    p99 = float(np.percentile(flat, 99))
+    p999 = float(np.percentile(flat, 99.9))
 
-    # Trim top outliers (hot pixels) before percentiles and histogram so
-    # the displayed distribution and the recommended threshold values
-    # reflect the real signal, not isolated bright defects.
-    trimmed, trim_hi = _trim_high_outliers(flat)
-    p99 = float(np.percentile(trimmed, 99))
-    p999 = float(np.percentile(trimmed, 99.9))
-
-    hist_counts, hist_edges = np.histogram(trimmed, bins=400)
+    hist_counts, hist_edges = np.histogram(sampled, bins=200)
     bin_centers = [(hist_edges[i] + hist_edges[i + 1]) / 2 for i in range(len(hist_counts))]
 
     mode_idx = int(np.argmax(hist_counts))
@@ -669,8 +605,6 @@ def compute_float_stats(volume: np.ndarray) -> dict[str, Any]:
         "p99": p99,
         "p99.9": p999,
         "mode": mode_val,
-        "trim_hi": float(trim_hi),
-        "trim_hi_percentile": float(OUTLIER_TRIM_HI_PERCENTILE),
         "histogram": {
             "counts": hist_counts.tolist(),
             "bin_edges": hist_edges.tolist(),

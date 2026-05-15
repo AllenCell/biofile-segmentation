@@ -336,17 +336,12 @@ def _has_zarr_children(path: Path) -> bool:
 _MASK_KEYWORDS = {"mask", "track", "segment", "tracked", "segmented"}
 
 
-@st.cache_data(ttl=10, show_spinner=False)
 def scan_mask_directories(project_root: Path) -> list[tuple[str, str]]:
     """Scan project for available mask directories.
 
     Returns a list of (display_name, relative_path) tuples. OME-Zarr mask
     directories are prefixed with "OME-Zarr" so the launcher can distinguish
     them from local TIF folders.
-
-    Cached for 10s so widget reruns (e.g., toggling Template Source) don't
-    re-walk the project tree; rglob over many .tif files dominated page
-    latency on large projects.
     """
     available = []
 
@@ -412,12 +407,11 @@ def scan_mask_directories(project_root: Path) -> list[tuple[str, str]]:
     return available
 
 
-@st.cache_data(ttl=10, show_spinner=False)
 def scan_image_directories(project_root: Path) -> list[tuple[str, str]]:
     """Scan project for available image/raw directories.
 
     Includes both local TIF folders and OME-Zarr postprocessed datasets
-    under ``ZarrOut/``. Cached for 10s; see scan_mask_directories.
+    under ``ZarrOut/``.
     """
     available = []
 
