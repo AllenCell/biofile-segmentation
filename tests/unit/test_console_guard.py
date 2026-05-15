@@ -2,7 +2,7 @@
 
 Covers both defenses against Windows console-freeze stalls:
   1. disable_windows_quick_edit — platform gating, Win32 bit-manipulation,
-     no-console fallbacks
+     no-console fallbacks (opt-in via BFS_DISABLE_QUICK_EDIT)
   2. install_nonblocking_stdio — TTY gating, and (critically) that writes
      do not block when the underlying sink is stuck
 """
@@ -10,6 +10,7 @@ Covers both defenses against Windows console-freeze stalls:
 from __future__ import annotations
 
 import io
+import os
 import sys
 import threading
 import time
@@ -22,12 +23,14 @@ import bfs2.utils.console_guard as cg
 
 @pytest.fixture(autouse=True)
 def _reset_module_state():
-    """Reset the one-shot install flags between tests."""
+    """Reset the one-shot install flags and opt-in env var between tests."""
     cg._quick_edit_disabled = False
     cg._nonblocking_installed = False
+    os.environ.pop("BFS_DISABLE_QUICK_EDIT", None)
     yield
     cg._quick_edit_disabled = False
     cg._nonblocking_installed = False
+    os.environ.pop("BFS_DISABLE_QUICK_EDIT", None)
 
 
 @pytest.mark.unit
@@ -245,3 +248,26 @@ class TestInstallConsoleGuards:
         result = cg.install_console_guards()
         assert set(result.keys()) == {"quick_edit_disabled", "nonblocking_stdio"}
         assert all(isinstance(v, bool) for v in result.values())
+
+    def test_quick_edit_disabled_by_default_is_false(self):
+        """Without the opt-in env var, Quick Edit must stay on so users can copy text."""
+        with patch.object(cg, "disable_windows_quick_edit") as mock_disable:
+            result = cg.install_console_guards()
+        mock_disable.assert_not_called()
+        assert result["quick_edit_disabled"] is False
+
+    def test_quick_edit_opt_in_env_var_invokes_disable(self):
+        """Setting BFS_DISABLE_QUICK_EDIT=1 restores the stronger guard."""
+        os.environ["BFS_DISABLE_QUICK_EDIT"] = "1"
+        with patch.object(cg, "disable_windows_quick_edit", return_value=True) as mock_disable:
+            result = cg.install_console_guards()
+        mock_disable.assert_called_once()
+        assert result["quick_edit_disabled"] is True
+
+    @pytest.mark.parametrize("value", ["0", "false", "no", "", "off", "  "])
+    def test_quick_edit_opt_in_rejects_falsey_values(self, value):
+        """Only explicit truthy values enable the opt-in."""
+        os.environ["BFS_DISABLE_QUICK_EDIT"] = value
+        with patch.object(cg, "disable_windows_quick_edit") as mock_disable:
+            cg.install_console_guards()
+        mock_disable.assert_not_called()
