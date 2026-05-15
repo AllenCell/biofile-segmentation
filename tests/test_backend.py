@@ -157,6 +157,52 @@ class TestCuPyFallback:
         xp = get_array_module("numpy")
         assert xp is np
 
+    def test_get_array_module_gpu_raises_when_cupy_unavailable(self):
+        """Test get_array_module raises ImportError with cupy-cuda13x hint when GPU requested but CuPy unavailable."""
+        from unittest.mock import patch
+
+        import bfs2.utils.xp as xp_module
+
+        with patch.object(xp_module, "HAS_CUPY", False):
+            with pytest.raises(ImportError, match="cupy-cuda13x"):
+                xp_module.get_array_module("gpu")
+
+        with patch.object(xp_module, "HAS_CUPY", False):
+            with pytest.raises(ImportError, match="cupy-cuda13x"):
+                xp_module.get_array_module("cupy")
+
+    def test_get_scipy_ndimage_numpy_array(self):
+        """Test get_scipy_ndimage returns scipy.ndimage for numpy arrays."""
+        from scipy import ndimage as scipy_ndimage
+
+        from bfs2.utils.xp import get_scipy_ndimage
+
+        arr = np.zeros((5, 5))
+        result = get_scipy_ndimage(arr)
+        assert result is scipy_ndimage
+
+    def test_get_scipy_ndimage_cupy_array_mocked(self):
+        """Test get_scipy_ndimage returns cupyx ndimage for GPU arrays (mocked)."""
+        from types import ModuleType
+        from unittest.mock import MagicMock, patch
+
+        import bfs2.utils.xp as xp_module
+
+        mock_arr = MagicMock()
+        mock_arr.__cuda_array_interface__ = {}
+
+        mock_cp_ndimage = MagicMock()
+        mock_cupyx_scipy = MagicMock()
+        mock_cupyx_scipy.ndimage = mock_cp_ndimage
+
+        mock_cupyx = ModuleType("cupyx")
+        mock_cupyx.scipy = mock_cupyx_scipy
+
+        with patch.object(xp_module, "HAS_CUPY", True):
+            with patch.dict("sys.modules", {"cupyx": mock_cupyx, "cupyx.scipy": mock_cupyx_scipy}):
+                result = xp_module.get_scipy_ndimage(mock_arr)
+                assert result is mock_cp_ndimage
+
     def test_to_backend_gpu_unavailable(self):
         """Test to_backend with GPU unavailable."""
         from bfs2.utils.xp import CUPY_AVAILABLE, to_backend

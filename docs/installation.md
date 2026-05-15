@@ -248,7 +248,7 @@ python -c "import cellpose; print(cellpose.__version__)"
 #### 1.2 Main Environment (GPU)
 
 ```bash
-# Ensure CUDA 12.x drivers are installed
+# Ensure CUDA 13.x drivers are installed
 nvidia-smi
 
 # Create GPU environment
@@ -367,7 +367,7 @@ ruff check bfs2/
 
 **Prerequisites:**
 - Visual Studio Build Tools (for some dependencies)
-- CUDA 12.x drivers (for GPU support)
+- CUDA 13.x drivers (for GPU support)
 
 ```bash
 # Use Anaconda Prompt or PowerShell

@@ -164,7 +164,7 @@ This is the first alpha release of BFS2, a complete refactor of the BFS (Biophys
 
 #### Known Limitations
 - Cellpose 3 denoising requires separate environment
-- GPU features require CUDA 12.x
+- GPU features require CUDA 13.x
 - Large 3D volumes (>2048^3) may require memory optimization
 - Some file formats require specific bioio plugins
 

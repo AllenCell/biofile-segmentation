@@ -71,6 +71,7 @@ T = TypeVar("T")
 # Check for CuPy availability
 try:
     import cupy as cp
+
     HAS_CUPY = True
 
     # Set up memory pool for better memory management
@@ -107,9 +108,7 @@ def get_array_module(backend: Backend = "numpy") -> Any:
 
     if backend in ("cupy", "gpu"):
         if not HAS_CUPY:
-            raise ImportError(
-                "CuPy not available. Install with: pip install cupy-cuda12x"
-            )
+            raise ImportError("CuPy not available. Install with: pip install cupy-cuda13x")
         return cp
     return np
 
@@ -146,7 +145,7 @@ def get_array_module_from_array(arr: ArrayLike) -> Any:
         xp = get_array_module_from_array(arr)
         result = xp.sum(arr)  # Uses cp.sum if arr is CuPy, np.sum otherwise
     """
-    if HAS_CUPY and hasattr(arr, '__cuda_array_interface__'):
+    if HAS_CUPY and hasattr(arr, "__cuda_array_interface__"):
         return cp
     return np
 
@@ -163,10 +162,12 @@ def get_scipy_ndimage(arr: ArrayLike) -> Any:
     Returns:
         scipy.ndimage or cupyx.scipy.ndimage module
     """
-    if HAS_CUPY and hasattr(arr, '__cuda_array_interface__'):
+    if HAS_CUPY and hasattr(arr, "__cuda_array_interface__"):
         from cupyx.scipy import ndimage as cp_ndimage
+
         return cp_ndimage
     from scipy import ndimage
+
     return ndimage
 
 
@@ -378,6 +379,7 @@ def array_like_to_numpy(arr: Any) -> np.ndarray:
     # Try pandas
     try:
         import pandas as pd
+
         if isinstance(arr, (pd.Series, pd.DataFrame)):
             return arr.values
     except ImportError:

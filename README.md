@@ -22,7 +22,7 @@
 - **OME-Zarr Postprocessing**: Auto-discovery and conversion of all output folders (preprocessed, segmented, tracked, label-free) to OME-Zarr with manifest generation
 - **Multi-Format Support**: ND2, CZI, OME-TIFF, and standard TIFF files
 - **Scalable Batch Processing**: CSV-driven file lists with per-file scene/timepoint overrides, automatic timepoint clamping for heterogeneous datasets
-- **Well-Documented**: 150+ parameters with detailed guides and examples
+- **Well-Documented**: 190+ parameters with detailed guides and examples
 - **Thoroughly Tested**: 700+ tests across unit, integration, and GUI test suites
 
 ---
@@ -116,30 +116,28 @@ The installer automates the entire setup process:
 ### Quick Python API Example
 
 ```python
-from bfs2.preprocessing import denoise_cp3
-from bfs2.segmentation import segment_nuclei_3d
-from bfs2.tracking import NucleusTracker
+from bfs2.api import run_segmentation, run_tracking
+from bfs2.types.requests import SegmentationRequest, TrackingRequest
+from pathlib import Path
 
-# Denoise raw data (uses CP3 environment)
-denoise_cp3(
-    raw_path="data/experiment.nd2",
-    output_dir="output/denoised",
-    params={"denoise_channels": "0,1"}
+# Segment nuclei (uses Cellpose 4)
+seg_request = SegmentationRequest(
+    input_path=Path("data/experiment.nd2"),
+    channel="DAPI",
+    output_dir=Path("output/segmentation"),
+    use_gpu=True,
 )
+seg_result = run_segmentation(seg_request)
 
-# Segment nuclei (uses CP4)
-segment_nuclei_3d(
-    input_dir="output/denoised",
-    output_dir="output/segmentation",
-    model_path="models/nuclei_model.pth"
-)
+if seg_result.success:
+    print(f"Segmented {seg_result.num_objects} objects")
 
 # Track nuclei over time
-tracker = NucleusTracker()
-tracks = tracker.track(
-    masks_dir="output/segmentation",
-    method="hybrid"
+track_request = TrackingRequest(
+    input_path=Path("output/segmentation"),
+    output_dir=Path("output/tracking"),
 )
+track_result = run_tracking(track_request)
 ```
 
 ---
@@ -252,7 +250,7 @@ The installer uses `uv` which automatically downloads and manages Python version
 - Type 3: Multi-mask (Neighbors, Overlap)
 
 **GPU Acceleration**
-- CuPy 13.x with CUDA 12.x optimized measurements
+- CuPy 13.x with CUDA 13.x optimized measurements
 - Custom CUDA kernels for GLCM texture computation
 - 5-50x speedup on texture, granularity, and colocalization
 - Enable via "GPU Acceleration" checkbox in GUI
@@ -275,7 +273,7 @@ The installer uses `uv` which automatically downloads and manages Python version
 ## Documentation
 
 - **[Full Documentation](https://allencell.github.io/biofile-segmentation/)** - Complete guides and API reference
-- **[Parameter Guide](docs/BFS2_Parameter_Guide.md)** - All 150+ parameters explained
+- **[Parameter Guide](docs/BFS2_Parameter_Guide.md)** - All 190+ parameters explained
 - **[Nellie Structure Tuning](docs/nellie_structure_tuning.md)** - Detailed guidance for improving structure segmentation quality and runtime
 - **[Installation Guide](docs/installation.md)** - Detailed setup for all platforms
 - **[Quick Start Tutorial](docs/quickstart.md)** - 5-minute walkthrough
@@ -290,7 +288,12 @@ The installer uses `uv` which automatically downloads and manages Python version
 ### Streamlit GUI
 
 ```bash
-conda activate bfs2
+# If installed via the standalone installer:
+./bfs2-ui.sh          # Linux
+# bfs2-ui.bat          # Windows
+
+# Or manually:
+source .venv/bin/activate   # Linux/WSL
 streamlit run BFS.py
 ```
 
@@ -303,14 +306,17 @@ streamlit run BFS.py
 ### Python API
 
 ```python
-from bfs2.workflows import full_pipeline
+from bfs2.api import run_pipeline
+from bfs2.types.requests import PipelineRequest
+from pathlib import Path
 
 # Run complete pipeline
-results = full_pipeline(
-    raw_path="data/experiment.nd2",
-    output_root="output/",
-    params_csv="parameters.csv"
+request = PipelineRequest(
+    input_path=Path("data/experiment.nd2"),
+    output_dir=Path("output/"),
+    config_path=Path("parameters.csv"),
 )
+result = run_pipeline(request)
 ```
 
 ### GUI-to-Headless Workflow
@@ -421,54 +427,47 @@ and guide to writing your own plugins.
 ### Basic Segmentation
 
 ```python
-from bfs2.segmentation import segment_nuclei_3d
+from bfs2.api import run_segmentation
+from bfs2.types.requests import SegmentationRequest
+from pathlib import Path
 
-segment_nuclei_3d(
-    input_dir="denoised_images/",
-    output_dir="segmentation/",
-    model_path="models/nuclei_model.pth",
-    params={
-        "seg_method": "2d_stitched",
-        "seg_workers": 6,
-        "seg_roi_enable": True
-    }
+seg_request = SegmentationRequest(
+    input_path=Path("denoised_images/"),
+    output_dir=Path("segmentation/"),
+    channel="DAPI",
+    use_gpu=True,
 )
+result = run_segmentation(seg_request)
 ```
 
-### Batch Processing from CSV
+### Batch Processing via CLI
 
-```python
-import pandas as pd
-from bfs2.preprocessing import denoise_batch_from_csv
+The recommended way to batch process is with the `bfs batch` command and CSV configuration:
 
-# Load dataset paths
-dataset_paths = pd.read_csv("datasets.csv")
-
-# Batch denoise
-denoise_batch_from_csv(
-    dataset_paths=dataset_paths,
-    output_base_dir="batch_output/denoised",
-    params={"denoise_channels": "0"}
-)
+```bash
+# Prepare file list CSV and parameters CSV from the GUI
+bfs batch params.csv dataset.csv \
+  --stages preprocess,segment,track,features \
+  --output-dir output/ --gpu
 ```
 
 ### Complete Pipeline with Tracking
 
 ```python
-from bfs2.workflows import run_full_analysis
+from bfs2.api import run_pipeline
+from bfs2.types.requests import PipelineRequest
+from pathlib import Path
 
 # End-to-end analysis
-results = run_full_analysis(
-    raw_path="experiment.nd2",
-    output_root="analysis/",
-    denoise_enabled=True,
-    segment_enabled=True,
-    track_enabled=True,
-    features_enabled=True,
-    params_csv="my_params.csv"
+request = PipelineRequest(
+    input_path=Path("experiment.nd2"),
+    output_dir=Path("analysis/"),
+    config_path=Path("my_params.csv"),
 )
+result = run_pipeline(request)
 
-print(f"Analyzed {results['num_tracks']} nuclei across {results['num_timepoints']} timepoints")
+if result.success:
+    print(f"Pipeline completed in {result.duration_seconds:.1f}s")
 ```
 
 ---

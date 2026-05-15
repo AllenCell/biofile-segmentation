@@ -5,64 +5,72 @@ Get started with BFS2 in minutes! This guide walks you through your first analys
 ## Prerequisites
 
 - BFS2 installed ([installation.md](installation.md))
-- Both environments created (bfs2 and bfs2-cp3)
 - Sample microscopy data (ND2, CZI, or OME-TIFF format)
 
 ---
 
 ## 5-Minute Quickstart
 
-### 1. Activate Environment
+### 1. Launch the GUI
 
 ```bash
-conda activate bfs2
-```
+# If installed via the standalone installer:
+./bfs2-ui.sh          # Linux
+# bfs2-ui.bat          # Windows
 
-### 2. Launch GUI
-
-```bash
-cd BFS
+# Or manually with a virtual environment:
+source .venv/bin/activate   # Linux/WSL
+# .venv\Scripts\activate    # Windows
 streamlit run BFS.py
 ```
 
 The GUI will open in your browser at `http://localhost:8501`
 
-### 3. Configure Parameters
+### 2. Configure Parameters
 
 In the GUI:
 
-1. **Input Data:**
-   - Set `raw_path` to your microscopy file (e.g., `/path/to/data.nd2`)
-   - Set `project_path` to output directory
+1. **Load Data:**
+   - Select your microscopy file (ND2, CZI, TIFF)
+   - Set timepoint range and scene selection
+   - Configure 3D bounding box crop (optional, speeds up testing)
 
-2. **Enable Pipeline Steps:**
-   - Check boxes for desired steps (Crop, Denoise, etc.)
+2. **Preprocess:**
+   - Enable black reference subtraction, Z-attenuation correction, denoising as needed
 
-3. **Set Basic Parameters:**
-   - `seg_method`: "2d_stitched" (for 3D data) or "3d"
-   - `seg_workers`: 4-8 (based on your CPU cores)
-   - `denoise_channels`: Channels to denoise (e.g., "0,1")
+3. **Segment:**
+   - Choose Cellpose model (default: `cpsam` generalist)
+   - Adjust flow/cellprob thresholds
+   - Configure ROI detection channel
 
-4. **Save Parameters:**
-   - Click "Save Parameters to CSV"
-   - File saved to `project_path/parameters.csv`
+4. **Track & Features:**
+   - Configure tracking method and search radius
+   - Select feature channels and metrics
 
-### 4. Run Pipeline
+5. **Save Parameters:**
+   - Click "Save" in the sidebar
+   - Settings are written to `{project}/configs/processing_parameters.csv`
+
+### 3. Run Pipeline (Headless)
 
 ```bash
-# Still in bfs2 environment
-python -m bfs2.workflows.run_pipeline --params_csv /path/to/parameters.csv
+source .venv/bin/activate   # Linux/WSL
+
+# Run the batch pipeline with the saved parameters
+bfs batch configs/processing_parameters.csv data/file_list.csv \
+  --stages preprocess,segment,track,features \
+  --output-dir project/ --gpu
 ```
 
-### 5. View Results
+### 4. View Results
 
 ```bash
-# Results are in project_path/
-ls project_path/
-# SEG/          - Segmentation masks
-# TRACK/        - Tracking results
-# FEATURES/     - Extracted features
-# QC/           - Quality control outputs
+# Results are in your project directory
+ls project/
+# preprocessed/    - Preprocessed images
+# segmented/       - Segmentation masks
+# tracked/         - Tracking results
+# features/        - Extracted features
 ```
 
 ---
@@ -81,229 +89,106 @@ Let's segment cells in a 3D time-lapse ND2 file.
   └── experiment_001.nd2  # 4D data: (T=10, Z=40, Y=512, X=512, C=2)
 ```
 
-#### Step 2: Create Parameters File
-
-**Option A: Using GUI (Recommended)**
+#### Step 2: Configure via GUI (Recommended)
 
 ```bash
-conda activate bfs2
+source .venv/bin/activate
 streamlit run BFS.py
 ```
 
-Configure in GUI:
-- `raw_path`: `/data/experiment_001.nd2`
-- `project_path`: `/data/experiment_001_output`
-- `crop_enabled`: True
-- `crop_mode`: "xy_only"
-- `denoise_enabled`: True
-- `denoise_channels`: "0,1"
-- `denoise_method`: "Dynamic"
-- `seg_enabled`: True
-- `seg_method`: "2d_stitched"
-- `seg_channels`: "0"
-- `seg_diameter`: 30.0
-- `track_enabled`: True
+In the GUI:
+- **Load Data**: Select your ND2 file, set timepoint range
+- **Preprocess**: Enable denoising and any corrections needed
+- **Segment**: Choose model, tune flow/cellprob thresholds on 1-2 timepoints
+- **Track**: Configure search radius and gap closing
+- **Features**: Select channels and metrics
+- **Save**: Click "Save" to export all settings to `processing_parameters.csv`
 
-**Option B: Using CSV Template**
+#### Step 3: Run via Python API
 
-```bash
-# Copy template
-cp docs/examples/parameters_template.csv my_parameters.csv
+```python
+from bfs2.api import run_segmentation, run_tracking, run_features
+from bfs2.types.requests import SegmentationRequest, TrackingRequest, FeatureRequest
+from pathlib import Path
 
-# Edit with your values
-nano my_parameters.csv
+# Segment nuclei
+seg_request = SegmentationRequest(
+    input_path=Path("data/experiment_001.nd2"),
+    output_dir=Path("output/segmentation"),
+    channel="DAPI",
+    use_gpu=True,
+)
+seg_result = run_segmentation(seg_request)
+
+if seg_result.success:
+    print(f"Segmented {seg_result.num_objects} objects")
+
+# Track nuclei over time
+track_request = TrackingRequest(
+    input_path=Path("output/segmentation"),
+    output_dir=Path("output/tracking"),
+)
+track_result = run_tracking(track_request)
+
+# Extract features
+feat_request = FeatureRequest(
+    input_path=Path("output/tracking"),
+    output_dir=Path("output/features"),
+)
+feat_result = run_features(feat_request)
 ```
 
-#### Step 3: Run Preprocessing Steps
-
-**3.1 Crop (Optional but Recommended)**
+#### Step 4: Or Run via CLI
 
 ```bash
-conda activate bfs2
-python << EOF
-from bfs2.preprocessing.crop import run_crop
-from bfs2.utils.io import load_parameters
+# Full pipeline on a single file
+bfs pipeline \
+  --input-path data/experiment_001.nd2 \
+  --stages preprocess,segment,track,features \
+  --output-dir output/
 
-params = load_parameters("my_parameters.csv")
-run_crop(params)
-EOF
-```
-
-Output: `project_path/Cropped/experiment_001_cropped.ome.tiff`
-
-**3.2 Denoise with Cellpose 3**
-
-```bash
-# Switch to CP3 environment!
-conda activate bfs2-cp3
-
-python << EOF
-from bfs2.preprocessing.denoise import run_denoise
-from bfs2.utils.io import load_parameters
-
-params = load_parameters("my_parameters.csv")
-run_denoise(params)
-EOF
-```
-
-Output: `project_path/Denoised/experiment_001_denoised.ome.tiff`
-
-**3.3 Black Reference Subtraction (if needed)**
-
-```bash
-conda activate bfs2  # Switch back to main environment
-
-python << EOF
-from bfs2.preprocessing.black_reference import run_black_reference
-from bfs2.utils.io import load_parameters
-
-params = load_parameters("my_parameters.csv")
-run_black_reference(params)
-EOF
-```
-
-#### Step 4: Run Segmentation
-
-```bash
-conda activate bfs2
-
-python << EOF
-from bfs2.segmentation.segment import run_segmentation
-from bfs2.utils.io import load_parameters
-
-params = load_parameters("my_parameters.csv")
-run_segmentation(params)
-EOF
-```
-
-Output: `project_path/SEG/experiment_001_seg.tiff`
-
-#### Step 5: Run Tracking
-
-```bash
-python << EOF
-from bfs2.tracking.track import run_tracking
-from bfs2.utils.io import load_parameters
-
-params = load_parameters("my_parameters.csv")
-run_tracking(params)
-EOF
-```
-
-Output: `project_path/TRACK/experiment_001_tracked.tiff`
-
-#### Step 6: Extract Features
-
-```bash
-python << EOF
-from bfs2.features.extract import run_feature_extraction
-from bfs2.utils.io import load_parameters
-
-params = load_parameters("my_parameters.csv")
-run_feature_extraction(params)
-EOF
-```
-
-Output: `project_path/FEATURES/experiment_001_features.csv`
-
-#### Step 7: Visualize Results
-
-```bash
-# Launch Napari viewer
-python << EOF
-from bfs2.visualization.viewer import view_results
-from bioio import BioImage
-
-# Load data
-raw = BioImage("project_path/Cropped/experiment_001_cropped.ome.tiff")
-seg = BioImage("project_path/SEG/experiment_001_seg.tiff")
-tracked = BioImage("project_path/TRACK/experiment_001_tracked.tiff")
-
-# View in Napari
-view_results(raw, seg, tracked)
-EOF
+# Or batch process multiple files
+bfs batch configs/processing_parameters.csv configs/file_list.csv \
+  --stages preprocess,segment,track,features \
+  --output-dir output/ --gpu
 ```
 
 ---
 
 ## Common Workflows
 
-### Workflow 1: Simple 2D Segmentation
+### Workflow 1: GUI-to-Headless (Recommended)
 
-For 2D data or z-projected data:
+Optimize parameters interactively, then run headlessly on full dataset:
 
-```python
-from bfs2.utils.io import load_parameters
-from bfs2.segmentation.segment import run_segmentation
+1. **Tune in GUI** on a few timepoints
+2. **Save parameters** to CSV
+3. **Create file list** CSV with all files to process
+4. **Run headless**: `bfs batch params.csv files.csv --stages preprocess,segment,track,features`
 
-# Minimal parameters
-params = {
-    "raw_path": "/data/2d_image.tif",
-    "project_path": "/data/output",
-    "seg_enabled": "True",
-    "seg_method": "2d",
-    "seg_channels": "0",
-    "seg_diameter": 25.0,
-}
+### Workflow 2: Single File Processing
 
-run_segmentation(params)
+```bash
+# Individual stages
+bfs preprocess data/image.nd2 --output-dir project/
+bfs segment --input-path data/image.nd2 --channel DAPI --model cpsam --use-3d
+bfs track --masks-dir project/masks/DAPI
+bfs features --masks-dir project/masks --raw-dir project/raw --channels DAPI,GFP
 ```
 
-### Workflow 2: 3D Volume Segmentation (No Time)
-
-For single 3D volumes:
+### Workflow 3: Multi-Channel Feature Extraction
 
 ```python
-params = {
-    "raw_path": "/data/3d_volume.nd2",
-    "project_path": "/data/output",
-    "seg_enabled": "True",
-    "seg_method": "3d",  # True 3D segmentation
-    "seg_channels": "0",
-    "seg_diameter": 30.0,
-    "seg_anisotropy": 2.0,  # Z anisotropy
-}
+from bfs2.api import run_features
+from bfs2.types.requests import FeatureRequest
+from pathlib import Path
 
-run_segmentation(params)
-```
-
-### Workflow 3: Time-Lapse with Tracking
-
-For 4D data (T, Z, Y, X):
-
-```python
-params = {
-    "raw_path": "/data/timelapse.nd2",
-    "project_path": "/data/output",
-    "seg_enabled": "True",
-    "seg_method": "2d_stitched",
-    "seg_channels": "0",
-    "seg_diameter": 28.0,
-    "track_enabled": "True",
-    "track_max_distance": 50.0,
-    "track_max_gap": 2,
-}
-
-from bfs2.workflows.run_pipeline import main
-main(params_csv="my_params.csv")
-```
-
-### Workflow 4: Multi-Channel Feature Extraction
-
-Extract features from multiple channels:
-
-```python
-params = {
-    "raw_path": "/data/multichannel.nd2",
-    "project_path": "/data/output",
-    "seg_channels": "0",  # Segment on nuclear channel
-    "feature_channels": "0,1,2",  # Extract from all channels
-    "feature_morphology": "True",
-    "feature_intensity": "True",
-}
-
-from bfs2.features.extract import run_feature_extraction
-run_feature_extraction(params)
+feat_request = FeatureRequest(
+    input_path=Path("project/masks"),
+    output_dir=Path("project/features"),
+    channels=["DAPI", "GFP", "mCherry"],
+)
+result = run_features(feat_request)
 ```
 
 ---
@@ -320,35 +205,19 @@ bfs pipeline input.nd2 --stages preprocess,segment,track,features --output-dir o
 
 # Individual stages
 bfs preprocess input.nd2 --output-dir output/
-bfs segment output/ --channel 0
-bfs track output/ --max-distance 50
+bfs segment --input-path output/ --channel DAPI
+bfs track --masks-dir output/masks/DAPI
 
 # Batch processing with CSV configuration
 bfs batch params.csv dataset.csv --stages preprocess,segment,track,features --output-dir output/
+
+# System info and querying
+bfs info
+bfs version
+bfs query project/ --sql "SELECT * FROM features LIMIT 10"
 ```
 
-### Legacy Module Commands
-
-The pipeline modules can also be run directly:
-
-```bash
-# Crop only
-python -m bfs2.preprocessing.crop --params_csv parameters.csv
-
-# Denoise only (requires bfs2-cp3 environment!)
-conda activate bfs2-cp3
-python -m bfs2.preprocessing.denoise --params_csv parameters.csv
-conda activate bfs2  # Switch back
-
-# Segment only
-python -m bfs2.segmentation.segment --params_csv parameters.csv
-
-# Track only
-python -m bfs2.tracking.track --params_csv parameters.csv
-
-# Extract features only
-python -m bfs2.features.extract --params_csv parameters.csv
-```
+See [CLI Reference](cli.md) for the full CLI documentation.
 
 ### Remote File Support (S3/HTTPS)
 
@@ -368,17 +237,7 @@ bfs pipeline "https://server.com/data.nd2" --stages segment --output-dir output/
 
 ## GPU Acceleration
 
-### Enable GPU for Segmentation
-
-```bash
-# Use GPU environment
-conda activate bfs2-gpu
-
-# GPU will be auto-detected by Cellpose
-python -m bfs2.segmentation.segment --params_csv parameters.csv
-```
-
-### Verify GPU Usage
+### Verify GPU Setup
 
 ```python
 import torch
@@ -386,10 +245,6 @@ from cellpose import core
 
 print(f"PyTorch GPU: {torch.cuda.is_available()}")
 print(f"Cellpose GPU: {core.use_gpu()}")
-
-# Expected output:
-# PyTorch GPU: True
-# Cellpose GPU: True
 ```
 
 ### GPU vs CPU Performance
@@ -402,154 +257,29 @@ print(f"Cellpose GPU: {core.use_gpu()}")
 
 ---
 
-## Batch Processing
-
-### Process Multiple Files
-
-```python
-from pathlib import Path
-from bfs2.workflows.run_pipeline import main
-
-# Find all ND2 files
-data_dir = Path("/data/experiment/")
-nd2_files = list(data_dir.glob("*.nd2"))
-
-for nd2_file in nd2_files:
-    print(f"Processing {nd2_file.name}...")
-
-    # Create output directory
-    output_dir = data_dir / f"{nd2_file.stem}_output"
-    output_dir.mkdir(exist_ok=True)
-
-    # Update parameters
-    params = {
-        "raw_path": str(nd2_file),
-        "project_path": str(output_dir),
-        # ... other params ...
-    }
-
-    # Run pipeline
-    main(params_dict=params)
-```
-
-### Parallel Batch Processing
-
-```bash
-# Use GNU Parallel (Linux/macOS)
-find /data/ -name "*.nd2" | parallel -j 4 \
-    python -m bfs2.workflows.run_pipeline --raw_path {} --project_path {.}_output
-
-# Or use Python multiprocessing
-python << EOF
-from multiprocessing import Pool
-from pathlib import Path
-from bfs2.workflows.run_pipeline import main
-
-def process_file(nd2_path):
-    main(raw_path=str(nd2_path), project_path=f"{nd2_path.stem}_output")
-
-nd2_files = list(Path("/data").glob("*.nd2"))
-with Pool(4) as p:
-    p.map(process_file, nd2_files)
-EOF
-```
-
----
-
 ## Tips and Tricks
 
 ### 1. Start Small
 
-Test on a subset before processing full dataset:
+Use 3D bounding box cropping or limit timepoints for fast testing:
+- Enable crop in the GUI Load Data page
+- Or set timepoint range to `"1-5"` for quick iteration
 
-```python
-# Process only first 5 timepoints
-params["seg_timepoints"] = "0-4"
-```
+### 2. Check Outputs Incrementally
 
-### 2. Monitor Progress
+Visualize intermediate results in the GUI before running the full pipeline.
 
-BFS2 shows progress bars for long operations:
+### 3. Save Quality Control Outputs
 
-```
-Processing timepoint 5/100: 100%|████████| 512/512 [00:23<00:00, 21.5 slices/s]
-```
+Enable diagnostic plots in preprocessing and segmentation settings to verify corrections and ROI detection.
 
-### 3. Check Outputs Incrementally
+### 4. Optimize Parameters Iteratively
 
-Visualize intermediate results:
-
-```python
-# After cropping
-from bioio import BioImage
-import napari
-
-img = BioImage("project_path/Cropped/data_cropped.ome.tiff")
-viewer = napari.view_image(img.data)
-```
-
-### 4. Save Quality Control Outputs
-
-Enable QC diagnostics:
-
-```python
-params["qc_enabled"] = "True"
-# Creates project_path/QC/ with diagnostic plots
-```
-
-### 5. Optimize Parameters Iteratively
-
-Use GUI to test parameter combinations:
-
-1. Load data in Streamlit
+1. Load data in the Streamlit GUI
 2. Adjust parameters
-3. Run segmentation
-4. View results
-5. Iterate until satisfied
-
----
-
-## Example Datasets
-
-### Download Test Data
-
-```bash
-# Small test dataset (50MB)
-wget https://example.com/bfs2_test_small.nd2
-
-# Medium dataset (500MB)
-wget https://example.com/bfs2_test_medium.nd2
-```
-
-### Provided Examples
-
-The repository includes example data in `tests/data/`:
-
-```bash
-tests/data/
-├── small_3d.tif          # 10 × 128 × 128 (Z, Y, X)
-├── small_4d.tif          # 5 × 10 × 128 × 128 (T, Z, Y, X)
-├── multichannel.nd2      # 2 channels
-└── parameters_template.csv
-```
-
-Run examples:
-
-```bash
-pytest tests/test_integration/test_pipeline_e2e.py -v -s
-```
-
----
-
-## Next Steps
-
-Now that you've run your first analysis:
-
-1. **Learn Parameters:** Read [BFS2_Parameter_Guide.md](BFS2_Parameter_Guide.md)
-2. **Optimize Settings:** Experiment with segmentation parameters
-3. **Batch Process:** Scale up to multiple datasets
-4. **Extract Features:** Analyze feature outputs in Python/R
-5. **Contribute:** See [CONTRIBUTING.md](https://github.com/AllenCell/biofile-segmentation/blob/main/CONTRIBUTING.md)
+3. Run on 1-2 timepoints
+4. Verify results
+5. Iterate until satisfied, then run headless on full dataset
 
 ---
 
@@ -559,27 +289,31 @@ Now that you've run your first analysis:
 
 ```bash
 # Install in editable mode
-conda activate bfs2
+source .venv/bin/activate
 uv pip install --system -e .
 ```
 
 ### "Cellpose version conflict"
 
-```bash
-# Ensure correct environment for each step:
-# Denoising → bfs2-cp3
-# Everything else → bfs2
-```
+BFS2 uses separate environments for Cellpose 3 (denoising) and Cellpose 4 (segmentation). The main environment handles CP4; CP3 denoising is called as a subprocess automatically.
 
 ### "Out of memory"
 
-```python
-# Reduce workers or batch size
-params["seg_workers"] = 2  # Instead of 8
-params["seg_batch_size"] = 8  # Instead of 32
+```bash
+# Reduce batch size or workers in parameters CSV
+# Or use 3D bounding box cropping for testing
 ```
 
 For more troubleshooting, see [troubleshooting.md](troubleshooting.md).
+
+---
+
+## Next Steps
+
+1. **Learn Parameters:** Read the [Parameter Guide](BFS2_Parameter_Guide.md)
+2. **CLI Reference:** See [CLI Usage](cli.md) for headless workflows
+3. **Plugins:** Write custom postprocessing with the [Plugin System](PLUGINS.md)
+4. **Contribute:** See [Contributing](contributing.md)
 
 ---
 
