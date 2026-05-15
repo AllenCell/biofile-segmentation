@@ -145,6 +145,13 @@ def render_postprocessing_page():
         st.warning("Please set a project root in Load Data first.")
         return
 
+    # ==================== SAVE PARAMETERS ====================
+    if st.button("Save Parameters", key="save_params_post", use_container_width=False):
+        save_params_csv_simple()
+        st.success("Parameters saved")
+
+    st.divider()
+
     # ==================== OME-ZARR CONVERSION ====================
     st.header("OME-Zarr Conversion")
 
@@ -163,13 +170,13 @@ def render_postprocessing_page():
         with col_img:
             include_images = st.checkbox(
                 "Include image folders",
-                value=True,
+                value=get_param(params, "post_include_image_folders", True),
                 key="post_include_image_folders",
             )
         with col_mask:
             include_masks = st.checkbox(
                 "Include mask folders",
-                value=True,
+                value=get_param(params, "post_include_mask_folders", True),
                 key="post_include_mask_folders",
             )
 
@@ -249,8 +256,8 @@ def render_postprocessing_page():
             zarr_format_label = st.selectbox(
                 "Zarr Format",
                 options=["v2 (napari compatible)", "v3"],
-                index=0,
-                key="post_zarr_format",
+                index=0 if int(get_param(params, "post_zarr_format", 2)) == 2 else 1,
+                key="post_zarr_format_label",
                 help="v2 is recommended for maximum compatibility with napari and other viewers",
             )
             zarr_format_val = 2 if "v2" in zarr_format_label else 3
@@ -329,13 +336,13 @@ def render_postprocessing_page():
         with col_img2:
             include_image_zarrs = st.checkbox(
                 "Include image zarrs",
-                value=True,
+                value=get_param(params, "post_include_image_zarrs", True),
                 key="post_include_image_zarrs",
             )
         with col_mask2:
             include_mask_zarrs = st.checkbox(
                 "Include mask zarrs",
-                value=True,
+                value=get_param(params, "post_include_mask_zarrs", True),
                 key="post_include_mask_zarrs",
             )
 
@@ -380,7 +387,7 @@ def render_postprocessing_page():
         with row_net1:
             overwrite = st.checkbox(
                 "Overwrite existing files",
-                value=False,
+                value=get_param(params, "post_overwrite", False),
                 key="post_overwrite",
             )
         with row_net2:

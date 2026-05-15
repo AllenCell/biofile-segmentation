@@ -1798,7 +1798,7 @@ DEFAULT_PARAMS = [
         "Description": "Classifier model type",
     },
     {"Parameter": "cls_cv_folds", "Value": "5", "Stage": "classification", "Description": "Cross-validation folds"},
-    {"Parameter": "cls_normalize", "Value": "True", "Stage": "classification", "Description": "Normalize features"},
+    {"Parameter": "cls_normalize", "Value": "standard", "Stage": "classification", "Description": "Feature normalization: standard, minmax, none"},
     {
         "Parameter": "cls_template_type",
         "Value": "default",
@@ -1976,7 +1976,7 @@ DEFAULT_PARAMS = [
     },
     {
         "Parameter": "post_manifest_format",
-        "Value": "json",
+        "Value": "yaml",
         "Stage": "postprocess",
         "Description": "Manifest format: json, yaml, csv",
     },
@@ -2066,6 +2066,107 @@ DEFAULT_PARAMS = [
         "Value": "",
         "Stage": "state",
         "Description": "Comma-separated list of completed pipeline stages",
+    },
+    # Postprocessing - OME-Zarr Conversion
+    {"Parameter": "post_xy_chunk", "Value": "1024", "Stage": "postprocess", "Description": "XY chunk size for zarr"},
+    {"Parameter": "post_z_chunk", "Value": "64", "Stage": "postprocess", "Description": "Z chunk size for zarr"},
+    {"Parameter": "post_clevel", "Value": "1", "Stage": "postprocess", "Description": "Compression level (0-5)"},
+    {"Parameter": "post_threads", "Value": "8", "Stage": "postprocess", "Description": "Threads per worker"},
+    {"Parameter": "post_workers", "Value": "4", "Stage": "postprocess", "Description": "Parallel workers"},
+    {
+        "Parameter": "post_zarr_format",
+        "Value": "2",
+        "Stage": "postprocess",
+        "Description": "Zarr format version (2 or 3)",
+    },
+    {
+        "Parameter": "post_output_dir_name",
+        "Value": "ZarrOut",
+        "Stage": "postprocess",
+        "Description": "Output subdirectory for zarr files",
+    },
+    # Postprocessing - Network Copy
+    {
+        "Parameter": "post_network_base",
+        "Value": "",
+        "Stage": "postprocess",
+        "Description": "Network base path for copy",
+    },
+    {
+        "Parameter": "post_copy_workers",
+        "Value": "8",
+        "Stage": "postprocess",
+        "Description": "Threads for network copy",
+    },
+    {
+        "Parameter": "post_overwrite",
+        "Value": "False",
+        "Stage": "postprocess",
+        "Description": "Overwrite existing files",
+    },
+    # Postprocessing - Manifest
+    {
+        "Parameter": "post_manifest_output",
+        "Value": "",
+        "Stage": "postprocess",
+        "Description": "Manifest output directory",
+    },
+    {"Parameter": "post_manifest_name", "Value": "", "Stage": "postprocess", "Description": "Short manifest name"},
+    # Postprocessing - Folder filters
+    {
+        "Parameter": "post_include_image_folders",
+        "Value": "True",
+        "Stage": "postprocess",
+        "Description": "Include image folders in conversion",
+    },
+    {
+        "Parameter": "post_include_mask_folders",
+        "Value": "True",
+        "Stage": "postprocess",
+        "Description": "Include mask folders in conversion",
+    },
+    {
+        "Parameter": "post_include_image_zarrs",
+        "Value": "True",
+        "Stage": "postprocess",
+        "Description": "Include image zarrs for copy/manifest",
+    },
+    {
+        "Parameter": "post_include_mask_zarrs",
+        "Value": "True",
+        "Stage": "postprocess",
+        "Description": "Include mask zarrs for copy/manifest",
+    },
+    # Classification - extended params
+    {
+        "Parameter": "cls_model_file",
+        "Value": "",
+        "Stage": "classification",
+        "Description": "Path to trained model file",
+    },
+    {
+        "Parameter": "cls_features_file",
+        "Value": "",
+        "Stage": "classification",
+        "Description": "Path to features file for classification",
+    },
+    {
+        "Parameter": "cls_annotations_file",
+        "Value": "",
+        "Stage": "classification",
+        "Description": "Path to annotations file for training",
+    },
+    {
+        "Parameter": "cls_annotation_image_sources",
+        "Value": "",
+        "Stage": "classification",
+        "Description": "Image sources for annotation (comma-separated)",
+    },
+    {
+        "Parameter": "cls_annotation_mask_sources",
+        "Value": "",
+        "Stage": "classification",
+        "Description": "Mask sources for annotation (comma-separated)",
     },
 ]
 
