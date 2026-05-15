@@ -36,7 +36,7 @@
           <a href=".." class="icon icon-home"> BFS2 Documentation
         </a>
         <div class="version">
-          2.0.0
+          2.8.6
         </div><div role="search">
   <form id ="rtd-search-form" class="wy-form" action="../search.html" method="get">
       <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" title="Type search term here" />
@@ -50,21 +50,19 @@
     <ul>
     <li class="toctree-l2"><a class="reference internal" href="..#quick-links">Quick Links</a>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="..#what-is-bfs2">What is BFS2?</a>
+    <li class="toctree-l2"><a class="reference internal" href="..#what-bfs2-does">What BFS2 Does</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="..#pipeline-overview">Pipeline Overview</a>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="..#key-features">Key Features</a>
+    <li class="toctree-l2"><a class="reference internal" href="..#recommended-workflow">Recommended Workflow</a>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="..#getting-started">Getting Started</a>
+    <li class="toctree-l2"><a class="reference internal" href="..#cli-mode-distinction">CLI Mode Distinction</a>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="..#documentation">Documentation</a>
+    <li class="toctree-l2"><a class="reference internal" href="..#documentation-map">Documentation Map</a>
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="..#user-guide">User Guide</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="..#developer-guide">Developer Guide</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="..#parameter-reference">Parameter Reference</a>
     </li>
         </ul>
     </li>
@@ -183,71 +181,41 @@
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="../quickstart/#1-launch-the-gui">1. Launch the GUI</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#2-configure-parameters">2. Configure Parameters</a>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#2-configure-and-save-parameters">2. Configure and save parameters</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#3-run-pipeline-headless">3. Run Pipeline (Headless)</a>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#3-create-or-save-a-file-list-csv">3. Create or save a file-list CSV</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#4-view-results">4. View Results</a>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#4-run-the-saved-configuration-headlessly">4. Run the saved configuration headlessly</a>
     </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#detailed-walkthrough">Detailed Walkthrough</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#example-complete-3d-cell-segmentation">Example: Complete 3D Cell Segmentation</a>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#5-view-results">5. View results</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#common-workflows">Common Workflows</a>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#cli-modes-use-the-right-one">CLI Modes: Use the Right One</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#direct-standalone-examples">Direct Standalone Examples</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#python-api-example">Python API Example</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#remote-file-support">Remote File Support</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#gpu-check">GPU Check</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#tips">Tips</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#troubleshooting">Troubleshooting</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#workflow-1-gui-to-headless-recommended">Workflow 1: GUI-to-Headless (Recommended)</a>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#bfs-not-found">bfs not found</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#workflow-2-single-file-processing">Workflow 2: Single File Processing</a>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#settings-do-not-match-the-gui">Settings do not match the GUI</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#workflow-3-multi-channel-feature-extraction">Workflow 3: Multi-Channel Feature Extraction</a>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#file-list-not-picked-up">File list not picked up</a>
     </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#using-the-command-line">Using the Command Line</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#bfs-cli-commands">BFS CLI Commands</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#remote-file-support-s3https">Remote File Support (S3/HTTPS)</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#gpu-acceleration">GPU Acceleration</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#verify-gpu-setup">Verify GPU Setup</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#gpu-vs-cpu-performance">GPU vs CPU Performance</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#tips-and-tricks">Tips and Tricks</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#1-start-small">1. Start Small</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#2-check-outputs-incrementally">2. Check Outputs Incrementally</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#3-save-quality-control-outputs">3. Save Quality Control Outputs</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#4-optimize-parameters-iteratively">4. Optimize Parameters Iteratively</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#common-issues">Common Issues</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#module-not-found-bfs2">"Module not found: bfs2"</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#cellpose-version-conflict">"Cellpose version conflict"</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#out-of-memory">"Out of memory"</a>
+    <li class="toctree-l3"><a class="reference internal" href="../quickstart/#out-of-memory">Out of memory</a>
     </li>
         </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../quickstart/#next-steps">Next Steps</a>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../quickstart/#support">Support</a>
     </li>
     </ul>
                   </li>
@@ -694,81 +662,77 @@
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="../cli/">CLI Usage</a>
     <ul>
-    <li class="toctree-l2"><a class="reference internal" href="../cli/#overview">Overview</a>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#parameter-rule-every-csv-key-is-callable-from-direct-cli">Parameter rule: every CSV key is callable from direct CLI</a>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../cli/#quick-start">Quick Start</a>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../cli/#commands">Commands</a>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#custom-cellpose-models-from-cli">Custom Cellpose models from CLI</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-batch-batch-processing-from-csv">bfs batch - Batch Processing from CSV</a>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#supported-model-folder-layouts">Supported model folder layouts</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-preprocess-preprocessing">bfs preprocess - Preprocessing</a>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#safest-direct-cli-pattern-pass-the-resolved-weights-file">Safest direct CLI pattern: pass the resolved weights file</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-segment-segmentation">bfs segment - Segmentation</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-features-feature-extraction">bfs features - Feature Extraction</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-classify-classification">bfs classify - Classification</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-track-tracking">bfs track - Tracking</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-postprocess-ome-zarr-conversion-manifest">bfs postprocess - OME-Zarr Conversion &amp; Manifest</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-pipeline-pipeline-execution">bfs pipeline - Pipeline Execution</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-query-query-feature-data">bfs query - Query Feature Data</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-service-rest-api-server">bfs service - REST API Server</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-beaker-ai2-beaker-cluster-commands">bfs beaker - AI2 Beaker Cluster Commands</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../cli/#bfs-info-bfs-version">bfs info / bfs version</a>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#record-the-discovery-context-too">Record the discovery context too</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../cli/#gpu-options">GPU Options</a>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#full-single-file-pipeline-from-cli-args">Full single-file pipeline from CLI args</a>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../cli/#file-formats">File Formats</a>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#stage-specific-direct-command-examples">Stage-specific direct command examples</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../cli/#processing-parameters-csv">Processing Parameters CSV</a>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#1-io-load-data-project-setup-keys">1. IO / load-data / project setup keys</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../cli/#dataset-paths-csv">Dataset Paths CSV</a>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#2-preprocessing">2. Preprocessing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#3-segmentation-nuclei-only">3. Segmentation: nuclei-only</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#4-segmentation-nuclei-cell">4. Segmentation: nuclei + cell</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#5-segmentation-nellie-structure-segmentation">5. Segmentation: Nellie structure segmentation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#6-feature-extraction">6. Feature extraction</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#7-classification">7. Classification</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#8-tracking">8. Tracking</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#9-postprocessing-ome-zarr-manifests">9. Postprocessing / OME-Zarr / manifests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#10-plugins">10. Plugins</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../cli/#integration-with-gui">Integration with GUI</a>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../cli/#workflow-examples">Workflow Examples</a>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#csv-backed-single-filestage-mode">CSV-backed single-file/stage mode</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../cli/#example-1-full-pipeline">Example 1: Full Pipeline</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../cli/#example-2-segmentation-features-tracking">Example 2: Segmentation + Features + Tracking</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../cli/#example-3-postprocessing-only">Example 3: Postprocessing Only</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../cli/#example-4-classification-after-features">Example 4: Classification After Features</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../cli/#example-5-standalone-commands">Example 5: Standalone Commands</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../cli/#example-6-distributed-processing-with-beaker">Example 6: Distributed Processing with Beaker</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../cli/#example-7-manual-sharding-without-beaker">Example 7: Manual Sharding (without Beaker)</a>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#precedence-rules-in-csv-backed-mode">Precedence rules in CSV-backed mode</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../cli/#exit-codes">Exit Codes</a>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#processing_parameterscsv">processing_parameters.csv</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#datasetfile-list-csv">Dataset/file-list CSV</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#batch-options">Batch options</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#docker-and-beaker-usage">Docker and Beaker usage</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#output-expectations">Output expectations</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#troubleshooting">Troubleshooting</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../cli/#cli-not-found">CLI Not Found</a>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#i-do-not-know-the-parameter-name">I do not know the parameter name</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../cli/#parameters-not-loading">Parameters Not Loading</a>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#direct-cli-is-not-applying-a-parameter">Direct CLI is not applying a parameter</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../cli/#files-not-processing">Files Not Processing</a>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#my-custom-cellpose-model-is-not-being-used">My custom Cellpose model is not being used</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#i-want-to-reproduce-exactly-what-i-tuned-in-the-gui">I want to reproduce exactly what I tuned in the GUI</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#relative-output-paths-fail-or-resolve-somewhere-unexpected">Relative output paths fail or resolve somewhere unexpected</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#my-file-list-is-ignored">My file list is ignored</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#which-command-should-i-use">Which command should I use?</a>
     </li>
         </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../cli/#support">Support</a>
     </li>
     </ul>
                   </li>
@@ -808,17 +772,15 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../PLUGINS/#included-example-plugins">Included Example Plugins</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#1-intensity-statistics-plugin_intensity_statspy">1. Intensity Statistics (plugin_intensity_stats.py)</a>
+    <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#1-threshold-filter-plugin_threshold_filterpy">1. Threshold Filter (plugin_threshold_filter.py)</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#2-threshold-filter-plugin_threshold_filterpy">2. Threshold Filter (plugin_threshold_filter.py)</a>
+    <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#2-mask-overlay-export-plugin_mask_overlay_exportpy">2. Mask Overlay Export (plugin_mask_overlay_export.py)</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#3-mask-overlay-export-plugin_mask_overlay_exportpy">3. Mask Overlay Export (plugin_mask_overlay_export.py)</a>
+    <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#3-cell-sorting-kinetics-plugin_cell_sorting_kineticspy">3. Cell Sorting Kinetics (plugin_cell_sorting_kinetics.py)</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#4-cell-sorting-kinetics-plugin_cell_sorting_kineticspy">4. Cell Sorting Kinetics (plugin_cell_sorting_kinetics.py)</a>
+    <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#4-spheroid-fluidization-metrics-plugin_spheroid_fluidizationpy">4. Spheroid Fluidization Metrics (plugin_spheroid_fluidization.py)</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#5-spheroid-fluidization-metrics-plugin_spheroid_fluidizationpy">5. Spheroid Fluidization Metrics (plugin_spheroid_fluidization.py)</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#6-spheroid-thickness-metrics-plugin_spheroid_thicknesspy">6. Spheroid Thickness Metrics (plugin_spheroid_thickness.py)</a>
+    <li class="toctree-l3"><a class="reference internal" href="../PLUGINS/#5-spheroid-thickness-metrics-plugin_spheroid_thicknesspy">5. Spheroid Thickness Metrics (plugin_spheroid_thickness.py)</a>
     </li>
         </ul>
     </li>
@@ -1530,29 +1492,43 @@
               <ul class="current">
                   <li class="toctree-l1 current"><a class="reference internal current" href="#">Changelog</a>
     <ul class="current">
-    <li class="toctree-l2"><a class="reference internal" href="#284-2026-04-19">2.8.4 (2026-04-19)</a>
+    <li class="toctree-l2"><a class="reference internal" href="#286-2026-04-23">2.8.6 (2026-04-23)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#maintenance">Maintenance</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#285-2026-04-21">2.8.5 (2026-04-21)</a>
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="#fixed">Fixed</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="#283-2026-04-19">2.8.3 (2026-04-19)</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="#fixed_1">Fixed</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="#282-2026-04-19">2.8.2 (2026-04-19)</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="#fixed_2">Fixed</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#testing">Testing</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="#281-2026-04-19">2.8.1 (2026-04-19)</a>
+    <li class="toctree-l2"><a class="reference internal" href="#284-2026-04-19">2.8.4 (2026-04-19)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#fixed_1">Fixed</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#283-2026-04-19">2.8.3 (2026-04-19)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#fixed_2">Fixed</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#282-2026-04-19">2.8.2 (2026-04-19)</a>
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="#fixed_3">Fixed</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#testing_1">Testing</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#281-2026-04-19">2.8.1 (2026-04-19)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#fixed_4">Fixed</a>
     </li>
         </ul>
     </li>
@@ -1560,49 +1536,49 @@
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="#added">Added</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="#fixed_4">Fixed</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="#documentation">Documentation</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="#testing_1">Testing</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="#276-2026-04-17">2.7.6 (2026-04-17)</a>
-        <ul>
     <li class="toctree-l3"><a class="reference internal" href="#fixed_5">Fixed</a>
     </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="#275-2026-04-17">2.7.5 (2026-04-17)</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="#fixed_6">Fixed</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="#274-2026-04-17">2.7.4 (2026-04-17)</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="#fixed_7">Fixed</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="#273-2026-04-16">2.7.3 (2026-04-16)</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="#fixed_8">Fixed</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="#272-2026-04-16">2.7.2 (2026-04-16)</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="#fixed_9">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="#documentation">Documentation</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#testing_2">Testing</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="#271-2026-04-16">2.7.1 (2026-04-16)</a>
+    <li class="toctree-l2"><a class="reference internal" href="#276-2026-04-17">2.7.6 (2026-04-17)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#fixed_6">Fixed</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#275-2026-04-17">2.7.5 (2026-04-17)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#fixed_7">Fixed</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#274-2026-04-17">2.7.4 (2026-04-17)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#fixed_8">Fixed</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#273-2026-04-16">2.7.3 (2026-04-16)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#fixed_9">Fixed</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#272-2026-04-16">2.7.2 (2026-04-16)</a>
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="#fixed_10">Fixed</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#testing_3">Testing</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#271-2026-04-16">2.7.1 (2026-04-16)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#fixed_11">Fixed</a>
     </li>
         </ul>
     </li>
@@ -1610,19 +1586,19 @@
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="#added_1">Added</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="#fixed_11">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="#fixed_12">Fixed</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#performance">Performance</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#documentation_1">Documentation</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="#testing_3">Testing</a>
+    <li class="toctree-l3"><a class="reference internal" href="#testing_4">Testing</a>
     </li>
         </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#261-2026-04-12">2.6.1 (2026-04-12)</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="#fixed_12">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="#fixed_13">Fixed</a>
     </li>
         </ul>
     </li>
@@ -1630,7 +1606,7 @@
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="#added_2">Added</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="#fixed_13">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="#fixed_14">Fixed</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#ci">CI</a>
     </li>
@@ -1640,7 +1616,7 @@
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="#added_3">Added</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="#fixed_14">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="#fixed_15">Fixed</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#performance_1">Performance</a>
     </li>
@@ -1652,7 +1628,7 @@
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="#added_4">Added</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="#fixed_15">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="#fixed_16">Fixed</a>
     </li>
         </ul>
     </li>
@@ -1660,9 +1636,9 @@
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="#added_5">Added</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="#fixed_16">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="#fixed_17">Fixed</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="#testing_4">Testing</a>
+    <li class="toctree-l3"><a class="reference internal" href="#testing_5">Testing</a>
     </li>
         </ul>
     </li>
@@ -1670,11 +1646,11 @@
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="#added_6">Added</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="#fixed_17">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="#fixed_18">Fixed</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#documentation_3">Documentation</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="#testing_5">Testing</a>
+    <li class="toctree-l3"><a class="reference internal" href="#testing_6">Testing</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#cicd">CI/CD</a>
     </li>
@@ -1682,11 +1658,11 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#215-2026-04-08">2.1.5 (2026-04-08)</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="#fixed_18">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="#fixed_19">Fixed</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#performance_2">Performance</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="#testing_6">Testing</a>
+    <li class="toctree-l3"><a class="reference internal" href="#testing_7">Testing</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#cicd_1">CI/CD</a>
     </li>
@@ -1694,7 +1670,7 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#214-2026-04-07">2.1.4 (2026-04-07)</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="#fixed_19">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="#fixed_20">Fixed</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#performance_3">Performance</a>
     </li>
@@ -1702,21 +1678,21 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#213-2026-04-07">2.1.3 (2026-04-07)</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="#fixed_20">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="#fixed_21">Fixed</a>
     </li>
         </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#212-2026-04-07">2.1.2 (2026-04-07)</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="#fixed_21">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="#fixed_22">Fixed</a>
     </li>
         </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#211-2026-04-07">2.1.1 (2026-04-07)</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="#fixed_22">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="#fixed_23">Fixed</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="#testing_7">Testing</a>
+    <li class="toctree-l3"><a class="reference internal" href="#testing_8">Testing</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#cicd_2">CI/CD</a>
     </li>
@@ -1726,13 +1702,13 @@
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="#added_7">Added</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="#fixed_23">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="#fixed_24">Fixed</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#performance_4">Performance</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#documentation_4">Documentation</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="#testing_8">Testing</a>
+    <li class="toctree-l3"><a class="reference internal" href="#testing_9">Testing</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#cicd_3">CI/CD</a>
     </li>
@@ -1744,7 +1720,7 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#added_8">Added</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="#fixed_24">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="#fixed_25">Fixed</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#changed">Changed</a>
     </li>
@@ -1752,7 +1728,7 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#documentation_5">Documentation</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="#testing_9">Testing</a>
+    <li class="toctree-l3"><a class="reference internal" href="#testing_10">Testing</a>
     </li>
         </ul>
     </li>
@@ -1762,7 +1738,7 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#changed_1">Changed</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="#fixed_25">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="#fixed_26">Fixed</a>
     </li>
         </ul>
     </li>
@@ -1918,14 +1894,36 @@
 <p>All notable changes to the BFS2 project will be documented in this file.</p>
 <p>The format is based on <a href="https://keepachangelog.com/en/1.0.0/">Keep a Changelog</a>,
 and this project adheres to <a href="https://semver.org/spec/v2.0.0.html">Semantic Versioning</a>.</p>
-<h2 id="284-2026-04-19"><a href="https://github.com/AllenCell/biofile-segmentation/compare/v2.8.3...v2.8.4">2.8.4</a> (2026-04-19)<a class="headerlink" href="#284-2026-04-19" title="Permanent link">&para;</a></h2>
+<h2 id="286-2026-04-23"><a href="https://github.com/AllenCell/biofile-segmentation/compare/v2.8.5...v2.8.6">2.8.6</a> (2026-04-23)<a class="headerlink" href="#286-2026-04-23" title="Permanent link">&para;</a></h2>
+<h3 id="maintenance">Maintenance<a class="headerlink" href="#maintenance" title="Permanent link">&para;</a></h3>
+<ul>
+<li>release 2.8.6 (<a href="https://github.com/AllenCell/biofile-segmentation/issues/205">#205</a>) (<a href="https://github.com/AllenCell/biofile-segmentation/commit/dfb4abef29ef525b3d56f64138552c0636d358dc">dfb4abe</a>)</li>
+</ul>
+<h2 id="285-2026-04-21"><a href="https://github.com/AllenCell/biofile-segmentation/compare/v2.8.4...v2.8.5">2.8.5</a> (2026-04-21)<a class="headerlink" href="#285-2026-04-21" title="Permanent link">&para;</a></h2>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>features:</strong> avoid redundant full-volume GPU copies in CP measurements (<a href="https://github.com/AllenCell/biofile-segmentation/commit/8932c1a647bf637e7dcf2ac3ee4d4637f46f491c">8932c1a</a>)</li>
+<li><strong>features:</strong> avoid redundant full-volume GPU copies in CP measurements (<a href="https://github.com/AllenCell/biofile-segmentation/commit/365f1b5f32de69de990d2b3c4ecb0153f547308f">365f1b5</a>)</li>
+<li><strong>features:</strong> chunk intensity bincounts to eliminate 10GB transients (<a href="https://github.com/AllenCell/biofile-segmentation/issues/195">#195</a>) (<a href="https://github.com/AllenCell/biofile-segmentation/commit/65074fca27f16639908072ecf25f6afdc56a5be7">65074fc</a>)</li>
+<li><strong>features:</strong> fail fast on fatal CUDA errors instead of silently cascading (<a href="https://github.com/AllenCell/biofile-segmentation/issues/197">#197</a>) (<a href="https://github.com/AllenCell/biofile-segmentation/commit/187ce85ff9c4460dc6bd7318dd415edd7538bddf">187ce85</a>)</li>
+<li><strong>features:</strong> use int64 indices in CUDA kernels to prevent overflow OOB (<a href="https://github.com/AllenCell/biofile-segmentation/issues/198">#198</a>) (<a href="https://github.com/AllenCell/biofile-segmentation/commit/b2a416e599004e8c7c9d6f173d38278d85adc0bc">b2a416e</a>)</li>
+<li><strong>features:</strong> fix CP neighbor OOM, preserve Zernike rows, and widen self-exclusion (<a href="https://github.com/AllenCell/biofile-segmentation/issues/199">#199</a>) (<a href="https://github.com/AllenCell/biofile-segmentation/commit/d7ec557">d7ec557</a>)</li>
+<li><strong>features:</strong> fix CP physical unit exports from params (<a href="https://github.com/AllenCell/biofile-segmentation/issues/201">#201</a>) (<a href="https://github.com/AllenCell/biofile-segmentation/commit/e40541a">e40541a</a>)</li>
+<li><strong>segmentation:</strong> honor multi-GPU scheduler in percentile stretch (<a href="https://github.com/AllenCell/biofile-segmentation/issues/202">#202</a>) (<a href="https://github.com/AllenCell/biofile-segmentation/commit/f519033">f519033</a>)</li>
+<li><strong>plugins:</strong> resolve spheroid thickness dual-GPU hang on large colonies (<a href="https://github.com/AllenCell/biofile-segmentation/issues/203">#203</a>) (<a href="https://github.com/AllenCell/biofile-segmentation/commit/1dae0fb5f46eaebeef88aa03ff25929a6ad8b5f0">1dae0fb</a>)</li>
+</ul>
+<h3 id="testing">Testing<a class="headerlink" href="#testing" title="Permanent link">&para;</a></h3>
+<ul>
+<li>check actual buffer allocation, not astype invocation (<a href="https://github.com/AllenCell/biofile-segmentation/commit/68dc7efb26f3d31835d928be87418ac1a461b2cb">68dc7ef</a>)</li>
+</ul>
+<h2 id="284-2026-04-19"><a href="https://github.com/AllenCell/biofile-segmentation/compare/v2.8.3...v2.8.4">2.8.4</a> (2026-04-19)<a class="headerlink" href="#284-2026-04-19" title="Permanent link">&para;</a></h2>
+<h3 id="fixed_1">Fixed<a class="headerlink" href="#fixed_1" title="Permanent link">&para;</a></h3>
 <ul>
 <li><strong>ui:</strong> point cellpose discovery at models/segmentation_models (<a href="https://github.com/AllenCell/biofile-segmentation/commit/3ae616b2f973573cef8f6af5d3383e6ed4abe126">3ae616b</a>)</li>
 <li><strong>ui:</strong> point cellpose discovery at models/segmentation_models (<a href="https://github.com/AllenCell/biofile-segmentation/commit/62d0ec303f852b70e70c262a5bcc461455cd2502">62d0ec3</a>)</li>
 </ul>
 <h2 id="283-2026-04-19"><a href="https://github.com/AllenCell/biofile-segmentation/compare/v2.8.2...v2.8.3">2.8.3</a> (2026-04-19)<a class="headerlink" href="#283-2026-04-19" title="Permanent link">&para;</a></h2>
-<h3 id="fixed_1">Fixed<a class="headerlink" href="#fixed_1" title="Permanent link">&para;</a></h3>
+<h3 id="fixed_2">Fixed<a class="headerlink" href="#fixed_2" title="Permanent link">&para;</a></h3>
 <ul>
 <li><strong>installer:</strong> cd into bfs_dir in UI launchers so model discovery works (<a href="https://github.com/AllenCell/biofile-segmentation/commit/0617344741927a3c5341506514bbeed0918afa34">0617344</a>)</li>
 <li><strong>installer:</strong> cd into bfs_dir in UI launchers so model discovery works (<a href="https://github.com/AllenCell/biofile-segmentation/commit/2dc379c05f894d276b9194564ffcc3f131f7ebf6">2dc379c</a>)</li>
@@ -1934,17 +1932,17 @@ and this project adheres to <a href="https://semver.org/spec/v2.0.0.html">Semant
 <li><strong>segment:</strong> default to cpsam, 3d_flows, flow_threshold 0.0 (<a href="https://github.com/AllenCell/biofile-segmentation/commit/31d024adf3c0bd5260ae8ec906353a367e8122ca">31d024a</a>)</li>
 </ul>
 <h2 id="282-2026-04-19"><a href="https://github.com/AllenCell/biofile-segmentation/compare/v2.8.1...v2.8.2">2.8.2</a> (2026-04-19)<a class="headerlink" href="#282-2026-04-19" title="Permanent link">&para;</a></h2>
-<h3 id="fixed_2">Fixed<a class="headerlink" href="#fixed_2" title="Permanent link">&para;</a></h3>
+<h3 id="fixed_3">Fixed<a class="headerlink" href="#fixed_3" title="Permanent link">&para;</a></h3>
 <ul>
 <li><strong>segmentation:</strong> address CodeRabbit review — unambiguous model resolution and per-model TRT cache (<a href="https://github.com/AllenCell/biofile-segmentation/commit/4660268719338f407067e33f9874f2a25c6da2fb">4660268</a>)</li>
 <li><strong>segmentation:</strong> clarify Cellpose model labels and store resolved weights path (<a href="https://github.com/AllenCell/biofile-segmentation/commit/045fbaae4aa987173b61a8d1b6b87c180a5b3958">045fbaa</a>)</li>
 </ul>
-<h3 id="testing">Testing<a class="headerlink" href="#testing" title="Permanent link">&para;</a></h3>
+<h3 id="testing_1">Testing<a class="headerlink" href="#testing_1" title="Permanent link">&para;</a></h3>
 <ul>
 <li><strong>segmentation:</strong> fix Windows-incompatible absolute-path test (<a href="https://github.com/AllenCell/biofile-segmentation/commit/b7d9be583edb4855f520235940482330074ae4b8">b7d9be5</a>)</li>
 </ul>
 <h2 id="281-2026-04-19"><a href="https://github.com/AllenCell/biofile-segmentation/compare/v2.8.0...v2.8.1">2.8.1</a> (2026-04-19)<a class="headerlink" href="#281-2026-04-19" title="Permanent link">&para;</a></h2>
-<h3 id="fixed_3">Fixed<a class="headerlink" href="#fixed_3" title="Permanent link">&para;</a></h3>
+<h3 id="fixed_4">Fixed<a class="headerlink" href="#fixed_4" title="Permanent link">&para;</a></h3>
 <ul>
 <li><strong>logging:</strong> keep Quick Edit enabled by default so users can copy tracebacks (<a href="https://github.com/AllenCell/biofile-segmentation/commit/f6cffec26fde047c8298a10867acddea0d63b75c">f6cffec</a>)</li>
 </ul>
@@ -1956,7 +1954,7 @@ and this project adheres to <a href="https://semver.org/spec/v2.0.0.html">Semant
 <li><strong>models,docker,beaker:</strong> variant-grouped cellpose discovery, classification bundle, docker bake-or-mount, beaker models source (<a href="https://github.com/AllenCell/biofile-segmentation/commit/4ea7daf8c38cda44062eb1da087fbff9308863ad">4ea7daf</a>)</li>
 <li><strong>models,installer,docker:</strong> bundle models, variant discovery, bake-or-mount (<a href="https://github.com/AllenCell/biofile-segmentation/commit/5e2740a814012a60cf2a2aa4b0056597a01e3af5">5e2740a</a>)</li>
 </ul>
-<h3 id="fixed_4">Fixed<a class="headerlink" href="#fixed_4" title="Permanent link">&para;</a></h3>
+<h3 id="fixed_5">Fixed<a class="headerlink" href="#fixed_5" title="Permanent link">&para;</a></h3>
 <ul>
 <li>address CodeRabbit review issues and improve test coverage (<a href="https://github.com/AllenCell/biofile-segmentation/commit/cc99cc1048909c2f2d96b61f0b5a6967ff45a871">cc99cc1</a>)</li>
 <li><strong>docs,installer,models:</strong> unblock Docs Build and address CodeRabbit PR <a href="https://github.com/AllenCell/biofile-segmentation/issues/184">#184</a> (<a href="https://github.com/AllenCell/biofile-segmentation/commit/8bd4df6242126cabd9dffd3121178e470c0b9944">8bd4df6</a>)</li>
@@ -1968,25 +1966,25 @@ and this project adheres to <a href="https://semver.org/spec/v2.0.0.html">Semant
 <ul>
 <li><strong>docker:</strong> explain how to bake models when CI builds the image (<a href="https://github.com/AllenCell/biofile-segmentation/commit/813c95ab9116f342608ef4812d148e314c08d00a">813c95a</a>)</li>
 </ul>
-<h3 id="testing_1">Testing<a class="headerlink" href="#testing_1" title="Permanent link">&para;</a></h3>
+<h3 id="testing_2">Testing<a class="headerlink" href="#testing_2" title="Permanent link">&para;</a></h3>
 <ul>
 <li><strong>segmentation:</strong> cover warmup_torch_device calls in preload_segmentation_models (<a href="https://github.com/AllenCell/biofile-segmentation/commit/68f9f28182958dd1e0ce0ba43dfd98934e07d96e">68f9f28</a>)</li>
 <li><strong>segmentation:</strong> rename warmup tests to follow test_&lt;function&gt;<em>&lt;scenario&gt;</em>&lt;outcome&gt; convention (<a href="https://github.com/AllenCell/biofile-segmentation/commit/19ab9bb6f7212ffb37e98ca5dce8e4aa4ba66aff">19ab9bb</a>)</li>
 </ul>
 <h2 id="276-2026-04-17"><a href="https://github.com/AllenCell/biofile-segmentation/compare/v2.7.5...v2.7.6">2.7.6</a> (2026-04-17)<a class="headerlink" href="#276-2026-04-17" title="Permanent link">&para;</a></h2>
-<h3 id="fixed_5">Fixed<a class="headerlink" href="#fixed_5" title="Permanent link">&para;</a></h3>
+<h3 id="fixed_6">Fixed<a class="headerlink" href="#fixed_6" title="Permanent link">&para;</a></h3>
 <ul>
 <li><strong>logging:</strong> prevent Windows console Quick Edit stalls (<a href="https://github.com/AllenCell/biofile-segmentation/commit/b7a2c21b6c423a2c82302b45519262fcb20a367d">b7a2c21</a>)</li>
 <li><strong>logging:</strong> prevent Windows console Quick Edit stalls (<a href="https://github.com/AllenCell/biofile-segmentation/commit/94b54e1a7620a359f9f866d1c8f2cb8fc2c1aadf">94b54e1</a>)</li>
 </ul>
 <h2 id="275-2026-04-17"><a href="https://github.com/AllenCell/biofile-segmentation/compare/v2.7.4...v2.7.5">2.7.5</a> (2026-04-17)<a class="headerlink" href="#275-2026-04-17" title="Permanent link">&para;</a></h2>
-<h3 id="fixed_6">Fixed<a class="headerlink" href="#fixed_6" title="Permanent link">&para;</a></h3>
+<h3 id="fixed_7">Fixed<a class="headerlink" href="#fixed_7" title="Permanent link">&para;</a></h3>
 <ul>
 <li><strong>denoise:</strong> unblock CP3 shutdown, verify on timeout, and restore GPU slots (<a href="https://github.com/AllenCell/biofile-segmentation/commit/e8e5e68873585182e801f92871c4975341284f61">e8e5e68</a>)</li>
 <li><strong>denoise:</strong> unblock CP3 shutdown, verify on timeout, and restore GPU slots (<a href="https://github.com/AllenCell/biofile-segmentation/commit/b90eac12ba0152df19f417add1ecfe5b55b41bd2">b90eac1</a>)</li>
 </ul>
 <h2 id="274-2026-04-17"><a href="https://github.com/AllenCell/biofile-segmentation/compare/v2.7.3...v2.7.4">2.7.4</a> (2026-04-17)<a class="headerlink" href="#274-2026-04-17" title="Permanent link">&para;</a></h2>
-<h3 id="fixed_7">Fixed<a class="headerlink" href="#fixed_7" title="Permanent link">&para;</a></h3>
+<h3 id="fixed_8">Fixed<a class="headerlink" href="#fixed_8" title="Permanent link">&para;</a></h3>
 <ul>
 <li><strong>preprocessing:</strong> address CodeRabbit feedback from PR <a href="https://github.com/AllenCell/biofile-segmentation/issues/175">#175</a> and PR <a href="https://github.com/AllenCell/biofile-segmentation/issues/176">#176</a> (<a href="https://github.com/AllenCell/biofile-segmentation/commit/5c9b2b085f17beff3aff44badd5ff880c93d6975">5c9b2b0</a>)</li>
 <li><strong>preprocessing:</strong> address CodeRabbit feedback from PR <a href="https://github.com/AllenCell/biofile-segmentation/issues/175">#175</a> and PR <a href="https://github.com/AllenCell/biofile-segmentation/issues/176">#176</a> (<a href="https://github.com/AllenCell/biofile-segmentation/commit/523e839fe58ec0aef0eb4f2ba6da99443ed5d8eb">523e839</a>)</li>
@@ -1995,7 +1993,7 @@ and this project adheres to <a href="https://semver.org/spec/v2.0.0.html">Semant
 <li><strong>preprocessing:</strong> resolve CP3 venv by env_name in pip-installed layouts (<a href="https://github.com/AllenCell/biofile-segmentation/commit/afbf5eebeb7392c3732451ae4ef83673001cc585">afbf5ee</a>)</li>
 </ul>
 <h2 id="273-2026-04-16"><a href="https://github.com/AllenCell/biofile-segmentation/compare/v2.7.2...v2.7.3">2.7.3</a> (2026-04-16)<a class="headerlink" href="#273-2026-04-16" title="Permanent link">&para;</a></h2>
-<h3 id="fixed_8">Fixed<a class="headerlink" href="#fixed_8" title="Permanent link">&para;</a></h3>
+<h3 id="fixed_9">Fixed<a class="headerlink" href="#fixed_9" title="Permanent link">&para;</a></h3>
 <ul>
 <li><strong>preprocessing:</strong> address CodeRabbit review issues and improve coverage (<a href="https://github.com/AllenCell/biofile-segmentation/commit/5eacc8202da839696f9554429783a20d62219737">5eacc82</a>)</li>
 <li><strong>preprocessing:</strong> address PR <a href="https://github.com/AllenCell/biofile-segmentation/issues/172">#172</a> CI failure and CodeRabbit review (<a href="https://github.com/AllenCell/biofile-segmentation/commit/da0005828d9e4c66c0937ae87f078d2dda2e20e1">da00058</a>)</li>
@@ -2008,7 +2006,7 @@ and this project adheres to <a href="https://semver.org/spec/v2.0.0.html">Semant
 <li><strong>test:</strong> use samefile() for Windows short-path comparison in z_attenuation test (<a href="https://github.com/AllenCell/biofile-segmentation/commit/2aae823b33f3ac1fdf53ce2e50b6876a26e7c135">2aae823</a>)</li>
 </ul>
 <h2 id="272-2026-04-16"><a href="https://github.com/AllenCell/biofile-segmentation/compare/v2.7.1...v2.7.2">2.7.2</a> (2026-04-16)<a class="headerlink" href="#272-2026-04-16" title="Permanent link">&para;</a></h2>
-<h3 id="fixed_9">Fixed<a class="headerlink" href="#fixed_9" title="Permanent link">&para;</a></h3>
+<h3 id="fixed_10">Fixed<a class="headerlink" href="#fixed_10" title="Permanent link">&para;</a></h3>
 <ul>
 <li><strong>preprocessing:</strong> extend skip-if-exists fix to single-path and deno… (<a href="https://github.com/AllenCell/biofile-segmentation/commit/7cf46be49834e797a3d80758d797bb52b21653e1">7cf46be</a>)</li>
 <li><strong>preprocessing:</strong> extend skip-if-exists fix to single-path and denoise stages (<a href="https://github.com/AllenCell/biofile-segmentation/commit/e53981e3aaccaefd8dc6c08cf94cb5d667ef5b44">e53981e</a>)</li>
@@ -2019,12 +2017,12 @@ and this project adheres to <a href="https://semver.org/spec/v2.0.0.html">Semant
 <li><strong>ui:</strong> also sync project dir on Browse Directory "Select This" (<a href="https://github.com/AllenCell/biofile-segmentation/commit/fdb35a83013ff3f07519be42f5b60edb91dc7d66">fdb35a8</a>)</li>
 <li><strong>ui:</strong> auto-sync project_root and file_list_csv on changes (<a href="https://github.com/AllenCell/biofile-segmentation/commit/b89511d1c1e22af0f21e7c3adc454b39f28a38e5">b89511d</a>)</li>
 </ul>
-<h3 id="testing_2">Testing<a class="headerlink" href="#testing_2" title="Permanent link">&para;</a></h3>
+<h3 id="testing_3">Testing<a class="headerlink" href="#testing_3" title="Permanent link">&para;</a></h3>
 <ul>
 <li><strong>preprocessing:</strong> cover new z-attenuation dispatch + cleanup helpers (<a href="https://github.com/AllenCell/biofile-segmentation/commit/e7347a6d22f41cf00913498a4af42da6dff102ee">e7347a6</a>)</li>
 </ul>
 <h2 id="271-2026-04-16"><a href="https://github.com/AllenCell/biofile-segmentation/compare/v2.7.0...v2.7.1">2.7.1</a> (2026-04-16)<a class="headerlink" href="#271-2026-04-16" title="Permanent link">&para;</a></h2>
-<h3 id="fixed_10">Fixed<a class="headerlink" href="#fixed_10" title="Permanent link">&para;</a></h3>
+<h3 id="fixed_11">Fixed<a class="headerlink" href="#fixed_11" title="Permanent link">&para;</a></h3>
 <ul>
 <li><strong>installer,segmentation:</strong> include label-free extras in standalone installer; harden LF-only segmentation path (<a href="https://github.com/AllenCell/biofile-segmentation/commit/f3101a998267a4f11f8321c4cd341366f71a7d48">f3101a9</a>)</li>
 <li><strong>installer,segmentation:</strong> include label-free extras in standalone installer; harden LF-only segmentation path (<a href="https://github.com/AllenCell/biofile-segmentation/commit/44ad2789ab4c15212ca5091365965b0d93eadc19">44ad278</a>)</li>
@@ -2040,7 +2038,7 @@ and this project adheres to <a href="https://semver.org/spec/v2.0.0.html">Semant
 <li><strong>plugins:</strong> add morphological cleanup for colony masks (<a href="https://github.com/AllenCell/biofile-segmentation/commit/b19a9b9319e43e53869619e9dbee3b804b5b68da">b19a9b9</a>)</li>
 <li><strong>plugins:</strong> multiselect widget + plugin_output discoverability across napari/Streamlit (<a href="https://github.com/AllenCell/biofile-segmentation/commit/3de590b1e2efbd9dc6fb10de4052c13d364599b1">3de590b</a>)</li>
 </ul>
-<h3 id="fixed_11">Fixed<a class="headerlink" href="#fixed_11" title="Permanent link">&para;</a></h3>
+<h3 id="fixed_12">Fixed<a class="headerlink" href="#fixed_12" title="Permanent link">&para;</a></h3>
 <ul>
 <li><strong>installer,labelfree,ui:</strong> add label-free deps to all installers; fix CR issues (<a href="https://github.com/AllenCell/biofile-segmentation/commit/1c2345669a057eacfc4ed9ca219a95b0927e1088">1c23456</a>)</li>
 <li><strong>lint:</strong> sort <strong>init</strong>.py TYPE_CHECKING imports (ruff I001) (<a href="https://github.com/AllenCell/biofile-segmentation/commit/a5af4a0886fefac4fdbb5b7736e7b26d39453c39">a5af4a0</a>)</li>
@@ -2078,12 +2076,12 @@ and this project adheres to <a href="https://semver.org/spec/v2.0.0.html">Semant
 <li><strong>plugins:</strong> add metric definitions for spheroid thickness plugin (<a href="https://github.com/AllenCell/biofile-segmentation/commit/f6a978693a7ff63daa15d3cd6942ead179e4e135">f6a9786</a>)</li>
 <li><strong>plugins:</strong> add metric definitions for spheroid thickness plugin (<a href="https://github.com/AllenCell/biofile-segmentation/commit/56065f00f176f8c6b79e4bc9f1e422bc92581609">56065f0</a>)</li>
 </ul>
-<h3 id="testing_3">Testing<a class="headerlink" href="#testing_3" title="Permanent link">&para;</a></h3>
+<h3 id="testing_4">Testing<a class="headerlink" href="#testing_4" title="Permanent link">&para;</a></h3>
 <ul>
 <li><strong>features:</strong> fix dtype assertions for pandas 3.0 StringDtype compatibility (<a href="https://github.com/AllenCell/biofile-segmentation/commit/5bf7966ec4352fd64385612dd7ca7a80b360bc3d">5bf7966</a>)</li>
 </ul>
 <h2 id="261-2026-04-12"><a href="https://github.com/AllenCell/biofile-segmentation/compare/v2.6.0...v2.6.1">2.6.1</a> (2026-04-12)<a class="headerlink" href="#261-2026-04-12" title="Permanent link">&para;</a></h2>
-<h3 id="fixed_12">Fixed<a class="headerlink" href="#fixed_12" title="Permanent link">&para;</a></h3>
+<h3 id="fixed_13">Fixed<a class="headerlink" href="#fixed_13" title="Permanent link">&para;</a></h3>
 <ul>
 <li><strong>docker:</strong> use cache mode=min to prevent disk exhaustion on GHA runner (<a href="https://github.com/AllenCell/biofile-segmentation/pull/150">#150</a>, <a href="https://github.com/AllenCell/biofile-segmentation/commit/c672480793ab47e021a770380429562d644f6091">c672480</a>)</li>
 <li><strong>install:</strong> patch BFS2_BRANCH in installer build, add version-aware source reuse (<a href="https://github.com/AllenCell/biofile-segmentation/pull/151">#151</a>, <a href="https://github.com/AllenCell/biofile-segmentation/commit/6f92d0cc0bb02d16ed8069eb3a3b5aef4c11552e">6f92d0c</a>)</li>
@@ -2101,7 +2099,7 @@ and this project adheres to <a href="https://semver.org/spec/v2.0.0.html">Semant
 <li><strong>postprocessing:</strong> emit fully NGFF 0.5 compliant OME-Zarr metadata + resolution widget (<a href="https://github.com/AllenCell/biofile-segmentation/pull/148">#148</a>, <a href="https://github.com/AllenCell/biofile-segmentation/commit/301918834ab4e51b5e978ae1139f178a9bc1ecf1">3019188</a>)</li>
 <li><strong>postprocessing:</strong> NGFF 0.5 compliant OME-Zarr metadata + napari resolution widget (<a href="https://github.com/AllenCell/biofile-segmentation/pull/148">#148</a>, <a href="https://github.com/AllenCell/biofile-segmentation/commit/09bd360e8bc134cca4efc8ce34e5e558546559e3">09bd360</a>)</li>
 </ul>
-<h3 id="fixed_13">Fixed<a class="headerlink" href="#fixed_13" title="Permanent link">&para;</a></h3>
+<h3 id="fixed_14">Fixed<a class="headerlink" href="#fixed_14" title="Permanent link">&para;</a></h3>
 <ul>
 <li><strong>docker:</strong> add test -d guards and remove || true from venv cleanup (<a href="https://github.com/AllenCell/biofile-segmentation/pull/147">#147</a>, <a href="https://github.com/AllenCell/biofile-segmentation/commit/5fdaf0a0b9478c2528836847fd851272c2369bd1">5fdaf0a</a>)</li>
 <li><strong>docker:</strong> repair broken Cellpose venv layout + pin CuPy + driver compat (<a href="https://github.com/AllenCell/biofile-segmentation/pull/147">#147</a>, <a href="https://github.com/AllenCell/biofile-segmentation/commit/373667d2ebf15cd7593035c83214ed6ea4089b63">373667d</a>)</li>
@@ -2119,7 +2117,7 @@ and this project adheres to <a href="https://semver.org/spec/v2.0.0.html">Semant
 <li><strong>preprocessing:</strong> add dual nuclei channel support for H2B sorting experiments (<a href="https://github.com/AllenCell/biofile-segmentation/pull/143">#143</a>, <a href="https://github.com/AllenCell/biofile-segmentation/commit/c7eca2745dbe7de14cdc9c5637aa994cfd1b64cd">c7eca27</a>)</li>
 <li><strong>spheroid_thickness:</strong> per-cell multilayering classification (<a href="https://github.com/AllenCell/biofile-segmentation/pull/144">#144</a>, <a href="https://github.com/AllenCell/biofile-segmentation/commit/51f2b1e32d6982a89ca44421a6773f1232afaf20">51f2b1e</a>)</li>
 </ul>
-<h3 id="fixed_14">Fixed<a class="headerlink" href="#fixed_14" title="Permanent link">&para;</a></h3>
+<h3 id="fixed_15">Fixed<a class="headerlink" href="#fixed_15" title="Permanent link">&para;</a></h3>
 <ul>
 <li><strong>deps:</strong> pin cupy-cuda13x and cupy-cuda12x to ==14.0.1 (<a href="https://github.com/AllenCell/biofile-segmentation/pull/145">#145</a>, <a href="https://github.com/AllenCell/biofile-segmentation/commit/61326467da0ca2269fe75e2404b0b0efb0585312">6132646</a>)</li>
 <li><strong>docker:</strong> CRITICAL - install Cellpose 4 to main venv and CP3 to .venv-cp3 (<a href="https://github.com/AllenCell/biofile-segmentation/pull/145">#145</a>, <a href="https://github.com/AllenCell/biofile-segmentation/commit/e7839a0b16eaaa56a4453a5388396f5d048e4d83">e7839a0</a>)</li>
@@ -2147,7 +2145,7 @@ and this project adheres to <a href="https://semver.org/spec/v2.0.0.html">Semant
 <ul>
 <li><strong>visualization:</strong> add OME-Zarr support to Napari viewer and annotation tools (<a href="https://github.com/AllenCell/biofile-segmentation/pull/141">#141</a>, <a href="https://github.com/AllenCell/biofile-segmentation/commit/3e51ca85dbddea9224027dd40e8cf5c69b2f80f6">3e51ca8</a>)</li>
 </ul>
-<h3 id="fixed_15">Fixed<a class="headerlink" href="#fixed_15" title="Permanent link">&para;</a></h3>
+<h3 id="fixed_16">Fixed<a class="headerlink" href="#fixed_16" title="Permanent link">&para;</a></h3>
 <ul>
 <li><strong>segment,postprocess:</strong> address CodeRabbit review for PR <a href="https://github.com/AllenCell/biofile-segmentation/issues/140">#140</a> (<a href="https://github.com/AllenCell/biofile-segmentation/commit/fe2d05d8f63f1ac23c6f52b072dc2630e8be34d3">fe2d05d</a>)</li>
 <li><strong>segment,postprocess:</strong> downcast oversized mask dtypes, zarr 3.1 compat (<a href="https://github.com/AllenCell/biofile-segmentation/commit/421ac37b02ec8593a4ccf4d1ae6a1225ce62a573">421ac37</a>)</li>
@@ -2159,7 +2157,7 @@ and this project adheres to <a href="https://semver.org/spec/v2.0.0.html">Semant
 <ul>
 <li><strong>postprocess,docs,ui:</strong> add pyramid OME-Zarr, fix annotator, update docs (<a href="https://github.com/AllenCell/biofile-segmentation/commit/5bb3e2830c11d608c490c658b4aa2636ab901515">5bb3e28</a>)</li>
 </ul>
-<h3 id="fixed_16">Fixed<a class="headerlink" href="#fixed_16" title="Permanent link">&para;</a></h3>
+<h3 id="fixed_17">Fixed<a class="headerlink" href="#fixed_17" title="Permanent link">&para;</a></h3>
 <ul>
 <li><strong>coverage:</strong> add pragma no cover to integration-only 2D code paths (<a href="https://github.com/AllenCell/biofile-segmentation/commit/99a252e14dccfef740ccce13a01f0a7b063b1413">99a252e</a>)</li>
 <li><strong>coverage:</strong> add pragma no cover to per-scene 2D bypass branches (<a href="https://github.com/AllenCell/biofile-segmentation/commit/0edaa34342f33ed030b0d6bc7d4e2f851e36d43f">0edaa34</a>)</li>
@@ -2173,7 +2171,7 @@ and this project adheres to <a href="https://semver.org/spec/v2.0.0.html">Semant
 <li><strong>segmentation,preprocessing:</strong> resolve CodeRabbit round-2 review issues (<a href="https://github.com/AllenCell/biofile-segmentation/commit/fdb9ce742b311df4e2bc788d6a81f51f16dcd313">fdb9ce7</a>)</li>
 <li><strong>segmentation,preprocessing:</strong> resolve CodeRabbit round-3 review issues (<a href="https://github.com/AllenCell/biofile-segmentation/commit/e211e540273706b862169d796ad866f05c5aaf84">e211e54</a>)</li>
 </ul>
-<h3 id="testing_4">Testing<a class="headerlink" href="#testing_4" title="Permanent link">&para;</a></h3>
+<h3 id="testing_5">Testing<a class="headerlink" href="#testing_5" title="Permanent link">&para;</a></h3>
 <ul>
 <li><strong>postprocess:</strong> add coverage tests, pragma no cover for GUI-only code (<a href="https://github.com/AllenCell/biofile-segmentation/commit/eb59c3b026e5f713df6a3891c903aa3bb1e0821c">eb59c3b</a>)</li>
 </ul>
@@ -2188,7 +2186,7 @@ and this project adheres to <a href="https://semver.org/spec/v2.0.0.html">Semant
 <li><strong>ui:</strong> add 3D Zernike mode selector and CSV parameter (<a href="https://github.com/AllenCell/biofile-segmentation/commit/bb5a22877913de36dec9d672891fa98a7a5d01f2">bb5a228</a>)</li>
 <li><strong>ui:</strong> allow configuring preprocessing and segmentation without loaded data (<a href="https://github.com/AllenCell/biofile-segmentation/commit/1fc23ab0b2213d8af8f5495af75eeee44255de02">1fc23ab</a>)</li>
 </ul>
-<h3 id="fixed_17">Fixed<a class="headerlink" href="#fixed_17" title="Permanent link">&para;</a></h3>
+<h3 id="fixed_18">Fixed<a class="headerlink" href="#fixed_18" title="Permanent link">&para;</a></h3>
 <ul>
 <li><strong>api,tests:</strong> validate cp_zernike_3d_mode and add missing test coverage (<a href="https://github.com/AllenCell/biofile-segmentation/commit/33e0f31ab62d8b567d7c97f74b82a3028a84c140">33e0f31</a>)</li>
 <li><strong>docker:</strong> copy uv-managed Python to runtime stage (<a href="https://github.com/AllenCell/biofile-segmentation/commit/b9790a764807a8e3e764baa31eda08ac3ae16a57">b9790a7</a>)</li>
@@ -2229,7 +2227,7 @@ and this project adheres to <a href="https://semver.org/spec/v2.0.0.html">Semant
 <li>add Docker &amp; Beaker guide, integrate Docker into release pipeline (<a href="https://github.com/AllenCell/biofile-segmentation/commit/56c1ac7456c4a33eff3256be88915299c289822c">56c1ac7</a>)</li>
 <li>add GHCR Docker image badge and link to README (<a href="https://github.com/AllenCell/biofile-segmentation/commit/e83a54b1b77aa859b8c6cbc7918cf7f0e7a86f87">e83a54b</a>)</li>
 </ul>
-<h3 id="testing_5">Testing<a class="headerlink" href="#testing_5" title="Permanent link">&para;</a></h3>
+<h3 id="testing_6">Testing<a class="headerlink" href="#testing_6" title="Permanent link">&para;</a></h3>
 <ul>
 <li><strong>features:</strong> add coverage for CuPy detection, GPU cleanup, merge keys (<a href="https://github.com/AllenCell/biofile-segmentation/commit/4690c9688e9d1a51ca1444d58b2e5d7223a7c480">4690c96</a>)</li>
 <li><strong>features:</strong> add missing tests for codecov/patch coverage on PR <a href="https://github.com/AllenCell/biofile-segmentation/issues/135">#135</a> (<a href="https://github.com/AllenCell/biofile-segmentation/commit/47c3c394046cd3aec34e8174d9c440e9684a8376">47c3c39</a>)</li>
@@ -2239,7 +2237,7 @@ and this project adheres to <a href="https://semver.org/spec/v2.0.0.html">Semant
 <li>remove redundant push-to-main test trigger (<a href="https://github.com/AllenCell/biofile-segmentation/commit/0e6f04b14a9a89df584f78355cc22c5fca1cdb15">0e6f04b</a>)</li>
 </ul>
 <h2 id="215-2026-04-08"><a href="https://github.com/AllenCell/biofile-segmentation/compare/v2.1.4...v2.1.5">2.1.5</a> (2026-04-08)<a class="headerlink" href="#215-2026-04-08" title="Permanent link">&para;</a></h2>
-<h3 id="fixed_18">Fixed<a class="headerlink" href="#fixed_18" title="Permanent link">&para;</a></h3>
+<h3 id="fixed_19">Fixed<a class="headerlink" href="#fixed_19" title="Permanent link">&para;</a></h3>
 <ul>
 <li><strong>features,ui:</strong> resolve CodeRabbit review issues and improve test coverage (<a href="https://github.com/AllenCell/biofile-segmentation/commit/1266880cad83607af4e9193538865e66f4bbfd21">1266880</a>)</li>
 <li><strong>features:</strong> add _um2 and _unitless suffixes to CP surface area and sphericity columns (<a href="https://github.com/AllenCell/biofile-segmentation/commit/92f45df0ea50e7c80030826c856cebf5f09f215f">92f45df</a>)</li>
@@ -2256,7 +2254,7 @@ and this project adheres to <a href="https://semver.org/spec/v2.0.0.html">Semant
 <ul>
 <li><strong>features:</strong> GPU-accelerate relabel_masks and optimize zernike computation (<a href="https://github.com/AllenCell/biofile-segmentation/commit/fdbeee23fc943890e35d1d8dbc79faa48edb508b">fdbeee2</a>)</li>
 </ul>
-<h3 id="testing_6">Testing<a class="headerlink" href="#testing_6" title="Permanent link">&para;</a></h3>
+<h3 id="testing_7">Testing<a class="headerlink" href="#testing_7" title="Permanent link">&para;</a></h3>
 <ul>
 <li><strong>features:</strong> add tests to cover Codecov missing lines (<a href="https://github.com/AllenCell/biofile-segmentation/commit/0ddfb3cb769aed3c9e9202886ec3248a13d082bb">0ddfb3c</a>)</li>
 </ul>
@@ -2265,7 +2263,7 @@ and this project adheres to <a href="https://semver.org/spec/v2.0.0.html">Semant
 <li>add -x fail-fast flag to Windows test runner (<a href="https://github.com/AllenCell/biofile-segmentation/commit/0310a4ee912cca9a52f17a7fd573e9c649c8f167">0310a4e</a>)</li>
 </ul>
 <h2 id="214-2026-04-07"><a href="https://github.com/AllenCell/biofile-segmentation/compare/v2.1.3...v2.1.4">2.1.4</a> (2026-04-07)<a class="headerlink" href="#214-2026-04-07" title="Permanent link">&para;</a></h2>
-<h3 id="fixed_19">Fixed<a class="headerlink" href="#fixed_19" title="Permanent link">&para;</a></h3>
+<h3 id="fixed_20">Fixed<a class="headerlink" href="#fixed_20" title="Permanent link">&para;</a></h3>
 <ul>
 <li><strong>features:</strong> address CodeRabbit review issues (<a href="https://github.com/AllenCell/biofile-segmentation/commit/b25def196eb46e6325c15c0961cc0d951aabc491">b25def1</a>)</li>
 <li><strong>features:</strong> fix per-channel TIFF loading and bioio warnings (<a href="https://github.com/AllenCell/biofile-segmentation/commit/38e77184b61be1f2ed23901f8dd05faf4f127a4c">38e7718</a>)</li>
@@ -2276,26 +2274,26 @@ and this project adheres to <a href="https://semver.org/spec/v2.0.0.html">Semant
 <li><strong>ui:</strong> cache BR median images to disk and batch ND2 preview reads (<a href="https://github.com/AllenCell/biofile-segmentation/commit/72321f75acdb436636ee58e0451b6a9abafd9f3b">72321f7</a>)</li>
 </ul>
 <h2 id="213-2026-04-07"><a href="https://github.com/AllenCell/biofile-segmentation/compare/v2.1.2...v2.1.3">2.1.3</a> (2026-04-07)<a class="headerlink" href="#213-2026-04-07" title="Permanent link">&para;</a></h2>
-<h3 id="fixed_20">Fixed<a class="headerlink" href="#fixed_20" title="Permanent link">&para;</a></h3>
+<h3 id="fixed_21">Fixed<a class="headerlink" href="#fixed_21" title="Permanent link">&para;</a></h3>
 <ul>
 <li><strong>docs:</strong> fix broken installer download links in README (<a href="https://github.com/AllenCell/biofile-segmentation/commit/57dddaa8ad160a7badf33893e77d5d95e8287f26">57dddaa</a>)</li>
 <li><strong>docs:</strong> fix broken installer download links in README (<a href="https://github.com/AllenCell/biofile-segmentation/commit/2b4cb563f72a49765e10eb9b19664c8137a5248c">2b4cb56</a>)</li>
 </ul>
 <h2 id="212-2026-04-07"><a href="https://github.com/AllenCell/biofile-segmentation/compare/v2.1.1...v2.1.2">2.1.2</a> (2026-04-07)<a class="headerlink" href="#212-2026-04-07" title="Permanent link">&para;</a></h2>
-<h3 id="fixed_21">Fixed<a class="headerlink" href="#fixed_21" title="Permanent link">&para;</a></h3>
+<h3 id="fixed_22">Fixed<a class="headerlink" href="#fixed_22" title="Permanent link">&para;</a></h3>
 <ul>
 <li><strong>docs:</strong> auto-update versioned installer download links (<a href="https://github.com/AllenCell/biofile-segmentation/commit/7799d7616d3091d3a1cae2de24cafc87cb7b22ff">7799d76</a>)</li>
 <li><strong>docs:</strong> auto-update versioned installer links via release-please (<a href="https://github.com/AllenCell/biofile-segmentation/commit/f5405be2b3747e9510e5f1e1430b2f050e02dee2">f5405be</a>)</li>
 <li><strong>docs:</strong> move release-please markers inside table cells (<a href="https://github.com/AllenCell/biofile-segmentation/commit/22932560b10c6778fe54604d66e7944f72095cf1">2293256</a>)</li>
 </ul>
 <h2 id="211-2026-04-07"><a href="https://github.com/AllenCell/biofile-segmentation/compare/v2.1.0...v2.1.1">2.1.1</a> (2026-04-07)<a class="headerlink" href="#211-2026-04-07" title="Permanent link">&para;</a></h2>
-<h3 id="fixed_22">Fixed<a class="headerlink" href="#fixed_22" title="Permanent link">&para;</a></h3>
+<h3 id="fixed_23">Fixed<a class="headerlink" href="#fixed_23" title="Permanent link">&para;</a></h3>
 <ul>
 <li><strong>io:</strong> filter phantom ND2 scenes not acquired during imaging (<a href="https://github.com/AllenCell/biofile-segmentation/commit/9a0e34a89f5e1c18fe064ef71db2d4e2e4d1c2c9">9a0e34a</a>)</li>
 <li><strong>io:</strong> filter phantom ND2 scenes not acquired during imaging (<a href="https://github.com/AllenCell/biofile-segmentation/commit/79341d9ecea41003b009f0305e4c534eae847c11">79341d9</a>)</li>
 <li><strong>io:</strong> use continue instead of break for non-contiguous scene filtering (<a href="https://github.com/AllenCell/biofile-segmentation/commit/9419f2605cffcbb2ed581d6c124a4e5a8a3615fc">9419f26</a>)</li>
 </ul>
-<h3 id="testing_7">Testing<a class="headerlink" href="#testing_7" title="Permanent link">&para;</a></h3>
+<h3 id="testing_8">Testing<a class="headerlink" href="#testing_8" title="Permanent link">&para;</a></h3>
 <ul>
 <li><strong>io:</strong> add test for partial NaN scene chunk positions (<a href="https://github.com/AllenCell/biofile-segmentation/commit/647e3ff9656ca0cf1d75742c68fb1aee95b37565">647e3ff</a>)</li>
 </ul>
@@ -2335,7 +2333,7 @@ and this project adheres to <a href="https://semver.org/spec/v2.0.0.html">Semant
 <li><strong>tracking:</strong> mitosis linkage error fixes — volume gates, cleanup, tighter defaults (<a href="https://github.com/AllenCell/biofile-segmentation/commit/fa996cdd6b4e3131a708b24edb0ea82e844a8441">fa996cd</a>)</li>
 <li><strong>visualization:</strong> lineage tree widget, track filter improvements, arboretum fixes (<a href="https://github.com/AllenCell/biofile-segmentation/commit/6c4e5d616cb93d5cda3b2d3a6092a19294ff92f5">6c4e5d6</a>)</li>
 </ul>
-<h3 id="fixed_23">Fixed<a class="headerlink" href="#fixed_23" title="Permanent link">&para;</a></h3>
+<h3 id="fixed_24">Fixed<a class="headerlink" href="#fixed_24" title="Permanent link">&para;</a></h3>
 <ul>
 <li>Add debug logging and float32 conversion for CP measurements (<a href="https://github.com/AllenCell/biofile-segmentation/commit/039f129361f49838fd97c053a7c8b18d691a0e70">039f129</a>)</li>
 <li>Add scikit-learn as required dependency for classification module (<a href="https://github.com/AllenCell/biofile-segmentation/commit/f33875447688e4718835d59b5001d087a4e859e7">f338754</a>)</li>
@@ -2438,7 +2436,7 @@ and this project adheres to <a href="https://semver.org/spec/v2.0.0.html">Semant
 <li>reconcile test category tables with actual counts (<a href="https://github.com/AllenCell/biofile-segmentation/commit/9ccceb8d483dcb09d840332d40d0c2843c2ab044">9ccceb8</a>)</li>
 <li>simplify README install section, promote standalone installer (<a href="https://github.com/AllenCell/biofile-segmentation/issues/92">#92</a>) (<a href="https://github.com/AllenCell/biofile-segmentation/commit/922ad3b7bc2b0f60570a8fc6d460f6cd9784b618">922ad3b</a>)</li>
 </ul>
-<h3 id="testing_8">Testing<a class="headerlink" href="#testing_8" title="Permanent link">&para;</a></h3>
+<h3 id="testing_9">Testing<a class="headerlink" href="#testing_9" title="Permanent link">&para;</a></h3>
 <ul>
 <li><strong>coverage:</strong> add gpu_centroid_um test + exclude remote_file_utils from codecov (<a href="https://github.com/AllenCell/biofile-segmentation/commit/e9d10cc0d005bd07d03368eeb311f85c1efc6d34">e9d10cc</a>)</li>
 <li><strong>coverage:</strong> add tests for hash helpers, compartment label, iou matching to push patch coverage above 50% (<a href="https://github.com/AllenCell/biofile-segmentation/commit/d366439989ec2cede043af4d900a52c86740f5ba">d366439</a>)</li>
@@ -2536,7 +2534,7 @@ and this project adheres to <a href="https://semver.org/spec/v2.0.0.html">Semant
 <ul>
 <li>Comprehensive validation in <code>load_predictions()</code> for phenotype splitter (empty DataFrame checks, data type validation, NaN warnings)</li>
 </ul>
-<h3 id="fixed_24">Fixed<a class="headerlink" href="#fixed_24" title="Permanent link">&para;</a></h3>
+<h3 id="fixed_25">Fixed<a class="headerlink" href="#fixed_25" title="Permanent link">&para;</a></h3>
 <h4 id="tracking_1">Tracking<a class="headerlink" href="#tracking_1" title="Permanent link">&para;</a></h4>
 <ul>
 <li>GPU solver fallback with <code>max_z_step</code> in physical µm units and plausibility gate fix</li>
@@ -2594,7 +2592,7 @@ and this project adheres to <a href="https://semver.org/spec/v2.0.0.html">Semant
 <li>Simplified README install section, promoted standalone installer (#92)</li>
 <li>Fixed broken documentation links throughout (#83, #96)</li>
 </ul>
-<h3 id="testing_9">Testing<a class="headerlink" href="#testing_9" title="Permanent link">&para;</a></h3>
+<h3 id="testing_10">Testing<a class="headerlink" href="#testing_10" title="Permanent link">&para;</a></h3>
 <ul>
 <li>Expanded test suite from 700 to 1,400+ tests</li>
 <li>Added coverage for hash helpers, compartment labels, IOU matching, run_logger, timer, cellpose_wrapper, measurement_pipeline</li>
@@ -2638,7 +2636,7 @@ and this project adheres to <a href="https://semver.org/spec/v2.0.0.html">Semant
 <li>Enhanced error handling and validation throughout pipeline</li>
 <li>Updated dependencies to latest stable versions</li>
 </ul>
-<h3 id="fixed_25">Fixed<a class="headerlink" href="#fixed_25" title="Permanent link">&para;</a></h3>
+<h3 id="fixed_26">Fixed<a class="headerlink" href="#fixed_26" title="Permanent link">&para;</a></h3>
 <ul>
 <li>Memory leaks in black reference subtraction</li>
 <li>Channel metadata reading from various file formats</li>

@@ -36,7 +36,7 @@
           <a href="../.." class="icon icon-home"> BFS2 Documentation
         </a>
         <div class="version">
-          2.0.0
+          2.8.6
         </div><div role="search">
   <form id ="rtd-search-form" class="wy-form" action="../../search.html" method="get">
       <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" title="Type search term here" />
@@ -50,21 +50,19 @@
     <ul>
     <li class="toctree-l2"><a class="reference internal" href="../..#quick-links">Quick Links</a>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../..#what-is-bfs2">What is BFS2?</a>
+    <li class="toctree-l2"><a class="reference internal" href="../..#what-bfs2-does">What BFS2 Does</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../..#pipeline-overview">Pipeline Overview</a>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../..#key-features">Key Features</a>
+    <li class="toctree-l2"><a class="reference internal" href="../..#recommended-workflow">Recommended Workflow</a>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../..#getting-started">Getting Started</a>
+    <li class="toctree-l2"><a class="reference internal" href="../..#cli-mode-distinction">CLI Mode Distinction</a>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../..#documentation">Documentation</a>
+    <li class="toctree-l2"><a class="reference internal" href="../..#documentation-map">Documentation Map</a>
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="../..#user-guide">User Guide</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../..#developer-guide">Developer Guide</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../..#parameter-reference">Parameter Reference</a>
     </li>
         </ul>
     </li>
@@ -183,71 +181,41 @@
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="../../quickstart/#1-launch-the-gui">1. Launch the GUI</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../quickstart/#2-configure-parameters">2. Configure Parameters</a>
+    <li class="toctree-l3"><a class="reference internal" href="../../quickstart/#2-configure-and-save-parameters">2. Configure and save parameters</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../quickstart/#3-run-pipeline-headless">3. Run Pipeline (Headless)</a>
+    <li class="toctree-l3"><a class="reference internal" href="../../quickstart/#3-create-or-save-a-file-list-csv">3. Create or save a file-list CSV</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../quickstart/#4-view-results">4. View Results</a>
+    <li class="toctree-l3"><a class="reference internal" href="../../quickstart/#4-run-the-saved-configuration-headlessly">4. Run the saved configuration headlessly</a>
     </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../../quickstart/#detailed-walkthrough">Detailed Walkthrough</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../../quickstart/#example-complete-3d-cell-segmentation">Example: Complete 3D Cell Segmentation</a>
+    <li class="toctree-l3"><a class="reference internal" href="../../quickstart/#5-view-results">5. View results</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../../quickstart/#common-workflows">Common Workflows</a>
+    <li class="toctree-l2"><a class="reference internal" href="../../quickstart/#cli-modes-use-the-right-one">CLI Modes: Use the Right One</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../quickstart/#direct-standalone-examples">Direct Standalone Examples</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../quickstart/#python-api-example">Python API Example</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../quickstart/#remote-file-support">Remote File Support</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../quickstart/#gpu-check">GPU Check</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../quickstart/#tips">Tips</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../quickstart/#troubleshooting">Troubleshooting</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../../quickstart/#workflow-1-gui-to-headless-recommended">Workflow 1: GUI-to-Headless (Recommended)</a>
+    <li class="toctree-l3"><a class="reference internal" href="../../quickstart/#bfs-not-found">bfs not found</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../quickstart/#workflow-2-single-file-processing">Workflow 2: Single File Processing</a>
+    <li class="toctree-l3"><a class="reference internal" href="../../quickstart/#settings-do-not-match-the-gui">Settings do not match the GUI</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../quickstart/#workflow-3-multi-channel-feature-extraction">Workflow 3: Multi-Channel Feature Extraction</a>
+    <li class="toctree-l3"><a class="reference internal" href="../../quickstart/#file-list-not-picked-up">File list not picked up</a>
     </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../../quickstart/#using-the-command-line">Using the Command Line</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../../quickstart/#bfs-cli-commands">BFS CLI Commands</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../quickstart/#remote-file-support-s3https">Remote File Support (S3/HTTPS)</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../../quickstart/#gpu-acceleration">GPU Acceleration</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../../quickstart/#verify-gpu-setup">Verify GPU Setup</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../quickstart/#gpu-vs-cpu-performance">GPU vs CPU Performance</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../../quickstart/#tips-and-tricks">Tips and Tricks</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../../quickstart/#1-start-small">1. Start Small</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../quickstart/#2-check-outputs-incrementally">2. Check Outputs Incrementally</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../quickstart/#3-save-quality-control-outputs">3. Save Quality Control Outputs</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../quickstart/#4-optimize-parameters-iteratively">4. Optimize Parameters Iteratively</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../../quickstart/#common-issues">Common Issues</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../../quickstart/#module-not-found-bfs2">"Module not found: bfs2"</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../quickstart/#cellpose-version-conflict">"Cellpose version conflict"</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../quickstart/#out-of-memory">"Out of memory"</a>
+    <li class="toctree-l3"><a class="reference internal" href="../../quickstart/#out-of-memory">Out of memory</a>
     </li>
         </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../../quickstart/#next-steps">Next Steps</a>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../../quickstart/#support">Support</a>
     </li>
     </ul>
                   </li>
@@ -694,81 +662,77 @@
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="../../cli/">CLI Usage</a>
     <ul>
-    <li class="toctree-l2"><a class="reference internal" href="../../cli/#overview">Overview</a>
+    <li class="toctree-l2"><a class="reference internal" href="../../cli/#parameter-rule-every-csv-key-is-callable-from-direct-cli">Parameter rule: every CSV key is callable from direct CLI</a>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../../cli/#quick-start">Quick Start</a>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../../cli/#commands">Commands</a>
+    <li class="toctree-l2"><a class="reference internal" href="../../cli/#custom-cellpose-models-from-cli">Custom Cellpose models from CLI</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../../cli/#bfs-batch-batch-processing-from-csv">bfs batch - Batch Processing from CSV</a>
+    <li class="toctree-l3"><a class="reference internal" href="../../cli/#supported-model-folder-layouts">Supported model folder layouts</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../cli/#bfs-preprocess-preprocessing">bfs preprocess - Preprocessing</a>
+    <li class="toctree-l3"><a class="reference internal" href="../../cli/#safest-direct-cli-pattern-pass-the-resolved-weights-file">Safest direct CLI pattern: pass the resolved weights file</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../cli/#bfs-segment-segmentation">bfs segment - Segmentation</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../cli/#bfs-features-feature-extraction">bfs features - Feature Extraction</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../cli/#bfs-classify-classification">bfs classify - Classification</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../cli/#bfs-track-tracking">bfs track - Tracking</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../cli/#bfs-postprocess-ome-zarr-conversion-manifest">bfs postprocess - OME-Zarr Conversion &amp; Manifest</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../cli/#bfs-pipeline-pipeline-execution">bfs pipeline - Pipeline Execution</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../cli/#bfs-query-query-feature-data">bfs query - Query Feature Data</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../cli/#bfs-service-rest-api-server">bfs service - REST API Server</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../cli/#bfs-beaker-ai2-beaker-cluster-commands">bfs beaker - AI2 Beaker Cluster Commands</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../cli/#bfs-info-bfs-version">bfs info / bfs version</a>
+    <li class="toctree-l3"><a class="reference internal" href="../../cli/#record-the-discovery-context-too">Record the discovery context too</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../../cli/#gpu-options">GPU Options</a>
+    <li class="toctree-l2"><a class="reference internal" href="../../cli/#full-single-file-pipeline-from-cli-args">Full single-file pipeline from CLI args</a>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../../cli/#file-formats">File Formats</a>
+    <li class="toctree-l2"><a class="reference internal" href="../../cli/#stage-specific-direct-command-examples">Stage-specific direct command examples</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../../cli/#processing-parameters-csv">Processing Parameters CSV</a>
+    <li class="toctree-l3"><a class="reference internal" href="../../cli/#1-io-load-data-project-setup-keys">1. IO / load-data / project setup keys</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../cli/#dataset-paths-csv">Dataset Paths CSV</a>
+    <li class="toctree-l3"><a class="reference internal" href="../../cli/#2-preprocessing">2. Preprocessing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../cli/#3-segmentation-nuclei-only">3. Segmentation: nuclei-only</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../cli/#4-segmentation-nuclei-cell">4. Segmentation: nuclei + cell</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../cli/#5-segmentation-nellie-structure-segmentation">5. Segmentation: Nellie structure segmentation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../cli/#6-feature-extraction">6. Feature extraction</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../cli/#7-classification">7. Classification</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../cli/#8-tracking">8. Tracking</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../cli/#9-postprocessing-ome-zarr-manifests">9. Postprocessing / OME-Zarr / manifests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../cli/#10-plugins">10. Plugins</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../../cli/#integration-with-gui">Integration with GUI</a>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../../cli/#workflow-examples">Workflow Examples</a>
+    <li class="toctree-l2"><a class="reference internal" href="../../cli/#csv-backed-single-filestage-mode">CSV-backed single-file/stage mode</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../../cli/#example-1-full-pipeline">Example 1: Full Pipeline</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../cli/#example-2-segmentation-features-tracking">Example 2: Segmentation + Features + Tracking</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../cli/#example-3-postprocessing-only">Example 3: Postprocessing Only</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../cli/#example-4-classification-after-features">Example 4: Classification After Features</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../cli/#example-5-standalone-commands">Example 5: Standalone Commands</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../cli/#example-6-distributed-processing-with-beaker">Example 6: Distributed Processing with Beaker</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../cli/#example-7-manual-sharding-without-beaker">Example 7: Manual Sharding (without Beaker)</a>
+    <li class="toctree-l3"><a class="reference internal" href="../../cli/#precedence-rules-in-csv-backed-mode">Precedence rules in CSV-backed mode</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../../cli/#exit-codes">Exit Codes</a>
+    <li class="toctree-l2"><a class="reference internal" href="../../cli/#processing_parameterscsv">processing_parameters.csv</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../cli/#datasetfile-list-csv">Dataset/file-list CSV</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../cli/#batch-options">Batch options</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../cli/#docker-and-beaker-usage">Docker and Beaker usage</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../cli/#output-expectations">Output expectations</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../../cli/#troubleshooting">Troubleshooting</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../../cli/#cli-not-found">CLI Not Found</a>
+    <li class="toctree-l3"><a class="reference internal" href="../../cli/#i-do-not-know-the-parameter-name">I do not know the parameter name</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../cli/#parameters-not-loading">Parameters Not Loading</a>
+    <li class="toctree-l3"><a class="reference internal" href="../../cli/#direct-cli-is-not-applying-a-parameter">Direct CLI is not applying a parameter</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../cli/#files-not-processing">Files Not Processing</a>
+    <li class="toctree-l3"><a class="reference internal" href="../../cli/#my-custom-cellpose-model-is-not-being-used">My custom Cellpose model is not being used</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../cli/#i-want-to-reproduce-exactly-what-i-tuned-in-the-gui">I want to reproduce exactly what I tuned in the GUI</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../cli/#relative-output-paths-fail-or-resolve-somewhere-unexpected">Relative output paths fail or resolve somewhere unexpected</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../cli/#my-file-list-is-ignored">My file list is ignored</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../cli/#which-command-should-i-use">Which command should I use?</a>
     </li>
         </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../../cli/#support">Support</a>
     </li>
     </ul>
                   </li>
@@ -808,17 +772,15 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../../PLUGINS/#included-example-plugins">Included Example Plugins</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../../PLUGINS/#1-intensity-statistics-plugin_intensity_statspy">1. Intensity Statistics (plugin_intensity_stats.py)</a>
+    <li class="toctree-l3"><a class="reference internal" href="../../PLUGINS/#1-threshold-filter-plugin_threshold_filterpy">1. Threshold Filter (plugin_threshold_filter.py)</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../PLUGINS/#2-threshold-filter-plugin_threshold_filterpy">2. Threshold Filter (plugin_threshold_filter.py)</a>
+    <li class="toctree-l3"><a class="reference internal" href="../../PLUGINS/#2-mask-overlay-export-plugin_mask_overlay_exportpy">2. Mask Overlay Export (plugin_mask_overlay_export.py)</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../PLUGINS/#3-mask-overlay-export-plugin_mask_overlay_exportpy">3. Mask Overlay Export (plugin_mask_overlay_export.py)</a>
+    <li class="toctree-l3"><a class="reference internal" href="../../PLUGINS/#3-cell-sorting-kinetics-plugin_cell_sorting_kineticspy">3. Cell Sorting Kinetics (plugin_cell_sorting_kinetics.py)</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../PLUGINS/#4-cell-sorting-kinetics-plugin_cell_sorting_kineticspy">4. Cell Sorting Kinetics (plugin_cell_sorting_kinetics.py)</a>
+    <li class="toctree-l3"><a class="reference internal" href="../../PLUGINS/#4-spheroid-fluidization-metrics-plugin_spheroid_fluidizationpy">4. Spheroid Fluidization Metrics (plugin_spheroid_fluidization.py)</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../PLUGINS/#5-spheroid-fluidization-metrics-plugin_spheroid_fluidizationpy">5. Spheroid Fluidization Metrics (plugin_spheroid_fluidization.py)</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../PLUGINS/#6-spheroid-thickness-metrics-plugin_spheroid_thicknesspy">6. Spheroid Thickness Metrics (plugin_spheroid_thickness.py)</a>
+    <li class="toctree-l3"><a class="reference internal" href="../../PLUGINS/#5-spheroid-thickness-metrics-plugin_spheroid_thicknesspy">5. Spheroid Thickness Metrics (plugin_spheroid_thickness.py)</a>
     </li>
         </ul>
     </li>
@@ -1530,29 +1492,43 @@
               <ul>
                   <li class="toctree-l1"><a class="reference internal" href="../../CHANGELOG/">Changelog</a>
     <ul>
-    <li class="toctree-l2"><a class="reference internal" href="../../CHANGELOG/#284-2026-04-19">2.8.4 (2026-04-19)</a>
+    <li class="toctree-l2"><a class="reference internal" href="../../CHANGELOG/#286-2026-04-23">2.8.6 (2026-04-23)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#maintenance">Maintenance</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../CHANGELOG/#285-2026-04-21">2.8.5 (2026-04-21)</a>
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#fixed">Fixed</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../../CHANGELOG/#283-2026-04-19">2.8.3 (2026-04-19)</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#fixed_1">Fixed</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../../CHANGELOG/#282-2026-04-19">2.8.2 (2026-04-19)</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#fixed_2">Fixed</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#testing">Testing</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../../CHANGELOG/#281-2026-04-19">2.8.1 (2026-04-19)</a>
+    <li class="toctree-l2"><a class="reference internal" href="../../CHANGELOG/#284-2026-04-19">2.8.4 (2026-04-19)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#fixed_1">Fixed</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../CHANGELOG/#283-2026-04-19">2.8.3 (2026-04-19)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#fixed_2">Fixed</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../CHANGELOG/#282-2026-04-19">2.8.2 (2026-04-19)</a>
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#fixed_3">Fixed</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#testing_1">Testing</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../CHANGELOG/#281-2026-04-19">2.8.1 (2026-04-19)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#fixed_4">Fixed</a>
     </li>
         </ul>
     </li>
@@ -1560,49 +1536,49 @@
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#added">Added</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#fixed_4">Fixed</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#documentation">Documentation</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#testing_1">Testing</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../../CHANGELOG/#276-2026-04-17">2.7.6 (2026-04-17)</a>
-        <ul>
     <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#fixed_5">Fixed</a>
     </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../../CHANGELOG/#275-2026-04-17">2.7.5 (2026-04-17)</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#fixed_6">Fixed</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../../CHANGELOG/#274-2026-04-17">2.7.4 (2026-04-17)</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#fixed_7">Fixed</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../../CHANGELOG/#273-2026-04-16">2.7.3 (2026-04-16)</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#fixed_8">Fixed</a>
-    </li>
-        </ul>
-    </li>
-    <li class="toctree-l2"><a class="reference internal" href="../../CHANGELOG/#272-2026-04-16">2.7.2 (2026-04-16)</a>
-        <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#fixed_9">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#documentation">Documentation</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#testing_2">Testing</a>
     </li>
         </ul>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../../CHANGELOG/#271-2026-04-16">2.7.1 (2026-04-16)</a>
+    <li class="toctree-l2"><a class="reference internal" href="../../CHANGELOG/#276-2026-04-17">2.7.6 (2026-04-17)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#fixed_6">Fixed</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../CHANGELOG/#275-2026-04-17">2.7.5 (2026-04-17)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#fixed_7">Fixed</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../CHANGELOG/#274-2026-04-17">2.7.4 (2026-04-17)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#fixed_8">Fixed</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../CHANGELOG/#273-2026-04-16">2.7.3 (2026-04-16)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#fixed_9">Fixed</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../CHANGELOG/#272-2026-04-16">2.7.2 (2026-04-16)</a>
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#fixed_10">Fixed</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#testing_3">Testing</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../CHANGELOG/#271-2026-04-16">2.7.1 (2026-04-16)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#fixed_11">Fixed</a>
     </li>
         </ul>
     </li>
@@ -1610,19 +1586,19 @@
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#added_1">Added</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#fixed_11">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#fixed_12">Fixed</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#performance">Performance</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#documentation_1">Documentation</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#testing_3">Testing</a>
+    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#testing_4">Testing</a>
     </li>
         </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../../CHANGELOG/#261-2026-04-12">2.6.1 (2026-04-12)</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#fixed_12">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#fixed_13">Fixed</a>
     </li>
         </ul>
     </li>
@@ -1630,7 +1606,7 @@
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#added_2">Added</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#fixed_13">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#fixed_14">Fixed</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#ci">CI</a>
     </li>
@@ -1640,7 +1616,7 @@
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#added_3">Added</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#fixed_14">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#fixed_15">Fixed</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#performance_1">Performance</a>
     </li>
@@ -1652,7 +1628,7 @@
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#added_4">Added</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#fixed_15">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#fixed_16">Fixed</a>
     </li>
         </ul>
     </li>
@@ -1660,9 +1636,9 @@
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#added_5">Added</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#fixed_16">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#fixed_17">Fixed</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#testing_4">Testing</a>
+    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#testing_5">Testing</a>
     </li>
         </ul>
     </li>
@@ -1670,11 +1646,11 @@
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#added_6">Added</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#fixed_17">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#fixed_18">Fixed</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#documentation_3">Documentation</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#testing_5">Testing</a>
+    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#testing_6">Testing</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#cicd">CI/CD</a>
     </li>
@@ -1682,11 +1658,11 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../../CHANGELOG/#215-2026-04-08">2.1.5 (2026-04-08)</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#fixed_18">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#fixed_19">Fixed</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#performance_2">Performance</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#testing_6">Testing</a>
+    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#testing_7">Testing</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#cicd_1">CI/CD</a>
     </li>
@@ -1694,7 +1670,7 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../../CHANGELOG/#214-2026-04-07">2.1.4 (2026-04-07)</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#fixed_19">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#fixed_20">Fixed</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#performance_3">Performance</a>
     </li>
@@ -1702,21 +1678,21 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../../CHANGELOG/#213-2026-04-07">2.1.3 (2026-04-07)</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#fixed_20">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#fixed_21">Fixed</a>
     </li>
         </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../../CHANGELOG/#212-2026-04-07">2.1.2 (2026-04-07)</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#fixed_21">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#fixed_22">Fixed</a>
     </li>
         </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../../CHANGELOG/#211-2026-04-07">2.1.1 (2026-04-07)</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#fixed_22">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#fixed_23">Fixed</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#testing_7">Testing</a>
+    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#testing_8">Testing</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#cicd_2">CI/CD</a>
     </li>
@@ -1726,13 +1702,13 @@
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#added_7">Added</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#fixed_23">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#fixed_24">Fixed</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#performance_4">Performance</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#documentation_4">Documentation</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#testing_8">Testing</a>
+    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#testing_9">Testing</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#cicd_3">CI/CD</a>
     </li>
@@ -1744,7 +1720,7 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#added_8">Added</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#fixed_24">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#fixed_25">Fixed</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#changed">Changed</a>
     </li>
@@ -1752,7 +1728,7 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#documentation_5">Documentation</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#testing_9">Testing</a>
+    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#testing_10">Testing</a>
     </li>
         </ul>
     </li>
@@ -1762,7 +1738,7 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#changed_1">Changed</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#fixed_25">Fixed</a>
+    <li class="toctree-l3"><a class="reference internal" href="../../CHANGELOG/#fixed_26">Fixed</a>
     </li>
         </ul>
     </li>
@@ -2030,42 +2006,47 @@ Same sigma for Z, Y, X - but with 6:1 anisotropy, Z needs MORE smoothing than XY
 <hr />
 <h2 id="implementation">Implementation<a class="headerlink" href="#implementation" title="Permanent link">&para;</a></h2>
 <h3 id="cellpose-requirement">Cellpose Requirement<a class="headerlink" href="#cellpose-requirement" title="Permanent link">&para;</a></h3>
-<p><strong>Important:</strong> Anisotropic flow smoothing requires a patched version of Cellpose.</p>
-<p>Standard Cellpose 4.x only accepts scalar <code>flow3D_smooth</code> values. The anisotropic
-smoothing feature requires tuple support <code>(z_sigma, y_sigma, x_sigma)</code>.</p>
-<p><strong>Status:</strong> An upstream issue has been filed to add this support natively:
-- GitHub Issue: https://github.com/MouseLand/cellpose/issues/1398</p>
-<p><strong>Until upstream merges the fix</strong>, you must patch your local Cellpose installation.</p>
-<h4 id="how-to-patch-cellpose">How to Patch Cellpose<a class="headerlink" href="#how-to-patch-cellpose" title="Permanent link">&para;</a></h4>
-<p>Modify <code>cellpose/models.py</code> in your Cellpose installation. Find the <code>flow3D_smooth</code>
-handling code (around line 167) and replace:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="c1"># Original (scalar only)</span>
-<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="k">if</span> <span class="n">flow3D_smooth</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
-<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>    <span class="n">models_logger</span><span class="o">.</span><span class="n">info</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;smoothing flows with sigma=</span><span class="si">{</span><span class="n">flow3D_smooth</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
-<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>    <span class="n">dP</span> <span class="o">=</span> <span class="n">gaussian_filter</span><span class="p">(</span><span class="n">dP</span><span class="p">,</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">flow3D_smooth</span><span class="p">,</span> <span class="n">flow3D_smooth</span><span class="p">,</span> <span class="n">flow3D_smooth</span><span class="p">))</span>
+<p><strong>Important:</strong> Anisotropic flow smoothing requires Cellpose ≥ 4.1.0.</p>
+<p>Cellpose 4.1.0 (released March 18, 2026) added native support for tuple input on
+<code>flow3D_smooth</code> via <a href="https://github.com/MouseLand/cellpose/pull/1408">PR #1408</a>,
+enabling independent Z and XY smoothing. Earlier 4.x releases only accept scalar
+values and require a local patch.</p>
+<p>Upgrade your installation:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>pip<span class="w"> </span>install<span class="w"> </span>--upgrade<span class="w"> </span><span class="s2">&quot;cellpose&gt;=4.1.0&quot;</span>
+</code></pre></div>
+<p>The original feature request lives at
+<a href="https://github.com/MouseLand/cellpose/issues/1398">issue #1398</a>.</p>
+<h4 id="fallback-local-patching-older-cellpose-only">Fallback: Local Patching (older Cellpose only)<a class="headerlink" href="#fallback-local-patching-older-cellpose-only" title="Permanent link">&para;</a></h4>
+<p>If your environment cannot be upgraded to 4.1.0+, modify <code>cellpose/models.py</code> in
+your Cellpose installation. Find the <code>flow3D_smooth</code> handling code (around line
+167) and replace:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="c1"># Original (scalar only)</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="k">if</span> <span class="n">flow3D_smooth</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>    <span class="n">models_logger</span><span class="o">.</span><span class="n">info</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;smoothing flows with sigma=</span><span class="si">{</span><span class="n">flow3D_smooth</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>    <span class="n">dP</span> <span class="o">=</span> <span class="n">gaussian_filter</span><span class="p">(</span><span class="n">dP</span><span class="p">,</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">flow3D_smooth</span><span class="p">,</span> <span class="n">flow3D_smooth</span><span class="p">,</span> <span class="n">flow3D_smooth</span><span class="p">))</span>
 </code></pre></div>
 <p>With:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="c1"># Patched (scalar or tuple)</span>
-<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="k">if</span> <span class="n">flow3D_smooth</span><span class="p">:</span>
-<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>    <span class="c1"># Support both scalar (isotropic) and tuple (anisotropic) smoothing</span>
-<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">flow3D_smooth</span><span class="p">,</span> <span class="p">(</span><span class="nb">list</span><span class="p">,</span> <span class="nb">tuple</span><span class="p">)):</span>
-<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>        <span class="c1"># Anisotropic: (z_sigma, y_sigma, x_sigma)</span>
-<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>        <span class="n">z_sigma</span><span class="p">,</span> <span class="n">y_sigma</span><span class="p">,</span> <span class="n">x_sigma</span> <span class="o">=</span> <span class="n">flow3D_smooth</span>
-<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a>        <span class="n">sigma</span> <span class="o">=</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">z_sigma</span><span class="p">,</span> <span class="n">y_sigma</span><span class="p">,</span> <span class="n">x_sigma</span><span class="p">)</span>
-<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a>        <span class="n">models_logger</span><span class="o">.</span><span class="n">info</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;smoothing flows with anisotropic sigma=(</span><span class="si">{</span><span class="n">z_sigma</span><span class="si">}</span><span class="s2">, </span><span class="si">{</span><span class="n">y_sigma</span><span class="si">}</span><span class="s2">, </span><span class="si">{</span><span class="n">x_sigma</span><span class="si">}</span><span class="s2">)&quot;</span><span class="p">)</span>
-<a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a>    <span class="k">else</span><span class="p">:</span>
-<a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a>        <span class="c1"># Isotropic: single value (backwards compatible)</span>
-<a id="__codelineno-2-11" name="__codelineno-2-11" href="#__codelineno-2-11"></a>        <span class="n">sigma</span> <span class="o">=</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">flow3D_smooth</span><span class="p">,</span> <span class="n">flow3D_smooth</span><span class="p">,</span> <span class="n">flow3D_smooth</span><span class="p">)</span>
-<a id="__codelineno-2-12" name="__codelineno-2-12" href="#__codelineno-2-12"></a>        <span class="n">models_logger</span><span class="o">.</span><span class="n">info</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;smoothing flows with sigma=</span><span class="si">{</span><span class="n">flow3D_smooth</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
-<a id="__codelineno-2-13" name="__codelineno-2-13" href="#__codelineno-2-13"></a>    <span class="n">dP</span> <span class="o">=</span> <span class="n">gaussian_filter</span><span class="p">(</span><span class="n">dP</span><span class="p">,</span> <span class="n">sigma</span><span class="p">)</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="c1"># Patched (scalar or tuple)</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="k">if</span> <span class="n">flow3D_smooth</span><span class="p">:</span>
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>    <span class="c1"># Support both scalar (isotropic) and tuple (anisotropic) smoothing</span>
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">flow3D_smooth</span><span class="p">,</span> <span class="p">(</span><span class="nb">list</span><span class="p">,</span> <span class="nb">tuple</span><span class="p">)):</span>
+<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>        <span class="c1"># Anisotropic: (z_sigma, y_sigma, x_sigma)</span>
+<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a>        <span class="n">z_sigma</span><span class="p">,</span> <span class="n">y_sigma</span><span class="p">,</span> <span class="n">x_sigma</span> <span class="o">=</span> <span class="n">flow3D_smooth</span>
+<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a>        <span class="n">sigma</span> <span class="o">=</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">z_sigma</span><span class="p">,</span> <span class="n">y_sigma</span><span class="p">,</span> <span class="n">x_sigma</span><span class="p">)</span>
+<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a>        <span class="n">models_logger</span><span class="o">.</span><span class="n">info</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;smoothing flows with anisotropic sigma=(</span><span class="si">{</span><span class="n">z_sigma</span><span class="si">}</span><span class="s2">, </span><span class="si">{</span><span class="n">y_sigma</span><span class="si">}</span><span class="s2">, </span><span class="si">{</span><span class="n">x_sigma</span><span class="si">}</span><span class="s2">)&quot;</span><span class="p">)</span>
+<a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a>    <span class="k">else</span><span class="p">:</span>
+<a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a>        <span class="c1"># Isotropic: single value (backwards compatible)</span>
+<a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a>        <span class="n">sigma</span> <span class="o">=</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">flow3D_smooth</span><span class="p">,</span> <span class="n">flow3D_smooth</span><span class="p">,</span> <span class="n">flow3D_smooth</span><span class="p">)</span>
+<a id="__codelineno-3-12" name="__codelineno-3-12" href="#__codelineno-3-12"></a>        <span class="n">models_logger</span><span class="o">.</span><span class="n">info</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;smoothing flows with sigma=</span><span class="si">{</span><span class="n">flow3D_smooth</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+<a id="__codelineno-3-13" name="__codelineno-3-13" href="#__codelineno-3-13"></a>    <span class="n">dP</span> <span class="o">=</span> <span class="n">gaussian_filter</span><span class="p">(</span><span class="n">dP</span><span class="p">,</span> <span class="n">sigma</span><span class="p">)</span>
 </code></pre></div>
 <h4 id="compatibility-check">Compatibility Check<a class="headerlink" href="#compatibility-check" title="Permanent link">&para;</a></h4>
 <p>BFS automatically detects whether your Cellpose installation supports tuple input.
 If you try to use anisotropic smoothing (different Z and XY values) without the
 patch, BFS will raise a clear error message with instructions.</p>
 <p>To check your installation:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">bfs2.segmentation.cellpose_wrapper</span><span class="w"> </span><span class="kn">import</span> <span class="n">check_cellpose_tuple_flow3d_support</span>
-<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;Tuple support: </span><span class="si">{</span><span class="n">check_cellpose_tuple_flow3d_support</span><span class="p">()</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">bfs2.segmentation.cellpose_wrapper</span><span class="w"> </span><span class="kn">import</span> <span class="n">check_cellpose_anisotropic_flow3d_support</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;Anisotropic support: </span><span class="si">{</span><span class="n">check_cellpose_anisotropic_flow3d_support</span><span class="p">()</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
 </code></pre></div>
 <h3 id="bfs-integration">BFS Integration<a class="headerlink" href="#bfs-integration" title="Permanent link">&para;</a></h3>
 <p>BFS exposes separate Z and XY smoothing parameters in the UI:
