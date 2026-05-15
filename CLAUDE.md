@@ -195,6 +195,20 @@ When implementing detection logic (e.g., checking if a library supports a featur
 - Check library version and API docs before implementing version-dependent features
 - Example: Cellpose tuple support detection needed multiple iterations because initial logic didn't properly detect tuple parameter acceptance
 
+### Streamlit Widget State (CRITICAL)
+- **Always validate session state against current options** before creating selectbox/multiselect widgets
+- Stale session state (e.g., channel index 4 from a 5-channel file) causes `InvalidOptionValue` crash when options change
+- Guard pattern: `if key not in st.session_state or st.session_state[key] not in options:`
+- **Never use `st.multiselect` with `max_selections=1`** — use `st.selectbox` instead. Multiselect produces an ambiguous empty-list `[]` state that doesn't survive `sync_widget_state_from_params` resets, causing widgets to silently revert to stale CSV values
+- When adding new widgets with `key=`, ensure the pre-seed logic handles BOTH missing keys AND out-of-range values
+- The `sync_widget_state_from_params` function deletes all `*_sel` keys periodically — widget code must be resilient to this
+
+### Test Coverage (CI Requirement)
+- **All new functions MUST have tests** — Codecov CI will fail if coverage drops
+- New UI helper functions, utility functions, and any non-trivial logic need unit tests
+- Use `@pytest.mark.unit` for fast tests, `@pytest.mark.gui` for widget tests
+- If a function is too tightly coupled to Streamlit to test, extract the logic into a testable pure function
+
 ### Line Endings (CRITICAL - Windows Development)
 - **ALWAYS use LF (Linux) line endings** - never CRLF (Windows)
 - This repo uses LF even though developed on Windows
