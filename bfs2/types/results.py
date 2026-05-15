@@ -25,6 +25,7 @@ __all__ = [
     "TrackingResult",
     "FeatureResult",
     "ClassificationResult",
+    "PluginsResult",
     "PipelineResult",
 ]
 
@@ -131,13 +132,15 @@ class PreprocessResult(BaseResult):
 
     def to_dict(self) -> dict[str, Any]:
         result = super().to_dict()
-        result.update({
-            "output_dir": str(self.output_dir) if self.output_dir else None,
-            "channels_processed": self.channels_processed,
-            "timepoints_processed": self.timepoints_processed,
-            "artifacts": self.artifacts.to_dict() if self.artifacts else None,
-            "summary_metrics": self.summary_metrics,
-        })
+        result.update(
+            {
+                "output_dir": str(self.output_dir) if self.output_dir else None,
+                "channels_processed": self.channels_processed,
+                "timepoints_processed": self.timepoints_processed,
+                "artifacts": self.artifacts.to_dict() if self.artifacts else None,
+                "summary_metrics": self.summary_metrics,
+            }
+        )
         return result
 
 
@@ -164,14 +167,16 @@ class SegmentationResult(BaseResult):
 
     def to_dict(self) -> dict[str, Any]:
         result = super().to_dict()
-        result.update({
-            "masks_dir": str(self.masks_dir) if self.masks_dir else None,
-            "num_objects": self.num_objects,
-            "num_timepoints": self.num_timepoints,
-            "objects_per_timepoint": self.objects_per_timepoint,
-            "artifacts": self.artifacts.to_dict() if self.artifacts else None,
-            "summary_metrics": self.summary_metrics,
-        })
+        result.update(
+            {
+                "masks_dir": str(self.masks_dir) if self.masks_dir else None,
+                "num_objects": self.num_objects,
+                "num_timepoints": self.num_timepoints,
+                "objects_per_timepoint": self.objects_per_timepoint,
+                "artifacts": self.artifacts.to_dict() if self.artifacts else None,
+                "summary_metrics": self.summary_metrics,
+            }
+        )
         return result
 
 
@@ -200,15 +205,17 @@ class TrackingResult(BaseResult):
 
     def to_dict(self) -> dict[str, Any]:
         result = super().to_dict()
-        result.update({
-            "tracks_path": str(self.tracks_path) if self.tracks_path else None,
-            "tracked_masks_dir": str(self.tracked_masks_dir) if self.tracked_masks_dir else None,
-            "num_tracks": self.num_tracks,
-            "num_frames": self.num_frames,
-            "track_lengths": self.track_lengths,
-            "artifacts": self.artifacts.to_dict() if self.artifacts else None,
-            "summary_metrics": self.summary_metrics,
-        })
+        result.update(
+            {
+                "tracks_path": str(self.tracks_path) if self.tracks_path else None,
+                "tracked_masks_dir": str(self.tracked_masks_dir) if self.tracked_masks_dir else None,
+                "num_tracks": self.num_tracks,
+                "num_frames": self.num_frames,
+                "track_lengths": self.track_lengths,
+                "artifacts": self.artifacts.to_dict() if self.artifacts else None,
+                "summary_metrics": self.summary_metrics,
+            }
+        )
         return result
 
 
@@ -236,15 +243,17 @@ class FeatureResult(BaseResult):
 
     def to_dict(self) -> dict[str, Any]:
         result = super().to_dict()
-        result.update({
-            "features_path": str(self.features_path) if self.features_path else None,
-            "num_objects": self.num_objects,
-            "num_features": self.num_features,
-            "num_timepoints": self.num_timepoints,
-            "feature_names": self.feature_names[:20] if len(self.feature_names) > 20 else self.feature_names,
-            "artifacts": self.artifacts.to_dict() if self.artifacts else None,
-            "summary_metrics": self.summary_metrics,
-        })
+        result.update(
+            {
+                "features_path": str(self.features_path) if self.features_path else None,
+                "num_objects": self.num_objects,
+                "num_features": self.num_features,
+                "num_timepoints": self.num_timepoints,
+                "feature_names": self.feature_names[:20] if len(self.feature_names) > 20 else self.feature_names,
+                "artifacts": self.artifacts.to_dict() if self.artifacts else None,
+                "summary_metrics": self.summary_metrics,
+            }
+        )
         return result
 
 
@@ -274,15 +283,55 @@ class ClassificationResult(BaseResult):
 
     def to_dict(self) -> dict[str, Any]:
         result = super().to_dict()
-        result.update({
-            "predictions_path": str(self.predictions_path) if self.predictions_path else None,
-            "model_path": str(self.model_path) if self.model_path else None,
-            "num_classified": self.num_classified,
-            "class_distribution": self.class_distribution,
-            "accuracy": self.accuracy,
-            "artifacts": self.artifacts.to_dict() if self.artifacts else None,
-            "summary_metrics": self.summary_metrics,
-        })
+        result.update(
+            {
+                "predictions_path": str(self.predictions_path) if self.predictions_path else None,
+                "model_path": str(self.model_path) if self.model_path else None,
+                "num_classified": self.num_classified,
+                "class_distribution": self.class_distribution,
+                "accuracy": self.accuracy,
+                "artifacts": self.artifacts.to_dict() if self.artifacts else None,
+                "summary_metrics": self.summary_metrics,
+            }
+        )
+        return result
+
+
+@dataclass
+class PluginsResult(BaseResult):
+    """
+    Result from the plugins stage.
+
+    Attributes:
+        plugin_results: Per-plugin ``PluginResult`` keyed by the plugin slug
+            (the canonical ``plugin_id``). Stored as ``dict[str, Any]`` so this
+            module avoids importing ``bfs2.plugins.base`` (cyclic risk).
+        manifests_written: Per-plugin ``manifest.json`` paths written under
+            ``<output_dir>/plugin_output/<plugin_id>/``.
+        plugins_run: Plugin slugs that were actually invoked
+        plugins_failed: Plugin slugs that failed validation or raised
+        artifacts: Combined artifact manifest across all plugins
+        summary_metrics: Summary statistics
+    """
+
+    plugin_results: dict[str, Any] = field(default_factory=dict)
+    manifests_written: list[Path] = field(default_factory=list)
+    plugins_run: list[str] = field(default_factory=list)
+    plugins_failed: list[str] = field(default_factory=list)
+    artifacts: ArtifactManifest | None = None
+    summary_metrics: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        result = super().to_dict()
+        result.update(
+            {
+                "plugins_run": self.plugins_run,
+                "plugins_failed": self.plugins_failed,
+                "manifests_written": [str(p) for p in self.manifests_written],
+                "artifacts": self.artifacts.to_dict() if self.artifacts else None,
+                "summary_metrics": self.summary_metrics,
+            }
+        )
         return result
 
 
@@ -299,6 +348,7 @@ class PipelineResult(BaseResult):
         tracking: Tracking result (if run)
         features: Feature extraction result (if run)
         classification: Classification result (if run)
+        plugins: Plugins stage result (if run)
         artifacts: Combined artifact manifest
     """
 
@@ -311,6 +361,7 @@ class PipelineResult(BaseResult):
     tracking: TrackingResult | None = None
     features: FeatureResult | None = None
     classification: ClassificationResult | None = None
+    plugins: PluginsResult | None = None
 
     # Combined artifacts
     artifacts: ArtifactManifest | None = None
@@ -323,19 +374,23 @@ class PipelineResult(BaseResult):
             "track": self.tracking,
             "features": self.features,
             "classify": self.classification,
+            "plugins": self.plugins,
         }
         return stage_map.get(stage)
 
     def to_dict(self) -> dict[str, Any]:
         result = super().to_dict()
-        result.update({
-            "stages_completed": self.stages_completed,
-            "stages_failed": self.stages_failed,
-            "preprocess": self.preprocess.to_dict() if self.preprocess else None,
-            "segmentation": self.segmentation.to_dict() if self.segmentation else None,
-            "tracking": self.tracking.to_dict() if self.tracking else None,
-            "features": self.features.to_dict() if self.features else None,
-            "classification": self.classification.to_dict() if self.classification else None,
-            "artifacts": self.artifacts.to_dict() if self.artifacts else None,
-        })
+        result.update(
+            {
+                "stages_completed": self.stages_completed,
+                "stages_failed": self.stages_failed,
+                "preprocess": self.preprocess.to_dict() if self.preprocess else None,
+                "segmentation": self.segmentation.to_dict() if self.segmentation else None,
+                "tracking": self.tracking.to_dict() if self.tracking else None,
+                "features": self.features.to_dict() if self.features else None,
+                "classification": self.classification.to_dict() if self.classification else None,
+                "plugins": self.plugins.to_dict() if self.plugins else None,
+                "artifacts": self.artifacts.to_dict() if self.artifacts else None,
+            }
+        )
         return result

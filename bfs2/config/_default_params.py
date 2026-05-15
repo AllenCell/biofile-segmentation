@@ -2362,6 +2362,13 @@ DEFAULT_PARAMS = [
         "Stage": "classification",
         "Description": "Add timestamp to annotation file",
     },
+    # Plugins - selection (per-plugin widget values are stored as plugin_<id>_<key>)
+    {
+        "Parameter": "plugin_selected",
+        "Value": "",
+        "Stage": "plugins",
+        "Description": "Comma-separated plugin names to run in the plugins stage",
+    },
     # Postprocessing - Manifest
     {"Parameter": "post_manifest", "Value": "True", "Stage": "postprocess", "Description": "Generate manifest file"},
     {

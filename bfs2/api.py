@@ -42,6 +42,7 @@ from .types.requests import (
     ClassificationRequest,
     FeatureRequest,
     PipelineRequest,
+    PluginsRequest,
     PreprocessRequest,
     SegmentationRequest,
     TrackingRequest,
@@ -51,6 +52,7 @@ from .types.results import (
     ClassificationResult,
     FeatureResult,
     PipelineResult,
+    PluginsResult,
     PreprocessResult,
     SegmentationResult,
     TrackingResult,
@@ -63,6 +65,7 @@ __all__ = [
     "run_tracking",
     "run_features",
     "run_classification",
+    "run_plugins",
     "run_pipeline",
     "load_params_csv",
 ]
@@ -1561,6 +1564,168 @@ def run_classification(
     return result
 
 
+def run_plugins(
+    request: PluginsRequest,
+    progress_callback: ProgressCallbackType = None,
+    output_callback: OutputCallbackType = None,
+) -> PluginsResult:
+    """
+    Run the plugins stage.
+
+    Discovers plugins from ``request.project_plugins_dir`` (defaulting to
+    ``<output_dir>/plugins``) layered over the built-in plugin directory,
+    runs each plugin in ``request.plugin_names``, and writes per-plugin
+    ``manifest.json`` files. Outputs land under
+    ``<output_dir>/plugin_output/<plugin_id>/`` so the subsequent
+    postprocess stage's ``discover_plugin_outputs`` pass can package them
+    into OME-Zarr and the project manifest in the same run.
+
+    Args:
+        request: PluginsRequest with selected names, per-plugin params, and
+            a pre-collected ``input_images`` dict
+        progress_callback: Optional callback for progress updates
+        output_callback: Optional callback for log messages
+
+    Returns:
+        PluginsResult capturing per-plugin success, written manifest paths,
+        and an aggregated artifact manifest.
+    """
+    from .plugins import builtin_plugins_dir, discover_all_plugins
+    from .postprocessing.plugin_manifest import write_plugin_manifest
+    from .utils.context import context_scope
+    from .utils.timer import performance_timer
+
+    log = _get_logger()
+    started_at = datetime.now().isoformat()
+    start_time = time.perf_counter()
+
+    with context_scope(
+        run_id=request.run_id,
+        analysis_id=request.analysis_id,
+        stage="plugins",
+    ):
+        log.info(f"Starting plugins: names={request.plugin_names}")
+        _processing_log_path = _write_processing_log(request, "plugins")
+
+        plugin_results: dict[str, Any] = {}
+        manifests_written: list[Path] = []
+        plugins_run: list[str] = []
+        plugins_failed: list[str] = []
+        artifacts = ArtifactManifest()
+
+        try:
+            with performance_timer("plugins_total"):
+                project_plugins_dir = request.project_plugins_dir or (request.output_dir / "plugins")
+                plugins = discover_all_plugins(project_plugins_dir, builtin_plugins_dir())
+
+                if not plugins:
+                    raise RuntimeError(f"No plugins discoverable in {project_plugins_dir} or built-in dir")
+
+                total = len(request.plugin_names)
+                for idx, name in enumerate(request.plugin_names):
+                    if progress_callback:
+                        progress_callback("plugins", idx, total, f"Running plugin {name}")
+
+                    if name not in plugins:
+                        msg = f"Plugin '{name}' not found. Available: {list(plugins.keys())}"
+                        log.error(msg)
+                        plugins_failed.append(name)
+                        if request.stop_on_error:
+                            raise RuntimeError(msg)
+                        continue
+
+                    plugin = plugins[name]
+                    widget_params = request.plugin_params.get(plugin.plugin_id, {})
+
+                    validation_error = plugin.validate_inputs(widget_params, request.input_images)
+                    if validation_error:
+                        log.error(f"Plugin '{name}' validation failed: {validation_error}")
+                        plugins_failed.append(name)
+                        if request.stop_on_error:
+                            raise RuntimeError(validation_error)
+                        continue
+
+                    try:
+                        plugin_result = plugin.run(widget_params, request.output_dir, request.input_images)
+                    except Exception as exc:
+                        log.error(f"Plugin '{name}' raised: {exc}")
+                        plugins_failed.append(name)
+                        if request.stop_on_error:
+                            raise
+                        continue
+
+                    plugin_results[plugin.plugin_id] = plugin_result
+
+                    if not plugin_result.success:
+                        log.error(f"Plugin '{name}' failed: {plugin_result.error_message}")
+                        plugins_failed.append(name)
+                        if request.stop_on_error:
+                            raise RuntimeError(plugin_result.error_message or f"Plugin {name} failed")
+                        continue
+
+                    plugins_run.append(name)
+
+                    layout = plugin.output_layout(request.output_dir)
+                    try:
+                        manifest_path = write_plugin_manifest(layout, plugin, plugin_result, widget_params)
+                        if manifest_path is not None:
+                            manifests_written.append(manifest_path)
+                    except Exception as manifest_exc:
+                        log.warning(f"Failed to write plugin manifest for '{name}': {manifest_exc}")
+
+                    for artifact in plugin_result.artifacts:
+                        artifact_name = f"{plugin.plugin_id}/{artifact.kind}/{artifact.path.name}"
+                        size_bytes = artifact.path.stat().st_size if artifact.path.is_file() else None
+                        artifacts.add_artifact(artifact_name, artifact.path, size_bytes=size_bytes)
+
+                if progress_callback:
+                    progress_callback("plugins", total, total, "Plugins complete")
+
+                result = PluginsResult(
+                    analysis_id=request.analysis_id,
+                    run_id=request.run_id,
+                    success=len(plugins_failed) == 0,
+                    error_message=(
+                        f"{len(plugins_failed)} plugin(s) failed: {plugins_failed}" if plugins_failed else None
+                    ),
+                    plugin_results=plugin_results,
+                    manifests_written=manifests_written,
+                    plugins_run=plugins_run,
+                    plugins_failed=plugins_failed,
+                    artifacts=artifacts,
+                    summary_metrics={
+                        "num_plugins_requested": total,
+                        "num_plugins_run": len(plugins_run),
+                        "num_plugins_failed": len(plugins_failed),
+                    },
+                    started_at=started_at,
+                    completed_at=datetime.now().isoformat(),
+                    duration_seconds=time.perf_counter() - start_time,
+                )
+
+        except Exception as e:
+            log.error(f"Plugins stage failed: {e}")
+            result = PluginsResult(
+                analysis_id=request.analysis_id,
+                run_id=request.run_id,
+                success=False,
+                error_message=str(e),
+                plugin_results=plugin_results,
+                manifests_written=manifests_written,
+                plugins_run=plugins_run,
+                plugins_failed=plugins_failed,
+                artifacts=artifacts,
+                started_at=started_at,
+                completed_at=datetime.now().isoformat(),
+                duration_seconds=time.perf_counter() - start_time,
+            )
+
+    _complete_processing_log(_processing_log_path, result.duration_seconds, result)
+    result.manifest_path = _write_manifest(request, result)
+
+    return result
+
+
 def _build_artifact_manifest(outputs: dict) -> dict:
     """Build artifact manifest from outputs dictionary.
 
@@ -1652,6 +1817,7 @@ def run_pipeline(
                     "track": (run_tracking, request.tracking, "tracking"),
                     "features": (run_features, request.features, "features"),
                     "classify": (run_classification, request.classification, "classification"),
+                    "plugins": (run_plugins, request.plugins, "plugins"),
                 }
 
                 for stage_name in request.stages:
