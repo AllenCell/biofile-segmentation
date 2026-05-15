@@ -56,6 +56,108 @@ _KNOWN_MASK_GLOBS: tuple[str, ...] = (
     "*_colony_mask_3d.tif",
 )
 
+# ---------------------------------------------------------------------------
+# Metric definitions — used for the in-app "Metric Reference" expander and
+# as the single source of truth for docs/plugins/spheroid_thickness_metrics.md.
+# Keys match the CSV column names exactly.
+# ---------------------------------------------------------------------------
+
+METRIC_DEFINITIONS: dict[str, str] = {
+    # -- Identification & context --
+    "label": "Connected-component label ID for this colony (>= 1).",
+    "source_path": "Full filesystem path to the input TIFF.",
+    "source_name": "Filename portion of source_path.",
+    "timepoint_index": "Integer timepoint extracted from the filename via _T(\\d+) regex. NaN if not found.",
+    "timepoint_str": "Raw matched string of the timepoint (e.g. '005'). Empty if not found.",
+    "spacing_z_um": "Voxel spacing along Z (um) used for this file.",
+    "spacing_y_um": "Voxel spacing along Y (um) used for this file.",
+    "spacing_x_um": "Voxel spacing along X (um) used for this file.",
+    # -- Core geometry: volumes --
+    "solid_volume_um3": (
+        "Volume of the filled solid (shell + lumen): V_solid = |F| * V_vox, "
+        "where F = shell union lumen and V_vox = dz * dy * dx."
+    ),
+    "lumen_volume_um3": "Volume of the interior cavity: V_lumen = |L| * V_vox.",
+    "shell_volume_um3": "Volume occupied by cell material only: V_shell = |S| * V_vox.",
+    "occupancy_fraction": "Fraction of the filled solid occupied by cells: V_shell / V_solid.",
+    "lumen_fraction": "Fraction of the filled solid that is lumen: V_lumen / V_solid.",
+    # -- Equivalent-sphere diameters --
+    "outer_eq_diam_um": ("Equivalent-sphere diameter of the filled solid: d_outer = 2 * (3*V_solid / (4*pi))^(1/3)."),
+    "inner_eq_diam_um": ("Equivalent-sphere diameter of the lumen: d_inner = 2 * (3*V_lumen / (4*pi))^(1/3)."),
+    "equiv_inner_outer_diam_ratio": (
+        "Ratio of equivalent-sphere diameters: d_inner / d_outer. Near 1 = thin shell; near 0 = small or absent lumen."
+    ),
+    # -- Radial geometry --
+    "measured_inner_outer_diam_ratio": (
+        "Ratio of mean inner to mean outer centroid-ray distance: "
+        "mean(R_inner) / mean(R_outer), averaged over all angular bins."
+    ),
+    # -- Principal-axis diameters (PCA ellipsoid) --
+    "outer_axis1_um": (
+        "Longest principal-axis diameter of the filled solid. "
+        "Computed as a_k = 2*sqrt(5*lambda_k), lambda_k from PCA on physical coordinates."
+    ),
+    "outer_axis2_um": "Second-longest principal-axis diameter of the filled solid.",
+    "outer_axis3_um": "Shortest principal-axis diameter of the filled solid.",
+    "inner_axis1_um": "Longest principal-axis diameter of the lumen. NaN if no lumen.",
+    "inner_axis2_um": "Second-longest principal-axis diameter of the lumen. NaN if no lumen.",
+    "inner_axis3_um": "Shortest principal-axis diameter of the lumen. NaN if no lumen.",
+    # -- Surface-normal thickness (primary) --
+    "thickness_method": "Always 'surface_normal'. Indicates algorithm used for primary thickness columns.",
+    "thickness_mean_um": (
+        "Mean surface-normal thickness: mean of the Euclidean distance transform "
+        "evaluated at every inner-boundary (lumen-wall) voxel."
+    ),
+    "thickness_std_um": "Standard deviation of the surface-normal thickness samples.",
+    "thickness_min_um": "Minimum surface-normal thickness across all inner-boundary voxels.",
+    "thickness_max_um": "Maximum surface-normal thickness across all inner-boundary voxels.",
+    "thickness_cv": (
+        "Coefficient of variation of surface-normal thickness: "
+        "std / mean. Higher values indicate more uneven wall thickness."
+    ),
+    "thickness_n_inner_samples": ("Number of inner-boundary voxels over which thickness statistics were computed."),
+    # -- Centroid-ray (radial) thickness (secondary) --
+    "radial_thickness_mean_um": (
+        "Mean centroid-ray thickness: for each angular bin (theta, phi), "
+        "t_radial = R_outer - R_inner. This is the mean over all finite bins."
+    ),
+    "radial_thickness_std_um": "Standard deviation of centroid-ray thickness over all finite angular bins.",
+    "radial_thickness_min_um": "Minimum centroid-ray thickness over all finite angular bins.",
+    "radial_thickness_max_um": "Maximum centroid-ray thickness over all finite angular bins.",
+    # -- Top / bottom asymmetry --
+    "top_mean_thickness_um": ("Mean surface-normal thickness in the upper hemisphere (theta < pi/2, towards +Z)."),
+    "bottom_mean_thickness_um": ("Mean surface-normal thickness in the lower hemisphere (theta >= pi/2)."),
+    "top_minus_bottom_um": ("Asymmetry delta: top_mean - bottom_mean. Positive when the top hemisphere is thicker."),
+    "top_div_bottom": ("Asymmetry ratio: top_mean / bottom_mean. Values > 1 indicate a top-heavy asymmetry."),
+    # -- Cell-based predictions (optional) --
+    "cells_csv_N_cells": "Number of cells (N) in this colony counted from the cell instance mask. NaN if unavailable.",
+    "cells_csv_mean_cell_vol_um3": (
+        "Mean cell volume (V_cell) in µm³. Uses feature CSV volumes when available, else mask voxel counts."
+    ),
+    "pred_inner_diam_um_from_cells": (
+        "Predicted inner diameter from cell-volume conservation: "
+        "d_in_pred = 2 * (R_out^3 - 3*N*V_cell / (4*pi))^(1/3), "
+        "clamped so the cube-root argument >= 0."
+    ),
+    "pred_vs_meas_inner_diam_resid_um": (
+        "Residual: d_in_measured - d_in_predicted. "
+        "Positive = measured lumen larger than predicted (less dense packing)."
+    ),
+    # -- Per-cell multilayering classification (optional) --
+    "n_cells": "Number of cells classified for this colony (from instance segmentation).",
+    "frac_both": (
+        "Fraction of cells touching both basal (exterior) and apical (lumen) surfaces "
+        "(simple-columnar cells). Starts near 1.0 for monolayers."
+    ),
+    "frac_basal_only": "Fraction of cells touching the exterior surface only.",
+    "frac_apical_only": "Fraction of cells touching the lumen surface only.",
+    "frac_neither": "Fraction of cells touching neither surface (fully interior).",
+    "stratification_index": ("SI = 1 - frac_both. 0 = perfect monolayer; 1 = no cells span both surfaces."),
+    "multilayering_index": (
+        "MI = frac_neither. The fraction of cells with no surface contact -- the unambiguous multilayering signal."
+    ),
+}
+
 
 # ---------------------------------------------------------------------------
 # Array backend resolution (numpy ↔ cupy)
@@ -143,6 +245,7 @@ class SpheroidThicknessPlugin(BFS2Plugin):
     )
     version = "1.0.0"
     author = "BFS2 Team"
+    metric_definitions = METRIC_DEFINITIONS
 
     def get_widgets(self) -> list[PluginWidget]:
         return [
@@ -332,6 +435,37 @@ class SpheroidThicknessPlugin(BFS2Plugin):
                 ),
                 advanced=True,
             ),
+            PluginWidget(
+                key="max_gap_area_um2",
+                label="Max gap area (µm²)",
+                widget_type="number_input",
+                default=10.0,
+                min_value=0.0,
+                max_value=1000.0,
+                step=1.0,
+                help=(
+                    "Maximum 2D hole area (µm²) to fill per Z-slice. "
+                    "Holes ≤ this size are treated as inter-cell gaps and "
+                    "filled before lumen detection. The central lumen "
+                    "(typically >100 µm²) is preserved. 0 disables gap filling. "
+                    "Converted to pixels using voxel spacing."
+                ),
+                advanced=True,
+            ),
+            PluginWidget(
+                key="mitotic_classes",
+                label="Mitotic class labels",
+                widget_type="text_input",
+                default="",
+                help=(
+                    "Comma-separated list of predicted_class values to count "
+                    "as mitotic (e.g. 'mitotic,prometaphase'). The plugin "
+                    "reads classifier_predictions/*/predictions.csv and "
+                    "computes mitotic_count and mitotic_fraction per colony. "
+                    "Leave blank to skip. Auto-discovered classes are logged."
+                ),
+                advanced=True,
+            ),
             # NOTE: channel_filter, time_regex, batch_glob, and cells_csv are
             # auto-detected from the project CSV / output directories.
             PluginWidget(
@@ -413,6 +547,7 @@ class SpheroidThicknessPlugin(BFS2Plugin):
         min_colony_volume_um3 = float(params.get("min_colony_volume_um3", 1000))
         opening_radius = int(params.get("opening_radius", 0))
         fill_holes_2d = bool(params.get("fill_holes_2d", False))
+        max_gap_area_um2 = float(params.get("max_gap_area_um2", 10.0))
         channel_filter = _auto_discover_cyto_channel(project_root) or ""
         if channel_filter:
             logger.info("Auto-detected cytoplasm channel filter: %s", channel_filter)
@@ -420,7 +555,27 @@ class SpheroidThicknessPlugin(BFS2Plugin):
         if cells_csv:
             logger.info("Auto-detected cells CSV: %s", cells_csv)
         time_regex = r"_T(\d+)"
+        scene_filter = _auto_discover_selected_scenes(project_root)
+        if scene_filter:
+            logger.info("Auto-detected selected scenes filter: %s", scene_filter)
         workers = int(params.get("workers", 0))
+
+        # Mitotic fraction from classifier predictions.
+        mitotic_classes_raw = str(params.get("mitotic_classes", "")).strip()
+        mitotic_classes: set[str] = set()
+        predictions: dict[int, str] = {}
+        if mitotic_classes_raw:
+            mitotic_classes = {c.strip() for c in mitotic_classes_raw.split(",") if c.strip()}
+        predictions_csv = _auto_discover_predictions_csv(project_root)
+        if predictions_csv:
+            predictions = _load_predictions(predictions_csv)
+            available_classes = sorted(set(predictions.values()))
+            logger.info(
+                "Auto-detected predictions CSV: %s (%d cells, classes: %s)",
+                predictions_csv,
+                len(predictions),
+                available_classes,
+            )
 
         output_dir = project_root / "plugin_output" / "spheroid_thickness"
         output_dir.mkdir(parents=True, exist_ok=True)
@@ -449,6 +604,10 @@ class SpheroidThicknessPlugin(BFS2Plugin):
                     opening_radius=opening_radius,
                     fill_holes_2d=fill_holes_2d,
                     channel_filter=channel_filter,
+                    scene_filter=scene_filter,
+                    max_gap_area_um2=max_gap_area_um2,
+                    predictions=predictions,
+                    mitotic_classes=mitotic_classes or None,
                 )
             else:
                 # Single file mode
@@ -471,6 +630,9 @@ class SpheroidThicknessPlugin(BFS2Plugin):
                     min_colony_volume_um3=min_colony_volume_um3,
                     opening_radius=opening_radius,
                     fill_holes_2d=fill_holes_2d,
+                    max_gap_area_um2=max_gap_area_um2,
+                    predictions=predictions,
+                    mitotic_classes=mitotic_classes or None,
                 )
         except Exception as exc:
             logger.exception("Spheroid thickness analysis failed")
@@ -580,6 +742,92 @@ def _auto_discover_cells_csv(project_root: Path) -> str | None:
     if csvs:
         return str(csvs[0])
     return None
+
+
+def _auto_discover_predictions_csv(project_root: Path) -> str | None:
+    """Find the most recent classifier predictions CSV.
+
+    Looks for ``classifier_predictions/<version>/predictions.csv`` and
+    picks the subfolder with the latest name (typically includes a
+    timestamp like ``random_forest_classifier_20260413_130516``).
+    """
+    pred_dir = project_root / "classifier_predictions"
+    if not pred_dir.is_dir():
+        return None
+    candidates = sorted(pred_dir.iterdir(), key=lambda p: p.name, reverse=True)
+    for sub in candidates:
+        csv_path = sub / "predictions.csv"
+        if csv_path.is_file():
+            return str(csv_path)
+    return None
+
+
+def _load_predictions(path: str | None) -> dict[int, str]:
+    """Load per-cell class predictions from a classifier CSV.
+
+    Returns a dict mapping ``object_id → predicted_class``.
+    """
+    if path is None:
+        return {}
+    if not os.path.exists(path):
+        return {}
+    preds: dict[int, str] = {}
+    try:
+        with open(path, newline="", encoding="utf-8") as f:
+            reader = csv.DictReader(f)
+            for r in reader:
+                try:
+                    oid = int(float(r.get("object_id", "")))
+                    cls = (r.get("predicted_class") or "").strip()
+                    if cls:
+                        preds[oid] = cls
+                except (ValueError, TypeError):
+                    continue
+    except Exception as exc:
+        logger.warning("Failed to load predictions CSV %s: %s", path, exc)
+    return preds
+
+
+def _auto_discover_selected_scenes(project_root: Path) -> list[str] | None:
+    """Read selected scene indices from the file_list CSV.
+
+    Returns a list of scene substrings like ``["_S0_", "_S3_"]`` for
+    filename filtering, or ``None`` if all scenes are selected or the
+    CSV is unavailable.
+    """
+    csv_path = project_root / "configs" / "processing_parameters.csv"
+    if not csv_path.is_file():
+        return None
+    file_list_csv: str | None = None
+    try:
+        with open(csv_path, newline="", encoding="utf-8") as f:
+            reader = csv.DictReader(f)
+            for row in reader:
+                name = (row.get("Parameter") or "").strip()
+                value = (row.get("Value") or "").strip()
+                if name == "file_list_csv" and value:
+                    file_list_csv = value
+                    break
+    except Exception:
+        return None
+    if not file_list_csv or not Path(file_list_csv).is_file():
+        return None
+    try:
+        import pandas as pd
+
+        df = pd.read_csv(file_list_csv)
+        if "selected" not in df.columns or "scene_index" not in df.columns:
+            return None
+        selected = df[df["selected"].astype(str).str.lower().isin(("true", "1", "yes"))]
+        if len(selected) == len(df):
+            return None  # all selected → no filtering
+        if len(selected) == 0:
+            return []  # none selected → filter matches nothing
+        scene_indices = sorted(selected["scene_index"].dropna().astype(int).unique())
+        return [f"_S{idx}_" for idx in scene_indices]
+    except Exception as exc:
+        logger.warning("Failed to read selected scenes from %s: %s", file_list_csv, exc)
+        return None
 
 
 def _auto_discover_labels_path(
@@ -747,7 +995,10 @@ def _connected_component_labels(
     return labels.astype(_cc_label_dtype(int(n), xp), copy=False), int(n)
 
 
-def _build_classification_volume(labels: np.ndarray) -> np.ndarray:
+def _build_classification_volume(
+    labels: np.ndarray,
+    max_gap_area: int = 100,
+) -> np.ndarray:
     """Build a per-file classification label volume.
 
     Label scheme:
@@ -760,30 +1011,48 @@ def _build_classification_volume(labels: np.ndarray) -> np.ndarray:
     colony still shows as "lumen"), while each disconnected spheroid shell
     keeps its own identity. This is a visualisation/debugging artefact —
     nothing downstream in this plugin depends on its values.
+
+    Lumen detection always runs on CPU (cupyx lacks ``binary_fill_holes``).
+    Inter-cell gaps are filled before lumen detection via
+    ``_fill_small_holes_per_slice`` so that gap channels don't prevent
+    the 3D fill from detecting the central cavity.
     """
     xp = get_array_module_from_array(labels)
-    xndi = get_scipy_ndimage(labels)
     out = xp.full(labels.shape, 1, dtype=xp.uint8)  # exterior everywhere by default
 
     shell_ids = sorted(int(v) for v in asnumpy(xp.unique(labels)) if int(v) != 0)
     for idx, lid in enumerate(shell_ids):
-        colony = labels == lid
-        solid = xndi.binary_fill_holes(colony)
-        lumen = solid & ~colony
-        out[colony] = 3 + idx  # shell CCs: 3, 4, 5, ...
-        out[lumen] = 2  # all lumen voxels collapse to label 2
+        colony_full = labels == lid
+        # Crop to bounding box with padding so binary_fill_holes isn't
+        # defeated by the colony touching the array border.
+        slz, sly, slx = _label_bbox(colony_full, pad=2)
+        colony_crop = _fill_small_holes_per_slice(colony_full[slz, sly, slx], max_hole_area=max_gap_area)
+        lumen_crop = _find_lumen(colony_crop, min_lumen_voxels=max_gap_area)
+        n_colony = int(colony_crop.sum())
+        n_lumen = int(lumen_crop.sum())
+        logger.info(
+            "Classification colony %d: %d shell voxels, %d lumen voxels",
+            lid,
+            n_colony,
+            n_lumen,
+        )
+        out[colony_full] = 3 + idx  # shell CCs: 3, 4, 5, ...
+        # Place cropped lumen back into the full volume.
+        out_crop = out[slz, sly, slx]
+        out_crop[lumen_crop] = 2
+        out[slz, sly, slx] = out_crop
 
     return out
 
 
-def _save_classification_volume(labels: np.ndarray, outdir: str, base: str) -> Path:
+def _save_classification_volume(labels: np.ndarray, outdir: str, base: str, max_gap_area: int = 100) -> Path:
     """Write the classification volume as a compressed TIFF stack.
 
     Returns the output path.
     """
     import tifffile as tiff
 
-    volume = _build_classification_volume(labels)
+    volume = _build_classification_volume(labels, max_gap_area=max_gap_area)
     # tifffile is CPU-only, so convert cupy arrays back to numpy at the
     # save boundary.
     volume_np = asnumpy(volume)
@@ -791,6 +1060,49 @@ def _save_classification_volume(labels: np.ndarray, outdir: str, base: str) -> P
     out_path.parent.mkdir(parents=True, exist_ok=True)
     tiff.imwrite(str(out_path), volume_np, compression="zlib")
     logger.info("Saved classification TIFF to %s", out_path)
+    return out_path
+
+
+_INTERFACE_CLASS_TO_LABEL = {
+    "basal_only": 1,
+    "apical_only": 2,
+    "both": 3,
+    "neither": 4,
+}
+
+
+def _save_cell_interface_mask(
+    cell_mask: np.ndarray,
+    cell_rows: list[dict[str, Any]],
+    outdir: str,
+    base: str,
+) -> Path:
+    """Write a TIFF where each cell is painted by its interface class.
+
+    Label scheme:
+        0 — background
+        1 — basal_only (touches exterior surface only)
+        2 — apical_only (touches lumen surface only)
+        3 — both (touches both surfaces)
+        4 — neither (fully interior, no surface contact)
+    """
+    import tifffile as tiff
+
+    cell_np = asnumpy(cell_mask)
+    max_id = int(cell_np.max())
+    # Build a lookup table: cell_id → class label.
+    lut = np.zeros(max_id + 1, dtype=np.uint8)
+    for row in cell_rows:
+        cid = int(row["cell_id"])
+        cls = row.get("interface_class", "neither")
+        if cid <= max_id:
+            lut[cid] = _INTERFACE_CLASS_TO_LABEL.get(cls, 4)
+
+    out = lut[cell_np]
+    out_path = Path(outdir) / f"{base}_cell_interface_mask.tif"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    tiff.imwrite(str(out_path), out, compression="zlib")
+    logger.info("Saved cell interface mask (1=basal,2=apical,3=both,4=neither) to %s", out_path)
     return out_path
 
 
@@ -1027,8 +1339,8 @@ def _classify_cells_by_interface_contact(
     xp = get_array_module_from_array(cell_mask)
     xndi = get_scipy_ndimage(cell_mask)
 
-    solid = xndi.binary_fill_holes(colony_mask)
-    lumen = solid & ~colony_mask
+    lumen = _find_lumen(colony_mask)
+    solid = colony_mask | lumen
     outer = ~solid
 
     selem = xndi.generate_binary_structure(3, 1)  # 6-connectivity
@@ -1142,37 +1454,56 @@ def _summarize_multilayering(cell_rows: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def _load_cells_csv(path: str | None) -> dict[int, dict[str, float]]:
+def _load_cells_csv(path: str | None) -> dict[int, float]:
+    """Load per-cell volumes from a BFS2 features CSV.
+
+    Returns a dict mapping ``object_id → volume_um3``.  Handles two
+    CSV formats:
+
+    1. **BFS2 feature table** (per-cell rows): has an ``object_id``
+       column and one or more ``gpu_volume_um3_C*_cell*`` columns.
+       The first matching ``cell`` volume column is used.
+    2. **Legacy aggregate CSV** (per-colony rows): has ``label`` and
+       ``mean_cell_vol_um3`` / ``n_cells`` columns.  Not per-cell, so
+       returns an empty dict (the caller computes from the mask).
+    """
     if path is None:
         return {}
     if not os.path.exists(path):
         warnings.warn(f"cells_csv not found: {path}", stacklevel=2)
         return {}
-    rows: dict[int, dict[str, float]] = {}
-    with open(path, newline="") as f:
-        reader = csv.DictReader(f)
-        for r in reader:
-            try:
-                label = int(r.get("label") or r.get("Label") or r.get("LABEL"))  # type: ignore[arg-type]
-            except Exception:
-                continue
-            n = r.get("n_cells") or r.get("n_nuclei") or r.get("nuclei_count") or r.get("cells") or r.get("N")
-            v = (
-                r.get("mean_cell_vol_um3")
-                or r.get("cell_volume_um3")
-                or r.get("mean_cell_volume_um3")
-                or r.get("cell_vol_um3")
-            )
-            try:
-                n_val = float(n) if n is not None and n != "" else np.nan
-            except Exception:
-                n_val = np.nan
-            try:
-                v_val = float(v) if v is not None and v != "" else np.nan
-            except Exception:
-                v_val = np.nan
-            rows[label] = {"N_cells": n_val, "mean_cell_vol_um3": v_val}
-    return rows
+
+    cell_volumes: dict[int, float] = {}
+    try:
+        with open(path, newline="", encoding="utf-8") as f:
+            reader = csv.DictReader(f)
+            if reader.fieldnames is None:
+                return {}
+            headers = list(reader.fieldnames)
+
+            # Detect BFS2 feature table: has object_id + gpu_volume_um3_*_cell*
+            vol_col: str | None = None
+            if "object_id" in headers:
+                for h in headers:
+                    if h.startswith("gpu_volume_um3_") and "_cell" in h:
+                        vol_col = h
+                        break
+
+            if vol_col is not None:
+                logger.info("Detected BFS2 feature CSV, using volume column: %s", vol_col)
+                for r in reader:
+                    try:
+                        oid = int(float(r.get("object_id", "")))
+                        vol = float(r.get(vol_col, "nan"))
+                        if np.isfinite(vol):
+                            cell_volumes[oid] = vol
+                    except (ValueError, TypeError):
+                        continue
+            # else: legacy format or unknown — return empty, caller uses mask
+    except Exception as exc:
+        logger.warning("Failed to load cells CSV %s: %s", path, exc)
+
+    return cell_volumes
 
 
 # ---------------------------------------------------------------------------
@@ -1230,25 +1561,139 @@ def _equivalent_diameter_from_volume(volume_um3: float) -> float:
 
 
 # ---------------------------------------------------------------------------
+# Inter-cell gap filling (pre-processing for lumen detection)
+# ---------------------------------------------------------------------------
+
+
+def _fill_small_holes_per_slice(
+    mask: np.ndarray,
+    max_hole_area: int = 100,
+) -> np.ndarray:
+    """Fill small 2D holes in each Z-slice without filling the lumen.
+
+    Cellpose instance masks have 1-2 voxel gaps between adjacent cells.
+    After taking the binary union (``cell_mask > 0``), these gaps become
+    small holes in the shell mask.  If left unfilled, they create channels
+    that connect the lumen to the exterior, causing ``binary_fill_holes``
+    to fail and polluting inner-boundary detection with gap-adjacent
+    voxels (which have very small distance-transform values, dragging
+    measured wall thickness far below the true value).
+
+    This function fills only holes whose 2D area (per Z-slice) is
+    ``<= max_hole_area`` pixels and that do not touch the slice border.
+    The central lumen (typically >1000 px²) is preserved.
+
+    **GPU vectorisation**: uses 3D connected-component labelling with a
+    2D-only structuring element (XY connections, no Z connections).  One
+    ``label()`` call processes all slices simultaneously — no Python
+    loop.  Falls back to the same algorithm on CPU via scipy.
+
+    Args:
+        mask: 3D binary mask (Z, Y, X).  May be numpy or cupy.
+        max_hole_area: maximum 2D hole area (in pixels) to fill.
+            Holes larger than this are presumed to be the lumen and
+            are left open.  Default 100 — inter-cell gaps are typically
+            1-20 px²; lumen cross-sections are typically >1000 px².
+
+    Returns:
+        A copy of *mask* with small per-slice holes filled.
+    """
+    if max_hole_area <= 0:
+        return mask.copy()
+
+    xp = get_array_module_from_array(mask)
+    xndi = get_scipy_ndimage(mask)
+
+    # 2D-only connectivity: 4-connected in XY, no Z connections.
+    # Slices are labelled independently in a single ``label()`` call.
+    struct_2d = xp.zeros((3, 3, 3), dtype=bool)
+    struct_2d[1, 0, 1] = True  # N
+    struct_2d[1, 2, 1] = True  # S
+    struct_2d[1, 1, 0] = True  # W
+    struct_2d[1, 1, 2] = True  # E
+    struct_2d[1, 1, 1] = True  # center
+
+    bg = ~mask
+    cc, n_cc = xndi.label(bg, structure=struct_2d)
+
+    if n_cc == 0:
+        return mask.copy()
+
+    # Measure per-CC area (single bincount over the flat volume).
+    sizes = xp.bincount(cc.ravel(), minlength=n_cc + 1)
+
+    # Identify CCs that touch any slice border (= exterior, never fill).
+    is_border = xp.zeros(n_cc + 1, dtype=bool)
+    is_border[cc[:, 0, :].ravel()] = True  # top row
+    is_border[cc[:, -1, :].ravel()] = True  # bottom row
+    is_border[cc[:, :, 0].ravel()] = True  # left col
+    is_border[cc[:, :, -1].ravel()] = True  # right col
+    is_border[0] = False  # label 0 is foreground, not a CC
+
+    # Build fill decision: small + interior holes only.
+    should_fill = (sizes <= max_hole_area) & ~is_border
+    should_fill[0] = False
+
+    # Vectorised LUT application.
+    fill_mask = should_fill[cc]
+    return mask | fill_mask
+
+
+# ---------------------------------------------------------------------------
 # Lumen & boundary detection
 # ---------------------------------------------------------------------------
 
 
-def _find_lumen(mask: np.ndarray) -> np.ndarray:
+def _find_lumen(
+    mask: np.ndarray,
+    min_lumen_voxels: int = 0,
+) -> np.ndarray:
     """Return the interior cavity (lumen) of a hollow shell.
 
     A lumen voxel is one that is not part of ``mask`` but is enclosed by
     ``mask`` — i.e. it sits inside the filled version of ``mask`` but not
-    in ``mask`` itself. The previous implementation ran fill-holes on the
-    *inverted* mask and intersected with the mask, which for a simple shell
-    returned the shell itself (because a hollow shell in the middle of the
-    volume has no "holes" in its exterior that aren't already bg). That made
-    every downstream user of ``lumen`` treat all shell voxels as inner
-    boundary voxels, silently halving the measured thickness.
+    in ``mask`` itself.
+
+    The caller should gap-fill the mask with
+    ``_fill_small_holes_per_slice`` before calling this function so that
+    inter-cell gaps don't create channels connecting the lumen to the
+    exterior (which would cause ``binary_fill_holes`` to miss the lumen
+    entirely).
+
+    Always runs on CPU (scipy.ndimage) because cupyx.scipy.ndimage does
+    not provide ``binary_fill_holes``.  After filling, any 3D connected
+    component of the detected lumen smaller than *min_lumen_voxels* is
+    discarded as a residual gap artefact.  Genuine multi-cavity lumens
+    (both above the threshold) are preserved.
+
+    Args:
+        mask: 3D binary shell mask (Z, Y, X).
+        min_lumen_voxels: CCs with fewer voxels than this are discarded.
+            Pass ``max_gap_area`` to be consistent with the gap filler.
     """
-    xndi = get_scipy_ndimage(mask)
-    solid = xndi.binary_fill_holes(mask)
-    return solid & ~mask
+    from scipy import ndimage as _ndi_cpu
+
+    xp = get_array_module_from_array(mask)
+    mask_np = asnumpy(mask)
+
+    solid_np = _ndi_cpu.binary_fill_holes(mask_np)
+    lumen_np = solid_np & ~mask_np
+
+    if not lumen_np.any():
+        return xp.asarray(lumen_np) if xp is not np else lumen_np
+
+    # Discard small artefact CCs (residual inter-cell pockets) while
+    # keeping all genuine lumen cavities above the size threshold.
+    if min_lumen_voxels > 0:
+        cc, n_cc = _ndi_cpu.label(lumen_np)
+        if n_cc > 0:
+            sizes = np.bincount(cc.ravel())
+            sizes[0] = 0  # ignore background
+            keep = sizes >= min_lumen_voxels
+            keep[0] = False
+            lumen_np = keep[cc]
+
+    return xp.asarray(lumen_np) if xp is not np else lumen_np
 
 
 def _boundary_voxels(mask: np.ndarray, lumen: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -1362,7 +1807,8 @@ def _spherical_thickness_map(
     # this equals the wall thickness.  We bin inner-boundary DT values into
     # the (θ, φ) grid (correct per-bin) and fill remaining empty bins via
     # nearest-neighbour interpolation for full angular coverage.
-    solid = xndi.binary_fill_holes(mask)
+    # Derive solid from lumen (already computed on CPU via _find_lumen).
+    solid = mask | lumen
     dt_from_exterior = xndi.distance_transform_edt(solid, sampling=spacing)
 
     iz_x, iy_x, ix_x = inner_b.nonzero()
@@ -1418,18 +1864,27 @@ def _compute_metrics_for_label(
     n_theta: int,
     n_phi: int,
     save_png_dir: str | None = None,
-    cells_meta: dict[int, dict[str, float]] | None = None,
+    cell_volumes: dict[int, float] | None = None,
     plot_opts: PlotOptions | None = None,
     cell_mask: np.ndarray | None = None,
     min_cell_contact_voxels: int = 1,
+    max_gap_area: int = 100,
+    predictions: dict[int, str] | None = None,
+    mitotic_classes: set[str] | None = None,
 ) -> dict[str, Any]:
-    xndi = get_scipy_ndimage(labels)
     mask_all = labels == label_id
     if not bool(mask_all.any()):
         return {}
 
     slz, sly, slx = _label_bbox(mask_all, pad=2)
     mask = mask_all[slz, sly, slx]
+
+    # Fill small inter-cell gaps before lumen detection. This closes
+    # 1-2 voxel Cellpose boundary gaps so binary_fill_holes can
+    # detect the lumen without the 2D fallback leaking gap voxels
+    # into the inner boundary.
+    mask = _fill_small_holes_per_slice(mask, max_hole_area=max_gap_area)
+
     # Restrict cell instance labels to this colony's bounding box and zero
     # out any voxels not belonging to the colony shell. This lets one call
     # to _classify_cells_by_interface_contact handle only cells in THIS
@@ -1442,10 +1897,9 @@ def _compute_metrics_for_label(
     vox_um3 = _voxel_volume_um3(spacing)
     shell_vol = float(mask.sum()) * vox_um3
 
-    solid = xndi.binary_fill_holes(mask)
-    outer_vol = float(solid.sum()) * vox_um3
-
     lumen = _find_lumen(mask)
+    solid = mask | lumen
+    outer_vol = float(solid.sum()) * vox_um3
     lumen_vol = float(lumen.sum()) * vox_um3
 
     occupancy_frac = float(shell_vol / outer_vol) if outer_vol > 0 else np.nan
@@ -1516,14 +1970,25 @@ def _compute_metrics_for_label(
         float(top_mean / bot_mean) if np.isfinite(top_mean) and np.isfinite(bot_mean) and bot_mean != 0 else np.nan
     )
 
-    # Cell-based predictions
+    # Cell-based predictions — compute N_cells and mean_cell_vol from
+    # the cell instance mask (always available for multi-label inputs).
+    # Optionally enrich per-cell volumes from the feature CSV.
     N_cells = np.nan
     mean_cell_vol_um3 = np.nan
     inner_diam_pred_um = np.nan
     inner_diam_pred_resid_um = np.nan
-    if isinstance(cells_meta, dict) and label_id in cells_meta:
-        N_cells = float(cells_meta[label_id].get("N_cells", np.nan))
-        mean_cell_vol_um3 = float(cells_meta[label_id].get("mean_cell_vol_um3", np.nan))
+    has_cells_local = cell_mask_local is not None and bool((cell_mask_local > 0).any())
+    if has_cells_local:
+        cell_ids = sorted(int(v) for v in asnumpy(np.unique(cell_mask_local)) if int(v) != 0)
+        N_cells = float(len(cell_ids))
+        # Per-cell volumes: prefer feature CSV if available, else mask voxels.
+        vols: list[float] = []
+        for cid in cell_ids:
+            if cell_volumes and cid in cell_volumes:
+                vols.append(cell_volumes[cid])
+            else:
+                vols.append(float((cell_mask_local == cid).sum()) * vox_um3)
+        mean_cell_vol_um3 = float(np.mean(vols)) if vols else np.nan
         if np.isfinite(N_cells) and np.isfinite(mean_cell_vol_um3):
             R_out_measured = 0.5 * outer_eq_diam
             V_shell_pred = N_cells * mean_cell_vol_um3
@@ -1559,7 +2024,7 @@ def _compute_metrics_for_label(
     # they can be aggregated into a single per-file CSV without breaking
     # the flat metrics schema expected by DictWriter.
     cell_rows: list[dict[str, Any]] = []
-    if cell_mask_local is not None and cell_mask_local.max() > 0:
+    if has_cells_local:
         cell_rows = _classify_cells_by_interface_contact(
             cell_mask_local,
             mask,
@@ -1568,6 +2033,16 @@ def _compute_metrics_for_label(
             min_contact_voxels=int(min_cell_contact_voxels),
         )
     multilayering_summary = _summarize_multilayering(cell_rows)
+
+    # Mitotic fraction from classifier predictions.
+    mitotic_count = np.nan
+    mitotic_fraction = np.nan
+    if predictions and mitotic_classes and cell_mask_local is not None:
+        cell_ids_in_colony = [int(v) for v in asnumpy(np.unique(cell_mask_local)) if int(v) != 0]
+        n_total = len(cell_ids_in_colony)
+        n_mitotic = sum(1 for cid in cell_ids_in_colony if predictions.get(cid, "") in mitotic_classes)
+        mitotic_count = float(n_mitotic)
+        mitotic_fraction = float(n_mitotic / n_total) if n_total > 0 else np.nan
 
     return {
         "label": int(label_id),
@@ -1615,6 +2090,9 @@ def _compute_metrics_for_label(
         "frac_neither": multilayering_summary["frac_neither"],
         "stratification_index": multilayering_summary["stratification_index"],
         "multilayering_index": multilayering_summary["multilayering_index"],
+        # Mitotic fraction from classifier predictions.
+        "mitotic_count": float(mitotic_count),
+        "mitotic_fraction": float(mitotic_fraction),
         # Internal carrier for per-cell rows (stripped before main CSV write).
         "_cell_rows": cell_rows,
     }
@@ -1658,19 +2136,19 @@ def _save_thickness_pngs(
         plt.figure(figsize=(8, 4))
         plt.imshow(thickness, origin="lower", aspect="auto")
         plt.colorbar(label="Surface-normal thickness (µm)")
-        plt.xlabel("φ bins (−π → π)")
-        plt.ylabel("θ bins (0=top → π=bottom)")
+        plt.xlabel("φ bins (−180° → 180°)")
+        plt.ylabel("θ bins (0°=top → 180°=bottom)")
         plt.title(f"Label {label_id}: Surface-Normal Thickness Map")
         plt.tight_layout()
         plt.savefig(os.path.join(save_png_dir, f"label_{label_id:04d}_thickness_map.png"), dpi=200)
         plt.close()
 
     if opts.theta_profile:
-        theta_centers = 0.5 * (theta_edges[:-1] + theta_edges[1:])
+        theta_centers = np.degrees(0.5 * (theta_edges[:-1] + theta_edges[1:]))
         theta_profile = np.nanmean(thickness, axis=1)
         plt.figure(figsize=(6, 4))
         plt.plot(theta_centers, theta_profile)
-        plt.xlabel("θ (rad)  [0=top, π=bottom]")
+        plt.xlabel("θ (°)  [0°=top, 180°=bottom]")
         plt.ylabel("Mean surface-normal thickness (µm)")
         plt.title(f"Label {label_id}: θ-profile")
         plt.tight_layout()
@@ -1682,8 +2160,8 @@ def _save_thickness_pngs(
         plt.figure(figsize=(8, 4))
         plt.imshow(radial_thickness, origin="lower", aspect="auto")
         plt.colorbar(label="Radial thickness (µm)")
-        plt.xlabel("φ bins (−π → π)")
-        plt.ylabel("θ bins (0=top → π=bottom)")
+        plt.xlabel("φ bins (−180° → 180°)")
+        plt.ylabel("θ bins (0°=top → 180°=bottom)")
         plt.title(f"Label {label_id}: Radial (centroid-ray) Thickness Map")
         plt.tight_layout()
         plt.savefig(
@@ -1766,6 +2244,9 @@ def _process_file(
     min_colony_volume_um3: float = 0,
     opening_radius: int = 0,
     fill_holes_2d: bool = False,
+    max_gap_area_um2: float = 10.0,
+    predictions: dict[int, str] | None = None,
+    mitotic_classes: set[str] | None = None,
 ) -> tuple[str, list[dict[str, Any]]]:
     if spacing is not None:
         sp = _parse_spacing(spacing)
@@ -1776,7 +2257,12 @@ def _process_file(
         sp = (1.0, 1.0, 1.0)
     logger.info("Using spacing (z,y,x) µm: %s for %s", sp, labels_path)
 
-    cells_meta = _load_cells_csv(cells_csv) if cells_csv else {}
+    # Convert µm² threshold to pixels for the gap-filling step.
+    pixel_area_um2 = sp[1] * sp[2]  # Y * X spacing
+    max_gap_area = int(max_gap_area_um2 / pixel_area_um2) if pixel_area_um2 > 0 else 0
+    logger.info("Max gap area: %.1f µm² → %d px² (pixel area %.4f µm²)", max_gap_area_um2, max_gap_area, pixel_area_um2)
+
+    cell_volumes = _load_cells_csv(cells_csv) if cells_csv else {}
 
     # Resolve the array backend ONCE per file. tifffile always returns a
     # numpy array so we upload to GPU (if requested) right after loading.
@@ -1788,6 +2274,7 @@ def _process_file(
 
     raw_np = _load_labels(labels_path)
     raw = xp.asarray(raw_np)
+    del raw_np  # free the numpy copy immediately
 
     # Convert µm³ threshold to voxels for the morphological cleanup step.
     vox_um3 = _voxel_volume_um3(sp)
@@ -1804,6 +2291,7 @@ def _process_file(
         opening_radius=opening_radius,
         fill_holes_2d=fill_holes_2d,
     )
+    del raw  # free original volume — colony_labels and cell_mask are derived
     if cell_mask is not None and not classify_cells_by_interface:
         logger.info(
             "Multi-label input provided but classify_cells_by_interface=False; skipping per-cell classification for %s",
@@ -1856,10 +2344,13 @@ def _process_file(
                 n_theta=theta,
                 n_phi=phi,
                 save_png_dir=png_dir,
-                cells_meta=cells_meta,
+                cell_volumes=cell_volumes,
                 plot_opts=plot_opts,
                 cell_mask=cell_mask,
                 min_cell_contact_voxels=min_cell_contact_voxels,
+                max_gap_area=max_gap_area,
+                predictions=predictions,
+                mitotic_classes=mitotic_classes,
             )
             if m:
                 cell_rows = m.pop("_cell_rows", [])
@@ -1898,9 +2389,17 @@ def _process_file(
 
     if save_classification_tif:
         try:
-            _save_classification_volume(colony_labels, outdir, base)
+            _save_classification_volume(colony_labels, outdir, base, max_gap_area=max_gap_area)
         except Exception as exc:
             logger.warning("Failed to save classification TIFF for %s: %s", labels_path, exc)
+
+    # Cell interface classification mask: each cell painted by its class.
+    #   0=background, 1=basal_only, 2=apical_only, 3=both, 4=neither
+    if all_cell_rows and cell_mask is not None:
+        try:
+            _save_cell_interface_mask(cell_mask, all_cell_rows, outdir, base)
+        except Exception as exc:
+            logger.warning("Failed to save cell interface mask for %s: %s", labels_path, exc)
 
     with open(os.path.join(outdir, f"{base}_meta.json"), "w") as f:
         json.dump(
@@ -1966,6 +2465,10 @@ def _batch_process(
     opening_radius: int = 0,
     fill_holes_2d: bool = False,
     channel_filter: str = "",
+    scene_filter: list[str] | None = None,
+    max_gap_area_um2: float = 10.0,
+    predictions: dict[int, str] | None = None,
+    mitotic_classes: set[str] | None = None,
 ) -> tuple[str, list[dict[str, Any]]]:
     import glob as _glob
 
@@ -2006,6 +2509,14 @@ def _batch_process(
             logger.info("Channel filter '%s': %d → %d files", channel_filter, before, len(paths))
         if not paths:
             raise FileNotFoundError(f"Channel filter '{channel_filter}' removed all {before} files in {in_dir}")
+
+    if scene_filter is not None:
+        before = len(paths)
+        paths = [p for p in paths if any(sf in os.path.basename(p) for sf in scene_filter)]
+        if before != len(paths):
+            logger.info("Scene filter %s: %d → %d files", scene_filter, before, len(paths))
+        if not paths:
+            raise FileNotFoundError(f"Scene filter removed all {before} files in {in_dir}")
 
     # Resolve the backend once at batch level so the log message is printed
     # once and we can pick the right executor.
@@ -2049,6 +2560,9 @@ def _batch_process(
             min_colony_volume_um3,
             opening_radius,
             fill_holes_2d,
+            max_gap_area_um2,
+            predictions,
+            mitotic_classes,
         )
         for p in paths
     ]
@@ -2060,21 +2574,21 @@ def _batch_process(
             from concurrent.futures import ThreadPoolExecutor, as_completed
 
             if n_gpus > 1:
-                # Multi-GPU: one thread pool per device, files distributed
-                # round-robin so each GPU processes its share concurrently.
-                workers_per_gpu = max(1, workers // n_gpus)
+                # Multi-GPU: 1 file per GPU at a time to avoid OOM.
+                # Large 3D volumes (e.g. 305×2048×2048) expand to many
+                # derived arrays during processing; running >1 concurrently
+                # per device easily exhausts GPU memory.
                 logger.info(
-                    "Multi-GPU: %d devices × %d threads each (%d files)",
+                    "Multi-GPU: %d devices × 1 file each (%d files)",
                     n_gpus,
-                    workers_per_gpu,
                     len(paths),
                 )
 
                 def _run_on_device(device_id: int, args: tuple[Any, ...]) -> tuple[str, list[dict[str, Any]]]:
-                    import cupy as _cp2
-
-                    with _cp2.cuda.Device(device_id):
-                        return _process_file(*args)
+                    with _cp.cuda.Device(device_id):
+                        result = _process_file(*args)
+                        _cp.get_default_memory_pool().free_all_blocks()
+                        return result
 
                 # Partition files across GPUs round-robin.
                 gpu_buckets: list[list[tuple[int, tuple[Any, ...]]]] = [[] for _ in range(n_gpus)]
@@ -2084,7 +2598,7 @@ def _batch_process(
                 futs: list[Any] = []
                 executors = []
                 for dev_id in range(n_gpus):
-                    ex = ThreadPoolExecutor(max_workers=workers_per_gpu)
+                    ex = ThreadPoolExecutor(max_workers=1)
                     executors.append(ex)
                     for _orig_idx, a in gpu_buckets[dev_id]:
                         futs.append(ex.submit(_run_on_device, dev_id, a))
@@ -2099,17 +2613,13 @@ def _batch_process(
                 for ex in executors:
                     ex.shutdown(wait=False)
             else:
-                # Single GPU: shared CUDA context via thread pool.
-                logger.info("Using %d GPU worker threads (shared CUDA context)", workers)
-                with ThreadPoolExecutor(max_workers=workers) as ex:
-                    futs = [ex.submit(_process_file_mp, a) for a in args_list]
-                    for i, fut in enumerate(as_completed(futs), 1):
-                        try:
-                            csv_path, rows = fut.result()
-                            logger.info("[%d/%d] Done: %s", i, len(paths), csv_path)
-                            all_rows.extend(rows)
-                        except Exception as e:
-                            warnings.warn(f"One file failed in pool: {e}", stacklevel=2)
+                # Single GPU: process one file at a time, free memory between.
+                logger.info("Using sequential GPU processing (1 file at a time)")
+                for i, a in enumerate(args_list, 1):
+                    csv_path, rows = _process_file(*a)
+                    _cp.get_default_memory_pool().free_all_blocks()
+                    logger.info("[%d/%d] Done: %s", i, len(paths), csv_path)
+                    all_rows.extend(rows)
         else:
             from concurrent.futures import ProcessPoolExecutor, as_completed
 

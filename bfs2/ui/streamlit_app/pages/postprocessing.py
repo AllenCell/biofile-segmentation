@@ -1998,6 +1998,13 @@ def _render_plugins_tab() -> None:
             if plugin.description:
                 st.markdown(plugin.description)
 
+            # Show metric definitions dropdown when plugin exposes them.
+            metric_defs = getattr(plugin, "metric_definitions", None)
+            if metric_defs:
+                with st.expander("Metric Reference", expanded=False):
+                    for col_name, col_desc in metric_defs.items():
+                        st.markdown(f"**`{col_name}`** — {col_desc}")
+
             st.markdown("**Parameters:**")
             widget_params: dict[str, Any] = {}
             all_widgets = plugin.get_widgets()
