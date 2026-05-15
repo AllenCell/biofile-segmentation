@@ -551,6 +551,50 @@ class TestRunFeatures:
         assert result.success is False
         assert "not found" in result.error_message.lower()
 
+    @pytest.mark.unit
+    def test_run_features_invalid_cp_zernike_3d_mode_raises(self, tmp_path):
+        """Invalid cp_zernike_3d_mode should raise ValueError with clear message."""
+        masks_dir = tmp_path / "masks"
+        masks_dir.mkdir()
+        raw_dir = tmp_path / "preprocessed"
+        raw_dir.mkdir()
+
+        request = FeatureRequest(
+            masks_dir=masks_dir,
+            raw_dir=raw_dir,
+            output_dir=tmp_path,
+            channels=["DAPI"],
+            cp_zernike_3d_mode="invalid_mode",
+        )
+
+        with patch("bfs2.features.batch_processor.run_feature_extraction_pipeline"):
+            result = run_features(request)
+
+        assert result.success is False
+        assert "cp_zernike_3d_mode" in result.error_message.lower() or "invalid" in result.error_message.lower()
+
+    @pytest.mark.unit
+    def test_run_features_valid_cp_zernike_3d_mode_full3d(self, tmp_path):
+        """Valid cp_zernike_3d_mode='full3d' should not raise an error."""
+        masks_dir = tmp_path / "masks"
+        masks_dir.mkdir()
+        raw_dir = tmp_path / "preprocessed"
+        raw_dir.mkdir()
+
+        request = FeatureRequest(
+            masks_dir=masks_dir,
+            raw_dir=raw_dir,
+            output_dir=tmp_path,
+            channels=["DAPI"],
+            cp_zernike_3d_mode="full3d",
+        )
+
+        with patch("bfs2.features.batch_processor.run_feature_extraction_pipeline") as mock_feat:
+            mock_feat.return_value = {"num_objects": 0, "num_features": 0, "feature_names": []}
+            result = run_features(request)
+
+        assert result.success is True
+
 
 # ============================================================================
 # run_pipeline Tests

@@ -127,6 +127,17 @@ gpu-cuda12 = [
     "nvidia-nvcomp-cu12>=5.1",
 ]
 
+# Headless mode (Docker/Beaker - no GUI dependencies)
+headless = [
+    "bfs2[gpu,logging,features,analytics]",
+]
+
+# Beaker integration
+beaker = [
+    "beaker-py>=2.5",
+    "beaker-gantry>=1.9",
+]
+
 # Structured logging
 logging = [
     "structlog>=25.5",
@@ -206,7 +217,7 @@ installer = [
 
 # All optional dependencies
 all = [
-    "bfs2[gpu,dev,docs,gui,logging,pydantic,fastapi,analytics,features,label-free]",
+    "bfs2[gpu,dev,docs,gui,logging,pydantic,fastapi,analytics,features,label-free,beaker]",
 ]
 
 [project.scripts]
