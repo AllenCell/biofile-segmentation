@@ -43,9 +43,9 @@ In the GUI:
    - Adjust flow/cellprob thresholds
    - Configure ROI detection channel
 
-4. **Track & Features:**
-   - Configure tracking method and search radius
+4. **Features & Track:**
    - Select feature channels and metrics
+   - Configure tracking method and search radius
 
 5. **Save Parameters:**
    - Click "Save" in the sidebar
@@ -58,7 +58,7 @@ source .venv/bin/activate   # Linux/WSL
 
 # Run the batch pipeline with the saved parameters
 bfs batch configs/processing_parameters.csv data/file_list.csv \
-  --stages preprocess,segment,track,features \
+  --stages preprocess,segment,features,track \
   --output-dir project/ --gpu
 ```
 
@@ -107,15 +107,15 @@ In the GUI:
 #### Step 3: Run via Python API
 
 ```python
-from bfs2.api import run_segmentation, run_tracking, run_features
-from bfs2.types.requests import SegmentationRequest, TrackingRequest, FeatureRequest
+from bfs2.api import run_segmentation, run_features, run_tracking
+from bfs2.types.requests import SegmentationRequest, FeatureRequest, TrackingRequest
 from pathlib import Path
 
 # Segment nuclei
 seg_request = SegmentationRequest(
     input_path=Path("data/experiment_001.nd2"),
-    output_dir=Path("output/segmentation"),
     channel="DAPI",
+    output_dir=Path("output/segmentation"),
     use_gpu=True,
 )
 seg_result = run_segmentation(seg_request)
@@ -123,19 +123,21 @@ seg_result = run_segmentation(seg_request)
 if seg_result.success:
     print(f"Segmented {seg_result.num_objects} objects")
 
-# Track nuclei over time
-track_request = TrackingRequest(
-    input_path=Path("output/segmentation"),
-    output_dir=Path("output/tracking"),
-)
-track_result = run_tracking(track_request)
-
-# Extract features
+# Extract features (before tracking)
 feat_request = FeatureRequest(
-    input_path=Path("output/tracking"),
+    masks_dir=Path("output/segmentation"),
+    raw_dir=Path("data/experiment_001"),
+    channels=["DAPI"],
     output_dir=Path("output/features"),
 )
 feat_result = run_features(feat_request)
+
+# Track nuclei over time
+track_request = TrackingRequest(
+    masks_dir=Path("output/segmentation"),
+    output_dir=Path("output/tracking"),
+)
+track_result = run_tracking(track_request)
 ```
 
 #### Step 4: Or Run via CLI
@@ -144,12 +146,12 @@ feat_result = run_features(feat_request)
 # Full pipeline on a single file
 bfs pipeline \
   --input-path data/experiment_001.nd2 \
-  --stages preprocess,segment,track,features \
+  --stages preprocess,segment,features,track \
   --output-dir output/
 
 # Or batch process multiple files
 bfs batch configs/processing_parameters.csv configs/file_list.csv \
-  --stages preprocess,segment,track,features \
+  --stages preprocess,segment,features,track \
   --output-dir output/ --gpu
 ```
 
@@ -164,7 +166,7 @@ Optimize parameters interactively, then run headlessly on full dataset:
 1. **Tune in GUI** on a few timepoints
 2. **Save parameters** to CSV
 3. **Create file list** CSV with all files to process
-4. **Run headless**: `bfs batch params.csv files.csv --stages preprocess,segment,track,features`
+4. **Run headless**: `bfs batch params.csv files.csv --stages preprocess,segment,features,track`
 
 ### Workflow 2: Single File Processing
 
@@ -184,9 +186,10 @@ from bfs2.types.requests import FeatureRequest
 from pathlib import Path
 
 feat_request = FeatureRequest(
-    input_path=Path("project/masks"),
-    output_dir=Path("project/features"),
+    masks_dir=Path("project/segmented/DAPI"),
+    raw_dir=Path("project/raw"),
     channels=["DAPI", "GFP", "mCherry"],
+    output_dir=Path("project/features"),
 )
 result = run_features(feat_request)
 ```
@@ -201,7 +204,7 @@ BFS2 provides a unified `bfs` CLI entry point:
 
 ```bash
 # Full pipeline
-bfs pipeline input.nd2 --stages preprocess,segment,track,features --output-dir output/
+bfs pipeline input.nd2 --stages preprocess,segment,features,track --output-dir output/
 
 # Individual stages
 bfs preprocess input.nd2 --output-dir output/
@@ -209,7 +212,7 @@ bfs segment --input-path output/ --channel DAPI
 bfs track --masks-dir output/masks/DAPI
 
 # Batch processing with CSV configuration
-bfs batch params.csv dataset.csv --stages preprocess,segment,track,features --output-dir output/
+bfs batch params.csv dataset.csv --stages preprocess,segment,features,track --output-dir output/
 
 # System info and querying
 bfs info

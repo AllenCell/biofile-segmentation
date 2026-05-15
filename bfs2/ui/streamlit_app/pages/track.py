@@ -199,7 +199,18 @@ def _scan_tracking_mask_options(project_root: Path, params: dict) -> list[tuple[
             prefix = "Label-Free" if is_label_free else "Segmentation"
             mask_options.append((f"{prefix} {ch_name} - {display_root}", relative_path, ch_idx))
 
-    mask_options.sort(key=lambda item: item[0])
+    # Sort with Nuclei options first, then alphabetically within each group.
+    # Without this, "Cell" sorts before "Nuclei" alphabetically and becomes
+    # the default selection.
+    def _sort_key(item: tuple[str, str, int | None]) -> tuple[int, str]:
+        name = item[0]
+        if "Nuclei" in name:
+            return (0, name)
+        if "Cell" in name:
+            return (1, name)
+        return (2, name)
+
+    mask_options.sort(key=_sort_key)
     return mask_options
 
 
@@ -739,16 +750,26 @@ def render_mask_folder_selection(params: dict, project_root: Path):
     selected_channel_index = channel_indices[selected_index]
 
     # Persist user changes to the CSV
+    import logging as _log_mod
+
+    _widget_log = _log_mod.getLogger("bfs2.widget_sync")
     if selected_path != csv_selection:
         set_param("track_masks_folder", selected_path, save=True)
         set_state("track_masks_folder", selected_path)
-    if selected_channel_index != csv_channel:
-        set_param(
-            "track_mask_channel_index",
-            "" if selected_channel_index is None else str(selected_channel_index),
-            save=True,
+        _widget_log.info(
+            "ON_CHANGE: track_masks_folder widget=%r -> writing '%s' to CSV",
+            selected_path,
+            selected_path,
         )
+    if selected_channel_index != csv_channel:
+        ch_str = "" if selected_channel_index is None else str(selected_channel_index)
+        set_param("track_mask_channel_index", ch_str, save=True)
         set_state("track_mask_channel_index", selected_channel_index)
+        _widget_log.info(
+            "ON_CHANGE: track_mask_channel_index widget=%r -> writing '%s' to CSV",
+            selected_channel_index,
+            ch_str,
+        )
 
     # Show the selected path
     st.caption(f"Masks path: `{selected_path}`")

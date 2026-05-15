@@ -852,12 +852,33 @@ class BFS2CLI:
         selected_zarr_dirs: list[str] | None = None,
         selected_artifact_items: list[str] | None = None,
         manifest_grouping: str = "per_scene",
+        # --- Pyramid / sharding ---
+        pyramid_levels: int = 0,
+        enable_sharding: bool = False,
+        shard_z_blocks: int | None = None,
     ) -> bool:
         """Shared TIFF-to-OME-Zarr conversion, network copy, and manifest generation.
 
         Returns True if all conversions succeeded, False if any failed.
         """
         from .postprocessing.omezarr_converter import convert_folder
+
+        # Fail fast on invalid pyramid/sharding combinations
+        if pyramid_levels < -1:
+            raise ValueError(
+                f"Invalid pyramid_levels={pyramid_levels}. "
+                "Use 0 to disable, -1 for auto, or a positive integer for explicit level count."
+            )
+        if enable_sharding and zarr_format != 3:
+            raise ValueError(
+                f"Chunk sharding requires zarr_format=3, but zarr_format={zarr_format} was specified. "
+                "Set zarr_format=3 or disable sharding with enable_sharding=False."
+            )
+        if shard_z_blocks is not None and shard_z_blocks <= 0:
+            raise ValueError(
+                f"Invalid shard_z_blocks={shard_z_blocks}. "
+                "Must be a positive integer, or omit to use the full Z stack per shard."
+            )
 
         zarr_output_base = project_path / output_dir_name
 
@@ -1090,6 +1111,10 @@ class BFS2CLI:
                     "prefetch_readers": prefetch_readers,
                     "layer_name_prefix": built_prefix,
                     "include_position_in_prefix": include_position,
+                    "pyramid_levels": pyramid_levels,
+                    "is_mask": _is_mask_folder(label),
+                    "enable_sharding": enable_sharding,
+                    "shard_z_blocks": shard_z_blocks,
                 }
                 if channels is not None:
                     kw["channels"] = channels
@@ -1335,6 +1360,9 @@ class BFS2CLI:
         copy_workers: int = 8,
         manifest_format: str = "yaml",
         manifest_name: str = "",
+        pyramid_levels: int = 0,
+        enable_sharding: bool = False,
+        shard_z_blocks: int | None = None,
     ) -> int:
         """
         Run postprocessing (OME-Zarr conversion, network copy, manifest).
@@ -1355,6 +1383,9 @@ class BFS2CLI:
             copy_workers: Threads for network copy (default: 8)
             manifest_format: Manifest format yaml or csv (default: yaml)
             manifest_name: Short manifest name (default: project dir name)
+            pyramid_levels: Pyramid levels (0=none, -1=auto, N=specific)
+            enable_sharding: Enable chunk sharding (requires zarr v3)
+            shard_z_blocks: Z-chunk blocks per shard (None=full Z stack)
 
         Returns:
             Exit code (0 = success, 1 = failure)
@@ -1378,6 +1409,9 @@ class BFS2CLI:
             manifest_format=manifest_format,
             manifest_name=manifest_name,
             manifest_always=True,
+            pyramid_levels=pyramid_levels,
+            enable_sharding=enable_sharding,
+            shard_z_blocks=shard_z_blocks,
         )
         if ok:
             print("Postprocessing complete")
@@ -2858,6 +2892,11 @@ class BFS2CLI:
                 selected_zarr_dirs=_selected_zarr_dirs,
                 selected_artifact_items=_selected_artifact_items,
                 manifest_grouping=optional_param("post_manifest_grouping", default="per_scene") or "per_scene",
+                pyramid_levels=(optional_param_int("post_pyramid_levels", default=0) or -1)
+                if optional_param_bool("post_pyramid_enabled", default=False)
+                else 0,
+                enable_sharding=optional_param_bool("post_sharding_enabled", default=False),
+                shard_z_blocks=optional_param_int("post_shard_z_blocks", default=0) or None,
             )
 
             _post_duration = time.perf_counter() - _post_start

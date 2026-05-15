@@ -27,7 +27,7 @@ BFS2 is a comprehensive pipeline for processing 3D+time microscopy data, perform
 
 ```
 Raw Data -> Load Data -> [Crop] -> [Black Ref] -> [Z-Atten] -> [Denoise]
-         -> Segment -> Track -> Features -> Visualization
+         -> Segment -> Features -> [Classify] -> Track -> Visualization
 ```
 
 ## Key Features

@@ -764,15 +764,11 @@ def _direct_store_compressed(
 
         return wrapper
 
-    reader_thread = threading.Thread(
-        target=_wrap_stage(_reader_stage, read_q), name="zarr-reader", daemon=True
-    )
+    reader_thread = threading.Thread(target=_wrap_stage(_reader_stage, read_q), name="zarr-reader", daemon=True)
     compressor_thread = threading.Thread(
         target=_wrap_stage(_compressor_stage, write_q), name="zarr-compressor", daemon=True
     )
-    writer_thread = threading.Thread(
-        target=_wrap_stage(_writer_stage), name="zarr-writer-mgr", daemon=True
-    )
+    writer_thread = threading.Thread(target=_wrap_stage(_writer_stage), name="zarr-writer-mgr", daemon=True)
 
     reader_thread.start()
     compressor_thread.start()
@@ -876,6 +872,232 @@ def resolve_chunk_shape(
         chunk_z = _align_down(chunk_z, 4, minimum=1)
 
     return (1, 1, min(z, chunk_z), chunk_y, chunk_x)
+
+
+# ---------------------------------------------------------------------------
+# Pyramid / multiscale helpers
+# ---------------------------------------------------------------------------
+
+
+def compute_pyramid_levels(
+    shape_5d: tuple[int, int, int, int, int],
+    max_levels: int = 8,
+    min_yx: int = 256,
+) -> list[tuple[int, int, int, int, int]]:
+    """Compute shapes for each pyramid level by halving Z/Y/X.
+
+    Parameters
+    ----------
+    shape_5d : tuple
+        Full-resolution shape (T, C, Z, Y, X).
+    max_levels : int
+        Maximum number of *additional* levels beyond level 0.
+    min_yx : int
+        Stop adding levels when Y or X < this value.
+
+    Returns
+    -------
+    list of tuple
+        Shapes for levels [0, 1, 2, ...].  Level 0 is the original shape.
+    """
+    levels = [shape_5d]
+    for _ in range(max_levels):
+        t, c, z, y, x = levels[-1]
+        new_shape = (t, c, max(1, z // 2), max(1, y // 2), max(1, x // 2))
+        if new_shape == levels[-1]:
+            break
+        # Stop when either Y or X would become too small for useful viewing
+        if new_shape[3] < min_yx or new_shape[4] < min_yx:
+            break
+        levels.append(new_shape)
+    return levels
+
+
+def downsample_volume(
+    volume: np.ndarray,
+    factor: int,
+    method: str = "nearest",
+) -> np.ndarray:
+    """Downsample a Z/Y/X or C/Z/Y/X volume by an integer factor.
+
+    Parameters
+    ----------
+    volume : np.ndarray
+        3-D (Z, Y, X) or 4-D (C, Z, Y, X) array.
+    factor : int
+        Downsample factor applied to each spatial axis.
+    method : str
+        ``"nearest"`` for label masks (preserves integer IDs),
+        ``"mean"`` for intensity images (anti-aliased).
+    """
+    if factor <= 1:
+        return volume
+
+    if method == "nearest":
+        # Use floor division to match compute_pyramid_levels() shape (ceil would overshoot on odd sizes)
+        z_out = max(1, volume.shape[-3] // factor)
+        y_out = max(1, volume.shape[-2] // factor)
+        x_out = max(1, volume.shape[-1] // factor)
+        return volume[
+            ...,
+            : z_out * factor : factor,
+            : y_out * factor : factor,
+            : x_out * factor : factor,
+        ]
+
+    # Local-mean downsampling via reshape + mean (no extra dependencies).
+    # Trim spatial axes so they divide evenly by *factor*.
+    if volume.ndim == 3:
+        z, y, x = volume.shape
+        zt = (z // factor) * factor
+        yt = (y // factor) * factor
+        xt = (x // factor) * factor
+        trimmed = volume[:zt, :yt, :xt]
+        return (
+            trimmed.reshape(zt // factor, factor, yt // factor, factor, xt // factor, factor)
+            .mean(axis=(1, 3, 5))
+            .astype(volume.dtype)
+        )
+    # 4-D: (C, Z, Y, X)
+    z, y, x = volume.shape[-3], volume.shape[-2], volume.shape[-1]
+    zt = (z // factor) * factor
+    yt = (y // factor) * factor
+    xt = (x // factor) * factor
+    trimmed = volume[..., :zt, :yt, :xt]
+    return (
+        trimmed.reshape(*volume.shape[:-3], zt // factor, factor, yt // factor, factor, xt // factor, factor)
+        .mean(axis=(-5, -3, -1))
+        .astype(volume.dtype)
+    )
+
+
+def compute_shard_shape(
+    level_shape: tuple[int, ...],
+    chunk_shape: tuple[int, ...],
+    shard_z_blocks: int | None = None,
+) -> tuple[int, ...]:
+    """Compute shard dimensions for a given level.
+
+    Parameters
+    ----------
+    level_shape : tuple
+        (T, C, Z, Y, X) shape of this pyramid level.
+    chunk_shape : tuple
+        (T, C, Z, Y, X) chunk shape.
+    shard_z_blocks : int, optional
+        Number of Z-chunk blocks per shard.  ``None`` or ``0`` means the
+        full Z extent is covered by a single shard.
+
+    Returns
+    -------
+    tuple
+        Shard shape with each dimension rounded up to a chunk-shape multiple.
+    """
+    import math
+
+    def _round_up(val: int, multiple: int) -> int:
+        return math.ceil(val / multiple) * multiple
+
+    t_s = chunk_shape[0]  # 1 timepoint per shard
+    c_s = _round_up(level_shape[1], chunk_shape[1])
+    y_s = _round_up(level_shape[3], chunk_shape[3])
+    x_s = _round_up(level_shape[4], chunk_shape[4])
+
+    if shard_z_blocks and shard_z_blocks > 0:
+        z_s = min(_round_up(level_shape[2], chunk_shape[2]), chunk_shape[2] * shard_z_blocks)
+    else:
+        z_s = _round_up(level_shape[2], chunk_shape[2])
+
+    return (t_s, c_s, z_s, y_s, x_s)
+
+
+def _generate_pyramid_levels(
+    root: zarr.Group,
+    organized: dict[tuple[int, int], str],
+    level_shapes: list[tuple[int, int, int, int, int]],
+    dtype: np.dtype,
+    chunk_mode: str,
+    xy_chunk: int,
+    z_chunk: int,
+    clevel: int,
+    compression_backend: str,
+    is_mask: bool,
+    nvcomp_device_ids: list[int] | None = None,
+    enable_sharding: bool = False,
+    shard_z_blocks: int | None = None,
+    zarr_format: int | None = None,
+    output_callback: Callable | None = None,
+) -> list[zarr.Array]:
+    """Write pyramid levels 1..N by reading source TIFFs and downsampling.
+
+    Reads from the original TIFF files (not the level-0 zarr) to avoid
+    codec mismatches when the direct compressed writer bypasses zarr's
+    codec pipeline.
+
+    Returns the list of zarr arrays for levels 1..N (used for metadata).
+    """
+    import tifffile
+
+    if len(level_shapes) <= 1:
+        return []
+
+    method = "nearest" if is_mask else "mean"
+    n_t = level_shapes[0][0]
+    n_c = level_shapes[0][1]
+    level_arrays: list[zarr.Array] = []
+
+    for lvl_idx in range(1, len(level_shapes)):
+        lvl_shape = level_shapes[lvl_idx]
+        factor = 2**lvl_idx
+
+        # Resolve chunks for this level
+        lvl_chunks = resolve_chunk_shape(lvl_shape, dtype, chunk_mode=chunk_mode, xy_chunk=xy_chunk, z_chunk=z_chunk)
+
+        # Compute shard shape when sharding is enabled (zarr v3 only)
+        lvl_shards = compute_shard_shape(lvl_shape, lvl_chunks, shard_z_blocks) if enable_sharding else None
+
+        # Create zarr array for this level
+        lvl_arr = create_zarr_array(
+            root,
+            str(lvl_idx),
+            shape=lvl_shape,
+            chunks=lvl_chunks,
+            dtype=dtype,
+            clevel=clevel,
+            compression_backend=compression_backend,
+            nvcomp_device_ids=nvcomp_device_ids,
+            dimension_names=["t", "c", "z", "y", "x"],
+            shards=lvl_shards,
+        )
+
+        if output_callback:
+            shard_info = f" shards={lvl_shards}" if lvl_shards else ""
+            output_callback(
+                f"  Pyramid level {lvl_idx}: shape={lvl_shape} chunks={lvl_chunks}{shard_info} method={method}"
+            )
+
+        # Write per-timepoint: read source TIFFs and assemble (C,Z,Y,X)
+        for t in range(n_t):
+            channels = []
+            for c in range(n_c):
+                tiff_path = organized.get((c, t))
+                if tiff_path:
+                    vol_3d = tifffile.imread(tiff_path)
+                    vol_3d = _normalize_tiff_volume(vol_3d)
+                    channels.append(vol_3d.astype(dtype))
+                else:
+                    # Missing channel — fill with zeros using shape from level 0
+                    z_size = level_shapes[0][2]
+                    y_size = level_shapes[0][3]
+                    x_size = level_shapes[0][4]
+                    channels.append(np.zeros((z_size, y_size, x_size), dtype=dtype))
+            vol_4d = np.stack(channels, axis=0)  # (C, Z, Y, X)
+            downsampled = downsample_volume(vol_4d, factor, method=method)
+            lvl_arr[t] = downsampled
+
+        level_arrays.append(lvl_arr)
+
+    return level_arrays
 
 
 def _normalize_nvcomp_devices(nvcomp_devices: str | list[int] | tuple[int, ...] | None) -> list[int]:
@@ -1416,12 +1638,19 @@ def create_zarr_array(
     compression_backend: str = "blosc",
     nvcomp_device_ids: list[int] | None = None,
     dimension_names: list[str] | None = None,
+    shards: tuple[int, ...] | None = None,
 ) -> zarr.Array:
     """
     Create a compressed array under the Zarr group.
 
     Compatible with both Zarr 2.x and 3.x APIs.
     The array inherits the zarr_format from its parent group.
+
+    Parameters
+    ----------
+    shards : tuple, optional
+        Shard shape for zarr v3 sharding (requires zarr-python 3.x and zarr v3 format).
+        When provided, ``chunks`` becomes the inner chunk shape within each shard.
     """
     # Detect zarr-python library version
     zarr_lib_version = getattr(zarr, "__version__", "2.0.0")
@@ -1500,6 +1729,25 @@ def create_zarr_array(
                 compressors = [ZstdCodec(level=int(clevel))]
             else:
                 compressors = None
+
+            if shards is not None:
+                # Zarr v3 sharding: chunks = inner chunk size, shards = outer shard size
+                try:
+                    from zarr.codecs import ShardingCodec
+
+                    inner_codecs = [ZstdCodec(level=int(clevel))] if clevel > 0 else []
+                    kwargs = {
+                        "shape": shape,
+                        "chunks": shards,  # outer shard shape
+                        "dtype": dtype,
+                        "codecs": [ShardingCodec(chunk_shape=chunks, codecs=inner_codecs)],
+                        "overwrite": True,
+                    }
+                    if dimension_names:
+                        kwargs["dimension_names"] = dimension_names
+                    return root.create_array(name, **kwargs)
+                except (ImportError, Exception) as e:
+                    logger.warning("ShardingCodec unavailable (%s), falling back to plain chunking", e)
 
             kwargs = {"shape": shape, "chunks": chunks, "dtype": dtype, "compressors": compressors, "overwrite": True}
             if dimension_names:
@@ -1815,6 +2063,10 @@ def convert_folder(
     include_position_in_prefix: bool = True,
     progress_callback: Callable[[int, int, str], None] | None = None,
     output_callback: Callable[[str], None] | None = None,
+    pyramid_levels: int = 0,
+    is_mask: bool = False,
+    enable_sharding: bool = False,
+    shard_z_blocks: int | None = None,
 ) -> dict[str, Any]:
     """
     Convert all matching files in a folder to OME-Zarr.
@@ -1939,6 +2191,10 @@ def convert_folder(
             output_callback=output_callback,
             layer_name_prefix=layer_name_prefix,
             include_position_in_prefix=include_position_in_prefix,
+            pyramid_levels=pyramid_levels,
+            is_mask=is_mask,
+            enable_sharding=enable_sharding,
+            shard_z_blocks=shard_z_blocks,
         )
 
     # Fallback: collect all files and process
@@ -1984,6 +2240,10 @@ def convert_folder(
             zarr_format=zarr_format,
             progress_callback=progress_callback,
             output_callback=output_callback,
+            pyramid_levels=pyramid_levels,
+            is_mask=is_mask,
+            enable_sharding=enable_sharding,
+            shard_z_blocks=shard_z_blocks,
         )
 
     # Standard conversion (one zarr per file)
@@ -2166,6 +2426,10 @@ def _convert_position_folders(
     output_callback: Callable | None = None,
     layer_name_prefix: str | None = None,
     include_position_in_prefix: bool = True,
+    pyramid_levels: int = 0,
+    is_mask: bool = False,
+    enable_sharding: bool = False,
+    shard_z_blocks: int | None = None,
 ) -> dict[str, Any]:
     """
     Convert position subfolders to individual OME-Zarr files.
@@ -2211,6 +2475,10 @@ def _convert_position_folders(
                 gpu_batch_size=gpu_batch_size,
                 layer_name_prefix=layer_name_prefix,
                 include_position_in_prefix=include_position_in_prefix,
+                pyramid_levels=pyramid_levels,
+                is_mask=is_mask,
+                enable_sharding=enable_sharding,
+                shard_z_blocks=shard_z_blocks,
             )
 
             if progress_callback:
@@ -2248,6 +2516,10 @@ def _convert_position_folders(
             gpu_batch_size=gpu_batch_size,
             layer_name_prefix=layer_name_prefix,
             include_position_in_prefix=include_position_in_prefix,
+            pyramid_levels=pyramid_levels,
+            is_mask=is_mask,
+            enable_sharding=enable_sharding,
+            shard_z_blocks=shard_z_blocks,
         )
 
         with ThreadPoolExecutor(max_workers=workers) as executor:
@@ -2325,6 +2597,10 @@ def _convert_position_worker(
     gpu_batch_size: int = 0,
     layer_name_prefix: str | None = None,
     include_position_in_prefix: bool = True,
+    pyramid_levels: int = 0,
+    is_mask: bool = False,
+    enable_sharding: bool = False,
+    shard_z_blocks: int | None = None,
 ) -> tuple[str, bool, str]:
     """Convert one position folder and return a compact status tuple."""
     _configure_thread_env(blosc_threads=1)
@@ -2378,6 +2654,10 @@ def _convert_position_worker(
             channel_labels=resolved_channel_labels,
             voxel_size_um=voxel_size_um,
             layer_name_prefix=effective_prefix,
+            pyramid_levels=pyramid_levels,
+            is_mask=is_mask,
+            enable_sharding=enable_sharding,
+            shard_z_blocks=shard_z_blocks,
         )
         return pos_name, True, f"SUCCESS: {zarr_out_path.name}"
 
@@ -2468,6 +2748,10 @@ def _convert_position_to_zarr(
     channel_labels: list[str | int] | None = None,
     voxel_size_um: tuple[float, float, float] | None = None,
     layer_name_prefix: str | None = None,
+    pyramid_levels: int = 0,
+    is_mask: bool = False,
+    enable_sharding: bool = False,
+    shard_z_blocks: int | None = None,
 ) -> None:
     """
     Convert organized position files to a single OME-Zarr.
@@ -2643,22 +2927,64 @@ def _convert_position_to_zarr(
             batch_size=gpu_batch_size,
         )
 
+    # --- Pyramid generation (optional) ---
+    shape_5d = (n_timepoints, n_channels, z_size, y_size, x_size)
+    if pyramid_levels != 0:
+        # Resolve number of levels: -1 = auto, N = specific
+        if pyramid_levels < 0:
+            level_shapes = compute_pyramid_levels(shape_5d)
+        else:
+            # Explicit count: bypass min_yx check to honor user request
+            level_shapes = compute_pyramid_levels(shape_5d, max_levels=pyramid_levels, min_yx=1)
+        if len(level_shapes) > 1:
+            if output_callback:
+                output_callback(f"  Generating {len(level_shapes) - 1} pyramid level(s)...")
+            _generate_pyramid_levels(
+                root=root,
+                organized=organized,
+                level_shapes=level_shapes,
+                dtype=arr_dtype,
+                chunk_mode=chunk_mode,
+                xy_chunk=xy_chunk,
+                z_chunk=z_chunk,
+                clevel=clevel,
+                compression_backend=compression_backend,
+                is_mask=is_mask,
+                nvcomp_device_ids=nvcomp_device_ids,
+                zarr_format=zarr_format,
+                output_callback=output_callback,
+            )
+    else:
+        level_shapes = [shape_5d]
+
     # Build OME-NGFF metadata following bioio spec
     # Reference: https://github.com/bioio-devs/bioio-ome-zarr
     image_name = out_path.stem
 
-    # Build coordinate transformations for voxel scale
-    # Voxel sizes should come from processing_parameters.csv (set in Load Data)
+    # Build base voxel scale (level 0)
     if voxel_size_um is not None:
         z_um, y_um, x_um = voxel_size_um
-        # Scale transform: physical size per pixel for each axis (t, c, z, y, x)
-        # t and c use 1.0 as they don't have physical units
-        scale_transform = {"type": "scale", "scale": [1.0, 1.0, float(z_um), float(y_um), float(x_um)]}
-        coordinate_transforms = [scale_transform]
+        base_scale = [1.0, 1.0, float(z_um), float(y_um), float(x_um)]
     else:
-        # No voxel sizes - use identity scale
         logger.warning(f"No voxel sizes provided for {out_path.name} - using default scale [1,1,1,1,1]")
-        coordinate_transforms = [{"type": "scale", "scale": [1.0, 1.0, 1.0, 1.0, 1.0]}]
+        base_scale = [1.0, 1.0, 1.0, 1.0, 1.0]
+
+    # Build per-level dataset entries with scaled coordinate transformations
+    datasets = []
+    for lvl_idx, _lvl_shape in enumerate(level_shapes):
+        if lvl_idx == 0:
+            scale = list(base_scale)
+        else:
+            # Each level doubles the physical pixel size in Z/Y/X
+            factor = 2**lvl_idx
+            scale = [
+                base_scale[0],
+                base_scale[1],
+                base_scale[2] * factor,
+                base_scale[3] * factor,
+                base_scale[4] * factor,
+            ]
+        datasets.append({"path": str(lvl_idx), "coordinateTransformations": [{"type": "scale", "scale": scale}]})
 
     # Build multiscales metadata (OME-NGFF 0.4 spec)
     multiscales_entry = {
@@ -2671,7 +2997,7 @@ def _convert_position_to_zarr(
             {"name": "y", "type": "space", "unit": "micrometer"},
             {"name": "x", "type": "space", "unit": "micrometer"},
         ],
-        "datasets": [{"path": "0", "coordinateTransformations": coordinate_transforms}],
+        "datasets": datasets,
     }
 
     # Build OMERO channel metadata following bioio spec
@@ -2824,6 +3150,10 @@ def _convert_with_time_combine(
     zarr_format: int | None,
     progress_callback: Callable | None,
     output_callback: Callable | None,
+    pyramid_levels: int = 0,
+    is_mask: bool = False,
+    enable_sharding: bool = False,
+    shard_z_blocks: int | None = None,
 ) -> dict[str, Any]:
     """
     Convert files with timepoint combination.
@@ -2832,6 +3162,13 @@ def _convert_with_time_combine(
     1. Convert all files to individual zarrs (parallel, fast)
     2. Concatenate into time series (parallel with locking)
     """
+    if pyramid_levels != 0:
+        logger.warning(
+            "pyramid_levels=%s requested on the time-combine path — "
+            "pyramid generation is not yet supported for this code path. "
+            "Use a BFS2 project structure (position subfolders) to enable pyramids.",
+            pyramid_levels,
+        )
     groups = _group_files_by_timepoint(files, time_regex)
     total_files = len(files)
     total_series = len(groups)

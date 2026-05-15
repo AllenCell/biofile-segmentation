@@ -1,5 +1,6 @@
-import pytest
 from unittest.mock import patch
+
+import pytest
 
 from bfs2.tracking.orchestrator import _resolve_search_radius
 

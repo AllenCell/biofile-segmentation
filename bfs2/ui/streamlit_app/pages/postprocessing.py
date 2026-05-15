@@ -611,11 +611,12 @@ def render_postprocessing_page():
             st.markdown(f"- {f['name']} ({f['file_count']} files) - {f['folder_type']}")
 
         # Filter folder list and expand into selectable subfolder targets
+        include_images = sm.get("post_include_image_folders", True)
+        include_masks = sm.get("post_include_mask_folders", True)
         filtered_folders = [
             f
             for f in tiff_folders
-            if (f["folder_type"] == "image" and sm.get("post_include_image_folders"))
-            or (f["folder_type"] == "mask" and sm.get("post_include_mask_folders"))
+            if (f["folder_type"] == "image" and include_images) or (f["folder_type"] == "mask" and include_masks)
         ]
         tiff_targets = _discover_tiff_targets(filtered_folders)
         available_target_labels = [target["label"] for target in tiff_targets]
@@ -634,8 +635,13 @@ def render_postprocessing_page():
             default_labels = [label for label in saved_labels if label in available_target_labels]
         else:
             default_labels = available_target_labels
+        # Always prune stale entries not in current options to prevent InvalidOptionValue crashes.
         if "post_selected_tiff_targets" not in st.session_state:
             st.session_state["post_selected_tiff_targets"] = default_labels
+        else:
+            current_selection = st.session_state.get("post_selected_tiff_targets") or []
+            pruned = [label for label in current_selection if label in available_target_labels]
+            st.session_state["post_selected_tiff_targets"] = pruned if pruned else default_labels
         st.multiselect(
             "Select folders or subfolders to convert",
             options=available_target_labels,
@@ -776,6 +782,48 @@ def render_postprocessing_page():
                     "With dual GPUs, batches alternate between devices via round-robin."
                 ),
             )
+
+        # --- Pyramid & Sharding ---
+        st.markdown("**Pyramid & Sharding**")
+        pyr_c1, pyr_c2, pyr_c3, pyr_c4 = st.columns(4)
+        with pyr_c1:
+            sm.checkbox(
+                "Generate pyramid levels",
+                "post_pyramid_enabled",
+                default=False,
+                help="Create multi-resolution pyramid for fast viewing in napari and other OME-Zarr viewers",
+            )
+        with pyr_c2:
+            sm.number_input(
+                "Pyramid levels",
+                "post_pyramid_levels",
+                default=0,
+                min_value=0,
+                max_value=8,
+                disabled=not sm.get("post_pyramid_enabled", False),
+                help="Number of downsample levels (0 = auto: halve Z/Y/X until < 2048×2048 or 8 levels max)",
+            )
+        with pyr_c3:
+            sm.checkbox(
+                "Enable sharding",
+                "post_sharding_enabled",
+                default=False,
+                help="Group chunks into shards for efficient cloud/network storage. Requires Zarr v3.",
+            )
+        with pyr_c4:
+            sm.number_input(
+                "Shard Z blocks",
+                "post_shard_z_blocks",
+                default=0,
+                min_value=0,
+                max_value=64,
+                disabled=not sm.get("post_sharding_enabled", False),
+                help="Z-chunk blocks per shard (0 = full Z stack per shard)",
+            )
+
+        # Auto-switch to v3 when sharding is enabled
+        if sm.get("post_sharding_enabled", False):
+            zarr_format_val = 3
 
         available_channels = _discover_channel_indices(
             params,
@@ -975,6 +1023,11 @@ def render_postprocessing_page():
                 selected_zarr_dirs=[
                     s.strip() for s in str(get_param(params, "post_selected_zarr_dirs", "")).split("|") if s.strip()
                 ],
+                pyramid_levels=(int(sm.get("post_pyramid_levels", 0)) or -1)
+                if sm.get("post_pyramid_enabled", False)
+                else 0,
+                enable_sharding=bool(sm.get("post_sharding_enabled", False)),
+                shard_z_blocks=int(sm.get("post_shard_z_blocks", 0)) or None,
             )
 
     st.divider()
@@ -1333,6 +1386,9 @@ def _run_zarr_conversion(
     voxel_z: float | None,
     layer_name_components: list[str] | None = None,
     selected_zarr_dirs: list[str] | None = None,
+    pyramid_levels: int = 0,
+    enable_sharding: bool = False,
+    shard_z_blocks: int | None = None,
 ) -> None:
     """Run OME-Zarr conversion for selected TIFF folders."""
     from bfs2.postprocessing.omezarr_converter import convert_folder
@@ -1478,6 +1534,10 @@ def _run_zarr_conversion(
                     overwrite=False,
                     progress_callback=_progress_cb,
                     output_callback=_output_cb,
+                    pyramid_levels=pyramid_levels,
+                    is_mask=target.get("folder_type") == "mask",
+                    enable_sharding=enable_sharding,
+                    shard_z_blocks=shard_z_blocks,
                 )
                 n_converted = result.get("success", result.get("total", 0))
                 status.update(

@@ -2592,6 +2592,30 @@ DEFAULT_PARAMS = [
         "Description": "Include mask zarrs for copy/manifest",
     },
     {
+        "Parameter": "post_pyramid_enabled",
+        "Value": "False",
+        "Stage": "postprocess",
+        "Description": "Generate multi-resolution pyramid levels",
+    },
+    {
+        "Parameter": "post_pyramid_levels",
+        "Value": "0",
+        "Stage": "postprocess",
+        "Description": "Number of pyramid levels (0 = auto)",
+    },
+    {
+        "Parameter": "post_sharding_enabled",
+        "Value": "False",
+        "Stage": "postprocess",
+        "Description": "Enable chunk sharding (requires Zarr v3)",
+    },
+    {
+        "Parameter": "post_shard_z_blocks",
+        "Value": "0",
+        "Stage": "postprocess",
+        "Description": "Z-chunk blocks per shard (0 = full Z stack)",
+    },
+    {
         "Parameter": "post_selected_zarr_dirs",
         "Value": "",
         "Stage": "postprocess",
@@ -2772,10 +2796,33 @@ def migrate_params_csv(csv_path: Path) -> tuple[int, int, int]:
                 df.at[idx, "Stage"] = stage
                 stages_updated += 1
 
+    # Migrate legacy post_zarr_pyramid -> post_pyramid_enabled / post_pyramid_levels
+    # before adding defaults so existing projects keep their pyramid behaviour on upgrade.
+    existing_params_set = set(df["Parameter"])
+    if "post_zarr_pyramid" in existing_params_set:
+        legacy_row = df[df["Parameter"] == "post_zarr_pyramid"].iloc[0]
+        legacy_val = str(legacy_row.get("Value", "0")).strip()
+        try:
+            legacy_levels = int(legacy_val)
+        except (ValueError, TypeError):
+            legacy_levels = 0
+        if legacy_levels > 0 and "post_pyramid_enabled" not in existing_params_set:
+            df = pd.concat(
+                [df, pd.DataFrame([{"Parameter": "post_pyramid_enabled", "Value": "True", "Stage": "postprocess", "Description": "Generate multi-resolution pyramid levels"}])],
+                ignore_index=True,
+            )
+            df = pd.concat(
+                [df, pd.DataFrame([{"Parameter": "post_pyramid_levels", "Value": str(legacy_levels), "Stage": "postprocess", "Description": "Number of pyramid levels (0 = auto)"}])],
+                ignore_index=True,
+            )
+            params_added += 2
+        # Remove the legacy key so it doesn't conflict with defaults below
+        df = df[df["Parameter"] != "post_zarr_pyramid"]
+        existing_params_set = set(df["Parameter"])
+
     # Add missing parameters from defaults
-    existing_params = set(df["Parameter"])
     for default_param in DEFAULT_PARAMS:
-        if default_param["Parameter"] not in existing_params:
+        if default_param["Parameter"] not in existing_params_set:
             new_row = pd.DataFrame([default_param])
             df = pd.concat([df, new_row], ignore_index=True)
             params_added += 1

@@ -91,6 +91,8 @@ class VisualizationState:
         self.additional_mask_dirs: list[str] = []  # Extra mask dirs for multi-source
         self.additional_raw_dirs: list[str] = []  # Extra raw dirs for multi-source
         self.on_scene_loaded_callbacks: list = []  # Callbacks fired after scene loads
+        self._class_colors: dict = {}  # Class name -> hex color, populated by launch_annotator
+        self._predictions_df = None  # pd.DataFrame or None, populated by launch_annotator
 
 
 def create_position_selector_widget(state: VisualizationState, available_scene_ids: list[str]):

@@ -638,8 +638,9 @@ class TestDirectStoreCompressedCpuPath:
 
     def test_cpu_path_runs_without_error(self, tmp_path):
         """Test that CPU path completes without error when HAVE_NVCOMP=False."""
-        import numpy as np
         from unittest.mock import patch
+
+        import numpy as np
 
         from bfs2.postprocessing.omezarr_converter import _direct_store_compressed
 
@@ -665,8 +666,9 @@ class TestDirectStoreCompressedCpuPath:
 
     def test_cpu_path_multiple_files(self, tmp_path):
         """Test that CPU path handles multiple (t, c) entries."""
-        import numpy as np
         from unittest.mock import patch
+
+        import numpy as np
 
         from bfs2.postprocessing.omezarr_converter import _direct_store_compressed
 
@@ -694,8 +696,9 @@ class TestDirectStoreCompressedCpuPath:
 
     def test_cpu_path_dtype_conversion(self, tmp_path):
         """Test that volumes are converted to target dtype on CPU path."""
-        import numpy as np
         from unittest.mock import patch
+
+        import numpy as np
 
         from bfs2.postprocessing.omezarr_converter import _direct_store_compressed
 
@@ -720,8 +723,9 @@ class TestDirectStoreCompressedCpuPath:
 
     def test_cpu_path_fallback_to_zarr_write(self, tmp_path):
         """Test that CPU path falls back to zarr_array write when store_path is None."""
-        import numpy as np
         from unittest.mock import MagicMock, patch
+
+        import numpy as np
 
         from bfs2.postprocessing.omezarr_converter import _direct_store_compressed
 
@@ -748,12 +752,13 @@ class TestDirectStoreCompressedCpuPath:
                 threads=1,
             )
         # zarr_array fallback write should have been called
-        assert zarr_array.__setitem__.called or True  # fallback path exercised
+        zarr_array.__setitem__.assert_called()
 
     def test_cpu_path_write_failure_triggers_zarr_fallback(self, tmp_path):
         """Test that write failure falls back to zarr assignment."""
-        import numpy as np
         from unittest.mock import MagicMock, patch
+
+        import numpy as np
 
         from bfs2.postprocessing.omezarr_converter import _direct_store_compressed
 
@@ -805,8 +810,9 @@ class TestDirectStoreCompressedGpuPath:
 
     def test_gpu_path_cpu_fallback_when_encode_fails(self, tmp_path):
         """Test GPU path runs with mocked nvcomp encode (covers lines 608-745)."""
-        import numpy as np
         from unittest.mock import patch
+
+        import numpy as np
 
         from bfs2.postprocessing.omezarr_converter import _direct_store_compressed
 
@@ -843,8 +849,9 @@ class TestDirectStoreCompressedGpuPath:
 
     def test_gpu_path_successful_encode(self, tmp_path):
         """Test GPU path with successful batch encode (happy path lines 677-701)."""
-        import numpy as np
         from unittest.mock import patch
+
+        import numpy as np
 
         from bfs2.postprocessing.omezarr_converter import _direct_store_compressed
 
@@ -885,8 +892,9 @@ class TestDirectStoreCompressedGpuPath:
 
     def test_gpu_path_batch_size_auto(self, tmp_path):
         """Test that batch_size=0 triggers auto batch_size (line 507)."""
-        import numpy as np
         from unittest.mock import patch
+
+        import numpy as np
 
         from bfs2.postprocessing.omezarr_converter import _direct_store_compressed
 
@@ -934,3 +942,251 @@ def test_convert_folder_invalid_pattern(temp_output_dir):
     )
 
     assert result["status"] == "no_files"
+
+
+# =============================================================================
+# Pyramid / Downsample / Shard Tests
+# =============================================================================
+
+
+@pytest.mark.unit
+def test_compute_pyramid_levels_auto():
+    """Auto pyramid computes correct number of levels and halves spatial dims."""
+    from bfs2.postprocessing.omezarr_converter import compute_pyramid_levels
+
+    shape = (10, 2, 64, 2048, 2048)
+    levels = compute_pyramid_levels(shape)
+
+    assert levels[0] == shape
+    # 2048 -> 1024 -> 512 -> 256 (stop, next would be 128 < 256)
+    assert len(levels) == 4
+    for i in range(1, len(levels)):
+        prev = levels[i - 1]
+        curr = levels[i]
+        assert curr[0] == prev[0]  # T unchanged
+        assert curr[1] == prev[1]  # C unchanged
+        assert curr[2] == max(1, prev[2] // 2)
+        assert curr[3] == max(1, prev[3] // 2)
+        assert curr[4] == max(1, prev[4] // 2)
+
+
+@pytest.mark.unit
+def test_compute_pyramid_levels_specific():
+    """Specific level count limits pyramid depth."""
+    from bfs2.postprocessing.omezarr_converter import compute_pyramid_levels
+
+    shape = (10, 2, 64, 4096, 4096)
+    levels = compute_pyramid_levels(shape, max_levels=3)
+
+    assert len(levels) == 4  # level 0 + 3 additional
+    assert levels[3] == (10, 2, 8, 512, 512)
+
+
+@pytest.mark.unit
+def test_compute_pyramid_levels_small_volume():
+    """Small volumes produce no additional levels when Y/X already small."""
+    from bfs2.postprocessing.omezarr_converter import compute_pyramid_levels
+
+    shape = (1, 1, 4, 128, 128)
+    levels = compute_pyramid_levels(shape)
+
+    assert len(levels) == 1  # Only level 0 (128 < 256 min_yx)
+
+
+@pytest.mark.unit
+def test_downsample_volume_nearest_preserves_labels():
+    """Nearest-neighbor downsampling preserves integer label IDs."""
+    from bfs2.postprocessing.omezarr_converter import downsample_volume
+
+    vol = np.zeros((8, 16, 16), dtype=np.uint16)
+    vol[0:4, 0:8, 0:8] = 1
+    vol[4:8, 8:16, 8:16] = 2
+
+    result = downsample_volume(vol, factor=2, method="nearest")
+
+    assert result.shape == (4, 8, 8)
+    assert result.dtype == np.uint16
+    assert 1 in result
+    assert 2 in result
+    assert set(np.unique(result)) == {0, 1, 2}
+
+
+@pytest.mark.unit
+def test_downsample_volume_mean():
+    """Mean downsampling averages blocks correctly."""
+    from bfs2.postprocessing.omezarr_converter import downsample_volume
+
+    vol = np.ones((8, 16, 16), dtype=np.float32) * 100.0
+    result = downsample_volume(vol, factor=2, method="mean")
+
+    assert result.shape == (4, 8, 8)
+    np.testing.assert_allclose(result, 100.0)
+
+
+@pytest.mark.unit
+def test_downsample_volume_mean_4d():
+    """Mean downsampling works on 4D (C, Z, Y, X) arrays."""
+    from bfs2.postprocessing.omezarr_converter import downsample_volume
+
+    vol = np.ones((2, 8, 16, 16), dtype=np.float32) * 50.0
+    result = downsample_volume(vol, factor=2, method="mean")
+
+    assert result.shape == (2, 4, 8, 8)
+    np.testing.assert_allclose(result, 50.0)
+
+
+@pytest.mark.unit
+def test_downsample_volume_factor_1_noop():
+    """Factor 1 returns the original volume unchanged."""
+    from bfs2.postprocessing.omezarr_converter import downsample_volume
+
+    vol = np.random.rand(4, 8, 8).astype(np.float32)
+    result = downsample_volume(vol, factor=1, method="nearest")
+
+    np.testing.assert_array_equal(result, vol)
+
+
+@pytest.mark.unit
+def test_compute_shard_shape_full_z():
+    """Default shard covers full Z stack."""
+    from bfs2.postprocessing.omezarr_converter import compute_shard_shape
+
+    level_shape = (10, 2, 64, 512, 512)
+    chunk_shape = (1, 1, 16, 256, 256)
+
+    shard = compute_shard_shape(level_shape, chunk_shape)
+
+    assert shard[0] == 1  # 1 timepoint
+    assert shard[1] == 2  # all channels
+    assert shard[2] == 64  # full Z
+    assert shard[3] == 512  # full Y
+    assert shard[4] == 512  # full X
+
+
+@pytest.mark.unit
+def test_compute_shard_shape_z_blocks():
+    """Shard Z blocks limits Z extent."""
+    from bfs2.postprocessing.omezarr_converter import compute_shard_shape
+
+    level_shape = (10, 2, 64, 512, 512)
+    chunk_shape = (1, 1, 16, 256, 256)
+
+    shard = compute_shard_shape(level_shape, chunk_shape, shard_z_blocks=2)
+
+    assert shard[2] == 32  # 2 * 16 = 32
+
+
+@pytest.mark.unit
+def test_convert_position_with_pyramid(tmp_path):
+    """End-to-end: convert with explicit pyramid levels, verify levels and metadata."""
+    import tifffile
+    import zarr
+
+    from bfs2.postprocessing.omezarr_converter import _convert_position_to_zarr
+
+    # Use small data but force 2 explicit pyramid levels (bypasses min_yx check)
+    z, y, x = 16, 64, 64
+    vol = np.random.randint(0, 1000, (z, y, x), dtype=np.uint16)
+    tifffile.imwrite(str(tmp_path / "img_T000_C0_cp_masks.tif"), vol)
+
+    organized = {(0, 0): str(tmp_path / "img_T000_C0_cp_masks.tif")}
+    out_path = tmp_path / "pyramid.zarr"
+
+    _convert_position_to_zarr(
+        organized=organized,
+        out_path=out_path,
+        chunk_mode="fixed",
+        xy_chunk=64,
+        z_chunk=16,
+        clevel=1,
+        compression_backend="blosc",
+        threads=2,
+        pyramid_levels=2,
+        is_mask=True,
+        voxel_size_um=(2.0, 0.5, 0.5),
+    )
+
+    root = zarr.open_group(str(out_path), mode="r")
+    assert "0" in root
+    assert "1" in root
+    assert "2" in root
+
+    # Verify shapes halve correctly
+    assert root["0"].shape == (1, 1, 16, 64, 64)
+    assert root["1"].shape == (1, 1, 8, 32, 32)
+    assert root["2"].shape == (1, 1, 4, 16, 16)
+
+    # Verify multiscales metadata
+    try:
+        attrs = dict(root.attrs)
+    except Exception:
+        attrs = {}
+    multiscales = attrs.get("multiscales", attrs.get("ome", {}).get("multiscales", []))
+    assert len(multiscales) >= 1
+    datasets = multiscales[0]["datasets"]
+    assert len(datasets) == 3
+    assert datasets[0]["path"] == "0"
+    assert datasets[1]["path"] == "1"
+    assert datasets[2]["path"] == "2"
+
+    # Level 1 scale should be 2x level 0 in Z/Y/X
+    s0 = datasets[0]["coordinateTransformations"][0]["scale"]
+    s1 = datasets[1]["coordinateTransformations"][0]["scale"]
+    assert s1[2] == s0[2] * 2  # Z doubled
+    assert s1[3] == s0[3] * 2  # Y doubled
+    assert s1[4] == s0[4] * 2  # X doubled
+
+
+@pytest.mark.unit
+def test_generate_pyramid_levels_empty_when_single_level():
+    """_generate_pyramid_levels returns empty list when only level 0 exists."""
+    import zarr
+
+    from bfs2.postprocessing.omezarr_converter import _generate_pyramid_levels
+
+    root = zarr.group()
+    result = _generate_pyramid_levels(
+        root=root,
+        organized={},
+        level_shapes=[(1, 1, 8, 32, 32)],  # Only level 0
+        dtype=np.dtype("uint16"),
+        chunk_mode="fixed",
+        xy_chunk=32,
+        z_chunk=8,
+        clevel=1,
+        compression_backend="blosc",
+        is_mask=True,
+    )
+    assert result == []
+
+
+@pytest.mark.unit
+def test_convert_position_no_pyramid_when_disabled(tmp_path):
+    """When pyramid_levels=0, no extra levels are created."""
+    import tifffile
+    import zarr
+
+    from bfs2.postprocessing.omezarr_converter import _convert_position_to_zarr
+
+    z, y, x = 8, 32, 32
+    vol = np.random.randint(0, 500, (z, y, x), dtype=np.uint16)
+    tifffile.imwrite(str(tmp_path / "img_T000_C0_cp_masks.tif"), vol)
+
+    organized = {(0, 0): str(tmp_path / "img_T000_C0_cp_masks.tif")}
+    out_path = tmp_path / "nopyramid.zarr"
+
+    _convert_position_to_zarr(
+        organized=organized,
+        out_path=out_path,
+        chunk_mode="fixed",
+        xy_chunk=32,
+        z_chunk=8,
+        clevel=1,
+        compression_backend="blosc",
+        threads=2,
+        pyramid_levels=0,  # disabled
+    )
+
+    root = zarr.open_group(str(out_path), mode="r")
+    assert "0" in root
+    assert "1" not in root  # No pyramid levels
