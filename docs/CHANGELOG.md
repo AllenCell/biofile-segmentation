@@ -5,6 +5,37 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.5](https://github.com/AllenCell/biofile-segmentation/compare/v2.1.4...v2.1.5) (2026-04-08)
+
+
+### Fixed
+
+* **features,ui:** resolve CodeRabbit review issues and improve test coverage ([1266880](https://github.com/AllenCell/biofile-segmentation/commit/1266880cad83607af4e9193538865e66f4bbfd21))
+* **features:** add _um2 and _unitless suffixes to CP surface area and sphericity columns ([92f45df](https://github.com/AllenCell/biofile-segmentation/commit/92f45df0ea50e7c80030826c856cebf5f09f215f))
+* **features:** add _voxel suffix to CP columns that are in voxel units ([dc8e499](https://github.com/AllenCell/biofile-segmentation/commit/dc8e499fe1c2ba8befd8fdbaeb945d361562a5ae))
+* **features:** add scene names to CP timing labels, fix DataFrame fragmentation ([2a784f7](https://github.com/AllenCell/biofile-segmentation/commit/2a784f7e41c369661f5b1e6cb4291dfa83b187e5))
+* **features:** add scene names to CP timing labels, fix DataFrame fragmentation warnings ([a9d515c](https://github.com/AllenCell/biofile-segmentation/commit/a9d515c3d4ef871bcfa1cd338af681d8c96a4a99))
+* **features:** fix lint B007 unused loop var, fix lexicographic sort on object_id ([d732541](https://github.com/AllenCell/biofile-segmentation/commit/d732541ed7c060b75bb56a9076b6e6c07507ec08))
+* **io:** use distance-based scene clustering instead of rounding, add metadata cache debug logging ([8270c6f](https://github.com/AllenCell/biofile-segmentation/commit/8270c6feeabadc15efc44d0e86ba95f0952f5b8e))
+* **ui:** enable widget sync logging for ALL parameters, not just segmentation ([e380790](https://github.com/AllenCell/biofile-segmentation/commit/e3807902aa0cf3d3ed71eb9d9e17c707b1241873))
+* **ui:** prevent double metadata extraction on initial CSV file load ([5f6b588](https://github.com/AllenCell/biofile-segmentation/commit/5f6b588d9d4b3d7bf9949fcc9fe0054ef061fc17))
+* **ui:** restore raw value in ON_CHANGE debug log, keep debug level ([c9bf961](https://github.com/AllenCell/biofile-segmentation/commit/c9bf9611a75de950fa95143192b163095bb44eb9))
+
+
+### Performance
+
+* **features:** GPU-accelerate relabel_masks and optimize zernike computation ([fdbeee2](https://github.com/AllenCell/biofile-segmentation/commit/fdbeee23fc943890e35d1d8dbc79faa48edb508b))
+
+
+### Testing
+
+* **features:** add tests to cover Codecov missing lines ([0ddfb3c](https://github.com/AllenCell/biofile-segmentation/commit/0ddfb3cb769aed3c9e9202886ec3248a13d082bb))
+
+
+### CI/CD
+
+* add -x fail-fast flag to Windows test runner ([0310a4e](https://github.com/AllenCell/biofile-segmentation/commit/0310a4ee912cca9a52f17a7fd573e9c649c8f167))
+
 ## [2.1.4](https://github.com/AllenCell/biofile-segmentation/compare/v2.1.3...v2.1.4) (2026-04-07)
 
 
