@@ -12,6 +12,7 @@ First run builds the engine (~2 min), subsequent runs load instantly.
 from __future__ import annotations
 
 import logging
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +23,26 @@ logger = logging.getLogger(__name__)
 
 # TRT dtype → torch dtype mapping (populated at import time if tensorrt available)
 _TRT_DTYPE_MAP: dict[int, torch.dtype] = {}
+
+# Per-engine locks for concurrent compile_model_trt calls. ONNX export uses
+# torch.onnx._globals.GLOBALS.in_onnx_export, a process-wide flag that gets
+# trampled when threads export concurrently. Keyed on
+# (engine_dir, model_name, batch_size, bsize) — *without* the precision flag —
+# so a thread building bf16 and a thread building fp16 of the same model
+# serialize (preventing the bf16→fp16 fallback path from racing fp16 builds).
+_compile_locks: dict[str, threading.Lock] = {}
+_compile_locks_dict_lock = threading.Lock()
+
+
+def _lock_for_compile(engine_dir: Path, model_name: str, batch_size: int, bsize: int) -> threading.Lock:
+    """Return the lock for a (model, batch_size, bsize) build, creating it on first use."""
+    key = f"{engine_dir}|{model_name}|b{batch_size}|s{bsize}"
+    with _compile_locks_dict_lock:
+        lock = _compile_locks.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _compile_locks[key] = lock
+        return lock
 
 
 def _gpu_cache_subdir(device_id: int = 0) -> str:
@@ -39,9 +60,7 @@ def _gpu_cache_subdir(device_id: int = 0) -> str:
         return "trt_engines_unknown"
 
 
-def _plan_filename(
-    batch_size: int, bsize: int, use_bfloat16: bool, model_name: str = "cpsam"
-) -> str:
+def _plan_filename(batch_size: int, bsize: int, use_bfloat16: bool, model_name: str = "cpsam") -> str:
     """Build a unique .plan filename encoding the engine configuration."""
     precision = "bf16" if use_bfloat16 else "fp16"
     return f"{model_name}_b{batch_size}_{bsize}x{bsize}_{precision}.plan"
@@ -104,20 +123,13 @@ class TRTEngineModule(nn.Module):
             if mode == trt.TensorIOMode.INPUT:
                 self._input_name = name
                 trt_in_dtype = int(self._engine.get_tensor_dtype(name))
-                self._input_dtype = _TRT_DTYPE_MAP.get(
-                    trt_in_dtype, torch.float32
-                )
+                self._input_dtype = _TRT_DTYPE_MAP.get(trt_in_dtype, torch.float32)
             else:
                 self._output_names.append(name)
                 trt_dtype = int(self._engine.get_tensor_dtype(name))
-                self._output_dtypes.append(
-                    _TRT_DTYPE_MAP.get(trt_dtype, torch.float32)
-                )
+                self._output_dtypes.append(_TRT_DTYPE_MAP.get(trt_dtype, torch.float32))
 
-        logger.info(
-            f"TRT engine loaded: input={self._input_name}, "
-            f"outputs={self._output_names}, device={device}"
-        )
+        logger.info(f"TRT engine loaded: input={self._input_name}, outputs={self._output_names}, device={device}")
 
     @property
     def device(self) -> torch.device:
@@ -202,9 +214,7 @@ def _build_trt_engine(
 
     trt_logger = trt.Logger(trt.Logger.WARNING)
     builder = trt.Builder(trt_logger)
-    network = builder.create_network(
-        1 << int(trt.NetworkDefinitionCreationFlag.EXPLICIT_BATCH)
-    )
+    network = builder.create_network(1 << int(trt.NetworkDefinitionCreationFlag.EXPLICIT_BATCH))
     parser = trt.OnnxParser(network, trt_logger)
 
     if not parser.parse_from_file(str(onnx_path)):
@@ -284,10 +294,7 @@ def compile_model_trt(
     try:
         import tensorrt as trt  # noqa: F401
     except ImportError:
-        logger.warning(
-            "tensorrt not installed — TensorRT optimization disabled. "
-            "Install with: pip install tensorrt"
-        )
+        logger.warning("tensorrt not installed — TensorRT optimization disabled. Install with: pip install tensorrt")
         return model
 
     if not hasattr(model, "net"):
@@ -311,48 +318,49 @@ def compile_model_trt(
         if not plan_path.exists() and use_bfloat16:
             fp16_plan = engine_dir / _plan_filename(batch_size, bsize, False, model_name)
             if fp16_plan.exists():
-                logger.info(
-                    f"bf16 engine not found but fp16 fallback exists — using {fp16_plan}"
-                )
+                logger.info(f"bf16 engine not found but fp16 fallback exists — using {fp16_plan}")
                 plan_path = fp16_plan
 
         if plan_path.exists():
             logger.info(f"Loading cached TRT engine: {plan_path}")
         else:
-            logger.info(
-                "No cached engine found — building TRT engine "
-                "(this takes ~2 minutes on first run)..."
-            )
-
-            onnx_path = engine_dir / plan_name.replace(".plan", ".onnx")
-
-            # Step 1: Export ONNX (use float32 for max compatibility; TRT handles precision)
-            _export_onnx(model.net, onnx_path, batch_size, bsize, device, torch.float32)
-
-            # Step 2: Build TRT engine (try bf16, auto-fallback to fp16)
-            build_bf16 = use_bfloat16
-            try:
-                _build_trt_engine(
-                    onnx_path, plan_path, batch_size, bsize, build_bf16
-                )
-            except RuntimeError:
-                if build_bf16:
-                    logger.warning(
-                        "TRT bf16 build failed (GPU may lack bf16 ConvTranspose support), "
-                        "retrying with fp16..."
-                    )
-                    build_bf16 = False
-                    plan_path = engine_dir / _plan_filename(batch_size, bsize, build_bf16, model_name)
-                    _build_trt_engine(
-                        onnx_path, plan_path, batch_size, bsize, build_bf16
-                    )
+            with _lock_for_compile(engine_dir, model_name, batch_size, bsize):
+                # Re-check both precision variants — another thread may have built
+                # one while we were waiting on the lock.
+                if not plan_path.exists() and use_bfloat16:
+                    fp16_plan = engine_dir / _plan_filename(batch_size, bsize, False, model_name)
+                    if fp16_plan.exists():
+                        logger.info(f"TRT engine built by another thread (fp16): {fp16_plan}")
+                        plan_path = fp16_plan
+                if plan_path.exists():
+                    logger.info(f"TRT engine built by another thread, loading: {plan_path}")
                 else:
-                    raise
+                    logger.info("No cached engine found — building TRT engine (this takes ~2 minutes on first run)...")
 
-            # Clean up ONNX file (only .plan needed at runtime)
-            if onnx_path.exists():
-                onnx_path.unlink()
-                logger.info("Cleaned up intermediate ONNX file")
+                    onnx_path = engine_dir / plan_name.replace(".plan", ".onnx")
+
+                    # Step 1: Export ONNX (use float32 for max compatibility; TRT handles precision)
+                    _export_onnx(model.net, onnx_path, batch_size, bsize, device, torch.float32)
+
+                    # Step 2: Build TRT engine (try bf16, auto-fallback to fp16)
+                    build_bf16 = use_bfloat16
+                    try:
+                        _build_trt_engine(onnx_path, plan_path, batch_size, bsize, build_bf16)
+                    except RuntimeError:
+                        if build_bf16:
+                            logger.warning(
+                                "TRT bf16 build failed (GPU may lack bf16 ConvTranspose support), retrying with fp16..."
+                            )
+                            build_bf16 = False
+                            plan_path = engine_dir / _plan_filename(batch_size, bsize, build_bf16, model_name)
+                            _build_trt_engine(onnx_path, plan_path, batch_size, bsize, build_bf16)
+                        else:
+                            raise
+
+                    # Clean up ONNX file (only .plan needed at runtime)
+                    if onnx_path.exists():
+                        onnx_path.unlink()
+                        logger.info("Cleaned up intermediate ONNX file")
 
         # Step 3: Load engine and replace model.net
         model.net = TRTEngineModule(plan_path, device)
@@ -360,9 +368,7 @@ def compile_model_trt(
         return model
 
     except Exception as e:
-        logger.warning(
-            f"TensorRT optimization failed, falling back to standard PyTorch: {e}"
-        )
+        logger.warning(f"TensorRT optimization failed, falling back to standard PyTorch: {e}")
         return model
 
 

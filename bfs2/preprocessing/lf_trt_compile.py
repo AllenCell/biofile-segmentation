@@ -18,6 +18,7 @@ import copy
 import json
 import logging
 import os
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -30,6 +31,26 @@ logger = logging.getLogger(__name__)
 # TRT dtype -> torch dtype mapping (populated at import time if tensorrt available)
 _TRT_DTYPE_MAP: dict[int, torch.dtype] = {}
 LF_TRT_ENGINE_VERSION = 5
+
+# Per-engine locks for concurrent compile_lf_model_trt calls. ONNX export uses
+# torch.onnx._globals.GLOBALS.in_onnx_export, a process-wide flag that gets
+# trampled when threads export concurrently — surfacing as
+# "GLOBALS.in_onnx_export must be False/True" errors and partially-written
+# .plan files that hang on load. Per-path locks let cell and nuclei build in
+# parallel while preventing duplicate or interleaved builds of the same engine.
+_compile_locks: dict[str, threading.Lock] = {}
+_compile_locks_dict_lock = threading.Lock()
+
+
+def _lock_for_plan(plan_path: Path) -> threading.Lock:
+    """Return the lock associated with ``plan_path``, creating it on first use."""
+    key = str(plan_path)
+    with _compile_locks_dict_lock:
+        lock = _compile_locks.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _compile_locks[key] = lock
+        return lock
 
 
 def _should_use_torch_tensorrt() -> bool:
@@ -755,23 +776,27 @@ def compile_lf_model_trt(
             if plan_path.exists():
                 logger.info(f"Loading cached LF TRT engine: {plan_path}")
             else:
-                logger.info(
-                    f"No cached LF {candidate_precision} engine found — building TRT engine "
-                    "(this takes ~2-5 minutes on first run)..."
-                )
-                onnx_path = engine_dir / plan_path.name.replace(".plan", ".onnx")
-                _export_onnx_3d(export_model, onnx_path, roi_size, device)
-                _build_trt_engine_3d(
-                    onnx_path,
-                    plan_path,
-                    roi_size,
-                    candidate_precision,
-                    max_batch_size,
-                )
-                built_this_run = True
-                if onnx_path.exists():
-                    onnx_path.unlink()
-                    logger.info("Cleaned up intermediate ONNX file")
+                with _lock_for_plan(plan_path):
+                    if plan_path.exists():
+                        logger.info(f"LF TRT engine built by another thread, loading: {plan_path}")
+                    else:
+                        logger.info(
+                            f"No cached LF {candidate_precision} engine found — building TRT engine "
+                            "(this takes ~2-5 minutes on first run)..."
+                        )
+                        onnx_path = engine_dir / plan_path.name.replace(".plan", ".onnx")
+                        _export_onnx_3d(export_model, onnx_path, roi_size, device)
+                        _build_trt_engine_3d(
+                            onnx_path,
+                            plan_path,
+                            roi_size,
+                            candidate_precision,
+                            max_batch_size,
+                        )
+                        built_this_run = True
+                        if onnx_path.exists():
+                            onnx_path.unlink()
+                            logger.info("Cleaned up intermediate ONNX file")
 
             trt_module = LFTRTEngineModule(plan_path, device)
             ok, stats = _verify_trt_engine_3d(
