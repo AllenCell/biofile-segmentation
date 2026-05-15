@@ -1,0 +1,45 @@
+name: Workflow page feedback
+description: Suggest a change or report a problem on a rendered workflow page.
+title: "[workflow] "
+labels: ["docs:workflows", "workflow-feedback"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping improve the BFS2 workflow docs.
+
+        The first two fields below are pre-filled by the **Suggest changes**
+        button on each rendered page so maintainers can navigate back to the
+        exact version you were reading. Please leave them as-is.
+  - type: input
+    id: page-url
+    attributes:
+      label: Page URL
+      description: Live rendered page you were reading.
+      placeholder: https://allencell.github.io/biofile-segmentation/latest/workflows/<page>.html
+    validations:
+      required: true
+  - type: input
+    id: commit
+    attributes:
+      label: Source version
+      description: Short commit hash of the last change to this page's Markdown source.
+      placeholder: abc1234
+    validations:
+      required: true
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: Suggestion
+      description: |
+        What needs to change? Paste the unclear sentence or step number,
+        describe the proposed wording, missing detail, or broken behavior.
+      placeholder: |
+        Step 4 says "...". I think it should say "..." because ...
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context (optional)
+      description: Screenshots, terminal output, or links to related runs.

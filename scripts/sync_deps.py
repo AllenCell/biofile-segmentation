@@ -216,10 +216,10 @@ def generate_env_bfs2_gpu(core: dict[str, str], opt: dict) -> str:
       - scikit-learn{core.get("scikit-learn", "")}
       - matplotlib>=3.10
 
-      # PyTorch (GPU version with CUDA)
+      # PyTorch (GPU version with CUDA 13.2 — needs NVIDIA driver R580+)
       - pytorch{torch_ver}
       - torchvision{torchvision_ver}
-      - pytorch-cuda=13.0
+      - pytorch-cuda=13.2
 
       # Image I/O
       - tifffile{core.get("tifffile", "")}
@@ -302,7 +302,7 @@ def generate_env_bfs2_gpu(core: dict[str, str], opt: dict) -> str:
 
     # GPU Requirements:
     # - NVIDIA GPU with compute capability >= 6.0 (Pascal or newer)
-    # - CUDA 12.x or 13.x drivers installed
+    # - NVIDIA driver R570 or newer (R580+ for CUDA 13.2 default; R570-R579 uses CUDA 13.0 fallback)
     # - At least 6GB VRAM recommended for typical datasets
     # - For large 3D volumes, 8GB+ VRAM recommended
     """)
@@ -339,10 +339,10 @@ def generate_env_cp3(core: dict[str, str], opt: dict) -> str:
       - scipy{core.get("scipy", "")}
       - scikit-image{core.get("scikit-image", "")}
 
-      # PyTorch (required for Cellpose 3 denoising)
+      # PyTorch (required for Cellpose 3 denoising; matches main env's CUDA 13.2)
       - pytorch{torch_ver}
       - torchvision{torchvision_ver}
-      - pytorch-cuda=13.1
+      - pytorch-cuda=13.2
 
       # Image I/O (minimal set for denoising)
       - tifffile{core.get("tifffile", "")}
@@ -489,11 +489,11 @@ def generate_requirements_gpu(opt: dict) -> str:
         "cuml-cu12>=24.10.0",
         "",
         "# Note: PyTorch with CUDA 13.x should be installed via pip:",
-        "#   pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu130",
+        "#   pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu132",
         "",
         "# GPU Requirements:",
         "# - NVIDIA GPU with compute capability >= 6.0 (Pascal or newer)",
-        "# - CUDA 12.x or 13.x drivers installed",
+        "# - NVIDIA driver R570 or newer (R580+ for CUDA 13.2 default; R570-R579 uses CUDA 13.0 fallback)",
         "# - At least 6GB VRAM recommended",
         "# - For large 3D volumes, 8GB+ VRAM recommended",
     ]

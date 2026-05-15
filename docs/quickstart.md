@@ -225,6 +225,7 @@ Reduce crop size, timepoint range, workers, batch size, or concurrent GPU slots 
 
 ## Next Steps
 
-1. Read [CLI Usage](cli.md) for all batch, CSV-backed, and direct argument-driven commands.
-2. Read [Parameter Guide](BFS2_Parameter_Guide.md) for parameter tuning.
-3. Read [Plugin System](PLUGINS.md) for custom postprocessing.
+1. Read [Step-by-Step Workflows](workflows/index.md) for concrete end-to-end walkthroughs (GUI-to-batch, single-file, resume, direct CLI, Python API / service).
+2. Read [CLI Usage](cli.md) for all batch, CSV-backed, and direct argument-driven commands.
+3. Read [Parameter Guide](BFS2_Parameter_Guide.md) for parameter tuning.
+4. Read [Plugin System](PLUGINS.md) for custom postprocessing.

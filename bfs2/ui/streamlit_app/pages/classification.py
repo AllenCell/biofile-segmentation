@@ -19,12 +19,136 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
+# ==================== AVAILABILITY CHECKS ====================
+# ==================== ANALYTICS CATALOG HELPERS ====================
+from .._analytics_pool import (
+    load_pooled_features as _load_pooled_features,
+)
+from .._analytics_pool import (
+    open_global_catalog as _open_global_catalog,
+)
+from .._analytics_pool import (
+    safe_multiselect_default as _safe_multiselect_default,
+)
 from ..model_discovery import ensure_option_for_value, list_classification_models
 from ..params import get_param, get_params, set_param
 from ..state import add_completed_stage, get_state, is_stage_completed, restore_completed_stages_from_disk, set_state
 from ..state_manager import sm
 
-# ==================== AVAILABILITY CHECKS ====================
+
+def _render_catalog_pool_panel(project_root: Path) -> None:
+    """Render the catalog multi-select that pools runs into one training file.
+
+    When the user pools >=1 runs, writes a Parquet to
+    {project_root}/classification/pooled_training.parquet and sets
+    cls_features_path to that file. The existing single-file selectbox is
+    disabled while a pool is active.
+    """
+    catalog, error = _open_global_catalog()
+    with st.expander("Pool runs from feature catalog (cross-run training)", expanded=False):
+        if error or catalog is None:
+            st.info(error or "Analytics catalog unavailable.")
+            if st.button("Disable catalog pool", key="cls_pool_disable_unavail"):
+                set_state("cls_features_pool_active", False)
+                set_state("cls_selected_runs", [])
+            return
+
+        run_ids = sorted(info.run_id for info in catalog.list_runs())
+        if not run_ids:
+            st.info(
+                "No runs registered in the global feature catalog yet. Run "
+                "feature extraction (it auto-registers) or call `bfs analytics register`."
+            )
+            return
+
+        existing_tags = sorted(catalog.list_tags().keys())
+        if existing_tags:
+            tag_options = ["(no filter)", *existing_tags]
+            # Guard against stale session state for dynamic options
+            if (
+                "cls_pool_tag_filter" not in st.session_state
+                or st.session_state["cls_pool_tag_filter"] not in tag_options
+            ):
+                st.session_state["cls_pool_tag_filter"] = "(no filter)"
+            tag_filter = st.selectbox(
+                "Filter runs by tag",
+                options=tag_options,
+                key="cls_pool_tag_filter",
+            )
+            if tag_filter != "(no filter)":
+                run_ids = [info.run_id for info in catalog.list_runs(tag=tag_filter)]
+
+        saved = get_state("cls_selected_runs", []) or []
+        default = _safe_multiselect_default(run_ids, saved)
+        selected = st.multiselect(
+            "Pool these runs into one training set",
+            options=run_ids,
+            default=default,
+            key="cls_selected_runs_widget",
+            help="Select one or more registered feature runs. Their rows are unioned "
+            "into a single training file used by Train Model and Predict below.",
+        )
+        set_state("cls_selected_runs", list(selected))
+
+        union_mode = st.radio(
+            "Schema mode",
+            options=["by_name", "intersect", "all"],
+            index=0,
+            key="cls_pool_union_mode",
+            horizontal=True,
+            help=(
+                "by_name: keep every column; missing values become NaN. "
+                "intersect: keep only columns present in every selected run. "
+                "all: assume identical schemas (fails on mismatch)."
+            ),
+        )
+
+        col_a, col_b, col_c = st.columns(3)
+        with col_a:
+            do_pool = st.button("Build pooled training set", key="cls_pool_build")
+        with col_b:
+            save_tag = st.text_input("Save selection as tag", key="cls_pool_save_tag")
+            apply_tag = st.button("Apply tag", key="cls_pool_apply_tag")
+        with col_c:
+            if st.button("Disable pool", key="cls_pool_disable") and get_state("cls_features_pool_active", False):
+                set_state("cls_features_pool_active", False)
+                set_state("cls_features_path", None)
+                st.success("Pool disabled; falling back to single-file selection.")
+
+        if apply_tag:
+            tag_name = (save_tag or "").strip()
+            if not tag_name:
+                st.warning("Enter a tag name before applying.")
+            elif not selected:
+                st.warning("Select at least one run before applying a tag.")
+            else:
+                try:
+                    for rid in selected:
+                        catalog.tag_run(rid, tag_name)
+                    st.success(f"Tagged {len(selected)} run(s) with '{tag_name}'.")
+                except Exception as e:
+                    st.error(f"Could not tag runs: {e}")
+
+        if do_pool:
+            if not selected:
+                st.warning("Select at least one run to pool.")
+            else:
+                try:
+                    df = _load_pooled_features(catalog, list(selected), union_mode=union_mode)
+                    out_dir = project_root / "classification"
+                    out_dir.mkdir(parents=True, exist_ok=True)
+                    pooled_path = out_dir / "pooled_training.parquet"
+                    df.to_parquet(pooled_path, index=False)
+                    set_state("cls_features_path", str(pooled_path))
+                    set_state("cls_features_pool_active", True)
+                    st.success(
+                        f"Pooled {len(selected)} run(s): {len(df)} rows, {len(df.columns)} columns -> {pooled_path}"
+                    )
+                except Exception as e:
+                    st.error(f"Failed to pool features: {e}")
+
+        if get_state("cls_features_pool_active", False):
+            st.info(f"Pool active. Training/Predict tabs will use: {get_state('cls_features_path')}")
 
 
 def check_cuml_available():
@@ -155,8 +279,13 @@ def _has_zarr_children(path: Path) -> bool:
 _MASK_KEYWORDS = {"mask", "track", "segment", "tracked", "segmented"}
 
 
+@st.cache_data(ttl=10, show_spinner=False)
 def scan_mask_directories(project_root: Path) -> list[tuple[str, str]]:
-    """Scan project for available mask directories."""
+    """Scan project for available mask directories.
+
+    Cached for 10s so widget reruns don't re-walk the project tree (rglob
+    over many .tif files dominated page-toggle latency on large projects).
+    """
     available = []
 
     # Check for tracked masks in tracked/ folder
@@ -218,8 +347,12 @@ def scan_mask_directories(project_root: Path) -> list[tuple[str, str]]:
     return available
 
 
+@st.cache_data(ttl=10, show_spinner=False)
 def scan_image_directories(project_root: Path) -> list[tuple[str, str]]:
-    """Scan project for available image/raw directories."""
+    """Scan project for available image/raw directories.
+
+    Cached for 10s; see scan_mask_directories for rationale.
+    """
     available = []
 
     # Check preprocessed directory for image subdirs
@@ -270,6 +403,7 @@ def scan_image_directories(project_root: Path) -> list[tuple[str, str]]:
     return available
 
 
+@st.cache_data(ttl=10, show_spinner=False)
 def scan_prediction_files(project_root: Path) -> list[Path]:
     """Scan project for all available prediction CSV files.
 
@@ -278,6 +412,7 @@ def scan_prediction_files(project_root: Path) -> list[Path]:
     ``pos1_predictions.csv``).  Skips version-control and cache directories.
 
     Returns a deduplicated list sorted by modification time (newest first).
+    Cached for 10s; see scan_mask_directories for rationale.
     """
     skip_dirs = {".git", "__pycache__", ".mypy_cache", ".ruff_cache", "node_modules", ".tox", ".venv", "venv"}
     seen: set[Path] = set()
@@ -293,6 +428,49 @@ def scan_prediction_files(project_root: Path) -> list[Path]:
 
     prediction_files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
     return prediction_files
+
+
+def _file_mtime(path_str: str) -> int:
+    """Return the file's nanosecond mtime, or 0 if it doesn't exist.
+
+    Returns int (not float) so it can participate in `st.cache_data` keys
+    without underscore prefixing (Streamlit excludes ``_``-prefixed params
+    from cache hashing).
+    """
+    try:
+        return Path(path_str).stat().st_mtime_ns
+    except OSError:
+        return 0
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def _load_features_preview(path_str: str, mtime_ns: int) -> tuple[int, list[str], pd.DataFrame]:
+    """Load (row count, column list, 3-row head) for the features file.
+
+    Keyed on path + mtime_ns so edits invalidate the cache. ``mtime_ns``
+    must not start with ``_`` — Streamlit drops underscore-prefixed
+    parameters from the cache key, which would mask file edits until TTL
+    expiry. Cached so the Debug expander doesn't re-read large feature
+    files on every rerun.
+    """
+    del mtime_ns  # part of the cache key only
+    if path_str.endswith(".parquet"):
+        df = pd.read_parquet(path_str)
+    else:
+        df = pd.read_csv(path_str)
+    return len(df), list(df.columns), df.head(3).copy()
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def _read_model_bytes(path_str: str, mtime_ns: int) -> bytes:
+    """Read a trained-model file into memory, keyed on path + mtime_ns.
+
+    See ``_load_features_preview`` for the underscore-prefix caveat.
+    Avoids re-reading the (often large) pickle on every page rerun.
+    """
+    del mtime_ns  # part of the cache key only
+    with open(path_str, "rb") as f:
+        return f.read()
 
 
 def get_default_mitotic_classes():
@@ -847,6 +1025,8 @@ def render_training_data_tab(params: dict, project_root: Path):
     """Render training data loading tab."""
     st.markdown("### Training Data")
 
+    _render_catalog_pool_panel(project_root)
+
     col1, col2 = st.columns(2)
 
     with col1:
@@ -874,11 +1054,15 @@ def render_training_data_tab(params: dict, project_root: Path):
                 if f.name == selected_feature_file:
                     features_path = f
                     break
-            set_state("cls_features_path", str(features_path))
+            # Only set cls_features_path from this selectbox if the catalog pool
+            # hasn't already set it. The pool panel takes precedence.
+            if not get_state("cls_features_pool_active", False):
+                set_state("cls_features_path", str(features_path))
             set_param("cls_features_file", selected_feature_file, save=True)
         else:
             st.warning("No feature files found. Run feature extraction first.")
-            set_state("cls_features_path", None)
+            if not get_state("cls_features_pool_active", False):
+                set_state("cls_features_path", None)
 
     with col2:
         annotations_dir = project_root / "annotations"
@@ -905,15 +1089,18 @@ def render_training_data_tab(params: dict, project_root: Path):
     annotations_path = get_state("cls_annotations_path")
 
     if features_path:
-        with st.expander("Debug: Sample Data"):
+        # Gated behind a button: previously the read ran on every rerun
+        # because Streamlit executes code inside `st.expander(...)` even
+        # when the expander is collapsed, making unrelated toggles on the
+        # page (e.g. Template Source) re-read the entire features file.
+        if st.button("Show / Hide Sample Data", key="cls_toggle_sample_data"):
+            set_state("cls_sample_data_visible", not bool(get_state("cls_sample_data_visible", False)))
+        if bool(get_state("cls_sample_data_visible", False)):
             try:
-                if features_path.endswith(".parquet"):
-                    df = pd.read_parquet(features_path)
-                else:
-                    df = pd.read_csv(features_path)
-                st.write(f"**Features:** {len(df)} rows, {len(df.columns)} columns")
-                st.write("**Sample columns:**", list(df.columns[:10]))
-                st.dataframe(df.head(3))
+                n_rows, columns, head_df = _load_features_preview(features_path, _file_mtime(features_path))
+                st.write(f"**Features:** {n_rows} rows, {len(columns)} columns")
+                st.write("**Sample columns:**", list(columns[:10]))
+                st.dataframe(head_df)
             except Exception as e:
                 st.error(f"Could not load features: {e}")
 
@@ -1342,8 +1529,10 @@ def render_model_management_tab(params: dict, project_root: Path):
 
             export_path = models_dir / model_to_export
             if export_path.exists():
-                with open(export_path, "rb") as f:
-                    model_bytes = f.read()
+                # Read once and cache by (path, mtime); previously the
+                # whole pickle was read into memory on every page rerun,
+                # which made unrelated widget toggles slow.
+                model_bytes = _read_model_bytes(str(export_path), _file_mtime(str(export_path)))
                 st.download_button(
                     label="Download Model File",
                     data=model_bytes,

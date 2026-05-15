@@ -1,0 +1,124 @@
+# Keeps docs/workflows/**/*.html in sync with their .md siblings.
+# - Pull request: runs the build in --check mode and fails if any HTML drifted.
+# - Push to main: runs the build, commits any drift back as a bot commit.
+#
+# Permissions are scoped per-job: the PR verify job is read-only, and only the
+# main-branch regenerate-and-commit job is granted contents:write.
+name: Build workflow HTML
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'docs/workflows/**'
+      - 'scripts/build_workflow_html.py'
+      - 'scripts/templates/**'
+      # Validate the workflow file itself + its pinned deps so changes
+      # to either are exercised before they merge.
+      - '.github/workflows/build-workflow-html.yml'
+      - 'install/requirements/requirements-docs.txt'
+  pull_request:
+    paths:
+      - 'docs/workflows/**'
+      - 'scripts/build_workflow_html.py'
+      - 'scripts/templates/**'
+      - '.github/workflows/build-workflow-html.yml'
+      - 'install/requirements/requirements-docs.txt'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Default job permissions: read-only. Jobs that need to push override locally.
+permissions:
+  contents: read
+
+env:
+  PIP_DISABLE_PIP_VERSION_CHECK: 1
+  PIP_PROGRESS_BAR: 'off'
+
+jobs:
+  # PR verify: rebuild the HTML in memory and fail if it drifts from disk.
+  # Read-only — can never push back to the PR branch.
+  verify:
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Cache pip
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/pip
+          key: pip-workflow-html-${{ hashFiles('install/requirements/requirements-docs.txt') }}
+          restore-keys: |
+            pip-workflow-html-
+
+      - name: Install build deps
+        # The full requirements-docs.txt pulls in weasyprint and
+        # mkdocs-with-pdf, which need system libraries and aren't required
+        # by scripts/build_workflow_html.py. Install only the four packages
+        # the build script actually imports, at the version floors declared
+        # in pyproject.toml docs extras.
+        run: pip install "Markdown>=3.4" "Jinja2>=3.1" "PyYAML>=6.0" "pymdown-extensions>=10.21"
+
+      - name: Verify HTML matches MD
+        run: python scripts/build_workflow_html.py --check
+
+  # Main regenerate: rebuild the HTML and commit any drift back as a bot commit.
+  # Only this job has contents:write, and it only runs on pushes to main.
+  regenerate:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Cache pip
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/pip
+          key: pip-workflow-html-${{ hashFiles('install/requirements/requirements-docs.txt') }}
+          restore-keys: |
+            pip-workflow-html-
+
+      - name: Install build deps
+        # See note in the verify job — keep this in sync with that step.
+        run: pip install "Markdown>=3.4" "Jinja2>=3.1" "PyYAML>=6.0" "pymdown-extensions>=10.21"
+
+      - name: Regenerate HTML and commit drift
+        run: |
+          python scripts/build_workflow_html.py
+          if [[ -n "$(git status --porcelain docs/workflows)" ]]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add docs/workflows
+            git commit -m "docs(workflows): regenerate HTML [skip ci]"
+            git push
+          else
+            echo "Workflow HTML already in sync."
+          fi

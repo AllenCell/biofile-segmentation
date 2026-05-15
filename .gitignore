@@ -180,6 +180,9 @@ issue/
 nd2-fsspec-pr/
 original_scripts/
 configs/
+# Exception: starter configs shipped with workflow training docs
+!docs/workflows/training/configs/
+!docs/workflows/training/configs/*.csv
 
 # Windows paths (removed C:\* - gitignore doesn't support Windows drive paths)
 Raw/
