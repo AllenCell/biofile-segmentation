@@ -5,6 +5,36 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.8.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.7.6...v2.8.0) (2026-04-18)
+
+
+### Added
+
+* **docker,ci:** wire end-to-end bfs2-gpu-full image (slim + baked models) ([e2da70e](https://github.com/AllenCell/biofile-segmentation/commit/e2da70e65e7b2433e75729bf1e61815f6e67c94d))
+* **installer,ui:** bundle models folder via installer, replace model-path text inputs with selectors ([e6890f9](https://github.com/AllenCell/biofile-segmentation/commit/e6890f949abe4653b652300602b87750ef87dbd9))
+* **models,docker,beaker:** variant-grouped cellpose discovery, classification bundle, docker bake-or-mount, beaker models source ([4ea7daf](https://github.com/AllenCell/biofile-segmentation/commit/4ea7daf8c38cda44062eb1da087fbff9308863ad))
+* **models,installer,docker:** bundle models, variant discovery, bake-or-mount ([5e2740a](https://github.com/AllenCell/biofile-segmentation/commit/5e2740a814012a60cf2a2aa4b0056597a01e3af5))
+
+
+### Fixed
+
+* address CodeRabbit review issues and improve test coverage ([cc99cc1](https://github.com/AllenCell/biofile-segmentation/commit/cc99cc1048909c2f2d96b61f0b5a6967ff45a871))
+* **docs,installer,models:** unblock Docs Build and address CodeRabbit PR [#184](https://github.com/AllenCell/biofile-segmentation/issues/184) ([8bd4df6](https://github.com/AllenCell/biofile-segmentation/commit/8bd4df6242126cabd9dffd3121178e470c0b9944))
+* resolve remaining CodeRabbit review issues ([888e29a](https://github.com/AllenCell/biofile-segmentation/commit/888e29a030f510d3e1df9eeff724fe046723fd0c))
+* **segmentation:** warm up cuBLAS-Lt before first Cellpose eval ([819fa58](https://github.com/AllenCell/biofile-segmentation/commit/819fa588b5483b430a4370cb01772a43c63f25d8))
+* **segmentation:** warm up cuBLAS-Lt before first Cellpose eval ([bd44d61](https://github.com/AllenCell/biofile-segmentation/commit/bd44d61528c1e3d133962d825e4873dc746a4a6c))
+
+
+### Documentation
+
+* **docker:** explain how to bake models when CI builds the image ([813c95a](https://github.com/AllenCell/biofile-segmentation/commit/813c95ab9116f342608ef4812d148e314c08d00a))
+
+
+### Testing
+
+* **segmentation:** cover warmup_torch_device calls in preload_segmentation_models ([68f9f28](https://github.com/AllenCell/biofile-segmentation/commit/68f9f28182958dd1e0ce0ba43dfd98934e07d96e))
+* **segmentation:** rename warmup tests to follow test_&lt;function&gt;_&lt;scenario&gt;_&lt;outcome&gt; convention ([19ab9bb](https://github.com/AllenCell/biofile-segmentation/commit/19ab9bb6f7212ffb37e98ca5dce8e4aa4ba66aff))
+
 ## [2.7.6](https://github.com/AllenCell/biofile-segmentation/compare/v2.7.5...v2.7.6) (2026-04-17)
 
 
