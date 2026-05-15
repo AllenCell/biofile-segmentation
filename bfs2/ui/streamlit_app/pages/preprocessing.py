@@ -2361,7 +2361,13 @@ def run_preprocessing_action(params: dict):
             )
             return
 
-    project_root = Path(get_state("project_root", "project"))
+    project_root_raw = get_state("project_root")
+    if not project_root_raw:
+        st.error(
+            "Project root is not set. Select a project root in Load Data before running preprocessing."
+        )
+        return
+    project_root = Path(project_root_raw)
 
     # Get stage settings from UI
     blackref_enabled = get_param(params, "blackref_enabled", False)
@@ -2418,7 +2424,9 @@ def run_preprocessing_action(params: dict):
         denoise=denoise_enabled,
         crop=crop_enabled,
     )
-    # Output dir should be project_root - the orchestrator creates /preprocessed/ subdirs
+    # Output dir should be project_root - the orchestrator creates /preprocessed/ subdirs.
+    # Resolve to absolute so downstream skip-if-exists checks don't fall back to CWD.
+    project_root = project_root.resolve()
     output_dir = project_root
 
     # Parse scene selection - convert "all" or "0,1,2" to list of ints
@@ -2457,6 +2465,7 @@ def run_preprocessing_action(params: dict):
             request = PreprocessRequest(
                 input_path=input_path,
                 output_dir=output_dir,  # Orchestrator creates preprocessed/ subdirs
+                project_root=project_root,
                 scenes=request_scenes,  # Pass selected scenes (None = all, or per-row from CSV)
                 save_raw=get_param(params, "save_raw", False),
                 black_reference=blackref_enabled,

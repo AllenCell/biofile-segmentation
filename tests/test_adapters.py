@@ -10,7 +10,7 @@ import pytest
 class TestParamsAdapter:
     """Tests for the params_adapter module."""
 
-    def test_params_to_segmentation_request(self):
+    def test_params_to_segmentation_request(self, tmp_path):
         """Test converting legacy params to SegmentationRequest."""
         from bfs2.adapters import params_to_segmentation_request
 
@@ -30,7 +30,7 @@ class TestParamsAdapter:
         request = params_to_segmentation_request(
             params,
             input_path=Path("test.nd2"),
-            output_dir=Path("output"),
+            output_dir=tmp_path,
             channel="DAPI",
         )
 
@@ -44,7 +44,7 @@ class TestParamsAdapter:
         assert request.gpu_slots_per_device == 2
         assert request.gpu_auto_tune is True
 
-    def test_params_to_tracking_request(self):
+    def test_params_to_tracking_request(self, tmp_path):
         """Test converting legacy params to TrackingRequest."""
         from bfs2.adapters import params_to_tracking_request
 
@@ -62,7 +62,7 @@ class TestParamsAdapter:
         request = params_to_tracking_request(
             params,
             masks_dir=Path("masks"),
-            output_dir=Path("output"),
+            output_dir=tmp_path,
         )
 
         assert request.search_radius == 50.0
@@ -74,7 +74,7 @@ class TestParamsAdapter:
         assert request.gpu_slots_per_device == 3
         assert request.gpu_auto_tune is False
 
-    def test_params_to_feature_request(self):
+    def test_params_to_feature_request(self, tmp_path):
         """Test converting legacy params to FeatureRequest."""
         from bfs2.adapters import params_to_feature_request
 
@@ -91,7 +91,7 @@ class TestParamsAdapter:
             params,
             masks_dir=Path("masks"),
             raw_dir=Path("raw"),
-            output_dir=Path("output"),
+            output_dir=tmp_path,
             channels=["DAPI", "GFP"],
         )
 
@@ -103,7 +103,7 @@ class TestParamsAdapter:
         assert request.gpu_slots_per_device == 3
         assert request.gpu_auto_tune is False
 
-    def test_params_to_pipeline_request(self):
+    def test_params_to_pipeline_request(self, tmp_path):
         """Test converting legacy params to PipelineRequest."""
         from bfs2.adapters import params_to_pipeline_request
 
@@ -122,7 +122,7 @@ class TestParamsAdapter:
         request = params_to_pipeline_request(
             params,
             input_path=Path("test.nd2"),
-            output_dir=Path("output"),
+            output_dir=tmp_path,
         )
 
         assert "preprocess" in request.stages
@@ -184,7 +184,7 @@ class TestParamsAdapter:
 class TestParamsToPreprocessRequest:
     """Tests for preprocessing request conversion."""
 
-    def test_basic_conversion(self):
+    def test_basic_conversion(self, tmp_path):
         """Test basic preprocessing request conversion."""
         from bfs2.adapters import params_to_preprocess_request
 
@@ -203,7 +203,7 @@ class TestParamsToPreprocessRequest:
         request = params_to_preprocess_request(
             params,
             input_path=Path("test.nd2"),
-            output_dir=Path("output"),
+            output_dir=tmp_path,
         )
 
         assert request.black_reference is True
@@ -215,7 +215,7 @@ class TestParamsToPreprocessRequest:
         assert request.gpu_slots_per_device == 2
         assert request.gpu_auto_tune is False
 
-    def test_channel_parsing(self):
+    def test_channel_parsing(self, tmp_path):
         """Test channel string parsing."""
         from bfs2.adapters import params_to_preprocess_request
 
@@ -226,7 +226,7 @@ class TestParamsToPreprocessRequest:
         request = params_to_preprocess_request(
             params,
             input_path=Path("test.nd2"),
-            output_dir=Path("output"),
+            output_dir=tmp_path,
         )
 
         assert request.channels == ["DAPI", "GFP", "mCherry"]
