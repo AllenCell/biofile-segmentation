@@ -26,14 +26,16 @@ _LAZY_IMPORTS = {
     "FeatureCatalog": (".catalog", "FeatureCatalog"),
     "DatasetInfo": (".catalog", "DatasetInfo"),
     "HAS_DUCKDB": (".catalog", "HAS_DUCKDB"),
+    "resolve_catalog_dir": (".catalog", "resolve_catalog_dir"),
     # Query
     "FeatureQuery": (".query", "FeatureQuery"),
     "QueryResult": (".query", "QueryResult"),
+    "TrainingSetExportResult": (".query", "TrainingSetExportResult"),
 }
 
 if TYPE_CHECKING:
-    from .catalog import HAS_DUCKDB, DatasetInfo, FeatureCatalog
-    from .query import FeatureQuery, QueryResult
+    from .catalog import HAS_DUCKDB, DatasetInfo, FeatureCatalog, resolve_catalog_dir
+    from .query import FeatureQuery, QueryResult, TrainingSetExportResult
 
 
 def __getattr__(name: str):
