@@ -116,33 +116,32 @@ The installer automates the entire setup process:
 
 ### Step-by-Step Workflows
 
-End-to-end walkthroughs of every primary BFS2 workflow — pick one and follow it click-by-click or copy-paste. Each ships as both Markdown (which GitHub renders inline below) and a styled HTML page (served from the GitHub Pages site so you can preview the design-system version without cloning).
+End-to-end walkthroughs of every primary BFS2 workflow — pick one and follow it click-by-click or copy-paste. Each ships as both Markdown (which GitHub renders inline below) and a styled HTML page (rendered via raw.githack.com so you can preview the design-system version without cloning).
 
 **Generic pipelines**
 
 | Workflow | Markdown | Rendered HTML |
 |---|---|---|
-| Workflows overview | [view](docs/workflows/index.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/home.html) |
-| GUI to Headless Batch | [view](docs/workflows/gui-to-batch.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/gui-to-batch.html) |
-| Single-File Pipeline | [view](docs/workflows/single-file-pipeline.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/single-file-pipeline.html) |
-| Individual Stages and Resume | [view](docs/workflows/individual-stages-resume.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/individual-stages-resume.html) |
-| Direct CLI (no CSV) | [view](docs/workflows/direct-cli.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/direct-cli.html) |
-| Python API and FastAPI Service | [view](docs/workflows/python-api-and-service.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/python-api-and-service.html) |
+| Workflows overview | [view](docs/workflows/index.md) | [view](https://raw.githack.com/derekthirstrup/BFS/main/docs/workflows/home.html) |
+| GUI to Headless Batch | [view](docs/workflows/gui-to-batch.md) | [view](https://raw.githack.com/derekthirstrup/BFS/main/docs/workflows/gui-to-batch.html) |
+| Single-File Pipeline | [view](docs/workflows/single-file-pipeline.md) | [view](https://raw.githack.com/derekthirstrup/BFS/main/docs/workflows/single-file-pipeline.html) |
+| Individual Stages and Resume | [view](docs/workflows/individual-stages-resume.md) | [view](https://raw.githack.com/derekthirstrup/BFS/main/docs/workflows/individual-stages-resume.html) |
+| Direct CLI (no CSV) | [view](docs/workflows/direct-cli.md) | [view](https://raw.githack.com/derekthirstrup/BFS/main/docs/workflows/direct-cli.html) |
+| Python API and FastAPI Service | [view](docs/workflows/python-api-and-service.md) | [view](https://raw.githack.com/derekthirstrup/BFS/main/docs/workflows/python-api-and-service.html) |
 
 **Modality-specific training recipes**
 
 | Recipe | Markdown | Rendered HTML |
 |---|---|---|
-| Training overview and progress board | [view](docs/workflows/training/index.md) | [progress board](https://allencell.github.io/biofile-segmentation/latest/workflows/training/board.html) |
-| 40x 3D spinning-disk confocal — segmentation and tracking | [view](docs/workflows/training/40x-spinning-disk-seg-track.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/training/40x-spinning-disk-seg-track.html) |
-| Cell mitotic classification | [view](docs/workflows/training/mitotic-classification.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/training/mitotic-classification.html) |
-| Zeiss 20x label-free — segmentation, cell count, 3D epithelium thickness | [view](docs/workflows/training/zeiss-20x-labelfree-epithelium.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/training/zeiss-20x-labelfree-epithelium.html) |
-| Lattice light sheet — segmentation and tracking | [view](docs/workflows/training/lls-seg-track.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/training/lls-seg-track.html) |
-| 3D fixed-cell immunostain analysis | [view](docs/workflows/training/fixed-cell-immunostain.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/training/fixed-cell-immunostain.html) |
-| 3D segmentation and cell sorting plugin | [view](docs/workflows/training/seg-cell-sorting-plugin.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/training/seg-cell-sorting-plugin.html) |
-| 3D spheroid thickness pipeline with VAST export | [view](docs/workflows/training/3d-spheroid-thickness-pipeline.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/training/3d-spheroid-thickness-pipeline.html) |
+| Training overview and progress board | [view](docs/workflows/training/index.md) | [progress board](https://raw.githack.com/derekthirstrup/BFS/main/docs/workflows/training/board.html) |
+| 40x 3D spinning-disk confocal — segmentation and tracking | [view](docs/workflows/training/40x-spinning-disk-seg-track.md) | [view](https://raw.githack.com/derekthirstrup/BFS/main/docs/workflows/training/40x-spinning-disk-seg-track.html) |
+| Cell mitotic classification | [view](docs/workflows/training/mitotic-classification.md) | [view](https://raw.githack.com/derekthirstrup/BFS/main/docs/workflows/training/mitotic-classification.html) |
+| Zeiss 20x label-free — segmentation, cell count, 3D epithelium thickness | [view](docs/workflows/training/zeiss-20x-labelfree-epithelium.md) | [view](https://raw.githack.com/derekthirstrup/BFS/main/docs/workflows/training/zeiss-20x-labelfree-epithelium.html) |
+| Lattice light sheet — segmentation and tracking | [view](docs/workflows/training/lls-seg-track.md) | [view](https://raw.githack.com/derekthirstrup/BFS/main/docs/workflows/training/lls-seg-track.html) |
+| 3D fixed-cell immunostain analysis | [view](docs/workflows/training/fixed-cell-immunostain.md) | [view](https://raw.githack.com/derekthirstrup/BFS/main/docs/workflows/training/fixed-cell-immunostain.html) |
+| 3D segmentation and cell sorting plugin | [view](docs/workflows/training/seg-cell-sorting-plugin.md) | [view](https://raw.githack.com/derekthirstrup/BFS/main/docs/workflows/training/seg-cell-sorting-plugin.html) |
 
-> **Why two columns.** GitHub's web UI shows committed `.html` files as raw source code, not rendered pages. The "Rendered HTML" links point at the GitHub Pages site at <https://allencell.github.io/biofile-segmentation/> — `latest` is an alias for whichever release is current (and tracks `dev` between releases). The Pages site is deployed by `.github/workflows/docs.yml` on every push to `main`, with frozen per-release snapshots from `release-please.yml`'s `build-versioned-docs` job on each tag. The Pages site is publicly viewable; the source repo remains private. Click "Suggest an edit" or "Report a problem" on any rendered page to propose changes — the docs evolve with the codebase.
+> **Why two columns.** GitHub's web UI shows committed `.html` files as raw source code, not rendered pages. The "Rendered HTML" links use `raw.githack.com` to serve the same files with the right content-type so they render directly in the browser. The links target `main`, so they go live the first time this PR merges. To preview before merge: clone the branch, or replace `/main/` in any URL above with `/claude/draft-bfs-workflow-docs-d3OKs/`. After the first merge the live versioned docs site at <https://allencell.github.io/biofile-segmentation/> also kicks in (rebuilt on every push to `main` and every release tag). Click "Suggest an edit" or "Leave feedback" on any rendered page to propose changes — the docs evolve with the codebase.
 
 ### Quick Python API Example
 

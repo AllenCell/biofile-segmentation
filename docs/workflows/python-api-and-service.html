@@ -343,7 +343,7 @@ curl -s -X POST http://localhost:8000/api/v1/pipeline \
 <ul>
 <li>See the typed request/result definitions in <code>bfs2/types/requests.py</code> and <code>bfs2/types/results.py</code>.</li>
 <li>For interactive use, see <a href="gui-to-batch.html">GUI to Headless Batch</a>.</li>
-<li>For deployment, see <a href="../DEPLOY/">Deployment</a>.</li>
+<li>For deployment, see <a href="../DEPLOY.md">Deployment</a>.</li>
 </ul>
 
     <section class="changelog">
@@ -356,21 +356,33 @@ curl -s -X POST http://localhost:8000/api/v1/pipeline \
         <tbody>
           
           <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/ce4018788a5b0c96bc7cbe9ac1593bb3cae62640">ce40187</a></td>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/c6c3a41a07869ab4003f4b22691bf22b17e1dd27">c6c3a41</a></td>
             <td class="when">2026-05-10</td>
-            <td>fix(docs): switch rendered HTML links to GitHub Pages + fix mike alias-type (#234)</td>
+            <td>docs(workflows): address CodeRabbit feedback from 2026-05-10 reviews</td>
           </tr>
           
           <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/1d51be67036f658e1cb116820d2322614d880436">1d51be6</a></td>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/b158beeb34fe28fa218debe950035291622ed799">b158bee</a></td>
             <td class="when">2026-05-10</td>
-            <td>fix(docs): use htmlpreview.github.io for HTML links + harden Pages deploy (#231)</td>
+            <td>docs(workflows): use raw.githack.com URLs so HTML links actually render</td>
           </tr>
           
           <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/ad42f0a1a5cab414728de6a09b3abef7319090d8">ad42f0a</a></td>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/874ea5263bbd1ae9699363fe4cc0d9f968df5c1f">874ea52</a></td>
             <td class="when">2026-05-10</td>
-            <td>docs(workflows): add step-by-step example workflow guides (#230)</td>
+            <td>docs(workflows): make HTML cross-links navigate to their HTML siblings</td>
+          </tr>
+          
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/f4b06033a13a00cad623e8f9c2b5bc0a2fcc8590">f4b0603</a></td>
+            <td class="when">2026-05-10</td>
+            <td>docs(workflows): address CodeRabbit feedback and add README workflow links</td>
+          </tr>
+          
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/300e64e40b712b2a7ade93e1ce23e210af379205">300e64e</a></td>
+            <td class="when">2026-05-09</td>
+            <td>docs(workflows): add step-by-step example workflow guides</td>
           </tr>
           
         </tbody>
@@ -380,15 +392,13 @@ curl -s -X POST http://localhost:8000/api/v1/pipeline \
 
     <section class="feedback">
       <h2>Living document</h2>
-      <p>This page evolves with user feedback. The button below opens a structured GitHub Issue with the page URL and source-version hash pre-filled — readers don't edit the workflow Markdown directly; maintainers triage the issue and update the source.</p>
+      <p>This page evolves with user feedback. Suggest a change directly in GitHub or file an issue tied to this workflow.</p>
       <div class="actions">
-        
-        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/python-api-and-service%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/python-api-and-service.html&commit=ce4018788a5b0c96bc7cbe9ac1593bb3cae62640" target="_blank" rel="noopener">Suggest changes</a>
+        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/edit/main/docs/workflows/python-api-and-service.md" target="_blank" rel="noopener">Suggest an edit</a>
+        <a class="btn" href="https://github.com/AllenCell/biofile-segmentation/issues/new?title=%5Bdocs%2Fworkflows%2Fpython-api-and-service%5D+&labels=docs%3Aworkflows" target="_blank" rel="noopener">Report a problem</a>
         
       </div>
-      
-      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/ce4018788a5b0c96bc7cbe9ac1593bb3cae62640"><code>ce40187</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
-      
+      <p class="hint">Submitting opens a pre-filled GitHub form. The build script regenerates this page from <code>docs/workflows/python-api-and-service.md</code> whenever the Markdown source changes.</p>
     </section>
 
     

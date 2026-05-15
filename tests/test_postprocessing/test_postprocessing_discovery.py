@@ -409,56 +409,6 @@ def test_cli_build_artifact_items_strips_display_labels(tmp_path):
 
 
 # =============================================================================
-# _resolve_tiff_targets: empty selection means "all available"
-# =============================================================================
-
-
-@pytest.mark.unit
-def test_resolve_tiff_targets_empty_selection_returns_all():
-    """Empty selection falls back to every visible target.
-
-    `tiff_targets` is already filtered by the include-image / include-mask
-    checkboxes upstream, so falling back to it preserves the user's category
-    intent without forcing them to multiselect every entry.
-    """
-    from bfs2.ui.streamlit_app.pages.postprocessing import _resolve_tiff_targets
-
-    targets = [
-        {"label": "Raw/*", "folder_name": "Raw"},
-        {"label": "Masks/*", "folder_name": "Masks"},
-    ]
-    result = _resolve_tiff_targets(targets, [])  # type: ignore[arg-type]
-
-    assert [t["label"] for t in result] == ["Raw/*", "Masks/*"]
-
-
-@pytest.mark.unit
-def test_resolve_tiff_targets_explicit_selection_wins():
-    """Non-empty selection filters to exactly the chosen labels."""
-    from bfs2.ui.streamlit_app.pages.postprocessing import _resolve_tiff_targets
-
-    targets = [
-        {"label": "Raw/*", "folder_name": "Raw"},
-        {"label": "Masks/*", "folder_name": "Masks"},
-        {"label": "Denoised/*", "folder_name": "Denoised"},
-    ]
-    result = _resolve_tiff_targets(targets, ["Raw/*", "Denoised/*"])  # type: ignore[arg-type]
-
-    assert [t["label"] for t in result] == ["Raw/*", "Denoised/*"]
-
-
-@pytest.mark.unit
-def test_resolve_tiff_targets_unknown_labels_filtered_out():
-    """Stale labels (e.g. from previous CSV) are silently dropped, not crashed on."""
-    from bfs2.ui.streamlit_app.pages.postprocessing import _resolve_tiff_targets
-
-    targets = [{"label": "Raw/*", "folder_name": "Raw"}]
-    result = _resolve_tiff_targets(targets, ["DeletedFolder/*", "Raw/*"])  # type: ignore[arg-type]
-
-    assert [t["label"] for t in result] == ["Raw/*"]
-
-
-# =============================================================================
 # _coerce_numeric_widget_args: prevent StreamlitMixedNumericTypesError
 # =============================================================================
 

@@ -15,7 +15,7 @@ outcome: |
 # 40x 3D spinning-disk confocal — segmentation and tracking
 
 <!-- bfs:md-only-banner-start -->
-> 🌐 **Prefer the styled version?** View it rendered: [interactive HTML page](https://allencell.github.io/biofile-segmentation/latest/workflows/training/40x-spinning-disk-seg-track.html) · [training board](https://allencell.github.io/biofile-segmentation/latest/workflows/training/board.html). Live docs site at <https://allencell.github.io/biofile-segmentation/workflows/training/40x-spinning-disk-seg-track/> after the next deploy.
+> 🌐 **Prefer the styled version?** View it rendered: [interactive HTML page](https://raw.githack.com/derekthirstrup/BFS/main/docs/workflows/training/40x-spinning-disk-seg-track.html) · [training board](https://raw.githack.com/derekthirstrup/BFS/main/docs/workflows/training/board.html). Live docs site at <https://allencell.github.io/biofile-segmentation/workflows/training/40x-spinning-disk-seg-track/> after the next deploy.
 <!-- bfs:md-only-banner-end -->
 
 A modality-specific recipe for the workhorse spinning-disk confocal acquisition: live cells, multiple channels, isotropic-ish XY, mild Z anisotropy, ~5–10 timepoints per minute. Everything below assumes you've completed the generic [GUI to Headless Batch](../gui-to-batch.md) walkthrough at least once.

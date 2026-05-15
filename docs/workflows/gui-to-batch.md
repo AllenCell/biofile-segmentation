@@ -1,7 +1,7 @@
 # GUI to Headless Batch
 
 <!-- bfs:md-only-banner-start -->
-> 🌐 **Prefer the styled version?** View it rendered: [interactive HTML page](https://allencell.github.io/biofile-segmentation/latest/workflows/gui-to-batch.html). The live [docs site](https://allencell.github.io/biofile-segmentation/workflows/gui-to-batch/) deploys after each merge to `main`. All five workflows ship as both Markdown and HTML — see the [workflows overview](index.md).
+> 🌐 **Prefer the styled version?** View it rendered: [interactive HTML page](https://raw.githack.com/derekthirstrup/BFS/main/docs/workflows/gui-to-batch.html). The live [docs site](https://allencell.github.io/biofile-segmentation/workflows/gui-to-batch/) deploys after each merge to `main`. All five workflows ship as both Markdown and HTML — see the [workflows overview](index.md).
 <!-- bfs:md-only-banner-end -->
 
 Tune parameters interactively in the Streamlit UI on a small ROI, save the configuration to `processing_parameters.csv`, then process a whole dataset on a headless workstation or cluster with `bfs batch`. This is the dominant production workflow.
